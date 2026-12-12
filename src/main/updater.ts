@@ -1894,6 +1894,8 @@ export class Updater {
 
   /** GitHub only, as chosen or because Tutti's services are off on this computer. */
   private sourceChoice(): SourceChoice {
+    // The official desktop builds publish their signed feeds only on GitHub.
+    if (this.platform === 'darwin' || this.platform === 'win32') return 'github'
     const { cloud, updates } = this.deps.settings()
     return cloud.enabled ? updates.source : 'github'
   }

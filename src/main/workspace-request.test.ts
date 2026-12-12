@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest'
+import { validateWorkspaceRequest } from './workspace-request'
+
+describe('desktop workspace IPC', () => {
+  const request = { method: 'POST', path: '/relay-token', sessionId: 'device', body: {} }
+  it('only permits workspace actions and binds writes to a session', () => {
+    expect(validateWorkspaceRequest(request)).toEqual(request)
+    for (const patch of [
+      { method: 'GET' },
+      { sessionId: undefined },
+      { sessionId: 'abc\r\nCookie: test' },
+      { path: '//other.example' },
+      { path: '/relay-token?redirect=other' },
+      { path: '/machines/../logout', method: 'DELETE' },
+      { path: '/machines/%2f', method: 'DELETE' },
+      { path: '/machines/123/extra', method: 'DELETE' },
+      { path: '/register' },
+      { body: { url: 'https://other.example' } },
+      { body: { password: ['wrong type'] } },
+      { body: { identifier: 'a'.repeat(64000) } },
+    ])
+      expect(() => validateWorkspaceRequest({ ...request, ...patch })).toThrow()
+  })
+
+  it('keeps credentials and account actions separate', () => {
+    const login = { path: '/login', method: 'POST', body: { identifier: 'test', password: 'abc' } }
+    expect(validateWorkspaceRequest(login)).toEqual(login)
+    expect(() => validateWorkspaceRequest({ ...login, sessionId: 'stale' })).toThrow()
+    expect(() => validateWorkspaceRequest({ ...request, body: login.body })).toThrow()
+    expect(() =>
+      validateWorkspaceRequest({ ...login, body: { ...login.body, password: 12 } }),
+    ).toThrow()
+  })
+})

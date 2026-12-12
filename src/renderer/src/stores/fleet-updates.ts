@@ -3,6 +3,7 @@
 // service-managed daemons, and SSH-managed daemons), enforces safe confirmation and restart
 // ordering (this computer always restarts last), and reconciles versions across disconnects.
 
+import { hostConnections } from '@renderer/lib/host-connections'
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import {
@@ -593,7 +594,7 @@ function adminCall<M extends HostAdminMethod>(
   method: M,
   ...params: HostAdminParams<M> extends undefined ? [] : [HostAdminParams<M>]
 ): Promise<HostAdminResult<M>> {
-  return window.tutti.hosts.request(hostId, method, params[0]) as Promise<HostAdminResult<M>>
+  return hostConnections().request(hostId, method, params[0]) as Promise<HostAdminResult<M>>
 }
 
 function setPending(key: string, label: string | null): void {
@@ -1749,7 +1750,9 @@ export async function reconnectFleetNode(hostId: string): Promise<void> {
   if (host?.ssh) {
     await window.tutti.hosts.reconnect(hostId).catch(() => {})
   } else {
-    await window.tutti.hosts.retry().catch(() => {})
+    await hostConnections()
+      .retry()
+      .catch(() => {})
   }
   await syncRemoteHostUpdates(hostId, { settleSameVersionRestart: true })
 }

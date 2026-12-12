@@ -85,13 +85,15 @@ export function WorkspaceWorkbench({
   preferredKey,
   unavailable,
   connect,
+  desktop,
 }: {
   initial: WorkspaceSnapshot
   session: WorkspaceSession
   target: string | null
   preferredKey: string
   unavailable: boolean
-  connect(root: HTMLElement, snapshot: WorkspaceSnapshot, machine: WorkspaceMachine): Promise<void>
+  desktop?: { refresh(snapshot: WorkspaceSnapshot): Promise<Set<string>>; open(id: string): void }
+  connect?(root: HTMLElement, snapshot: WorkspaceSnapshot, machine: WorkspaceMachine): Promise<void>
 }) {
   const { t } = useTranslation('web')
   const { t: common } = useTranslation('common')
@@ -115,7 +117,8 @@ export function WorkspaceWorkbench({
   const closeSettings = () => useWorkspaceStore.setState({ settingsOpen: false })
   const empty = snapshot.machines.length === 0
   const pending = snapshot.machines.some((m) => m.update?.state === 'pending')
-  const polling = !active || settingsOpen || computersOpen || dialog !== null || pending
+  const polling =
+    (!active && !desktop) || settingsOpen || computersOpen || dialog !== null || pending
   const [dismissed, setDismissed] = useState<string[]>([])
   const updateComputer = useCallback(
     async (id: string) => {
@@ -145,7 +148,7 @@ export function WorkspaceWorkbench({
     const added = next.machines.find(({ id }) => online.has(id) && !dialog.existing.has(id))
     if (!added) return
     setDialog(null)
-    if (!active) {
+    if (!active && !desktop) {
       setJoined(added.id)
       closePreferences()
       closeSettings()
@@ -190,7 +193,7 @@ export function WorkspaceWorkbench({
 
   useEffect(() => {
     let mounted = true
-    let first = !active
+    let first = !active && !desktop
     const stop = watchWorkspace(
       async () => {
         const revision = listRevision.current
@@ -211,7 +214,9 @@ export function WorkspaceWorkbench({
           return
         }
         try {
-          const online = await session.onlineMachines(next.machines)
+          const online = desktop
+            ? await desktop.refresh(next)
+            : await session.onlineMachines(next.machines)
           if (current()) updatePresence(next, online)
         } catch (error) {
           if (!mounted) return
@@ -222,13 +227,13 @@ export function WorkspaceWorkbench({
           }
         }
       },
-      polling ? undefined : 60_000,
+      desktop || polling ? undefined : 60_000,
     )
     return () => {
       mounted = false
       stop()
     }
-  }, [session, initial, active, polling])
+  }, [session, initial, active, polling, desktop])
 
   useEffect(() => {
     if (device !== 'registering') return
@@ -259,6 +264,7 @@ export function WorkspaceWorkbench({
       ? online.find((m) => m.id === requested)
       : (online.find((m) => m.id === preferred) ?? online[0])
   const canLaunch =
+    !desktop &&
     !!candidate &&
     !active &&
     !dialog &&
@@ -268,7 +274,7 @@ export function WorkspaceWorkbench({
     (!unavailable || !!joined) &&
     device === 'ready'
   useEffect(() => {
-    if (!canLaunch || !candidate || !root.current || launching.current) return
+    if (!connect || !canLaunch || !candidate || !root.current || launching.current) return
     // The renderer owns its own React root and host link for the rest of this document.
     launching.current = true
     void connect(root.current, snapshot, candidate).then(
@@ -325,7 +331,8 @@ export function WorkspaceWorkbench({
     setSignOutFailed(false)
     try {
       await session.signOut()
-      location.replace('/login')
+      if (desktop) location.reload()
+      else location.replace('/login')
     } catch {
       setSignOutFailed(true)
       setSigningOut(false)
@@ -348,8 +355,8 @@ export function WorkspaceWorkbench({
 
   return (
     <>
-      <div className="h-full" ref={root} hidden={!active} />
-      {!active && (
+      {!desktop && <div className="h-full" ref={root} hidden={!active} />}
+      {!active && !desktop && (
         <WorkspaceWelcome
           email={snapshot.account.email}
           empty={empty && device !== 'conflict'}
@@ -501,7 +508,7 @@ export function WorkspaceWorkbench({
                           />
                         </div>
                       </div>
-                      {active && (
+                      {(desktop || active) && (
                         <Suspense fallback={null}>
                           <AccountLoad machine={active === machine.id ? null : machine.id} />
                         </Suspense>
@@ -520,12 +527,22 @@ export function WorkspaceWorkbench({
                         {active === machine.id ? (
                           <Badge variant="secondary">{t('workspace.computers.current')}</Badge>
                         ) : device === 'ready' && !signingOut && status === 'online' ? (
-                          <a
-                            href={computerPage(machine.id)}
-                            className={buttonVariants({ variant: 'outline', size: 'sm' })}
-                          >
-                            {t('workspace.computers.open')}
-                          </a>
+                          desktop ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => desktop.open(machine.id)}
+                            >
+                              {t('workspace.computers.open')}
+                            </Button>
+                          ) : (
+                            <a
+                              href={computerPage(machine.id)}
+                              className={buttonVariants({ variant: 'outline', size: 'sm' })}
+                            >
+                              {t('workspace.computers.open')}
+                            </a>
+                          )
                         ) : (
                           <Button size="sm" variant="outline" disabled>
                             {t('workspace.computers.open')}

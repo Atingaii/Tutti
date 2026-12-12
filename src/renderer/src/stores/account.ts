@@ -1,3 +1,4 @@
+import { openWorkspaceSettings } from './workspace'
 import { create } from 'zustand'
 import type { AccountStatus } from '@shared/account'
 
@@ -35,6 +36,10 @@ export function checkAccount(): Promise<void> {
 }
 
 export function signIn(): Promise<void> {
+  if (window.tutti.workspaceRequest) {
+    openWorkspaceSettings()
+    return Promise.resolve()
+  }
   return take(() => window.tutti.account.signIn(), 'start signing in')
 }
 

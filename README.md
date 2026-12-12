@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="https://tutti.sparkon.cn/login">Open Tutti</a> ·
+  <a href="https://github.com/Atingaii/Tutti/releases/latest">Download for macOS, Windows or Android</a> ·
   <a href="./README.zh-CN.md">简体中文</a> ·
   <a href="./tools/workspace/README.md">Self-hosting guide</a>
 </p>
@@ -26,6 +27,8 @@ _Tutti Web with sample conversations. Select **Payment webhooks** to switch from
 Each machine keeps its own files, agent credentials and conversation history. **The machine must be online to open its full conversation or run a command.**
 
 ## Get started
+
+On macOS and Windows, use local agents and terminals straight away. Select **Sign in** in the bottom-left account menu to connect your Linux computers. Use the same account on all clients to see the same paired computers. Registration and password recovery open in the system browser. Desktop downloads are preview builds. macOS uses ad hoc signing without notarization and Windows installers are unsigned.
 
 Use **Tutti Web** or [download Tutti for Android 8.0+](https://tutti.sparkon.cn/workspace/android/Tutti-1.0.0.apk). Sign in with the same account to see the same Linux computers without pairing them again. [Android source](https://tutti.sparkon.cn/workspace/android/Tutti-1.0.0-source.tar.gz) · [SHA-256 checksums](https://tutti.sparkon.cn/workspace/android/SHA256SUMS)
 

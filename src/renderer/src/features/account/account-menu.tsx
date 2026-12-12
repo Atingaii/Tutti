@@ -49,6 +49,7 @@ function openPage(url: string): void {
 export function AccountMenu({ identity, close }: { identity: Identity; close: () => void }) {
   const { t } = useTranslation('sidebar')
   const { t: web } = useTranslation('web')
+  const desktop = !!window.tutti.workspaceRequest
   const workspaceEmail = useWorkspaceStore((s) => s.email)
   const status = useAccountStore((s) => s.status)
   const hidden = useSettingsStore((s) => s.settings.privacy.hideAccount)
@@ -68,7 +69,7 @@ export function AccountMenu({ identity, close }: { identity: Identity; close: ()
   const editProfile =
     manageUrl && !cloudOff && !hidden ? then(() => openPage(manageUrl)) : undefined
   const account: ProfileMenuItem[] =
-    (isWeb && !isHosted) || cloudOff || !status
+    desktop || (isWeb && !isHosted) || cloudOff || !status
       ? []
       : status.state === 'signed-in'
         ? [
@@ -108,11 +109,14 @@ export function AccountMenu({ identity, close }: { identity: Identity; close: ()
 
   const settingsShortcut = useFormattedShortcut('settings')
   const items: ProfileMenuItem[] = [
-    ...(isWorkspace
+    ...(isWorkspace || desktop
       ? [
           {
             id: 'workspace',
-            label: web('workspace.computers.title'),
+            label:
+              desktop && !workspaceEmail
+                ? web('workspace.auth.login')
+                : web('workspace.computers.title'),
             icon: <MenuIcon icon={ComputerIcon} />,
             onSelect: then(openWorkspaceSettings),
           },
@@ -132,7 +136,7 @@ export function AccountMenu({ identity, close }: { identity: Identity; close: ()
       divider: true,
       onSelect: then(() => openSettings()),
     },
-    ...(isWorkspace
+    ...(isWorkspace || desktop
       ? []
       : [
           {
@@ -163,7 +167,7 @@ export function AccountMenu({ identity, close }: { identity: Identity; close: ()
       <ProfileMenu
         className="tutti-account__card"
         name={
-          isWorkspace
+          isWorkspace || desktop
             ? web('workspace.account.title')
             : cloudOff
               ? selfName
@@ -174,13 +178,21 @@ export function AccountMenu({ identity, close }: { identity: Identity; close: ()
                   : identity.name
         }
         email={
-          isWorkspace ? (hidden ? '•'.repeat(8) : workspaceEmail) : cloudOff ? selfHosted : email
+          isWorkspace || desktop
+            ? hidden
+              ? '•'.repeat(8)
+              : workspaceEmail || web('workspace.auth.login')
+            : cloudOff
+              ? selfHosted
+              : email
         }
         avatar={<Avatar identity={identity} hidden={hidden} />}
         items={items}
         labels={{ menu: t('account.menuLabel') }}
-        onUser={isWorkspace ? then(openWorkspaceSettings) : editProfile}
-        userLabel={isWorkspace ? web('workspace.account.title') : t('account.editProfile')}
+        onUser={isWorkspace || desktop ? then(openWorkspaceSettings) : editProfile}
+        userLabel={
+          isWorkspace || desktop ? web('workspace.account.title') : t('account.editProfile')
+        }
       />
     </div>
   )

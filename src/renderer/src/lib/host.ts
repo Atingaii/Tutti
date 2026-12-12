@@ -1,4 +1,5 @@
 import type { HostEvent, HostMethod, HostParams, HostResult } from '@shared/agent-host'
+import { hostConnections } from '@renderer/lib/host-connections'
 import { ARTIFACT_ID, artifactRef } from '@shared/artifacts'
 import { portErrorCode } from '@shared/port-rpc'
 import { DEVICE_ID } from '@shared/remote/device'
@@ -371,7 +372,7 @@ export function hostAt<M extends HostMethod>(
       return result
     })
   }
-  return window.tutti.hosts
+  return hostConnections()
     .request(hostId, method, toHost(method, params, 0))
     .then((result) => fromHost(hostId, method, result) as HostResult<M>)
 }
@@ -812,10 +813,12 @@ export function terminalsAt<M extends TerminalMethod>(
   params: TerminalParams<M>,
 ): Promise<TerminalResult<M>> {
   if (hostId === null) return window.tutti.terminals.request(method, params)
-  return window.tutti.hosts.request(hostId, method, toHost(method, params, 0)).then((result) => {
-    learnTerminals(hostId, result)
-    return result as TerminalResult<M>
-  })
+  return hostConnections()
+    .request(hostId, method, toHost(method, params, 0))
+    .then((result) => {
+      learnTerminals(hostId, result)
+      return result as TerminalResult<M>
+    })
 }
 
 /**

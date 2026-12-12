@@ -1,6 +1,7 @@
 // What the page of a host added over SSH does to it there, over SSH: update Tutti to this
 // computer's version, change the SSH address, reconnect now, and uninstall it while removing it.
 
+import { hostConnections } from '@renderer/lib/host-connections'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ArrowLeft01Icon, Tick02Icon } from '@hugeicons/core-free-icons'
 import type { TFunction } from 'i18next'
@@ -186,7 +187,7 @@ function formatBusyTerminalLabel(
  */
 async function readHostWork(t: TFunction<['settings', 'common']>, id: string): Promise<HostWork> {
   try {
-    const running = (await window.tutti.hosts.request(
+    const running = (await hostConnections().request(
       id,
       'updates.runningWork',
       undefined,

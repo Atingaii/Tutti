@@ -1,3 +1,4 @@
+import { workspaceRequest } from './workspace-request'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
@@ -7,6 +8,7 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  session as workspaceSession,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   shell,
@@ -1466,6 +1468,9 @@ export function registerIpcHandlers({
   })
   registerConfigSyncIpc(handle, configSync)
 
+  handle('workspace:request', 1, (_, input) =>
+    workspaceRequest(input, workspaceSession.fromPartition('persist:tutti-workspace').cookies),
+  )
   handle('hosts:status', 0, () => hostsStatus())
   // Each pairing belongs to the page that pasted its link or typed the SSH address, which alone
   // hears it.

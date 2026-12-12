@@ -91,6 +91,10 @@ async function request(
   body?: object,
   sessionId?: string,
 ): Promise<Response> {
+  if (window.tutti?.workspaceRequest) {
+    const { status, text } = await window.tutti.workspaceRequest({ path, method, body, sessionId })
+    return new Response(text || null, { status })
+  }
   return fetch(`${API}${path}`, {
     method,
     credentials: 'same-origin',

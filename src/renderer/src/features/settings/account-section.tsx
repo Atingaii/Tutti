@@ -1,6 +1,7 @@
 // Settings › Account: the Tutti account this computer signs in to through the system browser, or
 // the hosted web client in this browser.
 
+import { openWorkspaceSettings, useWorkspaceStore } from '@renderer/stores/workspace'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUpRight01Icon, UserIcon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
@@ -45,6 +46,19 @@ type SignedIn = Extract<AccountStatus, { state: 'signed-in' }>
 
 /** The account row; it reads the account again when it shows. */
 export function AccountRow() {
+  const email = useWorkspaceStore((s) => s.email)
+  const { t } = useTranslation('web')
+  if (!window.tutti.workspaceRequest) return <ServiceAccountRow />
+  return (
+    <RowFrame tile={ACCOUNT_TILE} name={t('workspace.account.title')} line={email || 'Tutti'}>
+      <SetButton onClick={openWorkspaceSettings}>
+        {email ? t('workspace.computers.title') : t('workspace.auth.login')}
+      </SetButton>
+    </RowFrame>
+  )
+}
+
+function ServiceAccountRow() {
   const status = useAccountStore((s) => s.status)
   const row = useRef<HTMLDivElement>(null)
   // A click that swaps the row's buttons hands the focus to the next one.

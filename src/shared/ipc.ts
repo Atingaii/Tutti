@@ -722,6 +722,7 @@ export interface IpcInvokeContract {
   }
   'config-sync:restore-snapshot': { args: [snapshotId: string]; result: ConfigSyncState }
   'config-sync:reset-cloud-vault': { args: []; result: ConfigSyncState }
+  'workspace:request': { args: [request: WorkspaceRequest]; result: WorkspaceResponse }
   'hosts:status': { args: []; result: HostsStatus }
   // Pairs with the host of a pasted link, its progress as `hosts:pairing` under the id.
   // When `hostId` is given, only a link for that host is accepted, updating its relay and addresses.
@@ -1095,7 +1096,18 @@ export interface PreloadEventContract {
 }
 
 /** API the preload script exposes to the renderer as `window.tutti`. */
+export interface WorkspaceRequest {
+  path: string
+  method: string
+  body?: object
+  sessionId?: string
+}
+export interface WorkspaceResponse {
+  status: number
+  text: string
+}
 export interface TuttiApi {
+  workspaceRequest?(request: WorkspaceRequest): Promise<WorkspaceResponse>
   /** The system of the device the page runs on, which picks the shortcuts' modifier. */
   platform: Platform
   /** The desktop app's window, or the web client in a browser, which has no main process. */

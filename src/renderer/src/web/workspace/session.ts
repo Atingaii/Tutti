@@ -3,7 +3,7 @@ import type { Hello } from '@shared/remote/protocol'
 import { generateKeyPair, type KeyPair } from '@shared/remote/noise'
 import { currentPrimitives } from '@shared/remote/primitives'
 import { encodeRelayBytes, hostsPath, parseRelayHosts } from '@shared/remote/relay'
-import { workspaceRelayAddress } from '@shared/remote/workspace'
+import { TUTTI_ORIGIN, workspaceRelayAddress } from '@shared/remote/workspace'
 import { unsubscribePush } from '../push'
 import { clearPushStore } from '../push-store'
 import { HOSTED_STORE, run } from '../storage'
@@ -85,6 +85,7 @@ export function signIn(action: AuthAction, credentials: Credentials): Promise<vo
 }
 
 function clearBrowserState(): void {
+  if (window.tutti?.workspaceRequest) return
   for (const kind of ['localStorage', 'sessionStorage'] as const) {
     try {
       window[kind].clear()
@@ -95,6 +96,7 @@ function clearBrowserState(): void {
 }
 
 async function clearNotifications(): Promise<void> {
+  if (window.tutti?.workspaceRequest) return
   const registration = await navigator.serviceWorker?.getRegistration().catch(() => undefined)
   for (const notification of (await registration?.getNotifications().catch(() => [])) ?? []) {
     notification.close()
@@ -201,7 +203,12 @@ export class WorkspaceSession {
   }
 
   addMachine(): ReturnType<typeof issueEnrollment> {
-    return locked(() => issueEnrollment(location.origin, this.identity.sessionId))
+    return locked(() =>
+      issueEnrollment(
+        window.tutti?.workspaceRequest ? TUTTI_ORIGIN : location.origin,
+        this.identity.sessionId,
+      ),
+    )
   }
 
   setUsername(currentPassword: string, username: string): Promise<void> {
@@ -295,7 +302,11 @@ export class WorkspaceSession {
     // The logout broadcast can wake this tab's own account and connection watchers.
     void this.discard()
       .catch(() => {})
-      .finally(() => location.replace(this.signedOut ? '/login' : workspaceHome('session-ended')))
+      .finally(() =>
+        window.tutti?.workspaceRequest
+          ? location.reload()
+          : location.replace(this.signedOut ? '/login' : workspaceHome('session-ended')),
+      )
   }
 
   private discard(): Promise<void> {

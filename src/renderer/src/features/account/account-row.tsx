@@ -41,19 +41,20 @@ export function useAccountShell(): Pick<
   // The standalone web client names its host. The workspace names the signed-in user.
   const plain = isWeb && !isHosted
   const email = useWorkspaceStore((s) => s.email)
-  const name = isWorkspace
-    ? hidden
-      ? MASK
-      : email
-    : plain
-      ? self
-      : cloudOff
-        ? t('account.selfHosted')
-        : !identity.name
-          ? t('account.signedOut')
-          : hidden
-            ? MASK
-            : identity.name
+  const name =
+    isWorkspace || !!window.tutti.workspaceRequest
+      ? hidden
+        ? MASK
+        : email || t('account.signedOut')
+      : plain
+        ? self
+        : cloudOff
+          ? t('account.selfHosted')
+          : !identity.name
+            ? t('account.signedOut')
+            : hidden
+              ? MASK
+              : identity.name
   const person = plain || cloudOff || !identity.name || hidden
   const settingsShortcut = useFormattedShortcut('settings')
 

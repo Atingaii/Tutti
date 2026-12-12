@@ -9,7 +9,7 @@ import { BACKGROUND_PACE_MS, type Hello } from '@shared/remote/protocol'
 import { decodeRelayBytes } from '@shared/remote/relay'
 import { dialRelay } from '@shared/remote/relay-device'
 import { webSocketTransport } from '@shared/remote/websocket-transport'
-import { workspaceRelayAddress } from '@shared/remote/workspace'
+import { TUTTI_ORIGIN, workspaceRelayAddress } from '@shared/remote/workspace'
 import type { TerminalEvent } from '@shared/terminal-host'
 import { computerLabels, type WorkspaceMachine, type WorkspaceSnapshot } from './api'
 import type { WorkspaceSession } from './session'
@@ -23,7 +23,7 @@ export function workspaceDial(
   signal: AbortSignal,
   welcomed: () => boolean,
 ): Dial {
-  const origin = location.origin
+  const origin = window.tutti?.workspaceRequest ? TUTTI_ORIGIN : location.origin
   let firstJoin: number | undefined
   return async () => {
     // A freshly registered browser may reach a computer before its next roster refresh.
@@ -62,7 +62,7 @@ type Peer = {
 // Bridge the account's other computers to the same per-host requests, path mapping and
 // session store used by the desktop client. Only the account roster can introduce a link.
 export function workspacePeers(
-  primary: WorkspaceMachine,
+  primary: WorkspaceMachine | null,
   session: WorkspaceSession,
   key: KeyPair,
   client: Hello['client'],
@@ -72,8 +72,13 @@ export function workspacePeers(
   const peers = new Map<string, Peer>()
   const changed = new Set<Parameters<HostApi['onChanged']>[0]>()
   const sessions = new Set<Parameters<HostApi['onSession']>[0]>()
-  let self: HostsStatus['self'] = { name: primary.name, platform: 'linux', version: '', model: '' }
-  let label = primary.name
+  let self: HostsStatus['self'] = {
+    name: primary?.name ?? '',
+    platform: 'linux',
+    version: '',
+    model: '',
+  }
+  let label = primary?.name ?? ''
   const status = (): HostsStatus => ({
     self,
     hosts: Array.from(peers.values(), (p) => p.status),
@@ -156,7 +161,7 @@ export function workspacePeers(
           deviceName: welcome.device.name,
           connection: {
             state: 'online',
-            relay: location.origin,
+            relay: window.tutti?.workspaceRequest ? TUTTI_ORIGIN : location.origin,
             own: true,
             features: welcome.features,
             ...(welcome.terminal ? { terminal: true } : {}),
@@ -225,8 +230,10 @@ export function workspacePeers(
         machines.delete(machine.id)
       }
     }
-    machines.delete(primary.id)
-    label = labels.get(primary.id) ?? primary.name
+    if (primary) {
+      machines.delete(primary.id)
+      label = labels.get(primary.id) ?? primary.name
+    }
     if (self.name !== label) {
       self = { ...self, name: label }
       dirty = true
@@ -258,17 +265,17 @@ export function workspacePeers(
     { once: true },
   )
 
-  function api(base: HostApi, main: HostLink): HostApi {
+  function api(base: HostApi, main?: HostLink): HostApi {
     session.updateLink = (target) => {
       const matches = (m: WorkspaceMachine) =>
         m.id === target.id &&
         m.hostKey === target.hostKey &&
         m.relayId === target.relayId &&
         m.deviceKey === target.deviceKey
-      if (matches(primary)) return main
+      if (primary && matches(primary)) return main
       return Array.from(peers.values()).find((peer) => matches(peer.machine))?.link
     }
-    main.onState((state) => {
+    main?.onState((state) => {
       if (state.kind !== 'connected') return
       self = { ...self, ...state.welcome.host, name: label }
       publish()
@@ -303,7 +310,7 @@ export function workspacePeers(
         }
       },
       async retry() {
-        if (main.state.kind === 'reconnecting') main.wake()
+        if (main?.state.kind === 'reconnecting') main.wake()
         for (const peer of peers.values()) {
           if (peer.status.connection.state === 'offline') peer.link.wake()
         }

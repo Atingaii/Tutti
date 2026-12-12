@@ -22,7 +22,11 @@ function fail(message) {
 
 const SIGNED_NAMES = /^(latest.*\.yml|install\.sh|kettu-daemon-sha256sums\.txt)$/
 
-const files = process.argv.slice(2)
+const desktop = process.argv[2] === '--desktop'
+const files = process.argv.slice(desktop ? 3 : 2)
+if (desktop && files.some((path) => !['latest-mac.yml', 'latest.yml'].includes(basename(path)))) {
+  fail('The desktop key only signs macOS and Windows feeds')
+}
 if (files.length === 0) fail('Name the files to sign')
 const pem = process.env.UPDATE_SIGNING_KEY ?? ''
 if (!pem.trim()) {
@@ -38,7 +42,7 @@ try {
 }
 if (key.asymmetricKeyType !== 'ed25519') fail('UPDATE_SIGNING_KEY is not an Ed25519 key')
 
-/** @type {{ release: { current: string } }} */
+/** @type {{ release: { current: string }, desktop: { current: string } }} */
 const keys = JSON.parse(
   readFileSync(new URL('../../src/main/update-keys.json', import.meta.url), 'utf8'),
 )
@@ -46,7 +50,9 @@ const current = createPublicKey({
   key: {
     kty: 'OKP',
     crv: 'Ed25519',
-    x: Buffer.from(keys.release.current, 'base64').toString('base64url'),
+    x: Buffer.from(desktop ? keys.desktop.current : keys.release.current, 'base64').toString(
+      'base64url',
+    ),
   },
   format: 'jwk',
 })

@@ -158,6 +158,7 @@ async function fromFiles(files: File[]): Promise<(GrantedAttachment | null)[]> {
 const api: TuttiApi = {
   platform: process.platform,
   client: 'desktop',
+  workspaceRequest: (data) => invoke('workspace:request', data),
   hostPlatform: () => process.platform,
   systemLocale: systemLocale(),
   app: {

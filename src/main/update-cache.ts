@@ -7,9 +7,9 @@ import type { Platform } from '@shared/platform'
 import type { Logger } from './log'
 import { compareVersions } from './update-state'
 
-const UPDATER_CACHE_DIR_NAME = 'kettu-updater'
-// 匹配类似 Kettu-0.1.49-x64-setup.exe / Kettu-0.1.49-arm64-mac.zip / Kettu-0.1.49-arm64.dmg 中的版本号。
-const VERSION_IN_FILENAME = /Kettu-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)-/
+const UPDATER_CACHE_DIR_NAME = 'tutti-updater'
+// 匹配类似 Tutti-0.1.49-x64-setup.exe / Tutti-0.1.49-arm64-mac.zip / Tutti-0.1.49-arm64.dmg 中的版本号。
+const VERSION_IN_FILENAME = /Tutti-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)-/
 
 /** 返回当前平台下 electron-updater 使用的缓存目录。 */
 export function updaterCacheDir(

@@ -4,6 +4,7 @@
 // computer may all use are asked as one, under the batch's combined code. Web clients never approve
 // discovery requests; they only hear when a device joined.
 
+import { hostConnections } from '@renderer/lib/host-connections'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { DEVICE_NAME_CHARS } from '@shared/remote/device'
@@ -53,7 +54,7 @@ const keyOf = (hostId: string | null, requestId: number): string =>
 function answerOn(entry: DiscoveryEntry, add: boolean, name: string): Promise<'gone' | null> {
   const { hostId, requestId } = entry
   if (hostId === null) return window.tutti.remote.answerDiscovery(requestId, add, name)
-  return window.tutti.hosts.request(hostId, 'remote.answerDiscovery', {
+  return hostConnections().request(hostId, 'remote.answerDiscovery', {
     requestId,
     add,
     name,
@@ -164,7 +165,7 @@ export function DiscoveryRequestDialog() {
           discovery: take,
           joined: (hostId, { device }) => joined(hostId, device, hostNamed(hostId) ?? ''),
           opened: (hostId) => {
-            window.tutti.hosts
+            hostConnections()
               .request(hostId, 'remote.pendingDiscovery', undefined)
               .then((pending) => {
                 if (live && pending) take(hostId, pending as DiscoveryRequestEvent)

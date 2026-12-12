@@ -1,4 +1,5 @@
 import { useCallback } from 'react'
+import { hostConnections, isAccountHost } from '@renderer/lib/host-connections'
 import { create } from 'zustand'
 import type { Platform } from '@shared/platform'
 import type { DiscoveredHost, DiscoveredHosts } from '@shared/remote/discovery'
@@ -387,19 +388,21 @@ function noteStatus(status: HostsStatus): void {
 
 /** Follows main's changes; called once at bootstrap. */
 export function initHosts(): void {
-  window.tutti.hosts.onChanged((status) => {
+  hostConnections().onChanged((status) => {
     noteStatus(status)
     if (isWeb || !status.hosts) return
     writeJson(
       KEPT_KEY,
-      status.hosts.map((host) => ({
-        id: host.id,
-        name: hostDisplayName(host),
-        ...(host.displayName && host.displayName !== host.name ? { hostName: host.name } : {}),
-        platform: host.platform,
-        version: host.version,
-        lastOnlineAt: host.lastOnlineAt,
-      })),
+      status.hosts
+        .filter((host) => !isAccountHost(host.id))
+        .map((host) => ({
+          id: host.id,
+          name: hostDisplayName(host),
+          ...(host.displayName && host.displayName !== host.name ? { hostName: host.name } : {}),
+          platform: host.platform,
+          version: host.version,
+          lastOnlineAt: host.lastOnlineAt,
+        })),
     )
   })
 }
@@ -409,7 +412,7 @@ export async function loadHosts(): Promise<void> {
   // The web client reaches only the host that served it.
   if (isWeb) return
   try {
-    noteStatus(await window.tutti.hosts.status())
+    noteStatus(await hostConnections().status())
   } catch (error) {
     console.error('Could not read the hosts', error)
   }

@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { hostConnections } from '@renderer/lib/host-connections'
 import type { HostConnection } from '@shared/remote/hosts'
 import { Button } from '@renderer/components/ui/button'
 import { isWeb, isWorkspace } from '@renderer/lib/platform'
@@ -61,7 +62,7 @@ export function HostAwayAction({
       )
     case 'reconnect':
       return (
-        <Button {...props} onClick={() => void window.tutti.hosts.retry()}>
+        <Button {...props} onClick={() => void hostConnections().retry()}>
           {t('hosts.away.reconnect')}
         </Button>
       )

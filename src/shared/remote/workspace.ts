@@ -5,6 +5,7 @@ export interface WorkspaceBinding {
   relayId: string
 }
 
+export const TUTTI_ORIGIN = 'https://tutti.sparkon.cn'
 export const WORKSPACE_RELAY_PATH = '/workspace/relay'
 
 export function workspaceRelayAddress(origin: string, target: string): string {

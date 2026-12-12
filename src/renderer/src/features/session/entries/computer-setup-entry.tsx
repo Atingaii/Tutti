@@ -1,4 +1,5 @@
 import { productName } from '@renderer/lib/product'
+import { hostConnections } from '@renderer/lib/host-connections'
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   CheckmarkCircle02Icon,
@@ -215,7 +216,7 @@ export const ComputerSetupEntry = memo(function ComputerSetupEntry({
     try {
       if (step === 'enable') {
         if (!isWeb && hostId !== null) {
-          await window.tutti.hosts.request(hostId, 'settings.update', {
+          await hostConnections().request(hostId, 'settings.update', {
             patch: { computerUse: { enabled: true } },
           })
         } else {

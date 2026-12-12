@@ -3,6 +3,7 @@
 // encrypted channel and checks them as its own Settings page does. Another host's part is kept in
 // stores of its own, so the rest of the window never mixes it with this computer's.
 
+import { hostConnections } from '@renderer/lib/host-connections'
 import { createContext, useContext } from 'react'
 import { create, type StoreApi, type UseBoundStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
@@ -482,7 +483,7 @@ type AdminCall = <M extends HostAdminMethod>(
 
 function adminCall(hostId: string): AdminCall {
   return (method, ...params) =>
-    window.tutti.hosts.request(hostId, method, params[0]) as Promise<HostAdminResult<typeof method>>
+    hostConnections().request(hostId, method, params[0]) as Promise<HostAdminResult<typeof method>>
 }
 
 async function done(call: Promise<unknown>): Promise<void> {

@@ -1,0 +1,94 @@
+// Exercise the packaged renderer on a disposable native runner, without a real account or host.
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { glob, mkdir, writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import assert from 'node:assert/strict'
+
+const mac = process.platform === 'darwin'
+const pattern = mac ? 'dist/mac*/Tutti.app/Contents/MacOS/Tutti' : 'dist/win*-unpacked/Tutti.exe'
+const [binary] = await Array.fromAsync(glob(pattern))
+assert(binary, 'Missing packaged desktop app')
+const app = spawn(resolve(binary), ['--remote-debugging-port=9372', '--disable-gpu'], {
+  stdio: 'inherit',
+})
+const deadline = Date.now() + 90000
+async function waitFor(read, description) {
+  while (Date.now() < deadline && app.exitCode === null) {
+    const result = await read()
+    if (result) return result
+    await delay(500)
+  }
+  throw new Error('Failed to open ' + description + ', exit ' + app.exitCode)
+}
+try {
+  const target = await waitFor(async () => {
+    const pages = await fetch('http://127.0.0.1:9372/json/list')
+      .then((res) => res.json())
+      .catch(() => [])
+    return pages.find(
+      ({ type, url }) => type === 'page' && url.startsWith('file:') && url.includes('/index.html'),
+    )
+  }, 'local renderer')
+  const socket = new WebSocket(target.webSocketDebuggerUrl)
+  await once(socket, 'open')
+  let id = 0
+  async function send(method, params = {}) {
+    const next = ++id
+    socket.send(JSON.stringify({ id: next, method, params }))
+    for (;;) {
+      const [event] = await once(socket, 'message', { signal: AbortSignal.timeout(15000) })
+      const response = JSON.parse(event.data)
+      if (response.id !== next) continue
+      assert(!response.error, response.error?.message)
+      return response.result
+    }
+  }
+  async function evaluate(expression) {
+    const result = await send('Runtime.evaluate', {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    })
+    assert(!result.exceptionDetails, result.exceptionDetails?.exception?.description)
+    return result.result.value
+  }
+  await waitFor(() => evaluate("!!document.querySelector('button.ui-as-user')"), 'sidebar')
+  assert.equal(await evaluate('window.tutti.client'), 'desktop')
+  assert.equal(await evaluate('typeof window.require'), 'undefined')
+  assert.equal(
+    await evaluate('window.tutti.app.getInfo().then(info => info.version)'),
+    process.env.VERSION,
+  )
+  await evaluate("document.querySelector('button.ui-as-user').click()")
+  await waitFor(
+    () => evaluate("!!document.querySelector('.tutti-account [role=menuitem]')"),
+    'account menu',
+  )
+  await evaluate("document.querySelector('.tutti-account [role=menuitem]').click()")
+  await waitFor(
+    () => evaluate("!!document.querySelector('input[autocomplete=username]')"),
+    'Tutti sign-in',
+  )
+  assert(await evaluate("!!document.querySelector('input[autocomplete=current-password]')"))
+  await mkdir('screens', { recursive: true })
+  for (const [theme, width, height] of [
+    ['light', 1280, 800],
+    ['dark', 800, 600],
+  ]) {
+    await send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    })
+    await evaluate(`document.documentElement.dataset.theme = '${theme}'`)
+    await delay(500)
+    const { data } = await send('Page.captureScreenshot')
+    await writeFile('screens/' + theme + '.png', Buffer.from(data, 'base64'))
+  }
+  socket.close()
+} finally {
+  if (app.exitCode === null) app.kill()
+}

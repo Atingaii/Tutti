@@ -1,6 +1,7 @@
 // Building and submitting a problem report, shared by the report dialog and the card of a report an
 // agent drafted.
 
+import { hostConnections } from '@renderer/lib/host-connections'
 import type { ReportPrepareResult } from '@shared/ipc'
 import type { HostAdminResult } from '@shared/remote/host-admin'
 import {
@@ -37,7 +38,7 @@ export async function prepare(
   request: ReportRequest,
 ): Promise<{ result: ReportPrepareResult; ref: string | null }> {
   if (hostId === null) return { result: await window.tutti.report.prepare(request), ref: null }
-  const answer = (await window.tutti.hosts.request(hostId, 'host.report', {
+  const answer = (await hostConnections().request(hostId, 'host.report', {
     request,
   })) as HostAdminResult<'host.report'>
   if (!answer.ok) return { result: { ok: false, reason: answer.reason }, ref: null }
@@ -49,7 +50,7 @@ export async function submit(hostId: string | null, bundle: Bundle): Promise<Rep
   if (hostId === null) return window.tutti.report.submit(bundle.report.id)
   if (bundle.ref === null) return { ok: false, reason: 'failed' }
   return reportSubmitResult(
-    await window.tutti.hosts.request(hostId, 'host.submitReport', { ref: bundle.ref }),
+    await hostConnections().request(hostId, 'host.submitReport', { ref: bundle.ref }),
   )
 }
 

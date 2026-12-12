@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.overview
+package cn.sparkon.tutti.ui.overview
 
 import android.content.Context
 import android.net.Uri
@@ -67,57 +67,57 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.BatchPermissionTarget
-import sh.kettu.android.app.HostUiState
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.RequestStore
-import sh.kettu.android.app.SessionAnswers
-import sh.kettu.android.app.SessionRef
-import sh.kettu.android.app.TaskRef
-import sh.kettu.android.app.WaitingRequestEntry
-import sh.kettu.android.app.executeBatchPermissionAnswers
-import sh.kettu.android.theme.AgentMark
-import sh.kettu.android.theme.HostSystemIcon
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.theme.tabular
-import sh.kettu.android.ui.common.AttentionDot
-import sh.kettu.android.ui.common.DropdownMenu
-import sh.kettu.android.ui.common.deliverableFileDisplayName
-import sh.kettu.android.ui.common.openDeliverableFile
-import sh.kettu.android.ui.common.HostLinkVisual
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuSectionHeader
-import sh.kettu.android.ui.common.KettuTag
-import sh.kettu.android.ui.common.LinkConfirmationDialog
-import sh.kettu.android.ui.common.PlanProgressRing
-import sh.kettu.android.ui.common.ProjectIconMark
-import sh.kettu.android.ui.common.TypingDotsCapsule
-import sh.kettu.android.ui.common.WorkflowSegmentedRing
-import sh.kettu.android.ui.home.HomeChild
-import sh.kettu.android.ui.home.HomeNode
-import sh.kettu.android.ui.home.SessionAgentBubble
-import sh.kettu.android.ui.home.buildHostHomeTree
-import sh.kettu.android.ui.home.displayTitle
-import sh.kettu.android.ui.home.formatElapsedSince
-import sh.kettu.android.ui.home.formatRelativeClock
-import sh.kettu.android.ui.home.formatShortAgo
-import sh.kettu.android.ui.home.hostHomeDerivedCache
-import sh.kettu.android.ui.home.isWaitingUser
-import sh.kettu.android.ui.home.isWorking
-import sh.kettu.android.ui.home.projectDisplayName
-import sh.kettu.android.ui.home.toSegmentStates
-import sh.kettu.android.ui.main.SecondaryTopBar
-import sh.kettu.android.ui.requests.NeedItemMark
-import sh.kettu.android.ui.requests.formatCompactRelativeMs
-import sh.kettu.android.ui.requests.rememberGlobalWaitingEntries
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.BatchPermissionTarget
+import cn.sparkon.tutti.app.HostUiState
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.RequestStore
+import cn.sparkon.tutti.app.SessionAnswers
+import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.app.TaskRef
+import cn.sparkon.tutti.app.WaitingRequestEntry
+import cn.sparkon.tutti.app.executeBatchPermissionAnswers
+import cn.sparkon.tutti.theme.AgentMark
+import cn.sparkon.tutti.theme.HostSystemIcon
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.tabular
+import cn.sparkon.tutti.ui.common.AttentionDot
+import cn.sparkon.tutti.ui.common.DropdownMenu
+import cn.sparkon.tutti.ui.common.deliverableFileDisplayName
+import cn.sparkon.tutti.ui.common.openDeliverableFile
+import cn.sparkon.tutti.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuSectionHeader
+import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
+import cn.sparkon.tutti.ui.common.PlanProgressRing
+import cn.sparkon.tutti.ui.common.ProjectIconMark
+import cn.sparkon.tutti.ui.common.TypingDotsCapsule
+import cn.sparkon.tutti.ui.common.WorkflowSegmentedRing
+import cn.sparkon.tutti.ui.home.HomeChild
+import cn.sparkon.tutti.ui.home.HomeNode
+import cn.sparkon.tutti.ui.home.SessionAgentBubble
+import cn.sparkon.tutti.ui.home.buildHostHomeTree
+import cn.sparkon.tutti.ui.home.displayTitle
+import cn.sparkon.tutti.ui.home.formatElapsedSince
+import cn.sparkon.tutti.ui.home.formatRelativeClock
+import cn.sparkon.tutti.ui.home.formatShortAgo
+import cn.sparkon.tutti.ui.home.hostHomeDerivedCache
+import cn.sparkon.tutti.ui.home.isWaitingUser
+import cn.sparkon.tutti.ui.home.isWorking
+import cn.sparkon.tutti.ui.home.projectDisplayName
+import cn.sparkon.tutti.ui.home.toSegmentStates
+import cn.sparkon.tutti.ui.main.SecondaryTopBar
+import cn.sparkon.tutti.ui.requests.NeedItemMark
+import cn.sparkon.tutti.ui.requests.formatCompactRelativeMs
+import cn.sparkon.tutti.ui.requests.rememberGlobalWaitingEntries
 import sh.kettu.kit.client.sessionOutputs
 import sh.kettu.kit.client.task
 import sh.kettu.kit.model.BlockedReason
@@ -234,7 +234,7 @@ internal fun classifyOverviewBucket(
 }
 
 /** 计算主顶栏 Overview 按钮待处理角标数（所有主机 NeedsYou 总和，复用单槽建树缓存）。 */
-internal fun computeOverviewAttentionCount(hosts: List<Pair<sh.kettu.android.app.HostModel, sh.kettu.android.app.HostUiState>>): Int {
+internal fun computeOverviewAttentionCount(hosts: List<Pair<cn.sparkon.tutti.app.HostModel, cn.sparkon.tutti.app.HostUiState>>): Int {
     var count = 0
     for ((host, state) in hosts) {
         count += hostHomeDerivedCache(host, state).overviewAttentionCount

@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.marketplace
+package cn.sparkon.tutti.ui.marketplace
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,18 +46,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.AlertDialog
-import sh.kettu.android.ui.common.KettuSwitch
-import sh.kettu.android.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import sh.kettu.kit.client.addSkill
 import sh.kettu.kit.client.checkSkillUpdates
 import sh.kettu.kit.client.marketplace
@@ -434,7 +434,7 @@ fun MarketSkillDetailScreen(
                                     )
                                     Text(
                                         text = KettuStrings.tf(
-                                            "%@ use Kettu's skills when you run them yourself on %@",
+                                            "%@ use Tutti's skills when you run them yourself on %@",
                                             cliListText,
                                             hostUi.name,
                                         ),

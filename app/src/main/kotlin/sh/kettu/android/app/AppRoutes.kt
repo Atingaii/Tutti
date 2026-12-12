@@ -1,9 +1,9 @@
-package sh.kettu.android.app
+package cn.sparkon.tutti.app
 
 import kotlinx.serialization.Serializable
-import sh.kettu.android.ui.bots.BotPanelSection
-import sh.kettu.android.ui.bots.BotSettingsTab
-import sh.kettu.android.ui.bots.NewBotPrefill
+import cn.sparkon.tutti.ui.bots.BotPanelSection
+import cn.sparkon.tutti.ui.bots.BotSettingsTab
+import cn.sparkon.tutti.ui.bots.NewBotPrefill
 import sh.kettu.kit.model.PermissionScope
 
 /** Top-level navigation tabs matching iOS AppSection order. */

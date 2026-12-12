@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.composer
+package cn.sparkon.tutti.ui.composer
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
@@ -36,11 +36,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
 import sh.kettu.kit.model.QueuedPrompt
 import sh.kettu.kit.model.QueuedPromptPreview
 import sh.kettu.kit.model.canSendNow

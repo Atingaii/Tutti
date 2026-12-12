@@ -1,4 +1,4 @@
-package sh.kettu.android.theme
+package cn.sparkon.tutti.theme
 
 import android.graphics.Color
 import android.os.Build
@@ -33,9 +33,9 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
-import sh.kettu.android.R
-import sh.kettu.android.system.KettuAppIcon
-import sh.kettu.android.ui.common.KettuPressIndication
+import cn.sparkon.tutti.R
+import cn.sparkon.tutti.system.KettuAppIcon
+import cn.sparkon.tutti.ui.common.KettuPressIndication
 
 /** In-app appearance mode (follow system, light, or dark). */
 enum class AppearanceMode(val key: String) {

@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.hosts
+package cn.sparkon.tutti.ui.hosts
 
 import android.Manifest
 import android.content.Intent
@@ -69,34 +69,34 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostManagePage
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.RelayDisplay
-import sh.kettu.android.theme.AgentMark
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.AlertDialog
-import sh.kettu.android.ui.common.ConnectionStatusDot
-import sh.kettu.android.ui.common.DotMatrix
-import sh.kettu.android.ui.common.HostLinkVisual
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuMarkdown
-import sh.kettu.android.ui.common.KettuSectionHeader
-import sh.kettu.android.ui.common.KettuSegmentedControl
-import sh.kettu.android.ui.common.KettuSwitch
-import sh.kettu.android.ui.common.KettuTag
-import sh.kettu.android.ui.common.LinkConfirmationDialog
-import sh.kettu.android.ui.common.ModalBottomSheet
-import sh.kettu.android.ui.common.rememberKettuHaptics
-import sh.kettu.android.ui.requests.formatProblemReportFailure
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostManagePage
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.RelayDisplay
+import cn.sparkon.tutti.theme.AgentMark
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.ConnectionStatusDot
+import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuMarkdown
+import cn.sparkon.tutti.ui.common.KettuSectionHeader
+import cn.sparkon.tutti.ui.common.KettuSegmentedControl
+import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.rememberKettuHaptics
+import cn.sparkon.tutti.ui.requests.formatProblemReportFailure
 import sh.kettu.kit.client.activateProvider
 import sh.kettu.kit.client.addAgent
 import sh.kettu.kit.client.agentEnvironment
@@ -2717,7 +2717,7 @@ private fun HostUpdatesPage(
         checking = true
         error = null
         scope.launch {
-            host.checkForUpdate().onFailure { error = it.message ?: KettuStrings.t("Update check failed") }
+            if (app.account.workspace != null) app.account.check() else host.checkForUpdate().onFailure { error = it.message ?: KettuStrings.t("Update check failed") }
             checking = false
         }
     }
@@ -2752,7 +2752,7 @@ private fun HostUpdatesPage(
             trailing = {
                 HostTopBarIconButton(
                     icon = KettuIcon.Refresh,
-                    enabled = online && !isRestarting && !checking && !actionBusy && details?.updates != false,
+                    enabled = online && !isRestarting && !checking && !actionBusy && (app.account.workspace != null || details?.updates != false),
                     onClick = { triggerCheck() },
                     contentDescription = KettuStrings.t("Check for updates"),
                 )
@@ -2774,20 +2774,46 @@ private fun HostUpdatesPage(
                 }
             }
 
-            if (details?.updates == false) {
+            if (app.account.workspace != null) {
                 item(key = "daemon_updates_card") {
+                    val reports by requireNotNull(app.account.workspace).updates.collectAsState()
+                    val info = host.knownHost.relay?.id?.let { reports[it] }
+                    val zh = KettuStrings.isChinese()
+                    val summary = when (info?.state) {
+                        "current" -> if (zh) "已是最新" else "Up to date"
+                        "pending" -> if (zh) "正在更新，等待重新连接…" else "Updating, waiting for reconnection…"
+                        "failed" -> if (zh) "更新失败，请重试" else "Update failed. Try again."
+                        "deferred" -> if (zh) "电脑忙碌，空闲后重试" else "Will retry when idle"
+                        "available" -> if (info.migration) {
+                            if (zh) "旧域名 · 可迁移" else "Old domain · Migration available"
+                        } else if (zh) "发现新版" else "Update available"
+                        else -> if (zh) "暂时无法获取更新状态" else "Update status unavailable"
+                    }
                     KettuCard(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = KettuStrings.tf("%@ is updated from its terminal", hostUi.name),
-                            style = KettuType.rowTitle,
-                            color = colors.ink,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = KettuStrings.tf("Run kettu update on %@; the daemon restarts by itself.", hostUi.name),
-                            style = KettuType.facts,
-                            color = colors.ink3,
-                        )
+                        Text("Tutti · $summary", style = KettuType.rowTitle, color = colors.ink)
+                        if (info != null && info.state != "current" && info.state != "pending") {
+                            if (info.revision != null) {
+                                Text("${info.revision} → ${info.target}", style = KettuType.facts, color = colors.ink3)
+                            } else {
+                                Text(if (zh) "通过已授权的终端启动签名更新，保留电脑绑定。" else "Starts a signed update through the authorized terminal and keeps this computer paired.", style = KettuType.facts, color = colors.ink3)
+                            }
+                            TextButton(enabled = online && !busy, onClick = {
+                                busy = true
+                                error = null
+                                scope.launch {
+                                    runCatching {
+                                        if (info.revision == null) {
+                                            app.account.bootstrapComputer(info.machineId) { origin, key ->
+                                                startWorkspaceUpgrade(host, origin, key)
+                                            }
+                                        } else app.account.updateComputer(info.machineId)
+                                    }.onFailure {
+                                        error = if (zh) "无法启动更新，请检查连接和终端权限。" else "Could not start the update. Check the connection and terminal access."
+                                    }
+                                    busy = false
+                                }
+                            }) { Text(if (zh) "立即更新" else "Update now") }
+                        }
                     }
                 }
             } else if (isRestarting) {
@@ -2872,7 +2898,7 @@ private fun HostUpdatesPage(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Kettu ${update.current.ifBlank { hostUi.effectiveVersion.orEmpty() }}",
+                                    text = "Tutti ${update.current.ifBlank { hostUi.effectiveVersion.orEmpty() }}",
                                     style = KettuType.rowTitle,
                                     color = colors.ink,
                                 )
@@ -2940,7 +2966,7 @@ private fun HostUpdatesPage(
             }
 
             // 手动检查更新快捷行
-            if (details?.updates != false) {
+            if (app.account.workspace == null && details?.updates != false) {
                 item(key = "check_updates_row") {
                     KettuCard(modifier = Modifier.fillMaxWidth()) {
                         Row(
@@ -3413,7 +3439,7 @@ private fun HostUpdateHostConfirmationSection(
             hostName,
         )
         isMacOS -> KettuStrings.tf(
-            "macOS is asking for administrator authorization to move Kettu into Applications. Approve it on %@ to continue.",
+            "macOS is asking for administrator authorization to move Tutti into Applications. Approve it on %@ to continue.",
             hostName,
         )
         else -> KettuStrings.tf(
@@ -3518,7 +3544,7 @@ private fun HostUpdateBaseStateSection(
                     )
                 } else {
                     val url = st.downloadUrl?.takeIf { it.isNotBlank() }
-                        ?: "https://github.com/KettuAI/Kettu/releases/tag/v${st.version}"
+                        ?: "https://github.com/Atingaii/Tutti/releases/tag/v${st.version}"
                     KettuButton(
                         text = KettuStrings.t("Open download page"),
                         icon = KettuIcon.External,
@@ -4599,7 +4625,7 @@ private fun HostSharingPage(
                                         Spacer(Modifier.height(6.dp))
                                         Text(
                                             text = KettuStrings.tf(
-                                                "Kettu cloud is off on %@, so pages on Kettu cannot be changed here.",
+                                                "Tutti cloud is off on %@, so pages on Tutti cannot be changed here.",
                                                 hostUi.name,
                                             ),
                                             style = KettuType.tag,
@@ -4938,7 +4964,7 @@ private fun HostReportProblemPage(
             val outDir = File(context.cacheDir, "reports").apply { mkdirs() }
             val outFile = File(outDir, "kettu-report-${System.currentTimeMillis()}.zip")
             outFile.writeBytes(report.zip)
-            val uri = FileProvider.getUriForFile(context, "sh.kettu.android.fileprovider", outFile)
+            val uri = FileProvider.getUriForFile(context, "cn.sparkon.tutti.fileprovider", outFile)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/zip"
                 putExtra(Intent.EXTRA_STREAM, uri)
@@ -5001,7 +5027,7 @@ private fun HostReportProblemPage(
                                 compact = true,
                                 onClick = {
                                     val encoded = Uri.encode("Report ID: ${done.id}\nVersion: ${done.version}\nSystem: ${done.system}\n\n$description")
-                                    confirmUrl = "https://github.com/KettuAI/Kettu/issues/new?body=$encoded"
+                                    confirmUrl = "https://github.com/Atingaii/Tutti/issues/new?body=$encoded"
                                 },
                             )
                         }
@@ -5177,12 +5203,12 @@ private fun HostReportProblemPage(
                         Text(
                             text = if (saveOnly) {
                                 KettuStrings.tf(
-                                    "%@ in all. Kettu cloud is off, so the report is only saved or shared locally.",
+                                    "%@ in all. Tutti cloud is off, so the report is only saved or shared locally.",
                                     formatByteSize(pkg.size.toDouble()),
                                 )
                             } else {
                                 KettuStrings.tf(
-                                    "%@ in all. Sending uses %@'s Kettu account; sharing hands you the file.",
+                                    "%@ in all. Sending uses %@'s Tutti account; sharing hands you the file.",
                                     formatByteSize(pkg.size.toDouble()),
                                     hostUi.name,
                                 )

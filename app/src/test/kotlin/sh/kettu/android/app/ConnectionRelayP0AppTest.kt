@@ -1,4 +1,4 @@
-package sh.kettu.android.app
+package cn.sparkon.tutti.app
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -13,11 +13,11 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.ui.hosts.describeAccountPairFailure
-import sh.kettu.android.ui.hosts.describePairingCodeRoute
-import sh.kettu.android.ui.hosts.pairedDeviceIcon
-import sh.kettu.android.ui.hosts.pairedDeviceKindLabel
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.ui.hosts.describeAccountPairFailure
+import cn.sparkon.tutti.ui.hosts.describePairingCodeRoute
+import cn.sparkon.tutti.ui.hosts.pairedDeviceIcon
+import cn.sparkon.tutti.ui.hosts.pairedDeviceKindLabel
 import sh.kettu.kit.core.HostChannel
 import sh.kettu.kit.core.HostEvent
 import sh.kettu.kit.core.KettuJson

@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.bots
+package cn.sparkon.tutti.ui.bots
 
 import android.content.Context
 import android.content.Intent
@@ -41,17 +41,17 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuSwitch
-import sh.kettu.android.ui.common.ModalBottomSheet
-import sh.kettu.android.ui.common.rememberKettuHaptics
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.rememberKettuHaptics
 import sh.kettu.kit.model.BotExportResult
 import sh.kettu.kit.model.BotView
 import java.io.File

@@ -1,8 +1,8 @@
-package sh.kettu.android.ui.bots
+package cn.sparkon.tutti.ui.bots
 
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.NeedBot
-import sh.kettu.android.app.SessionAnswers
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.NeedBot
+import cn.sparkon.tutti.app.SessionAnswers
 import sh.kettu.kit.core.HostRpcException
 import sh.kettu.kit.model.BotGrantLevel
 import sh.kettu.kit.model.BotPermissionMode

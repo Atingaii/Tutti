@@ -1,12 +1,12 @@
-package sh.kettu.android.ui.main
+package cn.sparkon.tutti.ui.main
 
 import androidx.activity.BackEventCompat
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.AppSection
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.AppSection
 
 /**
  * Identity of a single layer rendered in [PhoneMainShell]'s 2-layer navigation stack.

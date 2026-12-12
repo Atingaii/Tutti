@@ -1,4 +1,4 @@
-package sh.kettu.android.macrobenchmark
+package cn.sparkon.tutti.macrobenchmark
 
 import android.content.res.Resources
 import android.os.SystemClock
@@ -12,7 +12,7 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.sign
 
-internal const val PACKAGE = "sh.kettu.android"
+internal const val PACKAGE = "cn.sparkon.tutti"
 
 /** The sections the app traces, by the names its `Traces` gives them. */
 internal const val START_APP = "Start app"

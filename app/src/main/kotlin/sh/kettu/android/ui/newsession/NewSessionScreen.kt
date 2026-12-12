@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.newsession
+package cn.sparkon.tutti.ui.newsession
 
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
@@ -90,69 +90,69 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostManagePage
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.MarketTabKind
-import sh.kettu.android.app.NewSessionTarget
-import sh.kettu.android.app.SessionRef
-import sh.kettu.android.app.TaskRef
-import sh.kettu.android.theme.AgentMark
-import sh.kettu.android.theme.KettuBrandIcon
-import sh.kettu.android.theme.HostSystemIcon
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.ConnectionStatusDot
-import sh.kettu.android.ui.common.HostFolderBrowserSheet
-import sh.kettu.android.ui.common.HostLinkVisual
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuGlassIconButton
-import sh.kettu.android.ui.common.KettuSectionHeader
-import sh.kettu.android.ui.common.KettuSegmentedControl
-import sh.kettu.android.ui.common.KettuSwitch
-import sh.kettu.android.ui.common.LocalKettuHazeState
-import sh.kettu.android.ui.common.ProjectIconMark
-import sh.kettu.android.ui.common.KettuTag
-import sh.kettu.android.ui.common.ModalBottomSheet
-import sh.kettu.android.ui.common.kettuHazeSource
-import sh.kettu.android.ui.common.kettuPressScale
-import sh.kettu.android.ui.common.rememberKettuHazeState
-import sh.kettu.android.ui.composer.AttachmentPickMode
-import sh.kettu.android.ui.composer.ComposerAttachmentCardsStrip
-import sh.kettu.android.ui.composer.ComposerBottomBackdrop
-import sh.kettu.android.ui.composer.ComposerModeIconButton
-import sh.kettu.android.ui.composer.ComposerPlusButton
-import sh.kettu.android.ui.composer.ComposerSendFace
-import sh.kettu.android.ui.composer.HorizontalFitOrCompact
-import sh.kettu.android.ui.composer.InlineSlashCommandPopup
-import sh.kettu.android.ui.composer.KettuGlassComposerTray
-import sh.kettu.android.ui.composer.MAX_ATTACHMENTS_PER_MESSAGE
-import sh.kettu.android.ui.composer.MAX_PROMPT_BYTES
-import sh.kettu.android.ui.composer.ModelComposerPill
-import sh.kettu.android.ui.composer.PermissionModeSheet
-import sh.kettu.android.ui.composer.PlusSheetActionRow
-import sh.kettu.android.ui.composer.SendFace
-import sh.kettu.android.ui.composer.SlashCommandsSheet
-import sh.kettu.android.ui.composer.applySlashCommandSelection
-import sh.kettu.android.ui.composer.estimatePromptBytes
-import sh.kettu.android.ui.composer.filterSlashCommands
-import sh.kettu.android.ui.composer.findActiveSlashTrigger
-import sh.kettu.android.ui.composer.pickMode
-import sh.kettu.android.ui.composer.programmaticDraftValue
-import sh.kettu.android.ui.composer.readUriAttachment
-import sh.kettu.android.ui.composer.rememberCameraAttachmentPicker
-import sh.kettu.android.ui.composer.rememberMultiAttachmentPickers
-import sh.kettu.android.ui.home.displayTitle
-import sh.kettu.android.ui.home.formatShortAgo
-import sh.kettu.android.ui.home.greetingForNow
-import sh.kettu.android.ui.home.projectDisplayName
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostManagePage
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.MarketTabKind
+import cn.sparkon.tutti.app.NewSessionTarget
+import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.app.TaskRef
+import cn.sparkon.tutti.theme.AgentMark
+import cn.sparkon.tutti.theme.KettuBrandIcon
+import cn.sparkon.tutti.theme.HostSystemIcon
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.ConnectionStatusDot
+import cn.sparkon.tutti.ui.common.HostFolderBrowserSheet
+import cn.sparkon.tutti.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuGlassIconButton
+import cn.sparkon.tutti.ui.common.KettuSectionHeader
+import cn.sparkon.tutti.ui.common.KettuSegmentedControl
+import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.LocalKettuHazeState
+import cn.sparkon.tutti.ui.common.ProjectIconMark
+import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.kettuHazeSource
+import cn.sparkon.tutti.ui.common.kettuPressScale
+import cn.sparkon.tutti.ui.common.rememberKettuHazeState
+import cn.sparkon.tutti.ui.composer.AttachmentPickMode
+import cn.sparkon.tutti.ui.composer.ComposerAttachmentCardsStrip
+import cn.sparkon.tutti.ui.composer.ComposerBottomBackdrop
+import cn.sparkon.tutti.ui.composer.ComposerModeIconButton
+import cn.sparkon.tutti.ui.composer.ComposerPlusButton
+import cn.sparkon.tutti.ui.composer.ComposerSendFace
+import cn.sparkon.tutti.ui.composer.HorizontalFitOrCompact
+import cn.sparkon.tutti.ui.composer.InlineSlashCommandPopup
+import cn.sparkon.tutti.ui.composer.KettuGlassComposerTray
+import cn.sparkon.tutti.ui.composer.MAX_ATTACHMENTS_PER_MESSAGE
+import cn.sparkon.tutti.ui.composer.MAX_PROMPT_BYTES
+import cn.sparkon.tutti.ui.composer.ModelComposerPill
+import cn.sparkon.tutti.ui.composer.PermissionModeSheet
+import cn.sparkon.tutti.ui.composer.PlusSheetActionRow
+import cn.sparkon.tutti.ui.composer.SendFace
+import cn.sparkon.tutti.ui.composer.SlashCommandsSheet
+import cn.sparkon.tutti.ui.composer.applySlashCommandSelection
+import cn.sparkon.tutti.ui.composer.estimatePromptBytes
+import cn.sparkon.tutti.ui.composer.filterSlashCommands
+import cn.sparkon.tutti.ui.composer.findActiveSlashTrigger
+import cn.sparkon.tutti.ui.composer.pickMode
+import cn.sparkon.tutti.ui.composer.programmaticDraftValue
+import cn.sparkon.tutti.ui.composer.readUriAttachment
+import cn.sparkon.tutti.ui.composer.rememberCameraAttachmentPicker
+import cn.sparkon.tutti.ui.composer.rememberMultiAttachmentPickers
+import cn.sparkon.tutti.ui.home.displayTitle
+import cn.sparkon.tutti.ui.home.formatShortAgo
+import cn.sparkon.tutti.ui.home.greetingForNow
+import cn.sparkon.tutti.ui.home.projectDisplayName
 import sh.kettu.kit.client.addAttachment
 import sh.kettu.kit.client.addProject
 import sh.kettu.kit.client.dismissStar
@@ -1109,14 +1109,14 @@ fun NewSessionScreen(
                                                 runCatching {
                                                     selectedHost.client.starOpened()
                                                     CustomTabsIntent.Builder().build()
-                                                        .launchUrl(context, Uri.parse("https://github.com/KettuAI/Kettu"))
+                                                        .launchUrl(context, Uri.parse("https://github.com/Atingaii/Tutti"))
                                                 }
                                             }
                                     } else {
                                         runCatching { selectedHost.client.starOpened() }
                                         runCatching {
                                             CustomTabsIntent.Builder().build()
-                                                .launchUrl(context, Uri.parse("https://github.com/KettuAI/Kettu"))
+                                                .launchUrl(context, Uri.parse("https://github.com/Atingaii/Tutti"))
                                         }
                                         app.dismissStar()
                                     }
@@ -1396,7 +1396,7 @@ fun NewSessionScreen(
                                     .background(colors.inkFill),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                sh.kettu.android.ui.common.DotMatrix(
+                                cn.sparkon.tutti.ui.common.DotMatrix(
                                     size = 14.dp,
                                     color = colors.onFill,
                                     animated = true,
@@ -2557,7 +2557,7 @@ private fun AgentOptionsSheetContent(
                         )
                         Text(
                             text = KettuStrings.t(
-                                "Not available for this model. Switch to a Codex model that supports speed tiers, or update Kettu on your computer.",
+                                "Not available for this model. Switch to a Codex model that supports speed tiers, or update Tutti on your computer.",
                             ),
                             style = KettuType.facts,
                             color = colors.ink3,

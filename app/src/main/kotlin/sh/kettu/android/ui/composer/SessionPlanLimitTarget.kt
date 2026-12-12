@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.composer
+package cn.sparkon.tutti.ui.composer
 
 import sh.kettu.kit.model.AgentOptions
 import sh.kettu.kit.model.AgentStatus

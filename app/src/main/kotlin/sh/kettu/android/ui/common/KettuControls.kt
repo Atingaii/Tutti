@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.common
+package cn.sparkon.tutti.ui.common
 
 import android.content.Context
 import android.os.SystemClock
@@ -109,12 +109,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.theme.tabular
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.tabular
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt

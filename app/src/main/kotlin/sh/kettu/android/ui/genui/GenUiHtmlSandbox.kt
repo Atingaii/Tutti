@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.genui
+package cn.sparkon.tutti.ui.genui
 
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
@@ -27,8 +27,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.serialization.json.JsonObject
-import sh.kettu.android.theme.KettuColors
-import sh.kettu.android.theme.Palette
+import cn.sparkon.tutti.theme.KettuColors
+import cn.sparkon.tutti.theme.Palette
 import sh.kettu.kit.core.KettuJson
 import sh.kettu.kit.core.obj
 import sh.kettu.kit.core.str

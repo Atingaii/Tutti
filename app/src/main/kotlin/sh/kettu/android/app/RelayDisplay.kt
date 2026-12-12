@@ -1,6 +1,6 @@
-package sh.kettu.android.app
+package cn.sparkon.tutti.app
 
-import sh.kettu.android.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.HostLinkVisual
 import sh.kettu.kit.model.RelayRegionStatus
 import sh.kettu.kit.remote.HostReach
 import sh.kettu.kit.remote.HostRelayPreference

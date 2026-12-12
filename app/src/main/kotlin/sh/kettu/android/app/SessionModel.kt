@@ -1,4 +1,4 @@
-package sh.kettu.android.app
+package cn.sparkon.tutti.app
 
 import androidx.compose.runtime.Stable
 import kotlinx.coroutines.CancellationException
@@ -16,11 +16,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import sh.kettu.android.system.Traces
-import sh.kettu.android.ui.composer.formatAttachmentBatchError
-import sh.kettu.android.ui.composer.planAttachmentBatch
-import sh.kettu.android.ui.session.ComposeSessionDisclosures
-import sh.kettu.android.ui.session.createImageThumbnailDataUrl
+import cn.sparkon.tutti.system.Traces
+import cn.sparkon.tutti.ui.composer.formatAttachmentBatchError
+import cn.sparkon.tutti.ui.composer.planAttachmentBatch
+import cn.sparkon.tutti.ui.session.ComposeSessionDisclosures
+import cn.sparkon.tutti.ui.session.createImageThumbnailDataUrl
 import sh.kettu.kit.client.addAttachment
 import sh.kettu.kit.client.applySessionMcp
 import sh.kettu.kit.client.context

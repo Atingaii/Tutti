@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.newsession
+package cn.sparkon.tutti.ui.newsession
 
 import android.content.Context
 import kotlinx.coroutines.CancellationException
@@ -14,15 +14,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.SharedFile
-import sh.kettu.android.share.discard
-import sh.kettu.android.share.read
-import sh.kettu.android.ui.composer.EMBED_TEXT_MAX_BYTES
-import sh.kettu.android.ui.composer.MAX_ATTACHMENTS_PER_MESSAGE
-import sh.kettu.android.ui.composer.isTextAttachmentMimeType
-import sh.kettu.android.ui.composer.planAttachmentBatch
-import sh.kettu.android.ui.session.createImageThumbnailDataUrl
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.SharedFile
+import cn.sparkon.tutti.share.discard
+import cn.sparkon.tutti.share.read
+import cn.sparkon.tutti.ui.composer.EMBED_TEXT_MAX_BYTES
+import cn.sparkon.tutti.ui.composer.MAX_ATTACHMENTS_PER_MESSAGE
+import cn.sparkon.tutti.ui.composer.isTextAttachmentMimeType
+import cn.sparkon.tutti.ui.composer.planAttachmentBatch
+import cn.sparkon.tutti.ui.session.createImageThumbnailDataUrl
 import sh.kettu.kit.model.Attachment
 import java.io.File
 import java.util.Locale
@@ -161,7 +161,7 @@ internal class NewSessionAttachmentsController(
     @Volatile
     private var disposed: Boolean = false
 
-    /** Imports files passed through [sh.kettu.android.app.NewSessionTarget.sharedFiles] idempotently. */
+    /** Imports files passed through [cn.sparkon.tutti.app.NewSessionTarget.sharedFiles] idempotently. */
     fun importSharedFiles(files: List<SharedFile>) {
         if (disposed || files.isEmpty()) return
         val fresh = files.filter { importedSharedPaths.add(it.path) }

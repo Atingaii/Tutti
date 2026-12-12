@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.composer
+package cn.sparkon.tutti.ui.composer
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -13,8 +13,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.bottomSafeResidualPadding
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.bottomSafeResidualPadding
 
 /**
  * Shared bottom translucent fade backdrop behind floating Liquid Glass composer trays and request

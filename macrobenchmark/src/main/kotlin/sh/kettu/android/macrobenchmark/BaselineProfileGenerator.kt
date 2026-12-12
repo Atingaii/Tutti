@@ -1,4 +1,4 @@
-package sh.kettu.android.macrobenchmark
+package cn.sparkon.tutti.macrobenchmark
 
 import androidx.benchmark.macro.junit4.BaselineProfileRule
 import org.junit.Rule

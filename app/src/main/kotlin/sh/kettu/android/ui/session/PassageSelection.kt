@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.session
+package cn.sparkon.tutti.ui.session
 
 import android.content.ClipboardManager
 import android.view.ActionMode
@@ -19,7 +19,7 @@ import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
-import sh.kettu.android.app.KettuStrings
+import cn.sparkon.tutti.app.KettuStrings
 
 /** What a reply's text selection offers beside Copy: Reply and Side chat, each given the selected text. */
 internal class PassageActions(

@@ -1,9 +1,9 @@
-package sh.kettu.android.ui.home
+package cn.sparkon.tutti.ui.home
 
 import androidx.compose.runtime.Immutable
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.HostUiState
-import sh.kettu.android.app.KettuStrings
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.HostUiState
+import cn.sparkon.tutti.app.KettuStrings
 import sh.kettu.kit.model.LastTurn
 import sh.kettu.kit.model.Project
 import sh.kettu.kit.model.ProjectIcon
@@ -256,7 +256,7 @@ internal class HostHomeDerivedCache(
     }
 
     val overviewReadyCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        tree.count { sh.kettu.android.ui.overview.classifyOverviewBucket(it) == sh.kettu.android.ui.overview.OverviewBucket.Ready }
+        tree.count { cn.sparkon.tutti.ui.overview.classifyOverviewBucket(it) == cn.sparkon.tutti.ui.overview.OverviewBucket.Ready }
     }
 
     val runningCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) {

@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.session
+package cn.sparkon.tutti.ui.session
 
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable

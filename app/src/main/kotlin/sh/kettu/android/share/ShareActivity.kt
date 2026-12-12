@@ -1,4 +1,4 @@
-package sh.kettu.android.share
+package cn.sparkon.tutti.share
 
 import android.app.Application
 import android.content.Intent
@@ -54,27 +54,27 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import sh.kettu.android.app.AppLockGate
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.KettuApplication
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.MainActivity
-import sh.kettu.android.app.NewSessionTarget
-import sh.kettu.android.app.SessionRef
-import sh.kettu.android.theme.AgentMark
-import sh.kettu.android.theme.HostSystemIcon
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuTheme
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.theme.SystemBarsFollowTheme
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuSegmentedControl
-import sh.kettu.android.ui.settings.createSecureScreenObserver
+import cn.sparkon.tutti.app.AppLockGate
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.KettuApplication
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.MainActivity
+import cn.sparkon.tutti.app.NewSessionTarget
+import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.theme.AgentMark
+import cn.sparkon.tutti.theme.HostSystemIcon
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuTheme
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.SystemBarsFollowTheme
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuSegmentedControl
+import cn.sparkon.tutti.ui.settings.createSecureScreenObserver
 
 /**
  * System share target (Android counterpart of the iOS KettuShare extension).

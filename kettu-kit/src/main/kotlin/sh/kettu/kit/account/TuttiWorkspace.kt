@@ -1,0 +1,161 @@
+package sh.kettu.kit.account
+
+import java.io.IOException
+import java.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import sh.kettu.kit.remote.DeviceKeyStore
+import sh.kettu.kit.remote.HostRelay
+import sh.kettu.kit.remote.KnownHost
+import sh.kettu.kit.remote.KnownHostStore
+
+/** The account cookie stays in the encrypted account store. Only relay grants leave this client. */
+class TuttiWorkspace(private val device: DeviceKeyStore, private val hosts: KnownHostStore) {
+    companion object {
+        const val ORIGIN = "https://tutti.sparkon.cn"
+        private const val COOKIE = "__Host-tutti-workspace"
+    }
+
+    class Failure(val status: Int, val reason: String) : IOException(reason)
+    data class Update(val machineId: String, val revision: Long?, val target: Long, val migration: Boolean, val state: String)
+    internal data class Directory(
+        val owner: SignedInAccount,
+        val machines: List<KnownHost>,
+        val ids: Map<String, String>,
+        val updates: Map<String, Update>,
+    )
+    private val reports = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Update>>(emptyMap())
+    val updates: kotlinx.coroutines.flow.StateFlow<Map<String, Update>> = reports
+
+    internal fun clear() { reports.value = emptyMap() }
+
+    internal suspend fun update(session: String, id: String) {
+        request("update-computer", session, mapOf("id" to id))
+    }
+
+    internal suspend fun bootstrap(session: String, id: String, start: suspend (String, String) -> Unit) {
+        val reply = request("update-computer", session, mapOf("id" to id, "legacy" to "terminal"))
+        val job = reply["job"]?.jsonPrimitive?.content ?: return
+        try {
+            start(reply.getValue("origin").jsonPrimitive.content, reply.getValue("key").jsonPrimitive.content)
+        } catch (failure: Throwable) {
+            withContext(kotlinx.coroutines.NonCancellable) {
+                runCatching { request("update-computer", session, mapOf("id" to id, "failed" to job)) }
+            }
+            throw failure
+        }
+    }
+
+    private val http = OkHttpClient.Builder()
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+
+    private suspend fun request(
+        path: String,
+        session: String? = null,
+        fields: Map<String, String>? = null,
+        method: String = "POST",
+        onCookie: ((String) -> Unit)? = null,
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(ORIGIN + "/api/workspace" + if (path.isEmpty()) "" else "/$path")
+            .header("Accept", "application/json")
+            .header("Origin", ORIGIN)
+            .header("User-Agent", "Tutti/1 (Android Mobile)")
+        if (session != null) {
+            val (id, cookie) = session.split(':', limit = 2)
+            require(id.matches(Regex("[A-Za-z0-9_-]{1,64}")) && cookie.matches(Regex("[A-Za-z0-9_-]{43}")))
+            req.header("Cookie", "$COOKIE=$cookie").header("X-Tutti-Session", id)
+        }
+        if (fields != null) {
+            val json = buildJsonObject { fields.forEach { (name, value) -> put(name, value) } }
+            req.method(method, json.toString().toRequestBody("application/json".toMediaType()))
+        }
+        http.newCall(req.build()).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val code = runCatching { Json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
+                throw Failure(response.code, code ?: "unavailable")
+            }
+            val result = Json.parseToJsonElement(body).jsonObject
+            if (onCookie != null) {
+                val cookie = response.headers("Set-Cookie").single { it.startsWith("$COOKIE=") }
+                    .substringBefore(';').substringAfter('=')
+                onCookie(result.getValue("sessionId").jsonPrimitive.content + ":" + cookie)
+            }
+            result
+        }
+    }
+
+    suspend fun sendCode(email: String, reset: Boolean, language: String): String {
+        val purpose = if (reset) "reset" else "signup"
+        val ticket = request("mobile-ticket", fields = mapOf("email" to email, "purpose" to purpose))
+        return request(if (reset) "reset-code" else "registration-code",
+            fields = mapOf("email" to email, "language" to language, "mobileTicket" to ticket.getValue("ticket").jsonPrimitive.content)
+        ).getValue("challengeId").jsonPrimitive.content
+    }
+
+    suspend fun reset(fields: Map<String, String>) {
+        request("reset-password", fields = fields)
+    }
+
+    internal suspend fun login(register: Boolean, fields: Map<String, String>): String {
+        var session = ""
+        request(if (register) "register" else "login", fields = fields) { session = it }
+        return session
+    }
+
+    internal suspend fun revoke(session: String) {
+        request("logout", session, emptyMap())
+    }
+
+    internal suspend fun grant(session: String): RelayToken {
+        val result = request("relay-token", session, emptyMap())
+        return RelayToken(result.getValue("token").jsonPrimitive.content, result.getValue("expiresAt").jsonPrimitive.long)
+    }
+
+    internal suspend fun enroll(session: String): String {
+        val result = request("enrollments", session, emptyMap())
+        return result.getValue("token").jsonPrimitive.content
+    }
+
+    internal suspend fun directory(session: String, bind: Boolean): Directory {
+        if (bind) {
+            val key = Base64.getUrlEncoder().withoutPadding().encodeToString(device.key().publicKey)
+            request("device-key", session, mapOf("key" to key), "PUT")
+        }
+        val result = request("", session)
+        check(result.getValue("sessionId").jsonPrimitive.content == session.substringBefore(':'))
+        val profile = result.getValue("account").jsonObject
+        val owner = AccountProfile(profile.getValue("id").jsonPrimitive.content,
+            profile.getValue("email").jsonPrimitive.content, profile["username"]?.jsonPrimitive?.contentOrNull)
+        val ids = mutableMapOf<String, String>()
+        val updates = mutableMapOf<String, Update>()
+        val machines = result.getValue("machines").jsonArray.map { item ->
+            val row = item.jsonObject
+            val relayId = row.getValue("relayId").jsonPrimitive.content
+            val key = Base64.getUrlDecoder().decode(row.getValue("hostKey").jsonPrimitive.content)
+            require(key.size == 32 && relayId.matches(Regex("[a-z2-7]{26}")))
+            val id = row.getValue("id").jsonPrimitive.content
+            ids[relayId] = id
+            val report = result["updates"]?.jsonObject?.get(id)?.jsonObject
+            if (report != null) {
+                updates[relayId] = Update(id, report["revision"]?.jsonPrimitive?.longOrNull,
+                    report.getValue("target").jsonPrimitive.long,
+                    report.getValue("migration").jsonPrimitive.boolean,
+                    report.getValue("state").jsonPrimitive.content)
+            }
+            KnownHost(name = row.getValue("name").jsonPrimitive.content, publicKey = key,
+                platform = "linux", relay = HostRelay(relayId, listOf(ORIGIN)), accountId = owner.id)
+        }
+        return Directory(SignedInAccount(owner, "none"), machines, ids, updates)
+    }
+
+    internal fun apply(directory: Directory) {
+        reports.value = directory.updates
+        hosts.syncWorkspace(directory.owner.profile.id, directory.machines)
+    }
+}

@@ -182,12 +182,15 @@ object Relay {
     }
 
     /** 设备连接指定主机 ID 的中继路径。 */
+    fun route(origin: String, path: String): String =
+        if (origin == sh.kettu.kit.account.TuttiWorkspace.ORIGIN) "/workspace/relay$path" else path
+
     fun connectPath(id: String): String = "/v1/hosts/$id/connect"
 
     /** 将中继 http(s) 源地址与路径拼接为 ws(s) URL。 */
     fun socketUrl(origin: String, path: String): String? {
         if (!origin.startsWith("http://") && !origin.startsWith("https://")) return null
-        return "ws" + origin.drop(4) + path
+        return "ws" + origin.drop(4) + route(origin, path)
     }
 
     /** Whether a host relay address is run by the owner rather than trusted under `main`. */

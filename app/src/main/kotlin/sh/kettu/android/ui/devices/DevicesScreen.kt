@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.devices
+package cn.sparkon.tutti.ui.devices
 
 import android.content.ContentValues
 import android.content.Context
@@ -79,20 +79,20 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.SessionRef
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.AllowLandscapeEffect
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuTag
-import sh.kettu.android.ui.main.SecondaryTopBar
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AllowLandscapeEffect
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.main.SecondaryTopBar
 import sh.kettu.kit.core.str
 import sh.kettu.kit.model.MobileDevice
 import sh.kettu.kit.model.MobileDeviceAcks
@@ -1072,7 +1072,7 @@ private suspend fun saveScreenshotToGallery(context: Context, deviceName: String
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                 put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Kettu")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Tutti")
             }
             val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
             if (uri != null) {

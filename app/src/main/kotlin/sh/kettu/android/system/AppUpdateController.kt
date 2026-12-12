@@ -1,4 +1,4 @@
-package sh.kettu.android.system
+package cn.sparkon.tutti.system
 
 import android.content.Context
 import android.content.Intent
@@ -23,8 +23,8 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import sh.kettu.android.BuildConfig
-import sh.kettu.android.app.KettuStrings
+import cn.sparkon.tutti.BuildConfig
+import cn.sparkon.tutti.app.KettuStrings
 import sh.kettu.kit.update.AndroidReleaseInfo
 import sh.kettu.kit.update.AppUpdateHelper
 import java.io.File
@@ -115,7 +115,7 @@ private data class DownloadCancellationSnapshot(
 
 /**
  * In-app Android update controller:
- * - Throttled automatic (6h) and manual checks against `https://download.kettu.sh/android/latest.json`;
+ * - Throttled automatic (6h) and manual checks against `https://tutti.sparkon.cn/workspace/android/latest.json`;
  * - Streaming APK download with progress updates and strict SHA-256 verification;
  * - Android 8.0+ unknown-source install permission flow with automatic resume;
  * - Cleanup of stale cached APKs and cancelled `.apk.part` temporary files.
@@ -189,8 +189,8 @@ class AppUpdateController internal constructor(
                 updatesDir.listFiles()?.forEach { file ->
                     if (file.name.endsWith(".part") && file != activePart) {
                         file.delete()
-                    } else if (file.name.startsWith("Kettu-") && file.name.endsWith(".apk")) {
-                        val ver = file.name.removePrefix("Kettu-").removeSuffix(".apk")
+                    } else if (file.name.startsWith("Tutti-") && file.name.endsWith(".apk")) {
+                        val ver = file.name.removePrefix("Tutti-").removeSuffix(".apk")
                         if (!AppUpdateHelper.isNewer(ver, current)) {
                             file.delete()
                         }
@@ -319,7 +319,7 @@ class AppUpdateController internal constructor(
         if (release.sha256.isNullOrBlank()) {
             val snapshot = abortActiveDownload {
                 _state.value = AppUpdateState.Failed(
-                    message = KettuStrings.t("Missing SHA-256 checksum for this release. Try again later or download from kettu.sh."),
+                    message = KettuStrings.t("Missing SHA-256 checksum for this release. Try again later or download from tutti.sparkon.cn."),
                     release = release,
                 )
             }
@@ -340,7 +340,7 @@ class AppUpdateController internal constructor(
             try {
                 if (!isCurrentGeneration(generation) || !coroutineContext.isActive) return@launch
 
-                val targetApk = File(updatesDir, "Kettu-${release.version}.apk")
+                val targetApk = File(updatesDir, "Tutti-${release.version}.apk")
                 // Reuse an already-downloaded APK if its SHA-256 still matches.
                 val cachedOk = withContext(ioDispatcher) {
                     if (!isCurrentGeneration(generation) || !coroutineContext.isActive) return@withContext false
@@ -370,7 +370,7 @@ class AppUpdateController internal constructor(
                 }
 
                 val downloadResult = withContext(ioDispatcher) {
-                    val partFile = File(updatesDir, "Kettu-${release.version}-$generation.apk.part")
+                    val partFile = File(updatesDir, "Tutti-${release.version}-$generation.apk.part")
                     var completed = false
                     var call: Call? = null
                     try {

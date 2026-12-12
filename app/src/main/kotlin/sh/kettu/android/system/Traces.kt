@@ -1,4 +1,4 @@
-package sh.kettu.android.system
+package cn.sparkon.tutti.system
 
 import android.os.Build
 import android.os.Trace

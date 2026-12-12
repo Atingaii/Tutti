@@ -1,4 +1,4 @@
-package sh.kettu.android.app
+package cn.sparkon.tutti.app
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -14,8 +14,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import sh.kettu.android.ui.hosts.formatDevicePlatformLabel
-import sh.kettu.android.ui.hosts.formatPairingCountdown
+import cn.sparkon.tutti.ui.hosts.formatDevicePlatformLabel
+import cn.sparkon.tutti.ui.hosts.formatPairingCountdown
 import sh.kettu.kit.core.HostRpcException
 import sh.kettu.kit.model.DiscoveryConfirm
 import sh.kettu.kit.model.DiscoveryRequestEvent

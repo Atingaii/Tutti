@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.main
+package cn.sparkon.tutti.ui.main
 
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.background
@@ -23,80 +23,80 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.AppSection
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.SessionPanelKind
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.artifacts.ArtifactViewerScreen
-import sh.kettu.android.ui.artifacts.ArtifactsTabScreen
-import sh.kettu.android.ui.artifacts.SessionArtifactsPanelScreen
-import sh.kettu.android.ui.board.BoardPanelScreen
-import sh.kettu.android.ui.board.ModelRequestsPanelScreen
-import sh.kettu.android.ui.board.NewSubSessionScreen
-import sh.kettu.android.ui.board.SubSessionsPanelScreen
-import sh.kettu.android.ui.bots.BotChannelEntryScreen
-import sh.kettu.android.ui.bots.BotChatScreen
-import sh.kettu.android.ui.bots.BotDoneIssuesScreen
-import sh.kettu.android.ui.bots.BotPageScreen
-import sh.kettu.android.ui.bots.BotPanelScreen
-import sh.kettu.android.ui.bots.BotSettingsScreen
-import sh.kettu.android.ui.bots.BotTaskDetailScreen
-import sh.kettu.android.ui.bots.BotWebhookDetailScreen
-import sh.kettu.android.ui.bots.BotWorkRecordScreen
-import sh.kettu.android.ui.bots.BotsListScreen
-import sh.kettu.android.ui.bots.NewBotScreen
-import sh.kettu.android.ui.changes.ChangesPanelScreen
-import sh.kettu.android.ui.changes.DiffViewerScreen
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuGlassIconButton
-import sh.kettu.android.ui.devices.DevicesPanelScreen
-import sh.kettu.android.ui.files.FileViewerScreen
-import sh.kettu.android.ui.files.FilesPanelScreen
-import sh.kettu.android.ui.home.HomeScreen
-import sh.kettu.android.ui.hosts.AddComputerScreen
-import sh.kettu.android.ui.hosts.AgentDetailScreen
-import sh.kettu.android.ui.hosts.ArchivedSessionsRedesignScreen
-import sh.kettu.android.ui.hosts.HostDashboardScreen
-import sh.kettu.android.ui.hosts.HostLoadScreen
-import sh.kettu.android.ui.hosts.HostManageScreen
-import sh.kettu.android.ui.hosts.HostNotificationsScreen
-import sh.kettu.android.ui.hosts.HostProjectsScreen
-import sh.kettu.android.ui.hosts.HostSessionsScreen
-import sh.kettu.android.ui.hosts.HostSettingsScreen
-import sh.kettu.android.ui.hosts.HostsListScreen
-import sh.kettu.android.ui.hosts.PairingScreen
-import sh.kettu.android.ui.marketplace.MarketBuiltinScreen
-import sh.kettu.android.ui.marketplace.MarketItemScreen
-import sh.kettu.android.ui.marketplace.MarketListingScreen
-import sh.kettu.android.ui.marketplace.MarketPublisherScreen
-import sh.kettu.android.ui.marketplace.MarketSkillDetailScreen
-import sh.kettu.android.ui.marketplace.MarketYouScreen
-import sh.kettu.android.ui.marketplace.MarketplaceScreen
-import sh.kettu.android.ui.marketplace.McpServerDetailScreen
-import sh.kettu.android.ui.marketplace.PluginHomeScreen
-import sh.kettu.android.ui.marketplace.WorkflowDetailScreen
-import sh.kettu.android.ui.projects.ProjectPageScreen
-import sh.kettu.android.ui.projects.ProjectWorktreeSettingsScreen
-import sh.kettu.android.ui.projects.ProjectWorktreesScreen
-import sh.kettu.android.ui.routines.NewRoutineScreen
-import sh.kettu.android.ui.routines.RoutineDetailScreen
-import sh.kettu.android.ui.routines.RoutinesTabScreen
-import sh.kettu.android.ui.settings.LanguageScreen
-import sh.kettu.android.ui.settings.PhoneReportScreen
-import sh.kettu.android.ui.settings.YouScreen
-import sh.kettu.android.ui.settings.YouSubPageScreen
-import sh.kettu.android.ui.tasks.TaskDocumentScreen
-import sh.kettu.android.ui.tasks.TaskScreen
-import sh.kettu.android.ui.terminal.TerminalPanelScreen
-import sh.kettu.android.ui.usage.PlanLimitsDetailScreen
-import sh.kettu.android.ui.usage.UsageTabScreen
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.AppSection
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.SessionPanelKind
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.artifacts.ArtifactViewerScreen
+import cn.sparkon.tutti.ui.artifacts.ArtifactsTabScreen
+import cn.sparkon.tutti.ui.artifacts.SessionArtifactsPanelScreen
+import cn.sparkon.tutti.ui.board.BoardPanelScreen
+import cn.sparkon.tutti.ui.board.ModelRequestsPanelScreen
+import cn.sparkon.tutti.ui.board.NewSubSessionScreen
+import cn.sparkon.tutti.ui.board.SubSessionsPanelScreen
+import cn.sparkon.tutti.ui.bots.BotChannelEntryScreen
+import cn.sparkon.tutti.ui.bots.BotChatScreen
+import cn.sparkon.tutti.ui.bots.BotDoneIssuesScreen
+import cn.sparkon.tutti.ui.bots.BotPageScreen
+import cn.sparkon.tutti.ui.bots.BotPanelScreen
+import cn.sparkon.tutti.ui.bots.BotSettingsScreen
+import cn.sparkon.tutti.ui.bots.BotTaskDetailScreen
+import cn.sparkon.tutti.ui.bots.BotWebhookDetailScreen
+import cn.sparkon.tutti.ui.bots.BotWorkRecordScreen
+import cn.sparkon.tutti.ui.bots.BotsListScreen
+import cn.sparkon.tutti.ui.bots.NewBotScreen
+import cn.sparkon.tutti.ui.changes.ChangesPanelScreen
+import cn.sparkon.tutti.ui.changes.DiffViewerScreen
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuGlassIconButton
+import cn.sparkon.tutti.ui.devices.DevicesPanelScreen
+import cn.sparkon.tutti.ui.files.FileViewerScreen
+import cn.sparkon.tutti.ui.files.FilesPanelScreen
+import cn.sparkon.tutti.ui.home.HomeScreen
+import cn.sparkon.tutti.ui.hosts.AddComputerScreen
+import cn.sparkon.tutti.ui.hosts.AgentDetailScreen
+import cn.sparkon.tutti.ui.hosts.ArchivedSessionsRedesignScreen
+import cn.sparkon.tutti.ui.hosts.HostDashboardScreen
+import cn.sparkon.tutti.ui.hosts.HostLoadScreen
+import cn.sparkon.tutti.ui.hosts.HostManageScreen
+import cn.sparkon.tutti.ui.hosts.HostNotificationsScreen
+import cn.sparkon.tutti.ui.hosts.HostProjectsScreen
+import cn.sparkon.tutti.ui.hosts.HostSessionsScreen
+import cn.sparkon.tutti.ui.hosts.HostSettingsScreen
+import cn.sparkon.tutti.ui.hosts.HostsListScreen
+import cn.sparkon.tutti.ui.hosts.PairingScreen
+import cn.sparkon.tutti.ui.marketplace.MarketBuiltinScreen
+import cn.sparkon.tutti.ui.marketplace.MarketItemScreen
+import cn.sparkon.tutti.ui.marketplace.MarketListingScreen
+import cn.sparkon.tutti.ui.marketplace.MarketPublisherScreen
+import cn.sparkon.tutti.ui.marketplace.MarketSkillDetailScreen
+import cn.sparkon.tutti.ui.marketplace.MarketYouScreen
+import cn.sparkon.tutti.ui.marketplace.MarketplaceScreen
+import cn.sparkon.tutti.ui.marketplace.McpServerDetailScreen
+import cn.sparkon.tutti.ui.marketplace.PluginHomeScreen
+import cn.sparkon.tutti.ui.marketplace.WorkflowDetailScreen
+import cn.sparkon.tutti.ui.projects.ProjectPageScreen
+import cn.sparkon.tutti.ui.projects.ProjectWorktreeSettingsScreen
+import cn.sparkon.tutti.ui.projects.ProjectWorktreesScreen
+import cn.sparkon.tutti.ui.routines.NewRoutineScreen
+import cn.sparkon.tutti.ui.routines.RoutineDetailScreen
+import cn.sparkon.tutti.ui.routines.RoutinesTabScreen
+import cn.sparkon.tutti.ui.settings.LanguageScreen
+import cn.sparkon.tutti.ui.settings.PhoneReportScreen
+import cn.sparkon.tutti.ui.settings.YouScreen
+import cn.sparkon.tutti.ui.settings.YouSubPageScreen
+import cn.sparkon.tutti.ui.tasks.TaskDocumentScreen
+import cn.sparkon.tutti.ui.tasks.TaskScreen
+import cn.sparkon.tutti.ui.terminal.TerminalPanelScreen
+import cn.sparkon.tutti.ui.usage.PlanLimitsDetailScreen
+import cn.sparkon.tutti.ui.usage.UsageTabScreen
 
 /**
  * 全量主 Tab 内容分发入口（Sessions / Artifacts / Routines / Usage 全部已真实接线）。
@@ -298,19 +298,7 @@ fun SecondaryRouteHost(
             onNavigate = onNavigate,
         )
 
-        is AppRoute.AddComputer -> AddComputerScreen(
-            app = app,
-            onBack = onBack,
-            onNavigate = onNavigate,
-        )
-
-        is AppRoute.Pairing -> PairingScreen(
-            app = app,
-            activity = activity,
-            initialLink = route.initialLink,
-            onBack = onBack,
-            onNavigate = onNavigate,
-        )
+        is AppRoute.AddComputer, is AppRoute.Pairing -> TuttiAddComputer(app, onBack)
 
         is AppRoute.Host -> {
             val host = resolveHost(route.hostId)

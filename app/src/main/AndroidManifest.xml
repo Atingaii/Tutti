@@ -39,8 +39,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" />
-                <data android:host="app.kettu.sh" />
-                <data android:host="kettu.sh" />
+                <data android:host="tutti.sparkon.cn" />
                 <data android:path="/pair" />
                 <data android:pathPrefix="/pair/" />
             </intent-filter>
@@ -50,9 +49,8 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="sh.kettu.android" />
-                <data android:scheme="sh.kettu.ios" />
-                <data android:scheme="kettu" />
+                <data android:scheme="cn.sparkon.tutti" />
+                <data android:scheme="tutti" />
             </intent-filter>
         </activity>
 
@@ -313,7 +311,7 @@
 
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="sh.kettu.android.fileprovider"
+            android:authorities="cn.sparkon.tutti.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data

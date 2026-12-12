@@ -163,6 +163,23 @@ class KnownHostStore(val file: File) {
     }
 
     /** 新增或按公钥 ID 覆盖已有主机。 */
+    fun syncWorkspace(owner: String, roster: List<KnownHost>) {
+        val current = hosts.filter { it.accountId == owner }.associateBy { it.id }
+        val desired = roster.map { machine ->
+            val known = current[machine.id]
+            known?.copy(name = machine.name, relay = machine.relay, wasRemoved = false)
+                ?: machine
+        }
+        if (current.size == desired.size && desired.all { row ->
+                current[row.id]?.let { it.name == row.name && it.relay == row.relay && !it.wasRemoved } == true
+            }) return
+        update { list ->
+            val ids = desired.map { it.id }.toSet()
+            list.removeAll { it.accountId == owner || it.id in ids }
+            list.addAll(desired)
+        }
+    }
+
     fun save(host: KnownHost) {
         update { list ->
             val index = list.indexOfFirst { it.id == host.id }

@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.bots
+package cn.sparkon.tutti.ui.bots
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,17 +28,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.HostLinkVisual
-import sh.kettu.android.ui.session.SessionBackButton
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.session.SessionBackButton
 
 /**
  * Dedicated focused Bot panel screen (`Tasks`, `Memory`, or `Space`) unified on deskForm styling

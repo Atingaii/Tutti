@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.artifacts
+package cn.sparkon.tutti.ui.artifacts
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred

@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.main
+package cn.sparkon.tutti.ui.main
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
@@ -56,27 +56,27 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.HostUiState
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.RelayDisplay
-import sh.kettu.android.theme.HostSystemIcon
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.ConnectionStatusDot
-import sh.kettu.android.ui.common.DropdownMenu
-import sh.kettu.android.ui.common.HostLinkVisual
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuGlassStyle
-import sh.kettu.android.ui.common.ModalBottomSheet
-import sh.kettu.android.ui.common.collectSliceAsState
-import sh.kettu.android.ui.common.kettuGlass
-import sh.kettu.android.ui.common.kettuPressScale
-import sh.kettu.android.ui.home.hostHomeDerivedCache
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.HostUiState
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.RelayDisplay
+import cn.sparkon.tutti.theme.HostSystemIcon
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.ConnectionStatusDot
+import cn.sparkon.tutti.ui.common.DropdownMenu
+import cn.sparkon.tutti.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuGlassStyle
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.collectSliceAsState
+import cn.sparkon.tutti.ui.common.kettuGlass
+import cn.sparkon.tutti.ui.common.kettuPressScale
+import cn.sparkon.tutti.ui.home.hostHomeDerivedCache
 import sh.kettu.kit.remote.ClosingReason
 import sh.kettu.kit.remote.HostReach
 import sh.kettu.kit.remote.Relay
@@ -196,7 +196,7 @@ object ComputerLines {
         return parts.joinToString(" · ")
     }
 
-    /** `"Kettu relay · Tokyo · 2 running · 1 needs you"`. */
+    /** `"Tutti relay · Tokyo · 2 running · 1 needs you"`. */
     fun host(
         hostState: HostUiState,
         running: Int,

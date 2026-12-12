@@ -1,6 +1,6 @@
-package sh.kettu.android.ui.marketplace
+package cn.sparkon.tutti.ui.marketplace
 
-import sh.kettu.android.app.KettuStrings
+import cn.sparkon.tutti.app.KettuStrings
 import sh.kettu.kit.model.CommunityIds
 import sh.kettu.kit.model.CommunityInstalled
 import sh.kettu.kit.model.InstalledKettuPlugin

@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.routines
+package cn.sparkon.tutti.ui.routines
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -38,17 +38,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import sh.kettu.android.app.HostUiState
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.AgentMark
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.home.projectDisplayName
+import cn.sparkon.tutti.app.HostUiState
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.AgentMark
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.home.projectDisplayName
 import sh.kettu.kit.model.PermissionScope
 import sh.kettu.kit.model.Routine
 import sh.kettu.kit.model.RoutineChangeEntry

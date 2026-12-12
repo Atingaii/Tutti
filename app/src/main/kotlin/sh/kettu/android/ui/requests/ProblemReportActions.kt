@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.requests
+package cn.sparkon.tutti.ui.requests
 
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -57,25 +57,25 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.HostUiState
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.SessionModel
-import sh.kettu.android.app.failureWords
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuSegmentedControl
-import sh.kettu.android.ui.common.KettuSwitch
-import sh.kettu.android.ui.common.ModalBottomSheet
-import sh.kettu.android.ui.common.rememberKettuHaptics
-import sh.kettu.android.ui.hosts.HostBanner
-import sh.kettu.android.ui.hosts.formatByteSize
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.HostUiState
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.SessionModel
+import cn.sparkon.tutti.app.failureWords
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuSegmentedControl
+import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.rememberKettuHaptics
+import cn.sparkon.tutti.ui.hosts.HostBanner
+import cn.sparkon.tutti.ui.hosts.formatByteSize
 import sh.kettu.kit.client.HostClient
 import sh.kettu.kit.client.answerReport
 import sh.kettu.kit.client.buildReport
@@ -191,7 +191,7 @@ internal fun formatProblemReportFailure(error: Throwable, hostName: String): Str
 /** Builds a prefilled GitHub bug-report URL referencing the submitted report id. */
 internal fun buildProblemReportIssueUrl(submitted: SubmittedReport): String {
     fun enc(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8.name())
-    return "https://github.com/KettuAI/Kettu/issues/new" +
+    return "https://github.com/Atingaii/Tutti/issues/new" +
         "?template=bug.yml" +
         "&version=${enc(submitted.version)}" +
         "&os=${enc(submitted.system)}" +
@@ -802,7 +802,7 @@ fun EditProblemReportSheet(
                             KettuStrings.tf("%@ in all. Save the bundle locally to keep or share it.", totalSize)
                         } else {
                             KettuStrings.tf(
-                                "%@ in all. Sending uses %@'s Kettu account; sharing hands you the file.",
+                                "%@ in all. Sending uses %@'s Tutti account; sharing hands you the file.",
                                 totalSize,
                                 hostName,
                             )

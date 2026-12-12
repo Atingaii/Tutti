@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.marketplace
+package cn.sparkon.tutti.ui.marketplace
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,17 +43,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.AlertDialog
-import sh.kettu.android.ui.common.HostFolderBrowserSheet
-import sh.kettu.android.ui.common.KettuSwitch
-import sh.kettu.android.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.HostFolderBrowserSheet
+import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import sh.kettu.kit.client.addSkill
 import sh.kettu.kit.client.bundlePrepareLocal
 import sh.kettu.kit.client.importExternalSkill
@@ -978,7 +978,7 @@ private fun BuiltIntoKettuSection(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = "Kettu",
+                        text = "Tutti",
                         style = KettuType.rowTitle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
                         color = colors.ink,
                         maxLines = 1,

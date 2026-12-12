@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.artifacts
+package cn.sparkon.tutti.ui.artifacts
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -119,29 +119,29 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.SessionRef
-import sh.kettu.android.theme.AgentMark
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.AlertDialog
-import sh.kettu.android.ui.common.AllowLandscapeEffect
-import sh.kettu.android.ui.common.DropdownMenu
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuDialogTextField
-import sh.kettu.android.ui.common.KettuMarkdown
-import sh.kettu.android.ui.common.KettuSegmentedControl
-import sh.kettu.android.ui.common.KettuTag
-import sh.kettu.android.ui.common.LinkConfirmationDialog
-import sh.kettu.android.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.theme.AgentMark
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.AllowLandscapeEffect
+import cn.sparkon.tutti.ui.common.DropdownMenu
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuDialogTextField
+import cn.sparkon.tutti.ui.common.KettuMarkdown
+import cn.sparkon.tutti.ui.common.KettuSegmentedControl
+import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import sh.kettu.kit.client.answerConsent
 import sh.kettu.kit.client.artifactComments
 import sh.kettu.kit.client.artifactFile
@@ -3966,7 +3966,7 @@ private fun ShareBottomSheet(
                 if (cloudLocked) {
                     Text(
                         text = KettuStrings.tf(
-                            "Kettu cloud is off on %@, so pages on Kettu cannot be changed here.",
+                            "Tutti cloud is off on %@, so pages on Tutti cannot be changed here.",
                             hostUi.name,
                         ),
                         style = KettuType.facts,
@@ -4140,7 +4140,7 @@ private fun ShareBottomSheet(
                 Text(
                     text = if (!cloudEnabled) {
                         KettuStrings.tf(
-                            "Kettu cloud is off on %@. Connect a Cloudflare account in Settings › Sharing to publish.",
+                            "Tutti cloud is off on %@. Connect a Cloudflare account in Settings › Sharing to publish.",
                             hostUi.name,
                         )
                     } else {
@@ -4153,7 +4153,7 @@ private fun ShareBottomSheet(
                 if (availableTargets.size > 1) {
                     KettuSegmentedControl(
                         options = availableTargets.map {
-                            it to if (it == SharingTarget.CLOUDFLARE) "Cloudflare" else "Kettu"
+                            it to if (it == SharingTarget.CLOUDFLARE) "Cloudflare" else "Tutti"
                         },
                         selected = chosenTarget,
                         onSelect = { chosenTarget = it },

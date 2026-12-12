@@ -1,4 +1,4 @@
-package sh.kettu.android.app
+package cn.sparkon.tutti.app
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,11 +15,11 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import sh.kettu.android.ui.bots.BotSettingsTab
-import sh.kettu.android.ui.bots.BotWorkApprovalRoute
-import sh.kettu.android.ui.bots.resolveBotWorkApprovalRoute
-import sh.kettu.android.ui.bots.resolveBotWorkExecutionLevel
-import sh.kettu.android.ui.bots.shouldFallbackFromBotWorkDirectError
+import cn.sparkon.tutti.ui.bots.BotSettingsTab
+import cn.sparkon.tutti.ui.bots.BotWorkApprovalRoute
+import cn.sparkon.tutti.ui.bots.resolveBotWorkApprovalRoute
+import cn.sparkon.tutti.ui.bots.resolveBotWorkExecutionLevel
+import cn.sparkon.tutti.ui.bots.shouldFallbackFromBotWorkDirectError
 import sh.kettu.kit.client.FixtureChannel
 import sh.kettu.kit.client.HostClient
 import sh.kettu.kit.core.HostRpcException

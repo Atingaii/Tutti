@@ -4,9 +4,9 @@ Guidance for coding agents working in this repository. `CLAUDE.md` imports this 
 
 ## Project
 
-Kettu for Android is the native Kotlin + Jetpack Compose + Material 3 mobile companion for [Kettu](https://github.com/KettuAI/Kettu), targeting Android 8.0 (API 26) and later.
+Tutti for Android is the native Kotlin + Jetpack Compose + Material 3 mobile companion for [Tutti](https://tutti.sparkon.cn/), targeting Android 8.0 (API 26) and later.
 
-- **Structure**: Multi-module Gradle project: `:kettu-kit` (pure JVM protocol, Noise_IK / IKpsk1 crypto, relay/direct transport, and domain model with JUnit 5 tests against shared protocol vectors), `:app` (Jetpack Compose + Material 3 application, widgets, notifications, share target), and `:macrobenchmark` (startup/session benchmarks and Baseline Profile generator). Keep `sh.kettu.android` as `applicationId` and `minSdk = 26`.
+- **Structure**: Multi-module Gradle project: `:kettu-kit` (pure JVM protocol, Noise_IK / IKpsk1 crypto, relay/direct transport, and domain model with JUnit 5 tests against shared protocol vectors), `:app` (Jetpack Compose + Material 3 application, widgets, notifications, share target), and `:macrobenchmark` (startup/session benchmarks and Baseline Profile generator). Keep `cn.sparkon.tutti` as `applicationId` and `minSdk = 26`.
 - **Build & test**: See [docs/development.md](./docs/development.md) for setup, commands, offline demo mode, and release signing, and [docs/performance.md](./docs/performance.md) for macrobenchmarks and Baseline Profiles.
 - **Verification**: Run `./gradlew :kettu-kit:test :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` before submitting changes.
 - **Test scope**: Keep tests focused on core boundaries only: Noise/encryption, relay/direct transport, pairing/discovery, push, account OAuth/storage, protocol wire decoding/thread state, WebView/GenUI sandbox, diagnostic redaction, and security guards. Do not add unit tests for Compose UI layout, animations, haptics, icons, copy formatting, or cosmetic presentation helpers.

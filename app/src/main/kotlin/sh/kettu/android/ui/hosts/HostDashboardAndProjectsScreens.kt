@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.hosts
+package cn.sparkon.tutti.ui.hosts
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -55,41 +55,41 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostManagePage
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.HostUpdateBadge
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.MarketTabKind
-import sh.kettu.android.app.NewSessionTarget
-import sh.kettu.android.app.RelayDisplay
-import sh.kettu.android.app.SessionPanelKind
-import sh.kettu.android.app.SessionRef
-import sh.kettu.android.theme.AgentMark
-import sh.kettu.android.theme.HostSystemIcon
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.bots.BotWorkAttributionChip
-import sh.kettu.android.ui.bots.resolveBotSessionSourceLabel
-import sh.kettu.android.ui.common.AlertDialog
-import sh.kettu.android.ui.common.AttentionCountBadge
-import sh.kettu.android.ui.common.ConnectionStatusDot
-import sh.kettu.android.ui.common.DotMatrix
-import sh.kettu.android.ui.common.HostLinkVisual
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuSectionHeader
-import sh.kettu.android.ui.common.KettuSegmentedControl
-import sh.kettu.android.ui.common.KettuSwitch
-import sh.kettu.android.ui.common.KettuTag
-import sh.kettu.android.ui.common.ModalBottomSheet
-import sh.kettu.android.ui.common.ProjectIconMark
-import sh.kettu.android.ui.common.ProjectIconPickerSheet
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostManagePage
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.HostUpdateBadge
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.MarketTabKind
+import cn.sparkon.tutti.app.NewSessionTarget
+import cn.sparkon.tutti.app.RelayDisplay
+import cn.sparkon.tutti.app.SessionPanelKind
+import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.theme.AgentMark
+import cn.sparkon.tutti.theme.HostSystemIcon
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.bots.BotWorkAttributionChip
+import cn.sparkon.tutti.ui.bots.resolveBotSessionSourceLabel
+import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.AttentionCountBadge
+import cn.sparkon.tutti.ui.common.ConnectionStatusDot
+import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuSectionHeader
+import cn.sparkon.tutti.ui.common.KettuSegmentedControl
+import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.ProjectIconMark
+import cn.sparkon.tutti.ui.common.ProjectIconPickerSheet
 import sh.kettu.kit.client.addProject
 import sh.kettu.kit.client.completePath
 import sh.kettu.kit.client.diagnosticsStatus
@@ -244,7 +244,7 @@ fun HostDashboardScreen(
                             val sysLabel = details?.system ?: platformDisplayName(hostUi.platform)
                             val verLabel = hostUi.effectiveVersion
                             Text(
-                                text = listOfNotNull(sysLabel, verLabel?.let { "Kettu $it" }).joinToString(" · "),
+                                text = listOfNotNull(sysLabel, verLabel?.let { "Tutti $it" }).joinToString(" · "),
                                 style = KettuType.facts,
                                 color = colors.ink3,
                                 maxLines = 1,
@@ -465,13 +465,13 @@ fun HostDashboardScreen(
                         Spacer(Modifier.height(8.dp))
                         val helperText = when (hostUi.relayRoutePreference) {
                             HostRelayPreference.AUTO -> KettuStrings.t(
-                                "Automatically picks the fastest path between your own relay and the official Kettu relay. Direct LAN always takes priority.",
+                                "Automatically picks the fastest path between your own relay and the official Tutti relay. Direct LAN always takes priority.",
                             )
                             HostRelayPreference.OWN -> KettuStrings.t(
-                                "Prefers this computer's own relay and falls back to the official Kettu relay if unreachable. Direct LAN always takes priority.",
+                                "Prefers this computer's own relay and falls back to the official Tutti relay if unreachable. Direct LAN always takes priority.",
                             )
                             HostRelayPreference.OFFICIAL -> KettuStrings.t(
-                                "Uses only the official Kettu relay when connecting remotely. Direct LAN always takes priority.",
+                                "Uses only the official Tutti relay when connecting remotely. Direct LAN always takes priority.",
                             )
                         }
                         Text(

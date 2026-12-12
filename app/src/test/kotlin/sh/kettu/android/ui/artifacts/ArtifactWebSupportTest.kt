@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.artifacts
+package cn.sparkon.tutti.ui.artifacts
 
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll

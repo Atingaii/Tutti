@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.requests
+package cn.sparkon.tutti.ui.requests
 
 import sh.kettu.kit.model.PendingPermission
 import sh.kettu.kit.model.PermissionKind

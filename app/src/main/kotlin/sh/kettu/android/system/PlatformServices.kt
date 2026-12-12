@@ -1,4 +1,4 @@
-package sh.kettu.android.system
+package cn.sparkon.tutti.system
 
 import android.content.ComponentName
 import android.content.Context
@@ -22,8 +22,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import sh.kettu.android.BuildConfig
-import sh.kettu.android.app.KettuStrings
+import cn.sparkon.tutti.BuildConfig
+import cn.sparkon.tutti.app.KettuStrings
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
@@ -44,7 +44,7 @@ import kotlin.coroutines.resume
  * 密钥永不导出，且 AndroidManifest 已设置 allowBackup="false"，不随云备份流向其他设备。
  */
 class AndroidSecureStore(private val context: Context) {
-    private val alias = "sh.kettu.android.master_key.v1"
+    private val alias = "cn.sparkon.tutti.master_key.v1"
     private val prefs = context.getSharedPreferences("kettu_secure_vault", Context.MODE_PRIVATE)
     private val lock = Any()
 
@@ -271,21 +271,21 @@ enum class KettuAppIcon(
     val aliasName: String,
     val isOrigami: Boolean = false,
 ) {
-    Default("kettu", "Kettu", "sh.kettu.android.launcher.DefaultIcon"),
-    Ink("ink", "Ink", "sh.kettu.android.launcher.InkIcon"),
-    Paper("paper", "Paper", "sh.kettu.android.launcher.PaperIcon"),
-    OrangeFlat("orange-flat", "Orange Flat", "sh.kettu.android.launcher.OrangeFlatIcon"),
-    InkSheets("ink-sheets", "Ink Sheets", "sh.kettu.android.launcher.InkSheetsIcon"),
-    PaperSheets("paper-sheets", "Paper Sheets", "sh.kettu.android.launcher.PaperSheetsIcon"),
-    OrigamiKettu("origami-kettu", "Origami Kettu", "sh.kettu.android.launcher.OrigamiKettuIcon", true),
-    OrigamiWarm("origami-warm", "Origami Warm", "sh.kettu.android.launcher.OrigamiWarmIcon", true),
-    OrigamiOrange("origami-orange", "Origami Orange", "sh.kettu.android.launcher.OrigamiOrangeIcon", true),
-    OrigamiInk("origami-ink", "Origami Ink", "sh.kettu.android.launcher.OrigamiInkIcon", true),
-    OrigamiPaper("origami-paper", "Origami Paper", "sh.kettu.android.launcher.OrigamiPaperIcon", true),
-    OrigamiNight("origami-night", "Origami Night", "sh.kettu.android.launcher.OrigamiNightIcon", true),
-    OrigamiSage("origami-sage", "Origami Sage", "sh.kettu.android.launcher.OrigamiSageIcon", true),
-    OrigamiIndigo("origami-indigo", "Origami Indigo", "sh.kettu.android.launcher.OrigamiIndigoIcon", true),
-    OrigamiRose("origami-rose", "Origami Rose", "sh.kettu.android.launcher.OrigamiRoseIcon", true);
+    Default("kettu", "Tutti", "cn.sparkon.tutti.launcher.DefaultIcon"),
+    Ink("ink", "Ink", "cn.sparkon.tutti.launcher.InkIcon"),
+    Paper("paper", "Paper", "cn.sparkon.tutti.launcher.PaperIcon"),
+    OrangeFlat("orange-flat", "Orange Flat", "cn.sparkon.tutti.launcher.OrangeFlatIcon"),
+    InkSheets("ink-sheets", "Ink Sheets", "cn.sparkon.tutti.launcher.InkSheetsIcon"),
+    PaperSheets("paper-sheets", "Paper Sheets", "cn.sparkon.tutti.launcher.PaperSheetsIcon"),
+    OrigamiKettu("origami-kettu", "Origami Tutti", "cn.sparkon.tutti.launcher.OrigamiKettuIcon", true),
+    OrigamiWarm("origami-warm", "Origami Warm", "cn.sparkon.tutti.launcher.OrigamiWarmIcon", true),
+    OrigamiOrange("origami-orange", "Origami Orange", "cn.sparkon.tutti.launcher.OrigamiOrangeIcon", true),
+    OrigamiInk("origami-ink", "Origami Ink", "cn.sparkon.tutti.launcher.OrigamiInkIcon", true),
+    OrigamiPaper("origami-paper", "Origami Paper", "cn.sparkon.tutti.launcher.OrigamiPaperIcon", true),
+    OrigamiNight("origami-night", "Origami Night", "cn.sparkon.tutti.launcher.OrigamiNightIcon", true),
+    OrigamiSage("origami-sage", "Origami Sage", "cn.sparkon.tutti.launcher.OrigamiSageIcon", true),
+    OrigamiIndigo("origami-indigo", "Origami Indigo", "cn.sparkon.tutti.launcher.OrigamiIndigoIcon", true),
+    OrigamiRose("origami-rose", "Origami Rose", "cn.sparkon.tutti.launcher.OrigamiRoseIcon", true);
 
     companion object {
         val classicEntries: List<KettuAppIcon> = entries.filterNot { it.isOrigami }

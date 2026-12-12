@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.common
+package cn.sparkon.tutti.ui.common
 
 import android.app.Activity
 import android.content.Context

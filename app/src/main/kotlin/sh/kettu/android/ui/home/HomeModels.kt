@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.home
+package cn.sparkon.tutti.ui.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -12,16 +12,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.HostUiState
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.AgentMark
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.DashedFolderMark
-import sh.kettu.android.ui.common.KettuRaise
-import sh.kettu.android.ui.common.ProjectIconMark
-import sh.kettu.android.ui.common.SegmentStepState
-import sh.kettu.android.ui.common.kettuRaised
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.HostUiState
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.AgentMark
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.DashedFolderMark
+import cn.sparkon.tutti.ui.common.KettuRaise
+import cn.sparkon.tutti.ui.common.ProjectIconMark
+import cn.sparkon.tutti.ui.common.SegmentStepState
+import cn.sparkon.tutti.ui.common.kettuRaised
 import sh.kettu.kit.model.BotView
 import sh.kettu.kit.model.HOME_TREE_ROWS_SHOWN
 import sh.kettu.kit.model.HomeSortableProject

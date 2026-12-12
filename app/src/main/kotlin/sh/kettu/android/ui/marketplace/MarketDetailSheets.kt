@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.marketplace
+package cn.sparkon.tutti.ui.marketplace
 
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -40,22 +40,22 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.AlertDialog
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuMarkdown
-import sh.kettu.android.ui.common.KettuSegmentedControl
-import sh.kettu.android.ui.common.KettuSwitch
-import sh.kettu.android.ui.common.KettuTag
-import sh.kettu.android.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuMarkdown
+import cn.sparkon.tutti.ui.common.KettuSegmentedControl
+import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import sh.kettu.kit.client.addCommunityWorkflow
 import sh.kettu.kit.client.addMcp
 import sh.kettu.kit.client.addSkill
@@ -1561,7 +1561,7 @@ internal fun McpTerminalActionSheet(
                         if (plan != null) {
                             Text(
                                 text = KettuStrings.tf(
-                                    "Removes %lld Kettu bridge entries and restores %lld original entries.",
+                                    "Removes %lld Tutti bridge entries and restores %lld original entries.",
                                     plan.removed.size,
                                     plan.back.size,
                                 ),

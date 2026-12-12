@@ -1,0 +1,8 @@
+Tutti for Android 1.0.0
+Modified on 2026-12-12 from Kettu for Android, Copyright (C) 2026 Amigoer.
+Source https://github.com/KettuAI/android at 9a33bda347c24740344a3294ed8684b37716811b
+
+This distribution changes the application identity, branding, sign-in, account
+directory, computer enrollment, relay routing and update services for Tutti.
+The upstream license and additional permissions are preserved in LICENSE and
+LICENSE-EXCEPTION. Existing third-party notices apply to their respective works.

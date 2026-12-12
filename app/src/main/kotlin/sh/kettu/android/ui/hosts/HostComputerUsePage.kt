@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.hosts
+package cn.sparkon.tutti.ui.hosts
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,19 +38,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.DotMatrix
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuSectionHeader
-import sh.kettu.android.ui.common.KettuTag
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuSectionHeader
+import cn.sparkon.tutti.ui.common.KettuTag
 import sh.kettu.kit.client.computerStatus
 import sh.kettu.kit.client.hostDetails
 import sh.kettu.kit.client.hostSettings
@@ -190,7 +190,7 @@ internal fun HostComputerUsePage(
                         ComputerUseNoticeCard(
                             title = KettuStrings.t("Computer use needs the desktop app"),
                             detail = KettuStrings.tf(
-                                "Kettu’s desktop app drives desktop apps, and %@ runs Kettu without it.",
+                                "Tutti’s desktop app drives desktop apps, and %@ runs Tutti without it.",
                                 hostUi.name,
                             ),
                         )
@@ -202,7 +202,7 @@ internal fun HostComputerUsePage(
                         ComputerUseNoticeCard(
                             title = KettuStrings.t("Computer use state is not available"),
                             detail = KettuStrings.tf(
-                                "Update Kettu on %@ to view its Computer use status, permissions and allowed apps here.",
+                                "Update Tutti on %@ to view its Computer use status, permissions and allowed apps here.",
                                 hostUi.name,
                             ),
                         )
@@ -260,7 +260,7 @@ internal fun HostComputerUsePage(
                                 ComputerUseStateRow(
                                     title = KettuStrings.t("Stop from anywhere"),
                                     detail = KettuStrings.t(
-                                        "Stops using the computer from any app, also while Kettu is in the background, where a label shows at the top of the screen.",
+                                        "Stops using the computer from any app, also while Tutti is in the background, where a label shows at the top of the screen.",
                                     ),
                                     trailing = {
                                         ShortcutKeyCapsRow(
@@ -294,7 +294,7 @@ internal fun HostComputerUsePage(
                                 }
                                 Text(
                                     text = KettuStrings.t(
-                                        "Password managers, terminals, system settings, browsers and Kettu itself are never used. Web pages open in Kettu’s browser.",
+                                        "Password managers, terminals, system settings, browsers and Tutti itself are never used. Web pages open in Tutti’s browser.",
                                     ),
                                     style = KettuType.facts,
                                     color = colors.ink3,
@@ -312,7 +312,7 @@ internal fun HostComputerUsePage(
                                         ComputerUseStateRow(
                                             title = KettuStrings.t("Accessibility"),
                                             detail = KettuStrings.t(
-                                                "Lets Kettu read apps’ windows and click and type in them.",
+                                                "Lets Tutti read apps’ windows and click and type in them.",
                                             ),
                                             trailing = { PermissionStatePill(platformDisplay.accessibility) },
                                         )
@@ -403,7 +403,7 @@ internal fun HostComputerUsePage(
                                 Spacer(Modifier.height(6.dp))
                                 Text(
                                     text = KettuStrings.t(
-                                        "macOS asks for these for Kettu. If screenshots still fail after allowing Screen Recording, quit and reopen Kettu.",
+                                        "macOS asks for these for Tutti. If screenshots still fail after allowing Screen Recording, quit and reopen Tutti.",
                                     ),
                                     style = KettuType.facts,
                                     color = colors.ink3,

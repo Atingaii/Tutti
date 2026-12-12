@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.usage
+package cn.sparkon.tutti.ui.usage
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -71,34 +71,34 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.AgentMark
-import sh.kettu.android.theme.HostSystemIcon
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.theme.tabular
-import sh.kettu.android.ui.common.ConcentricLimitRings
-import sh.kettu.android.ui.common.ConnectionStatusDot
-import sh.kettu.android.ui.common.DotMatrix
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuGlassIconButton
-import sh.kettu.android.ui.common.KettuSectionHeader
-import sh.kettu.android.ui.common.KettuSegmentedControl
-import sh.kettu.android.ui.common.KettuTag
-import sh.kettu.android.ui.common.LocalTopBarOverlayPadding
-import sh.kettu.android.ui.common.LocalTopBarScrollReporter
-import sh.kettu.android.ui.common.LocalUsageTopBarRefreshState
-import sh.kettu.android.ui.common.ModalBottomSheet
-import sh.kettu.android.ui.common.rememberKettuHaptics
-import sh.kettu.android.ui.common.rememberLazyListScrolledState
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.AgentMark
+import cn.sparkon.tutti.theme.HostSystemIcon
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.tabular
+import cn.sparkon.tutti.ui.common.ConcentricLimitRings
+import cn.sparkon.tutti.ui.common.ConnectionStatusDot
+import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuGlassIconButton
+import cn.sparkon.tutti.ui.common.KettuSectionHeader
+import cn.sparkon.tutti.ui.common.KettuSegmentedControl
+import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.LocalTopBarOverlayPadding
+import cn.sparkon.tutti.ui.common.LocalTopBarScrollReporter
+import cn.sparkon.tutti.ui.common.LocalUsageTopBarRefreshState
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.rememberKettuHaptics
+import cn.sparkon.tutti.ui.common.rememberLazyListScrolledState
 import sh.kettu.kit.client.refreshLimits
 import sh.kettu.kit.client.spendReset
 import sh.kettu.kit.client.syncUsage
@@ -3571,9 +3571,9 @@ fun PlanLimitsDetailScreen(
                                         )
                                     }
                                     val dotState = if (ref.isOnline) {
-                                        sh.kettu.android.ui.common.HostLinkVisual.Online
+                                        cn.sparkon.tutti.ui.common.HostLinkVisual.Online
                                     } else {
-                                        sh.kettu.android.ui.common.HostLinkVisual.Offline
+                                        cn.sparkon.tutti.ui.common.HostLinkVisual.Offline
                                     }
                                     ConnectionStatusDot(dotState, size = 7.dp)
                                     if (canOpenAgent) {
@@ -4102,7 +4102,7 @@ private fun UsageFilterSheet(
                 KettuSegmentedControl(
                     options = listOf(
                         UsageScope.COMPUTER to trU(isZh, "All computer logs", "整机日志"),
-                        UsageScope.KETTU to trU(isZh, "Only Kettu", "仅 Kettu 会话"),
+                        UsageScope.KETTU to trU(isZh, "Only Tutti", "仅 Tutti 会话"),
                     ),
                     selected = scope,
                     onSelect = onSelectScope,
@@ -4356,7 +4356,7 @@ private fun buildUsageSubtitle(
         parts.add(trU(isZh, "${hosts.size} computers", "${hosts.size} 台电脑汇总"))
     }
     if (!agentName.isNullOrBlank()) parts.add(agentName)
-    if (scope == UsageScope.KETTU) parts.add(trU(isZh, "Only Kettu", "仅 Kettu"))
+    if (scope == UsageScope.KETTU) parts.add(trU(isZh, "Only Tutti", "仅 Tutti"))
     return parts.joinToString(" · ")
 }
 

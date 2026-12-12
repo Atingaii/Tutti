@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.settings
+package cn.sparkon.tutti.ui.settings
 
 import android.Manifest
 import android.content.Context
@@ -99,56 +99,56 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import sh.kettu.android.BuildConfig
-import sh.kettu.android.R
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.HostUiState
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.RelayDisplay
-import sh.kettu.android.app.YouSubPage
-import sh.kettu.android.system.BiometricHelper
-import sh.kettu.android.system.KettuAppIcon
-import sh.kettu.android.system.OemLiveUpdates
-import sh.kettu.android.theme.AppearanceMode
-import sh.kettu.android.theme.KettuBrandIcon
-import sh.kettu.android.theme.previewDrawableRes
-import sh.kettu.android.theme.HostSystemIcon
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuMonoFont
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.theme.TextSizeStep
-import sh.kettu.android.theme.tabular
-import sh.kettu.android.ui.common.AccountAvatar
-import sh.kettu.android.ui.common.AlertDialog
-import sh.kettu.android.ui.common.ConcentricLimitRings
-import sh.kettu.android.ui.common.ConnectionStatusDot
-import sh.kettu.android.ui.common.DotMatrix
-import sh.kettu.android.ui.common.HostLinkVisual
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuGlassIconButton
-import sh.kettu.android.ui.common.KettuGlassStyle
-import sh.kettu.android.ui.common.KettuStepSlider
-import sh.kettu.android.ui.common.KettuSwitch
-import sh.kettu.android.ui.common.KettuTag
-import sh.kettu.android.ui.common.LinkConfirmationDialog
-import sh.kettu.android.ui.common.LocalKettuHazeState
-import sh.kettu.android.ui.common.ModalBottomSheet
-import sh.kettu.android.ui.common.PHONE_TOP_BAR_HEIGHT_DP
-import sh.kettu.android.ui.common.kettuGlass
-import sh.kettu.android.ui.common.kettuHazeSource
-import sh.kettu.android.ui.common.rememberKettuHazeState
-import sh.kettu.android.ui.common.rememberLazyListScrolledState
-import sh.kettu.android.ui.hosts.HostBanner
-import sh.kettu.android.ui.hosts.OwnRelayDiscoverySetupSheet
-import sh.kettu.android.ui.hosts.formatOwnRelayDiscoverySummary
-import sh.kettu.android.ui.hosts.routePillColors
+import cn.sparkon.tutti.BuildConfig
+import cn.sparkon.tutti.R
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.HostUiState
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.RelayDisplay
+import cn.sparkon.tutti.app.YouSubPage
+import cn.sparkon.tutti.system.BiometricHelper
+import cn.sparkon.tutti.system.KettuAppIcon
+import cn.sparkon.tutti.system.OemLiveUpdates
+import cn.sparkon.tutti.theme.AppearanceMode
+import cn.sparkon.tutti.theme.KettuBrandIcon
+import cn.sparkon.tutti.theme.previewDrawableRes
+import cn.sparkon.tutti.theme.HostSystemIcon
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuMonoFont
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.TextSizeStep
+import cn.sparkon.tutti.theme.tabular
+import cn.sparkon.tutti.ui.common.AccountAvatar
+import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.ConcentricLimitRings
+import cn.sparkon.tutti.ui.common.ConnectionStatusDot
+import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuGlassIconButton
+import cn.sparkon.tutti.ui.common.KettuGlassStyle
+import cn.sparkon.tutti.ui.common.KettuStepSlider
+import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
+import cn.sparkon.tutti.ui.common.LocalKettuHazeState
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.PHONE_TOP_BAR_HEIGHT_DP
+import cn.sparkon.tutti.ui.common.kettuGlass
+import cn.sparkon.tutti.ui.common.kettuHazeSource
+import cn.sparkon.tutti.ui.common.rememberKettuHazeState
+import cn.sparkon.tutti.ui.common.rememberLazyListScrolledState
+import cn.sparkon.tutti.ui.hosts.HostBanner
+import cn.sparkon.tutti.ui.hosts.OwnRelayDiscoverySetupSheet
+import cn.sparkon.tutti.ui.hosts.formatOwnRelayDiscoverySummary
+import cn.sparkon.tutti.ui.hosts.routePillColors
 import sh.kettu.kit.account.AccountClient
 import sh.kettu.kit.account.AccountStatus
 import sh.kettu.kit.account.SignInFailure
@@ -182,12 +182,12 @@ import kotlin.math.roundToInt
 // 共享常量与设置持久化辅助
 // ============================================================================
 
-internal const val KETTU_GITHUB_URL = "https://github.com/KettuAI/Kettu"
-internal const val KETTU_WEBSITE_URL = "https://www.kettu.sh"
+internal const val KETTU_GITHUB_URL = "https://github.com/Atingaii/Tutti"
+internal const val KETTU_WEBSITE_URL = "https://tutti.sparkon.cn"
 
 /** 获取当前设备向主机展示的默认设备名。 */
 internal fun effectiveDeviceName(chosen: String?): String =
-    sh.kettu.android.app.effectiveDeviceName(chosen)
+    cn.sparkon.tutti.app.effectiveDeviceName(chosen)
 
 /** 按当前界面语言返回语言名称（供 You 与 Appearance 行尾展示）。 */
 internal fun shownLanguageLabel(localeCode: String): String = when (localeCode) {
@@ -291,7 +291,7 @@ internal fun openPromotedNotificationSettings(context: Context) {
 /** Localized display names for all selectable app icons. */
 internal fun KettuAppIcon.localizedLabel(): String = if (KettuStrings.isChinese()) {
     when (this) {
-        KettuAppIcon.Default -> "Kettu"
+        KettuAppIcon.Default -> "Tutti"
         KettuAppIcon.Ink -> "墨黑"
         KettuAppIcon.Paper -> "素纸"
         KettuAppIcon.OrangeFlat -> "扁平橙"
@@ -336,9 +336,9 @@ internal fun TextSizeStep.localizedName(): String = if (KettuStrings.isChinese()
 /** 将登录失败枚举映射为清晰可读的提示说明。 */
 internal fun SignInFailure.localizedNotice(): String = when (this) {
     SignInFailure.NETWORK -> if (KettuStrings.isChinese()) {
-        "无法连接到 Kettu 账号服务，请检查网络后重试。"
+        "无法连接到 Tutti 账号服务，请检查网络后重试。"
     } else {
-        "Could not reach Kettu right now. Check your network and try again."
+        "Could not reach Tutti right now. Check your network and try again."
     }
     SignInFailure.DEVICE_LIMIT -> if (KettuStrings.isChinese()) {
         "账号已达到套餐设备上限，请前往 kettu.sh 下线闲置设备后再试。"
@@ -346,14 +346,14 @@ internal fun SignInFailure.localizedNotice(): String = when (this) {
         "All device slots on your plan are in use. Sign out an old device on kettu.sh and try again."
     }
     SignInFailure.DISABLED -> if (KettuStrings.isChinese()) {
-        "此 Kettu 账号已被停用。"
+        "此 Tutti 账号已被停用。"
     } else {
-        "This Kettu account has been disabled."
+        "This Tutti account has been disabled."
     }
     SignInFailure.SERVICE -> if (KettuStrings.isChinese()) {
         "账号服务暂时返回异常，请稍后再试。"
     } else {
-        "The Kettu account service returned an error. Please try again."
+        "The Tutti account service returned an error. Please try again."
     }
     SignInFailure.LOCAL -> if (KettuStrings.isChinese()) {
         "未能启动系统浏览器完成登录，请稍后重试。"
@@ -1095,7 +1095,7 @@ fun YouScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     if (badge != null) {
-                                        val isFox = badge.tone == sh.kettu.android.app.HostUpdateBadge.Tone.Fox
+                                        val isFox = badge.tone == cn.sparkon.tutti.app.HostUpdateBadge.Tone.Fox
                                         KettuTag(
                                             text = badge.label,
                                             color = if (isFox) colors.att else colors.primaryInk,
@@ -1165,13 +1165,6 @@ fun YouScreen(
                             valueColor = if (totalBotWaiting > 0) colors.att else colors.ink2,
                             showChevron = true,
                             onClick = { onNavigate(AppRoute.Bots) },
-                        )
-                        SettingsRowDivider()
-                        SettingsItemRow(
-                            title = KettuStrings.t("Marketplace"),
-                            icon = KettuIcon.Marketplace,
-                            showChevron = true,
-                            onClick = { onNavigate(AppRoute.Marketplace(targetHost.id)) },
                         )
                         SettingsRowDivider()
                         SettingsItemRow(
@@ -1351,13 +1344,6 @@ fun YouScreen(
                     )
                     SettingsRowDivider()
                     SettingsItemRow(
-                        title = KettuStrings.t("Help"),
-                        icon = KettuIcon.Help,
-                        showChevron = true,
-                        onClick = { onNavigate(AppRoute.YouPage(YouSubPage.Help)) },
-                    )
-                    SettingsRowDivider()
-                    SettingsItemRow(
                         title = KettuStrings.t("What's new"),
                         icon = KettuIcon.Sparkles,
                         showChevron = true,
@@ -1372,9 +1358,9 @@ fun YouScreen(
                             } else {
                                 "v${availableUpdate!!.version} is ready"
                             }
-                            updateState is sh.kettu.android.system.AppUpdateState.Checking ->
+                            updateState is cn.sparkon.tutti.system.AppUpdateState.Checking ->
                                 if (KettuStrings.isChinese()) "正在检查新版本…" else "Checking…"
-                            updateState is sh.kettu.android.system.AppUpdateState.UpToDate ->
+                            updateState is cn.sparkon.tutti.system.AppUpdateState.UpToDate ->
                                 if (KettuStrings.isChinese()) "已是最新版本" else "Up to date"
                             else -> null
                         },
@@ -1431,7 +1417,7 @@ fun YouScreen(
             onConfirm = {
                 confirmingSignOut = false
                 scope.launch {
-                    app.account.signOut()
+                    app.signOutWorkspace()
                     app.showToast(if (KettuStrings.isChinese()) "已退出登录" else "Signed out")
                 }
             },
@@ -1652,7 +1638,7 @@ private fun YouSignInPromptCard(
                 text = if (signingIn) {
                     if (KettuStrings.isChinese()) "正在浏览器中登录…" else "Signing in…"
                 } else {
-                    if (KettuStrings.isChinese()) "使用 Kettu 账号登录" else "Sign in with Kettu"
+                    if (KettuStrings.isChinese()) "使用 Tutti 账号登录" else "Sign in with Tutti"
                 },
                 icon = if (signingIn) null else KettuIcon.User,
                 enabled = !signingIn,
@@ -1705,7 +1691,7 @@ private fun YouGitHubStarCard(
             ) {
                 KettuIconView(icon = KettuIcon.Github, size = 18.dp, tint = colors.ink)
                 Text(
-                    text = "KettuAI/Kettu",
+                    text = "Atingaii/Tutti",
                     style = KettuType.buttonSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.ink,
                     modifier = Modifier.weight(1f),
@@ -1732,12 +1718,12 @@ private fun YouGitHubStarCard(
                 Text(
                     text = buildAnnotatedString {
                         if (KettuStrings.isChinese()) {
-                            append("如果你喜欢 Kettu，欢迎在 GitHub 上 ")
+                            append("如果你喜欢 Tutti，欢迎在 GitHub 上 ")
                             withStyle(SpanStyle(color = colors.fox, fontWeight = FontWeight.Medium)) {
                                 append("点一颗 Star。")
                             }
                         } else {
-                            append("If you like Kettu, ")
+                            append("If you like Tutti, ")
                             withStyle(SpanStyle(color = colors.fox, fontWeight = FontWeight.Medium)) {
                                 append("give it a star.")
                             }
@@ -2166,18 +2152,11 @@ private fun AccountSettingsSubScreen(
                         }
                         Spacer(Modifier.height(12.dp))
                         KettuButton(
-                            text = KettuStrings.t("Change on kettu.sh"),
+                            text = if (KettuStrings.isChinese()) "打开 Tutti 网页版" else "Open Tutti on the web",
                             icon = KettuIcon.External,
                             style = KettuButtonStyle.Subtle,
                             compact = true,
-                            onClick = { pendingExternalUrl = app.account.page("/account/") },
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = KettuStrings.t("Your name, photo and email are changed on kettu.sh."),
-                            style = KettuType.facts,
-                            color = colors.ink3,
-                            textAlign = TextAlign.Center,
+                            onClick = { pendingExternalUrl = KETTU_WEBSITE_URL },
                         )
                     }
                 }
@@ -2355,21 +2334,6 @@ private fun AccountSettingsSubScreen(
                     }
                 }
 
-                // 删除账号外链确认
-                item(key = "acct_delete") {
-                    SettingsGroupSection(
-                        footer = KettuStrings.t("Opens kettu.sh, where you export your data or delete the account."),
-                    ) {
-                        SettingsItemRow(
-                            title = KettuStrings.t("Delete account…"),
-                            icon = KettuIcon.Trash,
-                            iconTint = colors.dangerStrong,
-                            titleColor = colors.dangerStrong,
-                            showExternal = true,
-                            onClick = { pendingExternalUrl = app.account.page("/account/") },
-                        )
-                    }
-                }
             }
     }
 
@@ -2408,9 +2372,9 @@ private fun AccountSettingsSubScreen(
             text = {
                 Text(
                     text = if (KettuStrings.isChinese()) {
-                        "该设备将退出你的 Kettu 账号，不再通过中继连接；若它是电脑，局域网内配对连接不受影响。"
+                        "该设备将退出你的 Tutti 账号，不再通过中继连接；若它是电脑，局域网内配对连接不受影响。"
                     } else {
-                        "This device will be signed out of your Kettu account. If it is a computer, it stays paired on your own network."
+                        "This device will be signed out of your Tutti account. If it is a computer, it stays paired on your own network."
                     },
                     style = KettuType.body,
                     color = colors.ink2,
@@ -2456,7 +2420,7 @@ private fun AccountSettingsSubScreen(
             containerColor = colors.card,
             title = {
                 Text(
-                    text = if (KettuStrings.isChinese()) "切换 Kettu 账号？" else "Switch Kettu account?",
+                    text = if (KettuStrings.isChinese()) "切换 Tutti 账号？" else "Switch Tutti account?",
                     style = KettuType.navTitle,
                     color = colors.ink,
                 )
@@ -2464,9 +2428,9 @@ private fun AccountSettingsSubScreen(
             text = {
                 Text(
                     text = if (KettuStrings.isChinese()) {
-                        "将先退出当前账号并打开浏览器登录其他账号。原账号下的电脑会在本地暂时收起，切回该账号时自动恢复。"
+                        "退出当前账号后，可在此登录其他账号。原账号下的电脑会在本地暂时收起，切回该账号时自动恢复。"
                     } else {
-                        "You will sign out of the current account and open kettu.sh to sign in to another account."
+                        "Sign out and return to the Tutti sign-in screen."
                     },
                     style = KettuType.body,
                     color = colors.ink2,
@@ -2477,10 +2441,7 @@ private fun AccountSettingsSubScreen(
                     onClick = {
                         confirmSwitchAccount = false
                         scope.launch {
-                            app.account.signOut()
-                            val res = app.signInWithBrowser(activity)
-                            val failed = (res as? AccountStatus.SignedOut)?.failure
-                            if (failed != null) actionError = failed.localizedNotice()
+                            app.signOutWorkspace()
                         }
                     },
                 ) {
@@ -2501,7 +2462,7 @@ private fun AccountSettingsSubScreen(
             onConfirm = {
                 confirmSignOut = false
                 scope.launch {
-                    app.account.signOut()
+                    app.signOutWorkspace()
                     app.showToast(if (KettuStrings.isChinese()) "已退出登录" else "Signed out")
                 }
             },
@@ -2548,8 +2509,8 @@ private fun AccountClientRow(
             client.kind == AccountClient.Kind.DAEMON && !client.version.isNullOrBlank() ->
                 KettuStrings.tf("Kettu daemon %@", client.version)
             client.kind == AccountClient.Kind.WEB -> KettuStrings.t("Kettu on the web")
-            !client.version.isNullOrBlank() -> "Kettu ${client.version}"
-            else -> "Kettu"
+            !client.version.isNullOrBlank() -> "Tutti ${client.version}"
+            else -> "Tutti"
         }
         val base = if (client.os.isNotBlank()) "$appPart · ${client.os}" else appPart
         val seen = if (!client.current) formatClientLastSeen(client.lastUsedAtMs) else null
@@ -3051,7 +3012,7 @@ private fun ConnectionSettingsSubScreen(
                         KettuStrings.t("The official Kettu relay needs a Kettu account. Computers on your own relay still connect without one.")
                     } else {
                         KettuStrings.tf(
-                            "The official Kettu relay needs a Kettu account. Without one this %@ reaches your computers on your local network or VPN only.",
+                            "The official Tutti relay needs a Tutti account. Without one this %@ reaches your computers on your local network or VPN only.",
                             deviceWord,
                         )
                     }
@@ -3114,7 +3075,7 @@ private fun ConnectionSettingsSubScreen(
                     }
                     val calloutBody = if (ownHostNames.isNotEmpty()) {
                         KettuStrings.tf(
-                            "Turning off the official Kettu relay only stops Kettu-operated servers. Computers using your own relay (%@) and local network / VPN connections remain unaffected.",
+                            "Turning off the official Tutti relay only stops Tutti-operated servers. Computers using your own relay (%@) and local network / VPN connections remain unaffected.",
                             ownHostNames.joinToString(", "),
                         )
                     } else {
@@ -3142,7 +3103,7 @@ private fun ConnectionSettingsSubScreen(
                         SettingsItemRow(
                             title = KettuStrings.t("Find on your own relay"),
                             subtitle = KettuStrings.t(
-                                "Save your kettu-relay link to discover online computers without a Kettu account.",
+                                "Save your kettu-relay link to discover online computers without a Tutti account.",
                             ),
                             icon = KettuIcon.Relay,
                             value = KettuStrings.t("Set up (action)"),
@@ -3511,7 +3472,7 @@ private fun NotificationsSettingsSubScreen(
             item(key = "notif_master") {
                 val localFooter = if (ui.localMode) {
                     if (KettuStrings.isChinese()) {
-                        "当前处于本地模式，电脑无法通过 Kettu 推送服务发送通知；在「你 › 账号」登录即可开启远程推送。"
+                        "当前处于本地模式，电脑无法通过 Tutti 推送服务发送通知；在「你 › 账号」登录即可开启远程推送。"
                     } else {
                         "In Local mode, your computers can't send push notifications. Sign in under You › Account to receive them."
                     }
@@ -3523,7 +3484,7 @@ private fun NotificationsSettingsSubScreen(
                     footer = localFooter,
                 ) {
                     SettingsToggleRow(
-                        title = if (KettuStrings.isChinese()) "允许 Kettu 通知" else "Allow notifications",
+                        title = if (KettuStrings.isChinese()) "允许 Tutti 通知" else "Allow notifications",
                         subtitle = KettuStrings.t("Requests, finished turns and errors while Kettu is open"),
                         icon = KettuIcon.Bell,
                         checked = masterEnabled && systemGranted,
@@ -3679,9 +3640,9 @@ private fun NotificationsSettingsSubScreen(
                                 title = oemEnv.permissionRowTitle(isZh),
                                 subtitle = if (oemEnv.supportsNativeFluidCloud) {
                                     if (isZh) {
-                                        "允许 ColorOS 将 Kettu 实时状态提升至顶部胶囊与锁屏岛"
+                                        "允许 ColorOS 将 Tutti 实时状态提升至顶部胶囊与锁屏岛"
                                     } else {
-                                        "Allow ColorOS to promote active Kettu sessions into Fluid Cloud and Lock Screen"
+                                        "Allow ColorOS to promote active Tutti sessions into Fluid Cloud and Lock Screen"
                                     }
                                 } else {
                                     KettuStrings.t("Allow Android to show active Kettu sessions in the status bar and on the Lock Screen")
@@ -4328,7 +4289,7 @@ private fun AppIconSettingsSubScreen(
                 SettingsGroupSection(
                     header = if (KettuStrings.isChinese()) "折纸" else "Origami",
                     footer = if (KettuStrings.isChinese()) {
-                        "选中后会立即切换主屏幕与应用切换器中的 Kettu 图标。部分启动器可能需要几秒刷新桌面缓存。"
+                        "选中后会立即切换主屏幕与应用切换器中的 Tutti 图标。部分启动器可能需要几秒刷新桌面缓存。"
                     } else {
                         "Changes the icon on your Home Screen and App Switcher right away. Some launchers may take a few seconds to refresh."
                     },
@@ -4519,9 +4480,9 @@ private fun SecuritySettingsSubScreen(
                                         )
                                         Text(
                                             text = if (KettuStrings.isChinese()) {
-                                                "前往 Android 系统安全设置录入指纹、人脸或锁屏密码后，即可启用 Kettu 应用锁。"
+                                                "前往 Android 系统安全设置录入指纹、人脸或锁屏密码后，即可启用 Tutti 应用锁。"
                                             } else {
-                                                "Enroll fingerprint, face unlock, or a device PIN in Android settings to enable Kettu app lock."
+                                                "Enroll fingerprint, face unlock, or a device PIN in Android settings to enable Tutti app lock."
                                             },
                                             style = KettuType.facts,
                                             color = colors.ink2,
@@ -4550,13 +4511,13 @@ private fun SecuritySettingsSubScreen(
                 SettingsGroupSection(
                     header = if (KettuStrings.isChinese()) "应用锁定" else "App lock",
                     footer = if (KettuStrings.isChinese()) {
-                        "锁定时，Kettu 会隐藏会话、回复与产物，切换至后台和多任务界面时也会自动覆盖隐私模糊遮罩。电脑上的会话继续运行。"
+                        "锁定时，Tutti 会隐藏会话、回复与产物，切换至后台和多任务界面时也会自动覆盖隐私模糊遮罩。电脑上的会话继续运行。"
                     } else {
-                        "While locked, Kettu hides your sessions, replies and artifacts, including in the recent apps switcher. Sessions keep running on your computers."
+                        "While locked, Tutti hides your sessions, replies and artifacts, including in the recent apps switcher. Sessions keep running on your computers."
                     },
                 ) {
                     SettingsToggleRow(
-                        title = if (KettuStrings.isChinese()) "打开 Kettu 时需要生物识别验证" else "Require biometrics to open Kettu",
+                        title = if (KettuStrings.isChinese()) "打开 Tutti 时需要生物识别验证" else "Require biometrics to open Tutti",
                         subtitle = if (KettuStrings.isChinese()) {
                             "开启或关闭均需先验证指纹、人脸或设备锁屏密码"
                         } else {
@@ -4567,9 +4528,9 @@ private fun SecuritySettingsSubScreen(
                         enabled = biometricReady,
                         onCheckedChange = { next ->
                             val promptTitle = if (next) {
-                                if (KettuStrings.isChinese()) "启用 Kettu 应用锁" else "Enable Kettu app lock"
+                                if (KettuStrings.isChinese()) "启用 Tutti 应用锁" else "Enable Tutti app lock"
                             } else {
-                                if (KettuStrings.isChinese()) "关闭 Kettu 应用锁" else "Turn off Kettu app lock"
+                                if (KettuStrings.isChinese()) "关闭 Tutti 应用锁" else "Turn off Tutti app lock"
                             }
                             verifyAndRun(promptTitle) {
                                 app.lock.setLockApp(next)
@@ -4616,7 +4577,7 @@ private fun SecuritySettingsSubScreen(
                 SettingsGroupSection(
                     header = if (KettuStrings.isChinese()) "敏感授权确认" else "Sensitive actions",
                     footer = KettuStrings.t(
-                        "Allowing asks for biometric verification each time, and notifications offer only Deny: to allow, open Kettu. Denying never asks.",
+                        "Allowing asks for biometric verification each time, and notifications offer only Deny: to allow, open Tutti. Denying never asks.",
                     ),
                 ) {
                     SettingsToggleRow(
@@ -4674,7 +4635,7 @@ private fun SecuritySettingsSubScreen(
                         subtitle = if (KettuStrings.isChinese()) {
                             "离开远程终端页面超过 5 分钟再返回时，无论是否开启应用锁都会要求重新生物识别解锁，防止他人误操作主机 Shell。"
                         } else {
-                            "After leaving a remote terminal for more than 5 minutes, Kettu requires biometric verification again before resuming shell input."
+                            "After leaving a remote terminal for more than 5 minutes, Tutti requires biometric verification again before resuming shell input."
                         },
                         icon = KettuIcon.Terminal,
                         trailing = {

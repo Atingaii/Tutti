@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.composer
+package cn.sparkon.tutti.ui.composer
 
 import android.Manifest
 import android.content.Context
@@ -61,14 +61,14 @@ import androidx.core.graphics.scale
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Scale
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.session.computeInSampleSize
-import sh.kettu.android.ui.session.decodeImageDataUrl
-import sh.kettu.android.ui.session.isImageAttachment
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.session.computeInSampleSize
+import cn.sparkon.tutti.ui.session.decodeImageDataUrl
+import cn.sparkon.tutti.ui.session.isImageAttachment
 import sh.kettu.kit.model.Attachment
 import sh.kettu.kit.remote.MAX_UPLOAD_BYTES
 import java.io.ByteArrayInputStream

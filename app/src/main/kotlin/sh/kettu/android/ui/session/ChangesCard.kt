@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.session
+package cn.sparkon.tutti.ui.session
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,13 +23,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.DotMatrix
-import sh.kettu.android.ui.requests.CompactDiffPreview
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.requests.CompactDiffPreview
 import sh.kettu.kit.model.ContentDigest
 import sh.kettu.kit.model.LineDiff
 import sh.kettu.kit.model.ToolContent

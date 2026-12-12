@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.common
+package cn.sparkon.tutti.ui.common
 
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -33,7 +33,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import sh.kettu.android.app.KettuStrings
+import cn.sparkon.tutti.app.KettuStrings
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import java.lang.ref.WeakReference

@@ -1,4 +1,4 @@
-package sh.kettu.android.system
+package cn.sparkon.tutti.system
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -12,8 +12,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.ui.settings.formatReportFailure
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.ui.settings.formatReportFailure
 import sh.kettu.kit.account.AccountNetworkException
 import sh.kettu.kit.account.AccountNotSignedInException
 import sh.kettu.kit.account.AccountServiceException

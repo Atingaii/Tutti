@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.common
+package cn.sparkon.tutti.ui.common
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -31,7 +31,7 @@ import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.toArgb
-import sh.kettu.android.app.KettuStrings
+import cn.sparkon.tutti.app.KettuStrings
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
@@ -50,7 +50,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import sh.kettu.android.app.HostModel
+import cn.sparkon.tutti.app.HostModel
 import sh.kettu.kit.client.deleteTask
 import sh.kettu.kit.model.DustPieceSource
 import sh.kettu.kit.model.DustRGBA

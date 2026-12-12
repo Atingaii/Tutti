@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.requests
+package cn.sparkon.tutti.ui.requests
 
 import android.content.Intent
 import android.net.Uri
@@ -66,38 +66,38 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import sh.kettu.android.app.HostUiState
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.answerKey
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.bots.resolveBotWorkApprovalSubRequest
-import sh.kettu.android.ui.common.AttentionDot
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuGlassStyle
-import sh.kettu.android.ui.common.KettuMarkdown
-import sh.kettu.android.ui.common.KettuSegmentedControl
-import sh.kettu.android.ui.common.KettuSwitch
-import sh.kettu.android.ui.common.KettuTag
-import sh.kettu.android.ui.common.isRejectRequestDecision
-import sh.kettu.android.ui.common.kettuGlass
-import sh.kettu.android.ui.common.rememberKettuHaptics
-import sh.kettu.android.ui.hosts.HostBanner
-import sh.kettu.android.ui.routines.RoutineChangeRequestBody
-import sh.kettu.android.ui.routines.routineChangeActionTitle
-import sh.kettu.android.ui.session.McpChangeDock
-import sh.kettu.android.ui.session.SshAccessDockBody
-import sh.kettu.android.ui.session.SshExecDockBody
-import sh.kettu.android.ui.session.SshRolloutDockBody
-import sh.kettu.android.ui.session.isSshCanaryFailed
-import sh.kettu.android.ui.session.mcpChangeHeadline
-import sh.kettu.android.ui.session.sshAccessHeadline
-import sh.kettu.android.ui.session.sshExecHeadline
-import sh.kettu.android.ui.session.sshRolloutHeadline
+import cn.sparkon.tutti.app.HostUiState
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.answerKey
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.bots.resolveBotWorkApprovalSubRequest
+import cn.sparkon.tutti.ui.common.AttentionDot
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuGlassStyle
+import cn.sparkon.tutti.ui.common.KettuMarkdown
+import cn.sparkon.tutti.ui.common.KettuSegmentedControl
+import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.isRejectRequestDecision
+import cn.sparkon.tutti.ui.common.kettuGlass
+import cn.sparkon.tutti.ui.common.rememberKettuHaptics
+import cn.sparkon.tutti.ui.hosts.HostBanner
+import cn.sparkon.tutti.ui.routines.RoutineChangeRequestBody
+import cn.sparkon.tutti.ui.routines.routineChangeActionTitle
+import cn.sparkon.tutti.ui.session.McpChangeDock
+import cn.sparkon.tutti.ui.session.SshAccessDockBody
+import cn.sparkon.tutti.ui.session.SshExecDockBody
+import cn.sparkon.tutti.ui.session.SshRolloutDockBody
+import cn.sparkon.tutti.ui.session.isSshCanaryFailed
+import cn.sparkon.tutti.ui.session.mcpChangeHeadline
+import cn.sparkon.tutti.ui.session.sshAccessHeadline
+import cn.sparkon.tutti.ui.session.sshExecHeadline
+import cn.sparkon.tutti.ui.session.sshRolloutHeadline
 import sh.kettu.kit.model.BotChangeEntry
 import sh.kettu.kit.model.BotHostProjectMode
 import sh.kettu.kit.model.ControlAskEntry
@@ -162,7 +162,7 @@ fun RequestDock(
     onJumpToEntry: ((String) -> Unit)? = null,
     hostState: HostUiState? = null,
     onOpenRoutine: ((String) -> Unit)? = null,
-    onEditBotChange: ((sh.kettu.android.ui.bots.NewBotPrefill) -> Unit)? = null,
+    onEditBotChange: ((cn.sparkon.tutti.ui.bots.NewBotPrefill) -> Unit)? = null,
     sessionId: String? = null,
 ) {
     if (requests.isEmpty()) return
@@ -378,7 +378,7 @@ fun InlinePendingRequestCard(
     modifier: Modifier = Modifier,
     hostState: HostUiState? = null,
     onOpenRoutine: ((String) -> Unit)? = null,
-    onEditBotChange: ((sh.kettu.android.ui.bots.NewBotPrefill) -> Unit)? = null,
+    onEditBotChange: ((cn.sparkon.tutti.ui.bots.NewBotPrefill) -> Unit)? = null,
     sessionId: String? = null,
 ) {
     val colors = Palette.colors
@@ -459,7 +459,7 @@ internal fun RequestInteractiveContent(
     onJumpToEntry: ((String) -> Unit)? = null,
     hostState: HostUiState? = null,
     onOpenRoutine: ((String) -> Unit)? = null,
-    onEditBotChange: ((sh.kettu.android.ui.bots.NewBotPrefill) -> Unit)? = null,
+    onEditBotChange: ((cn.sparkon.tutti.ui.bots.NewBotPrefill) -> Unit)? = null,
     sessionId: String? = null,
 ) {
     val haptics = rememberKettuHaptics()
@@ -3733,7 +3733,7 @@ private fun BotChangeRequestBody(
     request: ThreadRequest.BotChange,
     compact: Boolean,
     onAnswer: (String, Map<String, Any?>) -> Unit,
-    onEditFirst: ((sh.kettu.android.ui.bots.NewBotPrefill) -> Unit)? = null,
+    onEditFirst: ((cn.sparkon.tutti.ui.bots.NewBotPrefill) -> Unit)? = null,
     sessionId: String? = null,
 ) {
     val colors = Palette.colors
@@ -3776,7 +3776,7 @@ private fun BotChangeRequestBody(
                 )
             }
             if (widerIndices.isNotEmpty()) {
-                sh.kettu.android.ui.bots.BotMiniTag(
+                cn.sparkon.tutti.ui.bots.BotMiniTag(
                     text = KettuStrings.t("Wider than proposer"),
                     fg = colors.att,
                     bg = colors.attTint,
@@ -3808,12 +3808,12 @@ private fun BotChangeRequestBody(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         KettuIconView(
-                            icon = sh.kettu.android.ui.bots.BotV2Labels.grantKindIcon(grant),
+                            icon = cn.sparkon.tutti.ui.bots.BotV2Labels.grantKindIcon(grant),
                             size = 13.dp,
                             tint = if (idx in widerIndices) colors.att else colors.ink2,
                         )
                         Text(
-                            text = sh.kettu.android.ui.bots.BotV2Labels.grantTitle(grant),
+                            text = cn.sparkon.tutti.ui.bots.BotV2Labels.grantTitle(grant),
                             style = KettuType.facts,
                             color = colors.ink,
                             maxLines = 1,
@@ -3821,11 +3821,11 @@ private fun BotChangeRequestBody(
                             modifier = Modifier.weight(1f),
                         )
                         when (grant) {
-                            is sh.kettu.kit.model.BotGrant.Ssh -> sh.kettu.android.ui.bots.BotSshLevelPill(grant.level)
-                            is sh.kettu.kit.model.BotGrant.Project -> sh.kettu.android.ui.bots.BotGrantLevelPill(grant.level)
-                            is sh.kettu.kit.model.BotGrant.Folder -> sh.kettu.android.ui.bots.BotGrantLevelPill(grant.level)
-                            is sh.kettu.kit.model.BotGrant.Computer -> sh.kettu.android.ui.bots.BotGrantLevelPill(grant.level)
-                            is sh.kettu.kit.model.BotGrant.McpTool -> sh.kettu.android.ui.bots.BotMiniTag(
+                            is sh.kettu.kit.model.BotGrant.Ssh -> cn.sparkon.tutti.ui.bots.BotSshLevelPill(grant.level)
+                            is sh.kettu.kit.model.BotGrant.Project -> cn.sparkon.tutti.ui.bots.BotGrantLevelPill(grant.level)
+                            is sh.kettu.kit.model.BotGrant.Folder -> cn.sparkon.tutti.ui.bots.BotGrantLevelPill(grant.level)
+                            is sh.kettu.kit.model.BotGrant.Computer -> cn.sparkon.tutti.ui.bots.BotGrantLevelPill(grant.level)
+                            is sh.kettu.kit.model.BotGrant.McpTool -> cn.sparkon.tutti.ui.bots.BotMiniTag(
                                 text = KettuStrings.t("Always allow"),
                                 fg = colors.control,
                                 bg = colors.controlTint,
@@ -3894,7 +3894,7 @@ private fun BotChangeRequestBody(
                     text = KettuStrings.t("Edit first"),
                     onClick = {
                         onEditFirst(
-                            sh.kettu.android.ui.bots.NewBotPrefill(
+                            cn.sparkon.tutti.ui.bots.NewBotPrefill(
                                 name = fields.name,
                                 handle = fields.handle,
                                 description = fields.description,

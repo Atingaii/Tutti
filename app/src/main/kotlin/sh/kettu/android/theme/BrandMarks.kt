@@ -1,4 +1,4 @@
-package sh.kettu.android.theme
+package cn.sparkon.tutti.theme
 
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
@@ -46,8 +46,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.PathParser
 import androidx.core.graphics.createBitmap
-import sh.kettu.android.R
-import sh.kettu.android.system.KettuAppIcon
+import cn.sparkon.tutti.R
+import cn.sparkon.tutti.system.KettuAppIcon
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 import kotlin.math.max

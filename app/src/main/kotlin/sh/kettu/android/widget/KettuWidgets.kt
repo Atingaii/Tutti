@@ -1,4 +1,4 @@
-package sh.kettu.android.widget
+package cn.sparkon.tutti.widget
 
 import android.content.Context
 import android.content.Intent
@@ -41,10 +41,10 @@ import androidx.glance.unit.ColorProvider
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.MainActivity
-import sh.kettu.android.system.KettuNotificationManager
-import sh.kettu.android.system.LiveUpdatesController
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.MainActivity
+import cn.sparkon.tutti.system.KettuNotificationManager
+import cn.sparkon.tutti.system.LiveUpdatesController
 import sh.kettu.kit.model.CardWindow
 import sh.kettu.kit.model.PlanLimit
 import sh.kettu.kit.model.PlanLimitDisplayMode

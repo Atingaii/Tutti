@@ -10,7 +10,7 @@ import java.security.MessageDigest
 import java.util.Locale
 
 /**
- * Android 端在线更新元数据（对应 `GET https://download.kettu.sh/android/latest.json`）。
+ * Android 端在线更新元数据（对应 `GET https://tutti.sparkon.cn/workspace/android/latest.json`）。
  */
 data class AndroidReleaseInfo(
     val version: String,
@@ -75,16 +75,16 @@ data class AndroidReleaseInfo(
  */
 object AppUpdateHelper {
     /** 生产环境 Android 更新检查地址。 */
-    const val DEFAULT_LATEST_URL: String = "https://download.kettu.sh/android/latest.json"
+    const val DEFAULT_LATEST_URL: String = "https://tutti.sparkon.cn/workspace/android/latest.json"
 
-    private const val TRUSTED_HOST: String = "download.kettu.sh"
+    private const val TRUSTED_HOST: String = "tutti.sparkon.cn"
     private val SEMVER_REGEX = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z.-]+))?(?:\\+.*)?$")
     private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
     private val strictJson = Json { ignoreUnknownKeys = true; isLenient = false }
 
     /**
      * 严格解析 `/android/latest.json` 响应体。
-     * 为保证更新安全，默认仅接受 `https://download.kettu.sh/...` 下载地址（单测可通过 [allowAnyHttpsHost] 放宽）。
+     * 为保证更新安全，默认仅接受 `https://tutti.sparkon.cn/...` 下载地址（单测可通过 [allowAnyHttpsHost] 放宽）。
      */
     fun parseLatestJson(
         jsonText: String,
@@ -182,7 +182,7 @@ object AppUpdateHelper {
         return actualHex.equals(expectedHex, ignoreCase = true)
     }
 
-    /** 构造符合 download.kettu.sh 统计规范的客户端 User-Agent，避免命中爬虫过滤并区分应用内升级统计。 */
+    /** 构造符合 tutti.sparkon.cn 统计规范的客户端 User-Agent，避免命中爬虫过滤并区分应用内升级统计。 */
     fun buildUserAgent(version: String, abi: String): String {
         val cleanVersion = version.trim().removePrefix("v").ifEmpty { "0.0.0" }
         val cleanArch = abi.lowercase(Locale.ROOT)

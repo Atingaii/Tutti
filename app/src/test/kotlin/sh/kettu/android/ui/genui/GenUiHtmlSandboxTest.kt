@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.genui
+package cn.sparkon.tutti.ui.genui
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -6,11 +6,11 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.answerAllows
-import sh.kettu.android.app.answerCall
-import sh.kettu.android.theme.DarkKettuColors
-import sh.kettu.android.theme.LightKettuColors
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.answerAllows
+import cn.sparkon.tutti.app.answerCall
+import cn.sparkon.tutti.theme.DarkKettuColors
+import cn.sparkon.tutti.theme.LightKettuColors
 import sh.kettu.kit.model.GenUiEntry
 import sh.kettu.kit.model.GenUiMode
 import sh.kettu.kit.model.GenUiStatus

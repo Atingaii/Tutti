@@ -1,4 +1,4 @@
-package sh.kettu.android.system
+package cn.sparkon.tutti.system
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -13,14 +13,14 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withClip
-import sh.kettu.android.R
-import sh.kettu.android.theme.DarkKettuColors
-import sh.kettu.android.theme.LightKettuColors
-import sh.kettu.android.theme.rasterizeAgentMarkBitmap
+import cn.sparkon.tutti.R
+import cn.sparkon.tutti.theme.DarkKettuColors
+import cn.sparkon.tutti.theme.LightKettuColors
+import cn.sparkon.tutti.theme.rasterizeAgentMarkBitmap
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Rasterizes official bundled harness vector marks from [sh.kettu.android.theme.BrandMarks]
+ * Rasterizes official bundled harness vector marks from [cn.sparkon.tutti.theme.BrandMarks]
  * (and Kettu's brand mark as fallback) into cached notification icons for Android 16+ Live Updates.
  */
 internal class LiveUpdateIconRasterizer(private val context: Context) {

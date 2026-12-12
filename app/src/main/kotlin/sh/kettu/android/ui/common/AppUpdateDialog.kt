@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.common
+package cn.sparkon.tutti.ui.common
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,16 +31,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
-import sh.kettu.android.BuildConfig
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.system.AppUpdateController
-import sh.kettu.android.system.AppUpdateState
-import sh.kettu.android.theme.KettuBrandIcon
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
+import cn.sparkon.tutti.BuildConfig
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.system.AppUpdateController
+import cn.sparkon.tutti.system.AppUpdateState
+import cn.sparkon.tutti.theme.KettuBrandIcon
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
 import sh.kettu.kit.update.AndroidReleaseInfo
 import java.util.Locale
 
@@ -254,9 +254,9 @@ fun AppUpdateDialogHost(updater: AppUpdateController) {
                             KettuIconView(icon = KettuIcon.Shield, size = 18.dp, tint = colors.primaryInk)
                             Text(
                                 text = if (zh) {
-                                    "安装包已校验通过。请在系统设置中开启“允许安装来自 Kettu 的应用”，开启后返回本页面将自动开始安装。"
+                                    "安装包已校验通过。请在系统设置中开启“允许安装来自 Tutti 的应用”，开启后返回本页面将自动开始安装。"
                                 } else {
-                                    "The update is verified. Allow installs from Kettu in Android Settings, then return here to install."
+                                    "The update is verified. Allow installs from Tutti in Android Settings, then return here to install."
                                 },
                                 style = KettuType.facts.copy(lineHeight = 19.sp),
                                 color = colors.ink,

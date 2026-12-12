@@ -1,4 +1,4 @@
-package sh.kettu.android.app
+package cn.sparkon.tutti.app
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
-import sh.kettu.android.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.HostLinkVisual
 import sh.kettu.kit.account.DaemonDelegationMode
 import sh.kettu.kit.client.BotScreens
 import sh.kettu.kit.client.HostClient

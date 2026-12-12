@@ -1,11 +1,11 @@
-package sh.kettu.android.share
+package cn.sparkon.tutti.share
 
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import sh.kettu.android.app.SharedFile
-import sh.kettu.android.ui.composer.AttachmentPickMode
-import sh.kettu.android.ui.composer.preparePickedAttachmentBytes
+import cn.sparkon.tutti.app.SharedFile
+import cn.sparkon.tutti.ui.composer.AttachmentPickMode
+import cn.sparkon.tutti.ui.composer.preparePickedAttachmentBytes
 import sh.kettu.kit.remote.MAX_UPLOAD_BYTES
 import java.io.File
 import java.io.FileNotFoundException

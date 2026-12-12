@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.session
+package cn.sparkon.tutti.ui.session
 
 import sh.kettu.kit.model.NoticeEntry
 import sh.kettu.kit.model.SessionOrigin

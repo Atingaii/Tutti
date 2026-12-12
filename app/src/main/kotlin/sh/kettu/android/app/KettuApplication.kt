@@ -1,10 +1,10 @@
-package sh.kettu.android.app
+package cn.sparkon.tutti.app
 
 import android.app.Application
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
-import sh.kettu.android.system.Traces
+import cn.sparkon.tutti.system.Traces
 
 /** Kettu Android 应用入口类，负责初始化全局 [AppModel] 并监听前后台切换。 */
 class KettuApplication : Application() {

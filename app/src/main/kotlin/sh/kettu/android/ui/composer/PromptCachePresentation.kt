@@ -1,6 +1,6 @@
-package sh.kettu.android.ui.composer
+package cn.sparkon.tutti.ui.composer
 
-import sh.kettu.android.app.KettuStrings
+import cn.sparkon.tutti.app.KettuStrings
 import sh.kettu.kit.model.KnownPromptCacheExpiry
 import sh.kettu.kit.model.PromptCacheDrop
 import sh.kettu.kit.model.PromptCacheHit

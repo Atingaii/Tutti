@@ -1,4 +1,4 @@
-package sh.kettu.android.app
+package cn.sparkon.tutti.app
 
 import android.content.Context
 import android.graphics.BitmapFactory
@@ -31,37 +31,38 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import sh.kettu.android.BuildConfig
-import sh.kettu.android.system.AndroidSecureStore
-import sh.kettu.android.system.AppIconSwitcher
-import sh.kettu.android.system.AppLockController
-import sh.kettu.android.system.AppUpdateController
-import sh.kettu.android.system.CrashReports
-import sh.kettu.android.system.KettuAppIcon
-import sh.kettu.android.system.KettuKeepAliveService
-import sh.kettu.android.system.KettuNotificationManager
-import sh.kettu.android.system.LivePendingApproval
-import sh.kettu.android.system.LiveSessionDigest
-import sh.kettu.android.system.LiveSessionSnapshot
-import sh.kettu.android.system.LiveUpdateMarkdown
-import sh.kettu.android.system.LiveUpdateReducer
-import sh.kettu.android.system.LiveUpdateState
-import sh.kettu.android.system.LiveUpdatesController
-import sh.kettu.android.system.NotificationActionReceiver
-import sh.kettu.android.theme.AppearanceMode
-import sh.kettu.android.theme.TextSizeStep
-import sh.kettu.android.ui.common.KettuToast
-import sh.kettu.android.ui.common.SiteIconRegistry
-import sh.kettu.android.ui.files.FilePreviewKind
-import sh.kettu.android.ui.files.FilePreviewPreferencesBackend
-import sh.kettu.android.ui.files.FilePreviewPreferencesStore
-import sh.kettu.android.widget.WidgetPlanAccount
-import sh.kettu.android.widget.WidgetPlanSnapshot
-import sh.kettu.android.widget.WidgetSessionItem
-import sh.kettu.android.widget.WidgetSessionsSnapshot
-import sh.kettu.android.widget.WidgetSnapshotStore
+import cn.sparkon.tutti.BuildConfig
+import cn.sparkon.tutti.system.AndroidSecureStore
+import cn.sparkon.tutti.system.AppIconSwitcher
+import cn.sparkon.tutti.system.AppLockController
+import cn.sparkon.tutti.system.AppUpdateController
+import cn.sparkon.tutti.system.CrashReports
+import cn.sparkon.tutti.system.KettuAppIcon
+import cn.sparkon.tutti.system.KettuKeepAliveService
+import cn.sparkon.tutti.system.KettuNotificationManager
+import cn.sparkon.tutti.system.LivePendingApproval
+import cn.sparkon.tutti.system.LiveSessionDigest
+import cn.sparkon.tutti.system.LiveSessionSnapshot
+import cn.sparkon.tutti.system.LiveUpdateMarkdown
+import cn.sparkon.tutti.system.LiveUpdateReducer
+import cn.sparkon.tutti.system.LiveUpdateState
+import cn.sparkon.tutti.system.LiveUpdatesController
+import cn.sparkon.tutti.system.NotificationActionReceiver
+import cn.sparkon.tutti.theme.AppearanceMode
+import cn.sparkon.tutti.theme.TextSizeStep
+import cn.sparkon.tutti.ui.common.KettuToast
+import cn.sparkon.tutti.ui.common.SiteIconRegistry
+import cn.sparkon.tutti.ui.files.FilePreviewKind
+import cn.sparkon.tutti.ui.files.FilePreviewPreferencesBackend
+import cn.sparkon.tutti.ui.files.FilePreviewPreferencesStore
+import cn.sparkon.tutti.widget.WidgetPlanAccount
+import cn.sparkon.tutti.widget.WidgetPlanSnapshot
+import cn.sparkon.tutti.widget.WidgetSessionItem
+import cn.sparkon.tutti.widget.WidgetSessionsSnapshot
+import cn.sparkon.tutti.widget.WidgetSnapshotStore
 import sh.kettu.kit.account.AccountClientInfo
 import sh.kettu.kit.account.AccountService
+import sh.kettu.kit.account.TuttiWorkspace
 import sh.kettu.kit.account.AccountServiceException
 import sh.kettu.kit.account.AccountStatus
 import sh.kettu.kit.account.AccountStore
@@ -319,8 +320,9 @@ class AppModel(val context: Context) {
         },
     )
 
-    val accountService = AccountService()
+    val accountService = AccountService(baseUrl = TuttiWorkspace.ORIGIN)
     val account = KettuAccount(
+        workspace = TuttiWorkspace(deviceKeyStore, knownHostStore),
         service = accountService,
         store = AccountStore(secretBridge),
         clientProvider = {
@@ -331,8 +333,9 @@ class AppModel(val context: Context) {
         language = { if (KettuStrings.isChinese()) "zh-CN" else "en" },
     )
     val regions = RelayRegionService(
+        main = TuttiWorkspace.ORIGIN,
         file = File(context.filesDir, "relay_regions.json"),
-        accessToken = { refused -> account.accessToken(refused) },
+        accessToken = { runCatching { account.relayToken().token }.getOrNull() },
         exchangeRelayToken = { account.relayToken() },
         initialPreference = RelayPreference.fromRawValue(prefs.getString("preferredRelay", null))
             .normalizeOfficialOnly(),
@@ -581,6 +584,12 @@ class AppModel(val context: Context) {
     }
 
     private fun observeAccountAndHosts() {
+        scope.launch {
+            while (true) {
+                if (account.status.value is AccountStatus.SignedIn && !inBackground) account.check()
+                delay(30_000L)
+            }
+        }
         scope.launch {
             var lastAccountId: String? = (account.status.value as? AccountStatus.SignedIn)?.account?.profile?.id
             account.status.collect { status ->
@@ -1464,22 +1473,12 @@ class AppModel(val context: Context) {
         pairingRequests.bringForward(matched?.id ?: hostRef)
     }
 
-    /** 通过系统 Chrome Custom Tabs 发起 Kettu 账号 OAuth PKCE 登录。 */
-    suspend fun signInWithBrowser(activityContext: Context): AccountStatus {
-        return account.signIn { authUrl ->
-            oauthResumeCancelJob?.cancel()
-            val deferred = CompletableDeferred<String>()
-            pendingOAuthCallback = deferred
-            try {
-                val customTabs = CustomTabsIntent.Builder().setShowTitle(true).build()
-                customTabs.launchUrl(activityContext, Uri.parse(authUrl))
-                deferred.await()
-            } finally {
-                // Its page went away: a callback that comes later completes from the kept sign-in.
-                if (pendingOAuthCallback === deferred) pendingOAuthCallback = null
-            }
-        }
+    // Sign-out removes the composable that started it before the device key is revoked.
+    suspend fun signOutWorkspace() {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { account.signOut() }
     }
+
+    suspend fun signInWithBrowser(activityContext: Context): AccountStatus = account.status.value
 
     private val _resumedSignIn = MutableStateFlow<AccountStatus?>(null)
 
@@ -1498,7 +1497,7 @@ class AppModel(val context: Context) {
     fun handleIncomingUri(uri: Uri, preferredHostId: String? = null) {
         val str = uri.toString()
         val scheme = uri.scheme?.lowercase()
-        if (scheme == "sh.kettu.android" || scheme == "sh.kettu.ios" || scheme == "kettu") {
+        if (scheme == "cn.sparkon.tutti" || scheme == "sh.kettu.ios" || scheme == "kettu") {
             val isCallback = uri.host.equals("callback", ignoreCase = true) ||
                 uri.path?.contains("callback", ignoreCase = true) == true ||
                 uri.getQueryParameter("code") != null
@@ -2470,7 +2469,7 @@ class AppModel(val context: Context) {
         private const val KEY_SHOW_TAB_BAR_LABELS = "showTabBarLabelsV2"
         private const val OFFLINE_AUTO_HEAL_COOLDOWN_MS = 60_000L
         private const val COLD_START_LINK_WAIT_MS = 2_500L
-        private val PAIRING_HOSTS = setOf("kettu.sh", "app.kettu.sh")
+        private val PAIRING_HOSTS = setOf("tutti.sparkon.cn", "app.kettu.sh")
     }
 }
 

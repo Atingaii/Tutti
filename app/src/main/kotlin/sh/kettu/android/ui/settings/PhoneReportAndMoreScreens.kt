@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.settings
+package cn.sparkon.tutti.ui.settings
 
 import android.content.Intent
 import android.net.Uri
@@ -58,41 +58,41 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import sh.kettu.android.BuildConfig
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.YouSubPage
-import sh.kettu.android.system.AppUpdateState
-import sh.kettu.android.system.CrashReports
-import sh.kettu.android.system.MAX_REPORT_SCREENSHOTS
-import sh.kettu.android.system.ReportScreenshotAttachment
-import sh.kettu.android.system.ReportScreenshotError
-import sh.kettu.android.system.ReportScreenshotException
-import sh.kettu.android.system.formatReportScreenshotBatchNotice
-import sh.kettu.android.system.loadAndCompressReportScreenshot
-import sh.kettu.android.system.planReportScreenshotSelection
-import sh.kettu.android.system.removeReportScreenshot
-import sh.kettu.android.theme.KettuBrandIcon
-import sh.kettu.android.theme.HostSystemIcon
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.AlertDialog
-import sh.kettu.android.ui.common.ConnectionStatusDot
-import sh.kettu.android.ui.common.DotMatrix
-import sh.kettu.android.ui.common.HostLinkVisual
-import sh.kettu.android.ui.common.ImageViewerDialog
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuSegmentedControl
-import sh.kettu.android.ui.common.KettuTag
-import sh.kettu.android.ui.common.LinkConfirmationDialog
-import sh.kettu.android.ui.common.ViewerImage
-import sh.kettu.android.ui.requests.formatProblemReportFailure
+import cn.sparkon.tutti.BuildConfig
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.YouSubPage
+import cn.sparkon.tutti.system.AppUpdateState
+import cn.sparkon.tutti.system.CrashReports
+import cn.sparkon.tutti.system.MAX_REPORT_SCREENSHOTS
+import cn.sparkon.tutti.system.ReportScreenshotAttachment
+import cn.sparkon.tutti.system.ReportScreenshotError
+import cn.sparkon.tutti.system.ReportScreenshotException
+import cn.sparkon.tutti.system.formatReportScreenshotBatchNotice
+import cn.sparkon.tutti.system.loadAndCompressReportScreenshot
+import cn.sparkon.tutti.system.planReportScreenshotSelection
+import cn.sparkon.tutti.system.removeReportScreenshot
+import cn.sparkon.tutti.theme.KettuBrandIcon
+import cn.sparkon.tutti.theme.HostSystemIcon
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.ConnectionStatusDot
+import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.ImageViewerDialog
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuSegmentedControl
+import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
+import cn.sparkon.tutti.ui.common.ViewerImage
+import cn.sparkon.tutti.ui.requests.formatProblemReportFailure
 import sh.kettu.kit.account.AccountNetworkException
 import sh.kettu.kit.account.AccountNotSignedInException
 import sh.kettu.kit.account.AccountServiceException
@@ -138,19 +138,19 @@ internal fun HelpSettingsSubScreen(
                     id = "pairing",
                     icon = KettuIcon.Scan,
                     question = "如何配对并连接到我的电脑？",
-                    answer = "方式一：在电脑端和手机端登录同一个 Kettu 账号，进入「添加电脑」即可直接发起 6 位验证码核对配对。\n方式二：在电脑 Kettu 的「设置 › 远程访问」打开添加设备（服务器可运行 kettu pair），用手机扫码或粘贴配对链接即可完成本地或自建中继配对。",
+                    answer = "方式一：在电脑端和手机端登录同一个 Tutti 账号，进入「添加电脑」即可直接发起 6 位验证码核对配对。\n方式二：在电脑 Tutti 的「设置 › 远程访问」打开添加设备（服务器可运行 kettu pair），用手机扫码或粘贴配对链接即可完成本地或自建中继配对。",
                 ),
                 FaqEntry(
                     id = "e2ee",
                     icon = KettuIcon.ShieldCheck,
                     question = "我的代码、对话与密钥安全吗？",
-                    answer = "手机与每台电脑之间采用 Noise_IKpsk1 协议建立端到端加密通道，设备私钥保存在 AndroidKeyStore 硬件隔离区且禁用云备份。Kettu 中继服务器仅透传加密后的二进制帧，无法读取你的会话、代码、文件或智能体登录态。",
+                    answer = "手机与每台电脑之间采用 Noise_IKpsk1 协议建立端到端加密通道，设备私钥保存在 AndroidKeyStore 硬件隔离区且禁用云备份。Tutti 中继服务器仅透传加密后的二进制帧，无法读取你的会话、代码、文件或智能体登录态。",
                 ),
                 FaqEntry(
                     id = "relay",
                     icon = KettuIcon.Relay,
-                    question = "Kettu 中继与自建中继有什么区别？",
-                    answer = "同一 Wi-Fi 或 VPN 下，Kettu 会优先直连你的电脑；离开本地网络后会自动无缝切到测速最快的 Kettu 区域中继。如果你希望完全脱离官方服务器，也可在电脑端部署开源的 kettu-relay 并开启本地模式，全程免账号运行。",
+                    question = "Tutti 中继与自建中继有什么区别？",
+                    answer = "同一 Wi-Fi 或 VPN 下，Tutti 会优先直连你的电脑；离开本地网络后会自动无缝切到测速最快的 Tutti 区域中继。如果你希望完全脱离官方服务器，也可在电脑端部署开源的 kettu-relay 并开启本地模式，全程免账号运行。",
                 ),
                 FaqEntry(
                     id = "notify_widget",
@@ -162,7 +162,7 @@ internal fun HelpSettingsSubScreen(
                     id = "troubleshoot",
                     icon = KettuIcon.Wrench,
                     question = "连不上电脑或遇到异常怎么办？",
-                    answer = "1. 检查电脑上 Kettu 是否仍在运行且已开启远程访问；\n2. 在「你 › 连接」点击刷新测速，确认未误开「本地优先模式」；\n3. 如果问题持续，点击下方「报告问题」即可附带脱敏日志或崩溃堆栈一键发送诊断包。",
+                    answer = "1. 检查电脑上 Tutti 是否仍在运行且已开启远程访问；\n2. 在「你 › 连接」点击刷新测速，确认未误开「本地优先模式」；\n3. 如果问题持续，点击下方「报告问题」即可附带脱敏日志或崩溃堆栈一键发送诊断包。",
                 ),
             )
         } else {
@@ -171,31 +171,31 @@ internal fun HelpSettingsSubScreen(
                     id = "pairing",
                     icon = KettuIcon.Scan,
                     question = "How do I pair and connect to my computer?",
-                    answer = "Option 1: Sign in to the same Kettu account on both devices and open Add a computer to pair with a 6-digit verification code.\nOption 2: On your computer open Settings › Remote access › Add device (or run kettu pair on a server) and scan the QR code or paste the pairing link.",
+                    answer = "Option 1: Sign in to the same Tutti account on both devices and open Add a computer to pair with a 6-digit verification code.\nOption 2: On your computer open Settings › Remote access › Add device (or run kettu pair on a server) and scan the QR code or paste the pairing link.",
                 ),
                 FaqEntry(
                     id = "e2ee",
                     icon = KettuIcon.ShieldCheck,
                     question = "Are my code, prompts, and keys end-to-end encrypted?",
-                    answer = "Yes. Every connection uses a Noise_IKpsk1 end-to-end encrypted channel with hardware-backed keys in AndroidKeyStore (backup disabled). The Kettu relay forwards only opaque ciphertext and never sees sessions, prompts, code, files, or agent credentials.",
+                    answer = "Yes. Every connection uses a Noise_IKpsk1 end-to-end encrypted channel with hardware-backed keys in AndroidKeyStore (backup disabled). The Tutti relay forwards only opaque ciphertext and never sees sessions, prompts, code, files, or agent credentials.",
                 ),
                 FaqEntry(
                     id = "relay",
                     icon = KettuIcon.Relay,
-                    question = "How do the Kettu relay and self-hosted relay work?",
-                    answer = "Kettu prefers direct LAN/VPN links when available and switches seamlessly to the fastest Kettu relay region when away. For fully independent hosting, run the open-source kettu-relay on your own server—no Kettu account required.",
+                    question = "How do the Tutti relay and self-hosted relay work?",
+                    answer = "Tutti prefers direct LAN/VPN links when available and switches seamlessly to the fastest Tutti relay region when away. For fully independent hosting, run the open-source kettu-relay on your own server—no Tutti account required.",
                 ),
                 FaqEntry(
                     id = "notify_widget",
                     icon = KettuIcon.Bell,
                     question = "How do notifications, Live Updates, and widgets work?",
-                    answer = "When an agent needs approval or finishes a turn, Kettu sends an encrypted alert with quick Allow once / Deny actions (biometric lock restricts Allow until unlocked). You can also pin Glance home-screen widgets for plan limits and waiting sessions.",
+                    answer = "When an agent needs approval or finishes a turn, Tutti sends an encrypted alert with quick Allow once / Deny actions (biometric lock restricts Allow until unlocked). You can also pin Glance home-screen widgets for plan limits and waiting sessions.",
                 ),
                 FaqEntry(
                     id = "troubleshoot",
                     icon = KettuIcon.Wrench,
                     question = "What if a computer won't connect or something breaks?",
-                    answer = "1. Confirm Kettu is running on the computer with Remote access turned on.\n2. Open You › Connection to refresh relay ping and check that Local-only mode isn't blocking remote reach.\n3. Tap Report a problem below to submit sanitized diagnostic logs or crash reports.",
+                    answer = "1. Confirm Tutti is running on the computer with Remote access turned on.\n2. Open You › Connection to refresh relay ping and check that Local-only mode isn't blocking remote reach.\n3. Tap Report a problem below to submit sanitized diagnostic logs or crash reports.",
                 ),
             )
         }
@@ -279,7 +279,7 @@ internal fun HelpSettingsSubScreen(
                     SettingsItemRow(
                         title = KettuStrings.t("Docs"),
                         icon = KettuIcon.Book,
-                        value = "kettu.sh",
+                        value = "tutti.sparkon.cn",
                         showExternal = true,
                         onClick = { pendingExternalUrl = app.account.page("/docs/") },
                     )
@@ -315,7 +315,7 @@ internal fun HelpSettingsSubScreen(
                     SettingsItemRow(
                         title = KettuStrings.t("Star Kettu on GitHub"),
                         icon = KettuIcon.Github,
-                        value = "KettuAI/Kettu",
+                        value = "Atingaii/Tutti",
                         showExternal = true,
                         onClick = { pendingExternalUrl = KETTU_GITHUB_URL },
                     )
@@ -362,7 +362,7 @@ internal fun WhatsNewSettingsSubScreen(
                 WhatsNewHighlight(
                     icon = KettuIcon.ShieldCheck,
                     title = "端到端 Noise 加密通道",
-                    detail = "基于 Noise_IKpsk1 协议与 AndroidKeyStore 硬件密钥库，自动在局域网直连、多区域 Kettu 中继与自建中继间无感切换。",
+                    detail = "基于 Noise_IKpsk1 协议与 AndroidKeyStore 硬件密钥库，自动在局域网直连、多区域 Tutti 中继与自建中继间无感切换。",
                 ),
                 WhatsNewHighlight(
                     icon = KettuIcon.Sliders,
@@ -395,7 +395,7 @@ internal fun WhatsNewSettingsSubScreen(
                 WhatsNewHighlight(
                     icon = KettuIcon.ShieldCheck,
                     title = "End-to-end Noise encryption",
-                    detail = "Noise_IKpsk1 transport backed by AndroidKeyStore keys, switching smoothly across direct LAN, multi-region Kettu relays, and self-hosted relays.",
+                    detail = "Noise_IKpsk1 transport backed by AndroidKeyStore keys, switching smoothly across direct LAN, multi-region Tutti relays, and self-hosted relays.",
                 ),
                 WhatsNewHighlight(
                     icon = KettuIcon.Sliders,
@@ -496,7 +496,7 @@ internal fun WhatsNewSettingsSubScreen(
                     SettingsItemRow(
                         title = KettuStrings.t("Every release"),
                         icon = KettuIcon.List,
-                        value = "kettu.sh",
+                        value = "tutti.sparkon.cn",
                         showExternal = true,
                         onClick = { pendingExternalUrl = app.account.page("/changelog/") },
                     )
@@ -544,7 +544,7 @@ internal fun AboutSettingsSubScreen(
     }
 
     fun buildDiagnosticsSummary(): String = buildString {
-        appendLine("Kettu for Android v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+        appendLine("Tutti for Android v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
         appendLine("OS: Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         appendLine("ABI: ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}")
@@ -582,7 +582,7 @@ internal fun AboutSettingsSubScreen(
                     )
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        text = if (KettuStrings.isChinese()) "Kettu Android 版" else "Kettu for Android",
+                        text = if (KettuStrings.isChinese()) "Tutti Android 版" else "Tutti for Android",
                         style = KettuType.pageTitle.copy(fontSize = 21.sp),
                         color = colors.ink,
                     )
@@ -615,7 +615,7 @@ internal fun AboutSettingsSubScreen(
                         (if (zh) "正在校验 v${s.release.version}…" else "Verifying v${s.release.version}…") to null
                     is AppUpdateState.NeedsInstallPermission ->
                         (if (zh) "需要开启安装权限" else "Install permission needed") to
-                            (if (zh) "点击前往系统设置开启后自动安装" else "Tap to allow installs from Kettu")
+                            (if (zh) "点击前往系统设置开启后自动安装" else "Tap to allow installs from Tutti")
                     is AppUpdateState.ReadyToInstall ->
                         (if (zh) "v${s.release.version} 已准备就绪" else "v${s.release.version} ready to install") to
                             (if (zh) "点击立即覆盖安装" else "Tap to install now")
@@ -633,7 +633,7 @@ internal fun AboutSettingsSubScreen(
                                 (if (zh) "点击立即更新" else "Tap to update")
                         } else {
                             (if (zh) "检查更新" else "Check for updates") to
-                                (if (zh) "从官方下载服务检查 Android 新版本" else "Check download.kettu.sh for newer releases")
+                                (if (zh) "从官方下载服务检查 Android 新版本" else "Check tutti.sparkon.cn for newer releases")
                         }
                 }
                 SettingsGroupSection(
@@ -691,17 +691,17 @@ internal fun AboutSettingsSubScreen(
                 SettingsGroupSection(
                     footer = if (hostVersions.isNotEmpty()) {
                         if (KettuStrings.isChinese()) {
-                            "你的电脑运行着 Kettu ${hostVersions.joinToString("、")}。© 2026 Kettu"
+                            "你的电脑运行着 Tutti ${hostVersions.joinToString("、")}。© 2026 Tutti"
                         } else {
-                            "Your computers run Kettu ${hostVersions.joinToString(", ")}. © 2026 Kettu"
+                            "Your computers run Tutti ${hostVersions.joinToString(", ")}. © 2026 Tutti"
                         }
                     } else {
-                        "© 2026 Kettu"
+                        "© 2026 Tutti"
                     },
                 ) {
                     SettingsItemRow(
                         title = if (KettuStrings.isChinese()) "官方网站" else "Website",
-                        subtitle = "kettu.sh",
+                        subtitle = "tutti.sparkon.cn",
                         icon = KettuIcon.Globe,
                         showExternal = true,
                         onClick = { pendingExternalUrl = KETTU_WEBSITE_URL },
@@ -709,7 +709,7 @@ internal fun AboutSettingsSubScreen(
                     SettingsRowDivider()
                     SettingsItemRow(
                         title = "GitHub",
-                        subtitle = "KettuAI/Kettu",
+                        subtitle = "Atingaii/Tutti",
                         icon = KettuIcon.Github,
                         showExternal = true,
                         onClick = { pendingExternalUrl = KETTU_GITHUB_URL },
@@ -827,7 +827,7 @@ internal fun AcknowledgementsSettingsSubScreen(
             appendLine(KettuStrings.tf("Your computers run Kettu %@.", joined))
         }
         appendLine(KettuStrings.t("The agents' names and marks are trademarks of their owners."))
-        append("© 2026 Kettu")
+        append("© 2026 Tutti")
     }
 
     Column(
@@ -1130,7 +1130,7 @@ fun PhoneReportScreen(
     /** Builds a plain-text diagnostic summary for local sharing and clipboard export. */
     suspend fun buildExportSummary(): String = withContext(Dispatchers.IO) {
         buildString {
-            appendLine("=== Kettu Android Diagnostic Report ===")
+            appendLine("=== Tutti Android Diagnostic Report ===")
             appendLine("App: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE}")
             appendLine("Signed in: $signedIn | Local mode: ${ui.localMode} | Relay: ${ui.relayEnabled}")
@@ -1195,9 +1195,9 @@ fun PhoneReportScreen(
         val useHost = attachHostLogs && chosenOnlineHost != null
         if (!signedIn && !useHost) {
             errorMessage = if (KettuStrings.isChinese()) {
-                "当前未登录 Kettu 账号，请先在「你 › 账号」登录，或附带一台已登录的在线电脑，也可点击下方本地导出分享。"
+                "当前未登录 Tutti 账号，请先在「你 › 账号」登录，或附带一台已登录的在线电脑，也可点击下方本地导出分享。"
             } else {
-                "Sign in to Kettu under You to send a report from this device, or export and share the summary locally."
+                "Sign in to Tutti under You to send a report from this device, or export and share the summary locally."
             }
             return
         }
@@ -1627,7 +1627,7 @@ fun PhoneReportScreen(
                                     val summary = buildExportSummary()
                                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, "Kettu Android Diagnostic Report")
+                                        putExtra(Intent.EXTRA_SUBJECT, "Tutti Android Diagnostic Report")
                                         putExtra(Intent.EXTRA_TEXT, summary)
                                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     }
@@ -1784,9 +1784,9 @@ internal fun formatReportFailure(error: Throwable, hostName: String? = null): St
         else -> KettuStrings.t("The report wasn't sent. Try again.")
     }
     is AccountNotSignedInException -> if (KettuStrings.isChinese()) {
-        "请先在「你 › 账号」登录 Kettu 后再从这台设备发送报告。"
+        "请先在「你 › 账号」登录 Tutti 后再从这台设备发送报告。"
     } else {
-        "Sign in to Kettu under You to send a report from this device."
+        "Sign in to Tutti under You to send a report from this device."
     }
     is AccountNetworkException -> KettuStrings.t("Couldn't reach Kettu. Try again.")
     else -> error.message?.takeIf { it.isNotBlank() } ?: KettuStrings.t("The report wasn't sent. Try again.")

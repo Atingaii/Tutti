@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.bots
+package cn.sparkon.tutti.ui.bots
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
@@ -13,7 +13,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
-import sh.kettu.android.app.KettuStrings
+import cn.sparkon.tutti.app.KettuStrings
 import sh.kettu.kit.model.BotAvatarPalette
 import sh.kettu.kit.model.BotAvatarPreset
 import sh.kettu.kit.model.BotStatus

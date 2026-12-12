@@ -1,6 +1,6 @@
-package sh.kettu.android.ui.bots
+package cn.sparkon.tutti.ui.bots
 
-import sh.kettu.android.app.KettuStrings
+import cn.sparkon.tutti.app.KettuStrings
 import sh.kettu.kit.model.BotAuthorizedHost
 import sh.kettu.kit.model.BotAuthorizedProject
 import sh.kettu.kit.model.BotAvatar

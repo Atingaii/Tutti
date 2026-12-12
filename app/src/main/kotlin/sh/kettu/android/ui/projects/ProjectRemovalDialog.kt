@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.projects
+package cn.sparkon.tutti.ui.projects
 
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -10,11 +10,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.AlertDialog
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AlertDialog
 import sh.kettu.kit.client.runningWork
 import sh.kettu.kit.model.Project
 import sh.kettu.kit.model.RunningWork

@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.terminal
+package cn.sparkon.tutti.ui.terminal
 
 import android.graphics.Paint
 import android.graphics.Path
@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.withSave
-import sh.kettu.android.R
+import cn.sparkon.tutti.R
 import sh.kettu.kit.terminal.TerminalCell
 import sh.kettu.kit.terminal.TerminalCursorStyle
 import sh.kettu.kit.terminal.TerminalEmulator

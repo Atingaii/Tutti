@@ -392,7 +392,7 @@ function ktLayers(layers, paths) {
 
 const entries = Object.values(marks).sort((a, b) => a.file.localeCompare(b.file))
 let out = `// 由 tools/agent-marks/generate.mjs 从桌面端标志自动生成，请勿手动编辑。
-package sh.kettu.android.theme
+package cn.sparkon.tutti.theme
 
 object AgentMarkArt {
     /** 按 harness 名称查找对应的矢量标志定义。 */

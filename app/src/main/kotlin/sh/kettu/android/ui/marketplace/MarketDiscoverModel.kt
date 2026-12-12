@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.marketplace
+package cn.sparkon.tutti.ui.marketplace
 
 import sh.kettu.kit.model.CatalogServer
 import sh.kettu.kit.model.CatalogSkill
@@ -260,7 +260,7 @@ internal fun CommunityItem.toDiscoverEntry(
         null -> null
     }
     val isVerified = official == true
-    val publisherName = if (isVerified && handle == "kettu-labs") "Kettu" else "@$handle"
+    val publisherName = if (isVerified && handle == "kettu-labs") "Tutti" else "@$handle"
     return DiscoverEntry(
         key = "community:$id",
         itemKind = "community",

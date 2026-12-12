@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.welcome
+package cn.sparkon.tutti.ui.welcome
 
 import android.Manifest
 import android.content.ClipData
@@ -85,36 +85,36 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import sh.kettu.android.BuildConfig
-import sh.kettu.android.R
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.system.KettuAppIcon
-import sh.kettu.android.theme.AgentMark
-import sh.kettu.android.theme.HostSystemIcon
-import sh.kettu.android.theme.KettuBrandIcon
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuSerifFont
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.ConnectionStatusDot
-import sh.kettu.android.ui.common.DropdownMenu
-import sh.kettu.android.ui.common.HostLinkVisual
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuSwitch
-import sh.kettu.android.ui.common.KettuTag
-import sh.kettu.android.ui.common.ModalBottomSheet
-import sh.kettu.android.ui.hosts.AccountPairingModalContent
-import sh.kettu.android.ui.hosts.PairingScreen
-import sh.kettu.android.ui.hosts.describeAccountPairFailure
-import sh.kettu.android.ui.hosts.describePairingCodeRoute
-import sh.kettu.android.ui.hosts.offlineStatus
-import sh.kettu.android.ui.hosts.ownRelayLinkInPairingHint
-import sh.kettu.android.ui.hosts.remoteOffNote
+import cn.sparkon.tutti.BuildConfig
+import cn.sparkon.tutti.R
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.system.KettuAppIcon
+import cn.sparkon.tutti.theme.AgentMark
+import cn.sparkon.tutti.theme.HostSystemIcon
+import cn.sparkon.tutti.theme.KettuBrandIcon
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuSerifFont
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.ConnectionStatusDot
+import cn.sparkon.tutti.ui.common.DropdownMenu
+import cn.sparkon.tutti.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.hosts.AccountPairingModalContent
+import cn.sparkon.tutti.ui.hosts.PairingScreen
+import cn.sparkon.tutti.ui.hosts.describeAccountPairFailure
+import cn.sparkon.tutti.ui.hosts.describePairingCodeRoute
+import cn.sparkon.tutti.ui.hosts.offlineStatus
+import cn.sparkon.tutti.ui.hosts.ownRelayLinkInPairingHint
+import cn.sparkon.tutti.ui.hosts.remoteOffNote
 import sh.kettu.kit.account.AccountClient
 import sh.kettu.kit.account.AccountStatus
 import sh.kettu.kit.account.SignInFailure
@@ -1367,7 +1367,7 @@ private fun WelcomeStepTwoComputers(
                                         .clip(CircleShape)
                                         .clickable {
                                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                            cm?.setPrimaryClip(ClipData.newPlainText("Kettu Download", downloadUrl))
+                                            cm?.setPrimaryClip(ClipData.newPlainText("Tutti Download", downloadUrl))
                                             copied = true
                                         }
                                         .padding(4.dp),

@@ -1330,7 +1330,7 @@ class RelayRegionService(
                 val resp = try {
                     fetcher.fetch(
                         AccountHttpRequest(
-                            url = main + Relay.INFO_PATH,
+                            url = main + Relay.route(main, Relay.INFO_PATH),
                             method = "GET",
                             headers = mapOf("Accept" to "application/json"),
                             timeoutMs = INFO_TIMEOUT_MS,
@@ -1405,7 +1405,7 @@ class RelayRegionService(
         val resp = try {
             fetcher.fetch(
                 AccountHttpRequest(
-                    url = origin + Relay.REGIONS_PATH,
+                    url = origin + Relay.route(origin, Relay.REGIONS_PATH),
                     method = "GET",
                     headers = headers,
                     timeoutMs = if (saveEtag) null else INFO_TIMEOUT_MS,
@@ -1744,7 +1744,7 @@ class RelayRegionService(
             val payload = KettuJson.encodeToString(JsonObject.serializer(), body).toByteArray(Charsets.UTF_8)
             val resp = fetcher.fetch(
                 AccountHttpRequest(
-                    url = main + Relay.REPORTS_PATH,
+                    url = main + Relay.route(main, Relay.REPORTS_PATH),
                     method = "POST",
                     headers = mapOf(
                         "Authorization" to "Bearer $token",
@@ -1871,7 +1871,7 @@ class RelayRegionService(
                     .build(),
                 endpoint.pin,
             )
-            val request = Request.Builder().url(endpoint.origin + Relay.PING_PATH).get().build()
+            val request = Request.Builder().url(endpoint.origin + Relay.route(endpoint.origin, Relay.PING_PATH)).get().build()
             suspend fun once(): Boolean = try {
                 client.executeCancellable(request) { resp -> resp.code in 200..299 }
             } catch (e: CancellationException) {

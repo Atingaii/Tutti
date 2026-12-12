@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.settings
+package cn.sparkon.tutti.ui.settings
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -34,21 +34,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.system.KettuAppIcon
-import sh.kettu.android.system.OemLiveEnvironment
-import sh.kettu.android.theme.AgentMark
-import sh.kettu.android.theme.KettuBrandIcon
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.theme.tabular
-import sh.kettu.android.ui.common.ConnectionStatusDot
-import sh.kettu.android.ui.common.HostLinkVisual
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.system.KettuAppIcon
+import cn.sparkon.tutti.system.OemLiveEnvironment
+import cn.sparkon.tutti.theme.AgentMark
+import cn.sparkon.tutti.theme.KettuBrandIcon
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.tabular
+import cn.sparkon.tutti.ui.common.ConnectionStatusDot
+import cn.sparkon.tutti.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
 
 /** 设置页流体云双态实时预览支持切换的 4 个核心业务阶段。 */
 internal enum class FluidCloudPreviewTab {
@@ -90,7 +90,7 @@ internal fun resolveFluidCloudPreviewSpec(
             subText = if (isChinese) "MacBook Pro · 锁屏已隐藏详情" else "MacBook Pro · Details hidden",
             timerText = if (isChinese) "等待 00:34" else "00:34",
             title = if (isChinese) "1 个请求待审批" else "1 needs you",
-            body = if (isChinese) "敏感内容已隐藏 · 点击打开 Kettu 处理" else "Details hidden · Tap to answer in Kettu",
+            body = if (isChinese) "敏感内容已隐藏 · 点击打开 Tutti 处理" else "Details hidden · Tap to answer in Tutti",
             showAgentIcon = false,
             showSegmentedBar = false,
             showIndeterminateBar = true,
@@ -126,7 +126,7 @@ internal fun resolveFluidCloudPreviewSpec(
             subText = if (isChinese) "MacBook Pro · 锁屏已隐藏详情" else "MacBook Pro · Details hidden",
             timerText = "01:42",
             title = "MacBook Pro",
-            body = if (isChinese) "会话运行中 · 点击打开 Kettu 查看" else "Session running · Tap to open Kettu",
+            body = if (isChinese) "会话运行中 · 点击打开 Tutti 查看" else "Session running · Tap to open Tutti",
             showAgentIcon = false,
             showSegmentedBar = false,
             showIndeterminateBar = true,
@@ -267,9 +267,9 @@ internal fun ColorOsFluidCloudSetupBanner(
                 )
                 Text(
                     text = if (isZh) {
-                        "请在系统设置中允许 Kettu 展示实时活动 / 流体云，开启后可在顶部居中胶囊与锁屏岛实时追踪会话与快捷审批。"
+                        "请在系统设置中允许 Tutti 展示实时活动 / 流体云，开启后可在顶部居中胶囊与锁屏岛实时追踪会话与快捷审批。"
                     } else {
-                        "Allow Kettu to post Live Updates in system settings to show sessions in the top Fluid Cloud capsule and Lock Screen."
+                        "Allow Tutti to post Live Updates in system settings to show sessions in the top Fluid Cloud capsule and Lock Screen."
                     },
                     style = KettuType.facts,
                     color = colors.ink2,
@@ -334,7 +334,7 @@ internal fun ColorOsReadinessChecklistSection(
         SettingsRowDivider()
         SettingsItemRow(
             title = if (isZh) "2. 系统流体云 / 实时更新权限" else "2. Fluid Cloud / Live Updates",
-            subtitle = if (isZh) "路径：设置 › 通知与状态栏 › 流体云 › Kettu" else "Settings › Notifications & status bar › Live Alerts",
+            subtitle = if (isZh) "路径：设置 › 通知与状态栏 › 流体云 › Tutti" else "Settings › Notifications & status bar › Live Alerts",
             icon = if (promotedGranted) KettuIcon.CheckCircle else KettuIcon.AlertCircle,
             iconTint = if (promotedGranted) colors.online else colors.attDot,
             trailing = {
@@ -394,7 +394,7 @@ internal fun ColorOsLegacyCompatibilityCard() {
                     text = if (isZh) {
                         "OPPO 从 ColorOS 16 起向第三方应用开放标准实时活动接口。当前系统将自动以常驻等待通知与快捷审批横幅为你提醒，升级系统后无需重新配置即可自动点亮流体云。"
                     } else {
-                        "OPPO opened standard Live Updates for Fluid Cloud starting in ColorOS 16. Until then, Kettu keeps an ongoing waiting notification with quick approval actions."
+                        "OPPO opened standard Live Updates for Fluid Cloud starting in ColorOS 16. Until then, Tutti keeps an ongoing waiting notification with quick approval actions."
                     },
                     style = KettuType.facts,
                     color = colors.ink2,
@@ -614,7 +614,7 @@ internal fun FluidCloudInteractivePreviewCard(
             ) {
                 KettuBrandIcon(size = 16.dp, appIcon = appIcon, elevated = false)
                 Text(
-                    text = "Kettu · ${spec.subText}",
+                    text = "Tutti · ${spec.subText}",
                     style = KettuType.tag,
                     color = colors.ink3,
                     maxLines = 1,

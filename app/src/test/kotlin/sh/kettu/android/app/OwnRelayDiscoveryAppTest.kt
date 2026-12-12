@@ -1,4 +1,4 @@
-package sh.kettu.android.app
+package cn.sparkon.tutti.app
 
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
@@ -8,12 +8,12 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import sh.kettu.android.ui.hosts.describeAccountPairFailure
-import sh.kettu.android.ui.hosts.describeOwnRelayDiscoveryInputError
-import sh.kettu.android.ui.hosts.describeOwnRelayHostsProblem
-import sh.kettu.android.ui.hosts.filterUndiscoveredOwnRelayHosts
-import sh.kettu.android.ui.hosts.formatOwnRelayDiscoverySummary
-import sh.kettu.android.ui.hosts.resolveHostDiscoverableStatus
+import cn.sparkon.tutti.ui.hosts.describeAccountPairFailure
+import cn.sparkon.tutti.ui.hosts.describeOwnRelayDiscoveryInputError
+import cn.sparkon.tutti.ui.hosts.describeOwnRelayHostsProblem
+import cn.sparkon.tutti.ui.hosts.filterUndiscoveredOwnRelayHosts
+import cn.sparkon.tutti.ui.hosts.formatOwnRelayDiscoverySummary
+import cn.sparkon.tutti.ui.hosts.resolveHostDiscoverableStatus
 import sh.kettu.kit.model.HostSettings
 import sh.kettu.kit.remote.AccountHost
 import sh.kettu.kit.remote.AccountPairingFailure

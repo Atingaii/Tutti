@@ -1,4 +1,4 @@
-package sh.kettu.android.system
+package cn.sparkon.tutti.system
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -18,9 +18,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import sh.kettu.android.R
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.MainActivity
+import cn.sparkon.tutti.R
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.MainActivity
 
 /**
  * 纯逻辑：判断是否需要开启或保持后台长连接保活服务。
@@ -270,11 +270,11 @@ class KettuKeepAliveService : Service() {
     companion object {
         const val CHANNEL_KEEP_ALIVE = "kettu_keep_alive"
         const val NOTIFICATION_ID = 90002
-        const val ACTION_STOP_BROADCAST = "sh.kettu.android.keepalive.STOP_BROADCAST"
+        const val ACTION_STOP_BROADCAST = "cn.sparkon.tutti.keepalive.STOP_BROADCAST"
 
         private const val TAG = "KettuKeepAliveService"
-        private const val ACTION_SYNC = "sh.kettu.android.keepalive.SYNC"
-        private const val ACTION_STOP = "sh.kettu.android.keepalive.STOP"
+        private const val ACTION_SYNC = "cn.sparkon.tutti.keepalive.SYNC"
+        private const val ACTION_STOP = "cn.sparkon.tutti.keepalive.STOP"
         private const val EXTRA_RUNNING_COUNT = "running_count"
         private const val EXTRA_WAITING_COUNT = "waiting_count"
 
@@ -538,7 +538,7 @@ class KettuKeepAliveService : Service() {
             )
 
             val isZh = KettuStrings.isChinese()
-            val title = if (isZh) "Kettu 正在保持后台连接" else "Kettu is keeping connections active"
+            val title = if (isZh) "Tutti 正在保持后台连接" else "Tutti is keeping connections active"
             val parts = buildList {
                 if (runningCount > 0) {
                     add(if (isZh) "$runningCount 个会话运行中" else "$runningCount running")

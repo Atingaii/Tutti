@@ -85,7 +85,7 @@ for (const [name, entry] of Object.entries(list)) {
 const esc = (s) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
 
 let out = `// 由 tools/icons/generate.mjs 从桌面端 Hugeicons 自动生成，请勿手动编辑。
-package sh.kettu.android.theme
+package cn.sparkon.tutti.theme
 
 /** 单条矢量路径数据，对应 24x24 视口中的 Hugeicons 元素。 */
 data class IconPathData(

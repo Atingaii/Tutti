@@ -1,4 +1,4 @@
-package sh.kettu.android.macrobenchmark
+package cn.sparkon.tutti.macrobenchmark
 
 import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode

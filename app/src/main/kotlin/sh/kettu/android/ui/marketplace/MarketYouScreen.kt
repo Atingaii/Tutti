@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.marketplace
+package cn.sparkon.tutti.ui.marketplace
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,19 +43,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.NewSessionTarget
-import sh.kettu.android.app.YouSubPage
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.AccountAvatar
-import sh.kettu.android.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.NewSessionTarget
+import cn.sparkon.tutti.app.YouSubPage
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AccountAvatar
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import sh.kettu.kit.client.addCommunityWorkflow
 import sh.kettu.kit.client.addSkill
 import sh.kettu.kit.client.communityInstalled
@@ -899,7 +899,7 @@ fun MarketPublisherScreen(
         items.map { it.toDiscoverEntry(locale, settings, installedPlugins, workflows, communityInstalledState) }
     }
     val isOfficial = remember(items) { items.any { it.official == true } }
-    val displayName = if (isOfficial && handle == "kettu-labs") "Kettu" else "@$handle"
+    val displayName = if (isOfficial && handle == "kettu-labs") "Tutti" else "@$handle"
     val totalInstalls = remember(items) { items.sumOf { it.installs ?: 0 } }
     val visibleEntries = remember(entries, selectedKind) {
         if (selectedKind == DiscoverKindFilter.All) entries else entries.filter { it.filterKind == selectedKind }

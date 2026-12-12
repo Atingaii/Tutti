@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.main
+package cn.sparkon.tutti.ui.main
 
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
@@ -106,66 +106,66 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppPhase
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.AppSection
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.HostUiState
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.NewSessionTarget
-import sh.kettu.android.app.SessionRef
-import sh.kettu.android.theme.HostSystemIcon
-import sh.kettu.android.theme.KettuBrandIcon
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.theme.tabular
-import sh.kettu.android.ui.common.AccountAvatar
-import sh.kettu.android.ui.common.AlertDialog
-import sh.kettu.android.ui.common.AppUpdateDialogHost
-import sh.kettu.android.ui.common.AttentionCountBadge
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuGlassIconButton
-import sh.kettu.android.ui.common.KettuGlassStyle
-import sh.kettu.android.ui.common.KettuToastBar
-import sh.kettu.android.ui.common.LocalDustCoordinator
-import sh.kettu.android.ui.common.LocalKettuHazeState
-import sh.kettu.android.ui.common.LocalTopBarOverlayPadding
-import sh.kettu.android.ui.common.LocalTopBarScrollReporter
-import sh.kettu.android.ui.common.LocalUsageTopBarRefreshState
-import sh.kettu.android.ui.common.PHONE_TOP_BAR_HEIGHT_DP
-import sh.kettu.android.ui.common.RowDustHostOverlay
-import sh.kettu.android.ui.common.TopBarRefreshActionState
-import sh.kettu.android.ui.common.bottomSafeInsetPadding
-import sh.kettu.android.ui.common.collectSliceAsState
-import sh.kettu.android.ui.common.kettuGlass
-import sh.kettu.android.ui.common.kettuHazeSource
-import sh.kettu.android.ui.common.kettuPressScale
-import sh.kettu.android.ui.common.kettuShadow
-import sh.kettu.android.ui.common.rememberDustCoordinator
-import sh.kettu.android.ui.common.rememberKettuHazeState
-import sh.kettu.android.ui.common.rememberKettuHaptics
-import sh.kettu.android.ui.home.HomeScreen
-import sh.kettu.android.ui.hosts.PairingRequestSheetHost
-import sh.kettu.android.ui.newsession.NewSessionScreen
-import sh.kettu.android.ui.overview.OverviewDetailScreen
-import sh.kettu.android.ui.overview.OverviewScreen
-import sh.kettu.android.ui.overview.OverviewBadgeState
-import sh.kettu.android.ui.overview.OverviewBadgeTone
-import sh.kettu.android.ui.overview.computeOverviewBadgeState
-import sh.kettu.android.ui.overview.computeOverviewReadyCount
-import sh.kettu.android.ui.requests.FloatingRequestBar
-import sh.kettu.android.ui.requests.RequestSheetHost
-import sh.kettu.android.ui.requests.RequestStoreObserver
-import sh.kettu.android.ui.requests.rememberGlobalWaitingEntries
-import sh.kettu.android.ui.search.SearchScreen
-import sh.kettu.android.ui.session.SessionScreen
-import sh.kettu.android.ui.welcome.WelcomeScreen
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppPhase
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.AppSection
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.HostUiState
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.NewSessionTarget
+import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.theme.HostSystemIcon
+import cn.sparkon.tutti.theme.KettuBrandIcon
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.tabular
+import cn.sparkon.tutti.ui.common.AccountAvatar
+import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.AppUpdateDialogHost
+import cn.sparkon.tutti.ui.common.AttentionCountBadge
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuGlassIconButton
+import cn.sparkon.tutti.ui.common.KettuGlassStyle
+import cn.sparkon.tutti.ui.common.KettuToastBar
+import cn.sparkon.tutti.ui.common.LocalDustCoordinator
+import cn.sparkon.tutti.ui.common.LocalKettuHazeState
+import cn.sparkon.tutti.ui.common.LocalTopBarOverlayPadding
+import cn.sparkon.tutti.ui.common.LocalTopBarScrollReporter
+import cn.sparkon.tutti.ui.common.LocalUsageTopBarRefreshState
+import cn.sparkon.tutti.ui.common.PHONE_TOP_BAR_HEIGHT_DP
+import cn.sparkon.tutti.ui.common.RowDustHostOverlay
+import cn.sparkon.tutti.ui.common.TopBarRefreshActionState
+import cn.sparkon.tutti.ui.common.bottomSafeInsetPadding
+import cn.sparkon.tutti.ui.common.collectSliceAsState
+import cn.sparkon.tutti.ui.common.kettuGlass
+import cn.sparkon.tutti.ui.common.kettuHazeSource
+import cn.sparkon.tutti.ui.common.kettuPressScale
+import cn.sparkon.tutti.ui.common.kettuShadow
+import cn.sparkon.tutti.ui.common.rememberDustCoordinator
+import cn.sparkon.tutti.ui.common.rememberKettuHazeState
+import cn.sparkon.tutti.ui.common.rememberKettuHaptics
+import cn.sparkon.tutti.ui.home.HomeScreen
+import cn.sparkon.tutti.ui.hosts.PairingRequestSheetHost
+import cn.sparkon.tutti.ui.newsession.NewSessionScreen
+import cn.sparkon.tutti.ui.overview.OverviewDetailScreen
+import cn.sparkon.tutti.ui.overview.OverviewScreen
+import cn.sparkon.tutti.ui.overview.OverviewBadgeState
+import cn.sparkon.tutti.ui.overview.OverviewBadgeTone
+import cn.sparkon.tutti.ui.overview.computeOverviewBadgeState
+import cn.sparkon.tutti.ui.overview.computeOverviewReadyCount
+import cn.sparkon.tutti.ui.requests.FloatingRequestBar
+import cn.sparkon.tutti.ui.requests.RequestSheetHost
+import cn.sparkon.tutti.ui.requests.RequestStoreObserver
+import cn.sparkon.tutti.ui.requests.rememberGlobalWaitingEntries
+import cn.sparkon.tutti.ui.search.SearchScreen
+import cn.sparkon.tutti.ui.session.SessionScreen
+import cn.sparkon.tutti.ui.welcome.WelcomeScreen
 import sh.kettu.kit.account.AccountProfile
 import sh.kettu.kit.core.KettuJson
 
@@ -198,6 +198,10 @@ fun KettuAppRoot(
     val _langGuard = langVersion
     val ui by app.state.collectAsState()
     val accountStatus by app.account.status.collectAsState()
+    if (accountStatus !is sh.kettu.kit.account.AccountStatus.SignedIn) {
+        TuttiSignIn(app)
+        return
+    }
     val crashNotice by app.crashReports.notice.collectAsState()
     val pendingRoute by app.pendingRoute.collectAsState()
     val pendingExternalNav by app.pendingExternalNav.collectAsState()
@@ -391,7 +395,7 @@ fun KettuAppRoot(
             .background(colors.app),
     ) {
         if (ui.phase == AppPhase.Welcome) {
-            WelcomeScreen(app = app, activity = activity)
+            LaunchedEffect(app) { app.finishWelcome() }
         } else {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isTablet = maxWidth >= 720.dp
@@ -1520,7 +1524,7 @@ private fun TabletMainShell(
             ) {
                 KettuBrandIcon(size = 28.dp, elevated = false)
                 Text(
-                    text = "Kettu",
+                    text = "Tutti",
                     style = KettuType.navTitle,
                     color = colors.ink,
                     modifier = Modifier.weight(1f),

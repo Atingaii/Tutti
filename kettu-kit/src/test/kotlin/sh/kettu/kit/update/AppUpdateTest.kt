@@ -29,7 +29,7 @@ class AppUpdateTest {
               "version": "0.0.3",
               "tag": "v0.0.3",
               "publishedAt": 1795620000000,
-              "url": "https://download.kettu.sh/android/download/v0.0.3/Kettu.apk",
+              "url": "https://tutti.sparkon.cn/workspace/android/download/v0.0.3/Kettu.apk",
               "size": 15518548,
               "sha256": "$validSha",
               "notes": "## English\n- **In-app updates**: Check and install.\n\n## 简体中文\n- **在线更新**：自动检查并安装。"
@@ -45,7 +45,7 @@ class AppUpdateTest {
         assertEquals(listOf("在线更新：自动检查并安装。"), parsed.localizedHighlights(chinese = true))
 
         // 非官方域名必须拒绝
-        val untrusted = json.replace("download.kettu.sh", "evil.example")
+        val untrusted = json.replace("tutti.sparkon.cn", "evil.example")
         assertNull(AppUpdateHelper.parseLatestJson(untrusted))
 
         // HTTP 明文下载必须拒绝

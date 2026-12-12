@@ -1,4 +1,4 @@
-package sh.kettu.android.app
+package cn.sparkon.tutti.app
 
 import android.content.Intent
 import android.os.Build
@@ -38,21 +38,21 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
-import sh.kettu.android.BuildConfig
-import sh.kettu.android.system.AppLockController
-import sh.kettu.android.system.KettuNotificationManager
-import sh.kettu.android.system.LiveUpdatesController
-import sh.kettu.android.system.Traces
-import sh.kettu.android.theme.KettuBrandIcon
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuTheme
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.theme.SystemBarsFollowTheme
-import sh.kettu.android.ui.common.AppOrientationLock
-import sh.kettu.android.ui.common.LocalAppLocked
-import sh.kettu.android.ui.settings.createSecureScreenObserver
+import cn.sparkon.tutti.BuildConfig
+import cn.sparkon.tutti.system.AppLockController
+import cn.sparkon.tutti.system.KettuNotificationManager
+import cn.sparkon.tutti.system.LiveUpdatesController
+import cn.sparkon.tutti.system.Traces
+import cn.sparkon.tutti.theme.KettuBrandIcon
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuTheme
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.SystemBarsFollowTheme
+import cn.sparkon.tutti.ui.common.AppOrientationLock
+import cn.sparkon.tutti.ui.common.LocalAppLocked
+import cn.sparkon.tutti.ui.settings.createSecureScreenObserver
 import sh.kettu.kit.push.PushNotice
 
 /**
@@ -320,5 +320,5 @@ private fun LockCoverScreen(onUnlock: () -> Unit) {
  */
 @Composable
 internal fun KettuRootEntry(app: AppModel, activity: AppCompatActivity) {
-    sh.kettu.android.ui.main.KettuAppRoot(app = app, activity = activity)
+    cn.sparkon.tutti.ui.main.KettuAppRoot(app = app, activity = activity)
 }

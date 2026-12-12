@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.session
+package cn.sparkon.tutti.ui.session
 
 import android.content.Intent
 import android.net.Uri
@@ -118,73 +118,73 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.MarketTabKind
-import sh.kettu.android.app.RoutineRunRef
-import sh.kettu.android.app.SessionModel
-import sh.kettu.android.app.SessionPanelKind
-import sh.kettu.android.app.SessionRef
-import sh.kettu.android.system.Traces
-import sh.kettu.android.theme.AgentMark
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.theme.tabular
-import sh.kettu.android.ui.bots.BotChangeTimelineCard
-import sh.kettu.android.ui.bots.BotDispatchCard
-import sh.kettu.android.ui.bots.BotHandoffRow
-import sh.kettu.android.ui.bots.BotWorkApprovalRoute
-import sh.kettu.android.ui.bots.BotWorkAttributionChip
-import sh.kettu.android.ui.bots.findBotWorkRequest
-import sh.kettu.android.ui.bots.isBotWorkHostRestricted
-import sh.kettu.android.ui.bots.resolveBotSessionSourceLabel
-import sh.kettu.android.ui.bots.resolveBotWorkApprovalRoute
-import sh.kettu.android.ui.bots.resolveBotWorkExecutionLevel
-import sh.kettu.android.ui.common.AlertDialog
-import sh.kettu.android.ui.common.AttentionCountBadge
-import sh.kettu.android.ui.common.AttentionDot
-import sh.kettu.android.ui.common.ConnectionStatusDot
-import sh.kettu.android.ui.common.DotMatrix
-import sh.kettu.android.ui.common.HostLinkVisual
-import sh.kettu.android.ui.common.ImageViewerDialog
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.kettuShadow
-import sh.kettu.android.ui.common.rememberKettuHaptics
-import sh.kettu.android.ui.common.KettuDialogTextField
-import sh.kettu.android.ui.common.KettuGlassStyle
-import sh.kettu.android.ui.common.KettuMarkdown
-import sh.kettu.android.ui.common.KettuSwitch
-import sh.kettu.android.ui.common.KettuTag
-import sh.kettu.android.ui.common.LinkConfirmationDialog
-import sh.kettu.android.ui.common.LinkTapDecision
-import sh.kettu.android.ui.common.LocalKettuHazeState
-import sh.kettu.android.ui.common.collectSliceAsState
-import sh.kettu.android.ui.common.ModalBottomSheet
-import sh.kettu.android.ui.common.PlanProgressRing
-import sh.kettu.android.ui.common.ViewerImage
-import sh.kettu.android.ui.common.bottomSafeWithImePadding
-import sh.kettu.android.ui.common.createRemoteMediaViewerImage
-import sh.kettu.android.ui.common.kettuGlass
-import sh.kettu.android.ui.common.kettuHazeSource
-import sh.kettu.android.ui.common.kettuPressScale
-import sh.kettu.android.ui.common.rememberClosedBottomSafeClearanceDp
-import sh.kettu.android.ui.common.rememberImeVisibleState
-import sh.kettu.android.ui.common.rememberKettuHazeState
-import sh.kettu.android.ui.common.routeLinkTap
-import sh.kettu.android.ui.common.shareImage
-import sh.kettu.android.ui.composer.ComposerBottomBackdrop
-import sh.kettu.android.ui.composer.ComposerTray
-import sh.kettu.android.ui.composer.SessionInfoSheet
-import sh.kettu.android.ui.genui.GenUiTimelineCard
-import sh.kettu.android.ui.requests.RequestDock
-import sh.kettu.android.ui.requests.rememberProblemReportCardController
-import sh.kettu.android.ui.requests.requestHeadline
-import sh.kettu.android.ui.routines.RoutineChangeTimelineCard
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.MarketTabKind
+import cn.sparkon.tutti.app.RoutineRunRef
+import cn.sparkon.tutti.app.SessionModel
+import cn.sparkon.tutti.app.SessionPanelKind
+import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.system.Traces
+import cn.sparkon.tutti.theme.AgentMark
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.tabular
+import cn.sparkon.tutti.ui.bots.BotChangeTimelineCard
+import cn.sparkon.tutti.ui.bots.BotDispatchCard
+import cn.sparkon.tutti.ui.bots.BotHandoffRow
+import cn.sparkon.tutti.ui.bots.BotWorkApprovalRoute
+import cn.sparkon.tutti.ui.bots.BotWorkAttributionChip
+import cn.sparkon.tutti.ui.bots.findBotWorkRequest
+import cn.sparkon.tutti.ui.bots.isBotWorkHostRestricted
+import cn.sparkon.tutti.ui.bots.resolveBotSessionSourceLabel
+import cn.sparkon.tutti.ui.bots.resolveBotWorkApprovalRoute
+import cn.sparkon.tutti.ui.bots.resolveBotWorkExecutionLevel
+import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.AttentionCountBadge
+import cn.sparkon.tutti.ui.common.AttentionDot
+import cn.sparkon.tutti.ui.common.ConnectionStatusDot
+import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.ImageViewerDialog
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.kettuShadow
+import cn.sparkon.tutti.ui.common.rememberKettuHaptics
+import cn.sparkon.tutti.ui.common.KettuDialogTextField
+import cn.sparkon.tutti.ui.common.KettuGlassStyle
+import cn.sparkon.tutti.ui.common.KettuMarkdown
+import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
+import cn.sparkon.tutti.ui.common.LinkTapDecision
+import cn.sparkon.tutti.ui.common.LocalKettuHazeState
+import cn.sparkon.tutti.ui.common.collectSliceAsState
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.PlanProgressRing
+import cn.sparkon.tutti.ui.common.ViewerImage
+import cn.sparkon.tutti.ui.common.bottomSafeWithImePadding
+import cn.sparkon.tutti.ui.common.createRemoteMediaViewerImage
+import cn.sparkon.tutti.ui.common.kettuGlass
+import cn.sparkon.tutti.ui.common.kettuHazeSource
+import cn.sparkon.tutti.ui.common.kettuPressScale
+import cn.sparkon.tutti.ui.common.rememberClosedBottomSafeClearanceDp
+import cn.sparkon.tutti.ui.common.rememberImeVisibleState
+import cn.sparkon.tutti.ui.common.rememberKettuHazeState
+import cn.sparkon.tutti.ui.common.routeLinkTap
+import cn.sparkon.tutti.ui.common.shareImage
+import cn.sparkon.tutti.ui.composer.ComposerBottomBackdrop
+import cn.sparkon.tutti.ui.composer.ComposerTray
+import cn.sparkon.tutti.ui.composer.SessionInfoSheet
+import cn.sparkon.tutti.ui.genui.GenUiTimelineCard
+import cn.sparkon.tutti.ui.requests.RequestDock
+import cn.sparkon.tutti.ui.requests.rememberProblemReportCardController
+import cn.sparkon.tutti.ui.requests.requestHeadline
+import cn.sparkon.tutti.ui.routines.RoutineChangeTimelineCard
 import sh.kettu.kit.client.find
 import sh.kettu.kit.client.inspectWorktree
 import sh.kettu.kit.client.outline
@@ -1094,7 +1094,7 @@ fun SessionScreen(
                                                 AppRoute.BotPanel(
                                                     hostId = botHomeHostId,
                                                     botId = ref.botId,
-                                                    section = sh.kettu.android.ui.bots.BotPanelSection.Memory,
+                                                    section = cn.sparkon.tutti.ui.bots.BotPanelSection.Memory,
                                                 ),
                                             )
                                         }
@@ -1311,7 +1311,7 @@ fun SessionScreen(
                                         },
                                     )
 
-                                    is ThreadEntry.BotReceipt -> sh.kettu.android.ui.bots.BotReceiptCard(
+                                    is ThreadEntry.BotReceipt -> cn.sparkon.tutti.ui.bots.BotReceiptCard(
                                         entry = entry.entry,
                                         host = host,
                                         hostState = hostState,
@@ -1323,7 +1323,7 @@ fun SessionScreen(
                                         },
                                     )
 
-                                    is ThreadEntry.BotDelivery -> sh.kettu.android.ui.bots.BotDeliveryCard(
+                                    is ThreadEntry.BotDelivery -> cn.sparkon.tutti.ui.bots.BotDeliveryCard(
                                         entry = entry.entry,
                                         host = host,
                                         hostState = hostState,
@@ -1335,7 +1335,7 @@ fun SessionScreen(
                                         },
                                     )
 
-                                    is ThreadEntry.BotNotice -> sh.kettu.android.ui.bots.BotNoticeCard(
+                                    is ThreadEntry.BotNotice -> cn.sparkon.tutti.ui.bots.BotNoticeCard(
                                         entry = entry.entry,
                                         hostState = hostState,
                                         onOpenWorkSession = { thid, sid ->
@@ -1346,26 +1346,26 @@ fun SessionScreen(
                                         },
                                     )
 
-                                    is ThreadEntry.BotEvent -> sh.kettu.android.ui.bots.BotEventLine(entry = entry.entry)
+                                    is ThreadEntry.BotEvent -> cn.sparkon.tutti.ui.bots.BotEventLine(entry = entry.entry)
 
-                                    is ThreadEntry.BotTargetAccess -> sh.kettu.android.ui.bots.BotTargetAccessCard(
+                                    is ThreadEntry.BotTargetAccess -> cn.sparkon.tutti.ui.bots.BotTargetAccessCard(
                                         entry = entry.entry,
                                         sessionId = sessionRef.sessionId,
                                         host = host,
                                     )
 
-                                    is ThreadEntry.BotSshAccess -> sh.kettu.android.ui.bots.BotSshAccessCard(
+                                    is ThreadEntry.BotSshAccess -> cn.sparkon.tutti.ui.bots.BotSshAccessCard(
                                         entry = entry.entry,
                                         sessionId = sessionRef.sessionId,
                                         host = host,
                                     )
 
-                                    is ThreadEntry.BotChannelReply -> sh.kettu.android.ui.bots.BotChannelReplyCard(
+                                    is ThreadEntry.BotChannelReply -> cn.sparkon.tutti.ui.bots.BotChannelReplyCard(
                                         entry = entry.entry,
                                         host = host,
                                     )
 
-                                    is ThreadEntry.BotWorkRequest -> sh.kettu.android.ui.bots.BotWorkRequestCard(
+                                    is ThreadEntry.BotWorkRequest -> cn.sparkon.tutti.ui.bots.BotWorkRequestCard(
                                         entry = entry.entry,
                                         app = app,
                                         host = host,
@@ -1760,7 +1760,7 @@ fun SessionScreen(
                                 surfaceColor = colors.app,
                                 applyBottomInsets = true,
                             ) {
-                                sh.kettu.android.ui.bots.BotWorkEscalatedApprovalBar(
+                                cn.sparkon.tutti.ui.bots.BotWorkEscalatedApprovalBar(
                                     sessionId = sessionRef.sessionId,
                                     botRef = botSessionRef,
                                     bot = owningBot,
@@ -1796,7 +1796,7 @@ fun SessionScreen(
                                 surfaceColor = colors.app,
                                 applyBottomInsets = true,
                             ) {
-                                sh.kettu.android.ui.bots.BotWorkReadOnlyBar(
+                                cn.sparkon.tutti.ui.bots.BotWorkReadOnlyBar(
                                     sessionId = sessionRef.sessionId,
                                     sessionTitle = title,
                                     botRef = botSessionRef,

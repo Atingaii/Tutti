@@ -1,4 +1,4 @@
-package sh.kettu.android.app
+package cn.sparkon.tutti.app
 
 import sh.kettu.kit.remote.AccountHost
 import sh.kettu.kit.remote.HostRelay

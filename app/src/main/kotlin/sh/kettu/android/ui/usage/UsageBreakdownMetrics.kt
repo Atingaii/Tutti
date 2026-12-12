@@ -1,6 +1,6 @@
-package sh.kettu.android.ui.usage
+package cn.sparkon.tutti.ui.usage
 
-import sh.kettu.android.app.KettuStrings
+import cn.sparkon.tutti.app.KettuStrings
 import sh.kettu.kit.model.BreakdownRow
 import sh.kettu.kit.model.DayTotal
 import sh.kettu.kit.model.RestRow

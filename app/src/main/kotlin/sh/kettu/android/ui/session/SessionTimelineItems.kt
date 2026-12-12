@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.session
+package cn.sparkon.tutti.ui.session
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -86,37 +86,37 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Scale
-import sh.kettu.android.ui.common.deliverableFileDisplayName
-import sh.kettu.android.ui.common.openDeliverableFile
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.SessionRef
-import sh.kettu.android.app.TaskRef
-import sh.kettu.android.theme.AgentMark
-import sh.kettu.android.theme.KettuBrandIcon
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.AlertDialog
-import sh.kettu.android.ui.common.AttentionDot
-import sh.kettu.android.ui.common.DotMatrix
-import sh.kettu.android.ui.common.InlineMdNode
-import sh.kettu.android.ui.common.parsePlainTextLinks
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuMarkdown
-import sh.kettu.android.ui.common.KettuTag
-import sh.kettu.android.ui.common.SiteIconBadge
-import sh.kettu.android.ui.common.SiteIconRegistry
-import sh.kettu.android.ui.common.ModalBottomSheet
-import sh.kettu.android.ui.genui.GenUiActionRow
-import sh.kettu.android.ui.marketplace.MarketIconTile
-import sh.kettu.android.ui.requests.CompactDiffPreview
-import sh.kettu.android.ui.requests.toolKindIcon
+import cn.sparkon.tutti.ui.common.deliverableFileDisplayName
+import cn.sparkon.tutti.ui.common.openDeliverableFile
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.app.TaskRef
+import cn.sparkon.tutti.theme.AgentMark
+import cn.sparkon.tutti.theme.KettuBrandIcon
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.AttentionDot
+import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.InlineMdNode
+import cn.sparkon.tutti.ui.common.parsePlainTextLinks
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuMarkdown
+import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.SiteIconBadge
+import cn.sparkon.tutti.ui.common.SiteIconRegistry
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.genui.GenUiActionRow
+import cn.sparkon.tutti.ui.marketplace.MarketIconTile
+import cn.sparkon.tutti.ui.requests.CompactDiffPreview
+import cn.sparkon.tutti.ui.requests.toolKindIcon
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -1624,7 +1624,7 @@ private fun QuotedInputHeader(
         from?.let { hostState.session(it.sessionId) }
     }
     val title = when {
-        entry.kettu == true -> "Kettu"
+        entry.kettu == true -> "Tutti"
         else -> sender?.title?.takeIf { it.isNotBlank() }
             ?: from?.title?.takeIf { it.isNotBlank() }
             ?: KettuStrings.t("Another session")

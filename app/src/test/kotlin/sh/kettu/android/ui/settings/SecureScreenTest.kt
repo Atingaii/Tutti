@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.settings
+package cn.sparkon.tutti.ui.settings
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

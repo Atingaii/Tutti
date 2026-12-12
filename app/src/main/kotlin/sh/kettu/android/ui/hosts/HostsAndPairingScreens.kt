@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.hosts
+package cn.sparkon.tutti.ui.hosts
 
 import android.Manifest
 import android.app.Activity
@@ -119,36 +119,36 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.HostUpdateBadge
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.OwnRelayDiscoveryInputError
-import sh.kettu.android.app.OwnRelayDiscoverySummary
-import sh.kettu.android.app.RelayDisplay
-import sh.kettu.android.app.SaveOwnRelayDiscoveryResult
-import sh.kettu.android.system.AppUpdateState
-import sh.kettu.android.theme.HostSystemIcon
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.AttentionCountBadge
-import sh.kettu.android.ui.common.ConnectionStatusDot
-import sh.kettu.android.ui.common.DotMatrix
-import sh.kettu.android.ui.common.HostLinkVisual
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuSectionHeader
-import sh.kettu.android.ui.common.KettuSegmentedControl
-import sh.kettu.android.ui.common.KettuTag
-import sh.kettu.android.ui.common.LinkConfirmationDialog
-import sh.kettu.android.ui.common.LocalAppLocked
-import sh.kettu.android.ui.common.ModalBottomSheet
-import sh.kettu.android.ui.settings.localizedNotice
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.HostUpdateBadge
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.OwnRelayDiscoveryInputError
+import cn.sparkon.tutti.app.OwnRelayDiscoverySummary
+import cn.sparkon.tutti.app.RelayDisplay
+import cn.sparkon.tutti.app.SaveOwnRelayDiscoveryResult
+import cn.sparkon.tutti.system.AppUpdateState
+import cn.sparkon.tutti.theme.HostSystemIcon
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AttentionCountBadge
+import cn.sparkon.tutti.ui.common.ConnectionStatusDot
+import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuSectionHeader
+import cn.sparkon.tutti.ui.common.KettuSegmentedControl
+import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
+import cn.sparkon.tutti.ui.common.LocalAppLocked
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.settings.localizedNotice
 import sh.kettu.kit.account.AccountStatus
 import sh.kettu.kit.model.FleetOverallPhase
 import sh.kettu.kit.model.HostLoad
@@ -956,7 +956,7 @@ fun HostsListScreen(
                                     val emptyMessage = when {
                                         ui.localMode || !ui.relayEnabled ->
                                             KettuStrings.t(
-                                                "Turn on the official Kettu relay in Connection settings to find other computers on your account.",
+                                                "Turn on the official Tutti relay in Connection settings to find other computers on your account.",
                                             )
                                         discoveryRelay == AccountHosts.Unavailable ->
                                             KettuStrings.t("Your other computers show up here once the relay answers.")
@@ -1189,7 +1189,7 @@ fun HostsListScreen(
                 item {
                     Text(
                         text = KettuStrings.tf(
-                            "%lld of %lld devices used on your Kettu account",
+                            "%lld of %lld devices used on your Tutti account",
                             signedIn.usage!!.devices,
                             signedIn.plan!!.maxDevices,
                         ),
@@ -1451,7 +1451,7 @@ private fun HostListItemCard(
                 // Operating system and Kettu version line.
                 val sysParts = buildList {
                     hostUi.platform?.takeIf { it.isNotBlank() }?.let { add(platformDisplayName(it)) }
-                    hostUi.effectiveVersion?.takeIf { it.isNotBlank() }?.let { add("Kettu $it") }
+                    hostUi.effectiveVersion?.takeIf { it.isNotBlank() }?.let { add("Tutti $it") }
                 }
                 if (sysParts.isNotEmpty()) {
                     Text(
@@ -2611,7 +2611,7 @@ internal fun AccountPairingModalContent(
                 if (isLinuxServerPlatform(target.platform)) {
                     Text(
                         text = KettuStrings.t(
-                            "Headless server? Approve on a paired Kettu desktop or phone, or run kettu requests and kettu requests add in its terminal.",
+                            "Headless server? Approve on a paired Tutti desktop or phone, or run kettu requests and kettu requests add in its terminal.",
                         ),
                         style = KettuType.facts,
                         color = colors.ink3,
@@ -2647,7 +2647,7 @@ internal fun AccountPairingModalContent(
                 if (isLinuxServerPlatform(target.platform)) {
                     Text(
                         text = KettuStrings.t(
-                            "Headless server? Approve on a paired Kettu desktop or phone, or run kettu requests and kettu requests add in its terminal.",
+                            "Headless server? Approve on a paired Tutti desktop or phone, or run kettu requests and kettu requests add in its terminal.",
                         ),
                         style = KettuType.facts,
                         color = colors.ink3,
@@ -2773,7 +2773,7 @@ internal fun describeOwnRelayDiscoveryInputError(error: OwnRelayDiscoveryInputEr
         "This relay link is missing #key=.... Copy the full link printed by kettu-relay.",
     )
     OwnRelayDiscoveryInputError.KETTU_DOMAIN -> KettuStrings.t(
-        "That address belongs to Kettu's official relay. Enter your own kettu-relay address instead.",
+        "That address belongs to Tutti's official relay. Enter your own kettu-relay address instead.",
     )
     OwnRelayDiscoveryInputError.INSECURE_HTTP -> KettuStrings.t(
         "Self-hosted relay discovery requires https:// (plain http:// is only allowed for localhost).",
@@ -3032,7 +3032,7 @@ fun PairingScreen(
     fun signInAndPair(switching: Boolean) {
         val code = lastCode ?: return
         scope.launch {
-            if (switching) app.account.signOut()
+            if (switching) app.signOutWorkspace()
             when (val result = app.signInWithBrowser(activity)) {
                 is AccountStatus.SignedIn -> startPairing(code)
                 is AccountStatus.SignedOut -> result.failure?.let { showFailure(failure, it.localizedNotice()) }
@@ -3622,7 +3622,7 @@ internal fun PairedHostSuccessSheet(
             parts.add(platformDisplayName(it))
         }
         (liveHostState?.effectiveVersion ?: host.version)?.takeIf { it.isNotBlank() }?.let {
-            parts.add("Kettu $it")
+            parts.add("Tutti $it")
         }
         val isOfficial: (String) -> Boolean = { origin ->
             Relay.isTrusted(origin, relayMain) || regionSnapshot.isKnownOrigin(origin)
@@ -3908,7 +3908,7 @@ internal fun GroupAccountPairingModalContent(
         if (members.any { isLinuxServerPlatform(it.host.platform) }) {
             Text(
                 text = KettuStrings.t(
-                    "Headless server? Approve on a paired Kettu desktop or phone, or run kettu requests and kettu requests add in its terminal.",
+                    "Headless server? Approve on a paired Tutti desktop or phone, or run kettu requests and kettu requests add in its terminal.",
                 ),
                 style = KettuType.facts,
                 color = colors.ink3,
@@ -4651,7 +4651,7 @@ internal fun OwnRelayDiscoverySetupSheet(
 
             Text(
                 text = KettuStrings.t(
-                    "Paste the sharing link printed by kettu-relay (https://...#key=...). The access key is stored encrypted on this device and never sent to Kettu.",
+                    "Paste the sharing link printed by kettu-relay (https://...#key=...). The access key is stored encrypted on this device and never sent to Tutti.",
                 ),
                 style = KettuType.facts,
                 color = colors.ink2,

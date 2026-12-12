@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.newsession
+package cn.sparkon.tutti.ui.newsession
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -13,12 +13,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.ui.composer.compactModeLabel
-import sh.kettu.android.ui.composer.formatModelAccessibilityLabel
-import sh.kettu.android.ui.composer.isFullAccessMode
-import sh.kettu.android.ui.composer.splitModelChoice
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.ui.composer.compactModeLabel
+import cn.sparkon.tutti.ui.composer.formatModelAccessibilityLabel
+import cn.sparkon.tutti.ui.composer.isFullAccessMode
+import cn.sparkon.tutti.ui.composer.splitModelChoice
 import sh.kettu.kit.model.ActiveSpeed
 import sh.kettu.kit.model.AgentOptions
 import sh.kettu.kit.model.ConfigOption

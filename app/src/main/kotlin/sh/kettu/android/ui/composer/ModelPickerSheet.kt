@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.composer
+package cn.sparkon.tutti.ui.composer
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -97,30 +97,30 @@ import android.view.WindowManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.SessionModel
-import sh.kettu.android.system.AppLockController
-import sh.kettu.android.theme.AgentMark
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.theme.tabular
-import sh.kettu.android.ui.common.ConcentricLimitRings
-import sh.kettu.android.ui.common.ContextPie
-import sh.kettu.android.ui.common.DotMatrix
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuSegmentedControl
-import sh.kettu.android.ui.common.KettuSwitch
-import sh.kettu.android.ui.common.LocalAppLocked
-import sh.kettu.android.ui.common.ModalBottomSheet
-import sh.kettu.android.ui.common.kettuShadow
-import sh.kettu.android.ui.common.rememberKettuHaptics
-import sh.kettu.android.ui.newsession.shouldShowCodexSpeedUnavailableNotice
-import sh.kettu.android.ui.session.SessionMcpSection
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.SessionModel
+import cn.sparkon.tutti.system.AppLockController
+import cn.sparkon.tutti.theme.AgentMark
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.tabular
+import cn.sparkon.tutti.ui.common.ConcentricLimitRings
+import cn.sparkon.tutti.ui.common.ContextPie
+import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuSegmentedControl
+import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.LocalAppLocked
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.kettuShadow
+import cn.sparkon.tutti.ui.common.rememberKettuHaptics
+import cn.sparkon.tutti.ui.newsession.shouldShowCodexSpeedUnavailableNotice
+import cn.sparkon.tutti.ui.session.SessionMcpSection
 import sh.kettu.kit.client.autoCompact
 import sh.kettu.kit.client.context
 import sh.kettu.kit.client.contextEstimates
@@ -752,7 +752,7 @@ fun ModelPickerSheet(
                                     )
                                     Text(
                                         text = KettuStrings.t(
-                                            "Not available for this model. Switch to a Codex model that supports speed tiers, or update Kettu on your computer.",
+                                            "Not available for this model. Switch to a Codex model that supports speed tiers, or update Tutti on your computer.",
                                         ),
                                         style = KettuType.tag.copy(fontWeight = FontWeight.Normal),
                                         color = colors.faint,

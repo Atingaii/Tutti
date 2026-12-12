@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.devices
+package cn.sparkon.tutti.ui.devices
 
 import android.media.MediaCodec
 import android.media.MediaFormat

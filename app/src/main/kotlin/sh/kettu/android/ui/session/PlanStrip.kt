@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.session
+package cn.sparkon.tutti.ui.session
 
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -50,20 +50,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.theme.tabular
-import sh.kettu.android.ui.common.KettuGlassStyle
-import sh.kettu.android.ui.common.KettuRaise
-import sh.kettu.android.ui.common.PlanProgressRing
-import sh.kettu.android.ui.common.kettuGlass
-import sh.kettu.android.ui.common.kettuPressScale
-import sh.kettu.android.ui.common.kettuRaised
-import sh.kettu.android.ui.common.quantizedPingPongPhase
-import sh.kettu.android.ui.common.remember30FpsTimeMsState
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.tabular
+import cn.sparkon.tutti.ui.common.KettuGlassStyle
+import cn.sparkon.tutti.ui.common.KettuRaise
+import cn.sparkon.tutti.ui.common.PlanProgressRing
+import cn.sparkon.tutti.ui.common.kettuGlass
+import cn.sparkon.tutti.ui.common.kettuPressScale
+import cn.sparkon.tutti.ui.common.kettuRaised
+import cn.sparkon.tutti.ui.common.quantizedPingPongPhase
+import cn.sparkon.tutti.ui.common.remember30FpsTimeMsState
 import sh.kettu.kit.model.PlanEntry
 import sh.kettu.kit.model.PlanItem
 

@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.hosts
+package cn.sparkon.tutti.ui.hosts
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,23 +37,23 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostManagePage
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.AlertDialog
-import sh.kettu.android.ui.common.DotMatrix
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuSectionHeader
-import sh.kettu.android.ui.common.KettuSwitch
-import sh.kettu.android.ui.common.KettuTag
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostManagePage
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuSectionHeader
+import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.KettuTag
 import sh.kettu.kit.client.clearVerboseRecords
 import sh.kettu.kit.client.restartNormally
 import sh.kettu.kit.client.startDiagnosticsRecording
@@ -318,7 +318,7 @@ internal fun HostDiagnosticsSection(
                                     )
                                     Text(
                                         text = KettuStrings.t(
-                                            "On until Kettu restarts. The ports are also listed in debug-ports.json in the logs folder.",
+                                            "On until Tutti restarts. The ports are also listed in debug-ports.json in the logs folder.",
                                         ),
                                         style = KettuType.facts,
                                         color = colors.ink3,
@@ -382,7 +382,7 @@ internal fun HostDiagnosticsSection(
                     if (!diagnostics.debug.on) {
                         Text(
                             text = KettuStrings.tf(
-                                "Opens debugging ports on %@ for one run, so a developer can look into Kettu while it works.",
+                                "Opens debugging ports on %@ for one run, so a developer can look into Tutti while it works.",
                                 hostUi.name,
                             ),
                             style = KettuType.facts,

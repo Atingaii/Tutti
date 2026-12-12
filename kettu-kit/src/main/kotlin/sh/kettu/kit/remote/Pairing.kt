@@ -526,7 +526,7 @@ object Discovery {
             endpoints.mapIndexed { index, endpoint ->
                 async {
                     try {
-                        val (status, body) = fetch(endpoint, endpoint.origin + HOSTS_PATH, token)
+                        val (status, body) = fetch(endpoint, endpoint.origin + Relay.route(endpoint.origin, HOSTS_PATH), token)
                         Answer(index, if (status == 200) listed(body) else null, status == 401)
                     } catch (e: CancellationException) {
                         throw e

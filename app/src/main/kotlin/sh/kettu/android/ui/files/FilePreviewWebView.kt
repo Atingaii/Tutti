@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.files
+package cn.sparkon.tutti.ui.files
 
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
@@ -28,10 +28,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.svgNeedsLightPaper
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.svgNeedsLightPaper
 import sh.kettu.kit.client.readFile
 import sh.kettu.kit.client.readMedia
 import sh.kettu.kit.model.FileContent

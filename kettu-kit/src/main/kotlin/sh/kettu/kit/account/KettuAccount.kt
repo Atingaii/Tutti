@@ -86,6 +86,7 @@ class KettuAccount(
     private val clientProvider: () -> AccountClientInfo,
     private val language: () -> String = { "en" },
     private val nowMs: () -> Long = System::currentTimeMillis,
+    val workspace: TuttiWorkspace? = null,
 ) {
     /** 兼容静态 [AccountClientInfo] 构造入口。 */
     constructor(
@@ -212,6 +213,7 @@ class KettuAccount(
      * null when no such sign-in was started, or another one is under way.
      */
     suspend fun completeSignIn(callbackUrl: String): AccountStatus? {
+        if (workspace != null) return null
         val pending = withContext(Dispatchers.IO) { runCatching { store.readPending() }.getOrNull() } ?: return null
         dropPending()
         val signingGen = mutex.withLock {
@@ -290,6 +292,70 @@ class KettuAccount(
     }
 
     /** 登出当前账号：立即原子清空本地登录态并递增 generation，避免与并发刷新竞态导致登出失效；旧令牌与在途新令牌均异步吊销。 */
+    private val directoryLock = Mutex()
+
+    suspend fun loginWorkspace(register: Boolean, fields: Map<String, String>) = withContext(Dispatchers.IO) {
+        val api = requireNotNull(workspace)
+        val start = mutex.withLock { generation }
+        val session = api.login(register, fields)
+        try {
+            val directory = api.directory(session, bind = true)
+            mutex.withLock {
+                if (start != generation) throw SignedOutMidflightException()
+                api.apply(directory)
+                keepLocked(TokenSet("", session, 0), directory.owner)
+            }
+        } catch (failure: Throwable) {
+            withContext(NonCancellable) { runCatching { api.revoke(session) } }
+            throw failure
+        }
+    }
+
+    private suspend fun <T> withWorkspace(block: suspend (TuttiWorkspace, String) -> T): T {
+        val (start, session) = mutex.withLock {
+            generation to (stored?.refreshToken ?: throw AccountNotSignedInException())
+        }
+        try {
+            val result = block(requireNotNull(workspace), session)
+            mutex.withLock { if (start != generation) throw SignedOutMidflightException() }
+            return result
+        } catch (e: TuttiWorkspace.Failure) {
+            if (e.status == 401) mutex.withLock {
+                if (generation == start) {
+                    forgetStateLocked(SignedOutReason.EXPIRED)
+                    withContext(Dispatchers.IO) { store.remove() }
+                }
+            }
+            throw e
+        }
+    }
+
+    suspend fun bootstrapComputer(id: String, start: suspend (String, String) -> Unit) {
+        withWorkspace { api, session -> api.bootstrap(session, id, start) }
+        directory()
+    }
+
+    suspend fun updateComputer(id: String) {
+        withWorkspace { api, session -> api.update(session, id) }
+        directory()
+    }
+
+    suspend fun enrollment(): String = withWorkspace { api, session -> api.enroll(session) }
+
+    private suspend fun directory(): TuttiWorkspace.Directory = directoryLock.withLock {
+        withContext(Dispatchers.IO) {
+            withWorkspace { api, session ->
+                val snapshot = api.directory(session, bind = false)
+                mutex.withLock {
+                    val current = stored ?: throw AccountNotSignedInException()
+                    check(current.refreshToken == session && current.account.profile.id == snapshot.owner.profile.id)
+                    api.apply(snapshot)
+                }
+                snapshot
+            }
+        }
+    }
+
     suspend fun signOut() {
         val tokenToRevoke = mutex.withLock {
             if (_status.value is AccountStatus.SigningIn) {
@@ -312,12 +378,16 @@ class KettuAccount(
             runCatching { store.remove() }
         }
         if (tokenToRevoke != null) {
-            runCatching { service.revoke(tokenToRevoke) }
+            runCatching { workspace?.revoke(tokenToRevoke) ?: service.revoke(tokenToRevoke) }
         }
     }
 
     /** 刷新并同步最新账号档案（`/api/v1/me`）；若登录态已被服务端结束则更新为对应的 `SignedOutReason`。 */
     suspend fun check(): AccountStatus {
+        if (workspace != null) {
+            try { directory() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+            return _status.value
+        }
         val checkingGen = mutex.withLock {
             if (stored == null || _status.value !is AccountStatus.SignedIn) return _status.value
             generation
@@ -372,6 +442,13 @@ class KettuAccount(
      * 与本机最新状态不一致，则自动触发去重同步并将更新后的本机条目反映到返回列表中。
      */
     suspend fun clients(): List<AccountClient> {
+        if (workspace != null) {
+            val snapshot = directory()
+            return snapshot.machines.map { machine ->
+                AccountClient(snapshot.ids.getValue(machine.relay!!.id), AccountClient.Kind.DAEMON,
+                    machine.name, "linux", machine.version, null, false)
+            }
+        }
         val (startGen, accountId, startSyncVersion) = mutex.withLock {
             val kept = stored
             if (kept == null || _status.value !is AccountStatus.SignedIn) {
@@ -430,6 +507,7 @@ class KettuAccount(
      * - 旧版账号服务返回 404/405 时按登录代标记不支持并静默降级，网络异常同样静默降级。
      */
     suspend fun syncClientMetadata(nameOverride: String? = null) {
+        if (workspace != null) return
         val (gen, accountId) = mutex.withLock {
             val kept = stored
             if (kept == null || _status.value !is AccountStatus.SignedIn) return
@@ -603,9 +681,9 @@ class KettuAccount(
     }
 
     /** 获取短期中继令牌。 */
-    suspend fun relayToken(): RelayToken = authorized { token ->
-        service.relayToken(token)
-    }
+    suspend fun relayToken(): RelayToken = if (workspace != null) {
+        withWorkspace { api, session -> api.grant(session) }
+    } else authorized { token -> service.relayToken(token) }
 
     /** 以当前登录账号的身份为一台未登录的 daemon 代签发独立凭证。 */
     suspend fun delegateDaemon(
@@ -674,6 +752,7 @@ class KettuAccount(
     }
 
     private suspend fun accessTokenOrThrow(refused: String?): String {
+        if (workspace != null) throw AccountNotSignedInException()
         val deferred: CompletableDeferred<String> = mutex.withLock {
             val current = access
             if (current != null && current.token != refused && current.expiresAtMs > nowMs()) {
@@ -780,6 +859,7 @@ class KettuAccount(
     }
 
     private fun forgetStateLocked(reason: SignedOutReason?) {
+        workspace?.clear()
         generation += 1L
         stored = null
         access = null

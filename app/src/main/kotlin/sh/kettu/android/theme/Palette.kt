@@ -1,4 +1,4 @@
-package sh.kettu.android.theme
+package cn.sparkon.tutti.theme
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable

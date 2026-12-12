@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.composer
+package cn.sparkon.tutti.ui.composer
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -249,7 +249,7 @@ internal fun replaceTrailingAtQuery(draft: String, replacement: String): String 
 }
 
 /**
- * 协调本地 [TextFieldValue]（含选区与 IME composing）与 [sh.kettu.android.app.SessionModel] 草稿的同步：
+ * 协调本地 [TextFieldValue]（含选区与 IME composing）与 [cn.sparkon.tutti.app.SessionModel] 草稿的同步：
  * - 正常用户输入、光标移动、IME 拼写与程序化点选都会同步更新本地 [current] 与模型草稿 [latestModelDraft]；
  * - 只有当 [composedDraft] 已追平最新的 [latestModelDraft] 且文本不同于 [current] 时（例如发送后清空、
  *   编辑排队/离线消息、回退草稿或外部分享追加），才将编辑框重置为光标位于末尾的新 [TextFieldValue]；

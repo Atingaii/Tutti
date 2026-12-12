@@ -1,9 +1,9 @@
-package sh.kettu.android.ui.common
+package cn.sparkon.tutti.ui.common
 
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.ui.session.inferImageMimeType
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.ui.session.inferImageMimeType
 import sh.kettu.kit.client.readMediaWithFallback
 import sh.kettu.kit.model.KettuLink
 import sh.kettu.kit.model.LocalFileLink

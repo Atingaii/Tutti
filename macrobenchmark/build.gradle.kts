@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "sh.kettu.android.macrobenchmark"
+    namespace = "cn.sparkon.tutti.macrobenchmark"
     compileSdk = 36
 
     defaultConfig {

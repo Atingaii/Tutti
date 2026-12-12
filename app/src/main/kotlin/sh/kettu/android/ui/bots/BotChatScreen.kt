@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.bots
+package cn.sparkon.tutti.ui.bots
 
 import android.content.Intent
 import android.net.Uri
@@ -101,44 +101,44 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.BotComposerController
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.HostUiState
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.MarketTabKind
-import sh.kettu.android.app.SessionAnswers
-import sh.kettu.android.app.SessionRef
-import sh.kettu.android.app.failureWords
-import sh.kettu.android.app.resolveBotActiveModelLabel
-import sh.kettu.android.app.resolveBotComposerOptions
-import sh.kettu.android.app.resolveBotModeOption
-import sh.kettu.android.app.resolvePendingSwitchOptions
-import sh.kettu.android.app.waitingRequests
-import sh.kettu.android.ui.common.AlertDialog
-import sh.kettu.android.ui.composer.ComposerActionControls
-import sh.kettu.android.ui.composer.ComposerFooterMetric
-import sh.kettu.android.ui.composer.ComposerFooterMetricsRow
-import sh.kettu.android.ui.composer.ComposerFooterMetricsTier
-import sh.kettu.android.ui.composer.ComposerModeIconButton
-import sh.kettu.android.ui.composer.ComposerPlusButton
-import sh.kettu.android.ui.composer.HostSystemIconWithSignal
-import sh.kettu.android.ui.composer.PermissionModeSheet
-import sh.kettu.android.ui.composer.SessionInfoSheet
-import sh.kettu.android.ui.composer.SuggestionInlineOverlay
-import sh.kettu.android.ui.composer.SwitchAgentBanner
-import sh.kettu.android.ui.composer.TrayConnectionBadge
-import sh.kettu.android.ui.composer.TwoPartTrayPlaceLayout
-import sh.kettu.android.ui.composer.buildComposerFooterModel
-import sh.kettu.android.ui.composer.buildPromptCacheFooterIndicator
-import sh.kettu.android.ui.composer.formatPendingSwitchConfigSummary
-import sh.kettu.android.ui.composer.nextPromptCacheTickDelayMs
-import sh.kettu.android.ui.composer.programmaticDraftValue
-import sh.kettu.android.ui.composer.reconcileComposerDraft
-import sh.kettu.android.ui.composer.resolveComposerActionControls
-import sh.kettu.android.ui.composer.resolveComposerFooterTierPlan
-import sh.kettu.android.ui.composer.resolveComposerTightestLimitWindow
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.BotComposerController
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.HostUiState
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.MarketTabKind
+import cn.sparkon.tutti.app.SessionAnswers
+import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.app.failureWords
+import cn.sparkon.tutti.app.resolveBotActiveModelLabel
+import cn.sparkon.tutti.app.resolveBotComposerOptions
+import cn.sparkon.tutti.app.resolveBotModeOption
+import cn.sparkon.tutti.app.resolvePendingSwitchOptions
+import cn.sparkon.tutti.app.waitingRequests
+import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.composer.ComposerActionControls
+import cn.sparkon.tutti.ui.composer.ComposerFooterMetric
+import cn.sparkon.tutti.ui.composer.ComposerFooterMetricsRow
+import cn.sparkon.tutti.ui.composer.ComposerFooterMetricsTier
+import cn.sparkon.tutti.ui.composer.ComposerModeIconButton
+import cn.sparkon.tutti.ui.composer.ComposerPlusButton
+import cn.sparkon.tutti.ui.composer.HostSystemIconWithSignal
+import cn.sparkon.tutti.ui.composer.PermissionModeSheet
+import cn.sparkon.tutti.ui.composer.SessionInfoSheet
+import cn.sparkon.tutti.ui.composer.SuggestionInlineOverlay
+import cn.sparkon.tutti.ui.composer.SwitchAgentBanner
+import cn.sparkon.tutti.ui.composer.TrayConnectionBadge
+import cn.sparkon.tutti.ui.composer.TwoPartTrayPlaceLayout
+import cn.sparkon.tutti.ui.composer.buildComposerFooterModel
+import cn.sparkon.tutti.ui.composer.buildPromptCacheFooterIndicator
+import cn.sparkon.tutti.ui.composer.formatPendingSwitchConfigSummary
+import cn.sparkon.tutti.ui.composer.nextPromptCacheTickDelayMs
+import cn.sparkon.tutti.ui.composer.programmaticDraftValue
+import cn.sparkon.tutti.ui.composer.reconcileComposerDraft
+import cn.sparkon.tutti.ui.composer.resolveComposerActionControls
+import cn.sparkon.tutti.ui.composer.resolveComposerFooterTierPlan
+import cn.sparkon.tutti.ui.composer.resolveComposerTightestLimitWindow
 import sh.kettu.kit.model.BotChat
 import sh.kettu.kit.model.BotChatKind
 import sh.kettu.kit.model.BotGrantLevel
@@ -148,86 +148,86 @@ import sh.kettu.kit.model.BotTargetMode
 import sh.kettu.kit.model.ComposerTrayFoldPolicy
 import sh.kettu.kit.model.resolvePromptCacheSnapshot
 import java.util.UUID
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuMonoFont
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.AttentionCountBadge
-import sh.kettu.android.ui.common.AttentionDot
-import sh.kettu.android.ui.common.DotMatrix
-import sh.kettu.android.ui.common.DropdownMenu
-import sh.kettu.android.ui.common.rememberKettuHaptics
-import sh.kettu.android.ui.common.HostLinkVisual
-import sh.kettu.android.ui.common.ImageViewerDialog
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuDialogTextField
-import sh.kettu.android.ui.common.KettuGlassIconButton
-import sh.kettu.android.ui.common.KettuGlassStyle
-import sh.kettu.android.ui.common.KettuSegmentedControl
-import sh.kettu.android.ui.common.KettuSwitch
-import sh.kettu.android.ui.common.LinkConfirmationDialog
-import sh.kettu.android.ui.common.LocalKettuHazeState
-import sh.kettu.android.ui.common.ModalBottomSheet
-import sh.kettu.android.ui.common.ProjectFolderMark
-import sh.kettu.android.ui.common.ViewerImage
-import sh.kettu.android.ui.common.kettuGlass
-import sh.kettu.android.ui.common.kettuHazeSource
-import sh.kettu.android.ui.common.rememberBottomRowHorizontalPadding
-import sh.kettu.android.ui.common.rememberImeVisibleState
-import sh.kettu.android.ui.common.rememberKettuHazeState
-import sh.kettu.android.ui.common.shareImage
-import sh.kettu.android.ui.composer.AttachmentPickMode
-import sh.kettu.android.ui.composer.ComposerAttachmentCardsStrip
-import sh.kettu.android.ui.composer.ComposerBottomBackdrop
-import sh.kettu.android.ui.composer.HorizontalFitOrCompact
-import sh.kettu.android.ui.composer.KettuGlassComposerTray
-import sh.kettu.android.ui.composer.ModelComposerPill
-import sh.kettu.android.ui.composer.ModelPickerSheet
-import sh.kettu.android.ui.composer.PlusSheetActionRow
-import sh.kettu.android.ui.composer.QueuedPromptsStrip
-import sh.kettu.android.ui.composer.UnsentMessagesStrip
-import sh.kettu.android.ui.composer.readUriAttachment
-import sh.kettu.android.ui.composer.rememberMultiAttachmentPickers
-import sh.kettu.android.ui.genui.GenUiTimelineCard
-import sh.kettu.android.ui.hosts.HostBanner
-import sh.kettu.android.ui.requests.RequestDock
-import sh.kettu.android.ui.requests.RequestInteractiveContent
-import sh.kettu.android.ui.requests.rememberProblemReportCardController
-import sh.kettu.android.ui.routines.RoutineChangeTimelineCard
-import sh.kettu.android.ui.session.AgentReplyBlock
-import sh.kettu.android.ui.session.ArtifactRow
-import sh.kettu.android.ui.session.CompactionCard
-import sh.kettu.android.ui.session.ControlNoteRow
-import sh.kettu.android.ui.session.ConversationImage
-import sh.kettu.android.ui.session.ChangesCard
-import sh.kettu.android.ui.session.GitEventRow
-import sh.kettu.android.ui.session.McpChangeTimelineItem
-import sh.kettu.android.ui.session.NoticeCard
-import sh.kettu.android.ui.session.NoticeCardActions
-import sh.kettu.android.ui.session.PluginDenialCard
-import sh.kettu.android.ui.session.resolveNoticeCardActionsMap
-import sh.kettu.android.ui.session.SessionTimelineItem
-import sh.kettu.android.ui.session.SshAccessTimelineItem
-import sh.kettu.android.ui.session.SshAlertCard
-import sh.kettu.android.ui.session.SshExecTimelineItem
-import sh.kettu.android.ui.session.SubagentCard
-import sh.kettu.android.ui.session.TakeoverDivider
-import sh.kettu.android.ui.session.TaskDeliveryCard
-import sh.kettu.android.ui.session.ThreadRequestTimelineCard
-import sh.kettu.android.ui.session.TurnEndRow
-import sh.kettu.android.ui.session.TurnFooterRow
-import sh.kettu.android.ui.session.UnsupportedRow
-import sh.kettu.android.ui.session.UserMessageBubble
-import sh.kettu.android.ui.session.WorkGroupRow
-import sh.kettu.android.ui.session.WorkflowSuggestionTimelineCard
-import sh.kettu.android.ui.session.buildViewerGallery
-import sh.kettu.android.ui.session.groupSessionTimeline
-import sh.kettu.android.ui.session.loadConversationImageBytes
-import sh.kettu.android.ui.session.relativeToProject
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuMonoFont
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AttentionCountBadge
+import cn.sparkon.tutti.ui.common.AttentionDot
+import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.DropdownMenu
+import cn.sparkon.tutti.ui.common.rememberKettuHaptics
+import cn.sparkon.tutti.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.ImageViewerDialog
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuDialogTextField
+import cn.sparkon.tutti.ui.common.KettuGlassIconButton
+import cn.sparkon.tutti.ui.common.KettuGlassStyle
+import cn.sparkon.tutti.ui.common.KettuSegmentedControl
+import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
+import cn.sparkon.tutti.ui.common.LocalKettuHazeState
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.ProjectFolderMark
+import cn.sparkon.tutti.ui.common.ViewerImage
+import cn.sparkon.tutti.ui.common.kettuGlass
+import cn.sparkon.tutti.ui.common.kettuHazeSource
+import cn.sparkon.tutti.ui.common.rememberBottomRowHorizontalPadding
+import cn.sparkon.tutti.ui.common.rememberImeVisibleState
+import cn.sparkon.tutti.ui.common.rememberKettuHazeState
+import cn.sparkon.tutti.ui.common.shareImage
+import cn.sparkon.tutti.ui.composer.AttachmentPickMode
+import cn.sparkon.tutti.ui.composer.ComposerAttachmentCardsStrip
+import cn.sparkon.tutti.ui.composer.ComposerBottomBackdrop
+import cn.sparkon.tutti.ui.composer.HorizontalFitOrCompact
+import cn.sparkon.tutti.ui.composer.KettuGlassComposerTray
+import cn.sparkon.tutti.ui.composer.ModelComposerPill
+import cn.sparkon.tutti.ui.composer.ModelPickerSheet
+import cn.sparkon.tutti.ui.composer.PlusSheetActionRow
+import cn.sparkon.tutti.ui.composer.QueuedPromptsStrip
+import cn.sparkon.tutti.ui.composer.UnsentMessagesStrip
+import cn.sparkon.tutti.ui.composer.readUriAttachment
+import cn.sparkon.tutti.ui.composer.rememberMultiAttachmentPickers
+import cn.sparkon.tutti.ui.genui.GenUiTimelineCard
+import cn.sparkon.tutti.ui.hosts.HostBanner
+import cn.sparkon.tutti.ui.requests.RequestDock
+import cn.sparkon.tutti.ui.requests.RequestInteractiveContent
+import cn.sparkon.tutti.ui.requests.rememberProblemReportCardController
+import cn.sparkon.tutti.ui.routines.RoutineChangeTimelineCard
+import cn.sparkon.tutti.ui.session.AgentReplyBlock
+import cn.sparkon.tutti.ui.session.ArtifactRow
+import cn.sparkon.tutti.ui.session.CompactionCard
+import cn.sparkon.tutti.ui.session.ControlNoteRow
+import cn.sparkon.tutti.ui.session.ConversationImage
+import cn.sparkon.tutti.ui.session.ChangesCard
+import cn.sparkon.tutti.ui.session.GitEventRow
+import cn.sparkon.tutti.ui.session.McpChangeTimelineItem
+import cn.sparkon.tutti.ui.session.NoticeCard
+import cn.sparkon.tutti.ui.session.NoticeCardActions
+import cn.sparkon.tutti.ui.session.PluginDenialCard
+import cn.sparkon.tutti.ui.session.resolveNoticeCardActionsMap
+import cn.sparkon.tutti.ui.session.SessionTimelineItem
+import cn.sparkon.tutti.ui.session.SshAccessTimelineItem
+import cn.sparkon.tutti.ui.session.SshAlertCard
+import cn.sparkon.tutti.ui.session.SshExecTimelineItem
+import cn.sparkon.tutti.ui.session.SubagentCard
+import cn.sparkon.tutti.ui.session.TakeoverDivider
+import cn.sparkon.tutti.ui.session.TaskDeliveryCard
+import cn.sparkon.tutti.ui.session.ThreadRequestTimelineCard
+import cn.sparkon.tutti.ui.session.TurnEndRow
+import cn.sparkon.tutti.ui.session.TurnFooterRow
+import cn.sparkon.tutti.ui.session.UnsupportedRow
+import cn.sparkon.tutti.ui.session.UserMessageBubble
+import cn.sparkon.tutti.ui.session.WorkGroupRow
+import cn.sparkon.tutti.ui.session.WorkflowSuggestionTimelineCard
+import cn.sparkon.tutti.ui.session.buildViewerGallery
+import cn.sparkon.tutti.ui.session.groupSessionTimeline
+import cn.sparkon.tutti.ui.session.loadConversationImageBytes
+import cn.sparkon.tutti.ui.session.relativeToProject
 import sh.kettu.kit.client.undoMemory
 import sh.kettu.kit.client.undoSettingsChange
 import sh.kettu.kit.model.ActiveSpeed
@@ -3152,7 +3152,7 @@ private fun BotComposerFooterRow(
         val hasLimit = metrics.any { it is ComposerFooterMetric.Limit }
 
         val chosenTrailing: List<androidx.compose.ui.layout.Placeable>
-        val plan: sh.kettu.android.ui.composer.ComposerFooterTierPlan
+        val plan: cn.sparkon.tutti.ui.composer.ComposerFooterTierPlan
         val totalWidth: Int
 
         if (!isOnline) {
@@ -3178,7 +3178,7 @@ private fun BotComposerFooterRow(
             } else {
                 minLeadingPx.coerceAtLeast(constraints.minWidth)
             }
-            plan = sh.kettu.android.ui.composer.ComposerFooterTierPlan(
+            plan = cn.sparkon.tutti.ui.composer.ComposerFooterTierPlan(
                 tier = ComposerFooterMetricsTier.FULL,
                 leadingWidthPx = totalWidth,
                 trailingWidthPx = 0,
@@ -3364,7 +3364,7 @@ private fun BotMissingView(onBack: () -> Unit) {
             .fillMaxSize()
             .background(colors.app),
     ) {
-        sh.kettu.android.ui.settings.SettingsTopBar(
+        cn.sparkon.tutti.ui.settings.SettingsTopBar(
             title = KettuStrings.t("Bot"),
             onBack = onBack,
         )

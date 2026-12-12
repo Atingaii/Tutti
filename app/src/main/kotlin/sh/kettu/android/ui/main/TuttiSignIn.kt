@@ -1,0 +1,187 @@
+package cn.sparkon.tutti.ui.main
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.PersistableBundle
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import cn.sparkon.tutti.R
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.KettuStrings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import sh.kettu.kit.account.TuttiWorkspace
+
+private enum class Mode { Login, Register, Reset }
+
+private fun tr(en: String, zh: String) = if (KettuStrings.isChinese()) zh else en
+
+@Composable
+private fun WorkspaceForm(content: @Composable ColumnScope.() -> Unit) {
+    Surface(Modifier.fillMaxSize()) {
+        Box(Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                content = content,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TuttiSignIn(app: AppModel) {
+    val scope = rememberCoroutineScope()
+    val api = requireNotNull(app.account.workspace)
+    var mode by remember { mutableStateOf(Mode.Login) }
+    val login = mode == Mode.Login
+    val reset = mode == Mode.Reset
+    var email by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var password by remember(mode) { mutableStateOf("") }
+    var code by remember(mode, email) { mutableStateOf("") }
+    var challenge by remember(mode, email) { mutableStateOf("") }
+    var seconds by remember(mode) { mutableIntStateOf(0) }
+    var pending by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf("") }
+    LaunchedEffect(seconds) {
+        if (seconds > 0) { delay(1000); seconds-- }
+    }
+    fun submit(action: suspend () -> Unit) {
+        if (pending) return
+        pending = true
+        feedback = ""
+        scope.launch {
+            try {
+                action()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                feedback = when ((e as? TuttiWorkspace.Failure)?.status) {
+                    429 -> tr("Try again later.", "请求频繁，请稍后再试。")
+                    409 -> tr("Name or email already used.", "用户名或邮箱已被使用。")
+                    400, 401, 403 -> if (login) tr("Check your username or email and password.", "请检查用户名、邮箱或密码。")
+                        else tr("Check your details or request a new code.", "请检查填写的信息或重新获取验证码。")
+                    else -> tr("Cannot connect to Tutti. Try again.", "无法连接到 Tutti，请重试。")
+                }
+            } finally {
+                pending = false
+            }
+        }
+    }
+    val label = when (mode) {
+        Mode.Login -> tr("Sign in", "登录")
+        Mode.Register -> tr("Create account", "注册")
+        Mode.Reset -> tr("Reset password", "重置密码")
+    }
+    WorkspaceForm {
+        Image(painterResource(R.drawable.app_icon_preview_kettu), null, Modifier.size(60.dp))
+        Text("Tutti", style = MaterialTheme.typography.headlineLarge)
+        Text(if (login) tr("Use your Tutti web account", "使用与网页版相同的账号登录") else label)
+        if (mode == Mode.Register) {
+            OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(), singleLine = true,
+                enabled = !pending, label = { Text(tr("Username (optional)", "用户名（可选）")) })
+        }
+        OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !pending,
+            label = { Text(if (login) tr("Username or email", "用户名或邮箱") else tr("Email", "电子邮箱")) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+        if (!login) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(code, { code = it.filter(Char::isDigit).take(6) }, Modifier.weight(1f),
+                    singleLine = true, enabled = !pending, label = { Text(tr("Code", "验证码")) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                TextButton(enabled = !pending && seconds == 0 && email.contains('@'), onClick = {
+                    submit {
+                        challenge = api.sendCode(email.trim(), reset, if (KettuStrings.isChinese()) "zh-CN" else "en")
+                        code = ""
+                        seconds = 60
+                        feedback = tr("Check your inbox for a code.", "请查收邮箱验证码。")
+                    }
+                }) { Text(if (seconds > 0) "${seconds}s" else tr("Send code", "发送验证码")) }
+            }
+        }
+        OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !pending,
+            label = { Text(if (login) tr("Password", "密码") else tr("Password (8+ characters)", "密码（至少 8 位）")) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            visualTransformation = PasswordVisualTransformation())
+        if (feedback.isNotEmpty()) Text(feedback, style = MaterialTheme.typography.bodyMedium)
+        Button(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            enabled = !pending && email.isNotBlank() && password.length >= 8 && (login || (challenge.isNotEmpty() && code.length == 6)),
+            onClick = {
+                submit {
+                    if (login) {
+                        app.account.loginWorkspace(false, mapOf("identifier" to email.trim(), "password" to password))
+                    } else {
+                        val fields = mutableMapOf("email" to email.trim(), "password" to password, "code" to code, "challengeId" to challenge)
+                        if (reset) {
+                            api.reset(fields)
+                            mode = Mode.Login
+                            feedback = tr("Password changed. Sign in again.", "密码已重置，请重新登录。")
+                        } else {
+                            if (username.isNotBlank()) fields["username"] = username.trim()
+                            app.account.loginWorkspace(true, fields)
+                        }
+                    }
+                }
+            }) {
+            if (pending) CircularProgressIndicator(Modifier.size(20.dp), color = LocalContentColor.current) else Text(label)
+        }
+        Row {
+            if (login) {
+                TextButton(enabled = !pending, onClick = { feedback = ""; mode = Mode.Register }) { Text(tr("Register", "注册")) }
+                TextButton(enabled = !pending, onClick = { feedback = ""; mode = Mode.Reset }) { Text(tr("Forgot password?", "忘记密码？")) }
+            } else {
+                TextButton(enabled = !pending, onClick = { feedback = ""; mode = Mode.Login }) { Text(tr("Back to sign in", "返回登录")) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TuttiAddComputer(app: AppModel, onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var pending by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+    WorkspaceForm {
+        Text(tr("Add a computer", "添加电脑"), style = MaterialTheme.typography.headlineMedium)
+        Text(tr("Run the one-time command in a Linux terminal. Keep it private. Your computers sync automatically with Tutti on the web.",
+            "在 Linux 终端运行一次性命令。请勿分享命令，连接后电脑会自动同步到网页版。"))
+        Button(enabled = !pending, onClick = {
+            pending = true
+            scope.launch {
+                try {
+                    val token = app.account.enrollment()
+                    require(token.matches(Regex("kwe_[A-Za-z0-9_-]{43}")))
+                    val command = """tutti_install="$(curl -fsSL '${TuttiWorkspace.ORIGIN}/workspace/install.sh')" && printf '%s\n' '$token' | sh -c "${'$'}tutti_install""""
+                    val clip = ClipData.newPlainText("Tutti", command)
+                    if (android.os.Build.VERSION.SDK_INT >= 24) {
+                        clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                    }
+                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+                    notice = tr("Command copied", "命令已复制")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    notice = tr("Could not copy the command. Try again.", "复制失败，请稍后重试。")
+                } finally { pending = false }
+            }
+        }) { Text(tr("Copy command", "复制命令")) }
+        if (notice.isNotEmpty()) Text(notice)
+        TextButton(onClick = onBack) { Text(tr("Back", "返回")) }
+    }
+}

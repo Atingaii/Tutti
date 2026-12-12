@@ -1,4 +1,4 @@
-package sh.kettu.android.app
+package cn.sparkon.tutti.app
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import sh.kettu.android.ui.composer.formatPendingSwitchConfigSummary
+import cn.sparkon.tutti.ui.composer.formatPendingSwitchConfigSummary
 import sh.kettu.kit.client.FixtureChannel
 import sh.kettu.kit.core.HostRpcException
 import sh.kettu.kit.core.KettuJson

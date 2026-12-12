@@ -1,6 +1,6 @@
-package sh.kettu.android.ui.marketplace
+package cn.sparkon.tutti.ui.marketplace
 
-import sh.kettu.android.app.KettuStrings
+import cn.sparkon.tutti.app.KettuStrings
 import sh.kettu.kit.model.ListingVisibility
 import sh.kettu.kit.model.MarketAccount
 import sh.kettu.kit.model.MarketPublished

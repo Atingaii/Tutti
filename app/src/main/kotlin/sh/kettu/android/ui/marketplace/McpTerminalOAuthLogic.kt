@@ -1,7 +1,7 @@
-package sh.kettu.android.ui.marketplace
+package cn.sparkon.tutti.ui.marketplace
 
 import java.net.URI
-import sh.kettu.android.app.KettuStrings
+import cn.sparkon.tutti.app.KettuStrings
 import sh.kettu.kit.client.HostClient
 import sh.kettu.kit.client.marketOpenConnect
 import sh.kettu.kit.core.HostRpcException
@@ -122,7 +122,7 @@ internal fun isUnsupportedServerTerminalError(error: Throwable): Boolean {
 /** 生成旧版主机拒绝 `terminal` 字段时的清晰提示文案。 */
 internal fun formatUnsupportedServerTerminalMessage(hostName: String): String =
     KettuStrings.tf(
-        "Per-server terminal sync requires a newer version of Kettu on %@. Update Kettu or manage terminal apps directly.",
+        "Per-server terminal sync requires a newer version of Tutti on %@. Update Tutti or manage terminal apps directly.",
         hostName,
     )
 

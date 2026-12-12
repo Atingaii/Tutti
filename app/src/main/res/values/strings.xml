@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Kettu</string>
-    <string name="share_to_kettu">Kettu</string>
+    <string name="app_name">Tutti</string>
+    <string name="share_to_kettu">Tutti</string>
     <string name="widget_plan_limits">Plan Limits</string>
     <string name="widget_plan_limits_desc">Tightest rate-limit windows across your coding agents</string>
     <string name="widget_sessions">Sessions</string>

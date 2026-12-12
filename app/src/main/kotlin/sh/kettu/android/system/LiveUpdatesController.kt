@@ -1,4 +1,4 @@
-package sh.kettu.android.system
+package cn.sparkon.tutti.system
 
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -17,12 +17,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import sh.kettu.android.R
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.MainActivity
-import sh.kettu.android.theme.DarkKettuColors
-import sh.kettu.android.theme.KettuColors
-import sh.kettu.android.theme.LightKettuColors
+import cn.sparkon.tutti.R
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.MainActivity
+import cn.sparkon.tutti.theme.DarkKettuColors
+import cn.sparkon.tutti.theme.KettuColors
+import cn.sparkon.tutti.theme.LightKettuColors
 import sh.kettu.kit.model.PlanItem
 
 /**
@@ -41,7 +41,7 @@ class LiveUpdatesController(
     companion object {
         const val CHANNEL_LIVE_PROMOTED = "kettu_live_promoted"
         const val LIVE_PROMOTED_NOTIFICATION_ID = 90011
-        const val ACTION_LIVE_UPDATE_DISMISSED = "sh.kettu.android.action.LIVE_UPDATE_DISMISSED"
+        const val ACTION_LIVE_UPDATE_DISMISSED = "cn.sparkon.tutti.action.LIVE_UPDATE_DISMISSED"
         const val EXTRA_DISMISSED_KEY = "live_dismissed_key"
         const val EXTRA_OPEN_OVERVIEW = "open_overview"
 

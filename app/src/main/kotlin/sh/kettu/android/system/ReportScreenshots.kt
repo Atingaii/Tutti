@@ -1,4 +1,4 @@
-package sh.kettu.android.system
+package cn.sparkon.tutti.system
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -8,8 +8,8 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.core.graphics.scale
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.ui.composer.readBoundedBytes
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.ui.composer.readBoundedBytes
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.Locale

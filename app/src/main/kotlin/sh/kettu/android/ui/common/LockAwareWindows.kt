@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.common
+package cn.sparkon.tutti.ui.common
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.PopupProperties
-import sh.kettu.android.theme.Palette
+import cn.sparkon.tutti.theme.Palette
 
 // Sheets, dialogs and menus are windows of their own, above the lock cover drawn in the content,
 // so the app uses these instead of Material's: each closes once Kettu locks, as a tap outside would,

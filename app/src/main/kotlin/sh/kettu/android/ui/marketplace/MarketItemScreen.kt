@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.marketplace
+package cn.sparkon.tutti.ui.marketplace
 
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -55,23 +55,23 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.NewSessionTarget
-import sh.kettu.android.theme.AgentMark
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.AlertDialog
-import sh.kettu.android.ui.common.DotMatrix
-import sh.kettu.android.ui.common.KettuMarkdown
-import sh.kettu.android.ui.common.KettuSwitch
-import sh.kettu.android.ui.common.LinkConfirmationDialog
-import sh.kettu.android.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.NewSessionTarget
+import cn.sparkon.tutti.theme.AgentMark
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.KettuMarkdown
+import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import sh.kettu.kit.client.addCommunityWorkflow
 import sh.kettu.kit.client.addSkill
 import sh.kettu.kit.client.bundleCancel
@@ -315,7 +315,7 @@ fun MarketItemScreen(
     val publisherName = when {
         server != null -> server!!.publisher.ifBlank { "MCP Registry" }
         skill != null -> skill!!.publisher.ifBlank { KettuStrings.t("Community") }
-        verified && publisherHandle == "kettu-labs" -> "Kettu"
+        verified && publisherHandle == "kettu-labs" -> "Tutti"
         !publisherHandle.isNullOrBlank() -> "@$publisherHandle"
         else -> KettuStrings.t("Community")
     }
@@ -1278,7 +1278,7 @@ private fun buildBeforeYouInstallRows(
                         icon = KettuIcon.Key,
                         title = KettuStrings.tf("You sign in to %@ on %@", title, hostName),
                         subtitle = KettuStrings.tf(
-                            "%@ opens in the browser there. Kettu keeps the sign-in; agents never see it.",
+                            "%@ opens in the browser there. Tutti keeps the sign-in; agents never see it.",
                             domain ?: title,
                         ),
                     ),
@@ -1959,7 +1959,7 @@ internal fun MarketMcpInstallFlowSheet(
                     ) {
                         MarketGroupHeader(title = KettuStrings.t("Install on"))
                         MarketGroupedCard {
-                            val online = hostUi.effectiveLinkVisual() == sh.kettu.android.ui.common.HostLinkVisual.Online
+                            val online = hostUi.effectiveLinkVisual() == cn.sparkon.tutti.ui.common.HostLinkVisual.Online
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

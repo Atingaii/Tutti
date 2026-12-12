@@ -1,4 +1,4 @@
-package sh.kettu.android.system
+package cn.sparkon.tutti.system
 
 import android.Manifest
 import android.app.KeyguardManager
@@ -14,9 +14,9 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import sh.kettu.android.R
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.MainActivity
+import cn.sparkon.tutti.R
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.MainActivity
 import sh.kettu.kit.model.SessionAttention
 import sh.kettu.kit.model.SessionSummary
 import sh.kettu.kit.push.HostAttention
@@ -35,8 +35,8 @@ class KettuNotificationManager(private val context: Context) {
         const val CHANNEL_UPDATES = "kettu_updates"
         const val CHANNEL_LIVE = "kettu_live_updates"
 
-        const val ACTION_ALLOW_ONCE = "sh.kettu.android.action.ALLOW_ONCE"
-        const val ACTION_DENY = "sh.kettu.android.action.DENY"
+        const val ACTION_ALLOW_ONCE = "cn.sparkon.tutti.action.ALLOW_ONCE"
+        const val ACTION_DENY = "cn.sparkon.tutti.action.DENY"
         const val EXTRA_HOST_ID = "host_id"
         const val EXTRA_SESSION_ID = "session_id"
         const val EXTRA_REQUEST_ID = "request_id"

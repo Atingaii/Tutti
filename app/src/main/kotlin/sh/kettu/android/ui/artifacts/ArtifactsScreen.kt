@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.artifacts
+package cn.sparkon.tutti.ui.artifacts
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
@@ -69,33 +69,33 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import sh.kettu.android.app.AppModel
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.app.NewSessionTarget
-import sh.kettu.android.app.SessionRef
-import sh.kettu.android.theme.AgentMark
-import sh.kettu.android.theme.HostSystemIcon
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.LocalLanguageVersion
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.AlertDialog
-import sh.kettu.android.ui.common.DotMatrix
-import sh.kettu.android.ui.common.KettuButton
-import sh.kettu.android.ui.common.KettuButtonStyle
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuSectionHeader
-import sh.kettu.android.ui.common.KettuTag
-import sh.kettu.android.ui.common.LocalTopBarOverlayPadding
-import sh.kettu.android.ui.common.LocalTopBarScrollReporter
-import sh.kettu.android.ui.common.ModalBottomSheet
-import sh.kettu.android.ui.common.ProjectIconMark
-import sh.kettu.android.ui.common.quantizedCyclePhase
-import sh.kettu.android.ui.common.remember30FpsTimeMsState
-import sh.kettu.android.ui.common.rememberLazyListScrolledState
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.NewSessionTarget
+import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.theme.AgentMark
+import cn.sparkon.tutti.theme.HostSystemIcon
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuSectionHeader
+import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.LocalTopBarOverlayPadding
+import cn.sparkon.tutti.ui.common.LocalTopBarScrollReporter
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.ProjectIconMark
+import cn.sparkon.tutti.ui.common.quantizedCyclePhase
+import cn.sparkon.tutti.ui.common.remember30FpsTimeMsState
+import cn.sparkon.tutti.ui.common.rememberLazyListScrolledState
 import sh.kettu.kit.client.artifactComments
 import sh.kettu.kit.client.artifacts
 import sh.kettu.kit.client.deleteArtifact
@@ -341,8 +341,8 @@ fun ArtifactsTabScreen(
     // 采集各主机连接状态以便连接变更时重新拉取
     val hostStates = scopedHosts.map { it to it.state.collectAsState().value }
     val hostStateById = remember(hostStates) { hostStates.associate { (h, st) -> h.id to st } }
-    val onlineHosts = hostStates.filter { it.second.linkVisual == sh.kettu.android.ui.common.HostLinkVisual.Online }.map { it.first }
-    val offlineHosts = hostStates.filter { it.second.linkVisual != sh.kettu.android.ui.common.HostLinkVisual.Online }.map { it.first }
+    val onlineHosts = hostStates.filter { it.second.linkVisual == cn.sparkon.tutti.ui.common.HostLinkVisual.Online }.map { it.first }
+    val offlineHosts = hostStates.filter { it.second.linkVisual != cn.sparkon.tutti.ui.common.HostLinkVisual.Online }.map { it.first }
     val onlineKey = onlineHosts.joinToString(",") { it.id }
 
     val buckets = remember { mutableStateMapOf<String, HostArtifactsBucket>() }

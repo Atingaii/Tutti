@@ -1,4 +1,4 @@
-package sh.kettu.android.app
+package cn.sparkon.tutti.app
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import sh.kettu.android.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.HostLinkVisual
 import sh.kettu.kit.model.FleetHostInput
 import sh.kettu.kit.model.FleetHostPhase
 import sh.kettu.kit.model.FleetUpdateCoordinator

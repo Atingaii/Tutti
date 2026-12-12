@@ -1,4 +1,4 @@
-package sh.kettu.android.app
+package cn.sparkon.tutti.app
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -11,10 +11,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import sh.kettu.android.ui.composer.formatAttachmentBatchError
-import sh.kettu.android.ui.composer.planAttachmentBatch
-import sh.kettu.android.ui.composer.splitModelChoice
-import sh.kettu.android.ui.session.createImageThumbnailDataUrl
+import cn.sparkon.tutti.ui.composer.formatAttachmentBatchError
+import cn.sparkon.tutti.ui.composer.planAttachmentBatch
+import cn.sparkon.tutti.ui.composer.splitModelChoice
+import cn.sparkon.tutti.ui.session.createImageThumbnailDataUrl
 import sh.kettu.kit.client.addAttachment
 import sh.kettu.kit.client.removeAttachment
 import sh.kettu.kit.model.AgentOptions

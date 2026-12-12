@@ -1,8 +1,8 @@
-package sh.kettu.android.ui.files
+package cn.sparkon.tutti.ui.files
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import sh.kettu.android.theme.KettuColors
+import cn.sparkon.tutti.theme.KettuColors
 import sh.kettu.kit.model.FilePath
 import sh.kettu.kit.model.KettuLink
 import sh.kettu.kit.model.LocalFileLink

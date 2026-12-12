@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.marketplace
+package cn.sparkon.tutti.ui.marketplace
 
 import android.content.Context
 import android.content.Intent
@@ -61,23 +61,23 @@ import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.theme.AgentMark
-import sh.kettu.android.theme.KettuBrandIcon
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.common.AccountAvatar
-import sh.kettu.android.ui.common.DotMatrix
-import sh.kettu.android.ui.common.HostLinkVisual
-import sh.kettu.android.ui.common.KettuCard
-import sh.kettu.android.ui.common.KettuTag
-import sh.kettu.android.ui.common.ModalBottomSheet
-import sh.kettu.android.ui.common.SiteIconBadge
-import sh.kettu.android.ui.common.kettuPressScale
-import sh.kettu.android.ui.main.ComputerDot
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.AgentMark
+import cn.sparkon.tutti.theme.KettuBrandIcon
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AccountAvatar
+import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.SiteIconBadge
+import cn.sparkon.tutti.ui.common.kettuPressScale
+import cn.sparkon.tutti.ui.main.ComputerDot
 import sh.kettu.kit.model.InstalledKettuPlugin
 import sh.kettu.kit.model.ListingVisibility
 import sh.kettu.kit.model.McpCheck
@@ -1516,7 +1516,7 @@ internal fun MarketSnackbarBar(
     }
 }
 
-/** Dark Kettu brand tile for the "Built into Kettu" row. */
+/** Dark Kettu brand tile for the "Built into Tutti" row. */
 @Composable
 internal fun MarketKettuTile(size: Dp = 44.dp) {
     KettuBrandIcon(

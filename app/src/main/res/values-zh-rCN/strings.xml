@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Kettu</string>
-    <string name="share_to_kettu">Kettu</string>
+    <string name="app_name">Tutti</string>
+    <string name="share_to_kettu">Tutti</string>
     <string name="widget_plan_limits">套餐限额</string>
     <string name="widget_plan_limits_desc">各账号当前最紧的套餐限额窗口</string>
     <string name="widget_sessions">会话</string>

@@ -1,13 +1,13 @@
-package sh.kettu.android.ui.session
+package cn.sparkon.tutti.ui.session
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.core.graphics.scale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import sh.kettu.android.app.HostModel
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.ui.common.ViewerImage
+import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.ui.common.ViewerImage
 import sh.kettu.kit.client.blob
 import sh.kettu.kit.client.readAttachment
 import sh.kettu.kit.model.Attachment

@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Kettu"
+rootProject.name = "Tutti"
 include(":kettu-kit")
 include(":app")
 include(":macrobenchmark")

@@ -1,11 +1,11 @@
-package sh.kettu.android.ui.common
+package cn.sparkon.tutti.ui.common
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import sh.kettu.android.app.AppRoute
-import sh.kettu.android.app.KettuStrings
+import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.KettuStrings
 import sh.kettu.kit.model.LocalFileLink
 
 class LocalLinkRouterTest {

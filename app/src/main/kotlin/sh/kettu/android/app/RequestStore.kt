@@ -1,4 +1,4 @@
-package sh.kettu.android.app
+package cn.sparkon.tutti.app
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -11,10 +11,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.decodeFromJsonElement
-import sh.kettu.android.ui.home.HomeNode
-import sh.kettu.android.ui.home.buildHostHomeTree
-import sh.kettu.android.ui.home.displayTitle
-import sh.kettu.android.ui.home.isWaitingUser
+import cn.sparkon.tutti.ui.home.HomeNode
+import cn.sparkon.tutti.ui.home.buildHostHomeTree
+import cn.sparkon.tutti.ui.home.displayTitle
+import cn.sparkon.tutti.ui.home.isWaitingUser
 import sh.kettu.kit.client.routines
 import sh.kettu.kit.client.sessionOutputs
 import sh.kettu.kit.client.task

@@ -1,4 +1,4 @@
-package sh.kettu.android.ui.settings
+package cn.sparkon.tutti.ui.settings
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -47,16 +47,16 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Scale
-import sh.kettu.android.app.KettuStrings
-import sh.kettu.android.system.MAX_REPORT_SCREENSHOTS
-import sh.kettu.android.system.ReportScreenshotAttachment
-import sh.kettu.android.system.ScreenshotPickerMode
-import sh.kettu.android.system.resolveScreenshotPickerMode
-import sh.kettu.android.theme.KettuIcon
-import sh.kettu.android.theme.KettuIconView
-import sh.kettu.android.theme.KettuType
-import sh.kettu.android.theme.Palette
-import sh.kettu.android.ui.composer.formatAttachmentSize
+import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.system.MAX_REPORT_SCREENSHOTS
+import cn.sparkon.tutti.system.ReportScreenshotAttachment
+import cn.sparkon.tutti.system.ScreenshotPickerMode
+import cn.sparkon.tutti.system.resolveScreenshotPickerMode
+import cn.sparkon.tutti.theme.KettuIcon
+import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.composer.formatAttachmentSize
 
 /** Handle for launching the zero-permission Android system Photo Picker sized to remaining slots. */
 internal class ReportScreenshotPickerHandle(

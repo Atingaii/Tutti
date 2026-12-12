@@ -9,15 +9,15 @@ plugins {
 }
 
 android {
-    namespace = "sh.kettu.android"
+    namespace = "cn.sparkon.tutti"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "sh.kettu.android"
+        applicationId = "cn.sparkon.tutti"
         minSdk = 26
         targetSdk = 36
-        versionCode = 27
-        versionName = "0.0.27"
+        versionCode = 10000
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -28,8 +28,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

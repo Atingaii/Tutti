@@ -3957,6 +3957,7 @@ export class AgentHost {
     )
     const host = new AgentHost(options)
     options.onCreated?.(host)
+    const loadingProviders = host.agentProvidersStore.load()
     const [
       ,
       ,
@@ -3990,7 +3991,7 @@ export class AgentHost {
       host.registryListing.load(),
       host.harnessManifest.load(),
       host.trees.load(),
-      host.agentOptions.load(),
+      loadingProviders.then(({ agents }) => host.agentOptions.load(agents)),
       host.preparedRecords.load(),
       host.mcpAnswers.load(),
       host.mcpToolChanges.load(),
@@ -4008,7 +4009,7 @@ export class AgentHost {
         log: (level, message) => writeLog(level, 'host', message),
       }),
       host.providerLibrary.load(),
-      host.agentProvidersStore.load(),
+      loadingProviders,
     ])
     host.agentProvidersData = loadedAgentProviders
     // Mark sessions interrupted by the preceding update, restart, or crash before `host:ready`

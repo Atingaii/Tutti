@@ -9,7 +9,7 @@ import {
   type ProviderEndpoints,
   type ProviderProtocol,
 } from './providers'
-import type { AgentId, HarnessId, SessionProviderView } from './thread'
+import type { AgentId, ConfigOption, HarnessId, SessionProviderView } from './thread'
 
 export type { DiscoveredConfigProvider }
 
@@ -315,4 +315,14 @@ export interface AgentProvidersApi {
     name: string
   }): Promise<AgentProviderImportResult>
   onChanged(listener: (agentId: AgentId) => void): () => void
+}
+
+// Prepared and live provider sessions keep their own controls. Only a native catalog can
+// supply the official model list, including during the gap before a switch reconnects.
+export function withNativeModels(
+  config: readonly ConfigOption[],
+  native: readonly ConfigOption[] | undefined,
+): ConfigOption[] {
+  const models = native?.filter((option) => option.category === 'model') ?? []
+  return [...config.filter((option) => option.category !== 'model'), ...models]
 }

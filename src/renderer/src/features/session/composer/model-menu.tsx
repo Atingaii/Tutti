@@ -175,7 +175,9 @@ export function ModelMenu({
   const agentStatus = useAgentsStore((s) => agentsOn(s, hostId).byId[agentId])
   const { providers, config: agentProviderConfig } = useAgentProviderConfig(hostId, agentId)
 
-  const model = config.find((o): o is SelectOption => o.category === 'model' && isSelect(o))
+  const cachedOptions = useAgentOptionsStore((s) => optionsOn(s, hostId)[agentId])
+  const nativeConfig = sessionProvider ? cachedOptions?.config : config
+  const model = nativeConfig?.find((o): o is SelectOption => o.category === 'model' && isSelect(o))
   const effort = config.find(
     (o): o is SelectOption => o.category === 'thought_level' && isSelect(o),
   )
@@ -190,7 +192,6 @@ export function ModelMenu({
   const switchLine = useSwitchLine(harness)
   const effortControl = useSettingsStore((s) => s.settings.appearance.effortControl)
   const choices = model?.choices
-  const cachedOptions = useAgentOptionsStore((s) => optionsOn(s, hostId)[agentId])
   const favorites = cachedOptions?.pinned
   const effortUnsupported = Boolean(
     model &&

@@ -9,15 +9,22 @@ import { isStartMode } from '@shared/agents'
 import { carriedLevel } from '@shared/effort'
 import { modeOptionIdFor } from '@shared/permission-modes'
 import type { HostSettings } from '@shared/settings'
-import { isAgentId, isConfigValue, type AgentId, type ConfigOption } from '@shared/thread'
+import {
+  harnessOf,
+  isAgentId,
+  isConfigValue,
+  type AgentId,
+  type ConfigOption,
+} from '@shared/thread'
 import { peerSpeedOptionId, resolveCrossSpeedOption } from './codex/config'
 import { HostError, notFound } from './errors'
 import { t } from './i18n'
 import { SYNTHETIC_MODE_ID } from './session-updates'
-import { JsonFile, type LogFn } from './storage'
+import { JsonFile, type AgentProvidersFile, type LogFn } from './storage'
 
 export interface AgentOptionsFile {
   version: 1
+  nativeModelsOnly?: true
   agents: Partial<Record<AgentId, AgentOptions>>
   /** Last observed external config fingerprint per agent (host-only, never broadcast). */
   configFingerprints?: Partial<Record<AgentId, string>>
@@ -233,6 +240,62 @@ function withModelLevels<T extends Pick<AgentOptions, 'levels' | 'noLevels'>>(
   return next
 }
 
+// Older hosts saved the Claude SDK's process-local alias overrides as the native catalog.
+// Only repair overrides traceable to a binding. A terminal mapping can be intentional.
+function repairClaudeAliases(
+  entry: AgentOptions,
+  providers: AgentProvidersFile['agents'],
+): boolean {
+  if (harnessOf(entry.agentId) !== 'claude-code') return false
+  const bindings = providers[entry.agentId]?.bindings
+  if (!bindings?.length || bindings.some((b) => b.terminal?.enabled)) return false
+  const model = entry.config.find((option) => option.category === 'model')
+  if (!model?.choices) return false
+  const ids = new Set(
+    bindings.flatMap((b) => [b.mainModel, b.fastModel, b.subagentModel]).filter(Boolean),
+  )
+  const aliases = new Map<string, string>()
+  for (const choice of model.choices) {
+    const name = /^(opus|sonnet|haiku)$/i.test(choice.value)
+      ? choice.value[0]!.toUpperCase() + choice.value.slice(1)
+      : null
+    if (
+      name &&
+      choice.description === `Custom ${name} model` &&
+      ids.has(choice.modelId ?? choice.name)
+    ) {
+      aliases.set(choice.value, name)
+    }
+  }
+  if (!aliases.size) return false
+  const stale = new Set([...ids, ...aliases.keys()])
+  model.choices = model.choices.flatMap((choice) => {
+    const name = aliases.get(choice.value)
+    if (name) return [{ value: choice.value, name }]
+    if (
+      choice.value === 'default' &&
+      choice.modelId &&
+      ids.has(choice.modelId.replace(/\[1m\]$/i, ''))
+    ) {
+      stale.add('default')
+      return [{ value: choice.value, name: choice.name }]
+    }
+    return ids.has(choice.value) ? [] : [choice]
+  })
+  if (typeof model.value === 'string' && ids.has(model.value)) model.value = model.choices[0]!.value
+  for (const values of [entry.remembered, ...Object.values(entry.defaults ?? {})]) {
+    const value = values[model.id]
+    if (typeof value === 'string' && ids.has(value)) delete values[model.id]
+  }
+  for (const value of Object.keys(entry.levels)) {
+    if (stale.has(value)) delete entry.levels[value]
+  }
+  if (entry.noLevels) entry.noLevels = entry.noLevels.filter((v) => !stale.has(v))
+  if (entry.recent) entry.recent = entry.recent.filter((v) => !ids.has(v))
+  entry.provisional = true
+  return true
+}
+
 export class AgentOptionsStore {
   private readonly byAgent = new Map<AgentId, AgentOptions>()
   private readonly fingerprints = new Map<AgentId, string>()
@@ -245,9 +308,14 @@ export class AgentOptionsStore {
     },
   ) {}
 
-  async load(): Promise<void> {
+  async load(providers: AgentProvidersFile['agents'] = {}): Promise<void> {
     const file = await this.deps.file.load()
+    let repaired = false
     for (const [agentId, entry] of Object.entries(file.agents) as [AgentId, AgentOptions][]) {
+      if (!file.nativeModelsOnly && repairClaudeAliases(entry, providers)) {
+        if (file.configFingerprints) delete file.configFingerprints[agentId]
+        repaired = true
+      }
       this.byAgent.set(agentId, entry)
     }
     for (const [agentId, fingerprint] of Object.entries(file.configFingerprints ?? {}) as [
@@ -258,6 +326,7 @@ export class AgentOptionsStore {
         this.fingerprints.set(agentId, fingerprint)
       }
     }
+    if (repaired) this.saveFile()
   }
 
   flush(): Promise<void> {
@@ -497,6 +566,7 @@ export class AgentOptionsStore {
   private saveFile(): void {
     this.deps.file.save({
       version: 1,
+      nativeModelsOnly: true,
       agents: Object.fromEntries(this.byAgent),
       ...(this.fingerprints.size > 0
         ? { configFingerprints: Object.fromEntries(this.fingerprints) }
@@ -721,6 +791,7 @@ export function parseAgentOptionsFile(data: Record<string, unknown>): AgentOptio
   }
   return {
     version: 1,
+    ...(data.nativeModelsOnly === true ? { nativeModelsOnly: true } : {}),
     agents,
     ...(Object.keys(configFingerprints).length > 0 ? { configFingerprints } : {}),
   }

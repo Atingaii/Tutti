@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
-import type { AgentOptions } from '@shared/agent-host'
+import type { AgentOptions, SessionSummary } from '@shared/agent-host'
+import { withNativeModels } from '@shared/agent-providers'
 import type { AgentId, ConfigOption } from '@shared/thread'
 import {
   optionsOn,
@@ -15,10 +16,18 @@ import { preparedConfig, startConfig } from './start-options'
 function resolveStartConfig(
   entry: AgentOptions | undefined,
   picks: OptionValues | undefined,
-  prepared: { config: readonly ConfigOption[] } | undefined,
+  summary: SessionSummary | null | undefined,
   inheritedMode?: { optionId: string; value: string } | null,
 ): ConfigOption[] | null {
-  if (prepared) return preparedConfig(prepared.config, entry?.levels ?? {}, picks, entry?.noLevels)
+  if (summary?.prepared) {
+    const { config } = summary.prepared
+    return preparedConfig(
+      summary.provider ? withNativeModels(config, entry?.config) : config,
+      entry?.levels ?? {},
+      picks,
+      entry?.noLevels,
+    )
+  }
   return entry ? startConfig(entry, picks, { startMode: true, inheritedMode }) : null
 }
 
@@ -36,7 +45,7 @@ export function useStartConfig(
   const entry = useAgentOptionsStore((s) => (agentId ? optionsOn(s, hostId)[agentId] : undefined))
   const picks = useAgentOptionsStore((s) => (agentId ? picksOf(s, hostId, agentId) : undefined))
   const prepared = useAgentOptionsStore((s) =>
-    agentId ? preparedFor(s, hostId, agentId)?.summary?.prepared : undefined,
+    agentId ? preparedFor(s, hostId, agentId)?.summary : undefined,
   )
   return useMemo(
     () => resolveStartConfig(entry, values ?? picks, prepared, inheritedMode),
@@ -59,7 +68,7 @@ export function useStartModels(
           const config = resolveStartConfig(
             entries[id],
             picksOf({ picks: allPicks }, hostId, id),
-            preparedFor({ prepared }, hostId, id)?.summary?.prepared,
+            preparedFor({ prepared }, hostId, id)?.summary,
           )
           return [id, config?.find((o) => o.category === 'model' && isSelect(o))]
         }),

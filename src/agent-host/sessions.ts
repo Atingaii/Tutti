@@ -5,6 +5,7 @@ import {
   classifyProviderSwitch,
   decodeProviderModelChoice,
   sameSessionProvider,
+  withNativeModels,
   type SessionProviderSwitchResult,
   type SessionProviderTarget,
 } from '@shared/agent-providers'
@@ -12437,6 +12438,37 @@ export class SessionManager {
     }
   }
 
+  // A provider can remap native aliases (e.g. Opus, Sonnet and Haiku) for one process.
+  // Its catalog belongs to the session, never to the agent's native options or fingerprint.
+  private cacheStartedOptions(
+    live: Live,
+    config: readonly ConfigOption[],
+    modelLevels?: Readonly<Record<string, ConfigOption | null>>,
+  ): ReplacedValue[] {
+    const { agentId, projectPath, provider } = live.record
+    if (provider || !config.length) return []
+    const replaced = this.deps.options?.started(
+      agentId,
+      config,
+      pathKey(projectPath, this.deps.platform),
+      modelLevels,
+    )
+    void this.deps.agents.noteOptionsObserved?.(agentId, projectPath)
+    return replaced ?? []
+  }
+
+  private rememberSessionOption(
+    live: Live,
+    option: ConfigOption,
+    value: string | boolean,
+    config: readonly ConfigOption[],
+  ): void {
+    const { agentId, provider } = live.record
+    // Keep permission choices shared without learning a provider's reasoning levels.
+    if (provider && option.category !== 'mode') return
+    this.deps.options?.chose(agentId, option, value, provider ? [] : config)
+  }
+
   /** 返回某智能体配置中 `category === 'model'` 的选项 ID 集合（含兜底 `'model'`）。 */
   private modelOptionIdsOf(agentId: AgentId, config?: readonly ConfigOption[]): Set<string> {
     const ids = new Set<string>(['model'])
@@ -13514,7 +13546,7 @@ export class SessionManager {
     }
     if (hadUsagePatch) live.usageVersion++
     if (hadConfigPatch && live.saved) this.persist(live)
-    if (hadConfigPatch && live.record.origin !== 'subagent') {
+    if (hadConfigPatch && !live.record.provider && live.record.origin !== 'subagent') {
       const model = live.thread.session.config.find((option) => option.category === 'model')
       if (model?.type === 'select' && model.choices && model.choices.length > 0) {
         this.deps.options?.opened(live.record.agentId, live.thread.session.config)
@@ -15509,15 +15541,7 @@ export class SessionManager {
     const cached = this.deps.options?.get(agentId)?.config ?? []
     const own = setup.config
     const cacheConfig = attach.fullAccess ? this.defaultConfigForCache(agentId, own, cached) : own
-    const replaced =
-      this.deps.options?.started(
-        agentId,
-        cacheConfig,
-        pathKey(live.record.projectPath, this.deps.platform),
-        setup.modelLevels,
-      ) ?? []
-    if (own.length > 0)
-      void this.deps.agents.noteOptionsObserved?.(agentId, live.record.projectPath)
+    const replaced = this.cacheStartedOptions(live, cacheConfig, setup.modelLevels)
     this.update(live, {
       acpSessionId: setup.sessionId,
       config: setup.config,
@@ -16019,15 +16043,7 @@ export class SessionManager {
     const cached = this.deps.options?.get(agentId)?.config ?? []
     const own = setup.config
     const cacheConfig = attach.fullAccess ? this.defaultConfigForCache(agentId, own, cached) : own
-    const replaced =
-      this.deps.options?.started(
-        agentId,
-        cacheConfig,
-        pathKey(live.record.projectPath, this.deps.platform),
-        setup.modelLevels,
-      ) ?? []
-    if (own.length > 0)
-      void this.deps.agents.noteOptionsObserved?.(agentId, live.record.projectPath)
+    const replaced = this.cacheStartedOptions(live, cacheConfig, setup.modelLevels)
     // A remembered value that a later change outside Tutti replaced is not set again.
     // Workflow step sessions carry explicit/inherited task picks rather than remembered defaults,
     // and Bot sessions preserve explicitly configured model/effort overrides against folder changes.
@@ -16344,7 +16360,7 @@ export class SessionManager {
           value === asked &&
           this.deps.options?.rememberedOf(agentId)[option.id] !== value
         ) {
-          this.deps.options?.chose(agentId, option, value, config)
+          this.rememberSessionOption(live, option, value, config)
         }
         continue
       }
@@ -16387,8 +16403,8 @@ export class SessionManager {
         if (held) held = next
         else this.update(live, { config: next })
         if (canRemember(id) && !mapped && value === asked) {
-          this.deps.options?.chose(agentId, option, value, next)
-        } else if (!restore) this.deps.options?.seen(agentId, next)
+          this.rememberSessionOption(live, option, value, next)
+        } else if (!restore && !live.record.provider) this.deps.options?.seen(agentId, next)
       } catch (error) {
         this.deps.diagnostics.log(
           'warn',
@@ -18413,15 +18429,7 @@ export class SessionManager {
           this.attach(live, runtime.connection)
           this.attachedOn(live, setup.harnessVersion, false)
           live.sessionDirty = true
-          this.deps.options?.started(
-            agentId,
-            setup.config,
-            pathKey(live.record.projectPath, this.deps.platform),
-            setup.modelLevels,
-          )
-          if (setup.config.length > 0) {
-            void this.deps.agents.noteOptionsObserved?.(agentId, live.record.projectPath)
-          }
+          this.cacheStartedOptions(live, setup.config, setup.modelLevels)
           this.update(live, {
             acpSessionId: setup.sessionId,
             config: setup.config,
@@ -19468,15 +19476,7 @@ export class SessionManager {
       const renewedSetup = await this.renew(live, connection, attach, runtime, resolvedCwd)
       config = renewedSetup.config
       modelLevels = renewedSetup.modelLevels
-      this.deps.options?.started(
-        record.agentId,
-        config,
-        pathKey(record.projectPath, this.deps.platform),
-        modelLevels,
-      )
-      if (config.length > 0) {
-        void this.deps.agents.noteOptionsObserved?.(record.agentId, record.projectPath)
-      }
+      this.cacheStartedOptions(live, config, modelLevels)
     } else if (caps.resumeSession) {
       let attach = await this.attachOptions(live.id, record, runtime)
       if (resumeFullAccess) attach = { ...attach, fullAccess: true }
@@ -19509,15 +19509,7 @@ export class SessionManager {
           config = renewedSetup.config
           modelLevels = renewedSetup.modelLevels
           if (takeover) {
-            this.deps.options?.started(
-              record.agentId,
-              config,
-              pathKey(record.projectPath, this.deps.platform),
-              modelLevels,
-            )
-            if (config.length > 0) {
-              void this.deps.agents.noteOptionsObserved?.(record.agentId, record.projectPath)
-            }
+            this.cacheStartedOptions(live, config, modelLevels)
           }
         } else if (error instanceof AgentRequestError && unknownSession(error)) {
           const checked = this.otherConfig(live, error)
@@ -19679,12 +19671,14 @@ export class SessionManager {
    * remembered values, then what was chosen with the switch.
    */
   private takeoverValues(
-    agentId: AgentId,
+    record: SessionRecord,
     config: readonly ConfigOption[],
     carry: PendingCarry,
   ): ConfigOption[] {
+    const { agentId, provider } = record
+    const remembered = this.deps.options?.rememberedOf(agentId) ?? {}
     const values = {
-      ...this.deps.options?.rememberedOf(agentId),
+      ...(provider ? this.withoutRememberedModels(agentId, remembered, config) : remembered),
       ...this.startModeOf(agentId),
       ...carry.values,
     }
@@ -19752,7 +19746,7 @@ export class SessionManager {
           )
         : effectiveOwn
     const baseWanted = takeover
-      ? this.takeoverValues(record.agentId, config, carry!)
+      ? this.takeoverValues(record, config, carry!)
       : carryMode(desiredOwn, config)
     const isAgyResumed = resumed && !takeover && harnessOf(record.agentId) === 'antigravity'
     const attemptedOmitted = new Set<string>()
@@ -19868,7 +19862,7 @@ export class SessionManager {
     live.refreshedModels.clear()
     this.update(live, { config })
     if (live.saved) this.persist(live)
-    this.deps.options?.opened(agentId, config, modelLevels)
+    if (!live.record.provider) this.deps.options?.opened(agentId, config, modelLevels)
   }
 
   /** Attaches a closed session for something only its agent can do, such as a setting or a fork. */
@@ -20465,7 +20459,8 @@ export class SessionManager {
       kettu !== true && from === undefined && approval !== true && interSession !== true
     if (live.userTurn) {
       this.deps.onUserPrompt?.(live.id)
-      this.deps.options?.used(live.record.agentId, live.thread.session.config)
+      if (!live.record.provider)
+        this.deps.options?.used(live.record.agentId, live.thread.session.config)
     }
     const now = this.now()
     const entryId = this.addPrompt(
@@ -20642,6 +20637,14 @@ export class SessionManager {
       provider: live.record.provider ? { ...live.record.provider } : null,
       pendingProvider: null,
       ...(prevPid !== nextPid ? { cacheDrop: null } : {}),
+      ...(prevPid && !nextPid
+        ? {
+            config: withNativeModels(
+              live.thread.session.config,
+              this.deps.options?.get(live.record.agentId)?.config,
+            ),
+          }
+        : {}),
     })
     this.save(live)
     this.touch(live.id)
@@ -20820,7 +20823,7 @@ export class SessionManager {
             if (live.saved) this.persist(live)
             this.touch(live.id)
             if (pendingModel.remember && this.shouldRememberOption(live, option)) {
-              this.deps.options?.chose(live.record.agentId, option, pendingModel.value, nextConfig)
+              this.rememberSessionOption(live, option, pendingModel.value, nextConfig)
             }
           }
         }
@@ -30363,7 +30366,7 @@ export class SessionManager {
         if (live.saved) this.persist(live)
         this.touch(live.id)
         if (opts.remember && this.shouldRememberOption(live, option)) {
-          this.deps.options?.chose(live.record.agentId, option, value, next)
+          this.rememberSessionOption(live, option, value, next)
         }
         return
       }
@@ -30398,7 +30401,7 @@ export class SessionManager {
         if (live.saved) await this.flushed(live)
         this.touch(live.id)
         if (opts.remember && this.shouldRememberOption(live, option)) {
-          this.deps.options?.chose(live.record.agentId, option, value, next)
+          this.rememberSessionOption(live, option, value, next)
         }
         return
       }
@@ -30416,7 +30419,7 @@ export class SessionManager {
           this.update(live, { config: this.withPendingModel(live, next) })
           if (live.saved) this.persist(live)
           if (opts.remember && this.shouldRememberOption(live, option)) {
-            this.deps.options?.chose(live.record.agentId, option, value, next)
+            this.rememberSessionOption(live, option, value, next)
           }
         } else {
           const previousConfig = live.thread.session.config
@@ -30481,7 +30484,7 @@ export class SessionManager {
           })
           if (live.saved) this.persist(live)
           if (opts.remember && this.shouldRememberOption(live, option)) {
-            this.deps.options?.chose(live.record.agentId, option, value, next)
+            this.rememberSessionOption(live, option, value, next)
           }
         }
         // Keep workflow step permission policy synchronized when the user switches mode directly.
@@ -30814,7 +30817,7 @@ export class SessionManager {
     this.assertRegistered(sessionId)
     if (this.recordOf(sessionId).origin === 'subagent') return
     const live = await this.revive(sessionId)
-    if (live.prepared || live.closing) return
+    if (live.prepared || live.closing || live.record.provider) return
     if (!live.connection && live.thread.session.status !== 'closed') return
     if (live.modelsRead) return live.modelsRead
     const readAt = live.modelsReadAt
@@ -30832,7 +30835,8 @@ export class SessionManager {
   }
 
   private async readModels(live: Live): Promise<void> {
-    const fresh = await this.deps.agents.readConfig(live.record.agentId, workDir(live.record))
+    const { agentId } = live.record
+    const fresh = await this.deps.agents.readConfig(agentId, workDir(live.record))
     if (!fresh) {
       live.modelsReadAt = this.now()
       return
@@ -30844,6 +30848,7 @@ export class SessionManager {
       target = await this.revive(live.id).catch(() => null)
       if (!target || target.closing) return
     }
+    if (target.record.provider || target.record.agentId !== agentId) return
     target.modelsReadAt = this.now()
     const read = withFreshModels(target.thread.session.config, fresh)
     if (!read) return

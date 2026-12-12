@@ -280,8 +280,115 @@ describe('SessionManager 纯静态服务商硬不变量（#1 / #2 / #4 / #5）',
       settings: () => ({ startModes: {} }) as never,
     })
     managers.push(sessions)
-    return { sessions, repoDir, receivedOptions, setConfigCalls, authRequired, signedIn }
+    return {
+      sessions,
+      repoDir,
+      receivedOptions,
+      setConfigCalls,
+      authRequired,
+      signedIn,
+      optionsStore,
+    }
   }
+
+  it('repairs legacy Claude aliases once without erasing user choices or terminal mappings', async () => {
+    const dir = await makeTempDir('tutti-options-')
+    const file = agentOptionsFile(dir, () => {})
+    const load = async (terminal = false) => {
+      const store = new AgentOptionsStore({
+        file: agentOptionsFile(dir, () => {}),
+        changed: () => {},
+      })
+      await store.load({
+        'claude-code': {
+          bindings: [
+            { providerId: 'deepseek', mainModel: 'deepseek-chat', terminal: { enabled: terminal } },
+          ],
+        },
+      })
+      return store
+    }
+    const aliases = ['Opus', 'Sonnet', 'Haiku']
+    const model: ConfigOption = {
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      type: 'select',
+      value: 'opus',
+      choices: [
+        { value: 'default', name: 'Default', modelId: 'deepseek-chat[1m]' },
+        ...aliases.map((name) => ({
+          value: name.toLowerCase(),
+          name: 'deepseek-chat',
+          modelId: 'deepseek-chat',
+          description: `Custom ${name} model`,
+        })),
+        { value: 'fable', name: 'Fable', modelId: 'claude-fable-5-2' },
+      ],
+    }
+    const original = {
+      agentId: 'claude-code' as const,
+      config: [model],
+      levels: {},
+      noLevels: ['deepseek-chat', 'opus', 'fable'],
+      remembered: { model: 'opus', effort: 'high' },
+      pinned: ['sonnet'],
+      observedAt: 123,
+    }
+    file.save({
+      version: 1,
+      agents: { 'claude-code': original },
+      configFingerprints: { 'claude-code': 'old' },
+    })
+    await file.flush()
+    expect((await load(true)).get('claude-code')?.config).toEqual([model])
+    const store = await load()
+    expect(store.get('claude-code')).toMatchObject({
+      remembered: original.remembered,
+      pinned: original.pinned,
+      noLevels: ['fable'],
+      provisional: true,
+    })
+    expect(store.get('claude-code')?.config[0]?.choices).toEqual([
+      { value: 'default', name: 'Default' },
+      ...aliases.map((name) => ({ value: name.toLowerCase(), name })),
+      { value: 'fable', name: 'Fable', modelId: 'claude-fable-5-2' },
+    ])
+    expect(store.configFingerprint('claude-code')).toBeNull()
+    await store.flush()
+    expect((await load()).get('claude-code')).toEqual(store.get('claude-code'))
+    // A subsequent native observation is authoritative, even if its user-defined aliases match.
+    store.started('claude-code', [model], dir)
+    await store.flush()
+    expect((await load()).get('claude-code')?.config).toEqual([model])
+  })
+
+  it('keeps the native Claude model catalog when a provider session reports its own models', async () => {
+    const { sessions, repoDir, optionsStore } = await createHarness()
+    const native: ConfigOption = {
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      type: 'select',
+      value: 'opus',
+      choices: [
+        { value: 'opus', name: 'Opus' },
+        { value: 'sonnet', name: 'Sonnet' },
+        { value: 'haiku', name: 'Haiku' },
+      ],
+    }
+    optionsStore.started('claude-code', [native], repoDir)
+    const prepared = await sessions.prepare(
+      {
+        agentId: 'claude-code',
+        projectPath: repoDir,
+        provider: { providerId: 'deepseek', model: 'deepseek-chat' },
+      },
+      'win-1',
+    )
+    expect(prepared.prepared?.config[0]?.value).toBe('deepseek-chat')
+    expect(optionsStore.get('claude-code')?.config).toEqual([native])
+  })
 
   it('未指定 provider 且未配置服务商时保持零侵入透传；仅显式 provider: null 才启用官方隔离', async () => {
     const { sessions, repoDir, receivedOptions } = await createHarness()

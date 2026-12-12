@@ -217,7 +217,8 @@ export function AgentMenu({
         base = [...liveOwn]
       } else {
         const entry = entries[status.id]
-        const live = preparedFor({ prepared }, hostId, status.id)?.summary?.prepared
+        const summary = preparedFor({ prepared }, hostId, status.id)?.summary
+        const live = summary?.provider ? undefined : summary?.prepared
         const own = values && status.id === agentId ? values : picksOf({ picks }, hostId, status.id)
         if (live) {
           base = preparedConfig(live.config, entry?.levels ?? {}, own, entry?.noLevels)

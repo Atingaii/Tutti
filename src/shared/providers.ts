@@ -431,6 +431,10 @@ export function maskKeyLast4(secret: string | null | undefined): string | null {
   return secret.slice(-4)
 }
 
+export function isOpenAIResponsesEndpoint(endpoint: string | undefined): boolean {
+  return /^https:\/\/api\.openai\.com\/v1\/?$/i.test(endpoint ?? '')
+}
+
 /** Normalize pasted inference URLs before the native SDK adds its own path. */
 export function inferProviderEndpoints(raw: string): ProviderEndpoints {
   const base = raw.trim().replace(/\/+$/, '')

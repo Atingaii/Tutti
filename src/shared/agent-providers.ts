@@ -3,6 +3,7 @@
 
 import {
   PROVIDER_PROTOCOLS,
+  isOpenAIResponsesEndpoint,
   type DiscoveredConfigProvider,
   type ModelProvider,
   type ProviderBalance,
@@ -42,6 +43,19 @@ export type AgentDefaultProviderChoice =
 export interface AgentProvidersConfig {
   bindings: AgentProviderBinding[]
   defaultSelection?: AgentDefaultProviderChoice | null
+}
+
+// Interactive sessions may use the only bound provider when official sign-in is unavailable.
+// A saved choice (including official) always wins. Never infer a route for background tasks.
+export function interactiveProviderChoice(
+  config: AgentProvidersConfig,
+  needsSignIn: boolean,
+): AgentDefaultProviderChoice | null {
+  if (config.defaultSelection) return config.defaultSelection
+  const [binding] = config.bindings
+  return needsSignIn && config.bindings.length === 1 && binding?.mainModel
+    ? { kind: 'provider', providerId: binding.providerId }
+    : null
 }
 
 /** 批量设置智能体已选服务商时的入参项。 */
@@ -142,6 +156,10 @@ export function checkHarnessProviderCompatibility(
     }
   }
   if (harnessId === 'claude-code' || harnessId === 'codex') {
+    // OpenAI exposes both APIs, but some reasoning models only accept Responses.
+    if (harnessId === 'claude-code' && isOpenAIResponsesEndpoint(endpoints.responses)) {
+      return { compatible: true, protocol: 'responses' }
+    }
     const protocol = available.includes('chat') ? 'chat' : available[0]
     if (protocol) return { compatible: true, protocol }
   }

@@ -2,6 +2,7 @@
 // client headers and transport-specific options out of the message representation.
 import type { ProviderProtocol } from '@shared/providers'
 import { validateModelId } from './backup'
+import { chatTokenLimitKey } from './probe'
 
 export type ClientProtocol = 'anthropic' | 'responses'
 type Row = Record<string, unknown>
@@ -186,7 +187,7 @@ export function translateRequest(input: Row, from: ClientProtocol, to: ProviderP
       body.max_tokens = max ?? 8192
     } else {
       if (system) messagesOut.unshift({ role: 'system', content: system })
-      if (max) body[/^(gpt-5|o[134])/.test(model) ? 'max_completion_tokens' : 'max_tokens'] = max
+      if (max) body[chatTokenLimitKey(model)] = max
       if (stream) body.stream_options = { include_usage: true }
     }
     body.messages = messagesOut

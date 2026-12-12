@@ -13,8 +13,17 @@ import { Combobox as ComboboxPrimitive } from '@base-ui/react/combobox'
 import { ArrowRight01Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
+import { encodeProviderModelChoice } from '@shared/agent-providers'
+import { ProviderMark } from '@renderer/components/providers/provider-mark'
+import { useHostModelProviders } from '@renderer/stores/agent-providers'
+import { boundModelProviders, providerModelEntries } from '../provider-models'
 import type { AgentStatus } from '@shared/agent-host'
-import { booleanConfigValue, type AgentId, type ConfigOption } from '@shared/thread'
+import {
+  booleanConfigValue,
+  type AgentId,
+  type ConfigOption,
+  type SessionProviderView,
+} from '@shared/thread'
 import { AgentMark } from '@renderer/components/agents/agent-mark'
 import { AgentMarkHost } from '@renderer/components/agents/agent-mark-host'
 import { SegmentedControl } from '@renderer/components/segmented-control'
@@ -103,6 +112,7 @@ import {
   preparedConfig,
   startConfig,
   type MenuAgent,
+  type MenuProviderModel,
   type MenuGroup,
 } from './start-options'
 import { limitsOf } from './agent-tag'
@@ -122,6 +132,7 @@ const isSelect = (o: ConfigOption | undefined): o is SelectOption =>
 export function AgentMenu({
   agentId,
   onChoose,
+  activeProvider,
   values,
   liveConfig,
   onValues,
@@ -139,7 +150,9 @@ export function AgentMenu({
   align = 'end',
 }: {
   agentId: AgentId | null
-  onChoose: (agentId: AgentId, model: string | null) => void
+  onChoose: (agentId: AgentId, model: string | null, external?: MenuProviderModel) => void
+  /** Only session switches carry a provider. Other callers save native options alone. */
+  activeProvider?: SessionProviderView | null
   modelOnly?: boolean
   /** The button's label while no agent is chosen, in place of "Choose an agent". */
   emptyLabel?: ReactNode
@@ -257,34 +270,54 @@ export function AgentMenu({
     }
     return map
   }, [statuses, entries, picks, prepared, values, liveOwn, agentId, hostId, customModelsByAgent])
-  const agents: MenuAgent[] = statuses.map((status) => {
-    const model = configs.get(status.id)?.find((o) => o.category === 'model')
-    const entry = entries[status.id]
-    return {
-      agentId: status.id,
-      name: status.name,
-      model: isSelect(model) ? model : null,
-      kept: { pinned: entry?.pinned, recent: entry?.recent },
-      choosable: canStart(status),
-    }
-  })
+  const { providers, configs: bindings } = useHostModelProviders(
+    hostId,
+    activeProvider !== undefined,
+  )
+  const agents = useMemo<MenuAgent[]>(() => {
+    const byId = new Map(providers.map((p) => [p.id, p]))
+    return statuses.map((status) => {
+      const model = configs.get(status.id)?.find((o) => o.category === 'model')
+      const entry = entries[status.id]
+      const providerModels = boundModelProviders(
+        status.harnessId,
+        bindings[status.id]?.bindings ?? [],
+        byId,
+      ).flatMap(({ provider, protocol, mainModel }) =>
+        providerModelEntries(
+          provider,
+          mainModel,
+          status.id === agentId ? activeProvider : null,
+        ).map((m) => ({
+          value: encodeProviderModelChoice(provider.id, m.id),
+          label: provider.name + ' · ' + (m.name || m.id),
+          provider,
+          view: { providerId: provider.id, model: m.id, protocol },
+        })),
+      )
+      return {
+        agentId: status.id,
+        name: status.name,
+        model: isSelect(model) ? model : null,
+        providerModels,
+        kept: { pinned: entry?.pinned, recent: entry?.recent },
+        choosable: canStart(status),
+      }
+    })
+  }, [providers, bindings, statuses, configs, entries, agentId, activeProvider])
   const groups = menuGroups(agents, shown, query, contains, expanded)
-  // Every item, so the chosen one's label resolves while the list shows another agent.
   const allGroups = useMemo<MenuGroup[]>(
     () =>
       agents.map((a) => {
         const lists = agentLists(a)
-        if (!lists) return { agentId: a.agentId, items: [itemKey(a.agentId, null)] }
-        return {
-          agentId: a.agentId,
-          items: [
-            ...lists.all.map((r) => itemKey(a.agentId, r.value)),
-            ...(lists.more.length > 0 ? [moreKey(a.agentId)] : []),
-          ],
-        }
+        const items = (a.providerModels ?? []).map((row) => itemKey(a.agentId, row.value))
+        if (lists) {
+          items.push(...lists.all.map((r) => itemKey(a.agentId, r.value)))
+          if (lists.more.length) items.push(moreKey(a.agentId))
+        } else if (!items.length) items.push(itemKey(a.agentId, null))
+        return { agentId: a.agentId, items }
       }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- agents is derived from these
-    [statuses, configs],
+    [agents],
   )
   const chosenAgent = agentId ? agents.find((a) => a.agentId === agentId) : undefined
   const chosenModel = chosenAgent?.model
@@ -292,9 +325,11 @@ export function AgentMenu({
   const value = agentId
     ? itemKey(
         agentId,
-        chosenModel
-          ? (shownValue(chosenModel.choices ?? [], String(chosenModel.value)) ?? null)
-          : null,
+        activeProvider
+          ? encodeProviderModelChoice(activeProvider.providerId, activeProvider.model)
+          : chosenModel
+            ? (shownValue(chosenModel.choices ?? [], String(chosenModel.value)) ?? null)
+            : null,
       )
     : null
   const searching = query.trim().length > 0
@@ -314,7 +349,10 @@ export function AgentMenu({
 
   const label = (key: string) => {
     const { agentId: id, model } = parseItemKey(key)
-    const choices = agents.find((a) => a.agentId === id)?.model?.choices
+    const agent = agents.find((a) => a.agentId === id)
+    const external = agent?.providerModels?.find((row) => row.value === model)
+    if (external) return external.label
+    const choices = agent?.model?.choices
     const choice = choices && model !== null ? shownChoice(choices, model) : undefined
     return choice ? `${agentName(id, hostId)} ${choice.name}` : agentName(id, hostId)
   }
@@ -391,7 +429,10 @@ export function AgentMenu({
             return
           }
           const choice = parseItemKey(key)
-          onChoose(choice.agentId, choice.model)
+          const external = agents
+            .find((a) => a.agentId === choice.agentId)
+            ?.providerModels?.find((row) => row.value === choice.model)
+          onChoose(choice.agentId, external ? null : choice.model, external)
         }}
         open={open}
         onOpenChange={onOpenChange}
@@ -434,13 +475,19 @@ export function AgentMenu({
               />
             }
           >
-            <AgentButtonLabel
-              agentId={agentId}
-              values={values}
-              liveConfig={liveOwn}
-              hostId={hostId}
-              emptyLabel={emptyLabel}
-            />
+            {activeProvider ? (
+              <span className="truncate">
+                {chosenAgent?.name} · {activeProvider.model}
+              </span>
+            ) : (
+              <AgentButtonLabel
+                agentId={agentId}
+                values={values}
+                liveConfig={liveOwn}
+                hostId={hostId}
+                emptyLabel={emptyLabel}
+              />
+            )}
           </ComboboxTrigger>
         )}
         <ComboboxContent align={align} sideOffset={6} className="flex flex-col">
@@ -519,7 +566,8 @@ export function AgentMenu({
                       <RailRow
                         key={status.id}
                         status={status}
-                        model={agents.find((a) => a.agentId === status.id)?.model ?? undefined}
+                        agent={agents.find((a) => a.agentId === status.id)}
+                        external={status.id === agentId && !!activeProvider}
                       />
                     ))}
                   </TabsList>
@@ -751,12 +799,21 @@ function ModelButtonLabel({
  * windows that hold back `model`, the one the menu has the agent on, count; every window does
  * while it is not known.
  */
-function RailRow({ status, model }: { status: AgentStatus; model: ConfigOption | undefined }) {
+function RailRow({
+  status,
+  agent,
+  external,
+}: {
+  status: AgentStatus
+  agent?: MenuAgent
+  external: boolean
+}) {
+  const model = agent?.model ?? undefined
   const { t } = useTranslation('session')
   const now = useNow()
   const readings = usePlanReadings()
   const limits = limitsForModel(limitsOf(status, newestLimits(readings, status), model), model)
-  const limit = tightestLimit(limits, now)
+  const limit = external ? null : tightestLimit(limits, now)
   const need = agentNeed(status)
   const reason = need === 'update' || need === 'blocked' ? harnessProblem(status)?.reason : null
   const trailing =
@@ -768,7 +825,7 @@ function RailRow({ status, model }: { status: AgentStatus; model: ConfigOption |
           ? t('newSession.agentMenu.installing')
           : need === 'failed'
             ? t('newSession.agentMenu.failed')
-            : need === 'sign-in'
+            : need === 'sign-in' && !agent?.providerModels?.length
               ? t(
                   usesModelProviders(status)
                     ? 'newSession.agentMenu.addProvider'
@@ -904,6 +961,7 @@ function Pane({
   const { t: tc } = useTranslation('composer')
   if (!status) return null
   const name = status.name
+  const hasProviders = agents.some((a) => a.agentId === status.id && a.providerModels?.length)
   const need = agentNeed(status)
   // The options load with the list, and with a start until the agent has reported them.
   const startingUp = loaded && !config && (opening || status.state === 'starting')
@@ -980,7 +1038,7 @@ function Pane({
           </Button>
         </Notice>
       )
-    } else if (need === 'sign-in' && hostId !== null) {
+    } else if (!hasProviders && need === 'sign-in' && hostId !== null) {
       notice = (
         <Notice
           text={t(
@@ -992,7 +1050,7 @@ function Pane({
           tone="warning"
         />
       )
-    } else if (need === 'sign-in') {
+    } else if (!hasProviders && need === 'sign-in') {
       const modelProviders = usesModelProviders(status)
       notice = (
         <Notice
@@ -1031,7 +1089,7 @@ function Pane({
           </Button>
         </Notice>
       )
-    } else if (!loading && !config) {
+    } else if (!hasProviders && !loading && !config) {
       notice = <Notice text={t('newSession.agentMenu.modelsOnStart', { agent: name })} />
     }
   }
@@ -1071,7 +1129,7 @@ function Pane({
           </span>
         </div>
       )}
-      {!searching && loading ? (
+      {!searching && loading && !hasProviders ? (
         <div
           className="flex animate-in flex-col gap-1 fade-in fill-mode-backwards delay-200 animation-duration-(--duration-base)"
           aria-hidden
@@ -1248,6 +1306,24 @@ export function ModelGroup({
             )
           }
           const { model } = parseItemKey(key)
+          const external = agent.providerModels?.find((row) => row.value === model)
+          if (external) {
+            const { provider, label } = external
+            return (
+              <ComboboxItem key={key} value={key} className="items-center">
+                <ProviderMark
+                  name={provider.name}
+                  icon={provider.icon}
+                  presetId={provider.presetId}
+                  local={provider.isLocal}
+                  size={14}
+                />
+                <span className="min-w-0 flex-1 truncate" title={label}>
+                  {label}
+                </span>
+              </ComboboxItem>
+            )
+          }
           const read = lists?.all.find((r) => r.value === model)
           if (!read || !lists) {
             return (

@@ -5,6 +5,8 @@
 // 4) 第三方服务商会话启动时不被历史记忆的官方模型覆写。
 
 import { randomBytes } from 'node:crypto'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -282,6 +284,7 @@ describe('SessionManager 纯静态服务商硬不变量（#1 / #2 / #4 / #5）',
     managers.push(sessions)
     return {
       sessions,
+      agentProviders,
       repoDir,
       receivedOptions,
       setConfigCalls,
@@ -290,6 +293,114 @@ describe('SessionManager 纯静态服务商硬不变量（#1 / #2 / #4 / #5）',
       optionsStore,
     }
   }
+
+  it('keeps the selected model when the composer sends cached native options twice', async () => {
+    const { sessions, repoDir, setConfigCalls } = await createHarness()
+    const request = {
+      agentId: 'claude-code' as const,
+      projectPath: repoDir,
+      provider: { providerId: 'deepseek', model: 'deepseek-chat' },
+      options: { model: 'claude-opus-4-1' },
+    }
+    await sessions.prepare(request, 'window')
+    await sessions.prepare(request, 'window')
+    expect(setConfigCalls).not.toContainEqual({ optionId: 'model', value: 'claude-opus-4-1' })
+  })
+
+  it('reopens a prepared provider when its model changes, even for the same binding', async () => {
+    const { sessions, repoDir, receivedOptions } = await createHarness()
+    const prepare = (model: string) =>
+      sessions.prepare(
+        {
+          agentId: 'claude-code',
+          projectPath: repoDir,
+          provider: { providerId: 'deepseek', model },
+        },
+        'window',
+      )
+    const first = await prepare('deepseek-chat')
+    expect((await prepare('deepseek-chat')).id).toBe(first.id)
+    expect((await prepare('custom-v2')).id).not.toBe(first.id)
+    expect(receivedOptions.at(-1)?.providerLaunch?.claudeFlagEnv?.ANTHROPIC_MODEL).toBe('custom-v2')
+  })
+
+  it('follows edits to a binding when an old default repeated its main model', async () => {
+    const { agentProviders, sessions, repoDir, receivedOptions } = await createHarness({
+      agentProvidersConfig: {
+        'claude-code': {
+          bindings: [{ providerId: 'deepseek', mainModel: 'deepseek-chat' }],
+          defaultSelection: { kind: 'provider', providerId: 'deepseek', model: 'deepseek-chat' },
+        },
+      },
+    })
+    await agentProviders.setSelectedProviders('claude-code', [
+      { providerId: 'deepseek', mainModel: 'custom-v2' },
+    ])
+    await sessions.prepare({ agentId: 'claude-code', projectPath: repoDir }, 'window')
+    expect(receivedOptions[0].providerLaunch?.claudeFlagEnv?.ANTHROPIC_MODEL).toBe('custom-v2')
+  })
+
+  it('routes the selected Claude model through the local bridge without exposing the upstream key', async () => {
+    const requests: unknown[] = []
+    const upstream = createServer(async (req, res) => {
+      const chunks: Buffer[] = []
+      for await (const chunk of req) chunks.push(Buffer.from(chunk))
+      requests.push({
+        path: req.url,
+        auth: req.headers.authorization,
+        body: JSON.parse(Buffer.concat(chunks).toString()),
+      })
+      res.setHeader('content-type', 'application/json')
+      res.end(
+        JSON.stringify({
+          status: 'completed',
+          output: [{ type: 'message', content: [{ type: 'output_text', text: 'pong' }] }],
+        }),
+      )
+    })
+    upstream.listen(0, '127.0.0.1')
+    await once(upstream, 'listening')
+    const address = upstream.address()
+    if (!address || typeof address === 'string') throw new Error('Missing upstream')
+    const { agentProviders, sessions, repoDir, receivedOptions } = await createHarness({
+      providerOverrides: { endpoints: { responses: 'http://127.0.0.1:' + address.port + '/v1' } },
+    })
+    try {
+      await sessions.prepare(
+        {
+          agentId: 'claude-code',
+          projectPath: repoDir,
+          provider: { providerId: 'deepseek', model: 'custom-v2' },
+          options: { model: 'claude-opus-4-1' },
+        },
+        'window',
+      )
+      const env = receivedOptions[0].providerLaunch!.claudeFlagEnv!
+      expect(env.ANTHROPIC_AUTH_TOKEN).not.toBe('sk-ds-test-key')
+      const response = await fetch(env.ANTHROPIC_BASE_URL + '/v1/messages', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + env.ANTHROPIC_AUTH_TOKEN },
+        body: JSON.stringify({
+          model: env.ANTHROPIC_MODEL,
+          messages: [{ role: 'user', content: 'ping' }],
+          max_tokens: 32,
+        }),
+      })
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ content: [{ type: 'text', text: 'pong' }] })
+      expect(requests).toMatchObject([
+        {
+          path: '/v1/responses',
+          auth: 'Bearer sk-ds-test-key',
+          body: { model: 'custom-v2', max_output_tokens: 32, store: false },
+        },
+      ])
+    } finally {
+      agentProviders.dispose()
+      upstream.close()
+      upstream.closeAllConnections()
+    }
+  })
 
   it('repairs legacy Claude aliases once without erasing user choices or terminal mappings', async () => {
     const dir = await makeTempDir('tutti-options-')

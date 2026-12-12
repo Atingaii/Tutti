@@ -1,7 +1,14 @@
 import type { AgentOptions, AgentStatus, HarnessReason } from '@shared/agent-host'
 import { isStartMode } from '@shared/agents'
 import { carriedLevel, modelHasNoLevels } from '@shared/effort'
-import { isConfigValue, type AgentId, type ConfigOption, type HarnessId } from '@shared/thread'
+import type { ModelProvider } from '@shared/providers'
+import {
+  isConfigValue,
+  type AgentId,
+  type ConfigOption,
+  type HarnessId,
+  type SessionProviderView,
+} from '@shared/thread'
 import { harnessReason, programHere, sharedReason } from '@renderer/features/agents/harness-problem'
 import { cliOutdated, listedInstalled, readiness } from '@renderer/features/agents/readiness'
 import {
@@ -379,11 +386,19 @@ export function agentLists(agent: MenuAgent): ModelLists | null {
   return modelLists(option.choices, String(option.value), agent.kept)
 }
 
+export interface MenuProviderModel {
+  value: string
+  label: string
+  provider: ModelProvider
+  view: Required<SessionProviderView>
+}
+
 export interface MenuAgent {
   agentId: AgentId
   name: string
   /** The model option the session starts with; null when the agent's options are unknown. */
   model: ConfigOption | null
+  providerModels?: MenuProviderModel[]
   /** The models the user pinned for it and used last. */
   kept?: KeptModels
   /** Whether it can be chosen: see `canStart`. */
@@ -425,15 +440,19 @@ export function menuGroups(
       continue
     }
     const byName = !!q && namedBy(agent.name, q)
+    const external = (agent.providerModels ?? [])
+      .filter((row) => !q || byName || contains(row.label, q) || contains(row.view.model, q))
+      .map((row) => itemKey(agent.agentId, row.value))
     if (!agent.model?.choices?.length) {
-      if (!q || byName)
+      if (external.length) groups.push({ agentId: agent.agentId, items: external })
+      else if (!agent.providerModels?.length && (!q || byName))
         groups.push({ agentId: agent.agentId, items: [itemKey(agent.agentId, null)] })
       continue
     }
     const lists = agentLists(agent)!
     if (!q) {
       const keys = (list: readonly ModelRead[]) => list.map((r) => itemKey(agent.agentId, r.value))
-      const items = keys(lists.main)
+      const items = [...external, ...keys(lists.main)]
       if (lists.more.length > 0) items.push(moreKey(agent.agentId))
       if (expanded === agent.agentId) items.push(...keys(moreInOrder(lists.more)))
       groups.push({ agentId: agent.agentId, items })
@@ -445,7 +464,8 @@ export function menuGroups(
           byName || contains(`${c.name} ${c.value} ${c.description ?? ''} ${c.group ?? ''}`, q),
       )
       .map((r) => itemKey(agent.agentId, r.value))
-    if (items.length > 0) groups.push({ agentId: agent.agentId, items })
+    if (items.length || external.length)
+      groups.push({ agentId: agent.agentId, items: [...external, ...items] })
   }
   return groups
 }

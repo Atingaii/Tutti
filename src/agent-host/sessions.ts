@@ -12399,6 +12399,9 @@ export class SessionManager {
     options: Record<string, string | boolean>
   } {
     const cleanOptions: Record<string, string | boolean> = options ? { ...options } : {}
+    // Native model options may come from a cached or prewarmed official session.
+    // The selected provider supplies its own model at process launch.
+    const providerOptions = () => this.withoutRememberedModels(agentId, cleanOptions)
     let decodedFromOption: SessionProviderView | null = null
     if (typeof cleanOptions.model === 'string') {
       const decoded = decodeProviderModelChoice(cleanOptions.model)
@@ -12411,11 +12414,11 @@ export class SessionManager {
       return {
         provider: explicit ? { ...explicit } : null,
         explicitOfficial: explicit === null,
-        options: cleanOptions,
+        options: explicit ? providerOptions() : cleanOptions,
       }
     }
     if (decodedFromOption) {
-      return { provider: decodedFromOption, explicitOfficial: false, options: cleanOptions }
+      return { provider: decodedFromOption, explicitOfficial: false, options: providerOptions() }
     }
     const cfg = this.deps.agentProviders?.getConfig(agentId)
     const def = cfg?.defaultSelection
@@ -12426,7 +12429,7 @@ export class SessionManager {
         return {
           provider: { providerId: def.providerId, model },
           explicitOfficial: false,
-          options: cleanOptions,
+          options: providerOptions(),
         }
       }
     }
@@ -15295,7 +15298,7 @@ export class SessionManager {
     if (!params.replace && held?.prepared?.key === key) {
       await held.prepared.opening
       if (params.options && held.prepared && held.connection) {
-        const options = params.options
+        const options = resolved.options
         await this.serializeConfig(held.id, async () => {
           if (!held.prepared || !held.connection || held.closing) return
           await this.applyStartOptions(held, held.connection, options)
@@ -15748,7 +15751,13 @@ export class SessionManager {
       const heldPid = held?.record.provider?.providerId ?? null
       const wantedPid = resolved.provider?.providerId ?? null
       const heldExplicit = held?.record.explicitOfficial === true
-      if (held && (heldPid !== wantedPid || heldExplicit !== resolved.explicitOfficial)) return null
+      if (
+        held &&
+        (heldPid !== wantedPid ||
+          held.record.provider?.model !== resolved.provider?.model ||
+          heldExplicit !== resolved.explicitOfficial)
+      )
+        return null
       return { preparedId: params.preparedId, explicit: true }
     }
     if (
@@ -15857,8 +15866,10 @@ export class SessionManager {
     } finally {
       releaseAdopting()
     }
-    const requestedOptions = params.options ?? {}
     const ownConfig = live.thread.session.config
+    const requestedOptions = live.record.provider
+      ? this.withoutRememberedModels(params.agentId, params.options ?? {}, ownConfig)
+      : (params.options ?? {})
     const changedOptions: Record<string, string | boolean> = {}
     for (const [id, value] of Object.entries(requestedOptions)) {
       const resolved = resolveStartOption(ownConfig, id, value)
@@ -19680,7 +19691,9 @@ export class SessionManager {
     const values = {
       ...(provider ? this.withoutRememberedModels(agentId, remembered, config) : remembered),
       ...this.startModeOf(agentId),
-      ...carry.values,
+      ...(provider
+        ? this.withoutRememberedModels(agentId, carry.values ?? {}, config)
+        : carry.values),
     }
     return config.flatMap((option): ConfigOption[] => {
       const value = values[option.id]
@@ -36396,6 +36409,7 @@ function preparedKey(params: PrepareParams): string {
     params.projectPath,
     params.parentId ?? null,
     params.provider?.providerId ?? null,
+    params.provider?.model ?? null,
     params.explicitOfficial === true,
   ])
 }

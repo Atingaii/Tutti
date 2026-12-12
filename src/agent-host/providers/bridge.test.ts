@@ -1,10 +1,50 @@
 import { describe, expect, it } from 'vitest'
 import { checkHarnessProviderCompatibility as choose } from '@shared/agent-providers'
+import { testProviderConnection } from './probe'
 import { ProviderBridge } from './bridge'
 import { decode, translateRequest, WireReply } from './wire'
 import { inferProviderEndpoints } from '@shared/providers'
 
 describe('session provider protocols', () => {
+  it('uses OpenAI Responses for Claude and modern output limits for Chat-only gateways', () => {
+    const endpoints = inferProviderEndpoints('https://api.openai.com/v1')
+    expect(choose('claude-code', endpoints)).toEqual({ compatible: true, protocol: 'responses' })
+    const message = {
+      model: 'gpt-6.3-astra',
+      max_tokens: 96,
+      messages: [{ role: 'user', content: 'Hi' }],
+    }
+    const { body } = translateRequest(message, 'anthropic', 'chat')
+    expect(body.max_tokens).toBeUndefined()
+    expect(body.max_completion_tokens).toBe(96)
+    expect(translateRequest(message, 'anthropic', 'responses').body.max_output_tokens).toBe(96)
+    expect(
+      translateRequest({ ...message, model: 'local' }, 'anthropic', 'chat').body.max_tokens,
+    ).toBe(96)
+  })
+
+  it('checks a selected OpenAI model on the Responses endpoint and reports rejected requests', async () => {
+    const requests: unknown[] = []
+    const result = await testProviderConnection({
+      endpoints: inferProviderEndpoints('https://api.openai.com/v1'),
+      authKind: 'bearer',
+      apiKey: 'fake-key',
+      modelId: 'gpt-6.3-astra',
+      probeMode: 'minimal_request',
+      fetch: async (url, init) => {
+        requests.push({ url, body: JSON.parse(String(init?.body)) })
+        return new Response('Model unavailable', { status: 400 })
+      },
+    })
+    expect(result).toMatchObject({ outcome: 'error', httpStatus: 400 })
+    expect(requests).toEqual([
+      {
+        url: 'https://api.openai.com/v1/responses',
+        body: { model: 'gpt-6.3-astra', input: 'hi', max_output_tokens: 16, store: false },
+      },
+    ])
+  })
+
   it('prefers direct endpoints and only converts for supported agents', () => {
     expect(choose('claude-code', { chat: 'a', anthropic: 'b' })).toMatchObject({
       protocol: 'anthropic',

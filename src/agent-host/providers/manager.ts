@@ -73,6 +73,23 @@ interface OpenCodeCachedEntry {
   config: Record<string, unknown>
 }
 
+function withBindings(
+  current: AgentProvidersConfig,
+  bindings: AgentProviderBinding[],
+): AgentProvidersConfig {
+  const choice = current.defaultSelection
+  if (!choice) return { bindings }
+  if (choice.kind === 'provider') {
+    if (!bindings.some((b) => b.providerId === choice.providerId)) return { bindings }
+    // Older clients copied the main model into the default. Keep independent overrides.
+    const previous = current.bindings.find((b) => b.providerId === choice.providerId)
+    if (choice.model && choice.model === previous?.mainModel) {
+      return { bindings, defaultSelection: { kind: 'provider', providerId: choice.providerId } }
+    }
+  }
+  return { bindings, defaultSelection: choice }
+}
+
 export class AgentProviderManager {
   private port: ProviderLibraryPort
   private unsubProviders: (() => void) | null = null
@@ -254,15 +271,7 @@ export class AgentProviderManager {
       })
     }
 
-    let defaultSelection = current.defaultSelection ?? null
-    if (defaultSelection?.kind === 'provider' && !nextIds.has(defaultSelection.providerId)) {
-      defaultSelection = null
-    }
-
-    const next: AgentProvidersConfig = {
-      bindings: nextBindings,
-      ...(defaultSelection ? { defaultSelection } : {}),
-    }
+    const next = withBindings(current, nextBindings)
     await this.saveConfig(agentId, next)
     return next
   }
@@ -340,10 +349,7 @@ export class AgentProviderManager {
       return b
     })
     const bindings = existing ? others : [...others, nextBinding]
-    const next: AgentProvidersConfig = {
-      bindings,
-      ...(current.defaultSelection ? { defaultSelection: current.defaultSelection } : {}),
-    }
+    const next = withBindings(current, bindings)
     await this.saveConfig(agentId, next)
     return next
   }

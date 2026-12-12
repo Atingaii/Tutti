@@ -52,6 +52,7 @@ import { agentsOn, useAgentsStore } from '@renderer/stores/agents'
 import { useBackLayer } from '@renderer/stores/back-layers'
 import { useOverlayPresence } from '@renderer/stores/overlays'
 import { useSettingsStore } from '@renderer/stores/settings'
+import { boundModelProviders, modelHasReasoning, providerModelEntries } from '../provider-models'
 import { EffortDial } from './effort-dial'
 import { dialStops, type SelectOption } from './levels'
 import { matchesModel, modelLists } from './model-list'
@@ -73,8 +74,6 @@ import { useSelectPick, useSelectPicks, useSwitchPicks, type Select } from './us
 // 渐变色标由主题 CSS Token 控制（见 affect.css 中 .tutti-ultra-floor）。
 const ULTRA_STOPS: [string, string, string] = ['currentColor', 'currentColor', 'currentColor']
 
-const REASONING_MODEL_RE = /reasoner|thinking|\br1\b|\bo1\b|\bo3\b|\bo4\b/i
-
 export interface ProviderModelSelection {
   /** 选中的第三方模型服务商，切回官方登录时为 null。 */
   provider: ModelProvider | null
@@ -82,15 +81,6 @@ export interface ProviderModelSelection {
   modelId: string
   modelName: string
   mode: ProviderSwitchMode
-}
-
-function modelHasReasoning(modelId: string | null | undefined, provider?: ModelProvider): boolean {
-  if (!modelId) return false
-  const listed = provider?.models.find((m) => m.id === modelId)
-  if (listed?.reasoning !== undefined) {
-    return listed.reasoning === true
-  }
-  return REASONING_MODEL_RE.test(modelId)
 }
 
 function resolveProviderProtocol(
@@ -222,22 +212,10 @@ export function ModelMenu({
     [providers],
   )
 
-  const boundProviders = useMemo(() => {
-    if (!providerCapable) return []
-    const items: Array<{
-      provider: ModelProvider
-      protocol: ProviderProtocol
-      mainModel: string
-    }> = []
-    for (const binding of agentProviderConfig.bindings) {
-      const provider = providerById.get(binding.providerId)
-      if (!provider) continue
-      const compat = checkHarnessProviderCompatibility(harnessId, provider.endpoints)
-      if (!compat.compatible) continue
-      items.push({ provider, protocol: compat.protocol, mainModel: binding.mainModel })
-    }
-    return items
-  }, [providerCapable, agentProviderConfig.bindings, providerById, harnessId])
+  const boundProviders = useMemo(
+    () => boundModelProviders(harnessId, agentProviderConfig.bindings, providerById),
+    [agentProviderConfig.bindings, providerById, harnessId],
+  )
 
   const baseProvider = sessionProvider !== undefined ? sessionProvider : activeProvider
   const useGroupedMenu =
@@ -321,26 +299,7 @@ export function ModelMenu({
       const balance = unreachable
         ? t('providers.notRunning')
         : formatProviderBalance(provider.balance)
-      const enabled = provider.models.filter((m) => m.enabled)
-      const candidateModels = enabled.length > 0 ? [...enabled] : [...provider.models]
-      const ensureIds = [
-        mainModel,
-        activeProvider?.providerId === provider.id ? activeProvider.model : '',
-      ].filter(Boolean)
-      for (const id of ensureIds) {
-        if (!candidateModels.some((m) => m.id === id)) {
-          candidateModels.unshift({
-            id,
-            name: id,
-            contextWindow: null,
-            price: null,
-            enabled: true,
-            source: 'custom',
-          })
-        }
-      }
-
-      for (const entry of candidateModels) {
+      for (const entry of providerModelEntries(provider, mainModel, activeProvider)) {
         const switchMode = classifyProviderSwitch({
           harnessId,
           hasTurns,

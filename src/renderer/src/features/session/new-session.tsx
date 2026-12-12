@@ -13,7 +13,11 @@ import { useShallow } from 'zustand/react/shallow'
 import { StarLine } from '@renderer/features/github-star/star-prompts'
 import type { TuttiRole, Project, SessionSummary, StartNotice } from '@shared/agent-host'
 import { harnessOf } from '@shared/agents'
-import { checkHarnessProviderCompatibility, supportsModelProviders } from '@shared/agent-providers'
+import {
+  checkHarnessProviderCompatibility,
+  interactiveProviderChoice,
+  supportsModelProviders,
+} from '@shared/agent-providers'
 import {
   captureTaskPermissionFromConfig,
   CODEX_COLLABORATION_OPTION_ID,
@@ -679,7 +683,7 @@ function DraftComposer({
     if (!agentId) return null
     const harnessId = harnessOf(agentId)
     if (!supportsModelProviders(harnessId)) return null
-    const def = agentProviderConfig.defaultSelection
+    const def = interactiveProviderChoice(agentProviderConfig, status?.signIn === 'required')
     if (!def || def.kind !== 'provider') return null
     const binding = agentProviderConfig.bindings.find((b) => b.providerId === def.providerId)
     const provider = hostProviders.find((p) => p.id === def.providerId)
@@ -693,7 +697,7 @@ function DraftComposer({
       protocol: compat.protocol,
       model: chosenModel,
     }
-  }, [agentId, agentProviderConfig, hostProviders])
+  }, [agentId, agentProviderConfig, hostProviders, status?.signIn])
   // 用于界面高亮展示的当前来源；提交给后端时，未手选且无默认第三方服务商须传 undefined 而非 null。
   const displayProvider = draftProvider !== undefined ? draftProvider : defaultProviderView
   const providerArg: SessionProviderView | null | undefined =
@@ -730,7 +734,8 @@ function DraftComposer({
     }
   }, [agentId, model, effort])
   // A used-up window of another model does not hold the picked one back.
-  const tightest = limits ? tightestLimit(limitsForModel(limits, model), now) : null
+  const tightest =
+    limits && !displayProvider ? tightestLimit(limitsForModel(limits, model), now) : null
   const reached = tightest?.state === 'reached' ? tightest : null
   // An agent that must sign in first opens no session until it has, which is known once this
   // computer's agents are read after launch.

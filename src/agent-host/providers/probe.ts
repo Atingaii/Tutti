@@ -2,6 +2,7 @@
 
 import {
   isLocalEndpoints,
+  isOpenAIResponsesEndpoint,
   isModelReasoningLevel,
   isProviderProtocol,
   type ModelReasoningLevel,
@@ -39,7 +40,7 @@ export function modelsEndpointUrl(baseUrl: string, protocol: ProviderProtocol): 
   return `${base}/v1/models`
 }
 
-/** Builds the inference endpoint URL for a minimal 1-token probe. */
+/** Builds the inference endpoint URL for a minimal probe. */
 export function inferenceEndpointUrl(baseUrl: string, protocol: ProviderProtocol): string {
   const base = stripTrailingSlash(baseUrl)
   switch (protocol) {
@@ -155,11 +156,20 @@ function extractDiscoveredModels(body: unknown): ProviderDiscoveredModel[] {
 function pickProbeTarget(
   endpoints: ProviderEndpoints,
 ): { protocol: ProviderProtocol; baseUrl: string } | null {
+  if (endpoints.responses && isOpenAIResponsesEndpoint(endpoints.responses)) {
+    return { protocol: 'responses', baseUrl: endpoints.responses }
+  }
   for (const protocol of ['chat', 'responses', 'anthropic'] as const) {
     const url = endpoints[protocol]?.trim()
     if (url) return { protocol, baseUrl: url }
   }
   return null
+}
+
+export function chatTokenLimitKey(model: string): 'max_completion_tokens' | 'max_tokens' {
+  return /^(?:gpt-(?:[5-9]|\d{2,})|o[1-9])(?:[.-]|$)/i.test(model)
+    ? 'max_completion_tokens'
+    : 'max_tokens'
 }
 
 export interface ProbeProviderOptions {
@@ -189,8 +199,8 @@ async function runMinimalProbe(
     target.protocol === 'anthropic'
       ? { model, max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }
       : target.protocol === 'responses'
-        ? { model, input: 'hi', max_output_tokens: 1 }
-        : { model, max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }
+        ? { model, input: 'hi', max_output_tokens: 16, store: false }
+        : { model, [chatTokenLimitKey(model)]: 1, messages: [{ role: 'user', content: 'hi' }] }
 
   try {
     const response = await (options.fetch ?? fetch)(url, {
@@ -211,8 +221,7 @@ async function runMinimalProbe(
         message: sanitizeErrorText(bodyText || `HTTP ${response.status}`, options.apiKey),
       }
     }
-    // 2xx or a 400 (e.g. unknown model id after passing auth) confirms the endpoint and key.
-    if (response.ok || (response.status === 400 && !/auth|key|token/i.test(bodyText))) {
+    if (response.ok) {
       return {
         outcome: 'ok',
         isLocal,

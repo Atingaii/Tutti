@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { harnessOf, isFullAccessMode } from '@shared/agents'
 import {
   checkHarnessProviderCompatibility,
+  classifyProviderSwitch,
   isProviderUnreachable,
   supportsModelProviders,
   type PendingProviderSwitch,
@@ -63,7 +64,10 @@ import { useSuggestionsStore } from '@renderer/stores/workflow-suggestions'
 import { AgentMarkHost } from '@renderer/components/agents/agent-mark-host'
 import { AgentMenu } from '@renderer/features/session/new-session/agent-menu'
 import { readFirstOptions } from '@renderer/features/session/new-session/prepared'
-import { startConfig } from '@renderer/features/session/new-session/start-options'
+import {
+  startConfig,
+  type MenuProviderModel,
+} from '@renderer/features/session/new-session/start-options'
 import { runningWorkOf, workItems, type WorkItem } from '@renderer/features/sidebar/running-work'
 import { setPaneSelection, useArtifactsStore } from '@renderer/stores/artifacts'
 import { useSettingsStore } from '@renderer/stores/settings'
@@ -117,6 +121,7 @@ import { HistoryHeader } from './history-header'
 import { RewoundHeader } from './rewound-header'
 import { dialStops, type SelectOption } from './levels'
 import { shownChoice } from './model-list'
+import { modelHasReasoning } from '../provider-models'
 import { ModelMenu, type ProviderModelSelection } from './model-menu'
 import {
   buildRunningPendingProviderNotice,
@@ -257,7 +262,13 @@ export function Composer({
   const runningSend = useSettingsStore((s) => s.settings.general.runningSend)
   const agent = useAgentsStore((s) => agentsOn(s, hostId).byId[session.agentId])
   // 待切换智能体（或原智能体已移除）时，套餐限额与账号信息跟随即将接手的目标智能体，避免与新模型错配。
-  const limitAgentId = pending?.agentId ?? (mustSwitch ? null : session.agentId)
+  const limitAgentId = pending
+    ? pending.provider
+      ? null
+      : pending.agentId
+    : mustSwitch || session.provider
+      ? null
+      : session.agentId
   const limitAgent = useAgentsStore((s) =>
     limitAgentId ? agentsOn(s, hostId).byId[limitAgentId] : undefined,
   )
@@ -1177,11 +1188,39 @@ export function Composer({
   }
 
   // Picking a model of another agent makes it the pending one; the session's own agent undoes it.
-  const chooseAgent = (agentId: AgentId, modelValue: string | null) => {
+  const chooseAgent = (
+    agentId: AgentId,
+    modelValue: string | null,
+    external?: MenuProviderModel,
+  ) => {
     setChoosingAgent(false)
     setDraftDelegateTarget(sessionId, null)
     if (agentId === session.agentId && !mustSwitch) {
       setPendingSwitch(sessionId, null)
+      if (external || session.provider || effectiveProvider) {
+        const current = session.provider
+        handleSelectProvider({
+          provider: external?.provider ?? null,
+          protocol: external?.view.protocol ?? null,
+          modelId: external?.view.model ?? modelValue ?? '',
+          modelName: external?.view.model ?? modelValue ?? '',
+          mode: classifyProviderSwitch({
+            harnessId: harnessOf(agentId),
+            hasTurns,
+            current: current
+              ? { kind: 'provider', ...current, protocol: current.protocol ?? 'anthropic' }
+              : { kind: 'official' },
+            next: external ? { kind: 'provider', ...external.view } : { kind: 'official' },
+            currentHasReasoning: current
+              ? modelHasReasoning(
+                  current.model,
+                  hostProviders.find((p) => p.id === current.providerId),
+                )
+              : false,
+          }),
+        })
+        return
+      }
       const own = session.config.find((o) => o.category === 'model')
       if (own && modelValue !== null && modelValue !== own.value) void set(own.id, modelValue)
       return
@@ -1190,6 +1229,7 @@ export function Composer({
     const modelId = entry?.config.find((o) => o.category === 'model')?.id
     setPendingSwitch(sessionId, {
       agentId,
+      provider: external?.view ?? null,
       values: modelId && modelValue !== null ? { [modelId]: modelValue } : {},
       summarize: pending?.summarize ?? false,
     })
@@ -1896,6 +1936,7 @@ export function Composer({
                   : undefined
               }
               onValues={(optionId, value) => void set(optionId, value)}
+              activeProvider={pending ? (pending.provider ?? null) : effectiveProvider}
               onChoose={chooseAgent}
               hostId={hostId}
               defaultOpen={choosingAgent}

@@ -9,6 +9,7 @@ import {
   CONTEXT_WINDOW_PRESETS,
   formatContextTokens,
   formatProviderBalance,
+  interactiveProviderChoice,
   isProviderUnreachable,
   supportsModelProviders,
   supportedProtocolsForHarness,
@@ -233,7 +234,7 @@ export function AgentModelProvidersSection({ status }: { status: AgentStatus }) 
       ? t('agents.modelProviders.officialWithPlan', { plan: status.account.label })
       : t('agents.modelProviders.officialDefault')
 
-  const defaultSel = config.defaultSelection
+  const defaultSel = interactiveProviderChoice(config, status.signIn === 'required')
   const defaultValue =
     defaultSel?.kind === 'provider' &&
     boundRows.some((row) => row.binding.providerId === defaultSel.providerId)
@@ -266,8 +267,7 @@ export function AgentModelProvidersSection({ status }: { status: AgentStatus }) 
         choice = { kind: 'official' }
       } else if (value.startsWith('provider:')) {
         const providerId = value.slice('provider:'.length)
-        const binding = config.bindings.find((b) => b.providerId === providerId)
-        choice = { kind: 'provider', providerId, model: binding?.mainModel ?? null }
+        choice = { kind: 'provider', providerId }
       } else {
         choice = null
       }

@@ -54,7 +54,8 @@ function updateHostState(
 /** 加载主机的全部静态模型服务商与各智能体绑定配置。 */
 export async function loadHostModelProviders(hostId: string | null): Promise<void> {
   const key = hostKey(hostId)
-  if (useAgentProvidersStore.getState().byHost[key]?.loading) return
+  const initial = useAgentProvidersStore.getState().byHost[key] ?? EMPTY_HOST_STATE
+  if (initial.loading) return
   updateHostState(hostId, (prev) => ({ ...prev, loading: true }))
   try {
     const [providersRes, configsRes] = await Promise.allSettled([
@@ -62,13 +63,26 @@ export async function loadHostModelProviders(hostId: string | null): Promise<voi
       hostAt(hostId, 'agentProviders.listAll', undefined),
     ])
     updateHostState(hostId, (prev) => ({
-      providers: providersRes.status === 'fulfilled' ? providersRes.value : prev.providers,
-      configs: configsRes.status === 'fulfilled' ? configsRes.value : prev.configs,
-      loaded: true,
+      providers:
+        providersRes.status === 'fulfilled' && prev.providers === initial.providers
+          ? providersRes.value
+          : prev.providers,
+      configs:
+        configsRes.status === 'fulfilled'
+          ? {
+              ...configsRes.value,
+              ...Object.fromEntries(
+                Object.entries(prev.configs).filter(
+                  ([id, config]) => config !== initial.configs[id as AgentId],
+                ),
+              ),
+            }
+          : prev.configs,
+      loaded: providersRes.status === 'fulfilled' && configsRes.status === 'fulfilled',
       loading: false,
     }))
   } catch {
-    updateHostState(hostId, (prev) => ({ ...prev, loaded: true, loading: false }))
+    updateHostState(hostId, (prev) => ({ ...prev, loading: false }))
   }
 }
 
@@ -82,7 +96,7 @@ export function ensureHostModelProviders(hostId: string | null): void {
 export async function reloadHostProvidersList(hostId: string | null): Promise<void> {
   try {
     const providers = await hostAt(hostId, 'providers.list', undefined)
-    updateHostState(hostId, (prev) => ({ ...prev, providers, loaded: true }))
+    updateHostState(hostId, (prev) => ({ ...prev, providers }))
   } catch {
     // 兼容旧版未实现模型服务商接口的远端主机。
   }
@@ -108,31 +122,30 @@ export function setAgentProviderConfig(
   updateHostState(hostId, (prev) => ({
     ...prev,
     configs: { ...prev.configs, [agentId]: config },
-    loaded: true,
   }))
 }
 
 export function receiveAgentProviderHostEvent(hostId: string | null, event: HostEvent): void {
   switch (event.type) {
     case 'providers.changed':
-      if (hostId === null || useAgentProvidersStore.getState().byHost[hostKey(hostId)]?.loaded) {
+      if (hostId === null || useAgentProvidersStore.getState().byHost[hostKey(hostId)]) {
         void reloadHostProvidersList(hostId)
       }
       break
     case 'agentProviders.changed':
-      if (hostId === null || useAgentProvidersStore.getState().byHost[hostKey(hostId)]?.loaded) {
+      if (hostId === null || useAgentProvidersStore.getState().byHost[hostKey(hostId)]) {
         void reloadAgentProviderConfig(hostId, event.agentId)
       }
       break
   }
 }
 
-export function useHostModelProviders(hostId: string | null): HostProviderState {
+export function useHostModelProviders(hostId: string | null, enabled = true): HostProviderState {
   const key = hostKey(hostId)
-  const slice = useAgentProvidersStore((s) => s.byHost[key] ?? EMPTY_HOST_STATE)
+  const slice = useAgentProvidersStore((s) => (enabled && s.byHost[key]) || EMPTY_HOST_STATE)
   useEffect(() => {
-    ensureHostModelProviders(hostId)
-  }, [hostId])
+    if (enabled) ensureHostModelProviders(hostId)
+  }, [hostId, enabled])
   return slice
 }
 

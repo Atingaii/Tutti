@@ -52,6 +52,16 @@ type Reply = {
 export class Chromium {
   private readonly pending = new Map<number, Reply>()
   private readonly listeners = new Map<string, CdpMessageListener>()
+  private readonly frames = new Map<string, string>()
+  attachFrame(tab: string, frame: string) {
+    this.frames.set(frame, tab)
+  }
+  detachFrame(tab: string, frame: string) {
+    if (this.frames.get(frame) === tab) this.frames.delete(frame)
+  }
+  forgetTab(tab: string) {
+    for (const [frame, owner] of this.frames) if (owner === tab) this.frames.delete(frame)
+  }
   private next = 0
   private closed = false
   private constructor(
@@ -133,6 +143,18 @@ export class Chromium {
       await browser.send('Browser.getVersion', {}, undefined, 6500)
       // Only the workspace may create tabs. A page's popup is reopened after policy checks.
       browser.listen('', (method, params) => {
+        // A noopener popup can start loading before the debugger pauses its scripts.
+        // Gate the first request here, before any tab-local network policy can run.
+        if (method === 'Fetch.requestPaused') {
+          const known = typeof params.frameId === 'string' && browser.frames.has(params.frameId)
+          void browser
+            .send(known ? 'Fetch.continueRequest' : 'Fetch.failRequest', {
+              requestId: params.requestId,
+              ...(known ? {} : { errorReason: 'BlockedByClient' }),
+            })
+            .catch(() => {})
+          return
+        }
         if (method !== 'Target.attachedToTarget') return
         if (!params.waitingForDebugger) return
         const { targetId, openerId, openerFrameId } = params.targetInfo as {
@@ -156,6 +178,9 @@ export class Chromium {
           clearTimeout(timeout)
           return String(params.sessionId)
         })
+      })
+      await browser.send('Fetch.enable', {
+        patterns: [{ resourceType: 'Document', requestStage: 'Request' }],
       })
       await browser.send('Target.setAutoAttach', {
         flatten: true,

@@ -40,6 +40,7 @@ export class Page implements CdpTarget {
     private session: string,
     private events: PageEvents,
   ) {
+    browser.attachFrame(id, id)
     this.detach = browser.listen(session, (method, params) => {
       for (const listener of this.listeners) listener(method, params)
       this.event(method, params)
@@ -129,6 +130,12 @@ export class Page implements CdpTarget {
         break
       case 'Inspector.detached':
         this.events.closed()
+        return
+      case 'Page.frameAttached':
+        if (typeof p.frameId === 'string') this.browser.attachFrame(this.id, p.frameId)
+        return
+      case 'Page.frameDetached':
+        if (typeof p.frameId === 'string') this.browser.detachFrame(this.id, p.frameId)
         return
       case 'Page.frameNavigated': {
         const frame = p.frame as { url: string; parentId?: string }
@@ -267,6 +274,7 @@ export class Page implements CdpTarget {
     this.destroyed = true
     this.stopWatching()
     clearTimeout(this.ack)
+    this.browser.forgetTab(this.id)
     this.detach()
     this.listeners.clear()
     void this.browser.send('Target.closeTarget', { targetId: this.id }).catch(() => {})

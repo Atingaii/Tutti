@@ -297,9 +297,11 @@ class KettuAccount(
     suspend fun loginWorkspace(register: Boolean, fields: Map<String, String>) = withContext(Dispatchers.IO) {
         val api = requireNotNull(workspace)
         val start = mutex.withLock { generation }
-        val session = api.login(register, fields)
+        val (session, response) = api.login(register, fields)
         try {
-            val directory = api.directory(session, bind = true)
+            // Older services bind the device and read the computer list in separate requests.
+            val directory = if ("machines" in response) api.decodeDirectory(session, response)
+                else api.directory(session, bind = true)
             mutex.withLock {
                 if (start != generation) throw SignedOutMidflightException()
                 api.apply(directory)

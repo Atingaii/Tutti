@@ -254,7 +254,7 @@ fun AppUpdateDialogHost(updater: AppUpdateController) {
                             KettuIconView(icon = KettuIcon.Shield, size = 18.dp, tint = colors.primaryInk)
                             Text(
                                 text = if (zh) {
-                                    "安装包已校验通过。请在系统设置中开启“允许安装来自 Tutti 的应用”，开启后返回本页面将自动开始安装。"
+                                    "安装包已校验通过。请在系统设置中开启“允许安装来自 Tutti 的应用”，返回后点击“立即安装”继续。"
                                 } else {
                                     "The update is verified. Allow installs from Tutti in Android Settings, then return here to install."
                                 },
@@ -346,9 +346,9 @@ fun AppUpdateDialogHost(updater: AppUpdateController) {
                         if (release != null) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 KettuButton(
-                                    text = if (zh) "立即更新" else "Update now",
+                                    text = if (zh) "下载更新" else "Download update",
                                     icon = KettuIcon.Download,
-                                    onClick = { updater.downloadAndInstall(release) },
+                                    onClick = { updater.downloadUpdate(release) },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 Row(

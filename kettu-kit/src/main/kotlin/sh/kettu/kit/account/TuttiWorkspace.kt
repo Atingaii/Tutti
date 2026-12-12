@@ -2,6 +2,10 @@ package sh.kettu.kit.account
 
 import java.io.IOException
 import java.util.Base64
+import java.util.concurrent.TimeUnit
+import okhttp3.Cookie
+import okhttp3.RequestBody
+import okio.BufferedSink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
@@ -52,7 +56,20 @@ class TuttiWorkspace(private val device: DeviceKeyStore, private val hosts: Know
     }
 
     private val http = OkHttpClient.Builder()
-        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+        .followRedirects(false).followSslRedirects(false)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    // Try the next route if connecting fails, but never replay a submitted password or code.
+    private class SingleUse(private val delegate: RequestBody) : RequestBody() {
+        override fun contentType() = delegate.contentType()
+        override fun contentLength() = delegate.contentLength()
+        override fun isOneShot() = true
+        override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
+    }
 
     private suspend fun request(
         path: String,
@@ -72,7 +89,7 @@ class TuttiWorkspace(private val device: DeviceKeyStore, private val hosts: Know
         }
         if (fields != null) {
             val json = buildJsonObject { fields.forEach { (name, value) -> put(name, value) } }
-            req.method(method, json.toString().toRequestBody("application/json".toMediaType()))
+            req.method(method, SingleUse(json.toString().toRequestBody("application/json".toMediaType())))
         }
         http.newCall(req.build()).execute().use { response ->
             val body = response.body?.string().orEmpty()
@@ -80,11 +97,16 @@ class TuttiWorkspace(private val device: DeviceKeyStore, private val hosts: Know
                 val code = runCatching { Json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
                 throw Failure(response.code, code ?: "unavailable")
             }
-            val result = Json.parseToJsonElement(body).jsonObject
+            val result = runCatching { Json.parseToJsonElement(body).jsonObject }
+                .getOrElse { throw Failure(response.code, "invalid_response") }
             if (onCookie != null) {
-                val cookie = response.headers("Set-Cookie").single { it.startsWith("$COOKIE=") }
-                    .substringBefore(';').substringAfter('=')
-                onCookie(result.getValue("sessionId").jsonPrimitive.content + ":" + cookie)
+                val cookie = Cookie.parseAll(req.build().url, response.headers)
+                    .singleOrNull { it.name == COOKIE && it.secure && it.httpOnly && it.hostOnly && it.path == "/" }
+                    ?.value ?: throw Failure(response.code, "missing_session")
+                val id = result["sessionId"]?.jsonPrimitive?.contentOrNull
+                if (id == null || !id.matches(Regex("[A-Za-z0-9_-]{1,64}")) ||
+                    !cookie.matches(Regex("[A-Za-z0-9_-]{43}"))) throw Failure(response.code, "invalid_session")
+                onCookie("$id:$cookie")
             }
             result
         }
@@ -102,10 +124,19 @@ class TuttiWorkspace(private val device: DeviceKeyStore, private val hosts: Know
         request("reset-password", fields = fields)
     }
 
-    internal suspend fun login(register: Boolean, fields: Map<String, String>): String {
+    private fun devicePublicKey(): String = try {
+        Base64.getUrlEncoder().withoutPadding().encodeToString(device.key().publicKey)
+    } catch (e: Exception) {
+        throw Failure(0, "device_storage")
+    }
+
+    internal suspend fun login(register: Boolean, fields: Map<String, String>): Pair<String, JsonObject> {
         var session = ""
-        request(if (register) "register" else "login", fields = fields) { session = it }
-        return session
+        val response = request(
+            if (register) "register" else "login",
+            fields = fields + ("deviceKey" to devicePublicKey()),
+        ) { session = it }
+        return session to response
     }
 
     internal suspend fun revoke(session: String) {
@@ -124,10 +155,12 @@ class TuttiWorkspace(private val device: DeviceKeyStore, private val hosts: Know
 
     internal suspend fun directory(session: String, bind: Boolean): Directory {
         if (bind) {
-            val key = Base64.getUrlEncoder().withoutPadding().encodeToString(device.key().publicKey)
-            request("device-key", session, mapOf("key" to key), "PUT")
+            request("device-key", session, mapOf("key" to devicePublicKey()), "PUT")
         }
-        val result = request("", session)
+        return decodeDirectory(session, request("", session))
+    }
+
+    internal fun decodeDirectory(session: String, result: JsonObject): Directory {
         check(result.getValue("sessionId").jsonPrimitive.content == session.substringBefore(':'))
         val profile = result.getValue("account").jsonObject
         val owner = AccountProfile(profile.getValue("id").jsonPrimitive.content,
@@ -141,7 +174,7 @@ class TuttiWorkspace(private val device: DeviceKeyStore, private val hosts: Know
             require(key.size == 32 && relayId.matches(Regex("[a-z2-7]{26}")))
             val id = row.getValue("id").jsonPrimitive.content
             ids[relayId] = id
-            val report = result["updates"]?.jsonObject?.get(id)?.jsonObject
+            val report = (result["updates"] as? JsonObject)?.get(id) as? JsonObject
             if (report != null) {
                 updates[relayId] = Update(id, report["revision"]?.jsonPrimitive?.longOrNull,
                     report.getValue("target").jsonPrimitive.long,

@@ -615,7 +615,7 @@ internal fun AboutSettingsSubScreen(
                         (if (zh) "正在校验 v${s.release.version}…" else "Verifying v${s.release.version}…") to null
                     is AppUpdateState.NeedsInstallPermission ->
                         (if (zh) "需要开启安装权限" else "Install permission needed") to
-                            (if (zh) "点击前往系统设置开启后自动安装" else "Tap to allow installs from Tutti")
+                            (if (zh) "开启权限后返回此处确认安装" else "Tap to allow installs from Tutti")
                     is AppUpdateState.ReadyToInstall ->
                         (if (zh) "v${s.release.version} 已准备就绪" else "v${s.release.version} ready to install") to
                             (if (zh) "点击立即覆盖安装" else "Tap to install now")
@@ -683,6 +683,16 @@ internal fun AboutSettingsSubScreen(
                             }
                         },
                     )
+                    if (updateState is AppUpdateState.Available) {
+                        SettingsRowDivider()
+                        SettingsItemRow(
+                            title = if (zh) "重新检查更新" else "Check again",
+                            icon = KettuIcon.Refresh,
+                            onClick = { app.updater.checkForUpdates(manual = true) },
+                        )
+                    }
+                    SettingsRowDivider()
+                    AutomaticUpdateChecksRow(app)
                 }
             }
 

@@ -681,7 +681,23 @@ internal fun SettingsItemRow(
     }
 }
 
-/** 带 Kettu 蓝色方形开关的设置行（支持点击整行切换）。 */
+@Composable
+internal fun AutomaticUpdateChecksRow(app: AppModel) {
+    val enabled by app.updater.automaticChecks.collectAsState()
+    val zh = KettuStrings.isChinese()
+    SettingsToggleRow(
+        title = if (zh) "后台自动检查更新" else "Check for updates automatically",
+        subtitle = when {
+            !enabled -> if (zh) "仅在你手动检查时查询新版本。" else "Only check when you ask."
+            zh -> "应用运行时每 6 小时检查一次。下载和安装都需要你确认。"
+            else -> "Check every 6 hours while running. You choose when to download and install."
+        },
+        icon = KettuIcon.Refresh,
+        checked = enabled,
+        onCheckedChange = app.updater::setAutomaticChecks,
+    )
+}
+
 @Composable
 internal fun SettingsToggleRow(
     title: String,
@@ -1384,6 +1400,8 @@ fun YouScreen(
                             }
                         },
                     )
+                    SettingsRowDivider()
+                    AutomaticUpdateChecksRow(app)
                     SettingsRowDivider()
                     SettingsItemRow(
                         title = KettuStrings.t("About Kettu"),

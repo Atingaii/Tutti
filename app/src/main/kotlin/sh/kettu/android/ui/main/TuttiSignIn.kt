@@ -17,7 +17,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import cn.sparkon.tutti.BuildConfig
 import cn.sparkon.tutti.R
+import cn.sparkon.tutti.system.AppUpdateState
 import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.KettuStrings
 import kotlinx.coroutines.CancellationException
@@ -71,12 +73,26 @@ internal fun TuttiSignIn(app: AppModel) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
-                feedback = when ((e as? TuttiWorkspace.Failure)?.status) {
-                    429 -> tr("Try again later.", "请求频繁，请稍后再试。")
-                    409 -> tr("Name or email already used.", "用户名或邮箱已被使用。")
-                    400, 401, 403 -> if (login) tr("Check your username or email and password.", "请检查用户名、邮箱或密码。")
+                val failure = e as? TuttiWorkspace.Failure
+                feedback = when {
+                    failure?.reason == "device_storage" || e is java.security.GeneralSecurityException ->
+                        tr("Cannot access the secure storage on this phone.", "无法访问手机安全存储，请解锁设备后重试。")
+                    failure?.reason in listOf("missing_session", "invalid_session", "invalid_response") ->
+                        tr("Invalid sign-in response. Check your network or proxy.", "登录响应不完整，请检查网络或代理。")
+                    failure?.reason == "device_limit" ->
+                        tr("Sign out on another device first.", "已达到登录设备上限，请先在其他设备退出。")
+                    failure?.status == 429 -> tr("Try again later.", "请求频繁，请稍后再试。")
+                    failure?.status == 409 -> tr("Name or email already used.", "用户名或邮箱已被使用。")
+                    failure?.status == 403 -> tr("Network access denied. Try a different network.", "网络访问被拒绝，请尝试更换网络。")
+                    failure?.status == 400 || failure?.status == 401 ->
+                        if (login) tr("Check your username or email and password.", "请检查用户名、邮箱或密码。")
                         else tr("Check your details or request a new code.", "请检查填写的信息或重新获取验证码。")
-                    else -> tr("Cannot connect to Tutti. Try again.", "无法连接到 Tutti，请重试。")
+                    failure != null -> tr("Service error (HTTP ${failure.status}).", "服务异常（HTTP ${failure.status}）。")
+                    e is java.net.UnknownHostException -> tr("Cannot resolve tutti.sparkon.cn.", "无法解析 tutti.sparkon.cn，请检查 DNS。")
+                    e is javax.net.ssl.SSLException -> tr("Secure connection failed. Check the phone clock.", "安全连接失败，请检查手机时间和网络。")
+                    e is java.io.InterruptedIOException -> tr("Request timed out.", "连接超时，请检查网络后重试。")
+                    e is java.io.IOException -> tr("Network or storage unavailable.", "网络或本机存储不可用，请重试。")
+                    else -> tr("Could not read the account. Check for updates.", "读取账号失败，请检查应用更新。")
                 }
             } finally {
                 pending = false
@@ -139,6 +155,29 @@ internal fun TuttiSignIn(app: AppModel) {
                 }
             }) {
             if (pending) CircularProgressIndicator(Modifier.size(20.dp), color = LocalContentColor.current) else Text(label)
+        }
+        if (login) {
+            val update by app.updater.state.collectAsState()
+            TextButton(
+                enabled = update !is AppUpdateState.Checking,
+                onClick = {
+                    when (update) {
+                        is AppUpdateState.Available, is AppUpdateState.Downloading,
+                        is AppUpdateState.Verifying, is AppUpdateState.NeedsInstallPermission,
+                        is AppUpdateState.ReadyToInstall -> app.updater.openDialog()
+                        else -> app.updater.checkForUpdates(manual = true)
+                    }
+                },
+            ) {
+                val updateLabel = when (update) {
+                    is AppUpdateState.Checking -> tr("Checking…", "检查中…")
+                    is AppUpdateState.UpToDate -> tr("Up to date", "已是最新")
+                    is AppUpdateState.Failed -> tr("Check failed, retry", "检查失败，重试")
+                    is AppUpdateState.Idle -> tr("Check for updates", "检查更新")
+                    else -> tr("View update", "查看更新")
+                }
+                Text("Tutti ${BuildConfig.VERSION_NAME} · $updateLabel")
+            }
         }
         Row {
             if (login) {

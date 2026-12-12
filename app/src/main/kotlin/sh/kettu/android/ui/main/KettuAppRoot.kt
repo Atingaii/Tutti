@@ -200,6 +200,7 @@ fun KettuAppRoot(
     val accountStatus by app.account.status.collectAsState()
     if (accountStatus !is sh.kettu.kit.account.AccountStatus.SignedIn) {
         TuttiSignIn(app)
+        AppUpdateDialogHost(updater = app.updater)
         return
     }
     val crashNotice by app.crashReports.notice.collectAsState()

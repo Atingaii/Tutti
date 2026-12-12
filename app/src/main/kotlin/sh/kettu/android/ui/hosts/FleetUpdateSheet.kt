@@ -386,11 +386,11 @@ fun FleetUpdateSheetContent(
                     onInstall = {
                         val state = localUpdateState
                         when (state) {
-                            is AppUpdateState.Available -> app.updater.downloadAndInstall(state.release)
+                            is AppUpdateState.Available -> app.updater.downloadUpdate(state.release)
                             is AppUpdateState.ReadyToInstall -> app.updater.retryInstall()
                             is AppUpdateState.NeedsInstallPermission -> app.updater.openInstallPermissionSettings()
                             is AppUpdateState.Failed -> app.updater.retryInstall()
-                            else -> localAvailableRelease?.let { app.updater.downloadAndInstall(it) }
+                            else -> localAvailableRelease?.let { app.updater.downloadUpdate(it) }
                         }
                     },
                     onCancelDownload = { app.updater.cancelDownload() },
@@ -454,10 +454,10 @@ fun FleetUpdateSheetContent(
             onInstallLocal = {
                 val rel = localAvailableRelease
                 when (val st = localUpdateState) {
-                    is AppUpdateState.Available -> app.updater.downloadAndInstall(st.release)
+                    is AppUpdateState.Available -> app.updater.downloadUpdate(st.release)
                     is AppUpdateState.ReadyToInstall -> app.updater.retryInstall()
                     is AppUpdateState.NeedsInstallPermission -> app.updater.openInstallPermissionSettings()
-                    else -> if (rel != null) app.updater.downloadAndInstall(rel)
+                    else -> if (rel != null) app.updater.downloadUpdate(rel)
                 }
             },
             onContinueInBackground = onDismiss,

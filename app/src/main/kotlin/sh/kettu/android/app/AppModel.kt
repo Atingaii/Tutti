@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import cn.sparkon.tutti.BuildConfig
@@ -406,7 +407,10 @@ class AppModel(val context: Context) {
             // A bench build never asks, so no update dialog covers what the benches tap.
             if (BuildConfig.BENCH) return@launch
             delay(2_500L)
-            updater.checkForUpdates(manual = false)
+            while (isActive) {
+                updater.checkForUpdates(manual = false)
+                delay(60L * 60L * 1000L)
+            }
         }
     }
 
@@ -1590,12 +1594,15 @@ class AppModel(val context: Context) {
         syncWidgetsAndLiveNotifications()
     }
 
-    /** Activity 回到前台时调用：确保保活已停、自动续装已获权的更新包，并复位手动关闭授权浏览器后挂起的登录态。 */
+    /** Stop keep-alive, refresh install permission and clear any abandoned browser sign-in. */
     fun onActivityResumed() {
         inBackground = false
         KettuKeepAliveService.stop(context)
         syncWidgetsAndLiveNotifications()
         updater.onActivityResumed()
+        if (!BuildConfig.BENCH && updater.state.value !is cn.sparkon.tutti.system.AppUpdateState.Idle) {
+            updater.checkForUpdates()
+        }
         val pending = pendingOAuthCallback ?: return
         oauthResumeCancelJob?.cancel()
         oauthResumeCancelJob = scope.launch {

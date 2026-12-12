@@ -117,7 +117,7 @@ private data class DownloadCancellationSnapshot(
  * In-app Android update controller:
  * - Throttled automatic (6h) and manual checks against `https://tutti.sparkon.cn/workspace/android/latest.json`;
  * - Streaming APK download with progress updates and strict SHA-256 verification;
- * - Android 8.0+ unknown-source install permission flow with automatic resume;
+ * - Android 8.0+ unknown-source install permission flow with explicit install confirmation;
  * - Cleanup of stale cached APKs and cancelled `.apk.part` temporary files.
  */
 class AppUpdateController internal constructor(
@@ -154,6 +154,15 @@ class AppUpdateController internal constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
     private val callFactory: Call.Factory by lazy(callFactoryProvider)
+
+    private val _automaticChecks = MutableStateFlow(prefs.getLong(KEY_AUTOMATIC_CHECKS, 1L) != 0L)
+    val automaticChecks: StateFlow<Boolean> = _automaticChecks.asStateFlow()
+
+    fun setAutomaticChecks(enabled: Boolean) {
+        prefs.putLong(KEY_AUTOMATIC_CHECKS, if (enabled) 1L else 0L)
+        _automaticChecks.value = enabled
+        if (enabled) checkForUpdates()
+    }
 
     private val _state = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
     val state: StateFlow<AppUpdateState> = _state.asStateFlow()
@@ -207,16 +216,22 @@ class AppUpdateController internal constructor(
      */
     fun checkForUpdates(manual: Boolean = false) {
         val currentState = _state.value
-        if (currentState is AppUpdateState.Downloading || currentState is AppUpdateState.Verifying) {
+        if (!manual && (!_automaticChecks.value || _dialogVisible.value)) return
+        if (currentState is AppUpdateState.Downloading || currentState is AppUpdateState.Verifying ||
+            currentState is AppUpdateState.NeedsInstallPermission || currentState is AppUpdateState.ReadyToInstall
+        ) {
             if (manual) _dialogVisible.value = true
             return
         }
-        if (currentState is AppUpdateState.Checking) return
+        if (currentState is AppUpdateState.Checking) {
+            if (manual) _state.value = currentState.copy(manual = true)
+            return
+        }
 
         val now = System.currentTimeMillis()
         if (!manual) {
             val lastCheck = prefs.getLong(KEY_LAST_CHECK_MS, 0L)
-            if (now - lastCheck < AUTO_CHECK_INTERVAL_MS) return
+            if (now - lastCheck in 0L until AUTO_CHECK_INTERVAL_MS) return
         }
 
         val prevJob = synchronized(downloadLock) {
@@ -230,13 +245,18 @@ class AppUpdateController internal constructor(
             try {
                 _state.value = AppUpdateState.Checking(manual = manual)
                 val result = withContext(ioDispatcher) { fetchLatestRelease() }
+                val requested = (_state.value as? AppUpdateState.Checking)?.manual == true
+                if (!requested && !_automaticChecks.value) {
+                    _state.value = currentState
+                    return@launch
+                }
                 result.onSuccess { remote ->
                     prefs.putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis())
                     if (remote != null && AppUpdateHelper.isNewer(remote.version, currentVersionProvider())) {
                         _availableRelease.value = remote
                         _state.value = AppUpdateState.Available(remote)
                         val skipped = prefs.getString(KEY_SKIPPED_VERSION, null)
-                        if (manual || skipped != remote.version) {
+                        if (requested || skipped != remote.version) {
                             _dialogVisible.value = true
                         }
                     } else {
@@ -245,7 +265,8 @@ class AppUpdateController internal constructor(
                     }
                 }.onFailure { err ->
                     if (err is CancellationException) return@onFailure
-                    if (manual) {
+                    if (requested) {
+                        _dialogVisible.value = true
                         _state.value = AppUpdateState.Failed(
                             message = err.message ?: defaultCheckFailureMessage(),
                             release = _availableRelease.value,
@@ -302,8 +323,8 @@ class AppUpdateController internal constructor(
         deleteQuietly(snapshot.partFile)
     }
 
-    /** Stream-download the APK, verify its SHA-256 digest, and launch the system installer. */
-    fun downloadAndInstall(release: AndroidReleaseInfo) {
+    /** Stream-download the APK, verify its SHA-256 digest, and wait for a separate install request. */
+    fun downloadUpdate(release: AndroidReleaseInfo) {
         if (!AppUpdateHelper.isTrustedDownloadUrl(release.url)) {
             val snapshot = abortActiveDownload {
                 _state.value = AppUpdateState.Failed(
@@ -353,7 +374,7 @@ class AppUpdateController internal constructor(
                 }
                 if (!isCurrentGeneration(generation) || !coroutineContext.isActive) return@launch
                 if (cachedOk) {
-                    launchOrAskPermission(release, targetApk, generation)
+                    updateStateIfCurrent(generation, AppUpdateState.ReadyToInstall(release, targetApk))
                     return@launch
                 }
 
@@ -484,7 +505,7 @@ class AppUpdateController internal constructor(
 
                 downloadResult.onSuccess { apkFile ->
                     if (!isCurrentGeneration(generation) || !coroutineContext.isActive) return@onSuccess
-                    launchOrAskPermission(release, apkFile, generation)
+                    updateStateIfCurrent(generation, AppUpdateState.ReadyToInstall(release, apkFile))
                 }.onFailure { err ->
                     if (err is CancellationException || !isCurrentGeneration(generation) || !coroutineContext.isActive) {
                         return@onFailure
@@ -522,11 +543,11 @@ class AppUpdateController internal constructor(
         openPermissionSettingsAction()
     }
 
-    /** Resume launching the package installer after returning from Android Settings. */
+    /** Returning from system settings is not permission to start an install. */
     fun onActivityResumed() {
         val current = _state.value
         if (current is AppUpdateState.NeedsInstallPermission && canInstallPackages()) {
-            launchInstallerIntent(current.release, current.apkFile)
+            _state.value = AppUpdateState.ReadyToInstall(current.release, current.apkFile)
         }
     }
 
@@ -535,8 +556,8 @@ class AppUpdateController internal constructor(
         when (val current = _state.value) {
             is AppUpdateState.ReadyToInstall -> launchOrAskPermission(current.release, current.apkFile)
             is AppUpdateState.NeedsInstallPermission -> launchOrAskPermission(current.release, current.apkFile)
-            is AppUpdateState.Available -> downloadAndInstall(current.release)
-            is AppUpdateState.Failed -> current.release?.let { downloadAndInstall(it) } ?: checkForUpdates(manual = true)
+            is AppUpdateState.Available -> downloadUpdate(current.release)
+            is AppUpdateState.Failed -> current.release?.let { downloadUpdate(it) } ?: checkForUpdates(manual = true)
             else -> Unit
         }
     }
@@ -612,58 +633,21 @@ class AppUpdateController internal constructor(
         }
     }
 
-    private fun launchOrAskPermission(
-        release: AndroidReleaseInfo,
-        apkFile: File,
-        generation: Long? = null,
-    ) {
-        if (generation != null && !isCurrentGeneration(generation)) return
-        if (!canInstallPackages()) {
-            val needsPermission = AppUpdateState.NeedsInstallPermission(release, apkFile)
-            if (generation != null) {
-                updateStateIfCurrent(generation, needsPermission)
-            } else {
-                _state.value = needsPermission
-            }
+    private fun launchOrAskPermission(release: AndroidReleaseInfo, apkFile: File) {
+        if (!apkFile.isFile) {
+            _state.value = AppUpdateState.Available(release)
             return
         }
-        launchInstallerIntent(release, apkFile, generation)
-    }
-
-    private fun launchInstallerIntent(
-        release: AndroidReleaseInfo,
-        apkFile: File,
-        generation: Long? = null,
-    ) {
-        if (generation != null && !isCurrentGeneration(generation)) return
-        if (!apkFile.isFile) {
-            val available = AppUpdateState.Available(release)
-            if (generation != null) {
-                updateStateIfCurrent(generation, available)
-            } else {
-                _state.value = available
-            }
+        if (!canInstallPackages()) {
+            _state.value = AppUpdateState.NeedsInstallPermission(release, apkFile)
             return
         }
         launchInstaller(release, apkFile)
-            .onSuccess {
-                val ready = AppUpdateState.ReadyToInstall(release, apkFile)
-                if (generation != null) {
-                    updateStateIfCurrent(generation, ready)
-                } else {
-                    _state.value = ready
-                }
-            }
             .onFailure { err ->
-                val failed = AppUpdateState.Failed(
-                    message = err.message ?: if (KettuStrings.isChinese()) "无法拉起系统安装器。" else "Unable to launch package installer.",
+                _state.value = AppUpdateState.Failed(
+                    message = err.message ?: if (KettuStrings.isChinese()) "无法打开安装程序" else "Could not open installer",
                     release = release,
                 )
-                if (generation != null) {
-                    updateStateIfCurrent(generation, failed)
-                } else {
-                    _state.value = failed
-                }
             }
     }
 
@@ -706,6 +690,7 @@ class AppUpdateController internal constructor(
 
     companion object {
         private const val PREFS_NAME = "kettu_app_update_prefs"
+        private const val KEY_AUTOMATIC_CHECKS = "automatic_checks"
         private const val KEY_LAST_CHECK_MS = "last_check_ms"
         private const val KEY_SKIPPED_VERSION = "skipped_version"
         private const val AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L

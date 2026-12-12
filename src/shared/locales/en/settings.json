@@ -2395,7 +2395,7 @@
     "remote": "Paired devices, official or self-hosted relay, direct connections, port tunnels, file inbox, and host-wide file access.",
     "remote_web": "Paired devices, official or self-hosted relay, direct connections, port tunnels, file inbox, and host-wide file access on {{host}}.",
     "browser": "Built-in browser, desktop browser extension, sign-ins, and site access.",
-    "browserWeb": "Links in agents’ replies open in a new tab.",
+    "browserWeb": "Open the browser in a session’s side pane to watch and control pages on this computer.",
     "harnesses": "The programs agents run on: Claude Code, Codex and the rest. {{productName}} uses what is already on your computer, and installs a copy only when there is none.",
     "providers": "Connect third-party APIs or local proxies (such as Magpie, CLIProxy, or Ollama). Define them once for every agent on this computer; API keys stay encrypted in this computer’s keychain.",
     "providers_web": "Connect third-party APIs or local proxies on {{host}}. Define them once for every agent there; API keys stay encrypted on {{host}}.",

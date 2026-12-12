@@ -76,6 +76,10 @@ export function startAgentHost(control: ControlChannel<MainToHost, HostToMain>):
       ...(message.userAgent ? { userAgent: message.userAgent } : {}),
       accountId: message.accountId ?? null,
       canResolveSystemProxy: message.canResolveSystemProxy === true,
+      workspaceChromium:
+        process.platform === 'linux' &&
+        message.hasMainBrowser === false &&
+        message.isDesktopApp !== true,
       hasMainBrowser: message.hasMainBrowser === true,
       isDesktopApp: message.isDesktopApp === true,
       send,

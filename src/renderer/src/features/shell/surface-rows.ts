@@ -176,7 +176,7 @@ export function useSurfaceRows(panel: string, projectPath: string | null): Surfa
 
   const reasons: Record<SurfaceRowId, OffReason | null> = {
     terminal: !hasProject ? 'noProject' : terminal ? null : 'terminal',
-    browser: isWeb ? 'webBrowser' : browserSessionId ? null : 'firstMessage',
+    browser: browserSessionId && (!isWeb || sessionId) ? null : 'firstMessage',
     devices: !sessionId
       ? 'firstMessage'
       : remote

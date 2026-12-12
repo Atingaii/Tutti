@@ -3,8 +3,7 @@ import type { SectionDef } from './model'
 
 /**
  * What the web client's Settings leave out, by section and row: only what a browser cannot do.
- * The built-in browser runs in the desktop app, so only how links from agents open is left of
- * it; a page neither holds the app open nor starts at login, has no badge on a Dock or taskbar,
+ * The workspace browser uses a temporary profile on the host. A page neither holds the app open nor starts at login, has no badge on a Dock or taskbar,
  * and the browser zooms it itself. Of the web clients, only the hosted one signs in to a Tutti
  * account.
  */
@@ -12,7 +11,7 @@ const LEFT_OUT: Partial<Record<SectionDef['id'], readonly string[] | 'all'>> = {
   sync: 'all',
   devices: 'all',
   'computer-use': 'all',
-  browser: ['proxy', 'open-links-in', 'clear-data', 'allowed-sites'],
+  browser: ['proxy', 'clear-data'],
   ...(isHosted ? {} : { account: 'all' as const }),
   ...(isWorkspace ? { remote: 'all' as const, hosts: ['device-name', 'forget'] } : {}),
   // Tutti's cloud is switched on the computer itself.

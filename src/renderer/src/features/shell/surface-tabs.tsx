@@ -283,8 +283,11 @@ function useSurfaceKinds(panel: string, projectPath: string | null): SurfaceKind
         s.environment.android ||
         s.devices.some((device) => device.sessionId === sessionId)),
   )
-  // The browser runs in the desktop app, for another host's agents too; a web page has none.
-  return { terminal, browser: !isWeb && !!browserSessionId, devices: devices && !remote }
+  return {
+    terminal,
+    browser: !!browserSessionId && (!isWeb || !!sessionId),
+    devices: devices && !remote,
+  }
 }
 
 function controlOf(control: SurfaceControl | undefined): SurfaceItem['control'] {

@@ -1,4 +1,20 @@
 {
+  "workspace": {
+    "hint": "Pages run on this session’s computer. Watch {{name}} work or take over at any time. Closing all tabs clears sign-ins.",
+    "acting": "{{name}} is using the browser",
+    "you": "You have control",
+    "take": "Take over",
+    "hand": "Hand back",
+    "follow": "Follow agent",
+    "done": "Done",
+    "skip": "Skip",
+    "reconnecting": "Reconnecting to the browser…",
+    "preview": "Live page",
+    "input": "Type into the page",
+    "retry": "Retry",
+    "update": "Update Tutti on this computer in Settings → Computers.",
+    "install": "Install Chromium or Chrome on this computer and try again."
+  },
   "address": {
     "label": "Address",
     "placeholder": "Enter an address",

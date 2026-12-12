@@ -18,15 +18,12 @@ import {
   type SurfaceControl,
 } from '@shared/control'
 import { BrowserCdp, ToolFailure, waitFailure } from './cdp'
-import {
-  builtinBrowserTarget,
-  formatBrowserTargetsText,
-  type ExternalBrowserManager,
-} from './external'
+import { builtinBrowserTarget, formatBrowserTargetsText, NoBrowserWindowError } from './targets'
+import type { ExternalBrowserManager } from './external'
 import { listTabs, tabsText } from './tabs'
 import type { CdpTargetLike } from './transport'
 import { validateLocalUploadFiles, type ValidateUploadFilesOptions } from './upload'
-import { NoBrowserWindowError, type BrowserViews, type NavigateResult } from './views'
+import type { BrowserViews, NavigateResult } from './views'
 
 /** 单次文件上传审批令牌最长保留时长（覆盖审批卡等待窗口 + 重试缓冲）。 */
 const UPLOAD_APPROVAL_TTL_MS = SURFACE_ACCESS_WAIT_MS + 60_000
@@ -45,7 +42,30 @@ interface PendingUploadApproval {
 }
 
 export interface BrowserToolsDeps {
-  views: BrowserViews
+  views: Pick<
+    BrowserViews,
+    | 'setDriving'
+    | 'agentTab'
+    | 'load'
+    | 'backAndWait'
+    | 'reloadAndWait'
+    | 'resizeAgentTab'
+    | 'pointScale'
+    | 'steady'
+    | 'readyAgentTab'
+    | 'isReadOnly'
+    | 'hasWindow'
+    | 'allowTab'
+    | 'userTabFor'
+    | 'setProject'
+    | 'setOriginWait'
+    | 'agentTabs'
+    | 'agentSelectTab'
+    | 'closeTab'
+  > & {
+    tabContents(tabId: string): CdpTargetLike | null
+    agentNewTab(sessionId: string): string | null | Promise<string | null>
+  }
   /** Optional external desktop browser manager (Chrome 144+ native remote debugging). */
   external?: ExternalBrowserManager
   /** Who uses a page changed, so the pane, the label and the overlay draw it. */
@@ -549,7 +569,7 @@ export class BrowserTools {
       case 'new': {
         let created: string | null
         try {
-          created = views.agentNewTab(sessionId)
+          created = await views.agentNewTab(sessionId)
         } catch (caught) {
           if (caught instanceof NoBrowserWindowError) {
             throw new ToolFailure('unavailable', caught.message)

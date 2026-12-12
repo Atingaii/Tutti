@@ -96,7 +96,7 @@ function isHttpUrl(url: string): boolean {
 }
 
 function hasSessionTarget(sessionId: string | null): boolean {
-  if (isWeb || !sessionId) return false
+  if (!sessionId || (isWeb && isDraftBrowserSession(sessionId))) return false
   if (isDraftBrowserSession(sessionId)) {
     if (!hasSessionSidePanel(sessionId)) return false
     const view = useViewStore.getState()
@@ -128,7 +128,7 @@ export function openLinkIn(url: string, destination: LinkDestination, sessionId:
   window.tutti.browser
     .siteOpened(url)
     .catch((e: unknown) => console.warn(`Could not record the link's site: ${errorMessage(e)}`))
-  if (destination === 'session' && !isWeb && sessionId && hasSessionTarget(sessionId)) {
+  if (destination === 'session' && sessionId && hasSessionTarget(sessionId)) {
     if (isDraftBrowserSession(sessionId)) {
       void window.tutti.browser
         .openLink(sessionId, url)

@@ -170,8 +170,7 @@ export function useAddMenu({
           label: t('attachments.attachArtifact'),
           icon: <Glyph icon={StackStarIcon} />,
         },
-        // The session's (or New session draft's) own browser tab; the web client has none.
-        ...(!isWeb && browserPanel
+        ...(browserPanel && (!isWeb || hasPage)
           ? [
               {
                 id: 'screenshot',

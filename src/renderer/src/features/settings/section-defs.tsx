@@ -1407,7 +1407,7 @@ export function useBrowserSection(): SectionDef {
   const [allBrought, setAllBrought] = useState(false)
   const signIns = group('sign-ins', t('browser.groups.signIns'))
   const shownBrought = allBrought ? (brought ?? []) : (brought ?? []).slice(0, BROUGHT_SHOWN)
-  // Tutti's browser, which sign-ins are brought into, runs in the desktop app alone.
+  // Only desktop can import local sign-ins.
   const signInRows: RowDef[] = isWeb
     ? []
     : [
@@ -1493,8 +1493,7 @@ export function useBrowserSection(): SectionDef {
         />
       ),
     },
-    // The web client has no built-in browser, so no sites it allows.
-    ...(isWeb ? [] : (sites ?? [])).map((site): RowDef => ({
+    ...(sites ?? []).map((site): RowDef => ({
       id: `site-${site.origin}`,
       setting: 'browser.allowed-sites',
       item: { name: originLabel(site.origin) },
@@ -1506,7 +1505,6 @@ export function useBrowserSection(): SectionDef {
   return {
     id: 'browser',
     title: t('sections.browser'),
-    // The web client shows only the links rows: the built-in browser runs in the desktop app.
     description: isWeb ? t('pages.browserWeb') : t('pages.browser'),
     icon: Globe02Icon,
     rows,

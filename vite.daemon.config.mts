@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import { pageRuntime } from './tools/build/page-runtime'
 import { ssh2PureJs } from './tools/build/ssh2-pure-js'
-import { standaloneThirdPartyNotices } from './tools/build/third-party-notices'
+import { egoBrowserNotice, standaloneThirdPartyNotices } from './tools/build/third-party-notices'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const source = (file: string): string => fileURLToPath(new URL(file, import.meta.url))
@@ -50,7 +50,7 @@ export default defineConfig({
     noElectron(),
     ssh2PureJs(),
     pluginEngine(),
-    standaloneThirdPartyNotices(root, ['node-pty']),
+    standaloneThirdPartyNotices(root, ['node-pty'], [egoBrowserNotice(root)]),
     pageRuntime(source('src/shared/artifact-runtime/runtime.ts')),
   ],
   build: {

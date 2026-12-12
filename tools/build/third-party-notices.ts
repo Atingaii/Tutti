@@ -223,7 +223,17 @@ export function standaloneNotices(
   return [...dirs].map(readNotice)
 }
 
-/** The text of out/third-party-notices.txt: the notices sorted by name, each package once. */
+export function egoBrowserNotice(root: string): Notice {
+  const file = 'src/main/browser/ego/LICENSE'
+  return {
+    name: '@citrolabs/ego-browser',
+    version: 'aa6659cf',
+    license: 'MIT',
+    lines: [],
+    files: [{ name: file, text: readFileSync(path.join(root, file), 'utf8').trim() }],
+  }
+}
+
 export function renderNotices(notices: Notice[]): string {
   const unique = new Map(notices.map((notice) => [`${notice.name}@${notice.version}`, notice]))
   const sorted = [...unique.values()].sort(
@@ -272,7 +282,7 @@ export function thirdPartyNotices(root: string): () => Plugin {
         mkdirSync(out, { recursive: true })
         writeFileSync(
           path.join(out, 'third-party-notices.txt'),
-          renderNotices(collectNotices(root, bundled)),
+          renderNotices([...collectNotices(root, bundled), egoBrowserNotice(root)]),
         )
       },
     }

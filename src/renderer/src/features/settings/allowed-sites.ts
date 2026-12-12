@@ -4,7 +4,6 @@ import { originLabel } from '@shared/browser'
 import type { AllowedSites } from '@shared/ipc'
 import { toast } from '@renderer/components/ui/toast'
 import { errorMessage } from '@renderer/lib/host'
-import { isWeb } from '@renderer/lib/platform'
 import { useViewStore } from '@renderer/stores/view'
 
 /** A site agents may open without asking, the projects that allow it, and whether it is going. */
@@ -42,7 +41,7 @@ export function useAllowedSites(): {
 
   useEffect(() => {
     // 仅在浏览器设置页可见时才拉取允许列表，避免打开设置其他页面时并发触发无用 IPC。
-    if (isWeb || !shown) return
+    if (!shown) return
     let cancelled = false
     window.tutti.browser.allowedSites().then(
       (sites) => {

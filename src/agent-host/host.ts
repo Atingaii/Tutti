@@ -659,6 +659,7 @@ export interface HostOptions {
   resolveSystemProxy?: SystemProxyResolver
   /** 当前宿主主进程是否自带内置浏览器（桌面端为 true，无头 daemon 为 false）。 */
   hasMainBrowser?: boolean
+  workspaceChromium?: boolean
   /** True when hosted by the Electron desktop app; false/absent under the headless daemon. */
   isDesktopApp?: boolean
   /** Invoked as soon as the host instance is constructed, so IPC replies never deadlock startup. */
@@ -819,6 +820,8 @@ export class AgentHost {
   /** Ports keeping a project's git status live, by path key. */
   private readonly gitRetains = new GitRetains()
   /** Browser calls awaiting main's answer, by the id the call was given. */
+  private chromium?: import('./browser/workspace').WorkspaceBrowser
+  private chromiumStart?: Promise<import('./browser/workspace').WorkspaceBrowser>
   private readonly browserCalls = new Map<number, (answer: BrowserCallAnswer) => void>()
   private readonly deviceCalls = new Map<number, (answer: DeviceCallAnswer) => void>()
   private readonly terminalCalls = new Map<number, (answer: TerminalCallAnswer) => void>()
@@ -7384,7 +7387,47 @@ export class AgentHost {
   }
 
   /** Sends a browser call to main, which drives the page of the host's own windows. */
+  private startChromium() {
+    if (!this.chromiumStart)
+      this.chromiumStart = import('./browser/workspace')
+        .then(({ WorkspaceBrowser }) =>
+          WorkspaceBrowser.create(this.options.userDataPath, {
+            asked: ({ id, sessionId, origin }) =>
+              this.sessions.browserOriginAsked(sessionId, id, origin),
+            settled: ({ id, decision }) => this.browserOriginSettled(id, decision),
+            handedBack: (id, ms) => this.browserHandedBack(id, ms),
+            waiting: (callId, waiting) => this.artifactService.browserWaiting(callId, waiting),
+            tabs: (id, tabs) => this.browserTabsChanged(id, tabs),
+            ports: () =>
+              [
+                this.artifactService.listeningPort,
+                this.artifactService.externalListeningPort,
+              ].filter((n): n is number => n !== null),
+          }),
+        )
+        .then((browser) => {
+          this.chromium = browser
+          return browser
+        })
+        .catch((e) => {
+          this.chromiumStart = undefined
+          throw e
+        })
+    return this.chromiumStart
+  }
   private mainBrowserCall(request: BrowserCallRequest): Promise<BrowserCallAnswer> {
+    if (this.options.workspaceChromium) {
+      if (!this.sessions.browserSession(request.sessionId))
+        return Promise.resolve({
+          error: {
+            code: 'not_allowed',
+            message: 'A Tutti session is required to use the browser.',
+          },
+        })
+      return this.startChromium()
+        .then((browser) => browser.call(request))
+        .catch(() => ({ error: { code: 'unavailable', message: 'The browser could not start.' } }))
+    }
     // The tools' id travels to main unchanged, so its report of a site wait names the same call.
     const callId = request.callId
     return new Promise<BrowserCallAnswer>((resolve) => {
@@ -7412,6 +7455,10 @@ export class AgentHost {
   }
 
   private tellTurnEnded(page: string, target: Exclude<BrowserTarget, { kind: 'gone' }>): void {
+    if (target.kind === 'main' && this.options.workspaceChromium) {
+      this.chromium?.tools.turnEnded(page)
+      return
+    }
     if (target.kind === 'main')
       this.options.send({ type: 'host:browser-turn-ended', sessionId: page })
     else this.hub.send([target.portId], { type: 'browser.turnEnded', sessionId: page })
@@ -7935,6 +7982,7 @@ export class AgentHost {
       this.activityTimer = null
     }
     this.stopping ??= (async () => {
+      await this.chromiumStart?.then((browser) => browser.dispose()).catch(() => {})
       this.tasks.close()
       this.autofix.beginShutdown()
       await this.routines.shutdown()
@@ -9804,6 +9852,23 @@ export class AgentHost {
         }
         sessions.controlHandedBack(sessionId, 'browser', durationMs)
       },
+      'browser.workspaceSites': async ({ remove }, ctx) => {
+        if (!this.options.workspaceChromium || !ctx.device)
+          throw new HostError('unavailable', 'This computer does not offer a workspace browser.')
+        return (await this.startChromium()).sites(remove)
+      },
+      'browser.workspace': async ({ sessionId, action }, ctx) => {
+        if (!this.options.workspaceChromium || !ctx.device)
+          throw new HostError('unavailable', 'This computer does not offer a workspace browser.')
+        if (sessions.browserSession(sessionId) !== sessionId)
+          throw new HostError('not_found', 'Unknown browser session.')
+        sessions.assertUserWritable(sessionId)
+        try {
+          return await (await this.startChromium()).command(sessionId, action)
+        } catch (e) {
+          throw new HostError('unavailable', e instanceof Error ? e.message : 'Browser unavailable')
+        }
+      },
       'browser.tabs': ({ sessionId }) => {
         const page = sessions.browserSession(sessionId)
         return {
@@ -9819,7 +9884,8 @@ export class AgentHost {
         sessions.answerControlAsk(sessionId, entryId, outcome, fromDevice(device))
         const target = this.browserTurns.targetOf(sessionId)
         if (!target || target.kind === 'main') {
-          this.options.send({ type: 'host:browser-ask-answer', sessionId, outcome })
+          if (this.options.workspaceChromium) this.chromium?.tools.answerAsk(sessionId, outcome)
+          else this.options.send({ type: 'host:browser-ask-answer', sessionId, outcome })
         } else {
           this.hub.send([target.portId], { type: 'browser.askAnswered', sessionId, outcome })
         }
@@ -10025,7 +10091,15 @@ export class AgentHost {
           fromDevice(device),
         )
         if (owner === '') {
-          this.options.send({ type: 'host:browser-origin-decide', sessionId, requestId, decision })
+          if (this.options.workspaceChromium)
+            this.chromium?.answerOrigin(sessionId, requestId, decision)
+          else
+            this.options.send({
+              type: 'host:browser-origin-decide',
+              sessionId,
+              requestId,
+              decision,
+            })
         } else {
           this.hub.send([owner], { type: 'browser.originDecided', sessionId, requestId, decision })
         }

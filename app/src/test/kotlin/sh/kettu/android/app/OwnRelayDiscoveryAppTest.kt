@@ -218,7 +218,7 @@ class OwnRelayDiscoveryAppTest {
             describeAccountPairFailure("DevBox", AccountPairingFailure.UNREACHABLE, ownRelay = own),
         )
         assertEquals(
-            "Couldn't reach DevBox through the Kettu relay.",
+            "Couldn't reach DevBox through the Tutti relay.",
             describeAccountPairFailure("DevBox", AccountPairingFailure.HOST_OFFLINE, ownRelay = null),
         )
         assertEquals(
@@ -240,7 +240,7 @@ class OwnRelayDiscoveryAppTest {
         )
         assertTrue(dualBoth.canDiscover)
         assertEquals("Discoverable on relays", dualBoth.title)
-        assertFalse(dualBoth.subtitle.contains("Only with the Kettu relay"))
+        assertFalse(dualBoth.subtitle.contains("Only with the Tutti relay"))
 
         val dualOwnOnly = resolveHostDiscoverableStatus(
             isDualRelay = true,
@@ -260,7 +260,7 @@ class OwnRelayDiscoveryAppTest {
             currentChoice = HostSettings.RelayChoice.OFF,
         )
         assertFalse(dualNone.canDiscover)
-        assertFalse(dualNone.subtitle.contains("Only with the Kettu relay"))
+        assertFalse(dualNone.subtitle.contains("Only with the Tutti relay"))
 
         val legacyOwn = resolveHostDiscoverableStatus(
             isDualRelay = false,

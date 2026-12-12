@@ -368,7 +368,7 @@ class ThreadStateTest {
             // 持续高频写入推迟静默防抖，但达到 maxWaitMillis 后立即允许落盘
             val threadFile = File(File(File(tempDir, DeviceCache.hashId("host-1")), "threads"), "${DeviceCache.hashId("s-stream")}.json")
             assertTrue(threadFile.isFile)
-            val mtimeBefore = threadFile.lastModified()
+            assertEquals(20_000L, threadFile.lastModified())
 
             clock.set(30_000L)
             cache.save(thread, hostId = "host-1", savedAtMillis = 30_000L)
@@ -376,7 +376,8 @@ class ThreadStateTest {
             clock.set(30_500L)
             cache.save(thread, hostId = "host-1", savedAtMillis = 30_500L)
             val deadline = System.currentTimeMillis() + 2_000L
-            while (threadFile.lastModified() == mtimeBefore && System.currentTimeMillis() < deadline) {
+            // The atomic move precedes setting the saved timestamp.
+            while (threadFile.lastModified() != 30_500L && System.currentTimeMillis() < deadline) {
                 Thread.sleep(15L)
             }
             assertEquals(30_500L, threadFile.lastModified())

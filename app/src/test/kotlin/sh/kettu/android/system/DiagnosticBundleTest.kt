@@ -188,11 +188,11 @@ class DiagnosticBundleTest {
             formatReportFailure(AccountServiceException("invalid_request", "bad zip", 400)),
         )
         assertEquals(
-            "Couldn't reach Kettu. Try again.",
+            "Couldn't reach Tutti. Try again.",
             formatReportFailure(AccountNetworkException("timeout")),
         )
         assertEquals(
-            "Sign in to Kettu under You to send a report from this device.",
+            "Sign in to Tutti under You to send a report from this device.",
             formatReportFailure(AccountNotSignedInException()),
         )
         val hostSignedOut = formatReportFailure(ReportNotSubmittedException("signed_out"), hostName = "Mac Studio")

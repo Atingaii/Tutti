@@ -263,10 +263,10 @@ class ConnectionRelayP0AppTest {
         val noLan = PairingCode.create(hostKey, secret, emptyList(), dualRelay)
         val withLan = PairingCode.create(hostKey, secret, listOf(DirectAddress("192.168.1.10", 43210)), dualRelay)
 
-        assertEquals("Kettu relay and relay.example.com:7443", describePairingCodeRoute(noLan))
+        assertEquals("Tutti relay and relay.example.com:7443", describePairingCodeRoute(noLan))
         assertTrue(describePairingCodeRoute(withLan).contains("relay.example.com:7443"))
         assertEquals(
-            "This computer belongs to a different Kettu account.",
+            "This computer belongs to a different Tutti account.",
             describeAccountPairFailure("Mac Studio", AccountPairingFailure.WRONG_ACCOUNT),
         )
     }

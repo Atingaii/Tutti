@@ -410,6 +410,7 @@ class RemoteChannelReconnectTest {
         val monoClock = AtomicLong(1_000L)
         val connectionCount = AtomicInteger(0)
         val answerPings = AtomicBoolean(true)
+        val secondSessionReady = CompletableDeferred<Unit>()
         val firstPingReceived = CompletableDeferred<Unit>()
         val serverJobs = Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
 
@@ -439,6 +440,7 @@ class RemoteChannelReconnectTest {
                         sendJson(sMem, ch, welcomeJson(resumeToken = "tok_$idx", resumedRequest = resumed))
                         while (true) {
                             val msg = ch.open(sMem.receive()) as NoiseChannel.Message.Json
+                            if (idx == 2 && msg.value.str("type") == "pace") secondSessionReady.complete(Unit)
                             if (msg.value.str("type") == "ping") {
                                 if (idx == 2) firstPingReceived.complete(Unit)
                                 if (answerPings.get()) sendJson(sMem, ch, pongMessage())
@@ -464,7 +466,8 @@ class RemoteChannelReconnectTest {
             channel.setForeground(true)
 
             withTimeout(15_000L) {
-                while (connectionCount.get() < 2) delay(15L)
+                // A quiet resume can stay Online until the new handshake finishes.
+                secondSessionReady.await()
                 channel.connectionState.first { it is ConnectionState.Online }
             }
 

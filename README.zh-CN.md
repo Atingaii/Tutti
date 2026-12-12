@@ -30,7 +30,7 @@ _图中为 Tutti 网页工作台的示例会话。点击左侧的「支付回调
 
 macOS 和 Windows 客户端可以直接使用本机智能体和终端。在左下角账号菜单选择「登录」，用同一个 Tutti 账号即可看到网页版已绑定的 Linux 电脑，无需重新配对。注册和找回密码会在系统浏览器中打开。桌面版为预览版，macOS 使用临时签名，未经 Apple 公证，Windows 安装包没有代码签名。
 
-使用 **Tutti 网页版**，或[下载安卓版（Android 8.0 及以上）](https://tutti.sparkon.cn/workspace/android/Tutti-1.0.0.apk)。使用同一个账号登录，各端会显示相同的 Linux 电脑，无需重新配对。[安卓源码](https://tutti.sparkon.cn/workspace/android/Tutti-1.0.0-source.tar.gz) · [SHA-256 校验值](https://tutti.sparkon.cn/workspace/android/SHA256SUMS)
+使用 **Tutti 网页版**，或[下载安卓版（Android 8.0 及以上）](https://tutti.sparkon.cn/workspace/android/Tutti-1.0.1.apk)。使用同一个账号登录，各端会显示相同的 Linux 电脑，无需重新配对。[安卓源码](https://tutti.sparkon.cn/workspace/android/Tutti-1.0.1-source.tar.gz) · [SHA-256 校验值](https://tutti.sparkon.cn/workspace/android/SHA256SUMS)
 
 1. [注册账号](https://tutti.sparkon.cn/register)，填写邮箱、邮箱验证码和密码，用户名选填。登录时可以用邮箱或用户名，密码相同。
 2. 打开 **设置 → 电脑**，在 **添加电脑** 一栏生成一次性命令。用普通用户在运行智能体的 Linux 电脑上执行这条命令。请勿将命令发给他人。
@@ -58,7 +58,7 @@ macOS 和 Windows 客户端可以直接使用本机智能体和终端。在左�
 
 ## 客户端更新
 
-下一版原生客户端可在 **设置 → 关于** 手动检查更新，也可以单独关闭这台设备的后台检查。应用运行时，macOS 和 Windows 在启动后及每小时检查一次，安卓每 6 小时检查一次。发现新版只会提示，由你决定是否下载、何时安装。macOS 预览版下载后会打开安装镜像，由你在访达中完成安装。
+原生客户端可在 **设置 → 关于** 手动检查更新，也可以单独关闭这台设备的后台检查。应用运行时，macOS 和 Windows 在启动后及每小时检查一次，安卓每 6 小时检查一次。发现新版只会提示，由你决定是否下载、何时安装。macOS 预览版下载后会打开安装镜像，由你在访达中完成安装。
 
 这个选项不影响 Linux 后台服务和智能体的更新。
 

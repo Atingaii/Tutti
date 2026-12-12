@@ -15,6 +15,10 @@ on:
         description: Full commit SHA on the android branch (leave empty for desktop only)
         type: string
         required: false
+      android_only:
+        description: Run only Android for the specified commit
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,9 +28,9 @@ env:
 
 jobs:
   android:
-    if: ${{ inputs.android_commit != '' && !inputs.compile_only }}
+    if: ${{ inputs.android_only || (inputs.android_commit != '' && !inputs.compile_only) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,16 +43,26 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$REVISION"
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          grep -Fqx "        versionName = \"$VERSION\"" app/build.gradle.kts
+          grep -Eq "^[[:space:]]*versionName[[:space:]]*=[[:space:]]*\"${VERSION//./[.]}\"$" app/build.gradle.kts
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
           cache: gradle
+      # The two Compose variants can exhaust the Kotlin daemon when compiled together.
+      - name: Limit Android compilation to one worker
+        run: |
+          mkdir -p ~/.gradle
+          cat >> ~/.gradle/gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8
+          org.gradle.workers.max=1
+          org.gradle.parallel=false
+          kotlin.compiler.execution.strategy=in-process
+          EOF
       - name: Test the Android protocol
-        run: ./gradlew :kettu-kit:test --no-parallel
-      - name: Test and build the app
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug :app:assembleRelease --no-parallel --max-workers=2
+        run: ./gradlew :kettu-kit:test
+      - name: Build the release APK
+        run: ./gradlew :app:assembleRelease
       # The release key stays on the signing host.
       - uses: actions/upload-artifact@v7
         with:
@@ -56,7 +70,12 @@ jobs:
           path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
           compression-level: 0
+      - name: Run app tests and verify the debug build
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
+      - name: Run Android lint
+        run: ./gradlew :app:lintDebug
   verify:
+    if: ${{ !inputs.android_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -72,7 +91,7 @@ jobs:
       - run: pnpm build
       - run: pnpm test
   compile:
-    if: inputs.compile_only
+    if: inputs.compile_only && !inputs.android_only
     strategy:
       fail-fast: false
       matrix:
@@ -91,7 +110,7 @@ jobs:
         env:
           MAIN_VITE_UPDATE_MODE: ${{ runner.os == 'macOS' && 'link' || 'install' }}
   package:
-    if: ${{ !inputs.compile_only }}
+    if: ${{ !inputs.compile_only && !inputs.android_only }}
     strategy:
       fail-fast: false
       matrix:

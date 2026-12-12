@@ -1,0 +1,64 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 2 ]; then
+  printf '%s\n' 'Usage: tools/workspace/pack.sh <origin> <web-root>' >&2
+  exit 2
+fi
+
+origin=$1
+target=$2
+node --input-type=module - "$origin" <<'JS'
+const text = process.argv[2]
+const url = URL.parse(text)
+if (
+  url?.origin !== text ||
+  !/^https?:\/\/[a-z0-9.-]+(?::[0-9]{1,5})?$/.test(text) ||
+  (url.protocol !== 'https:' && url.hostname !== '127.0.0.1')
+) {
+  throw new Error('Specify an HTTPS origin or an HTTP loopback origin')
+}
+JS
+
+cd "$(dirname "$0")/../.."
+mkdir -p "$target"
+target=$(cd "$target" && pwd -P)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+mkdir -p "$work/bin" "$work/daemon" "$target/workspace"
+install -m 755 tools/daemon/kettu.sh "$work/bin/kettu"
+cp -R out/daemon/. "$work/daemon/"
+install -m 644 tools/usage/update-prices.mjs "$work/daemon/update-prices.mjs"
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "$work/daemon.tar.gz" -C "$work" bin daemon
+hash=$(sha256sum "$work/daemon.tar.gz" | cut -d ' ' -f1)
+install -m 644 "$work/daemon.tar.gz" "$target/workspace/daemon-$hash.tar.gz"
+key=${KETTU_WORKSPACE_SIGNING_KEY:-}
+public=
+signing_openssl() {
+  if [ "${KETTU_WORKSPACE_SIGN_AS_ROOT:-}" = 1 ]; then
+    sudo -n openssl "$@"
+  else
+    openssl "$@"
+  fi
+}
+if [ -n "$key" ]; then
+  test -f "$work/daemon/workspace-update.cjs"
+  signing_openssl pkey -in "$key" -pubout -outform DER >"$work/public.der"
+  public=$(openssl base64 -A -in "$work/public.der")
+  case "$public" in MCowBQYDK2VwAyEA*) ;; *) echo 'Use an Ed25519 signing key' >&2; exit 1 ;; esac
+fi
+sed -e "s|@WORKSPACE_ORIGIN@|$origin|" -e "s|@WORKSPACE_DAEMON_SHA256@|$hash|" \
+  -e "s|@WORKSPACE_UPDATE_KEY@|$public|" -e "s|@WORKSPACE_REVISION@|$(date +%s)|" \
+  tools/workspace/install.sh >"$work/install.sh"
+if [ -n "$key" ]; then
+  signing_openssl pkeyutl -sign -rawin -inkey "$key" -in "$work/install.sh" >"$work/signature"
+  openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey "$work/public.der" \
+    -in "$work/install.sh" -sigfile "$work/signature" >/dev/null
+  install -m 644 "$work/signature" "$target/workspace/install.sh.sig"
+fi
+install -m 644 "$work/install.sh" "$target/workspace/install.sh"
+if [ -d out/web-workspace ]; then cp -R out/web-workspace/. "$target/"; fi
+printf '%s\n' "$target/workspace/daemon-$hash.tar.gz"

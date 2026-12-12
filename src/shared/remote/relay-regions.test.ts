@@ -1,0 +1,1181 @@
+import { createPrivateKey, sign } from 'node:crypto'
+import { describe, expect, it } from 'vitest'
+import vectors from './relay-vectors.json'
+import {
+  REGION_KEYS,
+  RegionSerial,
+  fastestRegions,
+  hostRegions,
+  isPin,
+  localizedRegionName,
+  parseRegionNames,
+  parseRegionPayload,
+  parseRelayPrefer,
+  parseRelayPreference,
+  parseRelayRegions,
+  rankRegions,
+  regionKeys,
+  regionOrigin,
+  resolveOfficialRelaySelection,
+  selectBulkRegions,
+  serializeRelayPreference,
+  sortOfficialRelayNodes,
+  verifyRegionList,
+  type ListedRegion,
+  type RegionList,
+} from './relay-regions'
+import { decodeRelayBytes } from './relay'
+import { DeviceRegions, RegionSource, RegionTimes } from './region-source'
+import { parseRelayRegionStatuses, parseRelayStatuses } from './relay-host'
+import { RelayStats, localDay, reportBody } from './relay-report'
+import { relayReport, relaySummary } from './status'
+
+const { regions: v } = vectors
+const KEYS = { ...REGION_KEYS, [v.key.id]: v.key.publicKey }
+const MAIN = v.main
+
+async function list(): Promise<RegionList> {
+  return (await verifyRegionList(v.signed, MAIN, KEYS))!
+}
+
+describe('the signed region list', () => {
+  it('ships the current and the next key, each an Ed25519 public key', () => {
+    expect(Object.keys(REGION_KEYS)).toEqual(['r1', 'r2'])
+    for (const key of Object.values(REGION_KEYS)) expect(decodeRelayBytes(key)?.length).toBe(32)
+  })
+
+  it('verifies a list signed with a key it knows, and reads it', async () => {
+    expect(await verifyRegionList(v.signed, MAIN, KEYS)).toEqual(v.list)
+  })
+
+  it('refuses a list from an unknown key, with a bad signature or a changed payload', async () => {
+    // The test key is no built-in one.
+    expect(await verifyRegionList(v.signed, MAIN)).toBeNull()
+    for (const signed of Object.values(v.refused)) {
+      expect(await verifyRegionList(signed, MAIN, KEYS)).toBeNull()
+    }
+    expect(await verifyRegionList({ ...v.signed, key: 'toString' }, MAIN, KEYS)).toBeNull()
+    expect(await verifyRegionList({ ...v.signed, payload: 7 }, MAIN, KEYS)).toBeNull()
+  })
+
+  it('takes a region at an IP address only with a pin, over https with its port given', async () => {
+    const kept = (await verifyRegionList(v.regionRules.signed, MAIN, KEYS))!
+    expect(kept.regions.map((region) => region.id)).toEqual(v.regionRules.kept)
+    expect(kept.stun).toEqual(v.regionRules.stun)
+    const pin = v.list.regions[1]!.pin!
+    expect(isPin(pin)).toBe(true)
+    expect(regionOrigin('https://203.0.113.7:7443/', pin, MAIN)).toBe('https://203.0.113.7:7443')
+    expect(regionOrigin('https://[2001:db8::7]:7443', pin, MAIN)).toBe('https://[2001:db8::7]:7443')
+    expect(regionOrigin('https://203.0.113.7', pin, MAIN)).toBeNull()
+    expect(regionOrigin('https://203.0.113.7:7443', null, MAIN)).toBeNull()
+    expect(regionOrigin('https://hk.relay.kettu.sh:7443', pin, MAIN)).toBeNull()
+    expect(regionOrigin('https://hk.relay.kettu.sh', null, MAIN)).toBe('https://hk.relay.kettu.sh')
+    expect(regionOrigin('https://relay.example.com', null, MAIN)).toBeNull()
+    // A development relay vouches for no domain region; a pinned one is still taken.
+    expect(regionOrigin('https://203.0.113.7:7443', pin, 'http://localhost:8798')).not.toBeNull()
+  })
+
+  it('takes no lower serial than the newest it saw, and an equal one from another place', async () => {
+    const serial = new RegionSerial()
+    const lower = (await verifyRegionList(v.lowerSerial, MAIN, KEYS))!
+    expect(serial.take((await list()).serial)).toBe(true)
+    expect(serial.take(lower.serial)).toBe(false)
+    expect(serial.take(42)).toBe(true)
+    expect(serial.current).toBe(42)
+  })
+
+  it('adds development keys only as well-formed id=key pairs, and never for the project relay', () => {
+    const local = 'http://relay.kettu.localhost:8798'
+    const pair = `${v.key.id}=${v.key.publicKey}`
+    expect(regionKeys(local, `${pair}, bad=AAAA, =x`)).toEqual({
+      ...REGION_KEYS,
+      t1: v.key.publicKey,
+    })
+    expect(regionKeys(local, undefined)).toEqual(REGION_KEYS)
+    for (const main of [
+      'https://relay.kettu.sh',
+      'https://relay.kettu.sh/',
+      'https://relay.kettu.sh.',
+    ]) {
+      expect(regionKeys(main, `r1=${v.key.publicKey}`)).toEqual(REGION_KEYS)
+    }
+  })
+})
+
+describe('the regions a host signs in to', () => {
+  const region = (id: string, extra: Partial<ListedRegion> = {}): ListedRegion => ({
+    id,
+    name: id,
+    country: null,
+    url: `https://${id}.relay.kettu.sh`,
+    pin: null,
+    state: 'active',
+    ...extra,
+  })
+
+  it('signs in to the main relay and the first two active regions of its own list', async () => {
+    const own = await list()
+    expect(hostRegions({ main: MAIN, own, preferred: [] })).toEqual([
+      { id: 'main', url: MAIN },
+      { id: 'hk-1', url: 'https://hk-1.relay.kettu.sh', name: 'Hong Kong' },
+      {
+        id: 'sh-1',
+        url: 'https://203.0.113.7:7443',
+        name: 'Shanghai',
+        pin: v.list.regions[1]!.pin,
+      },
+    ])
+  })
+
+  it("adds its devices' preferred regions, at most 8 in all, never a probe or a draining one", async () => {
+    const own = await list()
+    const preferred = [
+      region('tyo-1'),
+      region('hk-1', { url: 'https://hk-1.relay.kettu.sh' }),
+      region('probe-1', { state: 'probe' }),
+      region('gone'),
+      ...['a', 'b', 'c', 'd', 'e', 'f'].map((id) => region(id)),
+    ]
+    const picked = hostRegions({
+      main: MAIN,
+      own,
+      preferred,
+      draining: new Set(['https://gone.relay.kettu.sh']),
+    })
+    expect(picked.map((r) => r.id)).toEqual(['main', 'hk-1', 'sh-1', 'tyo-1', 'a', 'b', 'c', 'd'])
+  })
+
+  it('passes over a draining region of its own list for the next one', async () => {
+    const own = await list()
+    const picked = hostRegions({
+      main: MAIN,
+      own,
+      preferred: [],
+      draining: new Set(['https://hk-1.relay.kettu.sh']),
+    })
+    expect(picked.map((r) => r.id)).toEqual(['main', 'sh-1'])
+  })
+
+  it('ranks automatic own-list picks by measured hostRtt ascending when proxy GeoIP order is skewed', () => {
+    const own: RegionList = {
+      serial: 1,
+      issuedAt: 1000,
+      place: { country: 'US', asn: null },
+      regions: [
+        region('main', { url: MAIN }),
+        region('la-1'),
+        region('hk-1'),
+        region('sh-1'),
+        region('gz-1'),
+        region('probe-1', { state: 'probe' }),
+      ],
+      stun: [],
+    }
+    const rtts: Record<string, number | null> = {
+      'la-1': 220,
+      'hk-1': 180,
+      'sh-1': 36,
+      'gz-1': 28,
+      'probe-1': 5,
+    }
+    const picked = hostRegions({
+      main: MAIN,
+      own,
+      preferred: [],
+      hostRtt: (r) => rtts[r.id] ?? null,
+    })
+    expect(picked.map((r) => r.id)).toEqual(['main', 'gz-1', 'sh-1'])
+
+    // Known RTTs rank ahead of unmeasured ones; ties preserve list order.
+    const partial: Record<string, number | null> = { 'gz-1': 40 }
+    expect(
+      hostRegions({
+        main: MAIN,
+        own,
+        preferred: [],
+        hostRtt: (r) => partial[r.id] ?? null,
+      }).map((r) => r.id),
+    ).toEqual(['main', 'gz-1', 'la-1'])
+  })
+
+  it('ignores legacy host selected regions so automatic planning never blocks device preferences', () => {
+    const own: RegionList = {
+      serial: 1,
+      issuedAt: 1000,
+      place: { country: 'CN', asn: 4134 },
+      regions: [
+        region('main', { url: MAIN }),
+        region('bj-1'),
+        region('sh-1'),
+        region('gz-1'),
+        region('hk-1'),
+        region('probe-1', { state: 'probe' }),
+        ...['r1', 'r2', 'r3', 'r4', 'r5', 'r6'].map((id) => region(id)),
+      ],
+      stun: [],
+    }
+    // Even when legacy `selected` is passed, planning stays purely automatic: main + fastest
+    // OWN_REGIONS + device preferred regions up to MAX_REGIONS.
+    const picked = hostRegions({
+      main: MAIN,
+      own,
+      preferred: [region('gz-1'), region('bj-1')],
+      draining: new Set(['https://bj-1.relay.kettu.sh']),
+      hostRtt: (r) => (r.id === 'hk-1' ? 10 : r.id === 'sh-1' ? 20 : 90),
+      selected: ['r1', 'r2'],
+    })
+    expect(picked.map((r) => r.id)).toEqual(['main', 'hk-1', 'sh-1', 'gz-1'])
+
+    // Caps total regions at MAX_REGIONS (8 including main).
+    const capped = hostRegions({
+      main: MAIN,
+      own,
+      preferred: ['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'gz-1'].map((id) => region(id)),
+      hostRtt: (r) => (r.id === 'hk-1' ? 10 : r.id === 'sh-1' ? 20 : 90),
+    })
+    expect(capped.map((r) => r.id)).toEqual(['main', 'hk-1', 'sh-1', 'r1', 'r2', 'r3', 'r4', 'r5'])
+  })
+})
+
+describe('RegionSource fallback fetching', () => {
+  it('falls back to cached regional nodes with verified pins and rejects forged fallback lists', async () => {
+    const SH = 'https://203.0.113.7:7443'
+    const HK = 'https://hk-1.relay.kettu.sh'
+    const PIN = v.list.regions[1]!.pin!
+    const requests: { url: string; etag: string | null; pin?: string }[] = []
+    let changed = 0
+    const source = new RegionSource({
+      main: MAIN,
+      keys: KEYS,
+      fallbackUrls: () => [{ url: HK }, { url: SH, pin: PIN }],
+      fetchList: async (url, etag, pin) => {
+        requests.push({ url, etag, pin })
+        if (url.startsWith(MAIN)) throw new Error('main blocked')
+        if (url.startsWith(HK)) {
+          // Return an invalid signature from the first fallback: must be rejected.
+          return { status: 200, etag: null, body: v.refused.badSignature }
+        }
+        return { status: 200, etag: '"42"', body: v.signed }
+      },
+      changed: () => {
+        changed++
+      },
+      log: () => {},
+    })
+    source.start()
+    await source.refresh()
+    source.stop()
+
+    expect(requests).toEqual([
+      { url: `${MAIN}/v1/regions`, etag: null, pin: undefined },
+      { url: `${HK}/v1/regions`, etag: null, pin: undefined },
+      { url: `${SH}/v1/regions`, etag: null, pin: PIN },
+    ])
+    expect(source.list).toEqual(v.list)
+    expect(changed).toBe(1)
+  })
+})
+
+describe('RelayPreference parsing and serialization', () => {
+  it('parses and serializes automatic, official, and own relay preferences', () => {
+    expect(parseRelayPreference('auto')).toEqual({ kind: 'automatic' })
+    expect(parseRelayPreference('')).toEqual({ kind: 'automatic' })
+    expect(parseRelayPreference(null)).toEqual({ kind: 'automatic' })
+    expect(parseRelayPreference(42)).toEqual({ kind: 'automatic' })
+
+    expect(parseRelayPreference('official:gz-1')).toEqual({ kind: 'official', id: 'gz-1' })
+    expect(parseRelayPreference('official:main')).toEqual({ kind: 'official', id: 'main' })
+    expect(parseRelayPreference('official:BAD_ID')).toEqual({ kind: 'automatic' })
+    expect(parseRelayPreference('official:')).toEqual({ kind: 'automatic' })
+
+    expect(parseRelayPreference('own:https://relay.example.com')).toEqual({
+      kind: 'own',
+      origin: 'https://relay.example.com',
+    })
+    expect(parseRelayPreference('own:https://relay.example.com:8443/')).toEqual({
+      kind: 'own',
+      origin: 'https://relay.example.com:8443',
+    })
+    expect(parseRelayPreference('own:https://relay.example.com/extra')).toEqual({
+      kind: 'automatic',
+    })
+    expect(parseRelayPreference('own:https://user:pass@relay.example.com')).toEqual({
+      kind: 'automatic',
+    })
+    expect(parseRelayPreference('own:ftp://relay.example.com')).toEqual({ kind: 'automatic' })
+    expect(parseRelayPreference('unknown:gz-1')).toEqual({ kind: 'automatic' })
+
+    expect(serializeRelayPreference({ kind: 'automatic' })).toBe('auto')
+    expect(serializeRelayPreference({ kind: 'official', id: 'sh-1' })).toBe('official:sh-1')
+    expect(serializeRelayPreference({ kind: 'official', id: 'INVALID' })).toBe('auto')
+    expect(serializeRelayPreference({ kind: 'own', origin: 'https://relay.example.com/' })).toBe(
+      'own:https://relay.example.com',
+    )
+    expect(serializeRelayPreference({ kind: 'own', origin: 'not a url' })).toBe('auto')
+  })
+})
+
+describe('the channel messages for regions', () => {
+  const { channel } = vectors
+
+  it('reads each side’s message and refuses the rest', () => {
+    for (const value of channel.regions.valid) expect(parseRelayRegions(value)).toEqual(value)
+    for (const value of channel.regions.invalid) expect(parseRelayRegions(value)).toBeNull()
+    for (const value of channel.prefer.valid) expect(parseRelayPrefer(value)).toEqual(value)
+    for (const value of channel.prefer.invalid) expect(parseRelayPrefer(value)).toBeNull()
+  })
+
+  it("ranks a host's regions by both legs, those with an unknown leg last", async () => {
+    const own = await list()
+    const message = parseRelayRegions(channel.regions.valid[0])!
+    const legs = message.regions.map(({ id, rtt }) => {
+      const listed = own.regions.find((r) => r.id === id)!
+      return { id, url: listed.url, ...(listed.pin ? { pin: listed.pin } : {}), hostRtt: rtt }
+    })
+    const device = channel.regions.ranked.device as Record<string, number>
+    const ranked = rankRegions(legs, (r) => device[r.url] ?? null)
+    expect(ranked.map((r) => r.id)).toEqual(channel.regions.ranked.order)
+    expect(ranked.map((r) => r.rtt)).toEqual(channel.regions.ranked.rtt)
+    expect(ranked[2]!.pin).toBe(v.list.regions[1]!.pin)
+  })
+
+  it('prefers the two fastest active regions, leaving out pinned ones in a browser', async () => {
+    const own = await list()
+    const rtts: Record<string, number> = { 'tyo-2': 1, 'sh-1': 5, 'hk-1': 20, main: 30 }
+    const rtt = (r: ListedRegion): number | null => rtts[r.id] ?? null
+    expect(fastestRegions(own, rtt, { pinned: true })).toEqual(['sh-1', 'hk-1'])
+    expect(fastestRegions(own, rtt, { pinned: false })).toEqual(['hk-1', 'main'])
+  })
+})
+
+describe('the daily round trip report', () => {
+  const { report } = vectors
+  const at = (day: string, hour = 12): number => {
+    const [y, m, d] = day.split('-').map(Number) as [number, number, number]
+    return new Date(y, m - 1, d, hour).getTime()
+  }
+
+  it('reports the median and the 90th percentile by nearest rank, null for a region never timed', () => {
+    const stats = {
+      day: report.body.day,
+      regions: {
+        'hk-1': { rtts: report.rtts, connects: 12, failures: 1 },
+        'sh-1': { rtts: [], connects: 0, failures: 3 },
+      },
+      p2p: { attempts: 0, opened: 0 },
+    }
+    expect(reportBody(stats, 'desktop')).toEqual(report.body)
+  })
+
+  it('is due once the day is over, once a local day, and only for the day before', () => {
+    let now = at('2026-11-14')
+    let saved: unknown = null
+    const stats = new RelayStats({ save: (state) => (saved = state), now: () => now })
+    for (const rtt of report.rtts) stats.sample('hk-1', rtt)
+    for (let i = 0; i < 12; i++) stats.connected('hk-1', true)
+    stats.connected('hk-1', false)
+    for (let i = 0; i < 3; i++) stats.connected('sh-1', false)
+    expect(stats.due('desktop')).toBeNull()
+
+    now = at('2026-11-15', 9)
+    expect(stats.due('desktop')).toEqual(report.body)
+    stats.sent(report.body.day)
+    expect(stats.due('desktop')).toBeNull()
+    expect(saved).not.toBeNull()
+
+    // A day counted, then nothing until two days later: that day is no longer the day before.
+    stats.sample('hk-1', 40)
+    now = at('2026-11-17')
+    expect(stats.due('desktop')).toBeNull()
+    expect(localDay(now)).toBe('2026-11-17')
+  })
+
+  it('counts no region whose id is not one', () => {
+    const now = at('2026-11-14')
+    const stats = new RelayStats({ save: () => {}, now: () => now })
+    stats.sample('Not An Id', 40)
+    stats.sample('hk-1', 40)
+    const later = new RelayStats({
+      state: {
+        current: null,
+        pending: { day: '2026-11-13', regions: {}, p2p: { attempts: 0, opened: 0 } },
+        sentOn: null,
+      },
+      save: () => {},
+      now: () => now,
+    })
+    expect(later.due('daemon')).toBeNull()
+  })
+})
+
+describe('parseRelayStatuses', () => {
+  it('保留合法的区域名称并拒绝包含控制字符的名称', () => {
+    expect(
+      parseRelayStatuses([
+        { id: 'main', url: MAIN, connection: { state: 'connected' } },
+        {
+          id: 'sh-1',
+          url: 'https://203.0.113.7:7443',
+          name: 'Shanghai',
+          names: { en: 'Shanghai', 'zh-CN': '上海' },
+          connection: { state: 'connected' },
+        },
+      ]),
+    ).toEqual([
+      { id: 'main', url: MAIN, connection: { state: 'connected' } },
+      {
+        id: 'sh-1',
+        url: 'https://203.0.113.7:7443',
+        name: 'Shanghai',
+        names: { en: 'Shanghai', 'zh-CN': '上海' },
+        connection: { state: 'connected' },
+      },
+    ])
+    expect(
+      parseRelayStatuses([
+        {
+          id: 'sh-1',
+          url: 'https://203.0.113.7:7443',
+          name: 'bad\nname',
+          connection: { state: 'connected' },
+        },
+      ]),
+    ).toBeNull()
+    expect(
+      parseRelayStatuses([
+        {
+          id: 'sh-1',
+          url: 'https://203.0.113.7:7443',
+          name: 'Shanghai',
+          names: { bad_locale: '上海' },
+          connection: { state: 'connected' },
+        },
+      ]),
+    ).toBeNull()
+  })
+
+  it('preserves optional measured rtt and parses standby RelayRegionStatus lists', () => {
+    expect(
+      parseRelayStatuses([{ id: 'main', url: MAIN, connection: { state: 'connected' }, rtt: 42 }]),
+    ).toEqual([{ id: 'main', url: MAIN, connection: { state: 'connected' }, rtt: 42 }])
+    expect(
+      parseRelayStatuses([{ id: 'main', url: MAIN, connection: { state: 'connected' }, rtt: -1 }]),
+    ).toBeNull()
+
+    const available = [
+      { id: 'main', url: MAIN, connection: { state: 'connected' as const }, rtt: 180 },
+      {
+        id: 'gz-1',
+        url: 'https://gz-1.relay.kettu.sh',
+        name: 'Guangzhou',
+        names: { en: 'Guangzhou', 'zh-CN': '广州' },
+        connection: { state: 'standby' as const },
+        rtt: 28,
+      },
+    ]
+    expect(parseRelayRegionStatuses(available)).toEqual(available)
+    expect(
+      parseRelayRegionStatuses([
+        {
+          id: 'gz-1',
+          url: 'https://gz-1.relay.kettu.sh',
+          connection: { state: 'standby' },
+          rtt: 'bad',
+        },
+      ]),
+    ).toBeNull()
+
+    const report = relayReport({
+      official: true,
+      ownEnabled: false,
+      cloud: true,
+      signedIn: true,
+      relays: [{ id: 'main', url: MAIN, connection: { state: 'connected' }, rtt: 180 }],
+      available,
+      own: null,
+      ownStatus: null,
+      keyEnd: null,
+    })
+    expect(report).toEqual({
+      state: 'on',
+      relays: [{ id: 'main', url: MAIN, connection: { state: 'connected' }, rtt: 180 }],
+      available,
+    })
+
+    // 官方中继未连接且存在账号/代理刷新阻断时透传 authProblem，并使摘要呈 failed 而非静默装绿 (#4587)
+    const blocked = relayReport({
+      official: true,
+      ownEnabled: false,
+      cloud: true,
+      signedIn: true,
+      relays: [],
+      authProblem: 'socks-proxy-auth',
+      own: null,
+      ownStatus: null,
+      keyEnd: null,
+    })
+    expect(blocked).toEqual({
+      state: 'on',
+      relays: [],
+      authProblem: 'socks-proxy-auth',
+    })
+    expect(relaySummary(blocked)).toBe('failed')
+
+    // 一旦已有官方中继成功连接，authProblem 不再遮盖在线态
+    const connected = relayReport({
+      official: true,
+      ownEnabled: false,
+      cloud: true,
+      signedIn: true,
+      relays: [{ id: 'main', url: MAIN, connection: { state: 'connected' }, rtt: 40 }],
+      authProblem: 'socks-proxy-auth',
+      own: null,
+      ownStatus: null,
+      keyEnd: null,
+    })
+    expect(connected).toEqual({
+      state: 'on',
+      relays: [{ id: 'main', url: MAIN, connection: { state: 'connected' }, rtt: 40 }],
+    })
+    expect(relaySummary(connected)).toBe('connected')
+  })
+})
+
+describe('多语言区域名称解析与回退', () => {
+  it('解析可选 names 字段并拒绝非法语言标签或控制字符', () => {
+    const parsed = parseRegionPayload(
+      {
+        v: 1,
+        serial: 1,
+        issuedAt: 1000,
+        place: { country: 'CN', asn: 4134 },
+        regions: [
+          {
+            id: 'sh-1',
+            name: 'Shanghai',
+            names: { en: 'Shanghai', 'zh-CN': '上海' },
+            url: 'https://203.0.113.7:7443',
+            pin: v.list.regions[1]!.pin,
+            state: 'active',
+          },
+          {
+            id: 'bad-1',
+            name: 'Bad',
+            names: { invalid_key: '无效' },
+            url: 'https://hk-1.relay.kettu.sh',
+            state: 'active',
+          },
+        ],
+        stun: [],
+      },
+      MAIN,
+    )
+    expect(parsed?.regions.map((r) => ({ id: r.id, name: r.name, names: r.names }))).toEqual([
+      { id: 'sh-1', name: 'Shanghai', names: { en: 'Shanghai', 'zh-CN': '上海' } },
+    ])
+    expect(parseRegionNames(undefined)).toBeUndefined()
+    expect(parseRegionNames({ 'zh-CN': '上海\n非法' })).toBeNull()
+  })
+
+  it('按界面语言标签匹配最合适的区域名称并在缺失时回退默认名称', () => {
+    const names = { en: 'Shanghai', 'zh-CN': '上海' }
+    expect(localizedRegionName('Shanghai', names, 'zh-CN')).toBe('上海')
+    expect(localizedRegionName('Shanghai', names, 'zh-Hans-CN')).toBe('上海')
+    expect(localizedRegionName('Shanghai', names, 'zh-TW')).toBe('上海')
+    expect(localizedRegionName('Shanghai', names, 'en-US')).toBe('Shanghai')
+    expect(localizedRegionName('Shanghai', names, 'ja-JP')).toBe('Shanghai')
+    expect(localizedRegionName('Shanghai', undefined, 'zh-CN')).toBe('Shanghai')
+  })
+})
+
+describe('DeviceRegions relay preference', () => {
+  const HK = 'https://hk-1.relay.kettu.sh'
+  const SH = 'https://203.0.113.7:7443'
+
+  async function setupDeviceRegions(options: {
+    pinned: boolean
+    rtts?: Record<string, number>
+  }): Promise<DeviceRegions> {
+    let clock = 1_000
+    const source = new RegionSource({
+      main: MAIN,
+      keys: KEYS,
+      saved: { signed: v.signed, etag: null, serial: v.list.serial },
+      fetchList: async () => ({ status: 304, etag: null, body: null }),
+      changed: () => {},
+      log: () => {},
+      now: () => clock,
+    })
+    await source.load()
+    const rtts = options.rtts ?? {}
+    const times = new RegionTimes({
+      ping: async (region) => {
+        const ms = rtts[region.url]
+        if (ms === undefined) throw new Error('unreachable')
+        clock += ms
+      },
+      concurrency: 1,
+      changed: () => {},
+      now: () => clock,
+    })
+    const devices = new DeviceRegions({
+      source,
+      times,
+      pinned: options.pinned,
+      now: () => clock,
+    })
+    await times.measure(devices.ownRegions(), true)
+    await devices.received('host-1', {
+      type: 'relay.regions',
+      list: v.signed,
+      regions: [
+        { id: 'main', rtt: 150 },
+        { id: 'hk-1', rtt: 10 },
+        { id: 'sh-1', rtt: 40 },
+      ],
+    })
+    return devices
+  }
+
+  it('moves the preferred official region to index 0 while keeping drained handling sane', async () => {
+    const devices = await setupDeviceRegions({
+      pinned: true,
+      rtts: { [MAIN]: 100, [HK]: 10, [SH]: 40 },
+    })
+
+    // Automatic ranks by total RTT: hk-1 (20), sh-1 (80), main (250).
+    expect(devices.getPreference()).toEqual({ kind: 'automatic' })
+    expect(devices.ranked('host-1')?.map((r) => r.id)).toEqual(['hk-1', 'sh-1', 'main'])
+
+    // Selecting sh-1 moves sh-1 ahead of the faster hk-1.
+    expect(devices.setPreference({ kind: 'official', id: 'sh-1' })).toBe(true)
+    expect(devices.setPreference({ kind: 'official', id: 'sh-1' })).toBe(false)
+    expect(devices.ranked('host-1')?.map((r) => r.id)).toEqual(['sh-1', 'hk-1', 'main'])
+
+    // Selecting main moves the main URL first.
+    expect(devices.setPreference({ kind: 'official', id: 'main' })).toBe(true)
+    expect(devices.ranked('host-1')?.map((r) => r.id)).toEqual(['main', 'hk-1', 'sh-1'])
+
+    // Own preference keeps standard RTT ranking for official regions.
+    expect(devices.setPreference({ kind: 'own', origin: 'https://own.example.com' })).toBe(true)
+    expect(devices.ranked('host-1')?.map((r) => r.id)).toEqual(['hk-1', 'sh-1', 'main'])
+
+    // A draining preferred region still sorts behind healthy regions.
+    expect(devices.setPreference({ kind: 'official', id: 'sh-1' })).toBe(true)
+    devices.drain(SH)
+    expect(devices.ranked('host-1')?.map((r) => r.id)).toEqual(['hk-1', 'main', 'sh-1'])
+  })
+
+  it('places a preferred active region first in relay.prefer and omits pinned regions in browsers', async () => {
+    const desktop = await setupDeviceRegions({
+      pinned: true,
+      rtts: { [MAIN]: 100, [HK]: 10, [SH]: 80 },
+    })
+    expect(desktop.prefer()?.regions).toEqual(['hk-1', 'sh-1'])
+
+    desktop.setPreference({ kind: 'official', id: 'sh-1' })
+    expect(desktop.prefer()?.regions).toEqual(['sh-1', 'hk-1'])
+
+    // Selecting main leaves relay.prefer on the fastest regional picks.
+    desktop.setPreference({ kind: 'official', id: 'main' })
+    expect(desktop.prefer()?.regions).toEqual(['hk-1', 'sh-1'])
+
+    // Unmeasured preferred region is still announced first so hosts sign in to it.
+    const unmeasured = await setupDeviceRegions({ pinned: true, rtts: {} })
+    expect(unmeasured.prefer()).toBeNull()
+    unmeasured.setPreference({ kind: 'official', id: 'sh-1' })
+    expect(unmeasured.prefer()?.regions).toEqual(['sh-1'])
+
+    // In browsers (pinned=false), a pinned IP-only region is never announced in relay.prefer.
+    const browser = await setupDeviceRegions({
+      pinned: false,
+      rtts: { [MAIN]: 100, [HK]: 10 },
+    })
+    browser.setPreference({ kind: 'official', id: 'sh-1' })
+    expect(browser.prefer()?.regions).toEqual(['hk-1', 'main'])
+  })
+
+  it('resolves verified official bare-IP regions from host-forwarded relay.regions and prefers newer serials', async () => {
+    const GZ = 'https://203.0.113.8:7443'
+    const PIN = v.list.regions[1]!.pin!
+    const t1Key = createPrivateKey({
+      key: Buffer.concat([
+        Buffer.from('302e020100300506032b657004220420', 'hex'),
+        Buffer.from(v.key.seed, 'base64url'),
+      ]),
+      format: 'der',
+      type: 'pkcs8',
+    })
+    const makeSigned = (
+      serial: number,
+      regions: {
+        id: string
+        name: string
+        names?: Record<string, string>
+        url: string
+        pin?: string
+        state: 'active' | 'probe'
+      }[],
+    ) => {
+      const payload = Buffer.from(
+        JSON.stringify({
+          v: 1,
+          serial,
+          issuedAt: 1763300000000,
+          place: { country: 'US', asn: 13335 },
+          regions,
+          stun: [],
+        }),
+      ).toString('base64url')
+      const signature = sign(null, Buffer.from(`${v.context}${payload}`), t1Key).toString(
+        'base64url',
+      )
+      return { key: 't1', payload, signature }
+    }
+
+    const overseasList = makeSigned(50, [
+      { id: 'main', name: 'Global', url: MAIN, state: 'active' },
+      { id: 'hk-1', name: 'Hong Kong', url: HK, state: 'active' },
+    ])
+    const hostList = makeSigned(50, [
+      { id: 'main', name: 'Global', url: MAIN, state: 'active' },
+      {
+        id: 'gz-1',
+        name: 'Guangzhou',
+        names: { en: 'Guangzhou', 'zh-CN': '广州' },
+        url: GZ,
+        pin: PIN,
+        state: 'active',
+      },
+    ])
+    let nextFetch = makeSigned(51, [
+      { id: 'main', name: 'Global', url: MAIN, state: 'active' },
+      {
+        id: 'gz-1',
+        name: 'Guangzhou Telecom',
+        names: { en: 'Guangzhou Telecom', 'zh-CN': '广州电信' },
+        url: GZ,
+        pin: PIN,
+        state: 'active',
+      },
+    ])
+
+    const source = new RegionSource({
+      main: MAIN,
+      keys: KEYS,
+      saved: { signed: overseasList, etag: null, serial: 50 },
+      fetchList: async () => ({ status: 200, etag: '"51"', body: nextFetch }),
+      changed: () => {},
+      log: () => {},
+    })
+    await source.load()
+    const times = new RegionTimes({
+      ping: async () => {},
+      changed: () => {},
+    })
+    const devices = new DeviceRegions({ source, times, pinned: true })
+
+    // Local overseas list omits GZ initially.
+    expect(source.regionByUrl(GZ)).toBeNull()
+    expect(devices.regionByUrl(GZ)).toBeNull()
+
+    // Invalid forwarded signature must be rejected and never pollute regionByUrl.
+    await devices.received('host-1', {
+      type: 'relay.regions',
+      list: v.refused.badSignature,
+      regions: [{ id: 'gz-1', rtt: 20 }],
+    })
+    expect(source.regionByUrl(GZ)).toBeNull()
+
+    // Verified host-forwarded list makes GZ resolvable even while source.list omits it.
+    await devices.received('host-1', {
+      type: 'relay.regions',
+      list: hostList,
+      regions: [{ id: 'gz-1', rtt: 20 }],
+    })
+    expect(source.regionByUrl(GZ)).toMatchObject({
+      id: 'gz-1',
+      name: 'Guangzhou',
+      names: { en: 'Guangzhou', 'zh-CN': '广州' },
+    })
+    expect(devices.regionByUrl(GZ)?.name).toBe('Guangzhou')
+
+    // Refreshing local list with a newer serial updates metadata to the latest name.
+    source.start()
+    await source.refresh()
+    expect(source.regionByUrl(GZ)).toMatchObject({
+      id: 'gz-1',
+      name: 'Guangzhou Telecom',
+      names: { en: 'Guangzhou Telecom', 'zh-CN': '广州电信' },
+    })
+
+    // Switching back to an overseas truncated list (higher serial without GZ) preserves known metadata.
+    nextFetch = makeSigned(52, [
+      { id: 'main', name: 'Global', url: MAIN, state: 'active' },
+      { id: 'hk-1', name: 'Hong Kong', url: HK, state: 'active' },
+    ])
+    await source.refresh()
+    source.stop()
+    expect(source.list?.regions.some((r) => r.url === GZ)).toBe(false)
+    expect(source.regionByUrl(GZ)).toMatchObject({
+      id: 'gz-1',
+      name: 'Guangzhou Telecom',
+      names: { en: 'Guangzhou Telecom', 'zh-CN': '广州电信' },
+    })
+  })
+})
+
+describe('bulk-tagged relay region parsing and selection', () => {
+  const region = (id: string, extra: Partial<ListedRegion> = {}): ListedRegion => ({
+    id,
+    name: id,
+    country: null,
+    url: `https://${id}.relay.kettu.sh`,
+    pin: null,
+    state: 'active',
+    ...extra,
+  })
+
+  it('parses optional bulk flag while keeping false/absent omitted and rejecting non-boolean', () => {
+    const parsed = parseRegionPayload(
+      {
+        v: 1,
+        serial: 10,
+        issuedAt: 1000,
+        place: { country: 'US', asn: null },
+        regions: [
+          {
+            id: 'bulk-1',
+            name: 'Bulk 1',
+            url: 'https://bulk-1.relay.kettu.sh',
+            state: 'active',
+            bulk: true,
+          },
+          {
+            id: 'std-1',
+            name: 'Std 1',
+            url: 'https://std-1.relay.kettu.sh',
+            state: 'active',
+            bulk: false,
+          },
+          { id: 'std-2', name: 'Std 2', url: 'https://std-2.relay.kettu.sh', state: 'active' },
+          {
+            id: 'bad-1',
+            name: 'Bad 1',
+            url: 'https://bad-1.relay.kettu.sh',
+            state: 'active',
+            bulk: 'yes',
+          },
+          {
+            id: 'bad-2',
+            name: 'Bad 2',
+            url: 'https://bad-2.relay.kettu.sh',
+            state: 'active',
+            bulk: 1,
+          },
+        ],
+        stun: [],
+      },
+      MAIN,
+    )
+    expect(parsed?.regions).toEqual([
+      {
+        id: 'bulk-1',
+        name: 'Bulk 1',
+        country: null,
+        url: 'https://bulk-1.relay.kettu.sh',
+        pin: null,
+        state: 'active',
+        bulk: true,
+      },
+      {
+        id: 'std-1',
+        name: 'Std 1',
+        country: null,
+        url: 'https://std-1.relay.kettu.sh',
+        pin: null,
+        state: 'active',
+      },
+      {
+        id: 'std-2',
+        name: 'Std 2',
+        country: null,
+        url: 'https://std-2.relay.kettu.sh',
+        pin: null,
+        state: 'active',
+      },
+    ])
+    expect('bulk' in parsed!.regions[1]!).toBe(false)
+    expect('bulk' in parsed!.regions[2]!).toBe(false)
+  })
+
+  it('prioritizes active bulk regions by preference and RTT, and signals fallback when none exist', () => {
+    const pin = v.list.regions[1]!.pin!
+    const regions: ListedRegion[] = [
+      region('fast-std'),
+      region('probe-bulk', { state: 'probe', bulk: true }),
+      region('bulk-slow', { bulk: true }),
+      region('bulk-fast', { bulk: true }),
+      region('bulk-pinned', { url: 'https://203.0.113.9:7443', pin, bulk: true }),
+    ]
+    const rtts = new Map<string, number>([
+      ['fast-std', 5],
+      ['bulk-slow', 80],
+      ['bulk-fast', 25],
+      ['bulk-pinned', 10],
+    ])
+
+    const selected = selectBulkRegions(regions, null, {
+      rtt: (r) => rtts.get(r.id) ?? null,
+    })
+    expect(selected.fallbackRateLimited).toBe(false)
+    expect(selected.regions.map((r) => r.id)).toEqual(['bulk-pinned', 'bulk-fast', 'bulk-slow'])
+
+    const unpinned = selectBulkRegions(regions, ['bulk-slow'], {
+      rtt: (r) => rtts.get(r.id) ?? null,
+      pinned: false,
+    })
+    expect(unpinned.fallbackRateLimited).toBe(false)
+    expect(unpinned.regions.map((r) => r.id)).toEqual(['bulk-slow', 'bulk-fast'])
+
+    // 当全部 bulk 节点都排空时，回落至健康常规 active 节点并标记限速。
+    const allBulkDraining = selectBulkRegions(regions, null, {
+      rtt: (r) => rtts.get(r.id) ?? null,
+      draining: new Set([
+        'https://bulk-slow.relay.kettu.sh',
+        'https://bulk-fast.relay.kettu.sh',
+        'https://203.0.113.9:7443',
+      ]),
+    })
+    expect(allBulkDraining.fallbackRateLimited).toBe(true)
+    expect(allBulkDraining.regions[0]!.id).toBe('fast-std')
+
+    // 当列表内没有 bulk 节点时，回落至常规 active 节点并标记限速。
+    const regularOnly = selectBulkRegions([region('a'), region('b')], null, {
+      rtt: (r) => (r.id === 'b' ? 15 : 40),
+    })
+    expect(regularOnly.fallbackRateLimited).toBe(true)
+    expect(regularOnly.regions.map((r) => r.id)).toEqual(['b', 'a'])
+  })
+
+  it('supports preferBulk option on rankRegions without changing default ranking', () => {
+    const legs = [
+      { id: 'std', url: 'https://std.relay.kettu.sh', hostRtt: 10 },
+      { id: 'bulk-b', url: 'https://bulk-b.relay.kettu.sh', hostRtt: 50, bulk: true },
+      { id: 'bulk-a', url: 'https://bulk-a.relay.kettu.sh', hostRtt: 20, bulk: true },
+    ]
+    const defaultOrder = rankRegions(legs, () => 10)
+    expect(defaultOrder.map((r) => r.id)).toEqual(['std', 'bulk-a', 'bulk-b'])
+    expect(defaultOrder[1]!.bulk).toBe(true)
+
+    const bulkOrder = rankRegions(legs, () => 10, { preferBulk: true })
+    expect(bulkOrder.map((r) => r.id)).toEqual(['bulk-a', 'bulk-b', 'std'])
+  })
+
+  it('ranks data lane regions in DeviceRegions with drain failover and fallback signal', async () => {
+    const t1Key = createPrivateKey({
+      key: Buffer.concat([
+        Buffer.from('302e020100300506032b657004220420', 'hex'),
+        Buffer.from(v.key.seed, 'base64url'),
+      ]),
+      format: 'der',
+      type: 'pkcs8',
+    })
+    const makeSigned = (serial: number, regions: unknown[]) => {
+      const payload = Buffer.from(
+        JSON.stringify({
+          v: 1,
+          serial,
+          issuedAt: 1763300000000,
+          place: { country: 'US', asn: 13335 },
+          regions,
+          stun: [],
+        }),
+      ).toString('base64url')
+      const signature = sign(null, Buffer.from(`${v.context}${payload}`), t1Key).toString(
+        'base64url',
+      )
+      return { key: 't1', payload, signature }
+    }
+
+    const signed = makeSigned(60, [
+      { id: 'main', name: 'Global', url: MAIN, state: 'active' },
+      { id: 'hk-1', name: 'Hong Kong', url: 'https://hk-1.relay.kettu.sh', state: 'active' },
+      {
+        id: 'sg-bulk',
+        name: 'Singapore Bulk',
+        url: 'https://sg-bulk.relay.kettu.sh',
+        state: 'active',
+        bulk: true,
+      },
+    ])
+    let now = 1000
+    const source = new RegionSource({
+      main: MAIN,
+      keys: KEYS,
+      saved: { signed, etag: null, serial: 60 },
+      fetchList: async () => ({ status: 304, etag: null, body: null }),
+      changed: () => {},
+      log: () => {},
+      now: () => now,
+    })
+    await source.load()
+    const times = new RegionTimes({
+      ping: async () => {},
+      changed: () => {},
+      now: () => now,
+    })
+    const devices = new DeviceRegions({ source, times, pinned: true, now: () => now })
+
+    await devices.received('host-bulk', {
+      type: 'relay.regions',
+      list: signed,
+      regions: [
+        { id: 'hk-1', rtt: 10 },
+        { id: 'sg-bulk', rtt: 40 },
+      ],
+    })
+    const first = devices.rankedForData('host-bulk')
+    expect(first?.fallbackRateLimited).toBe(false)
+    expect(first?.regions.map((r) => r.id)).toEqual(['sg-bulk'])
+
+    // 标记唯一的 bulk 节点排空后，自动回落至常规节点并标记限速。
+    devices.drain('https://sg-bulk.relay.kettu.sh')
+    const afterDrain = devices.rankedForData('host-bulk')
+    expect(afterDrain?.fallbackRateLimited).toBe(true)
+    expect(afterDrain?.regions[0]!.id).toBe('hk-1')
+
+    // 排空窗口过期后自动恢复优先使用 bulk 节点。
+    now += 3 * 60_000
+    const recovered = devices.rankedForData('host-bulk')
+    expect(recovered?.fallbackRateLimited).toBe(false)
+    expect(recovered?.regions.map((r) => r.id)).toEqual(['sg-bulk'])
+  })
+})
+
+describe('official relay node sorting and unavailable preference fallback', () => {
+  it('sorts official nodes by inUse first, measured RTT ascending, unmeasured last, then original order', () => {
+    const input = [
+      { id: 'main', rtt: 155, inUse: false },
+      { id: 'us-1', rtt: null, inUse: false },
+      { id: 'us-2', rtt: 148, inUse: false },
+      { id: 'sh-1', rtt: 16, inUse: true },
+      { id: 'gz-2', rtt: 16, inUse: false },
+      { id: 'bj-2', rtt: 16, inUse: false },
+      { id: 'hz-1', rtt: 0, inUse: false },
+      { id: 'cd-1', rtt: -5, inUse: false },
+      { id: 'us-3', rtt: Number.NaN, inUse: false },
+      { id: 'hk-1', rtt: 42, inUse: true },
+      { id: 'jp-1', rtt: null, inUse: true },
+    ]
+    const snapshot = input.map((node) => ({ ...node }))
+
+    const sorted = sortOfficialRelayNodes(input)
+
+    // 不修改入参数组。
+    expect(input).toEqual(snapshot)
+    // 使用中优先（含使用中内部按 RTT 升序、未测置后），其次非使用中按 RTT 升序（0 ms 有效、非法/null 置后），同 RTT 保持原序。
+    expect(sorted.map((node) => node.id)).toEqual([
+      'sh-1',
+      'hk-1',
+      'jp-1',
+      'hz-1',
+      'gz-2',
+      'bj-2',
+      'us-2',
+      'main',
+      'us-1',
+      'cd-1',
+      'us-3',
+    ])
+  })
+
+  it('falls back to auto when persisted relayPreference is missing from current list while preserving preference', () => {
+    const proxyList = [
+      { id: 'main', url: MAIN, rtt: 155, inUse: false },
+      { id: 'us-1', url: 'https://us-1.relay.kettu.sh', rtt: 145, inUse: false },
+      { id: 'sh-1', url: 'https://sh-1.relay.kettu.sh', rtt: 16, inUse: true },
+      { id: 'hz-1', url: 'https://hz-1.relay.kettu.sh', rtt: 22, inUse: false },
+    ]
+
+    // 切入海外代理后，原保存的 official:gz-1 不在当前清单：统一回退高亮自动并给出缺失 ID，同时保留原偏好。
+    const fallback = resolveOfficialRelaySelection(proxyList, 'official:gz-1')
+    expect(fallback.mode).toBe('auto')
+    expect(fallback.activePreference).toBe('auto')
+    expect(fallback.persistedPreference).toBe('official:gz-1')
+    expect(fallback.unavailablePreferenceId).toBe('gz-1')
+    expect(fallback.activeNode?.id).toBe('sh-1')
+    expect(fallback.orderedNodes.map((node) => node.id)).toEqual(['sh-1', 'hz-1', 'us-1', 'main'])
+
+    // 切回直连后清单重新包含 gz-1：利用保留的 persistedPreference 自动恢复为手动固定态。
+    const directList = [
+      ...proxyList,
+      { id: 'gz-1', url: 'https://gz-1.relay.kettu.sh', rtt: 19, inUse: false },
+    ]
+    const restored = resolveOfficialRelaySelection(directList, fallback.persistedPreference)
+    expect(restored.mode).toBe('manual')
+    expect(restored.activePreference).toBe('official:gz-1')
+    expect(restored.persistedPreference).toBe('official:gz-1')
+    expect(restored.unavailablePreferenceId).toBeNull()
+    expect(restored.activeNode?.id).toBe('gz-1')
+    expect(restored.orderedNodes.map((node) => node.id)).toEqual([
+      'sh-1',
+      'gz-1',
+      'hz-1',
+      'us-1',
+      'main',
+    ])
+
+    // 遗留自建中继偏好静默回退自动，不误报节点失效。
+    const legacyOwn = resolveOfficialRelaySelection(proxyList, 'own:https://own.example.com')
+    expect(legacyOwn.mode).toBe('auto')
+    expect(legacyOwn.activePreference).toBe('auto')
+    expect(legacyOwn.persistedPreference).toBe('auto')
+    expect(legacyOwn.unavailablePreferenceId).toBeNull()
+  })
+
+  it('awaits in-flight RegionTimes measurements instead of resolving early without RTTs', async () => {
+    const SH = 'https://sh-1.relay.kettu.sh'
+    let now = 1_000
+    let pingCount = 0
+    let releasePing!: () => void
+    const pingStarted = new Promise<void>((resolve) => {
+      releasePing = resolve
+    })
+    let unblock!: () => void
+    const gate = new Promise<void>((resolve) => {
+      unblock = resolve
+    })
+
+    const times = new RegionTimes({
+      ping: async () => {
+        pingCount++
+        if (pingCount === 1) {
+          releasePing()
+          await gate
+        } else {
+          now += 24
+        }
+      },
+      changed: () => {},
+      now: () => now,
+    })
+
+    const first = times.measure([{ id: 'sh-1', url: SH }], true)
+    await pingStarted
+
+    // 在首批测速进行中发起第二次测速，不重复发包且必须等到首批写入 RTT 后才完成。
+    let secondSettled = false
+    const second = times.measure([{ id: 'sh-1', url: SH }], true).then(() => {
+      secondSettled = true
+    })
+    await Promise.resolve()
+    expect(secondSettled).toBe(false)
+
+    unblock()
+    await Promise.all([first, second])
+    expect(secondSettled).toBe(true)
+    expect(pingCount).toBe(2)
+    expect(times.rtt({ url: SH })).toBe(24)
+  })
+})

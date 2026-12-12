@@ -1,0 +1,218 @@
+// The git service's interface, as the rest of the agent host uses it.
+
+import type { AutoFixContext } from '@shared/autofix'
+import type {
+  BranchGraphPage,
+  BranchList,
+  ChangedFile,
+  CommitDetails,
+  FileDiff,
+  GitOperation,
+  GitStatus,
+  GitTools,
+  IssueLookup,
+  LogCommit,
+  PullRequest,
+  PullRequestStackLookup,
+  PullRequestState,
+  PushTag,
+  ReferenceLookup,
+  RepositoryReferenceSearchResult,
+  RepositorySummary,
+  RepositoryVisibility,
+  StashEntry,
+} from '@shared/git'
+import type { GitEntry, ToolEntry, ToolKind } from '@shared/thread'
+import type { CommitContext } from './commit-context'
+import type { PullRequestContext } from './pull-request-context'
+import type { RepositoryTarget } from './repositories'
+import type { StarCheck } from './star'
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
+
+/** A git event for a session's thread; the session gives it its `g:<n>` id and `after`. */
+export type GitEventDraft = DistributiveOmit<GitEntry, 'id' | 'after'>
+
+/** What the git service reads from a finished tool call to attribute repository events. */
+export interface ToolCallOutcome {
+  toolKind: ToolKind
+  status: ToolEntry['status']
+  title?: string
+  rawInput?: string
+  output: string
+}
+
+export interface BranchPullRequest {
+  number: number
+  state: PullRequestState
+  url: string
+  failing: boolean // open with a failing check
+}
+
+export interface GitServiceDeps {
+  /** The resolved agent environment, so git and gh are found as the agents find them. */
+  env: NodeJS.ProcessEnv
+  log(level: 'info' | 'warn' | 'error', message: string): void
+}
+
+export interface GitServiceApi {
+  /** Refreshes now, coalesced with a run already in flight, and returns the status. */
+  status(projectPath: string): Promise<GitStatus>
+  /** Keeps a project live for one subscriber, such as a renderer port. */
+  retain(projectPath: string, subscriberId: string): void
+  release(projectPath: string, subscriberId: string): void
+  releaseAll(subscriberId: string): void
+  /** `git fetch --prune`; rejects with git's message on failure. */
+  fetch(projectPath: string): Promise<GitOperation>
+  /**
+   * The writes: one per project at a time, a second rejecting with `busy`. Each rejects with
+   * git's or gh's output when the command fails, and refuses a branch that has diverged.
+   */
+  pull(projectPath: string): Promise<GitOperation>
+  /**
+   * Pushes the branch to the status's `push` target, which must still be `expected`, the target
+   * the interface showed and asked about. Optional `tags` are pushed atomically with the branch.
+   */
+  push(
+    projectPath: string,
+    expected: { remote: string; branch: string; tags?: string[] },
+  ): Promise<GitOperation>
+  /**
+   * On-demand lookup of local tags (lightweight and annotated) pointing to unpushed commits on
+   * the current branch that do not yet exist on `remote`.
+   */
+  pushTags(projectPath: string, remote: string, branch?: string): Promise<PushTag[]>
+  /** Creates a GitHub repository for a folder that has no remote, and pushes to it. */
+  publish(
+    projectPath: string,
+    name: string,
+    visibility: RepositoryVisibility,
+  ): Promise<GitOperation>
+  /** `git switch` to a local branch, or a new one from HEAD; refused amid a merge or conflict. */
+  switchBranch(projectPath: string, branch: string, create: boolean): Promise<GitOperation>
+  /** Pushes a branch that has no upstream to `remote` under its own name, and tracks it. */
+  publishBranch(projectPath: string, remote: string, tags?: string[]): Promise<GitOperation>
+  /**
+   * Commits the working tree state of the changed files at `paths`, relative to the repository
+   * root, with a rename's old path, and leaves every other change, staged or not, as it was.
+   */
+  commitChanges(projectPath: string, message: string, paths: string[]): Promise<GitOperation>
+  /** Puts the changed files at `paths` back as HEAD has them; new files are deleted. */
+  discardChanges(projectPath: string, paths: string[]): Promise<GitOperation>
+  /** Lists stash entries for the repository, newest first (`stash@{0}` first). */
+  stashes(projectPath: string): Promise<StashEntry[]>
+  /** Saves working tree changes onto the stash stack. */
+  stashPush(
+    projectPath: string,
+    options?: { message?: string; includeUntracked?: boolean },
+  ): Promise<GitOperation>
+  /** Applies a stash entry onto the working tree while keeping it on the stack. */
+  stashApply(projectPath: string, ref: string): Promise<GitOperation>
+  /** Applies a stash entry and removes it from the stack on clean apply. */
+  stashPop(projectPath: string, ref: string): Promise<GitOperation>
+  /** Permanently removes a stash entry from the stack. */
+  stashDrop(projectPath: string, ref: string): Promise<GitOperation>
+  createPullRequest(
+    projectPath: string,
+    draft: { title: string; body: string; base: string; draft: boolean },
+  ): Promise<PullRequest>
+  commit(projectPath: string, oid: string): Promise<CommitDetails>
+  changes(projectPath: string): Promise<ChangedFile[]>
+  /**
+   * What a commit message for the changed files at `paths` is written from; refuses a path that
+   * names no change, as `commitChanges` does.
+   */
+  commitContext(projectPath: string, paths: string[]): Promise<CommitContext>
+  /**
+   * What a pull request's title and description are written from: the commits and files of the
+   * branch against `base`, the default branch's remote tracking ref while `base` is that branch.
+   */
+  pullRequestContext(projectPath: string, base: string): Promise<PullRequestContext>
+  incoming(projectPath: string, from: 'upstream' | 'base'): Promise<LogCommit[]>
+  fileDiff(
+    projectPath: string,
+    path: string,
+    oldPath: string | null,
+    ref: string | null,
+  ): Promise<FileDiff>
+  /** The local branches and the remotes; rejects outside a repository. */
+  branches(projectPath: string): Promise<BranchList>
+  /** Read-only paginated commit history graph across branches, tags, and HEAD. */
+  graph(projectPath: string, options?: { limit?: number; skip?: number }): Promise<BranchGraphPage>
+  /** Details for a pull request chip; `url` matches GITHUB_PULL_REQUEST_URL. */
+  pullRequest(url: string, fresh?: boolean): Promise<PullRequest>
+  /** Details for an issue reference; `url` matches GITHUB_ISSUE_URL. */
+  issue(url: string, fresh?: boolean): Promise<IssueLookup>
+  /** Details for a pull request stack reference; `url` matches GITHUB_STACK_URL. */
+  stack(url: string, fresh?: boolean): Promise<PullRequestStackLookup>
+  /** Lists recent issues/PRs of `owner/repo` or searches them by number or title. */
+  searchReferences(
+    owner: string,
+    repo: string,
+    query: string,
+  ): Promise<RepositoryReferenceSearchResult>
+  /** What is known of a session row's pull request without asking gh; asks in the background. */
+  knownPullRequest(url: string): { state: PullRequestState; failing: boolean } | null
+  /** Last cached full PullRequest object for `url`, if available. */
+  cachedPullRequest(url: string): PullRequest | null
+  /** Collects failed CI logs and unresolved review context for PR AutoFix. */
+  fetchAutoFixContext(projectPath: string, pr: PullRequest): Promise<AutoFixContext>
+  /** Independent background poll pool for PRs with AutoFix enabled. */
+  watchAutoFixPullRequest(
+    url: string,
+    projectPath: string,
+    options?: { resetDelay?: boolean },
+  ): void
+  unwatchAutoFixPullRequest(url: string): void
+  setAutoFixWatches(watches: ReadonlyArray<{ url: string; projectPath: string }>): void
+  onAutoFixPullRequest(listener: (pr: PullRequest, projectPath: string) => void): () => void
+  /**
+   * Replaces the pull request and issue URLs a subscriber shows. The open ones are read again
+   * while watched, and a change is announced to onReferenceChanged. `boardUrls` marks items
+   * pinned on an active session board so they follow the faster 30s-60s cadence while non-board
+   * items stay heavily cached.
+   */
+  watchReferences(
+    subscriberId: string,
+    urls: readonly string[],
+    boardUrls?: readonly string[],
+    options?: { refresh?: boolean },
+  ): void
+  /** The subscribers that watch a reference URL. */
+  referenceWatchers(url: string): string[]
+  /** The avatar URL of a chip's author, null when GitHub's avatar host has none; `login` matches GITHUB_LOGIN. */
+  avatarUrl(login: string): Promise<string | null>
+  /** The current branch's pull request, from the last `gh pr view`. */
+  currentPullRequest(projectPath: string): Promise<PullRequest | null>
+  /** Branch name to pull request for session rows; empty until gh has answered. */
+  branchPullRequests(projectPath: string): ReadonlyMap<string, BranchPullRequest>
+  /** The branch checked out in the last status, or null. */
+  currentBranch(projectPath: string): string | null
+  /** A light summary of each repository, cached briefly; none of them is kept live. */
+  repositories(targets: readonly RepositoryTarget[]): Promise<RepositorySummary[]>
+  tools(): Promise<GitTools>
+  reloadTools(): Promise<GitTools>
+  /** Whether the user starred Kettu's own repository, through their gh. */
+  starred(): Promise<StarCheck>
+  /** Stars Kettu's own repository through the user's gh; false when gh could not. */
+  star(): Promise<boolean>
+  setEnvironment(env: NodeJS.ProcessEnv): void
+  setBackgroundFetch(enabled: boolean): void
+  /** Session events, for refreshes and for attributing commits and pushes to a session. */
+  toolCallStarted(projectPath: string, sessionId: string, toolCallId: string): void
+  toolCallEnded(
+    projectPath: string,
+    sessionId: string,
+    toolCallId: string,
+    outcome: ToolCallOutcome,
+  ): void
+  turnEnded(projectPath: string, sessionId: string): void
+  onChanged(listener: (status: GitStatus) => void): () => void
+  onPullRequest(listener: (projectPath: string, pr: PullRequest | null) => void): () => void
+  onBranchPullRequests(listener: (projectPath: string) => void): () => void
+  /** A pull request, issue, or stack read changed what is known of it, or was read for the first time. */
+  onReferenceChanged(listener: (url: string, found: ReferenceLookup) => void): () => void
+  onSessionEvents(listener: (sessionId: string, events: GitEventDraft[]) => void): () => void
+  onTools(listener: (tools: GitTools) => void): () => void
+  dispose(): Promise<void>
+}

@@ -1,0 +1,391 @@
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+  type RefObject,
+} from 'react'
+import { Alert02Icon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
+import { useTranslation } from 'react-i18next'
+import {
+  Toaster as AffectToaster,
+  toast as affectToast,
+  type ToastId,
+  type ToastOptions as AffectToastOptions,
+} from '@renderer/components/affect/toaster'
+import { createShellResizeDeferrer } from '@renderer/features/shell/shell-resize'
+import { useOverlayStore } from '@renderer/stores/overlays'
+
+/** What a toast reports, which picks its icon and its color. */
+export type ToastTone = 'success' | 'warning' | 'info'
+
+export interface ToastOptions {
+  tone?: ToastTone
+  /** The icon of a toast without a tone, such as an archive box for "Archived". */
+  icon?: IconSvgElement
+  /** In ms; the default suits a message that is read once. */
+  duration?: number
+  /** A line under the title, such as what went wrong for each of several items. */
+  description?: string
+}
+
+// The toasts on screen, so the layer can tell the browser pane it is covered.
+const open = new Set<ToastId>()
+const listeners = new Set<() => void>()
+const changed = () => listeners.forEach((listener) => listener())
+const subscribe = (listener: () => void) => {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+const anyOpen = () => open.size > 0
+
+// As long as the toaster keeps a closed toast on screen while it fades.
+const EXIT_MS = 420
+
+// A closed toast still covers the page while it fades, so the page stays a still until it is gone.
+const onDismiss = (closed: ToastId) => {
+  setTimeout(() => {
+    open.delete(closed)
+    changed()
+  }, EXIT_MS)
+}
+
+function track(show: (options: AffectToastOptions) => ToastId, options: AffectToastOptions) {
+  const id = show({ ...options, onDismiss })
+  open.add(id)
+  changed()
+  return id
+}
+
+export interface ToastActionSpec {
+  label: string
+  icon?: IconSvgElement
+  onClick: () => void
+}
+
+const actionOf = (action: ToastActionSpec) => ({
+  label: action.label,
+  ...(action.icon && {
+    icon: <HugeiconsIcon icon={action.icon} strokeWidth={1.9} aria-hidden className="size-3.5" />,
+  }),
+  onClick: () => action.onClick(),
+})
+
+/** 显示一条 Toast 并返回其 ID，供调用方按需调用 `dismissToast` 提前关闭。 */
+export function showToast(
+  title: string,
+  action?: ToastActionSpec,
+  options: ToastOptions = {},
+): ToastId {
+  const { tone, icon, duration, description } = options
+  const show =
+    tone === 'success' ? affectToast.success : tone === 'info' ? affectToast.info : affectToast
+  const mark =
+    tone === 'warning' ? (
+      <HugeiconsIcon
+        icon={Alert02Icon}
+        strokeWidth={1.9}
+        aria-hidden
+        className="size-3.75 text-warning"
+      />
+    ) : icon ? (
+      <HugeiconsIcon icon={icon} strokeWidth={1.9} aria-hidden className="size-3.75 text-icon" />
+    ) : undefined
+  return track((settings) => show(title, settings), {
+    icon: mark,
+    ...(description !== undefined && { description }),
+    ...(action && { action: actionOf(action) }),
+    ...((duration !== undefined || action) && { duration: duration ?? 6000 }),
+  })
+}
+
+/**
+ * Confirms a finished action at the foot of the window, such as a removal whose row is gone. An
+ * action, such as Undo, keeps the toast up longer and closes it when chosen.
+ */
+export function toast(title: string, action?: ToastActionSpec, options: ToastOptions = {}): void {
+  void showToast(title, action, options)
+}
+
+/**
+ * Confirms a reversible removal at the foot of the view with an undo action and countdown. Passing
+ * the same `id` updates the toast in place and restarts its countdown; `onDismiss` runs once the
+ * toast closes.
+ */
+export function undoToast(
+  content: { title: string; description?: string },
+  action: ToastActionSpec,
+  options: { id?: ToastId; duration?: number; onDismiss?: () => void } = {},
+): ToastId {
+  const id = affectToast(content.title, {
+    ...(options.id !== undefined && { id: options.id }),
+    description: content.description,
+    action: actionOf(action),
+    duration: options.duration ?? 8000,
+    onDismiss: (closed) => {
+      onDismiss(closed)
+      options.onDismiss?.()
+    },
+  })
+  open.add(id)
+  changed()
+  return id
+}
+
+/** Closes an active toast by id. */
+export function dismissToast(id: ToastId): void {
+  affectToast.dismiss(id)
+}
+
+/**
+ * A toast that stays while work goes on, with an action such as Cancel, which closes it; the
+ * caller updates its title and closes it once the work is done.
+ */
+export function lastingToast(title: string, action: { label: string; onClick: () => void }) {
+  const settings = { duration: Infinity, action: actionOf(action), onDismiss }
+  const id = track((options) => affectToast.loading(title, options), settings)
+  return {
+    update: (next: string) => affectToast.loading(next, { ...settings, id }),
+    close: () => affectToast.dismiss(id),
+  }
+}
+
+/**
+ * A toast that spins while work goes on and turns into its outcome in place: `done`, with an
+ * action on what it made when given, or `failed` with an action such as Retry; `close` takes it
+ * away, as when the work was cancelled.
+ */
+export function progressToast(title: string) {
+  const id = track((options) => affectToast.loading(title, options), { duration: Infinity })
+  return {
+    // Undefined in place of the spinner's Infinity: the toaster's own time on screen.
+    done: (next: string, action?: { label: string; onClick: () => void }) =>
+      affectToast.success(next, {
+        id,
+        duration: action ? 6000 : undefined,
+        ...(action && { action: actionOf(action) }),
+        onDismiss,
+      }),
+    failed: (next: string, action: { label: string; onClick: () => void }) =>
+      affectToast(next, {
+        id,
+        icon: (
+          <HugeiconsIcon
+            icon={Alert02Icon}
+            strokeWidth={1.9}
+            aria-hidden
+            className="size-3.75 text-warning"
+          />
+        ),
+        action: actionOf(action),
+        duration: 6000,
+        onDismiss,
+      }),
+    close: () => affectToast.dismiss(id),
+  }
+}
+
+/**
+ * Says what happened out of view, such as a turn that ended in another session, with an action
+ * that goes there. Given the `id` of one still on screen, it changes that one in place and starts
+ * its time again; `onClose` runs once it goes.
+ */
+export function eventToast(
+  content: { title: string; description?: string; warning?: boolean },
+  action: { label: string; onClick: () => void },
+  options: { id?: ToastId; onClose?: () => void } = {},
+): ToastId {
+  const id = affectToast(content.title, {
+    ...(options.id !== undefined && { id: options.id }),
+    description: content.description,
+    icon: content.warning ? (
+      <HugeiconsIcon
+        icon={Alert02Icon}
+        strokeWidth={1.9}
+        aria-hidden
+        className="size-3.75 text-warning"
+      />
+    ) : undefined,
+    action: actionOf(action),
+    duration: 6000,
+    onDismiss: (closed) => {
+      onDismiss(closed)
+      options.onClose?.()
+    },
+  })
+  open.add(id)
+  changed()
+  return id
+}
+
+/**
+ * A warning that stays until it is closed or its action is chosen, such as the notice of an
+ * unexpected quit; `onClose` runs either way, once.
+ */
+export function noticeToast(
+  title: string,
+  action: { label: string; onClick: () => void },
+  onClose: () => void,
+) {
+  const mark = (
+    <HugeiconsIcon
+      icon={Alert02Icon}
+      strokeWidth={1.9}
+      aria-hidden
+      className="size-3.75 text-warning"
+    />
+  )
+  const id = affectToast(title, {
+    icon: mark,
+    duration: Infinity,
+    action: actionOf(action),
+    onDismiss: (closed) => {
+      onDismiss(closed)
+      onClose()
+    },
+  })
+  open.add(id)
+  changed()
+}
+
+// What toasts are centred over: the main area, or its part beside the side panel while one shows.
+type ToastSlot = 'main' | 'content'
+const areas: Record<ToastSlot, HTMLElement | null> = { main: null, content: null }
+const areaListeners = new Set<() => void>()
+const subscribeArea = (listener: () => void) => {
+  areaListeners.add(listener)
+  return () => areaListeners.delete(listener)
+}
+const currentArea = () => areas.content ?? areas.main
+
+function setArea(slot: ToastSlot, element: HTMLElement | null) {
+  if (areas[slot] === element) return
+  areas[slot] = element
+  areaListeners.forEach((listener) => listener())
+}
+
+/** Makes the element's box what toasts are centred over while `enabled`. */
+export function useToastArea(
+  slot: ToastSlot,
+  element: RefObject<HTMLElement | null>,
+  enabled = true,
+) {
+  useLayoutEffect(() => {
+    if (!enabled) return
+    setArea(slot, element.current)
+    return () => setArea(slot, null)
+  }, [slot, element, enabled])
+}
+
+// What toasts sit above at the bottom of the area, such as the active composer and its open tray,
+// so bottom toasts never cover the composer input focus area.
+type ToastFloorSlot = 'composer' | 'tray'
+const floors: Record<ToastFloorSlot, HTMLElement | null> = { composer: null, tray: null }
+let floorSnapshot: readonly HTMLElement[] = []
+const floorListeners = new Set<() => void>()
+const subscribeFloor = (listener: () => void) => {
+  floorListeners.add(listener)
+  return () => floorListeners.delete(listener)
+}
+const currentFloors = () => floorSnapshot
+
+function setFloor(slot: ToastFloorSlot, element: HTMLElement | null) {
+  if (floors[slot] === element) return
+  floors[slot] = element
+  floorSnapshot = Object.values(floors).filter((el): el is HTMLElement => el !== null)
+  floorListeners.forEach((listener) => listener())
+}
+
+/** Keeps bottom toasts above `element` while `enabled`, clear of the composer and open tray. */
+export function useToastFloor(
+  slot: ToastFloorSlot,
+  element: RefObject<HTMLElement | null>,
+  enabled = true,
+) {
+  useLayoutEffect(() => {
+    if (!enabled) return
+    const target = element.current
+    setFloor(slot, target)
+    return () => {
+      if (floors[slot] === target) setFloor(slot, null)
+    }
+  }, [slot, element, enabled])
+}
+
+/** The toasts' layer, mounted once at the app's root. */
+export function Toaster() {
+  const { t } = useTranslation('common')
+  const id = useId()
+  const shown = useSyncExternalStore(subscribe, anyOpen)
+  const area = useSyncExternalStore(subscribeArea, currentArea)
+  const floorElements = useSyncExternalStore(subscribeFloor, currentFloors)
+  const frame = useRef<HTMLDivElement>(null)
+  // A toast can cover the browser pane's native view when it overlaps it, without holding a
+  // hover-peeking sidebar open.
+  useEffect(() => {
+    useOverlayStore.getState().set(id, shown, { passive: true })
+    return () => useOverlayStore.getState().set(id, false)
+  }, [id, shown])
+  // The frame stays above dialogs and below open menus as a zero-height bottom anchor strip over
+  // the area so it never covers the viewport while still centring the inline toast stack.
+  useLayoutEffect(() => {
+    const box = frame.current
+    if (!box) return
+    if (!area) {
+      box.style.inset = 'auto 0 0 0'
+      box.style.width = ''
+      box.style.height = '0px'
+      return
+    }
+    const fit = () => {
+      const { left, top, width, height, bottom } = area.getBoundingClientRect()
+      let floorTop = bottom
+      for (const el of floorElements) {
+        if (!el.isConnected) continue
+        const rect = el.getBoundingClientRect()
+        if (rect.height > 0 && rect.top < floorTop) floorTop = rect.top
+      }
+      const clearance = Math.max(0, bottom - floorTop)
+      // Leave enough vertical room so toasts never crowd the top header or top overlays.
+      const minHeight = Math.min(height, 160)
+      const boxHeight = Math.max(minHeight, height - clearance)
+      box.style.inset = `${top + boxHeight}px auto auto ${left}px`
+      box.style.width = `${width}px`
+      box.style.height = '0px'
+    }
+    fit()
+    const resizeDefer = createShellResizeDeferrer(area, fit)
+    const observer = new ResizeObserver(() => {
+      if (resizeDefer.defer()) return
+      fit()
+    })
+    observer.observe(area)
+    for (const el of floorElements) observer.observe(el)
+    const shell = area.closest<HTMLElement>('.ui-as-app')
+    const onShellTransitionEnd = (event: TransitionEvent) => {
+      if (event.target === shell && event.propertyName === 'grid-template-columns') fit()
+    }
+    shell?.addEventListener('transitionend', onShellTransitionEnd)
+    window.addEventListener('resize', fit)
+    return () => {
+      resizeDefer.dispose()
+      observer.disconnect()
+      shell?.removeEventListener('transitionend', onShellTransitionEnd)
+      window.removeEventListener('resize', fit)
+    }
+  }, [area, floorElements, shown])
+  return (
+    <div ref={frame} className="kettu-toasts pointer-events-none fixed z-(--layer-toast)">
+      <AffectToaster
+        inline
+        position="bottom-center"
+        label={t('toasts.region')}
+        closeLabel={t('actions.dismiss')}
+        overlayLayer={shown}
+        className="pointer-events-auto app-region-no-drag"
+      />
+    </div>
+  )
+}

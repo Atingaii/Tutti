@@ -1,0 +1,1014 @@
+import assert from 'node:assert/strict'
+import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { request } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { test } from 'node:test'
+import vectors from '../../src/shared/remote/relay-vectors.json' with { type: 'json' }
+import { createAccountService } from './account-service.mjs'
+
+const ORIGIN = 'https://workspace.example.test'
+const VERIFY_SECRET = 'synthetic-workspace-verify-secret-for-tests'
+const PASSWORD = 'correct horse battery staple'
+const API = '/api/workspace'
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
+
+async function start(t, options = {}) {
+  const sent = []
+  const registration = {
+    key: 'a'.repeat(64),
+    sitekey: 'public-key',
+    secret: 'server-key',
+    send: async (message) => {
+      sent.push(message)
+    },
+    verify: async (url, { body }) => {
+      assert.equal(url, 'https://challenges.cloudflare.com/turnstile/v0/siteverify')
+      assert.equal(body.get('secret'), 'server-key')
+      assert.equal(body.get('remoteip'), '127.0.0.1')
+      const token = body.get('response')
+      return Response.json({
+        success: token !== 'invalid',
+        hostname: token === 'wrong-host' ? 'elsewhere.test' : 'workspace.example.test',
+        action: token === 'wrong-action' ? 'login' : token === 'reset' ? 'reset' : 'signup',
+      })
+    },
+    ...options.registration,
+  }
+  const server = createAccountService({
+    origin: ORIGIN,
+    verifySecret: VERIFY_SECRET,
+    ...options,
+    registration: options.registration === null ? undefined : registration,
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const url = `http://127.0.0.1:${server.address().port}`
+  const close = () =>
+    new Promise((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()))
+    })
+  t.after(() => server.listening && close())
+
+  async function call(path, { method = 'GET', cookie, token, origin, headers, body } = {}) {
+    const res = await fetch(url + path, {
+      method,
+      headers: {
+        ...(cookie && { cookie }),
+        ...(token && { authorization: `Bearer ${token}` }),
+        ...(origin && { origin }),
+        ...(body !== undefined &&
+          !(body instanceof URLSearchParams) && {
+            'content-type': 'application/json',
+          }),
+        ...headers,
+      },
+      body: body === undefined || body instanceof URLSearchParams ? body : JSON.stringify(body),
+    })
+    return { status: res.status, body: await res.json(), headers: res.headers }
+  }
+
+  const browserWrite = (suffix, options = {}) =>
+    call(API + suffix, {
+      method: 'POST',
+      origin: ORIGIN,
+      ...options,
+    })
+  const issue = (email, turnstile = 'valid') =>
+    browserWrite('/registration-code', { body: { email, turnstile } })
+  async function credentials(email) {
+    const result = await issue(email)
+    assert.equal(result.status, 200)
+    assert.match(sent.at(-1).code, /^[0-9]{6}$/)
+    return {
+      email,
+      password: PASSWORD,
+      challengeId: result.body.challengeId,
+      code: sent.at(-1).code,
+    }
+  }
+  async function register(email) {
+    const result = await browserWrite('/register', { body: await credentials(email) })
+    assert.equal(result.status, 200)
+    return { ...result.body, cookie: result.headers.get('set-cookie').split(';')[0] }
+  }
+  async function enrollment(cookie) {
+    const result = await browserWrite('/enrollments', { cookie, body: {} })
+    assert.equal(result.status, 200)
+    return result.body
+  }
+  const enroll = (body) => call(API + '/enroll', { method: 'POST', body })
+  const relayToken = (token) => call('/api/v1/relay/token', { method: 'POST', token })
+  const verifyRelay = (token, secret = VERIFY_SECRET) =>
+    call('/internal/verify', {
+      token,
+      headers: { 'x-relay-verify-secret': secret },
+    })
+  const roster = (token) => call(API + '/roster', { token })
+  const oauth = (suffix, fields) =>
+    call('/api/oauth/' + suffix, {
+      method: 'POST',
+      body: new URLSearchParams({ client_id: 'kettu-daemon', ...fields }),
+    })
+  const refresh = (value, fields) =>
+    oauth('token', {
+      grant_type: 'refresh_token',
+      refresh_token: value,
+      ...fields,
+    })
+  const revoke = (value) => oauth('revoke', { token: value, token_type_hint: 'refresh_token' })
+  return {
+    url,
+    close,
+    call,
+    browserWrite,
+    register,
+    issue,
+    credentials,
+    sent,
+    enrollment,
+    enroll,
+    relayToken,
+    verifyRelay,
+    roster,
+    refresh,
+    revoke,
+  }
+}
+
+const publicX25519 = () => generateKeyPairSync('x25519').publicKey.export({ format: 'jwk' }).x
+
+function identity(name, vector = true) {
+  let privateKey, relayKey, relayId
+  if (vector) {
+    const { seed, publicKey, id } = vectors.key
+    privateKey = createPrivateKey({
+      format: 'jwk',
+      key: { kty: 'OKP', crv: 'Ed25519', x: publicKey, d: seed },
+    })
+    relayKey = publicKey
+    relayId = id
+  } else {
+    const keys = generateKeyPairSync('ed25519')
+    privateKey = keys.privateKey
+    relayKey = keys.publicKey.export({ format: 'jwk' }).x
+    const raw = Buffer.from(relayKey, 'base64url')
+    const bits = Array.from(createHash('sha256').update(raw).digest().subarray(0, 16))
+      .map((byte) => byte.toString(2).padStart(8, '0'))
+      .join('')
+    relayId = (bits + '00')
+      .match(/.{5}/g)
+      .map((chunk) => 'abcdefghijklmnopqrstuvwxyz234567'[parseInt(chunk, 2)])
+      .join('')
+  }
+  const hostKey = publicX25519()
+  const deviceKey = publicX25519()
+  return (token, changes = {}) => {
+    const body = { token, relayId, relayKey, hostKey, deviceKey, name, ...changes }
+    const proof = JSON.stringify([
+      'kettu-workspace/enroll/1',
+      body.token,
+      body.relayId,
+      body.relayKey,
+      body.hostKey,
+      body.deviceKey,
+      body.name,
+    ])
+    return { ...body, signature: sign(null, Buffer.from(proof), privateKey).toString('base64url') }
+  }
+}
+
+test('browser writes require the exact Origin and login replaces its cookie and session', async (t) => {
+  const api = await start(t)
+  const body = { email: '  Alice@EXAMPLE.Test ', password: PASSWORD }
+  for (const origin of ['', 'null', ORIGIN + '/', ORIGIN + '.other.test']) {
+    assert.equal((await api.browserWrite('/register', { origin, body })).status, 403)
+  }
+
+  const first = await api.register(body.email)
+  assert.match(first.account.id, UUID)
+  assert.match(first.sessionId, UUID)
+  assert.deepEqual(first.account, {
+    id: first.account.id,
+    email: 'alice@example.test',
+    name: null,
+    avatarUrl: null,
+  })
+  assert.equal((await api.browserWrite('/register', { body })).status, 422)
+  assert.equal(
+    (await api.browserWrite('/login', { body: { ...body, password: 'wrong password' } })).status,
+    401,
+  )
+  assert.equal(
+    (await api.browserWrite('/login', { origin: 'https://other.test', body })).status,
+    403,
+  )
+
+  const signedIn = await api.browserWrite('/login', { cookie: first.cookie, body })
+  assert.equal(signedIn.status, 200)
+  assert.deepEqual(signedIn.body.account, first.account)
+  assert.notEqual(signedIn.body.sessionId, first.sessionId)
+  const header = signedIn.headers.get('set-cookie')
+  const [cookie, ...attributes] = header.split('; ').map((part) => part.trim())
+  assert.match(cookie, /^__Host-kettu-workspace=[A-Za-z0-9_-]{43}$/)
+  assert.notEqual(cookie, first.cookie)
+  assert.ok(
+    ['Path=/', 'HttpOnly', 'Secure', 'SameSite=Strict'].every((flag) => attributes.includes(flag)),
+  )
+  assert.ok(!attributes.some((attribute) => /^Domain=/i.test(attribute)))
+  assert.equal(signedIn.headers.get('cache-control'), 'no-store')
+  assert.equal((await api.call(API, { cookie: first.cookie })).status, 401)
+  assert.equal(
+    (await api.call(API, { cookie: `__Host-kettu-workspace=${signedIn.body.sessionId}` })).status,
+    401,
+  )
+  assert.deepEqual((await api.call(API, { cookie })).body, { ...signedIn.body, machines: [] })
+
+  const relay = await api.browserWrite('/relay-token', { cookie })
+  assert.equal(relay.status, 200)
+  assert.equal((await api.verifyRelay(relay.body.token)).body.familyId, signedIn.body.sessionId)
+  assert.equal((await api.browserWrite('/logout', { cookie, origin: '' })).status, 403)
+  const logout = await api.browserWrite('/logout', { cookie })
+  assert.equal(logout.status, 200)
+  assert.match(logout.headers.get('set-cookie'), /Max-Age=0/)
+  assert.equal((await api.call(API, { cookie })).status, 401)
+  assert.equal((await api.verifyRelay(relay.body.token)).status, 401)
+})
+
+test('machine and browser rosters are tenant-scoped and browser keys are immutable', async (t) => {
+  const api = await start(t)
+  const alice = await api.register('alice@example.test')
+  const bob = await api.register('bob@example.test')
+  const aliceKey = publicX25519()
+  const bobKey = publicX25519()
+  const aliceDevice = { method: 'PUT', cookie: alice.cookie, body: { key: aliceKey } }
+  assert.equal((await api.browserWrite('/device-key', { ...aliceDevice, origin: '' })).status, 403)
+  assert.equal((await api.browserWrite('/device-key', aliceDevice)).status, 200)
+  assert.equal((await api.browserWrite('/device-key', aliceDevice)).status, 200)
+  assert.equal(
+    (
+      await api.browserWrite('/device-key', {
+        ...aliceDevice,
+        body: { key: aliceKey + '=' },
+      })
+    ).status,
+    400,
+  )
+  assert.equal(
+    (
+      await api.browserWrite('/device-key', {
+        ...aliceDevice,
+        body: { key: bobKey },
+      })
+    ).status,
+    409,
+  )
+  assert.equal(
+    (
+      await api.browserWrite('/device-key', {
+        ...aliceDevice,
+        cookie: bob.cookie,
+        body: { key: bobKey },
+      })
+    ).status,
+    200,
+  )
+
+  const aliceProof = identity('Alice desktop')((await api.enrollment(alice.cookie)).token)
+  const bobProof = identity('Bob desktop', false)((await api.enrollment(bob.cookie)).token)
+  const aliceMachine = await api.enroll(aliceProof)
+  const bobMachine = await api.enroll(bobProof)
+  assert.equal(aliceMachine.status, 200)
+  assert.equal(bobMachine.status, 200)
+  const { familyId: aliceId, access_token: aliceAccess } = aliceMachine.body
+  const { familyId: bobId, access_token: bobAccess } = bobMachine.body
+
+  const entry = (id, { relayId, name, hostKey, deviceKey }) => ({
+    id,
+    relayId,
+    name,
+    hostKey,
+    deviceKey,
+  })
+  const aliceEntry = entry(aliceId, aliceProof)
+  const bobEntry = entry(bobId, bobProof)
+  for (const [tenant, token, machine, key] of [
+    [alice, aliceAccess, aliceEntry, aliceKey],
+    [bob, bobAccess, bobEntry, bobKey],
+  ]) {
+    assert.deepEqual((await api.call(API, { cookie: tenant.cookie })).body, {
+      account: tenant.account,
+      sessionId: tenant.sessionId,
+      machines: [machine],
+    })
+    assert.deepEqual((await api.roster(token)).body, {
+      accountId: tenant.account.id,
+      machines: [machine],
+      browsers: [{ id: tenant.sessionId, key }],
+    })
+  }
+  assert.equal((await api.call(API + '/roster', { cookie: alice.cookie })).status, 401)
+  assert.equal((await api.call(API, { token: aliceAccess })).status, 401)
+  assert.equal(
+    (
+      await api.browserWrite('/machines/' + aliceId, {
+        method: 'DELETE',
+        cookie: bob.cookie,
+      })
+    ).status,
+    404,
+  )
+  assert.equal(
+    (
+      await api.browserWrite('/machines/' + aliceId, {
+        method: 'DELETE',
+        cookie: alice.cookie,
+        origin: '',
+      })
+    ).status,
+    403,
+  )
+  const patched = await api.call('/api/v1/me/clients/current', {
+    method: 'PATCH',
+    token: aliceAccess,
+    body: { name: 'Renamed desktop', version: '1.0' },
+  })
+  assert.equal(patched.status, 200)
+  assert.equal((await api.roster(aliceAccess)).body.machines[0].name, 'Renamed desktop')
+  assert.equal((await api.browserWrite('/logout', { cookie: alice.cookie })).status, 200)
+  assert.deepEqual((await api.roster(aliceAccess)).body.browsers, [])
+})
+
+test('browser session limits release expired sessions without restoring their credentials', async (t) => {
+  const testStart = Date.now()
+  let time = testStart
+  const api = await start(t, { now: () => time })
+  const email = 'alice@example.test'
+  const original = await api.register(email)
+  const login = () => api.browserWrite('/login', { body: { email, password: PASSWORD } })
+  time += 10 * 60_000
+  for (let index = 0; index < 19; index++) {
+    if (index === 10) time += 10 * 60_000
+    assert.equal((await login()).status, 200)
+  }
+  const full = await login()
+  assert.equal(full.status, 409)
+  assert.equal(full.body.error, 'device_limit')
+
+  time = testStart + 7 * 24 * 60 * 60_000
+  assert.equal((await api.call(API, { cookie: original.cookie })).status, 401)
+  assert.equal((await login()).status, 200)
+})
+
+test('enrollment verifies the full proof and redeems each unexpired token once', async (t) => {
+  let time = Date.now()
+  const api = await start(t, { now: () => time })
+  const { cookie } = await api.register('alice@example.test')
+  const { token, expiresAt } = await api.enrollment(cookie)
+  const proof = identity('Desk')(token)
+  assert.ok(expiresAt > time && expiresAt <= time + 10 * 60_000)
+  assert.equal((await api.enroll({ ...proof, relayId: 'aaaaaaaaaaaaaaaaaaaaaaaaaa' })).status, 400)
+  assert.equal((await api.enroll({ ...proof, hostKey: proof.hostKey + '=' })).status, 400)
+  assert.equal((await api.enroll({ ...proof, name: 'Changed after signing' })).status, 401)
+  assert.equal((await api.enroll({ ...proof, deviceKey: publicX25519() })).status, 401)
+  const also = identity('Other desk', false)(token)
+  const attempts = await Promise.all([api.enroll(proof), api.enroll(also)])
+  assert.deepEqual(attempts.map((attempt) => attempt.status).sort(), [200, 401])
+  const result = attempts.find((attempt) => attempt.status === 200).body
+  assert.match(result.familyId, UUID)
+  assert.equal((await api.roster(result.access_token)).body.machines.length, 1)
+  assert.equal((await api.enroll(proof)).status, 401)
+  assert.equal((await api.enroll(also)).status, 401)
+
+  const expired = await api.enrollment(cookie)
+  time = expired.expiresAt
+  assert.equal((await api.enroll(identity('Late desk', false)(expired.token))).status, 401)
+})
+
+test('removal and re-enrollment preserve ownership and invalidate prior credentials', async (t) => {
+  const api = await start(t)
+  const alice = await api.register('alice@example.test')
+  const bob = await api.register('bob@example.test')
+  const proof = identity('Desk')
+  const original = proof((await api.enrollment(alice.cookie)).token)
+  const first = await api.enroll(original)
+  assert.equal(first.status, 200)
+  const { familyId, access_token: access, refresh_token: refresh } = first.body
+  const initialRelay = (await api.relayToken(access)).body
+  assert.equal((await api.verifyRelay(initialRelay.token)).status, 200)
+  const renewed = await api.refresh(refresh)
+  assert.equal(renewed.status, 200)
+  assert.equal(renewed.body.refresh_token, refresh)
+  assert.equal((await api.call('/api/v1/me', { token: renewed.body.access_token })).status, 200)
+  assert.equal((await api.refresh(refresh, { client_id: 'kettu-web' })).status, 400)
+
+  const copiedKey = identity('Another desk', false)
+  const anotherJoin = (await api.enrollment(alice.cookie)).token
+  assert.equal(
+    (await api.enroll(copiedKey(anotherJoin, { hostKey: original.hostKey }))).status,
+    409,
+  )
+  assert.equal(
+    (await api.enroll(copiedKey(anotherJoin, { deviceKey: original.deviceKey }))).status,
+    409,
+  )
+
+  assert.equal(
+    (
+      await api.browserWrite('/machines/' + familyId, {
+        method: 'DELETE',
+        cookie: alice.cookie,
+      })
+    ).status,
+    200,
+  )
+  assert.deepEqual((await api.call(API, { cookie: alice.cookie })).body.machines, [])
+  assert.equal((await api.roster(access)).status, 401)
+  assert.equal((await api.roster(renewed.body.access_token)).status, 401)
+  assert.equal((await api.relayToken(access)).status, 401)
+  assert.equal((await api.verifyRelay(initialRelay.token)).status, 401)
+  assert.equal((await api.refresh(refresh)).body.error, 'invalid_grant')
+  assert.equal((await api.enroll(proof((await api.enrollment(bob.cookie)).token))).status, 409)
+
+  const fresh = await api.enrollment(alice.cookie)
+  assert.equal((await api.enroll(proof(fresh.token, { hostKey: publicX25519() }))).status, 409)
+  assert.equal((await api.enroll(proof(fresh.token, { deviceKey: publicX25519() }))).status, 409)
+  const second = await api.enroll(proof(fresh.token))
+  assert.equal(second.status, 200)
+  assert.equal(second.body.familyId, familyId)
+  assert.notEqual(second.body.refresh_token, refresh)
+  assert.equal((await api.roster(access)).status, 401)
+  assert.equal((await api.verifyRelay(initialRelay.token)).status, 401)
+  assert.equal((await api.revoke(refresh)).status, 200)
+  assert.equal((await api.roster(second.body.access_token)).status, 200)
+  const nextRelay = (await api.relayToken(second.body.access_token)).body.token
+  assert.equal((await api.revoke(second.body.refresh_token)).status, 200)
+  assert.equal((await api.revoke(second.body.refresh_token)).status, 200)
+  assert.equal((await api.roster(second.body.access_token)).status, 401)
+  assert.equal((await api.verifyRelay(nextRelay)).status, 401)
+  assert.equal((await api.refresh(second.body.refresh_token)).body.error, 'invalid_grant')
+})
+
+test('online verification requires a signed relay grant and offsets its expiry by five minutes', async (t) => {
+  let time = Date.now()
+  const api = await start(t, { now: () => time })
+  const alice = await api.register('alice@example.test')
+  const proof = identity('Desk')((await api.enrollment(alice.cookie)).token)
+  const {
+    body: { familyId, access_token: access },
+  } = await api.enroll(proof)
+  const grant = await api.relayToken(access)
+  assert.equal(grant.status, 200)
+  const { token, expiresAt } = grant.body
+  const [prefix, payload, signature] = token.split('.')
+  assert.equal(prefix, 'kr1')
+  assert.equal(Buffer.from(signature, 'base64url').length, 64)
+  const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+  assert.equal(claims.a, alice.account.id)
+  assert.equal(claims.f, familyId)
+  assert.equal(claims.i, time)
+  assert.equal(claims.e, time + 90_000)
+  assert.equal(expiresAt, claims.e)
+  assert.equal((await api.call('/internal/verify', { token })).status, 401)
+  assert.equal((await api.verifyRelay(token, VERIFY_SECRET + 'x')).status, 401)
+  assert.equal((await api.verifyRelay(access)).status, 401)
+  assert.equal((await api.roster(token)).status, 401)
+  assert.equal(
+    (await api.verifyRelay([prefix, payload, randomBytes(64).toString('base64url')].join('.')))
+      .status,
+    401,
+  )
+  const altered = Buffer.from(JSON.stringify({ ...claims, a: 'other-account' })).toString(
+    'base64url',
+  )
+  assert.equal((await api.verifyRelay([prefix, altered, signature].join('.'))).status, 401)
+
+  time = expiresAt - 1
+  const verified = await api.verifyRelay(token)
+  assert.equal(verified.status, 200)
+  assert.deepEqual(verified.body, {
+    accountId: alice.account.id,
+    familyId,
+    expiresAt: expiresAt - 300_000,
+  })
+  time = expiresAt
+  assert.equal((await api.verifyRelay(token)).status, 401)
+  assert.equal((await api.roster(access)).status, 200)
+  time = claims.i + 900_000
+  assert.equal((await api.roster(access)).status, 401)
+})
+
+test('browser sessions, machine credentials and verification survive reopening the store', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'kettu-account-service-test-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const store = join(directory, 'workspace.sqlite')
+  const first = await start(t, { store })
+  const alice = await first.register('alice@example.test')
+  const proof = identity('Desk')
+  const joined = await first.enroll(proof((await first.enrollment(alice.cookie)).token))
+  const relay = await first.relayToken(joined.body.access_token)
+  await first.close()
+
+  const second = await start(t, { store })
+  assert.equal(
+    (await second.call(API, { cookie: alice.cookie })).body.machines[0].id,
+    joined.body.familyId,
+  )
+  assert.equal((await second.verifyRelay(relay.body.token)).status, 200)
+  const refreshed = await second.refresh(joined.body.refresh_token)
+  assert.equal(refreshed.status, 200)
+  assert.equal((await second.roster(refreshed.body.access_token)).body.accountId, alice.account.id)
+})
+
+function partialRequest(url, chunk) {
+  return new Promise((resolve, reject) => {
+    const req = request(
+      url + API + '/register',
+      {
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      },
+      (res) => {
+        res.on('error', reject)
+        res.resume()
+        res.on('end', () => resolve(res.statusCode))
+      },
+    )
+    req.once('error', reject)
+    req.write(chunk)
+  })
+}
+
+test('declared and streaming oversized bodies and stalled bodies are rejected', async (t) => {
+  const api = await start(t, { bodyTimeoutMs: 200 })
+  const body = { email: 'alice@example.test', password: PASSWORD }
+  assert.equal(
+    (
+      await api.browserWrite('/register', {
+        body,
+        headers: { 'content-type': 'text/plain' },
+      })
+    ).status,
+    415,
+  )
+  assert.equal(
+    (
+      await api.browserWrite('/register', {
+        body: { ...body, padding: 'x'.repeat(10_000) },
+      })
+    ).status,
+    413,
+  )
+  assert.equal(await partialRequest(api.url, 'x'.repeat(10_000)), 413)
+  assert.equal(await partialRequest(api.url, '{'), 408)
+  await api.register(body.email)
+})
+
+test('password work is bounded and normalized-email attempts are rate-limited', async (t) => {
+  const api = await start(t)
+  const tries = await Promise.all(
+    Array.from({ length: 5 }, (_, index) =>
+      api.browserWrite('/login', {
+        body: { email: `user${index}@example.test`, password: PASSWORD },
+      }),
+    ),
+  )
+  assert.ok(tries.some((attempt) => attempt.status === 503))
+
+  const limited = await Promise.all(
+    Array.from({ length: 11 }, (_, index) =>
+      api.browserWrite('/login', {
+        body: {
+          email: index % 2 ? '  Other@Example.Test ' : 'other@example.test',
+          password: PASSWORD,
+        },
+      }),
+    ),
+  )
+  assert.equal(limited.filter((attempt) => attempt.status === 429).length, 1)
+  assert.ok(
+    Number(limited.find((attempt) => attempt.status === 429).headers.get('retry-after')) > 0,
+  )
+})
+
+test('forwarding headers on the TCP listener cannot reset the request limit', async (t) => {
+  const api = await start(t)
+  for (let index = 0; index < 600; index++) {
+    assert.equal((await api.call(API)).status, 401)
+  }
+  const response = await api.call(API, {
+    headers: { 'x-real-ip': '192.0.2.1', 'x-forwarded-for': '192.0.2.2' },
+  })
+  assert.equal(response.status, 429)
+})
+
+test('signing out cancels only the enrollment commands issued by that session', async (t) => {
+  const api = await start(t)
+  const email = 'issuer@example.com'
+  const { cookie } = await api.register(email)
+  const second = await api.browserWrite('/login', { body: { email, password: PASSWORD } })
+  const another = second.headers.get('set-cookie').split(';')[0]
+  const removed = await api.enrollment(cookie)
+  const retained = await api.enrollment(another)
+  await api.browserWrite('/logout', { cookie })
+  const proof = identity('workstation')
+  assert.equal((await api.enroll(proof(removed.token))).status, 401)
+  assert.equal((await api.enroll(proof(retained.token))).status, 200)
+})
+
+test('changing a password rotates the session, revokes pending commands and keeps machines', async (t) => {
+  const api = await start(t)
+  const email = 'security@example.com'
+  const { cookie, sessionId } = await api.register(email)
+  const password = 'a completely new password'
+  const body = { currentPassword: PASSWORD, password }
+  const login = (password) => api.browserWrite('/login', { body: { email, password } })
+  const other = (await login(PASSWORD)).headers.get('set-cookie').split(';')[0]
+  const relay = await api.browserWrite('/relay-token', { cookie: other })
+  const issued = await api.enrollment(other)
+  const pending = await api.enrollment(cookie)
+  const proof = identity('workstation')
+  const machine = await api.enroll(proof(issued.token))
+  assert.equal(machine.status, 200)
+  const change = (options) => api.browserWrite('/password', { cookie, body, ...options })
+  assert.equal((await change({ origin: '' })).status, 403)
+  assert.equal((await change({ body: { ...body, currentPassword: 'incorrect' } })).status, 403)
+  assert.equal((await change({ body: { ...body, password: 'short' } })).status, 400)
+  assert.equal((await api.call(API, { cookie: other })).status, 200)
+  const changed = await change({})
+  assert.equal(changed.status, 200)
+  const fresh = changed.headers.get('set-cookie').split(';')[0]
+  assert.notEqual(fresh, cookie)
+  const snapshot = await api.call(API, { cookie: fresh })
+  assert.equal(snapshot.body.sessionId, sessionId)
+  assert.equal(snapshot.body.machines[0].id, machine.body.familyId)
+  assert.equal((await api.call(API, { cookie })).status, 401)
+  assert.equal((await api.call(API, { cookie: other })).status, 401)
+  assert.equal((await api.verifyRelay(relay.body.token)).status, 401)
+  assert.equal((await api.enroll(proof(pending.token))).status, 401)
+  assert.equal((await login(PASSWORD)).status, 401)
+  assert.equal((await login(password)).status, 200)
+})
+
+test('a stale tab cannot operate with the cookie from a replacement session', async (t) => {
+  const api = await start(t)
+  const old = await api.register('earlier@example.com')
+  const current = await api.register('replacement@example.com')
+  const write = (sessionId) =>
+    api.browserWrite('/enrollments', {
+      cookie: current.cookie,
+      headers: { 'x-kettu-session': sessionId },
+      body: {},
+    })
+  assert.equal((await write(old.sessionId)).status, 401)
+  assert.equal((await write(current.sessionId)).status, 200)
+})
+
+test('registration requires a valid, correctly scoped Turnstile check and mailbox proof', async (t) => {
+  const api = await start(t)
+  const email = 'alice@example.test'
+  const submit = (body) => api.browserWrite('/register', { body })
+  assert.equal((await submit({ email, password: PASSWORD })).status, 422)
+  for (const token of ['', 'invalid', 'wrong-host', 'wrong-action', 'x'.repeat(2049)]) {
+    assert.equal((await api.issue(email, token)).status, 403)
+  }
+  for (const invalid of [
+    '-X@example.test',
+    'a@example.test\r\nBcc:bad@example.test',
+    'a,b@example.test',
+    'a@bad..test',
+    'a@bad.test,cc',
+  ]) {
+    assert.equal((await api.issue(invalid)).status, 400)
+  }
+  assert.equal(api.sent.length, 0)
+  const body = await api.credentials(' Alice@Example.test ')
+  assert.equal(api.sent[0].email, email)
+  assert.equal((await api.issue(email)).status, 429)
+  assert.equal((await submit({ ...body, email: 'bob@example.test' })).status, 422)
+  assert.equal(
+    (await submit({ ...body, challengeId: randomBytes(32).toString('base64url') })).status,
+    422,
+  )
+  const results = await Promise.all([submit(body), submit(body)])
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 422])
+  assert.equal((await submit(body)).status, 422)
+})
+
+test('a replacement invalidates the old code, five errors or five minutes invalidate the new code', async (t) => {
+  let clock = Date.now()
+  const api = await start(t, { now: () => clock })
+  const submit = (body) => api.browserWrite('/register', { body })
+  const email = 'proof@example.test'
+  const first = await api.credentials(email)
+  clock += 60000
+  const next = await api.credentials(email)
+  assert.equal((await submit(first)).status, 422)
+  const wrong = next.code === '000001' ? '000002' : '000001'
+  for (let i = 0; i < 5; i++) assert.equal((await submit({ ...next, code: wrong })).status, 422)
+  assert.equal((await submit(next)).status, 422)
+  clock += 60000
+  const last = await api.credentials(email)
+  clock += 300000
+  assert.equal((await submit(last)).status, 422)
+  assert.equal((await submit(await api.credentials(email))).status, 200)
+})
+
+test('registration fails closed on missing setup, verification outage or queue failure', async (t) => {
+  const email = 'fail@example.test'
+  const missing = await start(t, { registration: null })
+  assert.equal((await missing.issue(email)).status, 503)
+  assert.equal(
+    (await missing.browserWrite('/register', { body: { email, password: PASSWORD } })).status,
+    503,
+  )
+  const outage = await start(t, {
+    registration: {
+      verify: async () => {
+        throw new Error('offline')
+      },
+    },
+  })
+  assert.equal((await outage.issue(email)).status, 503)
+  assert.equal(outage.sent.length, 0)
+  const mail = await start(t, {
+    registration: {
+      send: async () => {
+        throw new Error('unavailable')
+      },
+    },
+  })
+  assert.equal((await mail.issue(email)).status, 503)
+  assert.equal((await mail.issue(email)).status, 503)
+})
+
+test('signup codes survive restart, cannot replace an existing account, and do not change login', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'tutti-code-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const store = join(folder, 'accounts.sqlite')
+  let time = Date.now()
+  const first = await start(t, { store, now: () => time })
+  const email = 'account@example.test'
+  const body = await first.credentials(email)
+  await first.close()
+  const second = await start(t, { store, now: () => time })
+  assert.equal((await second.issue(email)).status, 429)
+  const result = await second.browserWrite('/register', { body })
+  assert.equal(result.status, 200)
+  time += 60000
+  const replacement = { ...(await second.credentials(email)), password: 'a different password' }
+  assert.equal((await second.browserWrite('/register', { body: replacement })).status, 409)
+  assert.equal((await second.browserWrite('/register', { body: replacement })).status, 422)
+  const login = await second.browserWrite('/login', { body: { email, password: PASSWORD } })
+  assert.equal(login.body.account.id, result.body.account.id)
+})
+
+function requestReset(api, email, turnstile = 'reset') {
+  return api.browserWrite('/reset-code', { body: { email, turnstile } })
+}
+
+const replacement = 'a different long password'
+async function resetProof(api, email) {
+  const result = await requestReset(api, email)
+  assert.equal(result.status, 200)
+  const message = api.sent.at(-1)
+  assert.equal(message.purpose, 'reset')
+  assert.equal(message.email, email)
+  return { email, password: replacement, code: message.code, challengeId: result.body.challengeId }
+}
+
+test('password recovery separates actions and purposes without exposing account membership', async (t) => {
+  const api = await start(t)
+  const email = 'reset@example.test'
+  await api.register(email)
+  assert.equal(
+    (await api.browserWrite('/reset-code', { origin: '', body: { email, turnstile: 'reset' } }))
+      .status,
+    403,
+  )
+  for (const token of ['', 'wrong-host', 'valid', 'invalid'])
+    assert.equal((await requestReset(api, email, token)).status, 403)
+  assert.equal((await api.issue(email, 'reset')).status, 403)
+  const absent = 'absent@example.test'
+  const unknown = await requestReset(api, absent)
+  assert.equal(unknown.status, 200)
+  assert.deepEqual(Object.keys(unknown.body), ['challengeId'])
+  assert.match(unknown.body.challengeId, /^[\w-]{43}$/)
+  assert.equal(api.sent.length, 1)
+  assert.equal((await requestReset(api, absent)).status, 429)
+  const proof = await resetProof(api, email)
+  assert.equal((await requestReset(api, email)).status, 429)
+  const signup = await api.credentials(email)
+  assert.equal((await api.browserWrite('/reset-password', { body: signup })).status, 422)
+  assert.equal((await api.browserWrite('/register', { body: proof })).status, 422)
+  assert.equal(
+    (await api.browserWrite('/reset-password', { body: { ...proof, email: absent } })).status,
+    422,
+  )
+  assert.equal(
+    (await api.browserWrite('/reset-password', { body: { ...proof, password: 'short' } })).status,
+    400,
+  )
+  assert.equal(
+    (await api.browserWrite('/reset-password', { body: { ...proof, password: PASSWORD } })).status,
+    400,
+  )
+  assert.equal((await api.browserWrite('/reset-password', { body: proof })).status, 200)
+})
+
+test('reset is atomic, signs out every browser, cancels unused enrollments and preserves machines', async (t) => {
+  const api = await start(t)
+  const email = 'alice@example.test'
+  const { cookie, account } = await api.register(email)
+  const other = await api.register('bob@example.test')
+  const login = (password) => api.browserWrite('/login', { body: { email, password } })
+  const second = (await login(PASSWORD)).headers.get('set-cookie').split(';')[0]
+  const relay = await api.browserWrite('/relay-token', { cookie })
+  const proof = identity('workstation')
+  const machine = await api.enroll(proof((await api.enrollment(cookie)).token))
+  const pending = await api.enrollment(second)
+  const body = await resetProof(api, email)
+  const submit = () => api.browserWrite('/reset-password', { body })
+  const results = await Promise.all([submit(), submit()])
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 422])
+  assert.ok(results.every((r) => !r.headers.has('set-cookie')))
+  assert.equal((await submit()).status, 422)
+  for (const session of [cookie, second])
+    assert.equal((await api.call(API, { cookie: session })).status, 401)
+  assert.equal((await api.verifyRelay(relay.body.token)).status, 401)
+  assert.equal((await api.enroll(proof(pending.token))).status, 401)
+  assert.equal((await api.call(API, { cookie: other.cookie })).status, 200)
+  assert.equal((await login(PASSWORD)).status, 401)
+  const signedIn = await login(replacement)
+  assert.equal(signedIn.body.account.id, account.id)
+  const current = await api.call(API, { cookie: signedIn.headers.get('set-cookie').split(';')[0] })
+  assert.equal(current.body.machines[0].id, machine.body.familyId)
+  assert.equal((await api.refresh(machine.body.refresh_token)).status, 200)
+})
+
+test('reset codes expire on resend, wrong attempts, timeout and authenticated password change', async (t) => {
+  let time = Date.now()
+  const api = await start(t, { now: () => time })
+  const email = 'recovery@example.test'
+  const { cookie } = await api.register(email)
+  const submit = (body) => api.browserWrite('/reset-password', { body })
+  const first = await resetProof(api, email)
+  time += 60000
+  const next = await resetProof(api, email)
+  assert.equal((await submit(first)).status, 422)
+  for (let i = 0; i < 5; i++)
+    assert.equal(
+      (await submit({ ...next, code: next.code === '999999' ? '000000' : '999999' })).status,
+      422,
+    )
+  assert.equal((await submit(next)).status, 422)
+  time += 60000
+  const expired = await resetProof(api, email)
+  time += 300000
+  assert.equal((await submit(expired)).status, 422)
+  const stale = await resetProof(api, email)
+  assert.equal(
+    (
+      await api.browserWrite('/password', {
+        cookie,
+        body: { currentPassword: PASSWORD, password: 'other password' },
+      })
+    ).status,
+    200,
+  )
+  assert.equal((await submit(stale)).status, 422)
+})
+
+test('a pre-verification account requires mailbox proof from its own signed-in session before recovery', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'tutti-legacy-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const store = join(folder, 'accounts.sqlite')
+  let time = Date.now()
+  const first = await start(t, { store, now: () => time })
+  const email = 'legacy@example.test'
+  const { cookie } = await first.register(email)
+  await first.close()
+  const db = new DatabaseSync(store)
+  db.exec('DROP TABLE recovery_mailboxes')
+  db.close()
+  const api = await start(t, { store, now: () => time })
+  const status = async () => (await api.call(API, { cookie })).body.needsEmailVerification
+  assert.equal(await status(), true)
+  assert.equal((await requestReset(api, email)).status, 200)
+  assert.equal(api.sent.length, 0)
+  const send = (options) =>
+    api.browserWrite('/verify-email-code', { body: { email: 'not-mine@example.test' }, ...options })
+  assert.equal((await send({})).status, 401)
+  const issue = await send({ cookie })
+  assert.equal(issue.status, 200)
+  assert.equal(api.sent[0].email, email)
+  assert.equal(api.sent[0].purpose, 'verify')
+  const body = { challengeId: issue.body.challengeId, code: api.sent[0].code }
+  const verify = (cookie) => api.browserWrite('/verify-email', { cookie, body })
+  const login = await api.browserWrite('/login', { body: { email, password: PASSWORD } })
+  assert.equal((await verify(login.headers.get('set-cookie').split(';')[0])).status, 422)
+  assert.equal(
+    (await api.browserWrite('/reset-password', { body: { ...body, email, password: replacement } }))
+      .status,
+    422,
+  )
+  assert.equal((await verify(cookie)).status, 200)
+  assert.equal((await verify(cookie)).status, 422)
+  assert.equal(await status(), undefined)
+  time += 60000
+  const reset = await resetProof(api, email)
+  assert.equal((await api.browserWrite('/reset-password', { body: reset })).status, 200)
+})
+
+test('a verified signup can use either its case-insensitive username or its email', async (t) => {
+  const api = await start(t)
+  const email = 'named@example.test'
+  const body = { ...(await api.credentials(email)), username: '  你好_Dev-9  ' }
+  assert.equal((await api.browserWrite('/register', { body: { ...body, code: '' } })).status, 422)
+  const first = await api.browserWrite('/register', { body })
+  assert.equal(first.status, 200)
+  assert.equal(first.body.account.username, '你好_Dev-9')
+  const login = (identifier, password = PASSWORD) =>
+    api.browserWrite('/login', { body: { identifier, password } })
+  for (const identifier of ['  你好_dEV-9 ', email.toUpperCase()]) {
+    const r = await login(identifier)
+    assert.equal(r.status, 200)
+    assert.deepEqual(r.body.account, first.body.account)
+    const cookie = r.headers.get('set-cookie').split(';')[0]
+    assert.deepEqual((await api.call(API, { cookie })).body.account, first.body.account)
+  }
+  const denied = await login('你好_dev-9', 'different secret')
+  assert.equal(denied.status, 401)
+  assert.deepEqual((await login('unknown')).body, denied.body)
+  assert.equal((await login('named')).status, 401)
+})
+
+test('username validation and uniqueness are atomic and leave signup codes usable on conflict', async (t) => {
+  const api = await start(t)
+  const sign = (body, username) => api.browserWrite('/register', { body: { ...body, username } })
+  const a = await api.credentials('one@example.test')
+  const b = await api.credentials('two@example.test')
+  for (const invalid of [
+    false,
+    {},
+    'a',
+    'mail@example.test',
+    'two words',
+    'x'.repeat(25),
+    'x/y',
+    '_name',
+  ]) {
+    const r = await sign(a, invalid)
+    assert.equal(r.status, 400)
+    assert.equal(r.body.error, 'invalid_username')
+  }
+  const results = await Promise.all([sign(a, 'Alice'), sign(b, 'ALICE')])
+  const loser = results.findIndex((r) => r.status === 409)
+  assert.notEqual(loser, -1)
+  assert.equal(results[loser].body.error, 'username_taken')
+  assert.equal(results[1 - loser].status, 200)
+  assert.equal((await sign([a, b][loser], 'Other')).status, 200)
+})
+
+test('an existing account can set its own username once with a current session and password', async (t) => {
+  const api = await start(t)
+  const first = await api.register('first@example.test')
+  const other = await api.register('other@example.test')
+  const set = (cookie, sessionId, username, currentPassword = PASSWORD) =>
+    api.browserWrite('/username', {
+      cookie,
+      headers: { 'x-kettu-session': sessionId },
+      body: { username, currentPassword },
+    })
+  assert.equal((await set(undefined, first.sessionId, 'Alice')).status, 401)
+  assert.equal((await set(other.cookie, first.sessionId, 'Alice')).status, 401)
+  assert.equal((await set(first.cookie, first.sessionId, 'Alice', 'invalid password')).status, 403)
+  assert.equal((await set(first.cookie, first.sessionId, 'Alice')).status, 200)
+  assert.equal((await set(other.cookie, other.sessionId, 'alice')).status, 409)
+  assert.equal((await set(first.cookie, first.sessionId, 'Bob')).status, 409)
+  assert.equal((await api.call(API, { cookie: first.cookie })).body.account.username, 'Alice')
+  assert.equal((await api.call(API, { cookie: other.cookie })).body.account.username, undefined)
+  const byName = await api.browserWrite('/login', {
+    body: { identifier: 'alice', password: PASSWORD },
+  })
+  assert.equal(byName.body.account.id, first.account.id)
+  const byMail = await api.browserWrite('/login', {
+    body: { email: first.account.email, password: PASSWORD },
+  })
+  assert.deepEqual(byName.body.account, byMail.body.account)
+})
+
+test('password limits are shared between email and username for the same account', async (t) => {
+  const api = await start(t)
+  const email = 'limits@example.test'
+  const body = { ...(await api.credentials(email)), username: 'DevOne' }
+  assert.equal((await api.browserWrite('/register', { body })).status, 200)
+  const login = (identifier) =>
+    api.browserWrite('/login', { body: { identifier, password: 'wrong secret' } })
+  for (let i = 0; i < 10; i++) assert.equal((await login(i % 2 ? 'devone' : email)).status, 401)
+  assert.equal((await login('DevOne')).status, 429)
+  assert.equal((await login(email)).status, 429)
+})

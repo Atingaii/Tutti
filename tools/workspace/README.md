@@ -1,0 +1,297 @@
+# Run Tutti with a self-hosted Kettu workspace
+
+The account service owns the machine directory. Kettu Relay 0.1.6 verifies signed grants against
+the account service. The workspace daemon uses the directory to authorize Noise keys. It refreshes
+that authorization while connected and withdraws it after 20 seconds without a valid directory.
+
+## Build a release
+
+Use the same daemon version as the official runtime in `install.sh`. Refresh the bundled price
+list before building the daemon. The usage worker prices historical requests locally when it
+opens the database. It never sends usage data to the price provider.
+
+```sh
+node tools/usage/update-prices.mjs --if-changed
+KETTU_DAEMON_BUILD_VERSION=0.1.63 pnpm exec vite build -c vite.daemon.config.mts
+pnpm exec vite build -c vite.viewers.config.mts
+KETTU_DAEMON_BUILD_VERSION=0.1.63 pnpm exec vite build -c vite.web.config.mts --mode workspace
+sh tools/workspace/pack.sh https://kettu.example.com /absolute/path/to/web-root
+node tools/workspace/nginx-artifacts.mjs > /absolute/path/to/artifact-locations.conf
+```
+
+For automatic updates, generate an Ed25519 signing key once on a protected release machine.
+Keep it outside the repository and web root, with a secure backup. Set the following environment
+variable before running `pack.sh` on this and subsequent builds.
+
+```sh
+umask 077
+openssl genpkey -algorithm ED25519 -out /private/path/release.key
+export KETTU_WORKSPACE_SIGNING_KEY=/private/path/release.key
+```
+
+For a root-owned key, `KETTU_WORKSPACE_SIGN_AS_ROOT=1` uses `sudo -n openssl` for key operations.
+Build into a fresh staging directory. Publish the installer, detached signature and matching
+hashed archive together in one atomic web root switch. The signed revision is the Unix timestamp
+in seconds. Wait at least one second between releases and keep the clock accurate. To roll back
+the package, publish the previous code with a newer signed revision. Without a key, a build
+supports manual installation only.
+
+Set the site root to the resulting web directory. Serve `/workspace/install.sh` and its `.sig` with
+`Cache-Control: no-store`. Include the generated artifact locations in the HTTPS server block.
+Keep the private account database outside the web root.
+The join command checks the signed official runtime and keeps it under
+`~/.local/share/tutti/runtime`. Standalone Kettu installations keep their own runtime.
+Worktree management requires Git with `worktree list --porcelain -z`, such as Git 2.35 or later.
+
+Run `account-service.mjs` with Node.js 22 or later. Set `KETTU_WORKSPACE_ORIGIN` to the public HTTPS
+origin and `KETTU_WORKSPACE_STORE` to a database path in a private state directory. Give the account
+service and the Relay the same random `KETTU_RELAY_VERIFY_SECRET`. Keep it in files readable only by
+the service operator. To apply per-client limits behind Nginx, bind the account service on a private
+Unix socket with `KETTU_WORKSPACE_NGINX_SOCKET`. Have Nginx overwrite `X-Real-IP` on that socket.
+
+Set the Relay's public URL to the same origin. Set `KETTU_RELAY_VERIFY_URL` to a local proxy for
+`GET /internal/verify`. Proxy the workspace Relay paths below `/workspace/relay/` to the Relay.
+Strip that prefix and forward WebSocket upgrades. Proxy `/api/` to the account service. Keep
+`/internal/verify` on the local listener. Check discovery and sync requests at the proxy with
+`auth_request` too, so those HTTP requests use current grants even during the Relay's verifier
+cache window.
+
+The example deployment runs `kettu-workspace-accounts` and `kettu-workspace-relay` as systemd
+services. Nginx uses port 8799 for the workspace Relay. Port 8798 and the public `/v1` routes
+continue to carry the original Relay. Serve the same workspace `index.html` at the account routes
+before falling back to the original Relay. The browser selects `/login`, `/register` or
+`/forgot-password` for a visitor and `/` for a signed-in user. A saved `/pair` bookmark opens the account. Only a valid
+pairing link with its original fragment or an explicit `/pair?legacy=1` opens the legacy client.
+The fragment must stay in the browser. Avoid logging query strings or request bodies with secrets.
+
+```nginx
+location ~ ^/(login|register|forgot-password)/$ { return 302 /$1; }
+
+location ~ ^/(?:login|register|forgot-password|pair/?|pair\.html|index\.html)?$ {
+    add_header Cache-Control "no-store" always;
+    add_header Content-Security-Policy "frame-ancestors 'none'" always;
+    add_header Cross-Origin-Opener-Policy "same-origin" always;
+    add_header Cross-Origin-Resource-Policy "same-origin" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header X-Content-Type-Options nosniff always;
+    try_files /index.html =404;
+}
+
+location /assets/ {
+    gzip on;
+    gzip_min_length 1024;
+    gzip_vary on;
+    gzip_types application/javascript text/javascript text/css application/wasm image/svg+xml;
+    add_header Cache-Control "public, max-age=31536000, immutable";
+    add_header X-Content-Type-Options nosniff always;
+    try_files $uri @legacy_kettu;
+}
+```
+
+Here `@legacy_kettu` proxies historical assets to port 8798. Keep the generated worker and
+artifact locations. Keep old hashed assets during a rollout for open tabs. Use a private SQLite
+backup before updating the account service. The service adds an issuer column to existing
+enrollment tables on startup. Reissue any unused commands created before that update. Signing out
+cancels commands issued in that session. Changing the password cancels all unused commands,
+replaces the current cookie and signs out all other sessions. Revoke a computer separately to
+withdraw its access. The owner binding remains reserved even after revocation.
+
+The workspace can browse and install public Marketplace items. To publish under a Kettu
+Marketplace account, run `kettu-workspace marketplace-login` on the publishing computer. The
+daemon keeps that sign-in apart from its workspace credentials.
+
+## Move an existing daemon's data
+
+1. Sign in to the destination account. Check that the account may read the source machine's
+   projects, agent credentials, and session history.
+2. As the same Linux user who runs the original daemon, add the computer to the workspace. The
+   installer creates `~/.local/share/tutti/data` and `kettu-workspace.service`.
+3. Finish active sessions and stop scheduled work before the cutover. Stop both user services
+   before copying data. Keep a private backup of both complete data directories. This keeps the
+   SQLite databases and their journals at the same point in time.
+4. Copy the approved source data into the workspace data directory with `rsync -a`. Exclude
+   `/remote/`, `/sync/`, `/versions/`, `/logs/`, `/agent-reports/`, `/published-artifacts.json`,
+   `/bot-webhooks.json`, `/external-mcp-token`, `/settings.json`, `/reports/`, `/debug-ports.json`,
+   `/debug-next-run`, `/update-resume.json`, and runtime sockets. Skip the runtime state files
+   `agent-processes.json`, `running-sessions.json`, `device-leases.json`, `device-access.json`,
+   `dispatches.json`, `bots-requests.json`, `bots-handoffs.json`, and `bots-runtime.json` in
+   `state/`. Keep the destination binding, credentials, and keys. Review user settings separately.
+   Preserve the destination's remote, external MCP, and account configuration.
+5. Inspect the copy while stopped. Remove obsolete peer grants from Bots and keep automatic
+   triggers disabled until the new peers are approved. Check symlinks, saved project paths,
+   scratch sessions and Routines for absolute paths into the original data directory. Relocate
+   the copied project or start a fresh session at the new path before resuming work. Start
+   `kettu-workspace.service`, verify the copied history and recreate the approved webhooks.
+   The two services share access to external projects and harness credentials under the same
+   Linux user. Use a separate Linux user for each independent tenant.
+6. To roll back, stop `kettu-workspace.service` and start `kettu.service` against its original
+   data directory. Changes made to the copy after cutover stay in the workspace directory.
+
+An artifact tied to a source account stays tied to that account in the copy. Review the
+`owner_account_id` values in the backup of `state/threads.db`. For artifacts approved for
+transfer, export the files under their source account and add them to the destination workspace.
+
+## Sign in and connect a computer
+
+Signing in opens the new session workspace at `/`. With no computer online, a user can write
+a draft and open **Add computer**. Tutti never submits a draft automatically. When a computer
+comes online the workspace opens it. Subsequent visits prefer the last computer used by this
+account in the browser, if available. An explicit computer link only opens that computer.
+
+The sidebar lists sessions from all the account's computers. Open a conversation to work on
+its original computer, or choose a computer in the composer before starting a new session.
+The browser uses a separate encrypted connection to each computer. Session and project lists
+can survive a reload in the same tab, scoped to the current browser key and filtered against
+the signed-in account's roster. Reading a transcript requires its computer to be online.
+
+Use **Settings > Computers** to see the full list, open a computer or generate a one-time
+command for a new one. The account menu at the bottom of the sidebar also offers **My computers**
+to switch computers or revoke access. Select **My account** to change the password or sign out. If a connection
+stalls, **Choose another computer** opens `/?manage=1` without starting another connection
+attempt while the dialog is open.
+
+The Linux command prints six steps. Interactive terminals also show download progress.
+Registration uses the daemon's proxy preferences and the system CA store. When the shell
+needs a proxy, the user unit can reuse an HTTP or HTTPS proxy address without credentials.
+Configure authenticated proxies in the user's service environment separately. If registration
+fails, check the indicated network setting and generate a new command. If registration succeeds
+but the computer stays offline, check `~/.local/bin/kettu-workspace relay` and
+`journalctl --user -u kettu-workspace.service`. The service keeps retrying.
+
+## Upgrade an enrolled Linux computer
+
+New installations from a signed site set up automatic updates. Computers enrolled before this
+feature need one manual upgrade. When the computer is idle, run this as the Linux user who
+enrolled it. Replace `https://kettu.example.com` with the HTTPS origin of your workspace.
+
+```sh
+installer="$(curl -fsSL https://kettu.example.com/workspace/install.sh)" && sh -c "$installer" sh --upgrade
+```
+
+This preserves the enrollment, data and account credentials. It installs the checked package
+and restarts the user service if needed. It does not upgrade the installed agents.
+
+The first upgrade moves the managed directory from `~/.local/share/kettu-workspace` to
+`~/.local/share/tutti` and leaves a compatibility symlink for existing session paths and
+older releases. Keep that link. A fresh install uses only the new directory. If both real
+directories already exist, the installer stops without merging them. The user service and
+launcher keep their original names so there is only one running instance.
+
+The initial HTTPS installer pins the release public key. A key change needs a trusted manual
+upgrade. A systemd user timer checks after ten minutes and then hourly, with up to five minutes
+of jitter. Only a newer installer signed for the enrolled origin is accepted. The installer
+verifies the archive checksum. It checks for running sessions and busy terminals again before
+restarting the service. Busy computers wait until the next check. If the new service fails to
+connect, the installer attempts to restore the previous version.
+
+```sh
+systemctl --user list-timers kettu-workspace-update.timer
+systemctl --user start kettu-workspace-update.service
+journalctl --user -u kettu-workspace-update.service -n 20
+```
+
+Every check also refreshes the [LiteLLM price catalog](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json)
+over HTTPS, even when the computer is busy. Only the catalog request and its ETag leave the
+computer. The updater validates the response, keeps retired models, and atomically replaces
+`data/state/prices.json` only when needed. The usage worker picks up new rates within 30 seconds
+and reprices estimates in memory, preserving costs reported by agents. If the feed is unavailable
+or invalid, the previous snapshot or bundled rates remain in use. Prices are API estimates in USD,
+not subscription charges.
+
+To opt out of both checks, run `systemctl --user disable --now kettu-workspace-update.timer`. Reinstalling
+from a signed site enables the timer again.
+
+## Project configuration in conversations
+
+On an updated workspace computer, **Settings > Project config** controls whether new interactive
+conversations automatically load project settings, skills, hooks and MCP servers. The default is
+on. Hooks and MCP servers can execute commands as the Linux user. Turn this off before opening
+untrusted repositories. Existing explicit decisions take priority. Resetting a recorded decision
+returns the folder to the computer's default. Automatic decisions are never written as permanent
+folder approvals. A delegated task, bot, routine or subagent gets no new access from this option.
+Changing this setting does not stop a running process or change a harness's own native permissions.
+
+## Update a harness
+
+In **Settings > Agents** or **Settings > Harnesses**, check the computer at the top of the page.
+It initially follows the active conversation. Changing it leaves the conversation in place.
+An offline target blocks editing until it reconnects or you select another computer.
+Under **Settings > Harnesses**, choose **Update** and review the command for an installed CLI.
+**Run** queues it on the selected computer. On Linux the Claude Code installer receives the
+selected version explicitly, leaving the configured channel unchanged. The standalone Codex
+installer also receives an explicit release. When adopting a supported custom Codex entry
+point, Tutti preserves the original at `~/.local/bin/codex.tutti-previous` before installing.
+Tutti checks the active executable's version after the command finishes. For **Update manually**,
+open the harness to see the selected path. Use the original installation method on that computer
+and recheck the version there.
+
+## Verify a new account by email
+
+Ship `account-service.mjs` and `registration.mjs` together. Existing accounts still sign in with
+their password. If registration has no mail configuration, new accounts stay disabled. Never
+expose the registration database, challenge responses, mail queue or service environment in the
+web root or logs.
+
+The account service uses the [registration.conf](./registration.conf) systemd drop-in. The two files it
+loads are owned by root with mode 0600. Set `TURNSTILE_SITEKEY` and `TURNSTILE_SECRET` in
+`turnstile.env`. Restrict the managed widget to the workspace hostname. Only the registration and password recovery frames load
+the Cloudflare script. Siteverify must confirm the hostname from `KETTU_WORKSPACE_ORIGIN` and
+the corresponding `signup` or `reset` action before accepting a public mail request.
+
+In `registration.env`, set `TUTTI_MAIL_FROM` to a sending address on the verified domain and
+`TUTTI_REGISTRATION_KEY` to an independent 32-byte random key encoded as 64 lowercase hexadecimal
+characters. Rotating this key invalidates pending codes. The service stores a keyed digest bound
+to the normalized mailbox and a random challenge ID. Codes expire after five minutes or five
+wrong attempts. Resending replaces the previous code after a one-minute cooldown. Additional
+per-address, per-IP and site-wide limits protect the queue. A successful registration consumes
+the challenge in the same database transaction as account creation.
+
+The Ubuntu Postfix installation only accepts local sendmail submissions from `kettu-account`.
+Keep the SMTP listener disabled. The drop-in grants the account service membership in
+`postdrop` and write access to the maildrop directory. Postfix handles delivery to
+`[smtp.resend.com]:587` with verified TLS, the username `resend`, and a sending-only credential
+scoped to your verified sending domain. Keep the SASL map and its compiled file readable only by root.
+After changing the credential, rebuild the map with `postmap hash:/etc/postfix/tutti_sasl`
+and reload Postfix. The account process has no access to that credential. Keep the queue
+lifetime below five minutes. The SMTP handoff means the upstream accepted the message.
+Check delivery events for the final status. Use Resend's test recipient for delivery checks.
+
+## Username and email sign-in
+
+Registration requires an email code and a password. A username is optional. Users who
+skipped it or joined earlier can choose one in **My account > Set username** by confirming
+their current password. Usernames are permanent and unique across accounts. Use 2 to 24
+ASCII letters, digits, Chinese characters, underscores or hyphens, starting with a letter,
+Chinese character or digit. ASCII case is ignored for sign-in and uniqueness.
+
+The login form accepts either the username or the full email address. Both use the same
+password and attempt limit. The original account ID, enrolled computers and recovery email
+stay unchanged. Existing email-only clients continue to work. A username conflict during
+signup can be retried with the same unexpired code.
+
+## Password recovery
+
+New accounts enable recovery when the registration code is consumed. Existing users who signed
+up before mailbox verification must open **My account > Verify email** while signed in and
+enter a code sent to the address already on the account. This proof requires the same browser
+session that requested the code. Do not backfill verified addresses from the account list.
+A previously unchecked address could belong to someone other than the computer owner.
+
+Use **Forgot password?** at `/login` to request a recovery code. The server responds before
+submitting mail and applies the same cooldown to every address, including unknown and
+unverified ones. Inspect the account service journal for queue errors. Only verified addresses
+receive a reset code. Signup, mailbox verification and reset codes have separate purposes.
+Recovery also binds the code to the account ID. A password change cancels pending resets.
+Successful recovery consumes the code, replaces the password hash, cancels pending enrollment
+commands and revokes all browser sessions in one transaction. It leaves machine credentials
+intact and requires a normal login with the new password.
+
+## Verify an installation
+
+Run `node --test --test-concurrency=1 tools/workspace/account-service.test.mjs` for the account
+service's HTTP security tests. Verify a fresh browser can open an enrolled machine. On two Linux
+accounts in the same workspace, confirm `kettu-workspace hosts` lists the peer and delegate a
+small task in both directions. Revoke one machine and confirm the other drops the peer. Re-run a
+fresh join command from the owning account to recover the same machine identity.

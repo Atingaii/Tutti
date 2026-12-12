@@ -1,0 +1,209 @@
+{
+  "headerTools": {
+    "swarm": "Swarm",
+    "board": "Board",
+    "files": "Files",
+    "closePane": "Close pane",
+    "leaveSession": "Leave session",
+    "sideChatNews": "New answer"
+  },
+  "hostBanner": {
+    "computerReconnecting": "Reconnecting to {{name}}…",
+    "restarting": "Restarting the agent host. Your sessions come back by themselves.",
+    "reconnecting": "Reconnecting to the host…",
+    "stopped": "The agent host stopped and could not be restarted.",
+    "windowRevoked": "This window lost access to Kettu and needs to reload.",
+    "reloadWindow": "Reload window",
+    "restart": "Restart",
+    "reportProblem": "Report a problem"
+  },
+  "openProjectFailed": "Couldn't open the project: {{error}}",
+  "launch": {
+    "loadFailed": "Couldn't load your projects",
+    "starting": "Starting {{productName}}…"
+  },
+  "shortcuts": {
+    "title": "Keyboard shortcuts",
+    "search": "Search shortcuts",
+    "customize": "Customize shortcuts…",
+    "noMatch": "No shortcut matches.",
+    "newSession": "New session",
+    "newSessionNoProject": "New session without project",
+    "searchSessions": "Search",
+    "openProject": "Open project",
+    "settings": "Settings",
+    "toggleSidebar": "Toggle sidebar",
+    "toggleAlwaysOnTop": "Toggle always on top",
+    "toggleWindow": "Show or hide Kettu",
+    "back": "Back",
+    "forward": "Forward",
+    "history": "Show all history",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "resetZoom": "Actual size",
+    "showShortcuts": "This list",
+    "close": "Close tab or leave session",
+    "quit": "Quit Kettu",
+    "previousSession": "Previous session",
+    "nextSession": "Next session",
+    "focusPane": "Go to pane 1–9",
+    "answerPermission": "Answer a request",
+    "cancelTurn": "Stop",
+    "findInSession": "Find in the session",
+    "jumpToMessage": "Jump to message",
+    "toggleSwarm": "Toggle Swarm panel",
+    "send": "Send",
+    "sendNow": "Send now while running",
+    "queue": "Queue while running",
+    "newLine": "New line",
+    "focusComposer": "Focus the composer",
+    "addFiles": "Add files or photos",
+    "addMenu": "Open the + menu",
+    "togglePromptStash": "Open or close prompt stash",
+    "stashPrompt": "Stash current prompt",
+    "toggleTerminal": "Show or hide the terminal",
+    "newTerminal": "New terminal",
+    "askSelection": "Ask about the selection",
+    "groups": {
+      "general": "General",
+      "sessions": "Sessions",
+      "composer": "Composer",
+      "terminal": "Terminal"
+    },
+    "sideChat": "Open, focus or hide the side chat"
+  },
+  "topBar": {
+    "showSidebar": "Show sidebar",
+    "hideSidebar": "Hide sidebar",
+    "back": "Back",
+    "forward": "Forward",
+    "backTo": "Back to <title/>",
+    "forwardTo": "Forward to <title/>",
+    "pinWindow": "Pin window on top",
+    "unpinWindow": "Unpin window"
+  },
+  "toolbar": {
+    "more": "More",
+    "customize": "Customize toolbar…",
+    "moveLeft": "Move to left",
+    "moveRight": "Move to right",
+    "hide": "Hide",
+    "items": {
+      "pin": "Always on top",
+      "search": "Search",
+      "activity": "Activity",
+      "new-session": "New session",
+      "overview": "Overview",
+      "all-history": "History",
+      "terminal": "Terminal",
+      "settings": "Settings"
+    }
+  },
+  "history": {
+    "title": "History",
+    "showAll": "Show all history",
+    "search": "Search history",
+    "noMatch": "No places match “{{query}}”",
+    "current": "Current",
+    "ago": {
+      "now": "just now",
+      "minutes": "{{count}} min",
+      "hours": "{{count}} h"
+    },
+    "places": {
+      "newSession": "New session",
+      "overview": "Overview",
+      "usage": "Usage",
+      "routines": "Routines",
+      "newRoutine": "New routine",
+      "artifacts": "Artifacts",
+      "recentlyDeleted": "Artifacts › Recently deleted",
+      "artifact": "Artifact",
+      "task": "Task",
+      "marketplace": "Marketplace",
+      "marketplaceItem": "Marketplace › {{item}}",
+      "settings": "Settings › {{section}}",
+      "settingsItem": "Settings › {{section}} › {{item}}"
+    }
+  },
+  "debugMode": {
+    "label": "Debug mode",
+    "tooltip": "Debug mode is on · Show the ports"
+  },
+  "windowHost": {
+    "thisMac": "This Mac",
+    "thisComputer": "This computer",
+    "unknown": "Another host",
+    "away": "{{name}} is not connected: {{state}}",
+    "lastRead": "This is what Kettu last read from it. It updates once the host is back.",
+    "nothingRead": "Nothing has been read from it yet. It shows here once the host is back."
+  },
+  "surfaces": {
+    "tabs": "Side panel tabs",
+    "add": "Open in the side panel",
+    "recording": "Recording",
+    "kinds": {
+      "terminal": "Terminals",
+      "browser": "Pages",
+      "devices": "Devices",
+      "panes": "Panels"
+    },
+    "empty": {
+      "title": "Open in the side panel",
+      "text": "Everything open beside the session sits in one row of tabs. What the agent opens shows here too."
+    },
+    "unavailable": {
+      "noProjectTitle": "No project selected",
+      "noProjectText": "Choose a project on the New session screen to use this pane.",
+      "firstMessageTitle": "Available after the first message",
+      "firstMessageText": "Send a message to start the session and use this pane."
+    },
+    "list": {
+      "terminal": "Terminal",
+      "browser": "Page",
+      "devices": "Mobile device",
+      "files": "Files",
+      "git": "Git",
+      "gitGraph": "Branch graph",
+      "board": "Board",
+      "swarm": "Swarm",
+      "sideChat": "Side chat",
+      "requests": "Requests",
+      "computer": "Computer",
+      "artifact": "Artifact",
+      "plugins": "Plugins",
+      "artifacts": "Artifacts",
+      "open": "Opened",
+      "live": "In use",
+      "off": {
+        "terminal": "Off on this computer",
+        "noProject": "Choose a project first",
+        "firstMessage": "After the first message",
+        "webBrowser": "Desktop app only",
+        "webComputer": "Desktop app only",
+        "noDevices": "Needs Xcode or Android SDK",
+        "otherHost": "This computer's projects only",
+        "noRequests": "Not given by this agent",
+        "computer": "While an agent uses it"
+      }
+    },
+    "reference": "Reference in conversation",
+    "keep": "Keep",
+    "uncommitted": "Uncommitted changes",
+    "stopSharing": "Stop {{agent}} using it",
+    "shared": "{{agent}} may use it",
+    "news": "New activity",
+    "swarmLive": "{{count}} active",
+    "closeOthers": "Close others",
+    "closeRight": "Close to the right"
+  },
+  "turnNotice": {
+    "open": "Open",
+    "finished_one": "{{count}} session finished",
+    "finished_other": "{{count}} sessions finished",
+    "waiting_one": "{{count}} session needs a look",
+    "waiting_other": "{{count}} sessions need a look",
+    "andMore_one": "{{names}}, and {{count}} more",
+    "andMore_other": "{{names}}, and {{count}} more"
+  }
+}

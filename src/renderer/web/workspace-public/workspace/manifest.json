@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "Tutti",
+  "short_name": "Tutti",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "/assets/tutti-83b92370.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

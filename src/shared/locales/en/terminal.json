@@ -1,0 +1,81 @@
+{
+  "panel": {
+    "tabs": "Terminals",
+    "starting": "Starting…",
+    "newTerminal": "New terminal",
+    "newTerminalIn": "New terminal in folder",
+    "openInFolder": "Terminal in folder",
+    "inThisProject": "In this project",
+    "addedFolders": "Added folders",
+    "currentFolder": "Current",
+    "restore": "Restore",
+    "maximize": "Maximize",
+    "empty": "No terminal in this project.",
+    "split": "Split",
+    "unsplit": "Unsplit",
+    "close": "Close panel",
+    "hide": "Hide terminal",
+    "moveToBottom": "Move to bottom",
+    "moveToSide": "Move to side",
+    "resize": "Resize terminal height",
+    "resizeHint": "Drag to resize. Double-click to reset."
+  },
+  "tab": {
+    "rename": "Rename",
+    "nameLabel": "Terminal name",
+    "newOutput": "New output",
+    "running": "Running",
+    "close": "Close {{name}}",
+    "closeAll": "Close all terminals",
+    "owner": "· {{agent}}",
+    "password": "Waiting for a password"
+  },
+  "closeDialog": {
+    "title": "End this terminal?",
+    "body": "<title/> is still running. Closing the tab ends it.",
+    "confirm": "End process"
+  },
+  "closeAll": {
+    "title_one": "End running terminal?",
+    "title_other": "End {{count}} running terminals?",
+    "body_one": "Closing all terminals ends this running process:",
+    "body_other": "Closing all terminals ends these running processes:",
+    "confirm": "Close all",
+    "closed_one": "Closed 1 terminal",
+    "closed_other": "Closed {{count}} terminals"
+  },
+  "view": {
+    "askAgent": "Ask {{agent}}",
+    "askGeneric": "Ask the agent",
+    "paste": "Paste",
+    "find": "Find",
+    "selectAll": "Select all",
+    "clear": "Clear",
+    "stopped": "Terminal stopped unexpectedly",
+    "exited": "Exited with code {{code}}",
+    "restart": "Restart"
+  },
+  "owner": {
+    "startedBy": "Started by {{agent}} · {{time}}",
+    "openInBrowser": "Open in browser",
+    "stop": "Stop",
+    "fromReply": "Run from {{agent}}’s reply · {{time}}"
+  },
+  "password": {
+    "strip": "<b>Type the password here and press Enter</b> · It stays hidden as you type, and {{agent}} cannot see it",
+    "stripNoAgent": "<b>Type the password here and press Enter</b> · It stays hidden as you type",
+    "label": "{{agent}} needs you to type a password in <b>{{terminal}}</b>",
+    "go": "Type password"
+  },
+  "search": {
+    "label": "Find in terminal",
+    "placeholder": "Find…",
+    "noResults": "No results",
+    "invalidRegex": "Invalid regex",
+    "matchCase": "Match case",
+    "regex": "Use regular expression",
+    "previous": "Previous match",
+    "next": "Next match",
+    "close": "Close find"
+  }
+}

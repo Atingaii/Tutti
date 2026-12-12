@@ -1,0 +1,268 @@
+{
+  "address": {
+    "label": "Address",
+    "placeholder": "Enter an address",
+    "invalid": "Enter a web address"
+  },
+  "empty": {
+    "title": "No page open",
+    "noSession": "No session is showing",
+    "noSessionHint": "Open a session to use the browser.",
+    "hint": "Pages {{agent}} opens show here too, with the sign-ins you make or bring into this browser.",
+    "agent": "the agent"
+  },
+  "signIns": {
+    "title": "Bring sign-ins from another browser",
+    "titleOne": "Use the sign-in from {{browser}}",
+    "steps": {
+      "label": "Step {{step}} of 3",
+      "browser": "Browser",
+      "sites": "Sites",
+      "import": "Import"
+    },
+    "lead": "Kettu copies the sign-ins of the sites you pick into its own browser, so agents find you signed in there. Passwords, passkeys, history and bookmarks stay where they are.",
+    "browsers": "Browsers",
+    "sites_one": "{{count}} site with sign-ins",
+    "sites_other": "{{count}} sites with sign-ins",
+    "unavailable": {
+      "safari": "Safari keeps its sign-ins where only apps with Full Disk Access can read them. Not supported yet.",
+      "windowsLocked": "{{browser}} locks its sign-ins to itself on Windows, so no other app can read them.",
+      "linuxKeyring": "{{browser}} keeps the key to its sign-ins in the system keyring, which Kettu can’t read."
+    },
+    "externalGuide": {
+      "windowsTitle": "Use Desktop extension or Chrome direct on Windows",
+      "windowsBody": "Chrome and Edge block other apps from reading saved cookies on Windows. Switch to Desktop extension or Chrome direct to let agents reuse your existing signed-in browser directly—no import needed.",
+      "linuxTitle": "Or use Desktop extension / Chrome direct",
+      "linuxBody": "Skip copying cookies from the system keyring—let agents reuse your signed-in desktop browser directly.",
+      "action": "Open browser engine settings"
+    },
+    "noBrowsers": "No browser with sign-ins was found on this computer.",
+    "readFailed": "Couldn’t read your browsers: {{error}}",
+    "nothingUnlocked": "Nothing is unlocked until you pick the sites.",
+    "search": "Search {{count}} sites",
+    "searchLabel": "Search sites",
+    "noMatch": "No site matches “{{query}}”.",
+    "noSites": "{{browser}} has no sign-ins in this profile.",
+    "groups": {
+      "recent": "Used in the last 30 days",
+      "recentNote": "Picked for you",
+      "held": "Left out unless you pick them",
+      "heldNote": "Email, banking and sites that sign you in to others",
+      "google": "Can’t be brought"
+    },
+    "kind": {
+      "email": "Email",
+      "banking": "Banking",
+      "sso": "Signs you in to other sites"
+    },
+    "google": "{{browser}} ties Google’s sign-in to this computer. Sign in to Google in Kettu’s browser once instead.",
+    "more_one": "{{count}} more site",
+    "more_other": "{{count}} more sites",
+    "used": {
+      "today": "Used today",
+      "yesterday": "Used yesterday",
+      "days": "{{count}} days ago",
+      "lastWeek": "Last week",
+      "weeks": "{{count}} weeks ago"
+    },
+    "picked": "<b>{{picked}}</b> of {{total}} sites",
+    "pickedKeychain": "<b>{{picked}}</b> of {{total}} sites · macOS asks for your password next",
+    "bring_one": "Bring {{count}} site",
+    "bring_other": "Bring {{count}} sites",
+    "unlock": {
+      "title": "macOS asks for your Mac password",
+      "body": "Enter it in the window macOS shows and choose Allow. Kettu reads the sign-ins of the {{count}} sites you picked and nothing else.",
+      "bodyOne": "Enter it in the window macOS shows and choose Allow. Only this site’s sign-in is read.",
+      "always": "Always Allow would let any app on this Mac read {{browser}}’s sign-ins without asking."
+    },
+    "prompt": {
+      "label": "The window macOS shows",
+      "ask": "{{app}} wants to use your confidential information stored in “{{item}}” in your keychain.",
+      "password": "To allow this, enter the “login” keychain password.",
+      "field": "Password:",
+      "alwaysAllow": "Always Allow",
+      "deny": "Deny",
+      "allow": "Allow"
+    },
+    "waiting": "Waiting for macOS…",
+    "bringing": "Bringing sign-ins…",
+    "from": "from {{browser}} · {{profile}}",
+    "done": {
+      "title_one": "{{count}} site signed in",
+      "title_other": "{{count}} sites signed in",
+      "body": "Agents find you signed in on them in Kettu’s browser. If a site signs you out later, sign in there or bring it again.",
+      "note": "Bring more any time from Settings › Browser.",
+      "none": "Nothing came over",
+      "noneBody": "{{browser}} has no sign-in for these sites any more. Sign in to them in Kettu’s browser."
+    },
+    "denied": {
+      "title": "{{browser}}’s sign-ins stayed locked",
+      "body": "macOS was told Deny, so nothing came over. Try again and choose Allow, or sign in to each site in Kettu’s browser."
+    },
+    "failed": {
+      "title": "Couldn’t read {{browser}}’s sign-ins",
+      "body": "Nothing came over. Try again, or sign in to the site in Kettu’s browser."
+    },
+    "actions": {
+      "continue": "Continue",
+      "back": "Back",
+      "cancel": "Cancel",
+      "close": "Close",
+      "done": "Done",
+      "tryAgain": "Try again",
+      "signInHere": "Sign in in Kettu"
+    },
+    "signedIn": "Signed in to {{site}} with {{browser}}’s sign-in",
+    "chip": "Use sign-in from {{browser}}",
+    "chipTitle": "Use the sign-in for {{site}} from {{browser}}’s {{profile}} profile",
+    "offer": "Bring your sign-ins from {{browser}}",
+    "offerNote": "Pick the sites. Passwords stay in {{browser}}."
+  },
+  "loading": "Loading",
+  "actions": {
+    "back": "Back",
+    "forward": "Forward",
+    "reload": "Reload",
+    "stop": "Stop",
+    "tryAgain": "Try again",
+    "openExternal": "Open in browser",
+    "maximize": "Maximize",
+    "restore": "Restore",
+    "closeBrowser": "Close browser",
+    "closePage": "Close page",
+    "newTab": "New tab",
+    "closeTab": "Close {{name}}"
+  },
+  "annotate": {
+    "start": "Annotate",
+    "startHint": "Annotate page element",
+    "exit": "Exit annotation mode",
+    "done": "Done",
+    "activeHint": "Click an element on the page to reference it in the composer",
+    "disabledNoPage": "Annotate · Open a web page first",
+    "disabledAgent": "Annotate · Take over the page from {{agent}} first"
+  },
+  "find": {
+    "toggle": "Find in page",
+    "label": "Find in page",
+    "placeholder": "Find in page…",
+    "noResults": "No results",
+    "matchCase": "Match case",
+    "previous": "Previous match",
+    "next": "Next match",
+    "close": "Close find bar"
+  },
+  "devtools": {
+    "title": "DevTools",
+    "toggle": "DevTools",
+    "open": "Open DevTools",
+    "close": "Close DevTools",
+    "popOut": "Pop out DevTools window",
+    "detachedTooltip": "DevTools open in separate window · Click to close",
+    "errorsCount_one": "{{count}} error",
+    "errorsCount_other": "{{count}} errors",
+    "showErrors": "Show console errors",
+    "hideErrors": "Hide console errors",
+    "clearErrors": "Clear errors",
+    "sendToAgent": "Send to Agent",
+    "sentToAgent": "Added to composer",
+    "noActiveSession": "Open an active session to send console errors."
+  },
+  "viewport": {
+    "size": "{{width}} × {{height}}",
+    "scaled": "{{width}} × {{height}} · {{percent}}%",
+    "hint": "This page keeps its own size. Resizing the panel only scales it.",
+    "menu": "Page size",
+    "menuDetail": "{{label}} · {{detail}}",
+    "disabledAgent": "Page size · {{agent}} is controlling this page. Take over or wait for it to finish to resize.",
+    "fit": "Fill pane",
+    "fitScale": "100%",
+    "desktop": "Desktop",
+    "desktopNote": "1280px wide",
+    "tablet": "Tablet",
+    "phone": "Phone",
+    "custom": "Custom",
+    "fits": "Fits the panel"
+  },
+  "notice": {
+    "downloadBlocked": "Downloads are blocked in Kettu's browser",
+    "loadFailed": "This page did not load: {{error}}",
+    "crashed": "This page crashed",
+    "unresponsive": "This page stopped responding"
+  },
+  "origin": {
+    "decision": {
+      "deny": "Deny",
+      "project": "Always for this project",
+      "session": "Allow for this session"
+    },
+    "answer": {
+      "session": "Allowed {{origin}} for this session",
+      "project": "Always allowed {{origin}} for this project",
+      "deny": "Denied {{origin}}",
+      "timeout": "Not answered in time"
+    },
+    "asks": "{{agent}} wants to open"
+  },
+  "tabs": {
+    "label": "Tabs",
+    "all": "All tabs",
+    "count_one": "{{count}} tab",
+    "count_other": "{{count}} tabs",
+    "blank": "New tab",
+    "released": "Released",
+    "releasedNote": "Released to save memory",
+    "openedBy": "Opened by {{name}}",
+    "agentUsing": "{{agent}} is using this tab",
+    "agentWaiting": "You have this tab · {{agent}} is waiting",
+    "agentAsks": "{{agent}} is waiting for you here",
+    "agentTab": "{{agent}}’s tab"
+  },
+  "external": {
+    "engineBuiltin": "Kettu built-in",
+    "engineExtension": "Browser extension",
+    "engineChrome": "Chrome direct",
+    "switchLabel": "Session browser",
+    "switchToBuiltin": "Switch back to Kettu built-in",
+    "switchToChrome": "Use desktop Chrome",
+    "importTabs": "Share tab",
+    "pickTabs": "Pick tabs…",
+    "pickTabsTitle": "Share an open Chrome tab with this session",
+    "pickTabsEmpty": "No shareable web tabs are open in Chrome.",
+    "settings": "Browser settings",
+    "focusWindow": "Show in Chrome",
+    "takeOver": "Take over",
+    "handBack": "Hand back",
+    "done": "Done",
+    "skip": "Skip",
+    "revoke": "Revoke",
+    "closeTab": "Close",
+    "running": "Running",
+    "takenOver": "You took over",
+    "agentOperating": "{{agent}} is operating “{{title}}”",
+    "agentOperatingHint": "Edge light and control pill are shown in Chrome · click anywhere in the page to take over automatically.",
+    "youHolding": "You took over “{{title}}”",
+    "youHoldingHint": "{{agent}} is waiting without aborting the turn. Hand back when you finish.",
+    "asksTitle": "{{agent}} asked you to complete a step in Chrome",
+    "offlineTitle": "Desktop Chrome is not connected",
+    "offlineHint": "Open Chrome 144+ with remote debugging enabled, test the connection, or switch this session back to Kettu’s built-in browser.",
+    "extensionOfflineTitle": "Browser extension is not connected",
+    "extensionOfflineHint": "Open Chrome or Edge with Kettu Browser Connector enabled, register the Native Messaging host in settings, or switch back to Kettu’s built-in browser.",
+    "kettuGroupBadge": "Kettu group",
+    "retryExtension": "Re-check extension",
+    "downloadExtension": "Download extension",
+    "testNow": "Connect Chrome",
+    "connecting": "Connecting…",
+    "kettuTabs": "Kettu tabs",
+    "kettuTabsHint": "Opened by agent",
+    "sharedTabs": "Shared by you",
+    "sharedTabsHint": "Hidden once revoked",
+    "noTabsYet": "No Chrome tabs are linked to this session yet. Ask the agent to open a URL or share one of your open Chrome tabs.",
+    "privateHidden_one": "1 other Chrome tab is hidden from agents",
+    "privateHidden_other": "{{count}} other Chrome tabs are hidden from agents",
+    "noticeShared": "Shared “{{title}}” with this session via Desktop extension",
+    "noticePendingShared": "Staged “{{title}}” — it will attach to your next chat automatically",
+    "noticeBotIsolated": "Isolated Bot sessions cannot use shared desktop browser tabs. Switch to a regular chat first."
+  },
+  "title": "Browser"
+}

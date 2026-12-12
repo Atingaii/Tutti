@@ -1,0 +1,281 @@
+#!/bin/sh
+set -eu
+umask 077
+
+origin='@WORKSPACE_ORIGIN@'
+overlay_hash='@WORKSPACE_DAEMON_SHA256@'
+update_key='@WORKSPACE_UPDATE_KEY@'
+revision='@WORKSPACE_REVISION@'
+version=0.1.63
+release=https://github.com/KettuAI/Kettu/releases/download/v$version
+
+fail() {
+  printf 'Tutti: %s\n' "$*" >&2
+  exit 1
+}
+
+step() {
+  printf '[%s/6] %s\n' "$1" "$2" >&2
+}
+
+step 1 'Checking Linux, CPU and user services...'
+[ "$(uname -s)" = Linux ] || fail 'The workspace daemon supports Linux'
+[ "$(id -u)" -ne 0 ] || fail 'Run this command as your regular Linux user'
+case $(uname -m) in
+  x86_64) arch=x64 ;;
+  aarch64|arm64) arch=arm64 ;;
+  *) fail 'This Linux CPU architecture is unsupported' ;;
+esac
+case $origin in
+  https://*|http://127.0.0.1:*) ;;
+  *) fail 'This installer is missing its workspace origin' ;;
+esac
+case $overlay_hash in
+  ''|*[!0-9a-f]*) fail 'This installer is missing its daemon checksum' ;;
+esac
+[ "${#overlay_hash}" -eq 64 ] || fail 'Invalid workspace daemon checksum'
+for tool in curl openssl sha256sum flock tar systemctl loginctl; do
+  command -v "$tool" >/dev/null || fail "Install $tool before joining"
+done
+
+target=$HOME/.local/share/tutti
+legacy=$HOME/.local/share/kettu-workspace
+base=$target
+if [ -L "$target" ]; then
+  fail "Refusing to install through a symbolic link at $target"
+elif [ -L "$legacy" ]; then
+  [ "$(readlink "$legacy")" = "$target" ] && [ -d "$target" ] ||
+    fail "Unexpected legacy link at $legacy"
+elif [ -e "$legacy" ]; then
+  [ ! -e "$target" ] || fail "Both $legacy and $target exist. Keep the managed installation separate."
+  base=$legacy
+fi
+if [ -e "$base" ] && [ ! -f "$base/install.lock" ]; then
+  fail "Refusing to replace an existing directory at $base"
+fi
+upgrade=false
+automatic=false
+if [ "$#" -eq 1 ] && [ "$1" = --auto-upgrade ]; then
+  automatic=true
+  set -- --upgrade
+fi
+if [ "$#" -eq 1 ] && [ "$1" = --upgrade ]; then
+  upgrade=true
+  [ -x "$base/current/bin/kettu" ] && [ -s "$base/data/remote/workspace-account.json" ] ||
+    fail 'No managed installation found. Use Add computer to register this computer.'
+elif [ "$#" -eq 0 ]; then
+  IFS= read -r token || fail 'The computer registration token is missing'
+  case $token in
+    ''|*[!a-zA-Z0-9_-]*) fail 'Invalid computer registration token' ;;
+  esac
+  [ "${#token}" -ge 32 ] && [ "${#token}" -le 128 ] || fail 'Invalid computer registration token'
+else
+  fail 'Create a fresh join command in My computers'
+fi
+
+user=$(id -un)
+if [ "$(loginctl show-user "$user" -p Linger --value 2>/dev/null || true)" != yes ]; then
+  loginctl --no-ask-password enable-linger "$user" ||
+    fail "Ask the machine administrator to enable systemd linger for $user, then run the command again"
+fi
+
+install -d -m 700 "$base" "$base/releases" "$base/runtime"
+exec 9>"$base/install.lock"
+flock -n 9 || fail 'Another installation is running. Wait for it to finish.'
+if [ -f "$base/.restore-legacy-link" ] && [ "$base" = "$target" ]; then
+  [ -L "$legacy" ] || ln -sT "$target" "$legacy"
+  rm -f "$base/.restore-legacy-link"
+fi
+if "$automatic"; then
+  [ -n "$update_key" ] && [ "$(head -n 1 "$base/update-trust")" = "$update_key" ] ||
+    fail 'This update uses a different signing key.'
+  [ "$revision" -gt "$(tail -n 1 "$base/update-trust")" ] || exit 0
+fi
+if "$upgrade"; then
+  "$base/current/node/bin/node" -e '
+    const binding = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))
+    if (binding.origin !== process.argv[2]) process.exit(1)
+  ' "$base/data/remote/workspace.json" "$origin" || fail 'This installation belongs to a different workspace.'
+fi
+work=$(mktemp -d "$base/.install.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+get() {
+  meter=--silent
+  if [ -t 2 ] && [ "${3:-}" = archive ]; then meter=--progress-bar; fi
+  curl --fail "$meter" --show-error --location --proto-redir '=https' \
+    --retry 1 --connect-timeout 10 --max-time 180 "$1" -o "$2" ||
+    fail "Download failed for ${1##*/}. Check your network and proxy settings."
+}
+
+verify_release_file() {
+  name=$1
+  printf '%s\n' "$name" >"$work/message"
+  cat "$work/$name" >>"$work/message"
+  openssl base64 -d -A -in "$work/$name.sig" -out "$work/signature"
+  openssl pkeyutl -verify -pubin -inkey "$work/release.pem" -rawin \
+    -in "$work/message" -sigfile "$work/signature" >/dev/null ||
+    fail "The official signature of $name is invalid"
+}
+
+official=$base/runtime/$version
+step 2 "Preparing Tutti $version for Linux $arch..."
+if [ ! -x "$official/node/bin/node" ]; then
+  cat >"$work/release.pem" <<'KEY'
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAmbjyfCLJHNberjr8TWr/k/YbSXQTTchNtEYaGqfS21I=
+-----END PUBLIC KEY-----
+KEY
+  checksums=kettu-daemon-sha256sums.txt
+  get "$release/$checksums" "$work/$checksums"
+  get "$release/$checksums.sig" "$work/$checksums.sig"
+  verify_release_file "$checksums"
+  archive=kettu-daemon-linux-$arch.tar.gz
+  sum=$(awk -v archive="$archive" '$NF == archive || $NF == "*" archive {print $1}' "$work/$checksums")
+  [ "${#sum}" -eq 64 ] || fail "The official release does not list $archive"
+  runtime_archive=${KETTU_PACKAGE_FILE:-}
+  if [ -z "$runtime_archive" ] || [ ! -r "$runtime_archive" ]; then
+    runtime_archive=$work/$archive
+    get "$release/$archive" "$runtime_archive" archive
+  fi
+  printf '      Verifying and unpacking the signed release...\n' >&2
+  printf '%s  %s\n' "$sum" "$runtime_archive" | sha256sum -c >/dev/null
+  mkdir "$work/runtime"
+  tar -xzf "$runtime_archive" --strip-components=1 -C "$work/runtime"
+  [ "$("$work/runtime/bin/kettu" --version)" = "$version" ] || fail 'The official runtime version differs'
+  mv -T "$work/runtime" "$official"
+else
+  printf '      Reusing the installed runtime.\n' >&2
+fi
+
+step 3 'Preparing the workspace package...'
+package=$base/releases/$overlay_hash
+if [ ! -x "$package/bin/kettu" ]; then
+  get "$origin/workspace/daemon-$overlay_hash.tar.gz" "$work/daemon.tar.gz" archive
+  printf '      Checking the package checksum...\n' >&2
+  printf '%s  %s\n' "$overlay_hash" "$work/daemon.tar.gz" | sha256sum -c >/dev/null
+  mkdir "$work/package"
+  tar -xzf "$work/daemon.tar.gz" -C "$work/package"
+  for name in node helpers viewers; do
+    ln -s "../../runtime/$version/$name" "$work/package/$name"
+  done
+  ln -s "../../../runtime/$version/daemon/node_modules" "$work/package/daemon/node_modules"
+  mv "$work/package" "$package"
+else
+  printf '      Reusing the installed package.\n' >&2
+fi
+
+export KETTU_DAEMON_DATA="$base/data"
+export NODE_USE_SYSTEM_CA=1
+if "$upgrade"; then
+  step 4 'Keeping the existing account and computer identity.'
+else
+  step 4 "Registering this computer with $origin..."
+  printf '%s\n' "$token" | "$package/bin/kettu" workspace-enroll "$origin"
+  unset token
+fi
+step 5 'Starting the background service...'
+previous=$(readlink "$base/current" 2>/dev/null || true)
+if [ "$base" = "$legacy" ] || [ "$previous" != "$package" ] ||
+  ! "$package/bin/kettu" status | grep -q ' is running as a service '; then
+  if "$automatic"; then
+    "$package/node/bin/node" "$package/daemon/workspace-update.cjs" --idle || {
+      status=$?
+      if [ "$status" -eq 75 ]; then exit 0; fi
+      exit "$status"
+    }
+  fi
+  # Keep absolute session paths, the previous unit and the rollback release usable.
+  # Move only after verifying the package and the account, under the same install lock.
+  if [ "$base" = "$legacy" ]; then
+    : >"$base/.restore-legacy-link"
+    mv -Tn "$legacy" "$target"
+    [ ! -e "$legacy" ] || fail "Cannot move the workspace to $target"
+    if ! ln -sT "$target" "$legacy"; then
+      mv -Tn "$target" "$legacy"
+      fail "Could not retain the legacy path at $legacy"
+    fi
+    base=$target
+    rm -f "$base/.restore-legacy-link"
+    package=$base/releases/$overlay_hash
+    export KETTU_DAEMON_DATA="$base/data"
+  fi
+  if ! "$package/bin/kettu" service install; then
+    if "$upgrade" && [ -x "$base/current/bin/kettu" ]; then
+      printf 'Restoring the previous service...\n' >&2
+      "$base/current/bin/kettu" service install
+    fi
+    fail 'Could not start the new service.'
+  fi
+fi
+
+install -d "$HOME/.local/bin"
+cat >"$work/kettu-workspace" <<'LAUNCHER'
+#!/bin/sh
+export KETTU_DAEMON_DATA="$HOME/.local/share/tutti/data"
+exec "$HOME/.local/share/tutti/current/bin/kettu" "$@"
+LAUNCHER
+chmod 700 "$work/kettu-workspace"
+ln -s "$package" "$work/current"
+mv -Tf "$work/current" "$base/current"
+mv -f "$work/kettu-workspace" "$HOME/.local/bin/kettu-workspace"
+
+install_updater() {
+  [ -n "$update_key" ] || return 0
+  export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+  units=${XDG_CONFIG_HOME:-"$HOME/.config"}/systemd/user
+  mkdir -p "$units"
+  printf '%s\n%s\n' "$update_key" "$revision" >"$work/update-trust"
+  mv -f "$work/update-trust" "$base/update-trust"
+  cat >"$work/update.service" <<'UNIT'
+[Unit]
+Description=Check for signed Tutti workspace releases
+ConditionPathExists=%h/.local/share/tutti/data/remote/workspace-account.json
+
+[Service]
+Type=oneshot
+ExecStart="%h/.local/share/tutti/current/node/bin/node" "%h/.local/share/tutti/current/daemon/workspace-update.cjs"
+Nice=15
+UMask=0077
+TimeoutStartSec=15min
+UNIT
+  cat >"$work/update.timer" <<'UNIT'
+[Unit]
+Description=Automatically update Tutti when idle
+
+[Timer]
+OnActiveSec=10min
+OnUnitActiveSec=1h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
+UNIT
+  install -m 600 "$work/update.service" "$units/kettu-workspace-update.service"
+  install -m 600 "$work/update.timer" "$units/kettu-workspace-update.timer"
+  systemctl --user daemon-reload
+  systemctl --user enable --now kettu-workspace-update.timer
+}
+
+step 6 'Waiting for the computer to come online...'
+for delay in 0 1 2 3 4 5; do
+  sleep "$delay"
+  if "$package/bin/kettu" relay 2>/dev/null | grep -Fxq 'The Kettu relay: connected.'; then
+    install_updater
+    printf '%s\n' 'Computer online. Return to your Tutti workspace.'
+    exit 0
+  fi
+done
+if "$automatic" && [ "$previous" != "$package" ] && [ -x "$previous/bin/kettu" ]; then
+  printf '%s\n' 'Update failed its connection check. Restoring the previous release.' >&2
+  "$previous/bin/kettu" service install
+  ln -s "$previous" "$work/restore"
+  mv -Tf "$work/restore" "$base/current"
+  exit 1
+fi
+install_updater
+printf '%s\n' 'Registered but still offline. The service will keep retrying.' \
+  'Check your network and service proxy settings, then run ~/.local/bin/kettu-workspace relay.' >&2
+exit 1

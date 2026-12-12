@@ -1,0 +1,363 @@
+{
+  "menu": {
+    "about": "关于 {{name}}",
+    "checkForUpdates": "检查更新…",
+    "settings": "设置…",
+    "services": "服务",
+    "hide": "隐藏 {{name}}",
+    "hideOthers": "隐藏其他",
+    "showAll": "全部显示",
+    "quit": "退出 {{name}}",
+    "file": "文件",
+    "openProject": "打开项目…",
+    "newSession": "新建会话",
+    "newSessionNoProject": "新建无项目会话",
+    "close": "关闭",
+    "edit": "编辑",
+    "undo": "撤销",
+    "redo": "重做",
+    "cut": "剪切",
+    "copy": "拷贝",
+    "paste": "粘贴",
+    "pasteAndMatchStyle": "粘贴并匹配样式",
+    "delete": "删除",
+    "selectAll": "全选",
+    "speech": "语音",
+    "startSpeaking": "开始朗读",
+    "stopSpeaking": "停止朗读",
+    "view": "显示",
+    "toggleSidebar": "显示或隐藏侧边栏",
+    "resetZoom": "重置缩放",
+    "zoomIn": "放大",
+    "zoomOut": "缩小",
+    "reload": "重新载入",
+    "forceReload": "强制重新载入",
+    "toggleDevTools": "切换开发者工具",
+    "toggleFullScreen": "进入全屏幕",
+    "history": "历史记录",
+    "back": "后退",
+    "forward": "前进",
+    "showAllHistory": "显示所有历史记录",
+    "window": "窗口",
+    "minimize": "最小化",
+    "zoom": "缩放",
+    "alwaysOnTop": "窗口置顶",
+    "bringAllToFront": "前置全部窗口",
+    "help": "帮助",
+    "reportProblem": "报告问题…"
+  },
+  "dialogs": {
+    "openProject": "打开项目",
+    "chooseRepository": "选择仓库目录",
+    "chooseAgentProgram": "选择智能体程序",
+    "chooseShell": "选择 Shell",
+    "saveReport": "保存问题报告",
+    "saveReportWarning": "报告请自己留着：贴进公开的 GitHub issue 的文件谁都能下载。",
+    "programs": "程序",
+    "addFiles": "添加文件或照片",
+    "addFolder": "添加文件夹",
+    "installTheme": "安装主题",
+    "exportTheme": "导出主题",
+    "exportConversation": "导出对话",
+    "exportUsage": "导出用量",
+    "exportBot": "导出 Bot",
+    "chooseAgentFolder": "选择智能体的配置目录",
+    "chooseMcpbFile": "选择本地 MCP 包（.mcpb）",
+    "chooseEditor": "选择编辑器",
+    "chooseSshKey": "选择 SSH 密钥文件",
+    "chooseInboxDir": "选择文件收件箱接收目录",
+    "chooseScratchRoot": "选择无项目会话根目录"
+  },
+  "quit": {
+    "titleQuit": "退出 {{name}}？",
+    "titleRestart": "重启 {{name}}？",
+    "titleUpdate": "重启以完成更新？",
+    "quit": "退出",
+    "restart": "重启",
+    "restartNow": "立即重启",
+    "restartWhenIdle": "完成后重启",
+    "cancel": "取消",
+    "sessionsWorking_other": "{{count}} 个会话正在运行：{{names}}。",
+    "terminalsRunning_other": "{{count}} 个终端正在运行命令：{{names}}。",
+    "stopsForUpdate": "重启会停止它们，重启后会话和草稿都会恢复。",
+    "waitsForUpdate": "Kettu 可以等它们完成后自己重启，也可以立即重启并停止它们。重启后会话和草稿都会恢复。",
+    "stops": "退出会停止它们。",
+    "untitledSession": "未命名会话",
+    "listSeparator": "、",
+    "titleClose": "要关闭窗口吗？",
+    "quitWithoutSaving": "不保存并退出",
+    "restartWithoutSaving": "不保存并重启",
+    "closeWithoutSaving": "不保存并关闭",
+    "filesUnsaved_other": "{{count}} 个文件有未保存的更改：{{names}}。",
+    "losesOnQuit": "退出会丢失这些更改。",
+    "losesOnRestart": "重启会丢失这些更改。",
+    "losesOnClose": "关闭窗口会丢失这些更改。",
+    "stopAndQuit": "停止并退出",
+    "keepRunning": "继续运行",
+    "keepsRunning": "Kettu 可以在后台让它们继续运行，再次打开 Kettu 时就能看到。"
+  },
+  "pageGone": {
+    "title": "{{name}} 的窗口没能加载",
+    "detail": "窗口的页面连续两次停止运行。重启 {{name}} 通常就能解决。",
+    "restart": "重启 {{name}}",
+    "quit": "退出"
+  },
+  "notifications": {
+    "testTitle": "Kettu",
+    "testBody": "通知已开启。智能体需要你时，会这样提醒你。",
+    "onHost": "{{host}} · {{title}}",
+    "allowOnce": "允许一次",
+    "open": "打开",
+    "discoveryTitle": "有设备请求添加",
+    "discoveryBody": "{{name}} 登录了你的 Kettu 账号，请求添加为这台电脑的设备。",
+    "joinedTitle": "{{name}} 已加入 {{host}}",
+    "joinedBody": "它现在能用这台电脑了。不是你加的就移除。",
+    "remove": "移除"
+  },
+  "attachments": {
+    "hostDown": "智能体后台进程没有运行，请等它重启后再试。"
+  },
+  "tray": {
+    "noneRunning": "没有正在运行的会话",
+    "running_other": "{{count}} 个会话正在运行",
+    "waiting_other": "{{count}} 个需要批准",
+    "remoteStarting": "远程访问正在打开",
+    "remoteFailed": "远程访问没能打开",
+    "remoteOn_other": "远程访问已打开 · {{count}} 台设备在线",
+    "relayConnected": "经 Kettu 中继在哪都连得上",
+    "relayConnecting": "正在连接 Kettu 中继",
+    "relayFailed": "连不上 Kettu 中继",
+    "relayConflict": "另一份 Kettu 在用这台电脑的身份",
+    "relaySignedOut": "登录后在哪都连得上这台电脑",
+    "open": "打开 {{name}}",
+    "newSession": "新建会话",
+    "quit": "退出 {{name}}",
+    "remoteAccess": "远程访问",
+    "checkForUpdates": "检查更新…",
+    "debugMode": "调试模式已打开"
+  },
+  "agents": {
+    "folderTaken": "这个目录已经属于 {{agent}}。请换一个，或者让 Kettu 新建一个。"
+  },
+  "account": {
+    "browserFailed": "Kettu 没能完成登录。请回到 Kettu 查看原因并重试。"
+  },
+  "canvasOverview": {
+    "zoomIn": "放大",
+    "zoomOut": "缩小",
+    "fit": "适合窗口",
+    "empty": "这张画布还没有页面。"
+  },
+  "market": {
+    "unexpected": "Kettu 市场返回的{{what}}无法识别",
+    "answered": {
+      "publisher": "发布者信息",
+      "listing": "条目",
+      "version": "版本",
+      "versionFiles": "版本的文件",
+      "mine": "你发布的条目",
+      "directory": "目录",
+      "request": "内容"
+    },
+    "answeredStatus": "Kettu 返回了状态 {{status}}",
+    "unreachable": "连不上 Kettu 市场：{{reason}}",
+    "signedOut": "没有登录 Kettu 账号，或者 Kettu 的服务已关闭。",
+    "failure": {
+      "notFound": "Kettu 市场里没有这一项。",
+      "takenDown": "这个条目已被 Kettu 下架。",
+      "takenDownNoVersions": "这个条目已被 Kettu 下架，不能再发新版本。",
+      "checkFailed": "这个版本没有通过 Kettu 市场的检查。",
+      "checkFailedWith": "这个版本没有通过 Kettu 市场的检查：\n{{problems}}",
+      "moreProblems": "……另有 {{count}} 条",
+      "tooLarge": "这个版本太大：一个版本的大小和文件数量都有上限。",
+      "storageFull": "这个账号的云存储不够用了。",
+      "storageFullUsed": "这个账号的云存储不够用了：已用 {{used}}，上限 {{limit}}。",
+      "versionExists": "版本 {{version}} 已经发布过了。",
+      "versionExistsAny": "这个版本已经发布过了。",
+      "withdrawn": "这个版本已被撤回。",
+      "handleTaken": "这个发布者名已经有人用了。",
+      "noPublisher": "发布之前先设置发布者名。",
+      "tooManyListings": "一个账号能发布的条目有上限，这个账号已经到了。",
+      "conflict": "这个条目刚好被同时发布了，请再试一次。",
+      "scriptNotAllowed": "带脚本的插件暂时只有 Kettu 自己的发布者能发布。",
+      "kindClosed": "Harness 插件不再接收新版本，请转换成 Kettu 插件再发布。"
+    }
+  },
+  "agentHost": {
+    "down": "智能体后台进程没有运行",
+    "silent": "智能体后台进程没有及时响应",
+    "exited": "智能体后台进程已退出"
+  },
+  "terminalHost": {
+    "stopped": "终端后台进程已停止",
+    "silent": "终端没有及时响应",
+    "notRunning": "终端后台进程没有运行"
+  },
+  "deviceHost": {
+    "stopped": "设备后台进程已停止",
+    "silent": "设备没有及时响应",
+    "notRunning": "设备后台进程没有运行"
+  },
+  "hostSessions": {
+    "offline": "这台电脑没有连上",
+    "ended": "和这台电脑的连接已断开"
+  },
+  "hostAdmin": {
+    "starting": "Kettu 正在启动",
+    "deviceNeedsName": "设备需要一个名字",
+    "notProgram": "“{{path}}”不是可以运行的程序",
+    "desktopAppProgram": "“{{path}}”是桌面应用，不是命令行程序",
+    "remoteAlwaysOn": "这台电脑一直开着远程访问",
+    "notFolder": "“{{path}}”不是这台电脑上的文件夹",
+    "noPublish": "这台电脑不支持发布",
+    "noUpdates": "这台电脑不能在设置里更新",
+    "noComputerUse": "这台电脑不支持 Computer use",
+    "noDiagnostics": "这台电脑不支持远程诊断",
+    "noStorage": "这台电脑不支持存储空间清理",
+    "noRecording": "这台电脑不支持录制复现步骤",
+    "noRestartNormally": "无法从这里重启这台电脑上的 Kettu",
+    "verboseStillOn": "请先关闭详细记录，再删除它们",
+    "updateNotAllowed": "这台设备已没有更新此主机的权限",
+    "updateConfirmationStale": "这条更新确认请求已失效或已处理",
+    "updateConfirmationWrongCaller": "只有发起本次更新的设备才能选择更新时机",
+    "noPreviews": "这台电脑不生成预览图",
+    "noRender": "这台电脑不渲染页面",
+    "noPrint": "这台电脑不支持打印",
+    "noReports": "这台电脑不生成问题报告",
+    "noSubmit": "这台电脑不提交问题报告",
+    "noReverseHost": "这台电脑没能把另一台加为主机",
+    "pairHostOnly": "只能在主机电脑上配对新设备",
+    "discoveryHostOnly": "只能在主机电脑或已配对的手机、桌面端上批准设备的连接请求",
+    "resetHostOnly": "只能在主机电脑上重置远程访问",
+    "ownRelayHostOnly": "只能在主机电脑上配置自建中继",
+    "removeOtherDeviceHostOnly": "已配对的设备只能移除自己；移除其他设备请在主机电脑上操作"
+  },
+  "remoteHost": {
+    "notOn": "远程访问没有打开",
+    "resetFailed": "远程访问没能重置",
+    "noAdmin": "这台电脑不接受这类调用"
+  },
+  "island": {
+    "notWaiting": "这个请求已经不在等待了",
+    "answerPending": "已经有一个回答正在发送",
+    "notConnected": "没有连上",
+    "hostNotConnected": "智能体后台进程没有连上",
+    "hostStopped": "智能体后台进程已停止",
+    "hostSilent": "智能体后台进程没有及时响应"
+  },
+  "browserRemote": {
+    "otherHost": "这个页面属于另一台电脑上的会话。",
+    "forwardFailed": "没能把那台电脑上的 {{port}} 端口转发给浏览器。"
+  },
+  "artifacts": {
+    "hostSilent": "智能体后台进程没有响应",
+    "notFound": "找不到这个产物",
+    "notRendered": "这一页画不出来",
+    "exportFailed": "导出失败：{{reason}}",
+    "hostExportFailed": "导出失败",
+    "hostSentNoFiles": "那台电脑没有发来文件",
+    "printNotReady": "打印还没准备好",
+    "printClosed": "打印窗口已关闭"
+  },
+  "media": {
+    "goneHere": "这个文件在这里已经用不了了",
+    "moved": "这个文件已被移动",
+    "tooLargeToCopy": "这个文件太大，没法从那台电脑复制过来",
+    "goneOnHost": "这个文件在那台电脑上已经用不了了",
+    "changedOnHost": "这个文件在那台电脑上被改过了",
+    "carriedTooLarge": "这个文件超过 20 MB，太大了，没法在这里复制或保存",
+    "onlyPicture": "只能复制图片",
+    "formatNotCopied": "这张图片的格式没法复制",
+    "onHost": "这个文件在另一台电脑上，请先另存一份再在这里打开"
+  },
+  "report": {
+    "gone": "这份报告已经不在了，请重新生成",
+    "noFile": "报告里没有这个文件"
+  },
+  "editors": {
+    "notApp": "“{{path}}”不是可以打开的应用",
+    "notFileOrFolder": "“{{path}}”不是文件或文件夹",
+    "openFailed": "没能用 {{editor}} 打开：{{reason}}"
+  },
+  "shell": {
+    "notFound": "无法打开“{{name}}”：文件已不存在",
+    "notFile": "无法打开“{{name}}”：只能用默认应用打开普通文件",
+    "executable": "无法打开“{{name}}”：不能直接打开可执行文件或脚本",
+    "openFailed": "无法打开“{{name}}”：{{reason}}"
+  },
+  "updates": {
+    "notYaml": "{{name}} 不是有效的 YAML：{{reason}}",
+    "noVersion": "{{name}} 里没有写明发布的版本",
+    "notSigned": "{{name}} 没有用 Kettu 的发布密钥签名",
+    "versionMismatch": "{{version}} 的 {{name}} 里写的却是 {{named}}",
+    "noFiles": "{{name}} 里没有列出带校验值的文件",
+    "tooLarge": "{{url}} 太大了",
+    "noAnswer": "{{url}} 在 {{seconds}} 秒内没有响应",
+    "noSource": "没有可以检查更新的来源",
+    "checkFirst": "请先检查更新，再下载"
+  },
+  "updater": {
+    "offDevelopment": "开发版不会更新",
+    "offPackageManager": "这份安装的更新由包管理器提供",
+    "nothingToDownload": "没有可下载的更新",
+    "nothingReady": "没有可以安装的更新",
+    "readOnlyVolume": "应用在只读磁盘上的“应用程序”文件夹里",
+    "stalled": "下载已经 {{seconds}} 秒没有进展",
+    "noDiskImage": "这个更新没有适用于这台 Mac 的安装程序",
+    "diskImageMismatch": "下载的安装程序与发布版的校验和不一致",
+    "openFailed": "无法打开已下载的安装程序：{{reason}}",
+    "invalidVersion": "无效的版本号",
+    "releaseNotesNotFound": "在 GitHub 上未找到 v{{version}} 的更新说明。",
+    "releaseNotesRateLimited": "GitHub API 请求频率受限（HTTP {{status}}）。",
+    "releaseNotesHttpError": "读取更新说明时 GitHub 返回 HTTP {{status}}。",
+    "releaseNotesInvalid": "从 GitHub 返回的更新说明格式无效。",
+    "releaseNotesTooLarge": "更新说明内容过大，无法读取。",
+    "releaseNotesTimeout": "连接 GitHub 读取更新说明超时。",
+    "releaseNotesFailed": "无法读取更新说明：{{reason}}"
+  },
+  "marketKeys": {
+    "valueEmpty": "“{{name}}”的值是空的；要删除请清除这一项",
+    "valueTooLarge": "“{{name}}”的值超过了 {{bytes}} 字节",
+    "valueNul": "“{{name}}”的值里有空字符（NUL）",
+    "valueLineBreak": "“{{name}}”的值里有换行，请求头里不能有换行",
+    "unreadable": "Kettu 读不了保存密钥的文件",
+    "newer": "这些密钥是更新版本的 Kettu 保存的",
+    "undecryptable": "这个系统现在没法解密这些密钥",
+    "cannotEncrypt": "这个系统没法加密密钥，所以不会保存任何密钥",
+    "noServer": "这个服务器已经不在了"
+  },
+  "settings": {
+    "tooManyServers": "Kettu 最多保存 {{max}} 个服务器",
+    "ownRelayUnset": "先用“使用这个中继”选上自己的中继，让 Kettu 检查它。",
+    "tooManySkills": "Kettu 最多保存 {{max}} 个 Skill",
+    "repeatedServer": "已经有一个叫“{{name}}”的服务器",
+    "repeatedSkill": "已经有一个叫“{{name}}”的 Skill",
+    "pluginItem": "“{{name}}”是随插件装上的，只能随插件一起移除。请移除这个插件。",
+    "pluginItemAdded": "“{{name}}”只能由插件添加",
+    "agentName": "智能体的名字要在 1 到 {{max}} 个字符之间",
+    "scratchRoot": {
+      "empty": "无项目会话默认目录必须是有效的绝对路径。",
+      "control": "无项目会话默认目录路径不能包含控制字符。",
+      "relative": "无项目会话默认目录必须使用绝对路径。",
+      "traversal": "无项目会话默认目录不能包含“..”相对穿越路径。",
+      "systemRoot": "不能将系统根目录（/）设为无项目会话默认目录，请选择专用子目录。",
+      "driveRoot": "不能将磁盘或共享根目录（如 C:\\）设为无项目会话默认目录，请选择专用子目录。",
+      "homeRoot": "不能将用户主目录根路径设为无项目会话默认目录，请选择其下的子目录。",
+      "notDirectory": "所选路径不是文件夹，请选择有效的目录路径。"
+    }
+  },
+  "signIns": {
+    "tookTooLong": "读取浏览器花的时间太长了",
+    "workerStopped": "读取登录的进程意外停止，退出码 {{code}}",
+    "noProfile": "这台电脑上没有这个浏览器配置文件"
+  },
+  "daemon": {
+    "noTrash": "这台电脑没有 Kettu 能用的回收站。",
+    "noAccount": "后台服务用不了 Kettu 账号。",
+    "notSignedIn": "后台服务没有登录 Kettu 账号。"
+  },
+  "fileAccess": {
+    "openTitle": "允许 Kettu 读取这个文件",
+    "openButton": "允许"
+  }
+}

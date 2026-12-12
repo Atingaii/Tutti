@@ -1,0 +1,969 @@
+// Repository status and pull requests, as the git service in the agent host reports them.
+
+import type { Platform } from './platform'
+import {
+  DEFAULT_PROJECT_NEW_SESSION_WORKSPACE,
+  isProjectNewSessionWorkspace,
+  normalizeProjectNewSessionWorkspace,
+  PROJECT_NEW_SESSION_WORKSPACES,
+  type ProjectNewSessionWorkspace,
+} from './worktree-workspace'
+
+export {
+  DEFAULT_PROJECT_NEW_SESSION_WORKSPACE,
+  isProjectNewSessionWorkspace,
+  normalizeProjectNewSessionWorkspace,
+  PROJECT_NEW_SESSION_WORKSPACES,
+  type ProjectNewSessionWorkspace,
+}
+
+export type GitHostingProvider = 'github' | 'gitlab'
+
+/** A GitLab project identified by its instance host, web origin, and full namespace/project path. */
+export interface GitLabRepository {
+  /** Normalized lowercase hostname without scheme or port (e.g. "gitlab.example.com"). */
+  host: string
+  /** Browser base URL for the instance (e.g. "https://gitlab.example.com" or "http://gitlab.local:8080"). */
+  webOrigin: string
+  /**
+   * Host identifier for glab (`GITLAB_HOST`), preserving a non-default web scheme or port
+   * when present (e.g. "gitlab.example.com", "https://gitlab.example.com:8443", "http://gitlab.local:8080").
+   */
+  glabHost: string
+  /** Full group/subgroup path before the repository name (e.g. "org" or "org/sub1/sub2"). */
+  namespace: string
+  /** Leaf repository name (e.g. "repo"). */
+  repo: string
+  /** Full GitLab project path: `${namespace}/${repo}` (e.g. "org/sub1/sub2/repo"). */
+  projectPath: string
+}
+
+/** Normalized hosting-provider metadata for a recognized GitHub or GitLab remote. */
+export type GitRemoteHost =
+  | {
+      provider: 'github'
+      host: 'github.com'
+      owner: string
+      repo: string
+      webUrl: string
+    }
+  | ({
+      provider: 'gitlab'
+      webUrl: string
+    } & GitLabRepository)
+
+/** Resolves the hosting provider for a Git remote, preferring GitHub when both are present. */
+export function remoteHostOf(
+  remote:
+    | { github: { owner: string; repo: string } | null; gitlab?: GitLabRepository | null }
+    | null
+    | undefined,
+): GitRemoteHost | null {
+  if (!remote) return null
+  if (remote.github) {
+    return {
+      provider: 'github',
+      host: 'github.com',
+      owner: remote.github.owner,
+      repo: remote.github.repo,
+      webUrl: `https://github.com/${remote.github.owner}/${remote.github.repo}`,
+    }
+  }
+  if (remote.gitlab) {
+    return {
+      provider: 'gitlab',
+      ...remote.gitlab,
+      webUrl: `${remote.gitlab.webOrigin}/${remote.gitlab.projectPath}`,
+    }
+  }
+  return null
+}
+
+/** Builds a browser URL for a commit on a recognized GitHub or GitLab remote. */
+export function remoteCommitUrl(
+  remote:
+    | { github: { owner: string; repo: string } | null; gitlab?: GitLabRepository | null }
+    | null
+    | undefined,
+  oid: string,
+): string | null {
+  const host = remoteHostOf(remote)
+  if (!host) return null
+  return host.provider === 'gitlab'
+    ? `${host.webUrl}/-/commit/${oid}`
+    : `${host.webUrl}/commit/${oid}`
+}
+
+/** Lowercase lookup key for per-host glab authentication state. */
+export function gitlabHostKey(gitlab: Pick<GitLabRepository, 'glabHost'>): string {
+  return gitlab.glabHost.toLowerCase()
+}
+
+/** Suggested CLI command to authenticate glab with a GitLab instance. */
+export function gitlabLoginCommand(gitlab: Pick<GitLabRepository, 'glabHost'>): string {
+  const hostname = gitlab.glabHost.replace(/^https?:\/\//i, '')
+  return hostname.toLowerCase() === 'gitlab.com'
+    ? 'glab auth login'
+    : `glab auth login --hostname ${hostname}`
+}
+
+export interface GitStatus {
+  projectPath: string
+  repo: { root: string; gitDir: string } | null // null: not a repository
+  head: {
+    branch: string | null // null when detached or unborn
+    oid: string | null // null on an unborn branch
+    detached: boolean
+  }
+  upstream: { name: string; ahead: number; behind: number } | null // null: not published
+  base: { name: string; ahead: number; behind: number } | null // against the default branch
+  changes: {
+    staged: number
+    unstaged: number
+    untracked: number
+    conflicted: number
+    insertions: number
+    deletions: number
+  }
+  operation: { kind: 'merge' | 'rebase' | 'cherry-pick' | 'revert'; step?: [number, number] } | null
+  commits: CommitSummary[] // on HEAD but not on the base, newest first, at most 20
+  remote: {
+    name: string
+    url: string
+    github: { owner: string; repo: string } | null
+    gitlab?: GitLabRepository | null
+  } | null
+  defaultBranch: string | null // the base's branch name, such as "main", also when HEAD is on it
+  push: PushTarget | null // null when HEAD is not on a branch with a commit
+  lastFetchedAt: number | null
+  updatedAt: number
+  stale: boolean // the last refresh failed; the values are the previous ones
+}
+
+/**
+ * Where Push sends the branch, by git's own rules: `branch.<name>.pushRemote`, then
+ * `remote.pushDefault`, then the upstream's remote, then `origin` or the only remote; the
+ * upstream's branch when it is on that remote, else the same name, as `push.default` says.
+ */
+export type PushTarget =
+  | {
+      kind: 'remote'
+      remote: string
+      github: { owner: string; repo: string } | null
+      gitlab?: GitLabRepository | null
+      branch: string // the branch on the remote, without refs/heads/
+      setUpstream: boolean // the branch has no upstream yet, so the push sets one
+    }
+  | { kind: 'noRemote' } // the repository has no remote at all
+  | { kind: 'unknownRemote' } // several remotes and nothing says which one
+  | { kind: 'localUpstream' } // the upstream is a branch of this repository
+  | { kind: 'otherName'; upstream: string } // push.default refuses an upstream of another name
+
+export interface CommitSummary {
+  oid: string
+  subject: string
+  authoredAt: number
+  pushed: boolean // reachable from the upstream
+}
+
+/** A commit from a log, with its author, such as one to pull. */
+export interface LogCommit extends CommitSummary {
+  authorName: string
+}
+
+export type PullRequestState = 'open' | 'draft' | 'merged' | 'closed'
+
+export interface CheckRun {
+  name: string
+  outcome: 'passed' | 'failed' | 'pending'
+  url: string | null // an https:// link to the run's page
+  startedAt: number | null
+  completedAt: number | null
+}
+
+export interface PullRequest {
+  /** Hosting platform of this pull/merge request; omitted means "github" for older hosts. */
+  provider?: GitHostingProvider
+  url: string
+  owner: string
+  repo: string
+  number: number
+  title: string
+  state: PullRequestState
+  head: string
+  base: string
+  headOid?: string | null
+  crossRepository?: boolean
+  checks: {
+    state: 'none' | 'pending' | 'passing' | 'failing'
+    passed: number
+    failed: number
+    pending: number
+    runs: CheckRun[] // failing first, then pending, then passed, each by name
+  }
+  review: 'approved' | 'changes_requested' | 'review_required' | null
+  mergeable: 'clean' | 'conflicting' | 'blocked' | 'unknown'
+  updatedAt: number
+  author: PullRequestAuthor | null // null for a deleted account
+  createdAt: number
+  mergedAt: number | null
+  closedAt: number | null
+  additions: number
+  deletions: number
+  changedFiles: number
+}
+
+/** Hosting provider for a PullRequest record, defaulting to GitHub when absent. */
+export function pullRequestProviderOf(pr: Pick<PullRequest, 'provider'>): GitHostingProvider {
+  return pr.provider ?? 'github'
+}
+
+/** True when `pr` is a GitLab Merge Request rather than a GitHub Pull Request. */
+export function isMergeRequest(pr: Pick<PullRequest, 'provider'>): boolean {
+  return pr.provider === 'gitlab'
+}
+
+/** Display prefix for a pull/merge request identifier: `#` on GitHub, `!` on GitLab. */
+export function pullRequestNumberPrefix(pr: Pick<PullRequest, 'provider'>): '#' | '!' {
+  return pr.provider === 'gitlab' ? '!' : '#'
+}
+
+export interface PullRequestAuthor {
+  login: string // a bot's as `<slug>[bot]`, its user name on GitHub
+  name: string | null
+  bot: boolean
+}
+
+export type ChangeStatus =
+  | 'added'
+  | 'modified'
+  | 'deleted'
+  | 'renamed'
+  | 'copied'
+  | 'typechange'
+  | 'untracked'
+  | 'conflicted'
+
+/** A file changed in the working tree or by a commit; paths are relative to the repository root. */
+export interface ChangedFile {
+  path: string
+  oldPath: string | null // the path before a rename or copy
+  status: ChangeStatus
+  insertions: number | null // null for a binary file or an untracked one
+  deletions: number | null
+}
+
+export interface CommitDetails {
+  oid: string
+  /** Parent commit OIDs in git's order (empty for root commits, 2+ for merges). Absent on older hosts. */
+  parents?: string[]
+  subject: string
+  body: string // the message after the subject line, trimmed
+  authorName: string
+  authorEmail: string
+  authoredAt: number
+  files: ChangedFile[]
+}
+
+export type BranchGraphRefKind = 'head' | 'local' | 'remote' | 'tag'
+
+/** A branch, tag, or detached HEAD label pointing at a commit in the branch graph. */
+export interface BranchGraphRef {
+  name: string
+  kind: BranchGraphRefKind
+  /** True for the currently checked-out local branch or detached HEAD. */
+  current: boolean
+}
+
+/** One commit node in a paginated repository branch graph. */
+export interface BranchGraphCommit {
+  oid: string
+  shortOid: string
+  parents: string[]
+  subject: string
+  authorName: string
+  authorEmail: string
+  authoredAt: number
+  refs: BranchGraphRef[]
+}
+
+/** One page of repository commit history across branches, in topological order. */
+export interface BranchGraphPage {
+  commits: BranchGraphCommit[]
+  /** Current HEAD commit OID, or null when the repository has no commits yet. */
+  headOid: string | null
+  /** Currently checked-out local branch name, or null when detached or unborn. */
+  currentBranch: string | null
+  /** True when HEAD points directly to a commit rather than a local branch. */
+  detached: boolean
+  /** True when older commits exist beyond this page. */
+  hasMore: boolean
+  /** Offset to pass as `skip` when loading the next page of older commits. */
+  nextSkip: number
+}
+
+export const GIT_GRAPH_DEFAULT_LIMIT = 80
+export const GIT_GRAPH_MAX_LIMIT = 200
+export const GIT_GRAPH_MAX_SKIP = 100_000
+
+/** The two sides of one file's change; a side is null where the file does not exist. */
+export interface FileDiff {
+  path: string
+  oldText: string | null
+  newText: string | null
+  binary: boolean
+  tooLarge: boolean
+}
+
+/** A local branch, as the branch switcher lists it. */
+export interface BranchInfo {
+  name: string
+  /** Its tip's commit, or null on an unborn branch. */
+  oid: string | null
+  /** Its tip's commit time, or null on an unborn branch. */
+  committedAt: number | null
+  current: boolean
+  /** The folder of another worktree that has it checked out, or null. */
+  worktree: string | null
+}
+
+export interface GitRemote {
+  name: string
+  url: string
+  github: { owner: string; repo: string } | null
+  gitlab?: GitLabRepository | null
+}
+
+/** The local branches, the most recently committed first, and the repository's remotes. */
+/** A remote-tracking branch, such as `origin/main`. */
+export interface RemoteBranchInfo {
+  name: string
+  oid: string
+  /** Its tip's commit time. */
+  committedAt: number | null
+}
+
+export interface BranchList {
+  branches: BranchInfo[]
+  /** The remote-tracking branches, the most recently committed first, without `<remote>/HEAD`. */
+  remoteBranches: RemoteBranchInfo[]
+  remotes: GitRemote[]
+}
+
+/** The result of a write such as a pull or a push: the status after it, and git's output. */
+export interface GitOperation {
+  status: GitStatus
+  log: string
+}
+
+/** A single stash entry returned by `git stash list`. */
+export interface StashEntry {
+  /** Zero-based index on the stash stack matching `ref` (`stash@{<index>}`). */
+  index: number
+  /** Canonical stash ref (`stash@{0}`, `stash@{1}`, ...). */
+  ref: string
+  /** Full commit OID of the stash entry. */
+  oid: string
+  /** Branch parsed from git's `On <branch>:` / `WIP on <branch>:` prefix, or null. */
+  branch: string | null
+  /** Human-readable stash summary. */
+  message: string
+  /** Creation time in Unix milliseconds. */
+  createdAt: number
+}
+
+export const MAX_STASH_MESSAGE_LENGTH = 500
+export const MAX_STASH_ENTRIES = 200
+export const STASH_REF_RE = /^stash@\{(?:0|[1-9]\d{0,5})\}$/
+
+/**
+ * Validates a canonical git stash reference (`stash@{0}`, `stash@{1}`, ...),
+ * rejecting leading dashes, arbitrary revisions, ranges, and whitespace.
+ */
+export function isValidStashRef(ref: string): boolean {
+  return STASH_REF_RE.test(ref)
+}
+
+/** A local tag pointing to an unpushed commit that does not yet exist on the target remote. */
+export interface PushTag {
+  name: string
+  /** Target commit OID (peeled for annotated tags). */
+  oid: string
+  annotated: boolean
+}
+
+export const MAX_PUSH_TAGS = 200
+export const MAX_TAG_NAME_LENGTH = 250
+
+/**
+ * Validates a git tag name against `git check-ref-format` rules and rejects a leading `-`
+ * so a tag name can never be parsed as a CLI option or refspec separator (`:`).
+ */
+export function isValidTagName(name: string): boolean {
+  if (name.length === 0 || name.length > MAX_TAG_NAME_LENGTH) return false
+  if (name.startsWith('-') || name === '@' || name === 'HEAD') return false
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x20\x7f~^:?*[\\]/.test(name)) return false
+  if (name.includes('..') || name.includes('@{')) return false
+  if (name.startsWith('/') || name.endsWith('/') || name.includes('//')) return false
+  if (name.endsWith('.')) return false
+  for (const component of name.split('/')) {
+    if (component.startsWith('.') || component.endsWith('.lock')) return false
+  }
+  return true
+}
+
+export type RepositoryVisibility = 'private' | 'public'
+
+/** Per-host authentication state observed for the GitLab CLI (`glab`). */
+export interface GlabHostAuthState {
+  state: 'ready' | 'signed-out'
+  account: string | null
+}
+
+/** Whether git and the GitHub/GitLab CLIs are usable, for Settings > Git and the popover. */
+export interface GitTools {
+  git: { found: boolean; version: string | null }
+  gh: {
+    state: 'not-installed' | 'signed-out' | 'ready'
+    version: string | null
+    account: string | null
+  }
+  glab?: {
+    state: 'not-installed' | 'signed-out' | 'ready'
+    version: string | null
+    /** Per-instance auth state keyed by lowercase `glabHost` or hostname. */
+    hosts?: Record<string, GlabHostAuthState>
+  }
+}
+
+export const GITHUB_PULL_REQUEST_URL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/
+
+export const GITHUB_ISSUE_URL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)$/
+
+export const GITHUB_STACK_URL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/stacks\/(\d+)$/
+
+/** `completed` and `not_planned` are the two ways GitHub closes an issue. */
+export type IssueState = 'open' | 'completed' | 'not_planned'
+
+export interface IssueLabel {
+  name: string
+  color: string // six hex digits, as GitHub keeps them
+}
+
+export type IssueStateReason = 'completed' | 'not_planned' | 'duplicate' | 'reopened'
+
+export interface Issue {
+  url: string
+  owner: string
+  repo: string
+  number: number
+  title: string
+  state: IssueState
+  /** Native GitHub close/reopen reason when available. */
+  stateReason?: IssueStateReason | null
+  /** Native GitHub issue planning status name (e.g. Backlog, Todo, In progress, In review). */
+  planningStatus?: string | null
+  author: PullRequestAuthor | null
+  labels: IssueLabel[] // the first few
+  labelCount: number
+  comments: number
+  createdAt: number
+  closedAt: number | null
+  closedBy: { url: string; number: number; state: PullRequestState } | null
+}
+
+/** What an issue URL turned out to be: GitHub also serves a pull request under `/issues/`. */
+export type IssueLookup =
+  { kind: 'issue'; issue: Issue } | { kind: 'pull'; pullRequest: PullRequest }
+
+export type PullRequestStackState = 'open' | 'closed'
+
+export interface PullRequestStackItem {
+  number: number
+  url: string
+  state: PullRequestState
+  /** Head branch name of this layer in the stack, when GitHub returns it. */
+  head: string | null
+  /** Pull request title, when returned by the endpoint. */
+  title: string | null
+}
+
+export interface PullRequestStack {
+  url: string
+  owner: string
+  repo: string
+  number: number
+  /** Optional title if GitHub includes one in the stack payload. */
+  title: string | null
+  state: PullRequestStackState
+  /** Target base branch at the bottom of the stack, such as `main`. */
+  base: string | null
+  /** Ordered pull requests in the stack, from bottom to top. */
+  pullRequests: PullRequestStackItem[]
+  createdAt: number | null
+  updatedAt: number | null
+}
+
+/** Why a pull request stack could not be read without treating it as a hard failure. */
+export type StackUnavailableReason =
+  'gh-missing' | 'gh-signed-out' | 'not-found' | 'forbidden' | 'timeout' | 'unavailable'
+
+/** What a pull request stack lookup returned: its chain, or why it fell back cleanly. */
+export type PullRequestStackLookup =
+  | { kind: 'stack'; stack: PullRequestStack }
+  | { kind: 'unavailable'; reason: StackUnavailableReason }
+
+/** What any watched GitHub reference lookup produces for the renderer cache. */
+export type ReferenceLookup = IssueLookup | PullRequestStackLookup
+
+/** 单个 GitHub 引用（Issue / PR）加载失败的语义分类，供前后端精准区分未找到、未登录与网络错误。 */
+export type ReferenceErrorKind =
+  'gh-missing' | 'gh-signed-out' | 'not-found' | 'network' | 'unreadable'
+
+/** 匹配 `gh` 瞬态网络故障、超时或服务端 5xx/429 错误。 */
+export const TRANSIENT_GH_NETWORK_ERROR =
+  /\bEOF\b|unexpected EOF|connection reset|connection refused|broken pipe|timed out|i\/o timeout|tls handshake timeout|context deadline exceeded|client\.timeout|no such host|temporary failure in name resolution|network is unreachable|host is unreachable|no route to host|dial tcp|proxyconnect|error connecting to|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|\bHTTP 5\d\d\b|status code:\s*5\d\d|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout|too many requests|\bHTTP 429\b|status code:\s*429/i
+
+/** 匹配 `gh` 真正的未登录或 Token 失效/被撤销类认证错误。 */
+export const GENUINE_GH_AUTH_FAILURE =
+  /not logged in(?:to)?|you are not logged in|gh auth login|no oauth token|populate the GH_TOKEN|failed to find host|\bHTTP 401\b|\b401 Unauthorized\b|status code:\s*401\b|bad credentials|requires authentication|authentication failed|not authenticated|token\b[^.\n]*\b(?:invalid|expired|revoked|missing|not found)/i
+
+const GH_MISSING_MESSAGE =
+  /\bgh\b[^\n]*\bnot installed\b|GitHub CLI(?:\s*\(gh\))?\s+is not installed|未安装\s*GitHub CLI/i
+
+const LOCALIZED_GH_SIGNED_OUT_MESSAGE = /GitHub CLI\s*(?:is not signed in|尚未登录)/i
+
+const REFERENCE_ENTITY_NOT_RESOLVED =
+  /Could not resolve to an?\s+(?:issue\s+or\s+pull\s*request|issue|pull\s*request)\b/i
+
+const REPOSITORY_NOT_RESOLVED = /Could not resolve to a Repository\b/i
+
+const REFERENCE_NOT_FOUND_FALLBACK =
+  /GraphQL:\s*Could not resolve\b|\bHTTP 404\b|"status"\s*:\s*"404"|no pull requests? found|\b(?:issue|pull\s*request)\s+(?:#\d+\s+)?not\s+found\b|\bcould not find (?:an?\s+)?(?:issue|pull\s*request)\b|此仓库中未找到\s*#\d+|#\d+\s+was not found in this repository/i
+
+/** 判断字符串是否为合法的 `ReferenceErrorKind`。 */
+export function isReferenceErrorKind(value: unknown): value is ReferenceErrorKind {
+  return (
+    value === 'gh-missing' ||
+    value === 'gh-signed-out' ||
+    value === 'not-found' ||
+    value === 'network' ||
+    value === 'unreadable'
+  )
+}
+
+/**
+ * 判断错误文本是否明确表示仓库中不存在该 Issue/PR 编号。
+ * 排除仅指向仓库本身不可见的 `Could not resolve to a Repository`（例如无权访问的私有仓库）。
+ */
+export function isReferenceNotFoundMessage(text: string): boolean {
+  if (REFERENCE_ENTITY_NOT_RESOLVED.test(text)) return true
+  if (REPOSITORY_NOT_RESOLVED.test(text)) return false
+  return REFERENCE_NOT_FOUND_FALLBACK.test(text)
+}
+
+/** 按优先级将 `gh` 或主机返回的引用错误文本归类为明确的语义类型。 */
+export function classifyReferenceErrorMessage(text: string): ReferenceErrorKind {
+  if (GH_MISSING_MESSAGE.test(text)) return 'gh-missing'
+  if (GENUINE_GH_AUTH_FAILURE.test(text) || LOCALIZED_GH_SIGNED_OUT_MESSAGE.test(text)) {
+    return 'gh-signed-out'
+  }
+  if (TRANSIENT_GH_NETWORK_ERROR.test(text)) return 'network'
+  if (isReferenceNotFoundMessage(text)) return 'not-found'
+  return 'unreadable'
+}
+
+/** A GitHub repository identified by its owner and repository name. */
+export interface GitHubRepository {
+  owner: string
+  repo: string
+}
+
+/** A compact issue or pull request entry returned for the composer `#` reference picker. */
+export type RepositoryReferenceItem =
+  | {
+      kind: 'issue'
+      owner: string
+      repo: string
+      number: number
+      title: string
+      url: string
+      state: IssueState
+      updatedAt: number
+    }
+  | {
+      kind: 'pull'
+      owner: string
+      repo: string
+      number: number
+      title: string
+      url: string
+      state: PullRequestState
+      updatedAt: number
+    }
+
+/** Why listing or searching repository issues/PRs degraded cleanly without blocking typing. */
+export type RepositoryReferenceUnavailableReason =
+  'gh-missing' | 'gh-signed-out' | 'timeout' | 'failed'
+
+/** Read-only repository issue/PR search outcome for the composer `#` picker. */
+export type RepositoryReferenceSearchResult =
+  | { kind: 'ok'; items: RepositoryReferenceItem[] }
+  | { kind: 'unavailable'; reason: RepositoryReferenceUnavailableReason; message?: string }
+
+/** A pull request, issue, or pull request stack a reply names, by its canonical URL. */
+export interface GitHubReference {
+  kind: 'pull' | 'issue' | 'stack'
+  owner: string
+  repo: string
+  number: number
+  url: string
+}
+
+/** The reference a github.com pull request, issue, or stack URL names; null for anything else. */
+export function githubReferenceOf(url: string): GitHubReference | null {
+  const pull = GITHUB_PULL_REQUEST_URL.exec(url)
+  const issue = pull ? null : GITHUB_ISSUE_URL.exec(url)
+  const stack = pull || issue ? null : GITHUB_STACK_URL.exec(url)
+  const match = pull ?? issue ?? stack
+  if (!match || !isRepositoryName(match[2]!) || !GITHUB_LOGIN.test(match[1]!)) return null
+  const number = Number(match[3])
+  if (!Number.isSafeInteger(number) || number < 1) return null
+  const kind: GitHubReference['kind'] = pull ? 'pull' : issue ? 'issue' : 'stack'
+  return { kind, owner: match[1]!, repo: match[2]!, number, url }
+}
+
+/**
+ * The pull request, issue, or pull request stack a github.com link points into, such as its files
+ * tab or one of its comments, by its canonical URL; null for any other link.
+ */
+export function githubReferenceFromLink(href: string): GitHubReference | null {
+  const url = URL.parse(href)
+  if (!url || url.protocol !== 'https:' || url.port !== '') return null
+  if (url.hostname !== 'github.com' && url.hostname !== 'www.github.com') return null
+  if (url.username || url.password) return null
+  const [owner, repo, kind, number] = url.pathname.split('/').slice(1)
+  if (!owner || !repo || !number || (kind !== 'pull' && kind !== 'issues' && kind !== 'stacks'))
+    return null
+  if (!/^\d+$/.test(number)) return null
+  return githubReferenceOf(`https://github.com/${owner}/${repo}/${kind}/${Number(number)}`)
+}
+
+// `github.com/owner/repo/pull/12` as text writes it without `https://`, with `www.` or without,
+// and the part of it a link points into. Not after a letter, a dot, `@`, a slash or what a query
+// holds, so `gist.github.com`, a path such as `src/github.com/...`, an email and an address
+// inside another link stay out; in ASCII, so CJK punctuation right after it stays out too.
+const SCHEMELESS_GITHUB_LINK =
+  /(?<![\w.@/:=?&%#~+-])(?:www\.)?github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull|stacks)\/\d+(?:[/?#][\w\-./?#=&%~+:@!$*,;]*)?(?![\w-])/g
+
+/** Where text writes a link, and the full address it stands for. */
+export interface TextLink {
+  from: number
+  to: number
+  url: string
+}
+
+/**
+ * The github.com pull request and issue links text writes without `https://`, such as
+ * `github.com/owner/repo/issues/12`, each without the punctuation that ends a sentence after it
+ * and with the `https://` address it stands for, which names the same reference.
+ */
+export function schemelessGitHubLinks(text: string): TextLink[] {
+  const links: TextLink[] = []
+  for (const match of text.matchAll(SCHEMELESS_GITHUB_LINK)) {
+    const written = match[0].replace(/[.,;:!?]+$/, '')
+    const url = `https://${written}`
+    if (githubReferenceFromLink(url)) {
+      links.push({ from: match.index, to: match.index + written.length, url })
+    }
+  }
+  return links
+}
+
+/** The `https://` address of text that is all one such link, else null. */
+export function schemelessGitHubUrl(text: string): string | null {
+  const [link] = schemelessGitHubLinks(text)
+  return link && link.from === 0 && link.to === text.length ? link.url : null
+}
+
+/** A canonical URL for `owner/repo#number`; GitHub redirects `/issues/<n>` to a pull request. */
+export function githubIssueUrl(owner: string, repo: string, number: number): string {
+  return `https://github.com/${owner}/${repo}/issues/${number}`
+}
+
+/** A backtick-delimited inline code span `[from, to)` inside a single text block. */
+export interface TextSpan {
+  from: number
+  to: number
+}
+
+/**
+ * Finds CommonMark inline code spans delimited by matching runs of backticks within `text`
+ * (without crossing a blank line). Unmatched backtick runs stay ordinary text.
+ */
+export function inlineCodeSpans(text: string): TextSpan[] {
+  const spans: TextSpan[] = []
+  let i = 0
+  while (i < text.length) {
+    if (text[i] !== '`') {
+      i++
+      continue
+    }
+    const openStart = i
+    while (i < text.length && text[i] === '`') i++
+    const ticks = i - openStart
+    let j = i
+    let matchedEnd = -1
+    while (j < text.length) {
+      if (
+        (text[j] === '\n' && text[j + 1] === '\n') ||
+        (text[j] === '\r' && text[j + 1] === '\n' && text[j + 2] === '\r' && text[j + 3] === '\n')
+      ) {
+        break
+      }
+      if (text[j] === '`') {
+        const closeStart = j
+        while (j < text.length && text[j] === '`') j++
+        if (j - closeStart === ticks) {
+          matchedEnd = j
+          break
+        }
+      } else {
+        j++
+      }
+    }
+    if (matchedEnd !== -1) {
+      spans.push({ from: openStart, to: matchedEnd })
+      i = matchedEnd
+    }
+  }
+  return spans
+}
+
+/** A `#123` or `owner/repo#123` GitHub reference found in prose text. */
+export interface TextGitHubReference {
+  from: number
+  to: number
+  owner: string | null
+  repo: string | null
+  number: number
+}
+
+// `owner/repo#12` or `#12`, starting with a non-zero digit so `#0` and `#000000` stay out, not
+// after identifier/path/entity/email/hash characters, and not followed by identifier/hyphen chars
+// so `#L10`, `#ff0000`, `foo#123`, `&#123;`, `##123`, and `#123-foo` stay plain text.
+const TEXT_GITHUB_REFERENCE =
+  /(?<![\w/&#.@-])(?:([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([\w.-]{1,100}))?#([1-9]\d{0,8})(?![\w-])/g
+
+/**
+ * Finds `#123` and `owner/repo#123` references in `text`, optionally skipping CommonMark inline
+ * code spans. Callers without an associated repository should ignore bare (`owner === null`) refs.
+ */
+export function githubTextReferences(
+  text: string,
+  options?: { skipInlineCode?: boolean },
+): TextGitHubReference[] {
+  const skipSpans = options?.skipInlineCode ? inlineCodeSpans(text) : []
+  const inCode = (from: number, to: number) =>
+    skipSpans.some((span) => from < span.to && to > span.from)
+  const found: TextGitHubReference[] = []
+  for (const match of text.matchAll(TEXT_GITHUB_REFERENCE)) {
+    const [whole, owner, repo, rawNumber] = match
+    if (repo && !isRepositoryName(repo)) continue
+    const from = match.index
+    const to = from + whole.length
+    if (inCode(from, to)) continue
+    const number = Number(rawNumber)
+    if (!Number.isSafeInteger(number) || number < 1) continue
+    found.push({ from, to, owner: owner ?? null, repo: repo ?? null, number })
+  }
+  return found
+}
+
+/**
+ * Resolves `#123` (and `owner/repo#123`) text references to canonical GitHub URLs when `repo` is
+ * associated with the current project. Without an associated repository, returns an empty list so
+ * plain-text input stays untouched.
+ */
+export function githubShortReferenceLinks(
+  text: string,
+  repo: GitHubRepository | null,
+  options?: { skipInlineCode?: boolean },
+): TextLink[] {
+  if (!repo) return []
+  const refs = githubTextReferences(text, { skipInlineCode: options?.skipInlineCode ?? true })
+  return refs.map((ref) => ({
+    from: ref.from,
+    to: ref.to,
+    url: githubIssueUrl(ref.owner ?? repo.owner, ref.repo ?? repo.repo, ref.number),
+  }))
+}
+
+/** Canonical URL when `text` is exclusively a single `owner/repo#123` reference, else null. */
+export function qualifiedGitHubRefUrl(text: string): string | null {
+  const [ref] = githubTextReferences(text)
+  if (!ref || ref.from !== 0 || ref.to !== text.length || !ref.owner || !ref.repo) return null
+  return githubIssueUrl(ref.owner, ref.repo, ref.number)
+}
+
+/** A GitHub user's login, an enterprise one with its `_shortcode`, or a bot's `<slug>[bot]`. */
+export const GITHUB_LOGIN = /^[A-Za-z0-9][\w-]{0,99}(?:\[bot\])?$/
+
+const REPOSITORY_NAME = /^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$/
+
+/** Whether GitHub accepts `name` as a repository name. */
+export function isRepositoryName(name: string): boolean {
+  return REPOSITORY_NAME.test(name) && name !== '.' && name !== '..'
+}
+
+/**
+ * Where a session's worktree stands. `removed`: Kettu removed its folder and kept the branch, so
+ * the next message recreates it; `missing`: the folder went away outside Kettu; `gone`: the
+ * branch is gone too, and the session is read-only.
+ */
+export type WorktreeState =
+  'creating' | 'setup' | 'setup-failed' | 'ready' | 'missing' | 'removed' | 'gone'
+
+/** Why a worktree's preparation stopped, for the session's failure note. */
+export interface WorktreeFailure {
+  stage: 'copy' | 'setup'
+  exitCode: number | null // null when the command did not exit on its own
+  message: string
+}
+
+/** One linked repository worktree inside a multi-repository session task folder. */
+export interface WorktreeRepositoryRecord {
+  /** Source repository root on disk. */
+  repo: string
+  /** Linked worktree path inside the task folder. */
+  path: string
+  base: string
+  baseOid: string
+}
+
+/** A repository kept on disk during task-folder removal, with why it was not removed. */
+export interface WorktreeKeptRepository {
+  repo: string
+  path: string
+  reason: string
+}
+
+/** The worktree a session works in, as its summary carries it. */
+export interface SessionWorktree {
+  path: string
+  /** Working directory inside the task folder matching projectPath; omitted when equal to `path`. */
+  cwd?: string
+  branch: string
+  base: string // the ref it was cut from, as named when it was created
+  baseOid: string
+  /** Linked repository worktrees inside a task folder; absent for single-repository worktrees. */
+  repositories?: WorktreeRepositoryRecord[]
+  /** Repositories left behind after a partial removal (e.g. uncommitted changes). */
+  kept?: WorktreeKeptRepository[]
+  state: WorktreeState
+  failure?: WorktreeFailure // with state 'setup-failed'
+}
+
+/** 判断工作树元数据是否损坏不可读（存储层空路径/空分支兜底占位，绝不可自动恢复或回落项目目录）。 */
+export function isWorktreeUnreadable(
+  worktree: Pick<SessionWorktree, 'path' | 'branch'> | undefined,
+): boolean {
+  return worktree !== undefined && (worktree.path === '' || worktree.branch === '')
+}
+
+/** Per-repository inspection details for a task-folder worktree. */
+export interface WorktreeRepositoryInspection {
+  repo: string
+  path: string
+  exists: boolean
+  branchExists: boolean
+  head: string | null
+  uncommitted: number
+  unpushed: number
+  merged: boolean
+}
+
+/** A worktree's state when the user is asked what to remove. */
+export interface WorktreeInspection {
+  /** The folder is there and git lists it as a worktree of the project. */
+  exists: boolean
+  /** The branch is still there. */
+  branchExists: boolean
+  /** The branch's tip, or null without a branch. */
+  head: string | null
+  /** Changed, staged and untracked files in the worktree; 0 when it is gone. */
+  uncommitted: number
+  /** Commits on the branch that no remote branch has. */
+  unpushed: number
+  /** Every change of the branch is already in its base, by ancestry or as a squash merge. */
+  merged: boolean
+  /** Per-repository inspection entries for a task-folder worktree. */
+  repositories?: WorktreeRepositoryInspection[]
+}
+
+/** Default threshold at or below which multi-repo worktrees select all valid repositories. */
+export const WORKTREE_DEFAULT_REPO_LIMIT = 8
+
+/** How a project prepares and names the worktrees of its sessions. */
+export interface ProjectWorktreeSettings {
+  branchTemplate: string
+  copy: string[] // literal paths relative to the project, besides its .worktreeinclude
+  setup: string | null // the command run in a new worktree
+  waitForSetup: boolean // the first message waits for the command
+  /** Default repositories selected for multi-repo worktrees; omitted uses the <= 8 rule. */
+  repositories?: 'all' | string[]
+  /** Project-level override for new sessions' default workspace; omitted or 'inherit' follows global. */
+  defaultWorkspace?: ProjectNewSessionWorkspace
+}
+
+export const DEFAULT_BRANCH_TEMPLATE = 'kettu/{slug}'
+
+export const DEFAULT_WORKTREE_SETTINGS: ProjectWorktreeSettings = {
+  branchTemplate: DEFAULT_BRANCH_TEMPLATE,
+  copy: [],
+  setup: null,
+  waitForSetup: true,
+}
+
+/**
+ * Turns on `core.longpaths` for every git a process starts on Windows, through git's environment
+ * variables after those already set, so no repository's config is changed.
+ */
+export function withLongPaths<E extends Record<string, string | undefined>>(
+  env: E,
+  platform: Platform,
+): E {
+  if (platform !== 'win32') return env
+  const count = Number.parseInt(env.GIT_CONFIG_COUNT ?? '0', 10)
+  const index = Number.isInteger(count) && count >= 0 ? count : 0
+  return {
+    ...env,
+    GIT_CONFIG_COUNT: String(index + 1),
+    [`GIT_CONFIG_KEY_${index}`]: 'core.longpaths',
+    [`GIT_CONFIG_VALUE_${index}`]: 'true',
+  }
+}
+
+/** Where a project's repository comes from: the project folder, found inside it, or added. */
+export type ProjectRepositorySource = 'root' | 'discovered' | 'added'
+
+/** A light summary of one repository of a project, for choosing which one to look at. */
+export interface RepositorySummary {
+  /** The folder as the project lists it; every `git.*` request takes it as `projectPath`. */
+  root: string
+  name: string
+  source: ProjectRepositorySource
+  branch: string | null // null when detached, unborn or unreadable
+  upstream: string | null // null: not published
+  ahead: number
+  behind: number
+  /** Changed, untracked and conflicted entries, each counted once. */
+  changed: number
+  github: { owner: string; repo: string } | null
+  gitlab?: GitLabRepository | null
+  /** Set when the repository has no commits yet (unborn HEAD). */
+  unborn?: true
+  /** Set when git could not read it, such as when it stopped being a repository. */
+  failed?: true
+}

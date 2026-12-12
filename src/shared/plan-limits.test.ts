@@ -1,0 +1,697 @@
+import { describe, expect, it } from 'vitest'
+import type { PlanLimit } from './agent-host'
+import enCommon from './locales/en/common.json'
+import enSidebar from './locales/en/sidebar.json'
+import enTray from './locales/en/tray.json'
+import zhCommon from './locales/zh-CN/common.json'
+import zhSidebar from './locales/zh-CN/sidebar.json'
+import zhTray from './locales/zh-CN/tray.json'
+import {
+  compactLimitScope,
+  formatCompactWindowLabel,
+  formatCountdown,
+  formatExhaustedSecondaryPools,
+  formatPlanReset,
+  formatPlanResetShort,
+  holdingLimit,
+  isLimitExhausted,
+  limitsForModel,
+  modelOptionForValue,
+  shortLimitScope,
+  shownPercent,
+  summarizeAgentPlanLimits,
+  type CompactWindowTextCatalog,
+  type CountdownTextCatalog,
+  type PlanPoolTextCatalog,
+  type WindowKind,
+} from './plan-limits'
+import type { ConfigOption } from './thread'
+
+const NOW = Date.UTC(2026, 11, 9, 12, 0, 0)
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+
+function makeLimit(overrides: Partial<PlanLimit> & Pick<PlanLimit, 'window' | 'label'>): PlanLimit {
+  return {
+    usedPercent: 20,
+    resetsAt: NOW + 4 * HOUR,
+    state: 'ok',
+    observedAt: NOW - 60_000,
+    ...overrides,
+  }
+}
+
+const EN_CATALOG: PlanPoolTextCatalog = {
+  windowName: (kind) => (kind === 'five_hour' ? '5-hour' : kind === 'seven_day' ? 'weekly' : ''),
+  windowUsedUp: (pool, window) => `${pool} ${window} used up`,
+  usedUp: (pool) => `${pool} used up`,
+  manyUsedUp: (pools) => `${pools} used up`,
+  separator: ', ',
+}
+
+describe('shortLimitScope and isLimitExhausted', () => {
+  it('strips trailing Model/Models suffix from scoped window names', () => {
+    expect(
+      shortLimitScope({ window: 'five_hour_gemini_models', label: '5-hour · Gemini Models' }),
+    ).toBe('Gemini')
+    expect(
+      shortLimitScope({
+        window: 'seven_day_claude_and_gpt_models',
+        label: 'Weekly · Claude and GPT models',
+      }),
+    ).toBe('Claude and GPT')
+    expect(shortLimitScope({ window: 'seven_day_opus', label: 'Weekly · Opus' })).toBe('Opus')
+    expect(shortLimitScope({ window: 'five_hour', label: '5-hour' })).toBeNull()
+  })
+
+  it('recognizes active exhaustion while ignoring expired and extra-usage windows', () => {
+    expect(
+      isLimitExhausted(
+        makeLimit({
+          window: 'seven_day_claude_and_gpt_models',
+          label: 'Weekly · Claude and GPT models',
+          usedPercent: 100,
+          state: 'reached',
+        }),
+        NOW,
+      ),
+    ).toBe(true)
+
+    expect(
+      isLimitExhausted(
+        makeLimit({
+          window: 'seven_day_claude_and_gpt_models',
+          label: 'Weekly · Claude and GPT models',
+          usedPercent: 99.6,
+          state: 'warning',
+        }),
+        NOW,
+      ),
+    ).toBe(true)
+
+    expect(
+      isLimitExhausted(
+        makeLimit({
+          window: 'seven_day_claude_and_gpt_models',
+          label: 'Weekly · Claude and GPT models',
+          usedPercent: 100,
+          state: 'reached',
+          resetsAt: NOW - 1_000,
+        }),
+        NOW,
+      ),
+    ).toBe(false)
+
+    expect(
+      isLimitExhausted(
+        makeLimit({
+          window: 'seven_day_claude_and_gpt_models',
+          label: 'Weekly · Claude and GPT models',
+          usedPercent: 100,
+          state: 'reached',
+          extraUsage: true,
+        }),
+        NOW,
+      ),
+    ).toBe(false)
+  })
+})
+
+describe('summarizeAgentPlanLimits', () => {
+  it('anchors Antigravity to the Gemini 5-hour window even when Claude/GPT weekly is exhausted', () => {
+    const limits: PlanLimit[] = [
+      makeLimit({
+        window: 'seven_day_claude_and_gpt_models',
+        label: 'Weekly · Claude and GPT models',
+        usedPercent: 100,
+        resetsAt: NOW + 4 * DAY,
+        state: 'reached',
+        models: ['Claude Sonnet 4.6', 'GPT-OSS 120B'],
+      }),
+      makeLimit({
+        window: 'five_hour_claude_and_gpt_models',
+        label: '5-hour · Claude and GPT models',
+        usedPercent: 45,
+        resetsAt: NOW + 2 * HOUR,
+        state: 'ok',
+        models: ['Claude Sonnet 4.6', 'GPT-OSS 120B'],
+      }),
+      makeLimit({
+        window: 'seven_day_gemini_models',
+        label: 'Weekly · Gemini Models',
+        usedPercent: 62,
+        resetsAt: NOW + 5 * DAY,
+        state: 'ok',
+        models: ['Gemini 4 Neon', 'Gemini 4 Carbon'],
+      }),
+      makeLimit({
+        window: 'five_hour_gemini_models',
+        label: '5-hour · Gemini Models',
+        usedPercent: 18,
+        resetsAt: NOW + 3 * HOUR,
+        state: 'ok',
+        models: ['Gemini 4 Neon', 'Gemini 4 Carbon'],
+      }),
+    ]
+
+    const summary = summarizeAgentPlanLimits(limits, { harnessId: 'antigravity', now: NOW })
+    expect(summary.primary?.window).toBe('five_hour_gemini_models')
+    expect(summary.primary?.usedPercent).toBe(18)
+    expect(summary.primaryReached).toBe(false)
+    expect(summary.exhaustedSecondary).toHaveLength(1)
+    expect(summary.exhaustedSecondary[0]).toMatchObject({
+      pool: 'Claude and GPT',
+      kind: 'seven_day',
+    })
+    expect(summary.exhaustedSecondary[0]?.limit.window).toBe('seven_day_claude_and_gpt_models')
+    expect(formatExhaustedSecondaryPools(summary.exhaustedSecondary, EN_CATALOG)).toBe(
+      'Claude and GPT weekly used up',
+    )
+  })
+
+  it('falls back to Gemini weekly window when Antigravity has no 5-hour Gemini window', () => {
+    const limits: PlanLimit[] = [
+      makeLimit({
+        window: 'seven_day_gemini_models',
+        label: 'Weekly · Gemini Models',
+        usedPercent: 35,
+        resetsAt: NOW + 5 * DAY,
+        state: 'ok',
+      }),
+      makeLimit({
+        window: 'seven_day_claude_and_gpt_models',
+        label: 'Weekly · Claude and GPT models',
+        usedPercent: 100,
+        resetsAt: NOW + 3 * DAY,
+        state: 'reached',
+      }),
+    ]
+
+    const summary = summarizeAgentPlanLimits(limits, { harnessId: 'antigravity', now: NOW })
+    expect(summary.primary?.window).toBe('seven_day_gemini_models')
+    expect(summary.primaryReached).toBe(false)
+    expect(summary.exhaustedSecondary.map((entry) => entry.pool)).toEqual(['Claude and GPT'])
+  })
+
+  it('handles expired Gemini 5-hour window differently between default and keepExpired modes', () => {
+    const limits: PlanLimit[] = [
+      makeLimit({
+        window: 'five_hour_gemini_models',
+        label: '5-hour · Gemini Models',
+        usedPercent: 95,
+        resetsAt: NOW - 10_000,
+        state: 'warning',
+      }),
+      makeLimit({
+        window: 'seven_day_gemini_models',
+        label: 'Weekly · Gemini Models',
+        usedPercent: 40,
+        resetsAt: NOW + 4 * DAY,
+        state: 'ok',
+      }),
+    ]
+
+    const activeOnly = summarizeAgentPlanLimits(limits, { harnessId: 'antigravity', now: NOW })
+    expect(activeOnly.primary?.window).toBe('seven_day_gemini_models')
+    expect(activeOnly.primary?.usedPercent).toBe(40)
+
+    const withExpired = summarizeAgentPlanLimits(limits, {
+      harnessId: 'antigravity',
+      now: NOW,
+      keepExpired: true,
+    })
+    expect(withExpired.primary?.window).toBe('five_hour_gemini_models')
+    expect(withExpired.primary?.usedPercent).toBe(0)
+    expect(withExpired.primary?.state).toBe('ok')
+    expect(withExpired.primaryReached).toBe(false)
+  })
+
+  it('ignores non-exhausted, expired, and extra-usage secondary pools', () => {
+    const limits: PlanLimit[] = [
+      makeLimit({
+        window: 'five_hour_gemini_models',
+        label: '5-hour · Gemini Models',
+        usedPercent: 10,
+      }),
+      makeLimit({
+        window: 'seven_day_claude_models',
+        label: 'Weekly · Claude Models',
+        usedPercent: 95,
+        state: 'warning',
+      }),
+      makeLimit({
+        window: 'seven_day_gpt_models',
+        label: 'Weekly · GPT Models',
+        usedPercent: 100,
+        resetsAt: NOW - 5_000,
+        state: 'reached',
+      }),
+      makeLimit({
+        window: 'seven_day_other_models',
+        label: 'Weekly · Other Models',
+        usedPercent: 100,
+        state: 'reached',
+        extraUsage: true,
+      }),
+    ]
+
+    const summary = summarizeAgentPlanLimits(limits, { harnessId: 'antigravity', now: NOW })
+    expect(summary.primary?.window).toBe('five_hour_gemini_models')
+    expect(summary.exhaustedSecondary).toEqual([])
+  })
+
+  it('deduplicates multiple exhausted windows in one secondary pool and formats multiple pools', () => {
+    const limits: PlanLimit[] = [
+      makeLimit({
+        window: 'five_hour_gemini_models',
+        label: '5-hour · Gemini Models',
+        usedPercent: 25,
+      }),
+      makeLimit({
+        window: 'five_hour_claude_models',
+        label: '5-hour · Claude Models',
+        usedPercent: 100,
+        resetsAt: NOW + 2 * HOUR,
+        state: 'reached',
+      }),
+      makeLimit({
+        window: 'seven_day_claude_models',
+        label: 'Weekly · Claude Models',
+        usedPercent: 100,
+        resetsAt: NOW + 5 * DAY,
+        state: 'reached',
+      }),
+      makeLimit({
+        window: 'five_hour_gpt_models',
+        label: '5-hour · GPT Models',
+        usedPercent: 100,
+        resetsAt: NOW + 3 * HOUR,
+        state: 'reached',
+      }),
+    ]
+
+    const summary = summarizeAgentPlanLimits(limits, { harnessId: 'antigravity', now: NOW })
+    expect(summary.exhaustedSecondary).toHaveLength(2)
+    expect(summary.exhaustedSecondary[0]).toMatchObject({ pool: 'Claude', kind: 'seven_day' })
+    expect(summary.exhaustedSecondary[1]).toMatchObject({ pool: 'GPT', kind: 'five_hour' })
+    expect(formatExhaustedSecondaryPools(summary.exhaustedSecondary, EN_CATALOG)).toBe(
+      'Claude, GPT used up',
+    )
+  })
+
+  it('marks primaryReached when the Gemini primary pool itself is exhausted', () => {
+    const limits: PlanLimit[] = [
+      makeLimit({
+        window: 'five_hour_gemini_models',
+        label: '5-hour · Gemini Models',
+        usedPercent: 100,
+        state: 'reached',
+      }),
+      makeLimit({
+        window: 'seven_day_claude_and_gpt_models',
+        label: 'Weekly · Claude and GPT models',
+        usedPercent: 100,
+        state: 'reached',
+      }),
+    ]
+
+    const summary = summarizeAgentPlanLimits(limits, { harnessId: 'antigravity', now: NOW })
+    expect(summary.primary?.window).toBe('five_hour_gemini_models')
+    expect(summary.primaryReached).toBe(true)
+  })
+
+  it('recognizes a Gemini pool via orchestrator model names even when label omits Gemini', () => {
+    const limits: PlanLimit[] = [
+      makeLimit({
+        window: 'seven_day_claude_models',
+        label: 'Weekly · Claude Models',
+        usedPercent: 100,
+        state: 'reached',
+      }),
+      makeLimit({
+        window: 'five_hour_primary_pool',
+        label: '5-hour · Primary Pool',
+        usedPercent: 12,
+        models: ['orchestrator-neon'],
+      }),
+    ]
+
+    const summary = summarizeAgentPlanLimits(limits, { harnessId: 'antigravity', now: NOW })
+    expect(summary.primary?.window).toBe('five_hour_primary_pool')
+    expect(summary.exhaustedSecondary.map((entry) => entry.pool)).toEqual(['Claude'])
+  })
+
+  it('falls back cleanly without duplicate secondary entry when Antigravity reports no Gemini pool', () => {
+    const limits: PlanLimit[] = [
+      makeLimit({
+        window: 'seven_day_claude_and_gpt_models',
+        label: 'Weekly · Claude and GPT models',
+        usedPercent: 100,
+        state: 'reached',
+      }),
+    ]
+
+    const summary = summarizeAgentPlanLimits(limits, { harnessId: 'antigravity', now: NOW })
+    expect(summary.primary?.window).toBe('seven_day_claude_and_gpt_models')
+    expect(summary.primaryReached).toBe(true)
+    expect(summary.exhaustedSecondary).toEqual([])
+  })
+
+  it('keeps tightest-window summary behavior for non-Antigravity harnesses', () => {
+    const claudeLimits: PlanLimit[] = [
+      makeLimit({ window: 'five_hour', label: '5-hour', usedPercent: 15, state: 'ok' }),
+      makeLimit({
+        window: 'seven_day',
+        label: 'Weekly',
+        usedPercent: 100,
+        resetsAt: NOW + 4 * DAY,
+        state: 'reached',
+      }),
+    ]
+    const claudeSummary = summarizeAgentPlanLimits(claudeLimits, {
+      harnessId: 'claude-code',
+      now: NOW,
+    })
+    expect(claudeSummary.primary?.window).toBe('seven_day')
+    expect(claudeSummary.primaryReached).toBe(true)
+    expect(claudeSummary.exhaustedSecondary).toEqual([])
+
+    const codexLimits: PlanLimit[] = [
+      makeLimit({ window: 'five_hour', label: '5-hour', usedPercent: 40 }),
+      makeLimit({ window: 'seven_day', label: 'Weekly', usedPercent: 85, state: 'warning' }),
+    ]
+    const codexSummary = summarizeAgentPlanLimits(codexLimits, { harnessId: 'codex', now: NOW })
+    expect(codexSummary.primary?.window).toBe('seven_day')
+    expect(codexSummary.primaryReached).toBe(false)
+    expect(codexSummary.exhaustedSecondary).toEqual([])
+  })
+})
+
+describe('per-model session limit isolation on Antigravity', () => {
+  const modelOption: ConfigOption = {
+    id: 'model',
+    name: 'Model',
+    category: 'model',
+    type: 'select',
+    value: 'gemini-4-neon',
+    choices: [
+      { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+      { value: 'claude-opus-4-6', name: 'Claude Opus 4.6' },
+      { value: 'gpt-oss-120b', name: 'GPT-OSS 120B' },
+    ],
+  }
+
+  const limits: PlanLimit[] = [
+    makeLimit({
+      window: 'five_hour_gemini_models',
+      label: '5-hour · Gemini Models',
+      usedPercent: 18,
+      state: 'ok',
+      models: ['Gemini 4 Neon', 'Gemini 4 Carbon'],
+    }),
+    makeLimit({
+      window: 'seven_day_claude_and_gpt_models',
+      label: 'Weekly · Claude and GPT models',
+      usedPercent: 100,
+      resetsAt: NOW + 4 * DAY,
+      state: 'reached',
+      models: ['Claude Opus 4.6', 'GPT-OSS 120B'],
+    }),
+  ]
+
+  it('keeps Gemini sessions unblocked while holding back Claude and GPT sessions', () => {
+    const geminiOpt = modelOptionForValue(modelOption, 'gemini-4-neon')
+    const claudeOpt = modelOptionForValue(modelOption, 'claude-opus-4-6')
+    const gptOpt = modelOptionForValue(modelOption, 'gpt-oss-120b')
+
+    expect(limitsForModel(limits, geminiOpt).map((l) => l.window)).toEqual([
+      'five_hour_gemini_models',
+    ])
+    expect(holdingLimit(limits, geminiOpt, NOW)).toBeNull()
+
+    expect(holdingLimit(limits, claudeOpt, NOW)).toMatchObject({
+      reached: true,
+      limit: { window: 'seven_day_claude_and_gpt_models' },
+    })
+    expect(holdingLimit(limits, gptOpt, NOW)).toMatchObject({
+      reached: true,
+      limit: { window: 'seven_day_claude_and_gpt_models' },
+    })
+  })
+})
+
+describe('shownPercent', () => {
+  it('returns used or remaining percentage and floors remaining at 0', () => {
+    expect(shownPercent(92, 'used')).toBe(92)
+    expect(shownPercent(92, 'left')).toBe(8)
+    expect(shownPercent(100, 'left')).toBe(0)
+    expect(shownPercent(105, 'left')).toBe(0)
+  })
+})
+
+function makeTrayCompactCatalog(
+  bundle: Pick<typeof enTray, 'window' | 'windowCompact'>,
+): CompactWindowTextCatalog {
+  const fill = (template: string, count: number | null): string =>
+    count === null ? template : template.replace('{{count}}', String(count))
+  return {
+    windowName: (kind, count) => fill(bundle.window[kind], count),
+    compactWindowName: (kind, count) => fill(bundle.windowCompact[kind], count),
+    compactScoped: (window, scope) =>
+      bundle.windowCompact.scoped.replace('{{window}}', window).replace('{{scope}}', scope),
+  }
+}
+
+describe('compactLimitScope and formatCompactWindowLabel', () => {
+  const enCatalog = makeTrayCompactCatalog(enTray)
+  const zhCatalog = makeTrayCompactCatalog(zhTray)
+
+  it('strips Models suffix and compacts standalone "and" to "/" without mangling words', () => {
+    expect(
+      compactLimitScope({ window: 'five_hour_gemini_models', label: '5-hour · Gemini Models' }),
+    ).toBe('Gemini')
+    expect(
+      compactLimitScope({
+        window: 'seven_day_claude_and_gpt_models',
+        label: 'Weekly · Claude and GPT models',
+      }),
+    ).toBe('Claude/GPT')
+    expect(
+      compactLimitScope({ window: 'seven_day_command_r', label: 'Weekly · Command R Models' }),
+    ).toBe('Command R')
+    expect(compactLimitScope({ window: 'seven_day', label: 'Weekly' })).toBeNull()
+  })
+
+  it('formats scoped Antigravity, Claude, and Codex windows with compact prefixes', () => {
+    const geminiWeekly = { window: 'seven_day_gemini_models', label: 'Weekly · Gemini Models' }
+    const geminiFiveHour = { window: 'five_hour_gemini_models', label: '5-hour · Gemini Models' }
+    const claudeGptWeekly = {
+      window: 'seven_day_claude_and_gpt_models',
+      label: 'Weekly · Claude and GPT models',
+    }
+    const opusWeekly = { window: 'seven_day_opus', label: 'Weekly · Opus' }
+    const codexSpark = {
+      window: 'gpt_5_3_codex_spark_five_hour',
+      label: '5-hour · GPT-5.3-Codex-Spark',
+    }
+    const countedScoped = { window: 'spark_3_day', label: '3-day · Spark' }
+
+    expect(formatCompactWindowLabel(geminiWeekly, zhCatalog)).toBe('周·Gemini')
+    expect(formatCompactWindowLabel(geminiWeekly, enCatalog)).toBe('7d·Gemini')
+    expect(formatCompactWindowLabel(geminiFiveHour, zhCatalog)).toBe('5h·Gemini')
+    expect(formatCompactWindowLabel(geminiFiveHour, enCatalog)).toBe('5h·Gemini')
+    expect(formatCompactWindowLabel(claudeGptWeekly, zhCatalog)).toBe('周·Claude/GPT')
+    expect(formatCompactWindowLabel(claudeGptWeekly, enCatalog)).toBe('7d·Claude/GPT')
+    expect(formatCompactWindowLabel(opusWeekly, zhCatalog)).toBe('周·Opus')
+    expect(formatCompactWindowLabel(opusWeekly, enCatalog)).toBe('7d·Opus')
+    expect(formatCompactWindowLabel(codexSpark, zhCatalog)).toBe('5h·GPT-5.3-Codex-Spark')
+    expect(formatCompactWindowLabel(countedScoped, zhCatalog)).toBe('3d·Spark')
+    expect(formatCompactWindowLabel(countedScoped, enCatalog)).toBe('3d·Spark')
+  })
+
+  it('keeps full window names for unscoped limits and compacts provider-prefixed or unknown limits', () => {
+    expect(formatCompactWindowLabel({ window: 'five_hour', label: '5-hour' }, zhCatalog)).toBe(
+      '5 小时',
+    )
+    expect(formatCompactWindowLabel({ window: 'seven_day', label: 'Weekly' }, zhCatalog)).toBe(
+      '每周',
+    )
+    expect(formatCompactWindowLabel({ window: 'five_hour', label: '5-hour' }, enCatalog)).toBe(
+      '5-hour',
+    )
+    expect(formatCompactWindowLabel({ window: 'seven_day', label: 'Weekly' }, enCatalog)).toBe(
+      'Weekly',
+    )
+    expect(
+      formatCompactWindowLabel({ window: 'kimi:five_hour', label: 'Kimi · 5-hour' }, zhCatalog),
+    ).toBe('Kimi·5h')
+    expect(
+      formatCompactWindowLabel(
+        { window: 'opencode:seven_day_opus', label: 'OpenCode · Weekly · Opus' },
+        zhCatalog,
+      ),
+    ).toBe('OpenCode·周·Opus')
+    expect(
+      formatCompactWindowLabel({ window: 'vendor_custom', label: 'Custom Quota' }, enCatalog),
+    ).toBe('Custom Quota')
+  })
+
+  it('defines compact labels for every WindowKind in both tray locales', () => {
+    const kinds: WindowKind[] = [
+      'five_hour',
+      'seven_day',
+      'daily',
+      'monthly',
+      'annual',
+      'minutes',
+      'hours',
+      'days',
+      'overage',
+      'auto',
+      'other_models',
+      'on_demand',
+      'budget',
+      'tool_calls',
+      'tokens',
+      'usage',
+      'unlimited',
+    ]
+    for (const kind of kinds) {
+      expect(enTray.windowCompact[kind].length).toBeGreaterThan(0)
+      expect(zhTray.windowCompact[kind].length).toBeGreaterThan(0)
+    }
+  })
+})
+
+function makeCountdownCatalog(
+  sidebar: Pick<typeof enSidebar, 'countdown'>,
+  common: Pick<typeof enCommon, 'planReset'>,
+): CountdownTextCatalog & { resetsIn: (time: string) => string } {
+  return {
+    minutes: (count) => sidebar.countdown.minutes.replace('{{count}}', String(count)),
+    hours: (count) => sidebar.countdown.hours.replace('{{count}}', String(count)),
+    hoursMinutes: (hours, minutes) =>
+      sidebar.countdown.hoursMinutes
+        .replace('{{hours}}', String(hours))
+        .replace('{{minutes}}', String(minutes)),
+    days: (count) => sidebar.countdown.days.replace('{{count}}', String(count)),
+    daysHours: (days, hours) =>
+      sidebar.countdown.daysHours
+        .replace('{{days}}', String(days))
+        .replace('{{hours}}', String(hours)),
+    resetsIn: (time) => common.planReset.in.replace('{{time}}', time),
+  }
+}
+
+describe('formatCountdown, formatPlanResetShort, and formatPlanReset', () => {
+  const enCatalog = makeCountdownCatalog(enSidebar, enCommon)
+  const zhCatalog = makeCountdownCatalog(zhSidebar, zhCommon)
+
+  it('returns null for non-positive or non-finite durations', () => {
+    for (const bad of [
+      0,
+      -1,
+      -HOUR,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+    ]) {
+      expect(formatCountdown(bad, enCatalog)).toBeNull()
+      expect(formatCountdown(bad, zhCatalog)).toBeNull()
+    }
+    expect(formatPlanResetShort(NOW, NOW, enCatalog)).toBeNull()
+    expect(formatPlanResetShort(NOW - 1_000, NOW, zhCatalog)).toBeNull()
+    expect(formatPlanReset(NOW, NOW, enCatalog)).toBeNull()
+    expect(formatPlanReset(NOW - MINUTE, NOW, zhCatalog)).toBeNull()
+  })
+
+  it('formats sub-hour durations and clamps positive sub-minute durations to 1 minute', () => {
+    expect(formatCountdown(1, enCatalog)).toBe('1m')
+    expect(formatCountdown(1, zhCatalog)).toBe('1 分钟')
+    expect(formatCountdown(59_999, enCatalog)).toBe('1m')
+    expect(formatCountdown(59_999, zhCatalog)).toBe('1 分钟')
+    expect(formatCountdown(42 * MINUTE, enCatalog)).toBe('42m')
+    expect(formatCountdown(42 * MINUTE, zhCatalog)).toBe('42 分钟')
+    expect(formatCountdown(59 * MINUTE + 59_999, enCatalog)).toBe('59m')
+    expect(formatCountdown(59 * MINUTE + 59_999, zhCatalog)).toBe('59 分钟')
+  })
+
+  it('formats 1h to 24h durations in hours and tightened Chinese minutes', () => {
+    expect(zhSidebar.countdown.hoursMinutes).toBe('{{hours}} 小时 {{minutes}} 分')
+
+    expect(formatCountdown(HOUR, enCatalog)).toBe('1h')
+    expect(formatCountdown(HOUR, zhCatalog)).toBe('1 小时')
+    expect(formatCountdown(4 * HOUR + 46 * MINUTE + 30_000, enCatalog)).toBe('4h 46m')
+    expect(formatCountdown(4 * HOUR + 46 * MINUTE + 30_000, zhCatalog)).toBe('4 小时 46 分')
+    expect(formatCountdown(23 * HOUR + 59 * MINUTE + 59_999, enCatalog)).toBe('23h 59m')
+    expect(formatCountdown(23 * HOUR + 59 * MINUTE + 59_999, zhCatalog)).toBe('23 小时 59 分')
+  })
+
+  it('keeps multi-day resets past 24h and 6 days as two-unit relative countdowns', () => {
+    expect(formatCountdown(DAY, enCatalog)).toBe('1d')
+    expect(formatCountdown(DAY, zhCatalog)).toBe('1 天')
+    expect(formatCountdown(5 * DAY + 19 * HOUR + 40 * MINUTE, enCatalog)).toBe('5d 19h')
+    expect(formatCountdown(5 * DAY + 19 * HOUR + 40 * MINUTE, zhCatalog)).toBe('5 天 19 小时')
+    expect(formatCountdown(6 * DAY + 21 * HOUR + 59 * MINUTE, enCatalog)).toBe('6d 21h')
+    expect(formatCountdown(6 * DAY + 21 * HOUR + 59 * MINUTE, zhCatalog)).toBe('6 天 21 小时')
+    expect(formatCountdown(10 * DAY + 4 * HOUR, enCatalog)).toBe('10d 4h')
+    expect(formatCountdown(10 * DAY + 4 * HOUR, zhCatalog)).toBe('10 天 4 小时')
+    expect(formatCountdown(30 * DAY, enCatalog)).toBe('30d')
+    expect(formatCountdown(30 * DAY, zhCatalog)).toBe('30 天')
+  })
+
+  it('unifies planReset and planResetShort across all future ranges in en and zh-CN', () => {
+    const cases: readonly {
+      delta: number
+      enShort: string
+      enFull: string
+      zhShort: string
+      zhFull: string
+    }[] = [
+      {
+        delta: 42 * MINUTE,
+        enShort: '42m',
+        enFull: 'Resets in 42m',
+        zhShort: '42 分钟',
+        zhFull: '42 分钟后重置',
+      },
+      {
+        delta: 4 * HOUR + 46 * MINUTE,
+        enShort: '4h 46m',
+        enFull: 'Resets in 4h 46m',
+        zhShort: '4 小时 46 分',
+        zhFull: '4 小时 46 分后重置',
+      },
+      {
+        delta: 5 * DAY + 19 * HOUR,
+        enShort: '5d 19h',
+        enFull: 'Resets in 5d 19h',
+        zhShort: '5 天 19 小时',
+        zhFull: '5 天 19 小时后重置',
+      },
+      {
+        delta: 6 * DAY + 21 * HOUR,
+        enShort: '6d 21h',
+        enFull: 'Resets in 6d 21h',
+        zhShort: '6 天 21 小时',
+        zhFull: '6 天 21 小时后重置',
+      },
+      {
+        delta: 10 * DAY + 4 * HOUR,
+        enShort: '10d 4h',
+        enFull: 'Resets in 10d 4h',
+        zhShort: '10 天 4 小时',
+        zhFull: '10 天 4 小时后重置',
+      },
+    ]
+
+    for (const c of cases) {
+      const at = NOW + c.delta
+      expect(formatPlanResetShort(at, NOW, enCatalog)).toBe(c.enShort)
+      expect(formatPlanReset(at, NOW, enCatalog)).toBe(c.enFull)
+      expect(formatPlanResetShort(at, NOW, zhCatalog)).toBe(c.zhShort)
+      expect(formatPlanReset(at, NOW, zhCatalog)).toBe(c.zhFull)
+    }
+  })
+})

@@ -1,0 +1,488 @@
+{
+  "nav": {
+    "usage": "Usage",
+    "today": "Today: {{tokens}} tokens",
+    "todayCost": "Today: {{cost}}, estimated at API prices",
+    "costEstimate": "Estimated at API prices",
+    "limit": "{{agent}}, {{limit}}: {{percent}} used",
+    "limitShort": "{{limit}} {{percent}} used",
+    "limitLeft": "{{agent}}, {{limit}}: {{percent}} left",
+    "limitShortLeft": "{{limit}} {{percent}} left"
+  },
+  "page": {
+    "title": "Usage",
+    "synced": "Synced {{ago}}",
+    "syncing": "Reading the logs…",
+    "sync": "Sync now",
+    "syncFailed": "Could not sync",
+    "agents": "Agents",
+    "metric": "Metric",
+    "range": "Time range",
+    "ranges": {
+      "1": "Today",
+      "7": "7 days",
+      "30": "30 days",
+      "90": "90 days",
+      "365": "A year",
+      "all": "All time"
+    },
+    "rangesShort": {
+      "1": "Today",
+      "7": "7d",
+      "30": "30d",
+      "90": "90d",
+      "365": "1y",
+      "all": "All"
+    },
+    "allHosts": "All hosts",
+    "scope": "Source",
+    "scopes": {
+      "computer": "Logs + Kettu",
+      "kettu": "Kettu only"
+    },
+    "importing": "Reading the agents’ logs: {{done}} of {{total}}",
+    "importingFrom": "{{agents}}, since {{date}}. The page fills in when the logs are read.",
+    "importingAgents": "{{agents}}. The page fills in when the logs are read.",
+    "importingNote": "The page fills in when the logs are read.",
+    "loading": "Loading usage",
+    "allAgents": "All agents",
+    "scopeNotes": {
+      "computer": "Kettu, and the agents’ own logs",
+      "kettu": "Only the turns Kettu ran"
+    },
+    "computer": "Computer"
+  },
+  "metrics": {
+    "tokens": "Tokens",
+    "requests": "Requests",
+    "turns": "Turns",
+    "cost": "Cost"
+  },
+  "units": {
+    "tokens": "{{value}} tokens",
+    "request": "{{value}} request",
+    "requests": "{{value}} requests",
+    "turn": "{{value}} turn",
+    "turns": "{{value}} turns"
+  },
+  "figures": {
+    "label": "Figures",
+    "cost": "Est. cost",
+    "unpriced": "{{tokens}} tokens of models without a price are not counted",
+    "none": "No usage",
+    "tokens": "Tokens",
+    "cache": "From cache",
+    "mix": "Token mix",
+    "since": "Since {{date}}",
+    "noneYesterday": "None by this time yesterday",
+    "noneBefore_one": "None the day before",
+    "noneBefore_other": "None in the previous {{count}} days",
+    "vsYesterday": "<b>{{change}}</b> vs yesterday",
+    "vsBefore_one": "<b>{{change}}</b> vs the day before",
+    "vsBefore_other": "<b>{{change}}</b> vs previous {{count}} days",
+    "yesterdayUntil": "Yesterday until {{time}}",
+    "tokensPer": {
+      "hour_one": "<b>{{value}}</b> an hour in {{active}} of {{count}} hour",
+      "hour_other": "<b>{{value}}</b> an hour in {{active}} of {{count}} hours",
+      "day_one": "<b>{{value}}</b> a day on {{active}} of {{count}} day",
+      "day_other": "<b>{{value}}</b> a day on {{active}} of {{count}} days"
+    },
+    "requestsPer": {
+      "requests": {
+        "hour": "<b>{{value}}</b> an hour · <b>{{tokens}}</b> tokens each",
+        "day": "<b>{{value}}</b> a day · <b>{{tokens}}</b> tokens each"
+      },
+      "turns": {
+        "hour": "<b>{{value}}</b> an hour · <b>{{tokens}}</b> tokens each",
+        "day": "<b>{{value}}</b> a day · <b>{{tokens}}</b> tokens each"
+      }
+    },
+    "costPer": {
+      "requests": "<b>{{value}}</b> a request",
+      "turns": "<b>{{value}}</b> a turn"
+    },
+    "unpricedShort": "{{tokens}} not priced",
+    "noPrice": "No model used had a price",
+    "saved": "<ok>{{cost}} saved</ok> at API prices",
+    "savedNone": "Nothing saved at API prices",
+    "cacheNone": "Nothing was read from the cache",
+    "cacheParts": "<b>{{read}}</b> read · <b>{{written}}</b> written",
+    "bars": {
+      "day_one": "{{count}} day",
+      "day_other": "{{count}} days",
+      "week_one": "{{count}} week",
+      "week_other": "{{count}} weeks",
+      "month_one": "{{count}} month",
+      "month_other": "{{count}} months"
+    }
+  },
+  "cache": {
+    "noSplit": {
+      "requests": "Requests don’t split by token type. Switch the metric to Tokens or Cost.",
+      "turns": "Turns don’t split by token type. Switch the metric to Tokens or Cost."
+    }
+  },
+  "trend": {
+    "daily": "Tokens per day",
+    "weekly": "Tokens per week",
+    "monthly": "Tokens per month",
+    "hourly": "Tokens per hour",
+    "requestsDaily": "Requests per day",
+    "requestsWeekly": "Requests per week",
+    "requestsMonthly": "Requests per month",
+    "requestsHourly": "Requests per hour",
+    "turnsDaily": "Turns per day",
+    "turnsWeekly": "Turns per week",
+    "turnsMonthly": "Turns per month",
+    "turnsHourly": "Turns per hour",
+    "costDaily": "Cost per day",
+    "costWeekly": "Cost per week",
+    "costMonthly": "Cost per month",
+    "costHourly": "Cost per hour",
+    "hour": "{{from}} – {{to}}",
+    "label": "{{date}}: {{tokens}} tokens",
+    "labelCount": "{{date}}: {{value}}",
+    "labelCost": "{{date}}: {{cost}}",
+    "agent": "{{agent}} {{tokens}}",
+    "agentCount": "{{agent}} {{value}}",
+    "agentCost": "{{agent}} {{cost}}",
+    "legend": "Agents shown in the chart",
+    "keepOne": "At least one agent stays in the chart",
+    "plot": "{{title}}; use the arrow keys to read each value",
+    "average": {
+      "hour": "30-day average",
+      "day": "Daily average",
+      "week": "Weekly average",
+      "month": "Monthly average"
+    },
+    "now": "Now",
+    "today": "Today",
+    "toCome": "Still to come",
+    "total": "Total",
+    "busiest": "Busiest <b>{{when}}</b> · {{value}}",
+    "active": {
+      "hour_one": "Used in <b>{{active}} of {{count}}</b> hour",
+      "hour_other": "Used in <b>{{active}} of {{count}}</b> hours",
+      "day_one": "Used on <b>{{active}} of {{count}}</b> day",
+      "day_other": "Used on <b>{{active}} of {{count}}</b> days",
+      "week_one": "Used in <b>{{active}} of {{count}}</b> week",
+      "week_other": "Used in <b>{{active}} of {{count}}</b> weeks",
+      "month_one": "Used in <b>{{active}} of {{count}}</b> month",
+      "month_other": "Used in <b>{{active}} of {{count}}</b> months"
+    },
+    "per": {
+      "hour": "<b>{{value}}</b> an hour",
+      "day": "<b>{{value}}</b> a day",
+      "week": "<b>{{value}}</b> a week",
+      "month": "<b>{{value}}</b> a month"
+    },
+    "above_one": "Above the 30-day average in <b>{{count}}</b> hour",
+    "above_other": "Above the 30-day average in <b>{{count}}</b> hours",
+    "weekends": "Weekends"
+  },
+  "limits": {
+    "title": "Plan limits",
+    "none": "No agent has reported plan limits yet. Accounts signed in with a Claude or ChatGPT subscription show here.",
+    "read": "Read {{ago}}",
+    "notReported_one": "{{name}} doesn’t report plan usage.",
+    "notReported_other": "{{name}} don’t report plan usage.",
+    "limitsOff": "Plan limit reading is off for {{name}}.",
+    "notYet": "No plan usage reported yet.",
+    "accounts_one": "{{count}} account",
+    "accounts_other": "{{count}} accounts",
+    "profiles_one": "{{count}} profile · {{names}}",
+    "profiles_other": "{{count}} profiles · {{names}}",
+    "profileOnHost": "{{name}} ({{host}})",
+    "perHost": "Per-host reading",
+    "reading": "Reading the plan usage",
+    "failed": "Couldn’t read",
+    "neverRead": "Couldn’t read the plan usage.",
+    "lastRead": "Last read {{ago}}",
+    "nextReset": "Next reset: {{window}}, {{time}}",
+    "notStarted": "Not started",
+    "reached": "Used up",
+    "windowUsed": "{{window}}: {{percent}}% used.",
+    "windowLeft": "{{window}}: {{percent}}% left.",
+    "prepaidBalance": "Prepaid balance",
+    "extraUsage": "Extra usage",
+    "balance": "Balance",
+    "addOnCredits": "Add-on credits",
+    "rechargeBalance": "Recharge balance",
+    "bonusBalance": "Bonus balance",
+    "units": {
+      "credits": "credits",
+      "premiumRequests": "premium requests"
+    },
+    "showMore_one": "Show {{count}} more",
+    "showMore_other": "Show {{count}} more",
+    "showFewer": "Show fewer",
+    "near_one": "· {{count}} near a limit",
+    "near_other": "· {{count}} near a limit",
+    "passedKey": "Darker track: time passed",
+    "percentUsed": "{{percent}}% used",
+    "percentLeft": "{{percent}}% left",
+    "outIn": "Est. runs out in {{time}}",
+    "pace": {
+      "passed": "{{share}} of the window has passed",
+      "out": "est. runs out in {{time}}",
+      "heads": "projected {{percent}}% by reset"
+    },
+    "resets": {
+      "title": "Resets ahead",
+      "next": "Next 7 days",
+      "none": "No window resets in the next 7 days.",
+      "row": "{{window}}: resets {{time}}, {{percent}}"
+    }
+  },
+  "activity": {
+    "title": "Activity",
+    "less": "Less",
+    "more": "More",
+    "label": "Tokens per day over the last 53 weeks; use the arrow keys to move between days",
+    "stats": {
+      "active": "Active days",
+      "activeOf": "of {{count}}",
+      "current": "Current streak",
+      "longest": "Longest streak",
+      "weekday": "Busiest weekday",
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days",
+      "none": "None",
+      "average": "Daily average",
+      "onActive": "on active days"
+    },
+    "span": "Last 12 months",
+    "spanGray": "Last 12 months · days outside {{range}} are gray",
+    "ranges": {
+      "1": "today",
+      "7": "the last 7 days",
+      "30": "the last 30 days",
+      "90": "the last 90 days",
+      "365": "the last year",
+      "all": "all time"
+    }
+  },
+  "parts": {
+    "input": "Input",
+    "output": "Output",
+    "reasoning": "Reasoning",
+    "cacheRead": "Cache read",
+    "cacheWrite": "Cache write"
+  },
+  "breakdown": {
+    "title": "Breakdown",
+    "groupBy": "Group by",
+    "groups": {
+      "model": "Model",
+      "project": "Project",
+      "agent": "Agent",
+      "type": "Type"
+    },
+    "others": {
+      "model_one": "{{count}} other model",
+      "model_other": "{{count}} other models",
+      "project_one": "{{count}} other project",
+      "project_other": "{{count}} other projects",
+      "agent_one": "{{count}} other agent",
+      "agent_other": "{{count}} other agents"
+    },
+    "unknownModel": "Unknown model",
+    "noProject": "No project",
+    "share": "Share",
+    "kinds_one": "in {{count}} kind of token",
+    "kinds_other": "in {{count}} kinds of token",
+    "across": {
+      "model_one": "in {{count}} model",
+      "model_other": "in {{count}} models",
+      "project_one": "in {{count}} project",
+      "project_other": "in {{count}} projects",
+      "agent_one": "from {{count}} agent",
+      "agent_other": "from {{count}} agents"
+    },
+    "fromCache": "<b>{{share}}</b> from the cache",
+    "tokens": "<b>{{tokens}}</b> tokens",
+    "atPrices": "<b>{{cost}}</b> at API prices",
+    "andMore_one": "and {{count}} more",
+    "andMore_other": "and {{count}} more",
+    "expandAll": "Show all {{count}}",
+    "collapseTop": "Show top {{count}}",
+    "drillDown": "Drill down",
+    "drillClear": "Clear",
+    "filtered": "Filtered",
+    "drillAction": "Filter usage by {{name}}",
+    "drillClearAction": "Remove {{name}} filter"
+  },
+  "drill": {
+    "label": "Active filters",
+    "model": "Model",
+    "project": "Project",
+    "remove": "Remove {{kind}} filter: {{name}}",
+    "clearAll": "Clear filters"
+  },
+  "export": {
+    "button": "Export",
+    "csv": "Export CSV (details)",
+    "json": "Export JSON (full summary)",
+    "exporting": "Exporting {{name}}…",
+    "exported": "Exported {{name}}",
+    "failed": "Could not export {{name}}: {{error}}"
+  },
+  "noUsage": "No usage in this range.",
+  "noCost": "No cost in this range.",
+  "noPrice": "No price",
+  "empty": {
+    "title": "No usage yet",
+    "description": "Kettu counts the tokens of every turn it runs from now on. To include what the agents used before, and in a terminal, count from their logs on this computer.",
+    "description_web": "Kettu counts the tokens of every turn it runs from now on. To include what the agents used before, and in a terminal, count from their logs on {{host}}.",
+    "fromComputer": "Count usage on this computer",
+    "fromComputer_web": "Count usage on {{host}}",
+    "waiting": "Kettu counts the tokens of every turn it runs from now on."
+  },
+  "error": {
+    "title": "The usage could not be read",
+    "retry": "Retry",
+    "kept": "The figures below are the last ones read.",
+    "unavailable": "The usage database cannot be read. Restart Kettu; if it still cannot, report the problem.",
+    "report": "Report a problem"
+  },
+  "picker": {
+    "label": "Choose a time range",
+    "presets": {
+      "yesterday": "Yesterday",
+      "thisWeek": "This week",
+      "lastWeek": "Last week",
+      "thisMonth": "This month",
+      "lastMonth": "Last month",
+      "thisYear": "This year"
+    },
+    "start": "Start",
+    "end": "End",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "pickStart": "Pick a start",
+    "errors": {
+      "format": "Enter a date as YYYY-MM-DD",
+      "early": "Choose a day from {{day}}",
+      "future": "Choose a day up to today",
+      "order": "The start is after the end"
+    },
+    "cancel": "Cancel",
+    "apply": "Apply",
+    "presetsLabel": "Presets",
+    "custom": "Custom",
+    "previousMonth": "Previous month",
+    "nextMonth": "Next month",
+    "pickEnd": "{{start}} – pick an end"
+  },
+  "settings": {
+    "title": "Usage",
+    "description": "What the Usage page counts, and how usage figures are displayed.",
+    "groups": {
+      "sources": "Count from",
+      "logs": "External logs",
+      "display": "Display",
+      "danger": "Danger zone"
+    },
+    "fromComputer": {
+      "name": "Import external usage on this computer",
+      "name_web": "Import external usage on {{host}}",
+      "description": "Kettu automatically counts usage reported by agents in its sessions. Turn this on to also import usage from the logs below, without conversation content.",
+      "description_web": "Kettu automatically counts usage reported by agents in its sessions. Turn this on to also import usage from the logs listed below on {{host}}, without conversation content.",
+      "keywords": "logs history import tokens statistics Claude Code Codex OpenCode Pi Google Antigravity Grok"
+    },
+    "notFound": "No logs found",
+    "notRead": "Not read yet",
+    "sharedWith": "Shares logs with {{agent}}",
+    "covers_one": "since {{date}} · {{requests}} request",
+    "covers_other": "since {{date}} · {{requests}} requests",
+    "coversNone": "No requests yet",
+    "synced": "synced {{ago}}",
+    "reimport": {
+      "button": "Re-import…",
+      "title": "Re-import {{agent}}’s logs?",
+      "description": "Kettu forgets what it imported from {{agent}} and reads its logs again. History the agent has since deleted from its logs cannot come back.",
+      "confirm": "Re-import"
+    },
+    "sidebar": {
+      "name": "Show in the sidebar",
+      "description": "What the Usage row ends with.",
+      "today": "Today’s tokens",
+      "cost": "Today’s estimated cost",
+      "limit": "Tightest plan limit",
+      "off": "Nothing"
+    },
+    "indicators": {
+      "name": "Composer usage indicators",
+      "description": "Choose which live indicators appear on the session composer bar.",
+      "keywords": "usage indicators composer bar context window model quota reset time status bar",
+      "context": "Context window",
+      "quota": "Model quota",
+      "reset": "Quota reset"
+    },
+    "tokenUnit": {
+      "name": "Token unit",
+      "description": "How compact token and usage counts are abbreviated across Usage, the sidebar and sessions. Hovering always shows the exact count.",
+      "keywords": "token unit compact K M B thousand million billion wan yi format abbreviation",
+      "locale": "Follow language",
+      "kmb": "K / M / B"
+    },
+    "clear": {
+      "name": "Clear Kettu’s record",
+      "description": "Deletes what Kettu counted. Agents’ own logs stay.",
+      "button": "Clear…",
+      "title": "Clear Kettu’s usage record?",
+      "confirm": "Clear record"
+    }
+  },
+  "timeOfDay": {
+    "title": "Time of day",
+    "label": "The range by hour of the day; the busiest is {{hour}}",
+    "lastDays_one": "Last {{count}} day",
+    "lastDays_other": "Last {{count}} days",
+    "busiest": "Busiest <b>{{hour}}</b>",
+    "holds": {
+      "tokens": "<b>{{from}} – {{to}}</b> holds {{share}}",
+      "requests": "<b>{{from}} – {{to}}</b> holds {{share}}",
+      "turns": "<b>{{from}} – {{to}}</b> holds {{share}}",
+      "cost": "<b>{{from}} – {{to}}</b> holds {{share}}"
+    },
+    "quietest": "Quietest <b>{{hour}}</b>"
+  },
+  "resets": {
+    "count_one": "{{count}} reset",
+    "count_other": "{{count}} resets",
+    "until": "until {{time}}",
+    "never": "no expiry",
+    "neverTile": "No expiry",
+    "unknown": "expiry unknown",
+    "runsOut": "Runs out {{time}}",
+    "use": "Use one…",
+    "error": {
+      "sign-in-expired": "The sign-in has expired. Run Codex once so it renews it.",
+      "details": "Couldn’t read when the resets run out.",
+      "failed": "Couldn’t read the resets; these are from the last read."
+    },
+    "confirm": {
+      "title": "Use a rate-limit reset?",
+      "body": "This restarts the usage windows of {{account}} now. It can’t be undone.",
+      "one": "It uses the reset that runs out {{time}}.",
+      "oneNever": "It uses the reset you hold, which has no expiry.",
+      "which": "The reset to use",
+      "soonest": "runs out first",
+      "use": "Use reset"
+    },
+    "result": {
+      "reset": "Reset used: the usage windows of {{account}} started again.",
+      "nothing_to_reset": "{{account}} had nothing to reset.",
+      "no_credit": "That reset is no longer available.",
+      "already_redeemed": "That reset was already used."
+    }
+  },
+  "foot": {
+    "prices": "Costs are estimates at API prices as of {{date}}",
+    "unpriced": "{{tokens}} tokens without a price aren’t counted",
+    "logs": "{{agents}} from their own logs",
+    "kettu": "{{agents}} from Kettu’s record",
+    "zone": "Times in {{zone}}"
+  }
+}

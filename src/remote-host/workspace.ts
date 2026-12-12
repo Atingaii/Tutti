@@ -1,0 +1,257 @@
+import { normalizeDeviceName, type NewDevice } from '@shared/remote/device'
+import { isClientId } from '@shared/remote/protocol'
+import { decodeRelayBytes, encodeRelayBytes, RELAY_HOST_ID } from '@shared/remote/relay'
+import type { WorkspaceBinding } from '@shared/remote/workspace'
+import type { HostClient } from './client'
+import type { RemoteServer } from './server'
+
+const POLL_MS = 6_000
+// Bound extra account-service reads when several devices arrive between polls.
+const JOIN_REFRESH_MS = 1_000
+const LEASE_MS = 20_000
+const REQUEST_MS = 4_000
+const MAX_ROSTER = 256
+
+interface Computer {
+  id: string
+  relayId: string
+  name: string
+  hostKey: string
+  deviceKey: string
+}
+
+interface Browser {
+  id: string
+  key: string
+}
+
+interface Roster {
+  computers: Computer[]
+  browsers: Browser[]
+}
+
+function rawKey(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length !== 43) return false
+  const key = decodeRelayBytes(value)
+  return key?.length === 32 && encodeRelayBytes(key) === value
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function roster(value: unknown, binding: WorkspaceBinding, key: string): Roster | null {
+  const input = record(value)
+  if (
+    input?.accountId !== binding.accountId ||
+    !Array.isArray(input.machines) ||
+    !Array.isArray(input.browsers) ||
+    input.machines.length + input.browsers.length > MAX_ROSTER
+  ) {
+    return null
+  }
+  const computers: Computer[] = []
+  const browsers: Browser[] = []
+  for (const value of input.machines) {
+    const computer = record(value)
+    if (!computer) return null
+    const { id, relayId, hostKey, deviceKey } = computer
+    const name = normalizeDeviceName(computer.name)
+    if (
+      !isClientId(id) ||
+      typeof relayId !== 'string' ||
+      !RELAY_HOST_ID.test(relayId) ||
+      !rawKey(hostKey) ||
+      !rawKey(deviceKey) ||
+      !name
+    ) {
+      return null
+    }
+    computers.push({ id, relayId, hostKey, deviceKey, name })
+  }
+  for (const value of input.browsers) {
+    const browser = record(value)
+    if (!browser || !isClientId(browser.id) || !rawKey(browser.key)) return null
+    browsers.push({ id: browser.id, key: browser.key })
+  }
+  const own = computers.find((computer) => computer.id === binding.familyId)
+  if (own?.relayId !== binding.relayId || own.hostKey !== key) return null
+  return { computers: computers.filter((computer) => computer !== own), browsers }
+}
+
+interface WorkspaceTrustOptions {
+  binding: WorkspaceBinding
+  key: string
+  token(): string | null
+  client(): HostClient | null
+  server: RemoteServer
+  fetch: typeof fetch
+  onRevoked(): void
+  changed(): void
+}
+
+function storedKey(key: string): string {
+  return Buffer.from(key, 'base64url').toString('base64')
+}
+
+/** Only keys vouched for by a current account-service response can reach the Noise handshake. */
+export class WorkspaceTrust {
+  private until = 0
+  private stopped = false
+  private timer: ReturnType<typeof setTimeout> | null = null
+  private expiry: ReturnType<typeof setTimeout> | null = null
+  private request: Promise<void> | null = null
+  private nextJoinRefresh = 0
+
+  constructor(private readonly options: WorkspaceTrustOptions) {}
+
+  get active(): boolean {
+    return !this.stopped && this.until > Date.now()
+  }
+
+  async refreshOnJoin(): Promise<void> {
+    if (!this.active) return
+    if (!this.request && Date.now() >= this.nextJoinRefresh) {
+      this.nextJoinRefresh = Date.now() + JOIN_REFRESH_MS
+      this.refresh()
+    }
+    await this.request
+  }
+
+  refresh(): void {
+    if (this.stopped || this.request) return
+    if (this.timer) clearTimeout(this.timer)
+    this.request = this.read()
+      .catch(() => {})
+      .finally(() => {
+        this.request = null
+        if (!this.stopped) {
+          this.timer = setTimeout(() => this.refresh(), POLL_MS)
+          this.timer.unref()
+        }
+      })
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true
+    if (this.timer) clearTimeout(this.timer)
+    if (this.expiry) clearTimeout(this.expiry)
+    await this.request
+    await this.withdraw()
+  }
+
+  private async read(): Promise<void> {
+    const { binding, key, token } = this.options
+    const credential = token()
+    if (!credential) return this.withdraw()
+    const response = await this.options.fetch(`${binding.origin}/api/workspace/roster`, {
+      headers: { authorization: `Bearer ${credential}` },
+      redirect: 'error',
+      signal: AbortSignal.timeout(REQUEST_MS),
+    })
+    if (this.stopped || credential !== token()) return
+    if (response.status === 401 || response.status === 403) {
+      await this.withdraw()
+      this.options.onRevoked()
+      return
+    }
+    if (!response.ok) return
+    const next = roster(await response.json(), binding, key)
+    if (this.stopped || credential !== token()) return
+    if (!next) return this.withdraw()
+
+    const wasActive = this.active
+    this.until = Date.now() + LEASE_MS
+    if (this.expiry) clearTimeout(this.expiry)
+    this.expiry = setTimeout(() => void this.withdraw().catch(() => {}), LEASE_MS)
+    this.expiry.unref()
+    await this.reconcile(next)
+    if (!wasActive) this.options.changed()
+  }
+
+  private async withdraw(): Promise<void> {
+    const hadLease = this.until !== 0
+    this.until = 0
+    if (hadLease) this.options.changed()
+    await this.reconcile({ computers: [], browsers: [] }, 'unavailable')
+  }
+
+  private async reconcile(
+    { computers, browsers }: Roster,
+    reason: 'removed' | 'unavailable' = 'removed',
+  ): Promise<void> {
+    const { binding, server } = this.options
+    const { devices } = server.options
+    const client = this.options.client()
+    const account = binding.accountId
+    const keys = new Map<string, NewDevice>()
+    for (const browser of browsers) {
+      const publicKey = storedKey(browser.key)
+      keys.set(publicKey, {
+        publicKey,
+        name: 'Browser',
+        kind: 'web',
+        platform: 'web',
+        model: '',
+        account,
+      })
+    }
+    for (const computer of computers) {
+      const publicKey = storedKey(computer.deviceKey)
+      keys.set(publicKey, {
+        publicKey,
+        name: computer.name,
+        kind: 'daemon',
+        platform: 'linux',
+        model: '',
+        account,
+      })
+    }
+    const peers = new Map(computers.map((computer) => [storedKey(computer.hostKey), computer]))
+    const hosts = client?.options.hosts
+
+    // Remove permission before introducing new entries, including during an in-progress handshake.
+    const removed = devices.list().filter((device) => !keys.has(device.publicKey))
+    const obsolete =
+      hosts?.list().filter((host) => host.removed || !peers.has(host.publicKey)) ?? []
+    await Promise.all([
+      ...removed.map((device) => server.removeDevice(device.id, 'owner', reason)),
+      ...obsolete.map((host) => client!.remove(host.id)),
+    ])
+    if (!this.active) return
+    const newDevices = [...keys.values()].filter(
+      (device) => !devices.withKey(Buffer.from(device.publicKey, 'base64')),
+    )
+    await Promise.all(newDevices.map((device) => devices.add(device, 'workspace')))
+    if (newDevices.length) server.options.changed()
+    if (!client || !hosts || !this.active) return
+    const known = new Set(hosts.list().map((host) => host.publicKey))
+    const added = await Promise.all(
+      [...peers.entries()]
+        .filter(([publicKey]) => !known.has(publicKey))
+        .map(([publicKey, computer]) =>
+          hosts.add(
+            {
+              publicKey,
+              clientId: computer.id,
+              name: computer.name,
+              platform: 'linux',
+              version: 'unknown',
+              addresses: [],
+              deviceName: 'Kettu',
+              account,
+              relay: { id: computer.relayId, urls: [binding.origin] },
+              relayRoute: 'official',
+            },
+            'workspace',
+          ),
+        ),
+    )
+    if (added.some(Boolean) && this.active) {
+      client.start()
+      client.options.changed()
+    }
+  }
+}

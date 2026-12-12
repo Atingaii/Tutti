@@ -1,0 +1,21 @@
+import { create } from 'zustand'
+
+interface ComputerList {
+  current: string
+  others: { id: string; name: string; status: 'online' | 'offline' | 'unknown'; href: string }[]
+  add(): void
+}
+
+// The account belongs to the browser session. A connected computer may have its own
+// Marketplace sign-in, which must never become the identity shown by the workspace.
+export const useWorkspaceStore = create(() => ({
+  email: '',
+  historyScope: null as { browser: string; primary: string } | null,
+  settingsOpen: false,
+  computersOpen: false,
+  computers: null as ComputerList | null,
+}))
+
+export function openWorkspaceSettings(): void {
+  useWorkspaceStore.setState({ settingsOpen: true })
+}

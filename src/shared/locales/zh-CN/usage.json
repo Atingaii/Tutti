@@ -1,0 +1,458 @@
+{
+  "nav": {
+    "usage": "用量",
+    "today": "今日 {{tokens}} token",
+    "todayCost": "今日 {{cost}}，按 API 价格估算",
+    "costEstimate": "按 API 价格估算",
+    "limit": "{{agent}}，{{limit}}：已用 {{percent}}",
+    "limitShort": "{{limit}}已用 {{percent}}",
+    "limitLeft": "{{agent}}，{{limit}}：剩余 {{percent}}",
+    "limitShortLeft": "{{limit}}剩余 {{percent}}"
+  },
+  "page": {
+    "title": "用量",
+    "synced": "{{ago}}同步",
+    "syncing": "正在读取日志…",
+    "sync": "立即同步",
+    "syncFailed": "同步失败",
+    "agents": "智能体",
+    "metric": "统计指标",
+    "range": "时间范围",
+    "ranges": {
+      "1": "今天",
+      "7": "7 天",
+      "30": "30 天",
+      "90": "90 天",
+      "365": "一年",
+      "all": "全部时间"
+    },
+    "rangesShort": {
+      "1": "今天",
+      "7": "7 天",
+      "30": "30 天",
+      "90": "90 天",
+      "365": "1 年",
+      "all": "全部"
+    },
+    "allHosts": "全部电脑",
+    "scope": "来源",
+    "scopes": {
+      "computer": "日志 + Kettu",
+      "kettu": "仅 Kettu"
+    },
+    "importing": "正在读取智能体的日志：{{done}} / {{total}}",
+    "importingFrom": "{{agents}}，{{date}} 以来的日志。读完后页面就会填满。",
+    "importingAgents": "{{agents}}。日志读完后，页面就会填满。",
+    "importingNote": "日志读完后，页面就会填满。",
+    "loading": "正在载入用量",
+    "allAgents": "全部智能体",
+    "scopeNotes": {
+      "computer": "Kettu 和各智能体自己的日志",
+      "kettu": "只算 Kettu 运行的轮次"
+    },
+    "computer": "电脑"
+  },
+  "metrics": {
+    "tokens": "Token",
+    "requests": "请求数",
+    "turns": "轮数",
+    "cost": "费用"
+  },
+  "units": {
+    "tokens": "{{value}} token",
+    "request": "{{value}} 次请求",
+    "requests": "{{value}} 次请求",
+    "turn": "{{value}} 轮",
+    "turns": "{{value}} 轮"
+  },
+  "figures": {
+    "label": "数据概览",
+    "cost": "估算费用",
+    "unpriced": "{{tokens}} token 来自没有价格的模型，未计入费用",
+    "none": "无用量",
+    "tokens": "Token",
+    "cache": "来自缓存",
+    "mix": "Token 构成",
+    "since": "自 {{date}} 起",
+    "noneYesterday": "昨天这个时候还没有用量",
+    "noneBefore_other": "之前 {{count}} 天没有用量",
+    "vsYesterday": "比昨天同一时间 <b>{{change}}</b>",
+    "vsBefore_other": "比之前 {{count}} 天 <b>{{change}}</b>",
+    "yesterdayUntil": "昨天截至 {{time}}",
+    "tokensPer": {
+      "hour_other": "每小时 <b>{{value}}</b> · 用了 {{active}}/{{count}} 小时",
+      "day_other": "每天 <b>{{value}}</b> · 用了 {{active}}/{{count}} 天"
+    },
+    "requestsPer": {
+      "requests": {
+        "hour": "每小时 <b>{{value}}</b> 次 · 每次 <b>{{tokens}}</b> token",
+        "day": "每天 <b>{{value}}</b> 次 · 每次 <b>{{tokens}}</b> token"
+      },
+      "turns": {
+        "hour": "每小时 <b>{{value}}</b> 轮 · 每轮 <b>{{tokens}}</b> token",
+        "day": "每天 <b>{{value}}</b> 轮 · 每轮 <b>{{tokens}}</b> token"
+      }
+    },
+    "costPer": {
+      "requests": "每次请求 <b>{{value}}</b>",
+      "turns": "每轮 <b>{{value}}</b>"
+    },
+    "unpricedShort": "{{tokens}} 没有价格",
+    "noPrice": "用到的模型都没有价格",
+    "saved": "按 API 价格<ok>节省 {{cost}}</ok>",
+    "savedNone": "按 API 价格没有节省",
+    "cacheNone": "没有从缓存读取",
+    "cacheParts": "读取 <b>{{read}}</b> · 写入 <b>{{written}}</b>",
+    "bars": {
+      "day_other": "{{count}} 天",
+      "week_other": "{{count}} 周",
+      "month_other": "{{count}} 个月"
+    }
+  },
+  "cache": {
+    "noSplit": {
+      "requests": "请求数不按 token 类型拆分。把统计指标切换到 Token 或费用即可查看。",
+      "turns": "轮数不按 token 类型拆分。把统计指标切换到 Token 或费用即可查看。"
+    }
+  },
+  "trend": {
+    "daily": "每日用量",
+    "weekly": "每周用量",
+    "monthly": "每月用量",
+    "hourly": "每小时用量",
+    "requestsDaily": "每日请求数",
+    "requestsWeekly": "每周请求数",
+    "requestsMonthly": "每月请求数",
+    "requestsHourly": "每小时请求数",
+    "turnsDaily": "每日轮数",
+    "turnsWeekly": "每周轮数",
+    "turnsMonthly": "每月轮数",
+    "turnsHourly": "每小时轮数",
+    "costDaily": "每日费用",
+    "costWeekly": "每周费用",
+    "costMonthly": "每月费用",
+    "costHourly": "每小时费用",
+    "hour": "{{from}}–{{to}}",
+    "label": "{{date}}：{{tokens}} token",
+    "labelCount": "{{date}}：{{value}}",
+    "labelCost": "{{date}}：{{cost}}",
+    "agent": "{{agent}} {{tokens}}",
+    "agentCount": "{{agent}} {{value}}",
+    "agentCost": "{{agent}} {{cost}}",
+    "legend": "图表中显示的智能体",
+    "keepOne": "图表中至少保留一个智能体",
+    "plot": "{{title}}，用方向键逐个查看数值",
+    "average": {
+      "hour": "30 天平均",
+      "day": "日均",
+      "week": "周均",
+      "month": "月均"
+    },
+    "now": "现在",
+    "today": "今天",
+    "toCome": "还没到",
+    "total": "合计",
+    "busiest": "最忙 <b>{{when}}</b> · {{value}}",
+    "active": {
+      "hour_other": "<b>{{count}} 小时中有 {{active}}</b> 小时有用量",
+      "day_other": "<b>{{count}} 天中有 {{active}}</b> 天有用量",
+      "week_other": "<b>{{count}} 周中有 {{active}}</b> 周有用量",
+      "month_other": "<b>{{count}} 个月中有 {{active}}</b> 个月有用量"
+    },
+    "per": {
+      "hour": "每小时 <b>{{value}}</b>",
+      "day": "每天 <b>{{value}}</b>",
+      "week": "每周 <b>{{value}}</b>",
+      "month": "每月 <b>{{value}}</b>"
+    },
+    "above_other": "<b>{{count}}</b> 小时高于 30 天平均",
+    "weekends": "周末"
+  },
+  "limits": {
+    "title": "套餐限额",
+    "none": "还没有智能体报告套餐限额。用 Claude 或 ChatGPT 订阅登录的账号会显示在这里。",
+    "read": "{{ago}}读取",
+    "notReported_other": "{{name}} 不提供套餐用量。",
+    "limitsOff": "{{name}} 已关闭套餐限额读取。",
+    "notYet": "还没有报告套餐用量。",
+    "accounts_other": "{{count}} 个账号",
+    "profiles_other": "{{count}} 个配置 · {{names}}",
+    "profileOnHost": "{{name}}（{{host}}）",
+    "perHost": "按电脑分别读取",
+    "reading": "正在读取套餐用量",
+    "failed": "读取失败",
+    "neverRead": "读不到套餐用量。",
+    "lastRead": "上次读取：{{ago}}",
+    "nextReset": "下次重置：{{window}}，{{time}}",
+    "notStarted": "还没开始",
+    "reached": "已用完",
+    "windowUsed": "{{window}}：已用 {{percent}}%。",
+    "windowLeft": "{{window}}：剩余 {{percent}}%。",
+    "prepaidBalance": "预付余额",
+    "extraUsage": "额外用量",
+    "balance": "余额",
+    "addOnCredits": "加购积分",
+    "rechargeBalance": "充值余额",
+    "bonusBalance": "赠送余额",
+    "units": {
+      "credits": "积分",
+      "premiumRequests": "高级请求"
+    },
+    "showMore_other": "再显示 {{count}} 个",
+    "showFewer": "收起",
+    "near_other": "· {{count}} 个接近上限",
+    "passedKey": "较深的轨道：已过去的时间",
+    "percentUsed": "已用 {{percent}}%",
+    "percentLeft": "剩余 {{percent}}%",
+    "outIn": "预计 {{time}}后用完",
+    "pace": {
+      "passed": "这个窗口已过去 {{share}}",
+      "out": "预计 {{time}}后用完",
+      "heads": "预计重置时用到 {{percent}}%"
+    },
+    "resets": {
+      "title": "即将重置",
+      "next": "未来 7 天",
+      "none": "未来 7 天没有窗口重置。",
+      "row": "{{window}}：{{time}}重置，{{percent}}"
+    }
+  },
+  "activity": {
+    "title": "活动",
+    "less": "少",
+    "more": "多",
+    "label": "近 53 周每天的 token 用量；用方向键在日子之间移动",
+    "stats": {
+      "active": "活跃天数",
+      "activeOf": "/ {{count}} 天",
+      "current": "当前连续天数",
+      "longest": "最长连续天数",
+      "weekday": "最活跃的星期几",
+      "days_other": "{{count}} 天",
+      "none": "无",
+      "average": "日均",
+      "onActive": "按活跃天"
+    },
+    "span": "近 12 个月",
+    "spanGray": "近 12 个月 · {{range}}以外的日子显示为灰色",
+    "ranges": {
+      "1": "今天",
+      "7": "近 7 天",
+      "30": "近 30 天",
+      "90": "近 90 天",
+      "365": "近一年",
+      "all": "全部时间"
+    }
+  },
+  "parts": {
+    "input": "输入",
+    "output": "输出",
+    "reasoning": "推理",
+    "cacheRead": "缓存读取",
+    "cacheWrite": "缓存写入"
+  },
+  "breakdown": {
+    "title": "明细",
+    "groupBy": "分组方式",
+    "groups": {
+      "model": "模型",
+      "project": "项目",
+      "agent": "智能体",
+      "type": "类型"
+    },
+    "others": {
+      "model_other": "其他 {{count}} 个模型",
+      "project_other": "其他 {{count}} 个项目",
+      "agent_other": "其他 {{count}} 个智能体"
+    },
+    "unknownModel": "未知模型",
+    "noProject": "无项目",
+    "share": "占比",
+    "kinds_other": "{{count}} 类 token",
+    "across": {
+      "model_other": "{{count}} 个模型",
+      "project_other": "{{count}} 个项目",
+      "agent_other": "{{count}} 个智能体"
+    },
+    "fromCache": "<b>{{share}}</b> 来自缓存",
+    "tokens": "<b>{{tokens}}</b> token",
+    "atPrices": "按 API 价格 <b>{{cost}}</b>",
+    "andMore_other": "还有 {{count}} 个",
+    "expandAll": "展开全部 {{count}} 项",
+    "collapseTop": "收起至前 {{count}} 项",
+    "drillDown": "下钻",
+    "drillClear": "取消筛选",
+    "filtered": "已筛选",
+    "drillAction": "按 {{name}} 筛选用量",
+    "drillClearAction": "取消按 {{name}} 筛选"
+  },
+  "drill": {
+    "label": "当前筛选",
+    "model": "模型",
+    "project": "项目",
+    "remove": "取消{{kind}}筛选：{{name}}",
+    "clearAll": "清除筛选"
+  },
+  "export": {
+    "button": "导出",
+    "csv": "导出 CSV（明细表）",
+    "json": "导出 JSON（完整统计）",
+    "exporting": "正在导出 {{name}}…",
+    "exported": "已导出 {{name}}",
+    "failed": "无法导出 {{name}}：{{error}}"
+  },
+  "noUsage": "这段时间没有用量。",
+  "noCost": "这段时间没有费用。",
+  "noPrice": "无价格",
+  "empty": {
+    "title": "还没有用量",
+    "description": "从现在起，Kettu 会记下它运行的每一轮对话的 token。要算上安装前和在终端里的使用，可以从本机的智能体日志统计。",
+    "description_web": "从现在起，Kettu 会记下它运行的每一轮对话的 token。要算上安装前和在终端里的使用，可以从 {{host}} 上的智能体日志统计。",
+    "fromComputer": "统计本机用量",
+    "fromComputer_web": "统计 {{host}} 上的用量",
+    "waiting": "从现在起，Kettu 会记下它运行的每一轮对话的 token。"
+  },
+  "error": {
+    "title": "无法读取用量",
+    "retry": "重试",
+    "kept": "下面是上次读取到的数据。",
+    "unavailable": "无法读取用量数据库。请重启 Kettu；如果仍然无法读取，请报告问题。",
+    "report": "报告问题"
+  },
+  "picker": {
+    "label": "选择时间范围",
+    "presets": {
+      "yesterday": "昨天",
+      "thisWeek": "本周",
+      "lastWeek": "上周",
+      "thisMonth": "本月",
+      "lastMonth": "上个月",
+      "thisYear": "今年"
+    },
+    "start": "开始",
+    "end": "结束",
+    "days_other": "共 {{count}} 天",
+    "pickStart": "请选择开始日期",
+    "errors": {
+      "format": "请按 YYYY-MM-DD 输入日期",
+      "early": "不能早于 {{day}}",
+      "future": "不能晚于今天",
+      "order": "开始日期晚于结束日期"
+    },
+    "cancel": "取消",
+    "apply": "应用",
+    "presetsLabel": "预设",
+    "custom": "自定义",
+    "previousMonth": "上个月",
+    "nextMonth": "下个月",
+    "pickEnd": "{{start}} – 请选择结束日期"
+  },
+  "settings": {
+    "title": "用量",
+    "description": "「用量」页统计哪些用量，以及界面中如何显示。",
+    "groups": {
+      "sources": "统计来源",
+      "logs": "外部日志",
+      "display": "显示",
+      "danger": "危险操作"
+    },
+    "fromComputer": {
+      "name": "导入本机的外部用量",
+      "name_web": "导入 {{host}} 上的外部用量",
+      "description": "智能体在 Kettu 会话中上报的用量会自动统计。开启后，还会从下方支持的本机日志中导入用量，不导入对话内容。",
+      "description_web": "智能体在 Kettu 会话中上报的用量会自动统计。开启后，还会导入 {{host}} 上的外部用量。支持的日志见下方，不导入对话内容。",
+      "keywords": "日志 历史 导入 token 统计 Claude Code Codex OpenCode Pi Google Antigravity Grok"
+    },
+    "notFound": "没有找到日志",
+    "notRead": "尚未读取",
+    "sharedWith": "与 {{agent}} 共用日志目录",
+    "covers_other": "{{date}} 起 · {{requests}} 次请求",
+    "coversNone": "还没有请求",
+    "synced": "{{ago}}同步",
+    "reimport": {
+      "button": "重新导入…",
+      "title": "重新导入 {{agent}} 的日志？",
+      "description": "Kettu 会清除从 {{agent}} 导入的数据，然后重新读取它的日志。智能体已经从日志中删除的历史无法恢复。",
+      "confirm": "重新导入"
+    },
+    "sidebar": {
+      "name": "侧边栏显示",
+      "description": "「用量」那一行末尾显示的内容。",
+      "today": "今日 token",
+      "cost": "今日估算费用",
+      "limit": "最紧的套餐限额",
+      "off": "不显示"
+    },
+    "indicators": {
+      "name": "底栏用量指示器",
+      "description": "选择会话底栏常驻显示的实时用量指示项。",
+      "keywords": "用量 指示器 底栏 状态栏 上下文 窗口 模型 配额 剩余 重置 时间 usage indicators context quota reset",
+      "context": "上下文用量",
+      "quota": "模型配额",
+      "reset": "重置时间"
+    },
+    "tokenUnit": {
+      "name": "Token 计量单位",
+      "description": "用量页、侧边栏和会话中紧凑数字的缩写方式。跟随语言时中文默认按「万 / 亿」显示，悬停保留完整精确值。",
+      "keywords": "token 单位 计量 万 亿 K M B 百万 十亿 缩写 格式 unit compact",
+      "locale": "跟随语言",
+      "kmb": "K / M / B"
+    },
+    "clear": {
+      "name": "清除 Kettu 的记录",
+      "description": "删除 Kettu 自己统计的数据。智能体自己的日志不受影响。",
+      "button": "清除…",
+      "title": "清除 Kettu 的用量记录？",
+      "confirm": "清除记录"
+    }
+  },
+  "timeOfDay": {
+    "title": "按小时的分布",
+    "label": "范围内按一天中各小时的用量，最忙的是 {{hour}}",
+    "lastDays_other": "近 {{count}} 天",
+    "busiest": "最忙 <b>{{hour}}</b>",
+    "holds": {
+      "tokens": "<b>{{from}}–{{to}}</b> 占 {{share}}",
+      "requests": "<b>{{from}}–{{to}}</b> 占 {{share}}",
+      "turns": "<b>{{from}}–{{to}}</b> 占 {{share}}",
+      "cost": "<b>{{from}}–{{to}}</b> 占 {{share}}"
+    },
+    "quietest": "最闲 <b>{{hour}}</b>"
+  },
+  "resets": {
+    "count_other": "{{count}} 张重置卡",
+    "until": "{{time}} 到期",
+    "never": "不会过期",
+    "neverTile": "不会过期",
+    "unknown": "到期时间未知",
+    "runsOut": "{{time}} 到期",
+    "use": "使用一张…",
+    "error": {
+      "sign-in-expired": "登录已过期，运行一次 Codex 让它续期。",
+      "details": "没能读到重置卡的到期时间。",
+      "failed": "没能读到重置卡，这里是上次读到的。"
+    },
+    "confirm": {
+      "title": "使用一张重置卡？",
+      "body": "{{account}} 的用量窗口会立即重新开始，此操作无法撤销。",
+      "one": "将使用 {{time}} 到期的那张。",
+      "oneNever": "将使用你持有的那张，它不会过期。",
+      "which": "要使用的重置卡",
+      "soonest": "最先到期",
+      "use": "使用重置卡"
+    },
+    "result": {
+      "reset": "已使用重置卡，{{account}} 的用量窗口已重新开始。",
+      "nothing_to_reset": "{{account}} 没有可重置的用量。",
+      "no_credit": "这张重置卡已不可用。",
+      "already_redeemed": "这张重置卡已经用过了。"
+    }
+  },
+  "foot": {
+    "prices": "费用按 {{date}} 的 API 价格估算",
+    "unpriced": "{{tokens}} token 没有价格，未计入",
+    "logs": "{{agents}} 按自己的日志统计",
+    "kettu": "{{agents}} 按 Kettu 的记录统计",
+    "zone": "时间按 {{zone}}"
+  }
+}

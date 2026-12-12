@@ -1,0 +1,642 @@
+// What a step's agent is told: the first message of its session, the messages when it is sent
+// back or reminded, and the facts it picks from. Agents read these, so they are English whatever
+// the user's language.
+
+import {
+  DELIVERABLE_DETAIL_CHARS,
+  DELIVERABLE_PATH_CHARS,
+  DELIVERABLE_TITLE_CHARS,
+  DELIVERABLE_URL_CHARS,
+  MAX_STEP_DELIVERABLES,
+  REPORT_NOTE_CHARS,
+  stepIndex,
+  type StepDeliverable,
+  type WorkflowOutcome,
+  type WorkflowStep,
+} from '@shared/workflow'
+import { SERVICE_NAME } from '../service-name'
+import { stepOf } from './graph'
+import type { RoundRecord, TaskRecord } from './model'
+
+export const REPORT_TOOL = 'report_step'
+export const PICK_TOOL = 'pick_step_agents'
+/** 远端步骤在回复末尾输出结构化回报块时使用的代码块语言标识。 */
+export const REMOTE_REPORT_FENCE = 'kettu-step-report'
+
+/** What every step session is told about how the flow works, once. */
+const HOW =
+  `Kettu moves the task along the workflow; you never start, skip or end steps yourself. When your ` +
+  `step is done, call \`${REPORT_TOOL}\` of the \`${SERVICE_NAME}\` MCP server with one of the ` +
+  `outcomes below and what the step hands in. Kettu checks the report and refuses it with what ` +
+  `to fix when something is missing; fix it and report again. Do not end your turn before your ` +
+  `report is accepted. When the step made something for the user beyond its document, such as an ` +
+  `installer or a build sent to a store, pass it in \`deliverables\`, so the user finds it when ` +
+  `the task ends.`
+
+/** 交互式步骤（interactive: true）的流程说明：允许与用户自由多轮对话，待用户确认后再上报。 */
+const HOW_INTERACTIVE =
+  `Kettu moves the task along the workflow; you never start, skip or end steps yourself. ` +
+  `This step is interactive and supports normal multi-turn conversation with the user in this ` +
+  `session. Reply normally and end your turn whenever you need the user's feedback, edits or ` +
+  `confirmation — Kettu keeps this step and session alive while waiting for the user, so do not ` +
+  `abuse blocking question cards just to keep the session open. Only after the user confirms this ` +
+  `step is complete and ready to move on, call \`${REPORT_TOOL}\` of the \`${SERVICE_NAME}\` MCP ` +
+  `server with one of the outcomes below and what the step hands in. Kettu checks the report and ` +
+  `refuses it with what to fix when something is missing; fix it and report again. When the step ` +
+  `made something for the user beyond its document, such as an installer or a build sent to a ` +
+  `store, pass it in \`deliverables\`, so the user finds it when the task ends.`
+
+/** 根据步骤是否开启 interactive 选择对应的步骤执行说明。 */
+function howText(step: WorkflowStep): string {
+  return step.interactive === true ? HOW_INTERACTIVE : HOW
+}
+
+function arrowText(task: TaskRecord, step: WorkflowStep, outcome: WorkflowOutcome): string {
+  if (outcome.end === 'done') return 'ends the task as done'
+  if (outcome.end === 'dropped') return 'ends the task without doing it'
+  const names = outcome.to.map((id) => `"${stepOf(task.workflow, id)?.name ?? id}"`).join(' and ')
+  const back = outcome.to.some(
+    (id) => stepIndex(task.workflow, id) <= stepIndex(task.workflow, step.id),
+  )
+  if (back) return `sends the work back to ${names}; say in the note what must change`
+  return outcome.to.length > 1 ? `starts ${names} at once` : `goes on to ${names}`
+}
+
+function handInText(step: WorkflowStep): string {
+  switch (step.handIn) {
+    case 'document':
+      return (
+        'Write your result as a document artifact with `create_artifact_from_type` (type ' +
+        '`document`), or a new version of the one you wrote before, and pass its id as ' +
+        '`artifact_id`. Only a document this session wrote during this step counts.'
+      )
+    case 'note':
+      return 'Say in `note` what you did and how you checked it.'
+    case 'outcome':
+      return 'Your outcome is the conclusion; add a `note` with your reasons.'
+  }
+}
+
+/** The rounds before `round` that handed something in, latest of each step only. */
+function earlier(task: TaskRecord, round: RoundRecord): RoundRecord[] {
+  const latest = new Map<string, RoundRecord>()
+  for (const other of task.rounds) {
+    if (other.id === round.id || other.state !== 'done' || other.outcome === null) continue
+    if (other.stepId === round.stepId && other.n >= round.n) continue
+    latest.set(other.stepId, other)
+  }
+  return [...latest.values()].sort(
+    (a, b) => stepIndex(task.workflow, a.stepId) - stepIndex(task.workflow, b.stepId),
+  )
+}
+
+function earlierText(task: TaskRecord, round: RoundRecord): string | null {
+  const rounds = earlier(task, round)
+  if (rounds.length === 0) return null
+  const lines = rounds.map((r) => {
+    const step = stepOf(task.workflow, r.stepId)
+    const parts = [`- ${step?.name ?? r.stepId}: ${r.outcome}`]
+    if (r.document) {
+      parts.push(
+        `  Document "${r.document.title}" (\`${r.document.artifactId}\`, version ${r.document.version}); read it with \`read_artifact\`.`,
+      )
+    }
+    if (r.note) parts.push(`  Note: ${r.note.replace(/\n/g, '\n  ')}`)
+    return parts.join('\n')
+  })
+  return lines.join('\n')
+}
+
+function sentBackText(task: TaskRecord, round: RoundRecord): string | null {
+  const back = round.sentBack
+  if (!back) return null
+  const from = stepOf(task.workflow, back.stepId)?.name ?? back.stepId
+  const who = back.by === 'person' ? 'The user' : `The step "${from}"`
+  const lines = [`${who} sent this step back (${back.count} of ${back.limit} times on this arrow).`]
+  if (back.note) lines.push(`What must change:\n${back.note}`)
+  if (back.comments.length > 0) {
+    lines.push('Open comments on your document:\n' + back.comments.map((c) => `- ${c}`).join('\n'))
+  }
+  lines.push('Address every point, then report again.')
+  return lines.join('\n\n')
+}
+
+function whereText(round: RoundRecord, folder: string, branch: string | null): string {
+  const lines = [`You work in \`${folder}\`${branch ? ` on the branch \`${branch}\`` : ''}.`]
+  if (branch) {
+    lines.push(
+      'Commit what you change on this branch before you report; do not switch branches, push or ' +
+        'open pull requests unless your step says so.',
+    )
+  }
+  if (round.merge && (round.merge.conflicts.length > 0 || round.merge.lanes.length > 0)) {
+    lines.push(
+      'Kettu is merging the parallel branches into this folder. These files conflict: ' +
+        round.merge.conflicts.map((file) => `\`${file}\``).join(', ') +
+        '. Resolve the conflicts, keeping what both branches meant, and commit the merge before ' +
+        'anything else; Kettu refuses your report until the merge is committed.',
+    )
+  }
+  return lines.join(' ')
+}
+
+/** The first message of a step's session. */
+export function stepPrompt(
+  task: TaskRecord,
+  round: RoundRecord,
+  where: { folder: string; branch: string | null },
+): string {
+  const step = stepOf(task.workflow, round.stepId)!
+  const n = stepIndex(task.workflow, step.id) + 1
+  const sections: string[] = [
+    `You are doing one step of a task that Kettu runs through the workflow "${task.workflow.name}". ${howText(step)}`,
+    `## The task\n\n${task.text}`,
+    `## Your step: ${step.name} (step ${n} of ${task.workflow.steps.length})\n\n${step.prompt.trim()}`,
+    `## What you hand in\n\n${handInText(step)}`,
+    '## Outcomes\n\n' +
+      step.outcomes.map((o) => `- "${o.name}" ${arrowText(task, step, o)}.`).join('\n') +
+      (step.youReview
+        ? '\n\nThe user reviews what you hand in before the task goes on, and may send it back.'
+        : ''),
+  ]
+  const before = earlierText(task, round)
+  if (before) sections.push(`## Earlier steps\n\n${before}`)
+  if (step.reviewOf.length > 0) {
+    const names = step.reviewOf.map((id) => `"${stepOf(task.workflow, id)?.name ?? id}"`).join(', ')
+    sections.push(`## What you review\n\nThe work of ${names}. Do not change it yourself.`)
+  }
+  if (task.notes.length > 0) {
+    sections.push(
+      '## Notes from the user\n\n' + task.notes.map((note) => `- ${note.text}`).join('\n'),
+    )
+  }
+  const back = sentBackText(task, round)
+  if (back) sections.push(`## Sent back\n\n${back}`)
+  if (round.retryNote) sections.push(`## From the user\n\n${round.retryNote}`)
+  sections.push(`## Where you work\n\n${whereText(round, where.folder, where.branch)}`)
+  return sections.join('\n\n')
+}
+
+/** What a session that worked on a step before is sent when the step starts again in it. */
+export function againPrompt(
+  task: TaskRecord,
+  round: RoundRecord,
+  where: { folder: string; branch: string | null },
+): string {
+  const step = stepOf(task.workflow, round.stepId)!
+  const parts = [
+    `The step "${step.name}" starts again (round ${round.n}). ${howText(step)}`,
+    sentBackText(task, round) ?? '',
+    round.retryNote ? `From the user:\n\n${round.retryNote}` : '',
+    whereText(round, where.folder, where.branch),
+  ]
+  return parts.filter(Boolean).join('\n\n')
+}
+
+/** Sent once when a step's turn ended without the call it owes. */
+export function reminderPrompt(picking: boolean): string {
+  return picking
+    ? `Your report was accepted, but you have not picked who does the next steps. Call \`${PICK_TOOL}\` with a pick for each step the report's result listed.`
+    : `Your step is not reported yet. If it is done, call \`${REPORT_TOOL}\` now with an outcome and what the step hands in; if it is not, finish it first. Kettu stops the task for the user if this turn also ends without a report.`
+}
+
+/** Sent when the user retries a step whose turn a used-up plan limit stopped. */
+export function carryOnPrompt(picking: boolean, interactive = false): string {
+  if (picking) return reminderPrompt(true)
+  return interactive
+    ? `Carry on with this interactive step from where you stopped and continue collaborating with the user; call \`${REPORT_TOOL}\` only after the user confirms this step is done.`
+    : `Carry on with the step from where you stopped, then call \`${REPORT_TOOL}\`.`
+}
+
+/**
+ * Sent to a step that was working when the host restarted; `owed` are the steps it still picks
+ * for, when its report was accepted already.
+ */
+export function resumePrompt(owed: readonly string[] | null, interactive = false): string {
+  if (owed) {
+    return (
+      `Kettu restarted after it accepted your report, before you picked who does the next steps. ` +
+      `Call \`${PICK_TOOL}\` with a pick for each of these steps: ` +
+      `${owed.map((id) => `"${id}"`).join(', ')}. Do not report the step again.`
+    )
+  }
+  if (interactive) {
+    return (
+      `Kettu restarted while you worked on this interactive step. Check where you stopped and ` +
+      `continue your reply or discussion with the user. Do not call \`${REPORT_TOOL}\` until the ` +
+      `user confirms this step is done.`
+    )
+  }
+  return (
+    `Kettu restarted while you worked on this step. Check where you stopped, finish the step and ` +
+    `call \`${REPORT_TOOL}\`.`
+  )
+}
+
+/** A note the user added for the steps of the task. */
+export function notePrompt(text: string): string {
+  return `A note from the user for this task, to keep in mind from now on:\n\n${text}`
+}
+
+/** 远端步骤通用的结构化回报格式说明。 */
+function remoteHowText(step: WorkflowStep, coordinatorName: string): string {
+  const outcomes = step.outcomes.map((o) => `"${o.name}"`).join(', ')
+  const docField =
+    step.handIn === 'document'
+      ? `,\n  "document": { "title": "Short document title", "content": "Full markdown document" }`
+      : ''
+  const interactiveGuidance =
+    step.interactive === true
+      ? ` This step is interactive and supports normal multi-turn conversation with the user in this ` +
+        `session: reply normally and end your turn whenever you need feedback or confirmation ` +
+        `(do not abuse blocking question cards just to keep the session open), and only include ` +
+        `the \`${REMOTE_REPORT_FENCE}\` block after the user confirms this step is done.`
+      : ''
+  return (
+    `This workflow is coordinated by Kettu on "${coordinatorName}"; do not call \`${REPORT_TOOL}\` ` +
+    `on this host.${interactiveGuidance} When your step is done, end your reply with a fenced \`${REMOTE_REPORT_FENCE}\` ` +
+    `JSON block so the coordinator can verify and advance the workflow:\n\n` +
+    '```' +
+    REMOTE_REPORT_FENCE +
+    '\n{\n' +
+    `  "outcome": ${outcomes.length > 0 ? `<one of ${outcomes}>` : '"done"'},\n` +
+    `  "note": "What you did and how you verified it"${docField}\n` +
+    '}\n```\n\n' +
+    `Optional: include \`"deliverables": [{ "title": "...", "detail": "...", "path": "..." }]\` ` +
+    `(or \`"url": "https://..."\`) for files or links you produced beyond the document.`
+  )
+}
+
+function remoteHandInText(step: WorkflowStep): string {
+  switch (step.handIn) {
+    case 'document':
+      return (
+        'Include a `"document": { "title": "...", "content": "..." }` object inside your ' +
+        `\`${REMOTE_REPORT_FENCE}\` block with the complete Markdown document. The coordinator ` +
+        'saves it as a document artifact for review and later steps.'
+      )
+    case 'note':
+      return `Explain in \`"note"\` inside your \`${REMOTE_REPORT_FENCE}\` block what you did and how you verified it.`
+    case 'outcome':
+      return `Choose one of the outcomes below in \`"outcome"\` and explain your reasoning in \`"note"\`.`
+  }
+}
+
+/** 远端步骤的首条启动提示词。 */
+export function remoteStepPrompt(
+  task: TaskRecord,
+  round: RoundRecord,
+  where: { hostName: string; coordinatorName: string; folder: string | null },
+): string {
+  const step = stepOf(task.workflow, round.stepId)!
+  const n = stepIndex(task.workflow, step.id) + 1
+  const sections: string[] = [
+    `You are doing one remote step on host "${where.hostName}" for the workflow "${task.workflow.name}".`,
+    remoteHowText(step, where.coordinatorName),
+    `## The task\n\n${task.text}`,
+    `## Your step: ${step.name} (step ${n} of ${task.workflow.steps.length})\n\n${step.prompt.trim()}`,
+    `## What you hand in\n\n${remoteHandInText(step)}`,
+    '## Outcomes\n\n' +
+      step.outcomes.map((o) => `- "${o.name}" ${arrowText(task, step, o)}.`).join('\n') +
+      (step.youReview
+        ? '\n\nThe user reviews what you hand in on the coordinator host before the task goes on, and may send it back.'
+        : ''),
+  ]
+  const before = earlierText(task, round)
+  if (before) sections.push(`## Earlier steps\n\n${before}`)
+  if (step.reviewOf.length > 0) {
+    const names = step.reviewOf.map((id) => `"${stepOf(task.workflow, id)?.name ?? id}"`).join(', ')
+    sections.push(`## What you review\n\nThe work of ${names}. Do not change it yourself.`)
+  }
+  if (task.notes.length > 0) {
+    sections.push(
+      '## Notes from the user\n\n' + task.notes.map((note) => `- ${note.text}`).join('\n'),
+    )
+  }
+  const back = sentBackText(task, round)
+  if (back) sections.push(`## Sent back\n\n${back}`)
+  if (round.retryNote) sections.push(`## From the user\n\n${round.retryNote}`)
+  sections.push(
+    `## Where you work\n\n` +
+      (where.folder
+        ? `You work on host "${where.hostName}" in \`${where.folder}\`.`
+        : `You work on host "${where.hostName}".`),
+  )
+  return sections.join('\n\n')
+}
+
+/** 远端步骤退回重做或复用会话时的追发提示词。 */
+export function remoteAgainPrompt(
+  task: TaskRecord,
+  round: RoundRecord,
+  where: { hostName: string; coordinatorName: string; folder: string | null },
+): string {
+  const step = stepOf(task.workflow, round.stepId)!
+  const parts = [
+    `The remote step "${step.name}" starts again (round ${round.n}) on host "${where.hostName}".`,
+    remoteHowText(step, where.coordinatorName),
+    sentBackText(task, round) ?? '',
+    round.retryNote ? `From the user:\n\n${round.retryNote}` : '',
+    where.folder ? `You work in \`${where.folder}\`.` : '',
+  ]
+  return parts.filter(Boolean).join('\n\n')
+}
+
+/** Shared fenced JSON report instructions for local sessions running without Kettu MCP. */
+function localStructuredHowText(step: WorkflowStep): string {
+  const outcomes = step.outcomes.map((o) => `"${o.name}"`).join(', ')
+  const docField =
+    step.handIn === 'document'
+      ? `,\n  "document": { "title": "Short document title", "content": "Full markdown document" }`
+      : ''
+  const interactiveGuidance =
+    step.interactive === true
+      ? ` This step is interactive and supports normal multi-turn conversation with the user in this ` +
+        `session: reply normally and end your turn whenever you need feedback or confirmation ` +
+        `(do not abuse blocking question cards just to keep the session open), and only include ` +
+        `the \`${REMOTE_REPORT_FENCE}\` block after the user confirms this step is done.`
+      : ''
+  return (
+    `Kettu moves the task along the workflow; you never start, skip or end steps yourself. ` +
+    `Kettu's MCP server is not attached to this session, so do not call \`${REPORT_TOOL}\`.` +
+    `${interactiveGuidance} ` +
+    `When your step is done, end your reply with a fenced \`${REMOTE_REPORT_FENCE}\` JSON block ` +
+    `so Kettu can verify and advance the workflow:\n\n` +
+    '```' +
+    REMOTE_REPORT_FENCE +
+    '\n{\n' +
+    `  "outcome": ${outcomes.length > 0 ? `<one of ${outcomes}>` : '"done"'},\n` +
+    `  "note": "What you did and how you verified it"${docField}\n` +
+    '}\n```\n\n' +
+    `Optional: include \`"deliverables": [{ "title": "...", "detail": "...", "path": "..." }]\` ` +
+    `(or \`"url": "https://..."\`) for files or links you produced beyond the document.`
+  )
+}
+
+/** First message of a local step session that reports via fenced JSON instead of MCP tools. */
+export function localStructuredStepPrompt(
+  task: TaskRecord,
+  round: RoundRecord,
+  where: { folder: string; branch: string | null },
+): string {
+  const step = stepOf(task.workflow, round.stepId)!
+  const n = stepIndex(task.workflow, step.id) + 1
+  const sections: string[] = [
+    `You are doing one step of a task that Kettu runs through the workflow "${task.workflow.name}".`,
+    localStructuredHowText(step),
+    `## The task\n\n${task.text}`,
+    `## Your step: ${step.name} (step ${n} of ${task.workflow.steps.length})\n\n${step.prompt.trim()}`,
+    `## What you hand in\n\n${remoteHandInText(step)}`,
+    '## Outcomes\n\n' +
+      step.outcomes.map((o) => `- "${o.name}" ${arrowText(task, step, o)}.`).join('\n') +
+      (step.youReview
+        ? '\n\nThe user reviews what you hand in before the task goes on, and may send it back.'
+        : ''),
+  ]
+  const before = earlierText(task, round)
+  if (before) sections.push(`## Earlier steps\n\n${before}`)
+  if (step.reviewOf.length > 0) {
+    const names = step.reviewOf.map((id) => `"${stepOf(task.workflow, id)?.name ?? id}"`).join(', ')
+    sections.push(`## What you review\n\nThe work of ${names}. Do not change it yourself.`)
+  }
+  if (task.notes.length > 0) {
+    sections.push(
+      '## Notes from the user\n\n' + task.notes.map((note) => `- ${note.text}`).join('\n'),
+    )
+  }
+  const back = sentBackText(task, round)
+  if (back) sections.push(`## Sent back\n\n${back}`)
+  if (round.retryNote) sections.push(`## From the user\n\n${round.retryNote}`)
+  sections.push(`## Where you work\n\n${whereText(round, where.folder, where.branch)}`)
+  return sections.join('\n\n')
+}
+
+/** Follow-up message when reusing a local structured-report session for another round. */
+export function localStructuredAgainPrompt(
+  task: TaskRecord,
+  round: RoundRecord,
+  where: { folder: string; branch: string | null },
+): string {
+  const step = stepOf(task.workflow, round.stepId)!
+  const parts = [
+    `The step "${step.name}" starts again (round ${round.n}).`,
+    localStructuredHowText(step),
+    sentBackText(task, round) ?? '',
+    round.retryNote ? `From the user:\n\n${round.retryNote}` : '',
+    whereText(round, where.folder, where.branch),
+  ]
+  return parts.filter(Boolean).join('\n\n')
+}
+
+/** Carry-on prompt after a plan-limit pause for a local structured-report step session. */
+export function structuredCarryOnPrompt(interactive = false): string {
+  return interactive
+    ? `Carry on with this interactive step from where you stopped and continue collaborating with the user; end your reply with a fenced \`${REMOTE_REPORT_FENCE}\` JSON block only after the user confirms this step is done.`
+    : `Carry on with the step from where you stopped, then end your reply with a fenced \`${REMOTE_REPORT_FENCE}\` JSON block.`
+}
+
+/** Resume prompt after a host restart for a local structured-report step session. */
+export function structuredResumePrompt(interactive = false): string {
+  if (interactive) {
+    return (
+      `Kettu restarted while you worked on this interactive step. Check where you stopped and ` +
+      `continue your reply or discussion with the user. Only end your reply with a fenced ` +
+      `\`${REMOTE_REPORT_FENCE}\` JSON block once the user confirms this step is done.`
+    )
+  }
+  return (
+    `Kettu restarted while you worked on this step. Check where you stopped, finish the step ` +
+    `and end your reply with a fenced \`${REMOTE_REPORT_FENCE}\` JSON block.`
+  )
+}
+
+/** Reminder sent once when a structured-report step turn ended without a valid fenced report. */
+export function remoteReminderPrompt(step: WorkflowStep, failures: readonly string[]): string {
+  const outcomes = step.outcomes.map((o) => `"${o.name}"`).join(', ')
+  const reasons =
+    failures.length > 0
+      ? `Kettu could not accept your report:\n${failures.map((f) => `- ${f}`).join('\n')}\n\n`
+      : `Your step is not reported yet.\n\n`
+  const docHint =
+    step.handIn === 'document'
+      ? `,\n  "document": { "title": "Document title", "content": "Full markdown" }`
+      : ''
+  return (
+    `${reasons}Finish any remaining work and end your reply with a fenced \`${REMOTE_REPORT_FENCE}\` JSON block:\n\n` +
+    '```' +
+    REMOTE_REPORT_FENCE +
+    `\n{\n  "outcome": <one of ${outcomes}>,\n  "note": "Summary of what you did and checked"${docHint}\n}\n` +
+    '```\n\n' +
+    `Kettu stops the step for the user if this turn also ends without a valid report.`
+  )
+}
+
+export type ParsedRemoteStepReport =
+  | {
+      ok: true
+      outcome: string | null
+      note: string | null
+      document: { title: string; content: string } | null
+      deliverables: StepDeliverable[] | null
+    }
+  | { ok: false; reason: 'missing' | 'invalid'; detail: string }
+
+/** 从远端会话最新回复中解析最后一个 `kettu-step-report` 结构化回报块。 */
+export function parseRemoteStepReport(reply: string): ParsedRemoteStepReport {
+  const pattern = /(`{3,})kettu-step-report[ \t]*\r?\n([\s\S]*?)\r?\n\1(?=[ \t]*(?:\r?\n|$))/g
+  let lastBody: string | null = null
+  for (const match of reply.matchAll(pattern)) {
+    lastBody = match[2] ?? null
+  }
+  if (lastBody === null) {
+    return {
+      ok: false,
+      reason: 'missing',
+      detail: `Missing \`${REMOTE_REPORT_FENCE}\` JSON block at the end of the reply.`,
+    }
+  }
+  let raw: unknown
+  try {
+    raw = JSON.parse(lastBody.trim())
+  } catch (error) {
+    return {
+      ok: false,
+      reason: 'invalid',
+      detail: `Invalid JSON in \`${REMOTE_REPORT_FENCE}\` block: ${(error as Error).message}`,
+    }
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return {
+      ok: false,
+      reason: 'invalid',
+      detail: `The \`${REMOTE_REPORT_FENCE}\` JSON block must be an object.`,
+    }
+  }
+  const obj = raw as Record<string, unknown>
+  let outcome: string | null = null
+  if (obj.outcome !== undefined && obj.outcome !== null) {
+    if (typeof obj.outcome !== 'string' || obj.outcome.length > 60) {
+      return { ok: false, reason: 'invalid', detail: 'outcome must be a string (up to 60 chars).' }
+    }
+    outcome = obj.outcome.trim() || null
+  }
+  let note: string | null = null
+  if (obj.note !== undefined && obj.note !== null) {
+    if (typeof obj.note !== 'string') {
+      return { ok: false, reason: 'invalid', detail: 'note must be a string.' }
+    }
+    note = obj.note.slice(0, REPORT_NOTE_CHARS)
+  }
+  let document: { title: string; content: string } | null = null
+  if (obj.document !== undefined && obj.document !== null) {
+    if (typeof obj.document !== 'object' || Array.isArray(obj.document)) {
+      return {
+        ok: false,
+        reason: 'invalid',
+        detail: 'document must be an object with title and content.',
+      }
+    }
+    const doc = obj.document as Record<string, unknown>
+    const title = typeof doc.title === 'string' ? doc.title.trim() : ''
+    const content = typeof doc.content === 'string' ? doc.content : ''
+    if (!title || !content.trim()) {
+      return {
+        ok: false,
+        reason: 'invalid',
+        detail: 'document requires non-empty title and content strings.',
+      }
+    }
+    document = { title: title.slice(0, 120), content }
+  }
+  let deliverables: StepDeliverable[] | null = null
+  if (obj.deliverables !== undefined && obj.deliverables !== null) {
+    if (!Array.isArray(obj.deliverables) || obj.deliverables.length > MAX_STEP_DELIVERABLES) {
+      return {
+        ok: false,
+        reason: 'invalid',
+        detail: `deliverables must be an array of at most ${MAX_STEP_DELIVERABLES} items.`,
+      }
+    }
+    deliverables = []
+    for (let i = 0; i < obj.deliverables.length; i++) {
+      const item = obj.deliverables[i]
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+        return { ok: false, reason: 'invalid', detail: `deliverables[${i}] must be an object.` }
+      }
+      const d = item as Record<string, unknown>
+      const title = typeof d.title === 'string' ? d.title.trim() : ''
+      if (!title || title.length > DELIVERABLE_TITLE_CHARS) {
+        return {
+          ok: false,
+          reason: 'invalid',
+          detail: `deliverables[${i}].title must be a non-empty string.`,
+        }
+      }
+      const detail =
+        typeof d.detail === 'string' && d.detail.trim()
+          ? d.detail.trim().slice(0, DELIVERABLE_DETAIL_CHARS)
+          : null
+      const file = typeof d.path === 'string' && d.path.trim() ? d.path.trim() : null
+      const url = typeof d.url === 'string' && d.url.trim() ? d.url.trim() : null
+      if ((file === null) === (url === null)) {
+        return {
+          ok: false,
+          reason: 'invalid',
+          detail: `deliverables[${i}] needs either path or url, not both.`,
+        }
+      }
+      if (url !== null) {
+        const protocol = URL.parse(url)?.protocol
+        if (url.length > DELIVERABLE_URL_CHARS || (protocol !== 'https:' && protocol !== 'http:')) {
+          return {
+            ok: false,
+            reason: 'invalid',
+            detail: `deliverables[${i}].url must be a valid http(s) URL.`,
+          }
+        }
+        deliverables.push({ kind: 'link', title, detail, url })
+      } else {
+        if (file!.length > DELIVERABLE_PATH_CHARS) {
+          return {
+            ok: false,
+            reason: 'invalid',
+            detail: `deliverables[${i}].path is too long.`,
+          }
+        }
+        deliverables.push({ kind: 'file', title, detail, path: file! })
+      }
+    }
+  }
+  return { ok: true, outcome, note, document, deliverables }
+}
+
+/**
+ * Kettu's message to the agent of the conversation a task started from, when the user asks to
+ * publish the workflow it wrote for that task: generalize it, then publish it by handing the text
+ * to the Marketplace tools, so no file of the agent's own needs a permission. `general` says the
+ * text is the general version the agent made when the user asked before.
+ */
+export function publishWorkflowPrompt(
+  task: { id: string; title: string },
+  workflow: string,
+  general: boolean,
+): string {
+  const longest = Math.max(0, ...(workflow.match(/`+/g) ?? []).map((run) => run.length))
+  const fence = '`'.repeat(Math.max(3, longest + 1))
+  return (
+    `The user wants to publish the workflow you wrote for the task "${task.title}" to the Kettu ` +
+    `Marketplace; the task ran on it and ended done. ` +
+    (general
+      ? `This is the general version you made of it when the user asked before:`
+      : `This is its workflow.yaml as the task ran it:`) +
+    `\n\n${fence}yaml\n${workflow.endsWith('\n') ? workflow : `${workflow}\n`}${fence}\n\n` +
+    `Make it a general version: take out this project's names and paths and the request's own ` +
+    `text, give it a name and description that fit any similar requirement, and write each ` +
+    `step's prompt for one. Keep its steps and arrows unless they only fit this project. Write ` +
+    `no file: Kettu keeps the workflow for the task. Check it with marketplace_check, passing ` +
+    `the whole general workflow.yaml as workflow and from_task "${task.id}", and fix what it ` +
+    `finds. Then publish it with marketplace_publish, passing the same workflow and from_task ` +
+    `and, in changes, one sentence on what you took out or changed. The user confirms the ` +
+    `publish in a card.`
+  )
+}

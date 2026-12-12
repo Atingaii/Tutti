@@ -1,0 +1,319 @@
+import { useDeferredValue, useEffect, useMemo } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import {
+  normalizeWorkspacePath,
+  topLevelWorkspaceEntries,
+  workspaceEntriesInFolder,
+  type MentionBrowseFolder,
+} from '@shared/mention-menu'
+import type { ThreadState } from '@shared/thread'
+import { resolveWorkspaceRoots } from '@renderer/features/files/multi-root'
+import { loadFiles, useFilesStore, watchFiles, type ProjectFiles } from '@renderer/stores/files'
+import { sameRepoPath } from '@renderer/stores/project-repos'
+import { useProjectsStore } from '@renderer/stores/projects'
+import { useThreadsStore } from '@renderer/stores/threads'
+import {
+  foldersOf,
+  matchMentions,
+  matchMultiRootMentions,
+  MENTION_LIMIT,
+  usedFiles,
+  usedMultiRootFiles,
+  type MentionRow,
+} from './mentions'
+
+export interface MentionList {
+  rows: MentionRow[]
+  /** Nothing is typed, so the rows are the files the session used. */
+  used: boolean
+  files: ProjectFiles | undefined
+  /** Number of folders searched (1 for single-folder projects, >1 for multi-folder projects). */
+  folderCount?: number
+  /** Combined file count across all searched folders when `folderCount > 1`. */
+  totalFiles?: number
+  /** No project is chosen yet, as on New session, so there are no files to mention. */
+  noProject: boolean
+}
+
+const NO_PATHS: string[] = []
+const NO_ROWS: MentionRow[] = []
+/** Higher cap when browsing a directory directly so larger folders stay browsable without truncation. */
+const BROWSE_MENTION_LIMIT = 200
+
+const usedCache = new WeakMap<
+  ThreadState,
+  { projectPath: string; known: ReadonlySet<string>; used: string[] }
+>()
+
+/** The used files, worked out again only when this session's thread changes. */
+function usedIn(
+  thread: ThreadState | null | undefined,
+  projectPath: string,
+  known: ReadonlySet<string>,
+): string[] {
+  if (!thread) return NO_PATHS
+  const hit = usedCache.get(thread)
+  if (hit && hit.projectPath === projectPath && hit.known === known) return hit.used
+  const used = usedFiles(thread, projectPath, known)
+  usedCache.set(thread, { projectPath, known, used })
+  return used
+}
+
+/** Matches `query` strictly inside `folderPath` while returning workspace-relative paths & match offsets. */
+function matchMentionsInFolder(
+  query: string,
+  files: readonly string[],
+  emptyFolders: readonly string[],
+  folderPath: string,
+  rootMeta?: { rootPath: string; rootLabel: string },
+): MentionRow[] {
+  const base = normalizeWorkspacePath(folderPath)
+  const allFolders = foldersOf(files, emptyFolders)
+  if (!base) {
+    return matchMentions(query, files, allFolders, MENTION_LIMIT).map((row) =>
+      rootMeta ? { ...row, ...rootMeta } : row,
+    )
+  }
+  const prefix = `${base}/`
+  const subFiles: string[] = []
+  for (const file of files) {
+    if (file.startsWith(prefix)) subFiles.push(file.slice(prefix.length))
+  }
+  const subFolders: string[] = []
+  for (const folder of allFolders) {
+    if (folder.startsWith(prefix) && folder.length > prefix.length) {
+      subFolders.push(folder.slice(prefix.length))
+    }
+  }
+  return matchMentions(query, subFiles, subFolders, MENTION_LIMIT).map((row) => ({
+    path: `${prefix}${row.path}`,
+    folder: row.folder,
+    positions: row.positions.map((pos) => pos + prefix.length),
+    ...(rootMeta ?? {}),
+  }))
+}
+
+/**
+ * The rows for a mention's query, or none while no mention is typed. The project's files are
+ * listed again as each mention starts, and while it is open, so files made since show up.
+ * Multi-folder projects search across every available folder in parallel.
+ */
+export function useMentionList(
+  sessionId: string,
+  projectPath: string | null,
+  query: string | null,
+  browseMode = false,
+  browseFolder: MentionBrowseFolder | null = null,
+): MentionList {
+  const projects = useProjectsStore((s) => s.projects)
+  const roots = useMemo(
+    () => (projectPath ? resolveWorkspaceRoots(projectPath, projects) : []),
+    [projectPath, projects],
+  )
+  const multiRoot = roots.length > 1
+  const rootsKey = roots.map((r) => r.path).join('\0')
+  const active = query !== null && projectPath !== null
+
+  useEffect(() => {
+    if (!active) return
+    const paths = rootsKey ? rootsKey.split('\0') : [projectPath]
+    const stops = paths.map((path) => {
+      const stop = watchFiles(path)
+      void loadFiles(path)
+      return stop
+    })
+    return () => {
+      for (const stop of stops) stop()
+    }
+  }, [active, projectPath, rootsKey])
+
+  const files = useFilesStore((s) => (active ? s.byProject[projectPath] : undefined))
+  const byProject = useFilesStore((s) => (active && multiRoot ? s.byProject : undefined))
+  // Matching tens of thousands of paths can trail the typing rather than hold it up; the rows
+  // shown are always those of the query they were matched for.
+  const typed = useDeferredValue(query)
+
+  const used = useThreadsStore(
+    useShallow((s) =>
+      !multiRoot && typed === '' && files && projectPath
+        ? usedIn(s.replicas[sessionId]?.state, projectPath, files.known)
+        : NO_PATHS,
+    ),
+  )
+  const threadState = useThreadsStore((s) =>
+    multiRoot && typed === '' ? s.replicas[sessionId]?.state : undefined,
+  )
+
+  const multiUsedRows = useMemo(() => {
+    if (!multiRoot || typed !== '' || !byProject || !threadState) return NO_ROWS
+    const sources = roots.flatMap((root) => {
+      const entry = byProject[root.path]
+      return entry ? [{ rootPath: root.path, rootLabel: root.label, known: entry.known }] : []
+    })
+    return usedMultiRootFiles(threadState, sources)
+  }, [multiRoot, typed, byProject, threadState, roots])
+
+  const matched = useMemo(() => {
+    if (!typed) return NO_ROWS
+    if (browseFolder) {
+      if (!multiRoot) {
+        return files
+          ? matchMentionsInFolder(typed, files.paths, files.folders, browseFolder.path)
+          : NO_ROWS
+      }
+      if (!byProject || !projectPath) return NO_ROWS
+      const targetRoot =
+        (browseFolder.rootPath
+          ? roots.find((r) => sameRepoPath(r.path, browseFolder.rootPath!))
+          : roots.find((r) => sameRepoPath(r.path, projectPath))) ?? roots[0]
+      if (!targetRoot) return NO_ROWS
+      const entry = byProject[targetRoot.path]
+      if (!entry) return NO_ROWS
+      return matchMentionsInFolder(typed, entry.paths, entry.folders, browseFolder.path, {
+        rootPath: targetRoot.path,
+        rootLabel: targetRoot.label,
+      })
+    }
+    if (!multiRoot) {
+      return files
+        ? matchMentions(typed, files.paths, foldersOf(files.paths, files.folders))
+        : NO_ROWS
+    }
+    if (!byProject || !projectPath) return NO_ROWS
+    const sources = roots.flatMap((root) => {
+      const entry = byProject[root.path]
+      if (!entry) return []
+      return [
+        {
+          rootPath: root.path,
+          rootLabel: root.label,
+          isCurrent: sameRepoPath(root.path, projectPath),
+          files: entry.paths,
+          folders: foldersOf(entry.paths, entry.folders),
+        },
+      ]
+    })
+    return sources.length > 0 ? matchMultiRootMentions(typed, sources) : NO_ROWS
+  }, [files, byProject, multiRoot, roots, projectPath, typed, browseFolder])
+
+  const usedRows = useMemo(
+    () =>
+      multiRoot ? multiUsedRows : used.map((path) => ({ path, folder: false, positions: [] })),
+    [multiRoot, multiUsedRows, used],
+  )
+
+  const browseRows = useMemo<MentionRow[]>(() => {
+    if (!browseMode || typed !== '') return NO_ROWS
+    if (browseFolder) {
+      if (!multiRoot) {
+        if (!files) return NO_ROWS
+        return workspaceEntriesInFolder(
+          files.paths,
+          browseFolder.path,
+          files.folders,
+          BROWSE_MENTION_LIMIT,
+        ).map((entry) => ({
+          path: entry.path,
+          folder: entry.folder,
+          positions: [],
+        }))
+      }
+      if (!byProject || !projectPath) return NO_ROWS
+      const targetRoot =
+        (browseFolder.rootPath
+          ? roots.find((r) => sameRepoPath(r.path, browseFolder.rootPath!))
+          : roots.find((r) => sameRepoPath(r.path, projectPath))) ?? roots[0]
+      if (!targetRoot) return NO_ROWS
+      const entry = byProject[targetRoot.path]
+      if (!entry) return NO_ROWS
+      return workspaceEntriesInFolder(
+        entry.paths,
+        browseFolder.path,
+        entry.folders,
+        BROWSE_MENTION_LIMIT,
+      ).map((item) => ({
+        path: item.path,
+        folder: item.folder,
+        positions: [],
+        rootPath: targetRoot.path,
+        rootLabel: targetRoot.label,
+      }))
+    }
+    if (!multiRoot) {
+      if (!files) return NO_ROWS
+      return topLevelWorkspaceEntries(files.paths, files.folders, BROWSE_MENTION_LIMIT).map(
+        (entry) => ({
+          path: entry.path,
+          folder: entry.folder,
+          positions: [],
+        }),
+      )
+    }
+    if (!byProject || !projectPath) return NO_ROWS
+    const orderedRoots = [...roots].sort((a, b) => {
+      const aCur = sameRepoPath(a.path, projectPath)
+      const bCur = sameRepoPath(b.path, projectPath)
+      return aCur === bCur ? 0 : aCur ? -1 : 1
+    })
+    const folderRows: MentionRow[] = []
+    const fileRows: MentionRow[] = []
+    for (const root of orderedRoots) {
+      const entry = byProject[root.path]
+      if (!entry) continue
+      for (const item of topLevelWorkspaceEntries(
+        entry.paths,
+        entry.folders,
+        BROWSE_MENTION_LIMIT,
+      )) {
+        const row: MentionRow = {
+          path: item.path,
+          folder: item.folder,
+          positions: [],
+          rootPath: root.path,
+          rootLabel: root.label,
+        }
+        if (item.folder) folderRows.push(row)
+        else fileRows.push(row)
+      }
+    }
+    return [...folderRows, ...fileRows].slice(0, BROWSE_MENTION_LIMIT)
+  }, [browseMode, browseFolder, typed, multiRoot, files, byProject, projectPath, roots])
+
+  const totalFiles = useMemo(() => {
+    if (!multiRoot || !byProject) return undefined
+    let count = 0
+    for (const root of roots) count += byProject[root.path]?.paths.length ?? 0
+    return count
+  }, [multiRoot, byProject, roots])
+
+  const activeFiles =
+    multiRoot && browseFolder?.rootPath && byProject
+      ? (byProject[browseFolder.rootPath] ?? files)
+      : files
+
+  // The same object while nothing changed, so the composer can tell when the list did.
+  const noProject = projectPath === null
+  return useMemo(() => {
+    const folderMeta = multiRoot ? { folderCount: roots.length, totalFiles } : {}
+    if (typed === null || noProject) {
+      return { rows: NO_ROWS, used: false, files: activeFiles, noProject, ...folderMeta }
+    }
+    if (typed === '') {
+      return browseMode
+        ? { rows: browseRows, used: false, files: activeFiles, noProject, ...folderMeta }
+        : { rows: usedRows, used: true, files: activeFiles, noProject, ...folderMeta }
+    }
+    return { rows: matched, used: false, files: activeFiles, noProject, ...folderMeta }
+  }, [
+    typed,
+    browseMode,
+    browseRows,
+    usedRows,
+    matched,
+    activeFiles,
+    noProject,
+    multiRoot,
+    roots.length,
+    totalFiles,
+  ])
+}

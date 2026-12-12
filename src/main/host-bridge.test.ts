@@ -1,0 +1,509 @@
+// 主进程通用跨机调度桥（host-bridge）单元测试：
+// 验证已配对主机列表发现、10 种跨主机操作路由、以及对旧版目标机的向后兼容降级。
+
+import { describe, expect, it, vi } from 'vitest'
+import type { AgentStatus, Project, SessionSummary } from '@shared/agent-host'
+import { PortRequestError } from '@shared/port-rpc'
+import type { HostStatus } from '@shared/remote/hosts'
+import type { SessionSnapshot } from '@shared/thread'
+import { handleHostBridgeCall, listBridgeTargets } from './host-bridge'
+
+function makeHost(overrides: Partial<HostStatus> & { id: string }): HostStatus {
+  return {
+    name: overrides.name ?? overrides.id,
+    platform: overrides.platform ?? 'linux',
+    connection: overrides.connection ?? { state: 'connected' },
+    ...overrides,
+  } as unknown as HostStatus
+}
+
+describe('main host-bridge', () => {
+  it('lists paired hosts transparently with projects, agents, load, and offline status while excluding removed/other-account hosts', async () => {
+    const hosts: HostStatus[] = [
+      makeHost({ id: 'host-online', name: 'Office Linux', platform: 'linux' }),
+      makeHost({
+        id: 'host-offline',
+        name: 'Home Mac',
+        platform: 'darwin',
+        connection: { state: 'offline' },
+      }),
+      makeHost({ id: 'host-removed', name: 'Old PC', removed: true }),
+      makeHost({
+        id: 'host-other',
+        name: 'Other User',
+        connection: { state: 'stopped', reason: 'other_account' },
+      }),
+    ]
+    const projects: Project[] = [
+      { path: '/srv/api', name: 'api', missing: false } as Project,
+      { path: '/srv/archived', name: 'archived', missing: false, archivedAt: 100 } as Project,
+      { path: '/srv/gone', name: 'gone', missing: true } as Project,
+    ]
+    const agents = [
+      {
+        id: 'claude-code',
+        name: 'Claude Code',
+        harnessId: 'claude-code',
+        harnessName: 'Claude Code',
+        signIn: 'signed_in',
+      },
+      {
+        id: 'codex',
+        name: 'Codex',
+        harnessId: 'codex',
+        harnessName: 'Codex',
+        disabled: true,
+      },
+    ] as unknown as AgentStatus[]
+    const sessions: SessionSummary[] = [
+      { id: 's1', status: 'running' } as SessionSummary,
+      { id: 's2', status: 'ready' } as SessionSummary,
+    ]
+
+    const targets = await listBridgeTargets({
+      hosts,
+      openHostIds: new Set(['host-online']),
+      callHost: async (_hostId, method) => {
+        if (method === 'projects.list') return projects
+        if (method === 'agents.list') return agents
+        if (method === 'sessions.list') return sessions
+        return null
+      },
+    })
+
+    expect(targets).toHaveLength(2)
+    expect(targets[0]).toMatchObject({
+      hostId: 'host-online',
+      name: 'Office Linux',
+      online: true,
+      self: false,
+      projects: [{ path: '/srv/api', name: 'api' }],
+      load: { workingSessions: 1 },
+    })
+    expect(targets[0]!.agents.map((a) => a.id)).toEqual(['claude-code'])
+    expect(targets[1]).toMatchObject({
+      hostId: 'host-offline',
+      name: 'Home Mac',
+      online: false,
+      projects: [],
+      agents: [],
+    })
+  })
+
+  it('degrades gracefully when calling an older target host that lacks the new tool RPCs', async () => {
+    const hosts: HostStatus[] = [makeHost({ id: 'old-host', name: 'Legacy Host' })]
+    const openHostIds = new Set(['old-host'])
+    const calls: { method: string; payload: unknown }[] = []
+
+    const legacySnapshot: SessionSnapshot = {
+      session: {
+        id: 'sess-1',
+        agentId: 'claude-code',
+        projectPath: '/srv/app',
+        acpSessionId: null,
+        status: 'ready',
+        title: 'Legacy Session',
+        config: [
+          {
+            id: 'mode',
+            name: 'Mode',
+            category: 'mode',
+            type: 'select',
+            value: 'bypassPermissions',
+            choices: [{ value: 'bypassPermissions', name: 'Full access' }],
+          },
+        ],
+        commands: [],
+        usage: null,
+        error: null,
+        turnStartedAt: null,
+        turnStartUsed: null,
+        createdAt: 1,
+        updatedAt: 2,
+        parentId: null,
+        origin: 'user',
+        subagent: null,
+        routine: null,
+        queue: [],
+        queuePaused: false,
+      },
+      entries: [
+        { kind: 'user', id: 'u1', content: [{ type: 'text', text: 'Check tests' }] },
+        { kind: 'agent', id: 'a1', markdown: 'All green!', attachments: [], streaming: false },
+      ],
+    } as unknown as SessionSnapshot
+
+    const callHost = vi.fn(async (_hostId: string, method: string, payload: unknown) => {
+      calls.push({ method, payload })
+      if (
+        method === 'sessions.toolCatalog' ||
+        method === 'sessions.toolInspect' ||
+        method === 'sessions.toolHistory' ||
+        method === 'sessions.toolSend' ||
+        method === 'sessions.toolStop'
+      ) {
+        throw new PortRequestError({ code: 'unknown_method', message: `Unknown method ${method}` })
+      }
+      if (method === 'agents.list') {
+        return [
+          {
+            id: 'claude-code',
+            name: 'Claude Code',
+            harnessId: 'claude-code',
+            harnessName: 'Claude Code',
+            signIn: 'signed_in',
+          },
+        ]
+      }
+      if (method === 'sessions.snapshot') return legacySnapshot
+      if (method === 'sessions.queue') return undefined
+      if (method === 'sessions.cancel') return undefined
+      if (method === 'sessions.create') {
+        const body = payload as Record<string, unknown>
+        if ('from' in body || 'remoteStartedBy' in body) {
+          throw new PortRequestError({
+            code: 'invalid_params',
+            message: 'unknown field remoteStartedBy',
+          })
+        }
+        return { id: 'created-legacy', title: 'Legacy' }
+      }
+      return undefined
+    })
+
+    const run = (call: Parameters<typeof handleHostBridgeCall>[0]['call']) =>
+      handleHostBridgeCall({ hosts, openHostIds, callHost, call })
+
+    // 1. list_agents 降级到 agents.list
+    const catalog = await run({ kind: 'list_agents', hostId: 'old-host' })
+    expect(catalog.ok).toBe(true)
+    if (catalog.ok) {
+      expect((catalog.data as { agents: { id: string }[] }).agents[0]?.id).toBe('claude-code')
+    }
+
+    // 2. inspect_session 降级到 sessions.snapshot
+    const inspected = await run({
+      kind: 'inspect_session',
+      hostId: 'old-host',
+      sessionId: 'sess-1',
+    })
+    expect(inspected.ok).toBe(true)
+    if (inspected.ok) {
+      expect(inspected.data).toMatchObject({
+        lastReply: 'All green!',
+        mode: { id: 'bypassPermissions', name: 'Full access' },
+      })
+    }
+
+    // 3. read_history 降级到 sessions.snapshot
+    const history = await run({
+      kind: 'read_history',
+      hostId: 'old-host',
+      sessionId: 'sess-1',
+    })
+    expect(history.ok).toBe(true)
+    if (history.ok) {
+      expect((history.data as { text: string }[])[0]?.text).toContain('All green!')
+    }
+
+    // 4. send_session 降级到 sessions.queue
+    const sent = await run({
+      kind: 'send_session',
+      hostId: 'old-host',
+      sessionId: 'sess-1',
+      text: 'follow up',
+      now: true,
+    })
+    expect(sent.ok).toBe(true)
+    if (sent.ok) {
+      expect(sent.data).toMatchObject({ delivered: 'queued' })
+    }
+
+    // 5. stop_session 降级到 sessions.cancel
+    const stopped = await run({
+      kind: 'stop_session',
+      hostId: 'old-host',
+      sessionId: 'sess-1',
+      cascade: true,
+    })
+    expect(stopped.ok).toBe(true)
+    if (stopped.ok) {
+      expect(stopped.data).toMatchObject({ stoppedTurn: true })
+    }
+
+    // 6. create_session 剥离旧版不认识的 from / remoteStartedBy 后重试成功
+    const created = await run({
+      kind: 'create_session',
+      hostId: 'old-host',
+      params: {
+        agentId: 'claude-code',
+        projectPath: '/srv/app',
+        prompt: [{ type: 'text', text: 'hello' }],
+        from: { sessionId: 's0', title: 'Origin', hostId: 'h0', hostName: 'Mac' },
+        remoteStartedBy: { hostId: 'h0', hostName: 'Mac', sessionId: 's0' },
+      },
+    })
+    expect(created.ok).toBe(true)
+    expect(calls.filter((c) => c.method === 'sessions.create')).toHaveLength(2)
+
+    // 7. 目标主机离线直接返回 offline 错误
+    const offline = await handleHostBridgeCall({
+      hosts,
+      openHostIds: new Set(),
+      callHost,
+      call: { kind: 'list_sessions', hostId: 'old-host' },
+    })
+    expect(offline.ok).toBe(false)
+    if (!offline.ok) expect(offline.code).toBe('offline')
+  })
+
+  it('路由 mark_session_read 到 sessions.toolMarkRead，透传 conflict，并对旧版主机执行安全降级', async () => {
+    const hosts: HostStatus[] = [
+      makeHost({ id: 'new-host', name: 'New Host', platform: 'linux' }),
+      makeHost({ id: 'old-host', name: 'Old Host', platform: 'linux' }),
+    ]
+    const openHostIds = new Set(['new-host', 'old-host'])
+    const markedUnreadCalls: unknown[] = []
+
+    const callHost = vi.fn(async (hostId: string, method: string, payload: unknown) => {
+      if (hostId === 'new-host' && method === 'sessions.toolMarkRead') {
+        const { sessionId } = payload as { sessionId: string }
+        if (sessionId === 'waiting-1') {
+          throw new PortRequestError({ code: 'conflict', message: 'waiting for permission' })
+        }
+        return { cleared: true, attention: 'none', when: 'now' }
+      }
+      if (hostId === 'old-host' && method === 'sessions.toolMarkRead') {
+        throw new PortRequestError({
+          code: 'unknown_method',
+          message: 'Unknown method sessions.toolMarkRead',
+        })
+      }
+      if (hostId === 'old-host' && method === 'sessions.list') {
+        return [
+          {
+            id: 'old-unread',
+            title: 'Unread',
+            origin: 'user',
+            status: 'ready',
+            attention: 'unread',
+            permissionCount: 0,
+          },
+          {
+            id: 'old-read',
+            title: 'Read',
+            origin: 'user',
+            status: 'ready',
+            attention: 'none',
+            permissionCount: 0,
+          },
+          {
+            id: 'old-waiting',
+            title: 'Waiting',
+            origin: 'user',
+            status: 'awaiting_permission',
+            attention: 'permission',
+            permissionCount: 1,
+          },
+          {
+            id: 'old-error',
+            title: 'Errored',
+            origin: 'user',
+            status: 'failed',
+            attention: 'error',
+            permissionCount: 0,
+          },
+          {
+            id: 'old-bot-main',
+            title: 'Bot',
+            origin: 'bot_main',
+            status: 'ready',
+            attention: 'unread',
+            permissionCount: 0,
+          },
+        ]
+      }
+      if (hostId === 'old-host' && method === 'sessions.markUnread') {
+        markedUnreadCalls.push(payload)
+        return undefined
+      }
+      return undefined
+    })
+
+    const run = (hostId: string, sessionId: string) =>
+      handleHostBridgeCall({
+        hosts,
+        openHostIds,
+        callHost,
+        call: { kind: 'mark_session_read', hostId, sessionId },
+      })
+
+    // 新版主机走 sessions.toolMarkRead 并正确透传 conflict。
+    expect(await run('new-host', 'sess-1')).toEqual({
+      ok: true,
+      data: { cleared: true, attention: 'none', when: 'now' },
+    })
+    expect(await run('new-host', 'waiting-1')).toEqual({
+      ok: false,
+      code: 'conflict',
+      message: 'waiting for permission',
+    })
+
+    // 旧版主机：仅对 unread 调用 sessions.markUnread(false)，已读幂等，待审批/错误/bot_main 均被安全拦截。
+    expect(await run('old-host', 'old-unread')).toEqual({
+      ok: true,
+      data: { cleared: true, attention: 'none', when: 'now' },
+    })
+    expect(await run('old-host', 'old-read')).toEqual({
+      ok: true,
+      data: { cleared: false, attention: 'none', when: 'now' },
+    })
+    const oldWaiting = await run('old-host', 'old-waiting')
+    expect(oldWaiting.ok).toBe(false)
+    if (!oldWaiting.ok) expect(oldWaiting.code).toBe('conflict')
+
+    const oldError = await run('old-host', 'old-error')
+    expect(oldError.ok).toBe(false)
+    if (!oldError.ok) expect(oldError.code).toBe('failed')
+
+    const oldBotMain = await run('old-host', 'old-bot-main')
+    expect(oldBotMain.ok).toBe(false)
+    if (!oldBotMain.ok) expect(oldBotMain.code).toBe('failed')
+
+    const oldMissing = await run('old-host', 'does-not-exist')
+    expect(oldMissing.ok).toBe(false)
+    if (!oldMissing.ok) expect(oldMissing.code).toBe('not_found')
+
+    expect(markedUnreadCalls).toEqual([{ sessionId: 'old-unread', unread: false }])
+  })
+
+  it('路由 unarchive_session 到 sessions.unarchive，支持幂等、保护 bot_main 并兼容旧版主机降级 (#4647)', async () => {
+    const hosts: HostStatus[] = [
+      makeHost({ id: 'new-host', name: 'New Host', platform: 'linux' }),
+      makeHost({ id: 'old-host', name: 'Old Host', platform: 'linux' }),
+    ]
+    const openHostIds = new Set(['new-host', 'old-host'])
+    const unarchiveCalls: { hostId: string; sessionId: string }[] = []
+
+    const newSummaries: Record<
+      string,
+      {
+        id: string
+        origin: string
+        parentId: string | null
+        archivedAt: number | null
+      }
+    > = {
+      'arch-1': { id: 'arch-1', origin: 'user', parentId: null, archivedAt: 100 },
+      'active-1': { id: 'active-1', origin: 'user', parentId: null, archivedAt: null },
+      'bot-main-arch': { id: 'bot-main-arch', origin: 'bot_main', parentId: null, archivedAt: 100 },
+      'child-under-bot-main': {
+        id: 'child-under-bot-main',
+        origin: 'bot_work',
+        parentId: 'bot-main-arch',
+        archivedAt: null,
+      },
+      'child-under-user': {
+        id: 'child-under-user',
+        origin: 'user',
+        parentId: 'arch-1',
+        archivedAt: null,
+      },
+      'sub-1': { id: 'sub-1', origin: 'subagent', parentId: 'active-1', archivedAt: 100 },
+    }
+
+    const callHost = vi.fn(async (hostId: string, method: string, payload: unknown) => {
+      if (hostId === 'new-host' && method === 'sessions.toolInspect') {
+        const { sessionId } = payload as { sessionId: string }
+        const found = newSummaries[sessionId]
+        if (!found) {
+          throw new PortRequestError({
+            code: 'not_found',
+            message: `Session ${sessionId} not found.`,
+          })
+        }
+        return {
+          summary: found,
+          lastReply: null,
+          mode: null,
+          choices: { model: null, effort: null },
+          held: false,
+        }
+      }
+      if (hostId === 'old-host' && method === 'sessions.toolInspect') {
+        throw new PortRequestError({
+          code: 'unknown_method',
+          message: 'Unknown method sessions.toolInspect',
+        })
+      }
+      if (hostId === 'old-host' && method === 'sessions.list') {
+        return [
+          { id: 'old-arch', origin: 'user', parentId: null, archivedAt: 200 },
+          { id: 'old-active', origin: 'user', parentId: null, archivedAt: null },
+          { id: 'old-bot-main', origin: 'bot_main', parentId: null, archivedAt: 200 },
+        ]
+      }
+      if (method === 'sessions.unarchive') {
+        const { sessionId } = payload as { sessionId: string }
+        if (sessionId === 'old-missing' || (hostId === 'new-host' && !newSummaries[sessionId])) {
+          throw new PortRequestError({ code: 'not_found', message: 'Session not found' })
+        }
+        unarchiveCalls.push({ hostId, sessionId })
+        return undefined
+      }
+      return undefined
+    })
+
+    const run = (hostId: string, sessionId: string) =>
+      handleHostBridgeCall({
+        hosts,
+        openHostIds,
+        callHost,
+        call: { kind: 'unarchive_session', hostId, sessionId },
+      })
+
+    // 新版主机：已归档正常恢复，未归档幂等不发 unarchive RPC，随父归档的子会话也会触发恢复。
+    expect(await run('new-host', 'arch-1')).toEqual({ ok: true, data: { unarchived: true } })
+    expect(await run('new-host', 'active-1')).toEqual({ ok: true, data: { unarchived: false } })
+    expect(await run('new-host', 'child-under-user')).toEqual({
+      ok: true,
+      data: { unarchived: true },
+    })
+
+    // 禁止恢复 bot_main 或位于已归档 bot_main 下的子会话；subagent 与不存在的会话返回 not_found。
+    const botMainDenied = await run('new-host', 'bot-main-arch')
+    expect(botMainDenied.ok).toBe(false)
+    if (!botMainDenied.ok) expect(botMainDenied.code).toBe('failed')
+
+    const underBotMainDenied = await run('new-host', 'child-under-bot-main')
+    expect(underBotMainDenied.ok).toBe(false)
+    if (!underBotMainDenied.ok) expect(underBotMainDenied.code).toBe('failed')
+
+    const subagentMissing = await run('new-host', 'sub-1')
+    expect(subagentMissing.ok).toBe(false)
+    if (!subagentMissing.ok) expect(subagentMissing.code).toBe('not_found')
+
+    const missingNew = await run('new-host', 'missing-1')
+    expect(missingNew.ok).toBe(false)
+    if (!missingNew.ok) expect(missingNew.code).toBe('not_found')
+    // 新版主机 sessions.toolInspect 返回会话不存在时，不应误判为旧版主机而回落 sessions.list。
+    expect(callHost).not.toHaveBeenCalledWith('new-host', 'sessions.list', expect.anything())
+
+    // 旧版主机：缺少 sessions.toolInspect 时自动降级 sessions.list + sessions.unarchive。
+    expect(await run('old-host', 'old-arch')).toEqual({ ok: true, data: { unarchived: true } })
+    expect(await run('old-host', 'old-active')).toEqual({ ok: true, data: { unarchived: false } })
+    const oldBotMainDenied = await run('old-host', 'old-bot-main')
+    expect(oldBotMainDenied.ok).toBe(false)
+    if (!oldBotMainDenied.ok) expect(oldBotMainDenied.code).toBe('failed')
+
+    const oldMissing = await run('old-host', 'old-missing')
+    expect(oldMissing.ok).toBe(false)
+    if (!oldMissing.ok) expect(oldMissing.code).toBe('not_found')
+
+    expect(unarchiveCalls).toEqual([
+      { hostId: 'new-host', sessionId: 'arch-1' },
+      { hostId: 'new-host', sessionId: 'child-under-user' },
+      { hostId: 'old-host', sessionId: 'old-arch' },
+    ])
+  })
+})

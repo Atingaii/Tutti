@@ -1,0 +1,2551 @@
+/* Color tokens: every color, line and shadow color in the renderer, and the only file that may
+   hold color literals (tools/lint/color-literals.mjs enforces it). Light values sit on :root,
+   dark ones on [data-theme='dark'] and, until the settings set the theme, under
+   prefers-color-scheme: dark. The two dark blocks must stay identical (tools/lint/contrast.mjs
+   checks it). */
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* The desk is the window behind everything; the main column and the panes are sheets on it. */
+  --bg-app: #ffffff;
+  --bg-sidebar: #f8f8f8;
+  --tutti-paper: #fbf8f3;
+  --tutti-mark: #fa4626;
+  --tutti-link: #bb351c;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f4f4f5;
+  /* A system notification in Settings › Notifications, as the menu bar draws one. */
+  --bg-tray: #f7f8fa;
+  /* Inline code: the fox, muted, on a faint fox ground. */
+  --bg-code-inline: rgb(242 88 27 / 10%);
+  --code-inline: #a8431c;
+  --bg-code-block: #f5f5f7;
+  --code-block-ring: none;
+  --bg-hover: rgb(0 0 0 / 4%);
+  /* Pressed, and a highlighted menu item. */
+  --bg-selected: rgb(0 0 0 / 6%);
+  /* A selected row and the chosen segment: lifted toward the reader, never darker. */
+  --bg-raised: #ffffff;
+  /* Segmented controls: recessed track with a raised cap for the active option. */
+  --segment-track: rgb(0 0 0 / 5.5%);
+  --segment-track-border: rgb(0 0 0 / 6%);
+  --segment-thumb: #ffffff;
+  --segment-thumb-border: rgb(0 0 0 / 8%);
+  --segment-thumb-highlight: transparent;
+  --segment-thumb-shadow:
+    0 0 0 0.5px var(--segment-thumb-border), 0 1px 2px rgb(0 0 0 / 8%), 0 1px 1px rgb(0 0 0 / 5%);
+  --segment-text: rgb(0 0 0 / 60%);
+  --segment-text-hover: rgb(0 0 0 / 80%);
+  --segment-text-active: rgb(0 0 0 / 92%);
+  --segment-icon: rgb(0 0 0 / 48%);
+  --segment-wash: rgb(0 0 0 / 3.5%);
+  --segment-fill: rgb(0 0 0 / 7%);
+
+  --border-default: rgb(0 0 0 / 10%);
+  --border-subtle: rgb(0 0 0 / 6%);
+  /* One step past border-default: an unchecked control, a link's underline, a hovered field. */
+  --border-strong: rgb(0 0 0 / 16%);
+  /* session: the thread and its header, in affectUI's stepped inks over the sheet. */
+  --thread-ink: rgb(0 0 0 / 88%);
+  --thread-text: var(--shell-row);
+  --thread-prose: var(--shell-row);
+  --thread-quiet: rgb(0 0 0 / 58%);
+  --thread-muted: rgb(0 0 0 / 52%);
+  --thread-faint: rgb(0 0 0 / 42%);
+  --thread-shimmer: rgb(255 255 255 / 82%);
+  --thread-chip: var(--bg-hover);
+  --thread-hover: rgb(0 0 0 / 3%);
+  --thread-line: var(--border-subtle);
+  --thread-line-strong: rgb(0 0 0 / 10%);
+  --thread-card: color-mix(in srgb, var(--bg-surface) 57.5%, var(--bg-app));
+  /* The fox orange of the running turn: its dots, the answer's caret, the step at work. */
+  --thread-fox: var(--send);
+  --thread-fox-halo: color-mix(in srgb, var(--thread-fox) 18%, transparent);
+  /* The timeline under a run's line: its rail and the dots of finished steps. */
+  --thread-rail: color-mix(in srgb, var(--control-on) 50%, var(--bg-app));
+  --thread-add: var(--ansi-green);
+  --thread-del: #dc2626;
+  --thread-done: #22a06b;
+  --thread-card-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 6%), 0 1px 1px -1px rgb(0 0 0 / 10%), 0 1px 2px 0 rgb(0 0 0 / 5%);
+  --thread-float-shadow: 0 0 0 0.5px rgb(0 0 0 / 10%), 0 6px 16px -6px rgb(0 0 0 / 20%);
+  --thread-pill-shadow: 0 6px 16px -6px rgb(0 0 0 / 30%);
+  /* The first Mod+Q's HUD: dark glass in every mode, its countdown the dark mode's control blue. */
+  --hud-bg: rgb(30 30 32 / 78%);
+  --hud-edge: transparent;
+  --hud-shadow: inset 0 0 0 0.5px var(--hud-edge), 0 12px 32px -8px rgb(0 0 0 / 35%);
+  --hud-ink: #ffffff;
+  --hud-text: rgb(255 255 255 / 78%);
+  --hud-key: rgb(255 255 255 / 14%);
+  --hud-key-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 18%), 0 1px 0 rgb(0 0 0 / 25%);
+  --hud-countdown: rgb(91 154 255 / 42%);
+  /* The menu bar panel: F4 Kettu Ice Flat snowfield palette for customizable widgets, switches,
+     built-in Add drawer, live-squeeze drag ghost and tooltips. */
+  --tray-sheet: #ffffff;
+  --tray-hairline: rgb(20 26 51 / 8.5%);
+  --tray-divider: rgb(20 26 51 / 7%);
+  --tray-tile-bg: #f3f6fa;
+  --tray-tile-hover: #eaeff6;
+  --tray-tile-press: #e1e9f3;
+  --tray-tile-on-bg: #e8f0fe;
+  --tray-tile-on-hover: #dde9fd;
+  --tray-tile-on-press: #d2e2fc;
+  --tray-warn-bg: #fef5e5;
+  --tray-warn-hover: #fcecd1;
+  --tray-warn-ink: #b4690e;
+  --tray-danger-bg: #fdeeee;
+  --tray-danger-hover: #fbdede;
+  --tray-ink: #141a33;
+  --tray-ink-2: rgb(20 26 51 / 70%);
+  --tray-ink-3: rgb(20 26 51 / 50%);
+  --tray-on-solid: #ffffff;
+  --tray-accent: #2f6fe4;
+  --tray-accent-soft: rgb(47 111 228 / 12%);
+  --tray-fox: #f2581b;
+  --tray-fox-soft: rgb(242 88 27 / 11%);
+  --tray-bar-idle: rgb(20 26 51 / 12%);
+  --tray-bar-peak: #f2581b;
+  --tray-pos: #1f9d63;
+  --tray-danger: #d8423b;
+  --tray-drawer-bg: #f7f9fc;
+  --tray-badge-ring: #f3f6fa;
+  --tray-skel-a: rgb(20 26 51 / 6%);
+  --tray-skel-b: rgb(20 26 51 / 11%);
+  --tray-tip-bg: #141a33;
+  --tray-tip-ink: #f2f5fc;
+  --tray-tip-border: rgb(255 255 255 / 14%);
+  --tray-tip-shadow: 0 12px 28px rgb(10 14 30 / 32%);
+  --tray-remove-bg: rgb(20 26 51 / 14%);
+  --tray-gear-hover: rgb(20 26 51 / 8%);
+  --tray-resize-shadow: 0 1px 3px rgb(20 26 51 / 12%);
+  --tray-ghost-shadow: 0 14px 28px -6px rgb(20 26 51 / 28%);
+
+  /* The sidebar rows' color (--shell-row) as it shows on the page: every primary text. */
+  --text-primary: #383838;
+  /* A step darker: the ink fills (tooltips, badges) and the data grays mixed from it. */
+  --fill-ink: #1f1f1f;
+  --text-secondary: #5c5c5c;
+  --text-tertiary: #686868;
+  --text-placeholder: #686868;
+  --text-disabled: #949494;
+  --icon-default: #636363;
+
+  /* Waiting: the fox orange, darkened for text; the dot keeps the brand's own. */
+  --attention: #c2410c;
+  --attention-dot: #fa5615;
+  /* How strongly a card waiting on the user draws its fox ring and halo; it keeps no halo. */
+  --attention-ring-strength: 30%;
+  --attention-halo-strength: 0%;
+  --danger: #ac3b2d;
+  --destructive-ring-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  --success: #2e7550;
+  --merged: #6f4c8e;
+  /* The dot on an added agent's mark, in the color chosen for it in Settings › Agents. */
+  --agent-teal: #2f8f83;
+  --agent-violet: #7a5cc0;
+  --agent-amber: #b07a12;
+  --agent-rose: #c0466c;
+  --agent-green: #4b8a39;
+  --agent-slate: #66707e;
+  /* Preset colors for custom project icons in the sidebar and project pickers. */
+  --project-icon-red: #cf4237;
+  --project-icon-orange: #d45e16;
+  --project-icon-yellow: #b07908;
+  --project-icon-green: #2a854e;
+  --project-icon-blue: #246fd1;
+  --project-icon-purple: #7a56c4;
+  --project-icon-pink: #c44474;
+  --project-icon-slate: #626d7c;
+  /* 默认项目文件夹图标的双蓝色值（与 iOS / Android ProjectFolderMark 保持一致）。 */
+  --project-folder-tab: #1a8cf0;
+  --project-folder-body: #45b6ff;
+  /* Soft two-tone palette tokens for Bot avatars (kept distinct from vendor logos). */
+  --bot-avatar-fox-bg: #fff0e8;
+  --bot-avatar-fox-fg: #c2410c;
+  --bot-avatar-slate-bg: #eff1f5;
+  --bot-avatar-slate-fg: #3b4656;
+  --bot-avatar-sage-bg: #eaf4ee;
+  --bot-avatar-sage-fg: #266945;
+  --bot-avatar-indigo-bg: #eef0ff;
+  --bot-avatar-indigo-fg: #3e47b8;
+  --bot-avatar-amber-bg: #fdf5e4;
+  --bot-avatar-amber-fg: #8c5c00;
+  --bot-avatar-rose-bg: #fdeef2;
+  --bot-avatar-rose-fg: #ab2e52;
+  --bot-avatar-cyan-bg: #e8f5f8;
+  --bot-avatar-cyan-fg: #146375;
+  --bot-avatar-plum-bg: #f5effa;
+  --bot-avatar-plum-fg: #6b3d96;
+  /* Bot Tasks bottom not-done dock surface, scrim and upward sheet shadow. */
+  --bot-dock-bg: color-mix(in srgb, var(--bg-subtle) 45%, var(--bg-app));
+  --bot-dock-bg-hover: color-mix(in srgb, var(--bg-subtle) 92%, var(--bg-app));
+  --bot-dock-scrim: rgb(0 0 0 / 5%);
+  --bot-dock-shadow: 0 -8px 22px rgb(0 0 0 / 7%), 0 -1px 0 var(--border-default);
+  /* The paper each origami Bot avatar is folded from, one per palette, and the fixed paints its
+     facets mix with (features/bots/bot-figure.css). The same in every theme. */
+  --bot-avatar-fox-paper: #fa5615;
+  --bot-avatar-slate-paper: #5d6e84;
+  --bot-avatar-sage-paper: #2e9e64;
+  --bot-avatar-indigo-paper: #4f5be6;
+  --bot-avatar-amber-paper: #f2a516;
+  --bot-avatar-rose-paper: #e8457a;
+  --bot-avatar-cyan-paper: #169cb8;
+  --bot-avatar-plum-paper: #9455d0;
+  --bot-figure-light: #ffffff;
+  --bot-figure-warm: #fff3c4;
+  --bot-figure-ink: #1c1b18;
+  --bot-figure-paper: #fffaf4;
+  --bot-figure-paper-2: #efe5da;
+  --bot-figure-spout: #8fb5ff;
+  --bot-figure-beak: #f5b000;
+  /* Kettu's own MCP server's tile in Settings, in the fox's orange. */
+  --brand-kettu-tile: linear-gradient(180deg, #ff7a3d, #e8540f);
+  /* Running work, in the ink's grays: blue is kept for data and code. */
+  --info: #48525f;
+  /* Amber, dark enough to read at 4.5:1 on the desk and on its tint. */
+  --warning: #936600;
+  /* Links are ink with a gray underline (thread-link), which darkens on hover. */
+  --link: #10161e;
+  --link-hover: #10161e;
+  /* The focus ring, in affectUI's blue; it draws at half strength. */
+  --focus: #0060e2;
+  /* A focused field's halo: a little fainter than the focus ring on the light page. */
+  --focus-halo-strength: 35%;
+  --selection: rgb(242 88 27 / 18%);
+  /* An edit in place, such as renaming a session. */
+  --edit-ring: #f2581b;
+  --edit-selection: rgb(242 88 27 / 18%);
+
+  /* A turn that ended abnormally, and other failure notices. */
+  --danger-tint: #faf3f2;
+  --danger-border: #f0dcd9;
+  /* Status pills: each state's color at 6% over --bg-surface. */
+  --success-tint: #eaf1ed;
+  --info-tint: #f4f5f5;
+  --warning-tint: #f9f6f0;
+  /* A hovered info pill that is a button: opaque, so the contrast check sees it. */
+  --info-tint-hover: #edeeef;
+  /* What a queued message's card darkens toward as it sits further back in the stack. */
+  --queue-back: #edf0f3;
+  /* The page under an SVG preview: white in both themes, the page an SVG is drawn for. */
+  --canvas: #ffffff;
+  /* A QR code's modules on the canvas, black in both themes so scanners read it; the dark blocks
+     leave it to this one. */
+  --canvas-ink: #000000;
+  --scrollbar-thumb: rgb(20 26 34 / 20%);
+  /* The dimmed page behind a dialog or a sheet. */
+  --scrim: rgb(16 22 30 / 30%);
+  /* Behind the media viewer, dark in both themes, since pictures read best on dark; the dark
+     blocks leave it to this one. */
+  --viewer-scrim: oklch(0.14 0 0 / 92%);
+  /* Frameless vector canvas viewer (diagrams & SVGs): follows the active theme. */
+  --viewer-canvas-scrim: rgb(255 255 255 / 96%);
+  /* Soft paper ground behind dark-stroke SVGs in dark mode (transparent in light mode). */
+  --svg-paper: transparent;
+  --svg-paper-ink: var(--text-primary);
+  --svg-paper-muted: var(--text-tertiary);
+  --svg-paper-hover: var(--bg-hover);
+  /* Diagram semantic palette for Mermaid flowcharts: soft blue primary nodes on clean surfaces. */
+  --diagram-node-bg: #ffffff;
+  --diagram-node-border: #d5dae3;
+  --diagram-primary-bg: #eef4fe;
+  --diagram-primary-border: #adc9f7;
+  --diagram-primary-ink: #164999;
+  --diagram-cluster-bg: #f7f8fa;
+  --diagram-edge: #9ca5b4;
+  --diagram-label-bg: #ffffff;
+  /* A search match marked in its text. */
+  --mark: oklch(0.88 0.14 92 / 55%);
+  /* The squares behind a transparent picture, so a dark or light one shows on either theme. */
+  --checker: rgb(20 26 34 / 5%);
+  /* macOS's keychain prompt, drawn small before it shows so the user knows it: in the system's
+     own light colors in both themes, as the user will recognize it, not the app's. */
+  --keychain-prompt: #ececec;
+  --keychain-prompt-ink: #1d1d1f;
+  --keychain-prompt-muted: #3c3c43;
+  --keychain-prompt-icon: #636366;
+  --keychain-prompt-field: #ffffff;
+  --keychain-prompt-edge: rgb(0 0 0 / 18%);
+  --keychain-prompt-shade: rgb(0 0 0 / 35%);
+  --keychain-prompt-default: #0a7aff;
+  --keychain-prompt-default-ink: #ffffff;
+  --keychain-prompt-default-ring: rgb(10 122 255 / 28%);
+  /* Drawn over a picture or a clip, the same in both themes: a clip's play button and its glyph,
+     the white of its time and bar, the shade under them, a grid's +N and a preview's Open pill. */
+  --media-control: rgb(255 255 255 / 92%);
+  --media-control-ink: #10161e;
+  --media-foreground: #ffffff;
+  --media-track: rgb(255 255 255 / 30%);
+  --media-shade: rgb(10 14 20 / 55%);
+  --media-badge: rgb(16 22 30 / 65%);
+  --media-overlay: rgb(16 22 30 / 72%);
+  /* A toast, dark in both themes; the dark blocks leave it to this one. */
+  --toast: #161c24;
+  --toast-foreground: #e9edf2;
+  /* A toast's icon by what it reports, and its quiet dismiss button. */
+  --toast-success: #7fd1a1;
+  --toast-warning: #f0a27f;
+  --toast-info: #9ab8da;
+  --toast-muted: #8a94a3;
+  --elevation-toast: 0 0 0 1px rgb(255 255 255 / 6%), 0 12px 30px -10px rgb(10 16 24 / 50%);
+  /* 悬停提示与划词悬浮条语义色：浅色保持黑底白字，暗色使用深灰浮层、柔和微亮描边与白字。 */
+  --tooltip-bg: #1f1f1f;
+  --tooltip-fg: #ffffff;
+  --tooltip-border: transparent;
+
+  /* Lightly raised: each layer is a 1 px ring (in the roles below) and a soft drop, which these
+     hold. */
+  --elevation-popover: 0 12px 28px -10px rgb(0 0 0 / 16%), 0 1px 2px rgb(0 0 0 / 5%);
+  /* The composer tray grown upward over the thread: a drop cast up, none below. */
+  --elevation-tray-pop: 0 -14px 32px -16px rgb(0 0 0 / 22%);
+  /* Secondary buttons, fields and key caps. */
+  --elevation-control: 0 1px 1px -1px rgb(0 0 0 / 10%), 0 1px 2px rgb(0 0 0 / 5%);
+  --elevation-control-hover: 0 1px 1px -1px rgb(0 0 0 / 12%), 0 1px 2px rgb(0 0 0 / 6%);
+  --elevation-card: 0 1px 1px -1px rgb(0 0 0 / 10%), 0 1px 2px rgb(0 0 0 / 5%);
+  /* The composer and a hovered card; used with the card tier. */
+  --elevation-float: 0 1px 2px rgb(0 0 0 / 5%), 0 10px 24px -10px rgb(0 0 0 / 14%);
+  /* The system notification drawn in Settings, which keeps the same shadow in either theme. */
+  --elevation-notification: 0 10px 24px -14px rgb(30 45 70 / 35%);
+  /* Under a card waiting on the user; in dark its ring alone sets it apart. */
+  --elevation-attention: 0 16px 36px -22px rgb(30 45 70 / 25%);
+  --elevation-sunk: 0 0 #0000;
+  --elevation-thumb: 0 1px 3px rgb(0 0 0 / 22%);
+  /* A selected row and the chosen segment. */
+  --elevation-raised: 0 1px 1px -1px rgb(0 0 0 / 10%), 0 1px 2px rgb(0 0 0 / 5%);
+  --elevation-dialog: 0 24px 56px -16px rgb(0 0 0 / 22%), 0 1px 2px rgb(0 0 0 / 5%);
+  --elevation-primary: 0 2px 4px rgb(0 0 0 / 10%);
+  /* A picture's faint drop under its ring, and a clip's play button over its picture. */
+  --elevation-media: 0 1px 2px rgb(16 22 30 / 5%);
+  --elevation-media-control: 0 4px 14px rgb(0 0 0 / 25%);
+  /* The top edge of a raised surface catching the light; only the primary button has one. */
+  --highlight: 0 0 #0000;
+
+  /* The primary button: its fill as gradient stops, a ring, a highlight along its top edge and its
+     label, which a theme may set. The built-in one is a flat tint of the control blue with darker
+     blue text, without an edge or a highlight. */
+  --primary-from: rgb(0 96 226 / 9%);
+  --primary-to: rgb(0 96 226 / 9%);
+  --primary-hover-from: rgb(0 96 226 / 14%);
+  --primary-hover-to: rgb(0 96 226 / 14%);
+  --primary-ring: transparent;
+  --primary-highlight: transparent;
+  --primary-foreground: #0a59cc;
+  /* White on the red of a filled destructive button. */
+  --destructive-foreground: #ffffff;
+
+  /* On, checked and chosen controls in affectUI's blue: a switch, a check box, a radio, an option
+     tile. Each reaches 3:1 on the page; the tint, which follows it, fills a chosen tile. */
+  --control-on: #0060e2;
+  --control-on-tint: color-mix(in srgb, var(--control-on) 7%, transparent);
+  /* A commented passage in the thread, at rest and while its row is pointed at, and its number:
+     blue, which no other ground behind thread text uses. The number is opaque so the passage's
+     tint does not deepen under it. */
+  --comment-mark: color-mix(in srgb, var(--control-on) 14%, transparent);
+  --comment-mark-hover: color-mix(in srgb, var(--control-on) 24%, transparent);
+  --comment-num: color-mix(in srgb, var(--control-on) 10%, var(--bg-app));
+  --comment-num-hover: color-mix(in srgb, var(--control-on) 14%, var(--bg-app));
+  --switch-on: #3c85e9;
+  /* The send button once there is something to send: the same fox in both themes, since the
+     lighter dark-theme fox leaves its white arrow under 3:1. */
+  --send: #f2581b;
+  /* The thumb is white on and off, in both themes. */
+  --switch-thumb: #ffffff;
+  /* A switch that is off. */
+  --track: #d5dae1;
+
+  /* Plan limits: under 70%, 70 to 89%, and 90% or more. */
+  --limit-ok: #2a78d6;
+  --limit-warn: #e5a000;
+  --limit-bad: #dc3f3a;
+
+  /* 套餐限额柔波液面槽（配色 1：0–49% 晴空冰川蓝 → 50–69% 钴靛紫蓝 → 70–89% 琥珀金 → 90%+ 朱红） */
+  --plan-wave-surface: #f5f6f8;
+  --plan-wave-border: rgb(15 23 42 / 8%);
+  --plan-wave-border-hover: rgb(15 23 42 / 15%);
+  --plan-wave-hi: rgb(255 255 255 / 65%);
+  --plan-wave-safe: #1a8ae8;
+  --plan-wave-safe-alt: #44b2fa;
+  --plan-wave-mid: #5c56d6;
+  --plan-wave-mid-alt: #847ef6;
+  --plan-wave-warn: #e09800;
+  --plan-wave-warn-alt: #f4b82a;
+  --plan-wave-crit: #e03e38;
+  --plan-wave-crit-alt: #f66656;
+  --plan-wave-a: 0.09;
+  --plan-wave-b: 0.21;
+  --plan-wave-back: 0.11;
+  --plan-wave-stroke: 0.36;
+  --plan-wave-crit-b: 0.27;
+  --plan-wave-crit-stroke: 0.48;
+  --plan-wave-ring: 26%;
+  --plan-wave-crit-ring: 34%;
+
+  /* The context ring: under 50% used, 50 to 79%, 80 to 94%, and 95% or more. */
+  --usage-green: #2b9a3f;
+  --usage-blue: #2a78d6;
+  --usage-orange: #d46a00;
+  --usage-red: #dc3f3a;
+  /* How strongly a ring's disc shows its pie's color under the pie. */
+  --ring-tint: 16%;
+  /* Laid over a plan ring's track for the time already passed in its window, a step darker. */
+  --ring-passed: 22%;
+
+  /* The account's avatar, a letter on a dark gradient, and the tile Kettu's mark sits on in
+     the update card: dark in both themes, with white on them. */
+  --avatar-from: #3b4552;
+  --avatar-to: #1a212a;
+  --kettu-tile: #10161e;
+  --on-fill: #ffffff;
+
+  /* Code: the six colors the syntax themes are built from, and nothing else is colored. */
+  --syntax-keyword: #8250df;
+  --syntax-string: #1a7f4b;
+  /* A shade darker than drawn, so it reaches 4.5:1 on warmer code blocks too. */
+  --syntax-number: #b05800;
+  --syntax-function: #2463c7;
+  --syntax-type: #8a6100;
+  /* Comments and line numbers, faint on purpose. */
+  --syntax-comment: #8a929c;
+  /* Diffs: a line's tint, and the stronger tint of the words that changed in it. */
+  --diff-add: rgb(26 127 75 / 9%);
+  --diff-add-word: rgb(26 127 75 / 22%);
+  --diff-del: rgb(207 34 46 / 7%);
+  --diff-del-word: rgb(207 34 46 / 20%);
+  /* Success and failure inside code, in GitHub's own green and red: diff markers and counts, a
+     passing or failing test, a command's exit code. */
+  --code-success: #1a7f4b;
+  --code-danger: #cf222e;
+
+  /* Agent marks: with the Kettu icon and the Marketplace's marks, the only brand colors in the
+     interface. */
+  --brand-claude: #d97757;
+  --brand-codex-1: #b1a7ff;
+  --brand-codex-2: #7a9dff;
+  --brand-codex-3: #3941ff;
+  --brand-opencode-frame: #17181c;
+  /* Cloudflare's orange, on the account's tile in Settings › Sharing. */
+  --brand-cloudflare: #f48120;
+  --brand-opencode-fill: #e6e5e6;
+  /* Pi keeps its three colors in both variants. */
+  --brand-pi-coral: #f09082;
+  --brand-pi-blue: #4d9abf;
+  --brand-pi-yellow: #f1be58;
+  /* OMP, Muse Code, Hermes Agent, CodeWhale and DeepSeek keep theirs in both variants too. */
+  --brand-omp-1: #ed4abf;
+  --brand-omp-2: #9b4dff;
+  --brand-omp-3: #5ad8e6;
+  --brand-muse: #5b45e0;
+  --brand-codewhale-1: #1e8fd8;
+  --brand-codewhale-2: #0b48bb;
+  --brand-deepseek: #4d6bfe;
+  --brand-antigravity-blue: #3186ff;
+  --brand-antigravity-yellow: #ffe432;
+  --brand-antigravity-red: #fc413d;
+  --brand-antigravity-green: #00b95c;
+  --brand-antigravity-amber: #fbbc04;
+  --brand-antigravity-violet: #749bff;
+  --brand-antigravity-pale-yellow: #ffee48;
+  --brand-bob-violet: #a16efb;
+  --brand-bob-blue: #0e61fa;
+  --brand-bob-body: #001d6c;
+  --brand-codebuddy-green: #32e6b9;
+  --brand-codebuddy-violet: #6c4dff;
+  --brand-cortex: #29b5e8;
+  --brand-dimcode: #70c70e;
+  --brand-dirac: #f59e0b;
+  --brand-fast-agent: #ffb52e;
+  --brand-fast-agent-tile: #082c34;
+  --brand-gemini-1: #217bfe;
+  --brand-gemini-2: #078efb;
+  --brand-gemini-3: #ac87eb;
+  --brand-gemini-4: #ee4d5d;
+  --brand-gemini-tile: #1e1e2e;
+  --brand-harn-1: #14b8a6;
+  --brand-harn-2: #40bc8d;
+  --brand-harn-3: #6bbd6f;
+  --brand-harn-4: #92ba4d;
+  --brand-harn-5: #b8b325;
+  --brand-harn-6: #d9a900;
+  --brand-harn-7: #f59e0b;
+  --brand-junie: #48e054;
+  --brand-kilo-ink: #000000;
+  --brand-kilo-tile: #ffdd00;
+  --brand-kimchi: #18181a;
+  --brand-kimchi-tile: #ff521d;
+  --brand-mistral-1: #ffaf01;
+  --brand-mistral-2: #ff8204;
+  --brand-mistral-3: #fa500f;
+  --brand-mistral-4: #e51300;
+  --brand-mistral-5: #c4001d;
+  --brand-poolside: #4137ff;
+  --brand-qwen: #082dff;
+  --brand-agoragentic: #e8613a;
+  --brand-agoragentic-core: #0c1222;
+  --brand-amp-tile-1: #2c3a2a;
+  --brand-amp-tile-2: #13261c;
+  --brand-amp-tile-3: #071c17;
+  --brand-amp-tile-4: #061615;
+  --brand-amp-ink: #dfdfc1;
+  --brand-corust: #f74c00;
+  --brand-deepagents: #7fc8ff;
+  --brand-deepagents-tile: #161f34;
+  --brand-kimi: #1783ff;
+  --brand-minimax-1: #0071ff;
+  --brand-minimax-2: #00b2ff;
+  --brand-minimax-3: #00e0ff;
+  --brand-minimax-glow: #b0fbff;
+  --brand-nova-1: #6b46c1;
+  --brand-nova-2: #8b5cf6;
+  --brand-nova-3: #4f46e5;
+  --brand-nova-arrow-1: #a78bfa;
+  --brand-nova-arrow-2: #6366f1;
+  --brand-nova-core: #e0e7ff;
+  --brand-sigit-tile-1: #ffffff;
+  --brand-sigit-tile-2: #808080;
+  --brand-sigit-tile-3: #020202;
+  --brand-sigit-line: #b8472e;
+  --brand-sigit-glow: #ff8759;
+  --brand-sigit-ink: #ffffff;
+  --brand-sigit-shadow: #000000;
+  --brand-stakpak: #1883a0;
+  --brand-xiaomi: #ff6900;
+  --brand-nvidia: #639e00;
+  --brand-tencent-blue: #0055e9;
+  --brand-tencent-cyan: #00bcff;
+  --brand-tencent-ice: #a8dff5;
+  --brand-tencent-sheen: #ececee;
+  --brand-subq-yellow: #eab308;
+  --brand-subq-blue: #0834bc;
+  --brand-subq-gray: #888888;
+  --brand-subq-orange: #eb521e;
+  --brand-subq-green: #3f7d31;
+  /* The marks of the services the Marketplace features, in Simple Icons' colors in both variants:
+     a tile in the brand's color under a light mark, or the mark alone in its color. */
+  --brand-tile-ink: #ffffff;
+  --brand-github: #171717;
+  --brand-linear: #5e6ad2;
+  --brand-sentry: #362d59;
+  --brand-stripe: #635bff;
+  --brand-vercel: #000000;
+  --brand-supabase: #3ecf8e;
+  --brand-supabase-tile: #1c1c1c;
+  --brand-playwright: #2ead33;
+  --brand-jira: #0052cc;
+  --brand-postgresql: #4169e1;
+  --brand-figma-red: #f24e1e;
+  --brand-figma-coral: #ff7262;
+  --brand-figma-violet: #a259ff;
+  --brand-figma-blue: #1abcfe;
+  --brand-figma-green: #0acf83;
+  --brand-chrome: #4285f4;
+  --brand-chrome-red: #ea4335;
+  --brand-chrome-yellow: #fbbc05;
+  --brand-chrome-green: #34a853;
+  --brand-chrome-blue: #1a73e8;
+  --brand-chrome-ring: #ffffff;
+  --brand-gitlab: #fc6d26;
+  --brand-clickhouse: #ffcc01;
+  --brand-clickhouse-tile: #151515;
+  --brand-airtable: #18bfff;
+  --brand-zapier: #ff4f00;
+  --brand-todoist: #e44332;
+  --brand-miro: #050038;
+  --brand-miro-tile: #ffd02f;
+  --brand-webflow: #146ef5;
+  --brand-canva: #00c4cc;
+  --brand-slack: #4a154b;
+  --brand-asana: #f06a6a;
+  --brand-firebase: #dd2c00;
+  --brand-mongodb: #47a248;
+  --brand-discord: #5865f2;
+  /* The Marketplace's tiles for what has no mark of its own: a white glyph on one of these. */
+  --tile-ink: #ffffff;
+  --tile-pdf: #e5484d;
+  --tile-word: #2b579a;
+  --tile-excel: #217346;
+  --tile-powerpoint: #d24726;
+  --tile-teal: #14b8a6;
+  --tile-violet: #8b5cf6;
+  --tile-emerald: #059669;
+  --tile-slate: #64748b;
+  --tile-cyan: #06b6d4;
+  --tile-sky: #0ea5e9;
+  --tile-amber: #f59e0b;
+  --tile-pink: #ec4899;
+
+  /* Artifact kinds: each one's color, as file type icons carry it, and its tint, used only on the
+     kind's icon and on the ground of its tile and thumbnail. */
+  --kind-web: #2d6e7e;
+  --kind-web-tint: #e6f2f4;
+  --kind-canvas: #7653c9;
+  /* The dots of a canvas's ground in the artifact viewer. */
+  --canvas-dot: #d2d2d6;
+  /* The canvas viewer's stage, and the hairline and lift of a frame on it. */
+  --canvas-stage: var(--bg-app);
+  --canvas-frame-shadow:
+    0 0 0 1px rgb(17 17 20 / 10%), 0 1px 2px rgb(0 0 0 / 5%), 0 6px 16px rgb(0 0 0 / 5%);
+  --canvas-frame-lift: 0 8px 22px rgb(0 0 0 / 8%);
+  --kind-canvas-tint: #f1edfb;
+  --kind-document: #2f6bd1;
+  --kind-document-tint: #e8f0fc;
+  --kind-slides: #c65a14;
+  --kind-slides-tint: #fcefe5;
+  --kind-sheet: #1f7a4d;
+  --kind-sheet-tint: #e5f3eb;
+  /* The glow behind an artifact card's page: each kind's light color, faint in light and none in
+     dark, where it muddied the page. */
+  --kind-web-glow: #6cc0d2;
+  --kind-canvas-glow: #a88beb;
+  --kind-document-glow: #7fa9f2;
+  --kind-slides-glow: #f2a066;
+  --kind-sheet-glow: #74cf9c;
+  --artifact-glow: 0.34;
+  --artifact-glow-hover: 0.5;
+  --artifact-card-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 12px 32px rgb(0 0 0 / 6%);
+  --artifact-card-shadow-hover: 0 1px 2px rgb(0 0 0 / 6%), 0 16px 36px rgb(0 0 0 / 9%);
+  --artifact-page-lift:
+    0 0 0 0.5px rgb(0 0 0 / 10%), 0 10px 22px -8px rgb(0 0 0 / 18%), 0 2px 4px -1px rgb(0 0 0 / 6%);
+  /* A card open beside the thread, pressed into the page; and the earlier sheet an update's new
+     page lies on, faint behind it. */
+  --artifact-card-pressed: inset 0 1px 2px rgb(0 0 0 / 6%);
+  --artifact-sheet-behind: 0.55;
+
+  /* Usage charts: each agent's series, and the empty day the heatmap deepens from. */
+  --agent-opencode: oklch(0.6 0 0);
+  /* Pi's yellow mixed 86% with the light surface, as Claude Code's and Codex's series are. */
+  --agent-pi: oklch(0.852 0.114 83.4);
+  --agent-other: oklch(0.8 0 0);
+  /* How far each further agent of one harness moves its series' lightness, away from the card. */
+  --agent-step: -0.16;
+  --heat-0: rgb(20 26 34 / 5.5%);
+  /* How much of the heat hue each step lays over the card, and how far the top step goes past
+     the hue toward the text. */
+  --heat-step-1: 16%;
+  --heat-step-2: 36%;
+  --heat-step-3: 62%;
+  --heat-step-4: 7%;
+
+  /* What fills the context, by source: messages, memory files, system tools and MCP tools in
+     the data colors, then grays for fixed costs and the reserved buffer. */
+  --context-1: #2a78d6;
+  --context-2: #eb6834;
+  --context-3: #1baf7a;
+  --context-4: #eda100;
+  --context-5: #7e8792;
+  --context-6: #a3aab3;
+  --context-7: #c5cad1;
+
+  /* Terminal, read by xterm.js: sixteen colors toned to read on white. */
+  --ansi-black: #222222;
+  --ansi-red: #c4352b;
+  --ansi-green: #16a34a;
+  --ansi-yellow: #b25b0c;
+  --ansi-blue: #2f5d9c;
+  --ansi-magenta: #5b5bd6;
+  --ansi-cyan: #1988b4;
+  --ansi-white: #5c616a;
+  --ansi-bright-black: #737780;
+  --ansi-bright-red: #d4473c;
+  --ansi-bright-green: #3a9160;
+  --ansi-bright-yellow: #b07c00;
+  --ansi-bright-blue: #3d72b8;
+  --ansi-bright-magenta: #a24f98;
+  --ansi-bright-cyan: #358597;
+  --ansi-bright-white: #8c919b;
+
+  /* The main area and the panes are sheets on the desk: a ring and a long, soft drop. */
+  --elevation-sheet: 0 0 #0000;
+  /* An artifact's page in its tray and on its canvas: a hairline, stronger when lifted, over a
+     soft drop; the canvas draws its own hairline at every zoom, so it takes the drop alone. */
+  --elevation-page-drop: 0 4px 14px -6px rgb(0 0 0 / 12%);
+  --elevation-page: 0 0 0 1px var(--border-default), var(--elevation-page-drop);
+  --elevation-page-lift: 0 0 0 1px var(--border-strong);
+
+  /* panes: the side panel's terminal, browser, devices and files. The terminal's prompt colors
+     above, the fox that marks an agent at work there, the running and changed marks. */
+  --terminal-selection-tint: rgb(242 88 27 / 22%);
+  --terminal-selection-inactive: rgb(0 0 0 / 10%);
+  --terminal-scrollbar: rgb(0 0 0 / 16%);
+  --terminal-scrollbar-hover: rgb(0 0 0 / 32%);
+  --terminal-scrollbar-active: rgb(0 0 0 / 46%);
+  --terminal-match: #fde68a;
+  --terminal-match-fg: #1c1917;
+  --terminal-match-active: #f2581b;
+  --terminal-match-active-fg: #ffffff;
+  --pane-fox: var(--send);
+  /* An icon at rest in a pane's head and the session's pane buttons, as affectUI's shell draws it. */
+  --pane-muted: rgb(0 0 0 / 52%);
+  --pane-live: #22a06b;
+  --pane-modified: var(--ansi-yellow);
+  --pane-added: var(--ansi-green);
+  --pane-phone: #0d0d0f;
+  --pane-phone-edge: #2a2a2e;
+  /* Who uses a tab of the side panel: the agent, a step it asks of the user, the user who took it
+     over. Hues are picked so every pair stays apart on the tab's tint. */
+  --pane-agent: #f2581b;
+  --pane-agent-ink: #b33f0e;
+  --pane-asks: #a855f7;
+  --pane-asks-ink: #7e22ce;
+  --pane-you: #0ea5e9;
+  --pane-you-ink: #0369a1;
+  /* The side panel's and the bottom dock's tabs: bare on the row, the selected one a card. */
+  --pane-tab-hover: var(--bg-hover);
+  --pane-tab-ink: var(--text-secondary);
+  --pane-tab-ink-active: var(--fill-ink);
+  --pane-tab-icon: #737378;
+  --pane-tab-icon-active: var(--text-primary);
+  --pane-tab-card: var(--bg-app);
+  --pane-tab-card-shadow:
+    0 0 0 1px var(--border-default), 0 1px 2px rgb(0 0 0 / 4%), 0 2px 4px -2px rgb(0 0 0 / 6%);
+  --pane-tab-tool-hover: rgb(0 0 0 / 6.5%);
+  --pane-tab-x-hover: rgb(0 0 0 / 9%);
+  --pane-tab-drag-shadow: 0 4px 12px -2px rgb(0 0 0 / 16%), 0 0 0 1px var(--border-default);
+
+  /* shell: the window frame, AffectUI's App Shell: its rows, cards, lines and shadows. */
+  --shell-tray: #f4f4f4;
+  /* A card a shade from the page toward the surface: white in light, #1b1b1e in dark. */
+  --shell-card: color-mix(in srgb, var(--bg-surface) 57.5%, var(--bg-app));
+  /* An inset panel in a menu card, sunk below the card in both themes. */
+  --menu-well: var(--bg-subtle);
+  --shell-line-soft: rgb(0 0 0 / 4%);
+  --shell-strong: #000000;
+  --shell-ink: rgb(0 0 0 / 88%);
+  --shell-text: var(--shell-row);
+  /* A sidebar row and its icon, and the primary text the other steps of text take. */
+  --shell-row: rgb(0 0 0 / 78%);
+  --shell-muted: rgb(0 0 0 / 52%);
+  --shell-faint: rgb(0 0 0 / 42%);
+  --shell-chip: var(--bg-hover);
+  --shell-chip-hover: rgb(0 0 0 / 6%);
+  --shell-hover: rgb(0 0 0 / 3%);
+  --shell-accent: #0060e2;
+  --shell-button: rgb(0 0 0 / 88%);
+  --shell-button-hover: rgb(0 0 0 / 78%);
+  --shell-accent-soft: rgb(0 96 226 / 8%);
+  --shell-shadow: var(--elevation-card);
+  --shell-card-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 6%), 0 1px 1px -1px rgb(0 0 0 / 10%), 0 1px 2px 0 rgb(0 0 0 / 5%);
+  --shell-card-shadow-hover:
+    0 0 0 0.5px rgb(0 0 0 / 10%), 0 2px 6px -1px rgb(0 0 0 / 8%), 0 1px 2px 0 rgb(0 0 0 / 5%);
+  --shell-frame: color-mix(in srgb, var(--bg-hover) 50%, transparent);
+  --shell-line-strong: rgb(0 0 0 / 10%);
+  --shell-edge-active: rgb(0 0 0 / 14%);
+  --shell-subtle: #fafafa;
+  --shell-disabled: #dcdcdc;
+  --shell-on-ink: #ffffff;
+  --shell-ink-hover: #3a3a3a;
+  --shell-select: rgb(0 0 0 / 5.5%);
+  /* Dark enough to read on a white card. */
+  --shell-toggle-off: #c8c8cc;
+  --shell-switch-on: rgb(0 96 226 / 76.5%);
+  --shell-logo-bg: #ffffff;
+  --shell-scrim: rgb(0 0 0 / 12%);
+  --shell-danger: #dc2626;
+  --shell-danger-hover: #c81e1e;
+  --shell-dialog-shadow:
+    inset 0 0 0 0.5px var(--shell-line-strong), 0 24px 64px -16px rgb(0 0 0 / 28%),
+    0 4px 12px rgb(0 0 0 / 6%);
+
+  /* settings: the Settings modal, over the shared modal scrim. */
+  --settings-scrim: var(--scrim);
+  --settings-drop: 0 24px 64px -16px rgb(0 0 0 / 28%), 0 4px 12px rgb(0 0 0 / 6%);
+  --settings-notify-drop: 0 8px 24px -10px rgb(0 0 0 / 25%);
+  --settings-warn-bg: rgb(217 119 6 / 10%);
+  --settings-warn-ink: #b45309;
+  --settings-term-bg: #17181c;
+  --settings-term-ink: #e6e6e6;
+  --settings-term-faint: #8a8a8a;
+  --settings-term-path: #7fa8e8;
+  --settings-term-branch: #c79bf2;
+  --settings-term-ok: #5bb98a;
+
+  /* onboarding: the first run's sky over the paper snow, the tints of its two choices (Kettu's
+     fox, self-hosted's snow), its connection lines and the shadows under its pictures. */
+  --onboarding-sky-top: #e3ecf8;
+  --onboarding-sky-mid: #edf2f9;
+  --onboarding-sky-low: #e6ebf2;
+  --onboarding-star: transparent;
+  --onboarding-fox-ink: #d9480f;
+  --onboarding-fox-tint: rgb(242 88 27 / 9%);
+  --onboarding-fox-line: rgb(242 88 27 / 14%);
+  --onboarding-snow-ink: #2d6bb0;
+  --onboarding-snow-tint: rgb(56 128 210 / 9%);
+  --onboarding-snow-line: rgb(56 128 210 / 15%);
+  --onboarding-picture-shadow: rgb(0 0 0 / 14%);
+  --onboarding-fox-shadow: rgb(120 50 10 / 16%);
+  --onboarding-glow-warm: rgb(242 88 27 / 13%);
+  --onboarding-glow-cool: rgb(0 96 226 / 4%);
+  --onboarding-wire: rgb(0 96 226 / 55%);
+  --onboarding-relay-ring: rgb(242 88 27 / 30%);
+  --onboarding-relay-glow: rgb(242 88 27 / 35%);
+  --onboarding-mask: #000000;
+
+  /* pages: Routines, Usage and Artifacts on affectUI. A routine waiting for approval in amber:
+     its text, its dot and halo, and its notice's tint and edge. */
+  --tone-amber: #b45309;
+  --tone-amber-dot: #f59e0b;
+  --tone-amber-halo: rgb(245 158 11 / 18%);
+  --tone-amber-fill: rgb(245 158 11 / 8%);
+  --tone-amber-edge: rgb(245 158 11 / 35%);
+  /* What failed: a run, a routine, a notice's tint and edge. */
+  --tone-red: #dc2626;
+  --tone-red-fill: rgb(220 38 38 / 6%);
+  --tone-red-edge: rgb(220 38 38 / 30%);
+  /* A run that succeeded, and what the prompt cache saved. */
+  --tone-green: #16a34a;
+  /* An artifact an agent is editing now: its dot and halo. */
+  --tone-editing: #22a06b;
+  --tone-editing-halo: rgb(34 160 107 / 20%);
+  /* Plan limits: a figure at 70 and at 90 percent, and the chip of a plan that could not be read. */
+  --plan-warn-text: #b77a00;
+  --plan-bad-text: #d1342f;
+  --plan-bad-chip: rgb(220 63 58 / 10%);
+  --plan-bad-chip-text: #c9302b;
+  /* The hairline a gray tray takes beside white controls, and a hover card's drop. */
+  --tray-edge: rgb(0 0 0 / 6%);
+  --hover-card-drop: 0 8px 24px -6px rgb(0 0 0 / 18%);
+  /* An artifact kind's sketch: its accent, and white on it. */
+  --sketch-accent: #2f6bff;
+  --sketch-on-accent: var(--on-fill);
+  --sketch-on-accent-soft: color-mix(in srgb, var(--on-fill) 55%, transparent);
+  --sketch-on-accent-bar: color-mix(in srgb, var(--on-fill) 60%, transparent);
+  /* Usage's multi-hue series palette for agents, models, and projects. */
+  --series-1: #2f6bff;
+  --series-2: #8b5cf6;
+  --series-3: #14b8a6;
+  --series-4: #f59e0b;
+  --series-5: #ec4899;
+  --series-6: #64748b;
+
+  /* composer: the composer's tray, popovers and menus (affectUI's Chat Composer and Model
+     Picker), New session's list, and the meters' four levels by how much is used. */
+  --composer-strong: #000000;
+  --composer-ink: rgb(0 0 0 / 88%);
+  --composer-text: var(--shell-row);
+  --composer-muted: rgb(0 0 0 / 52%);
+  --composer-faint: rgb(0 0 0 / 42%);
+  --composer-line: var(--border-subtle);
+  --composer-line-strong: rgb(0 0 0 / 10%);
+  --composer-chip: var(--bg-hover);
+  --composer-chip-hover: rgb(0 0 0 / 6%);
+  --composer-hover-fill: rgb(0 0 0 / 3%);
+  --ctx-mcp-tile: #f4f4f6;
+  --ctx-mcp-tile-ink: #45454b;
+  --ctx-mcp-tile-ring: rgb(0 0 0 / 8%);
+  --composer-card: color-mix(in srgb, var(--bg-surface) 57.5%, var(--bg-app));
+  --composer-panel: var(--bg-app);
+  --composer-pop-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 10%), 0 16px 36px -12px rgb(0 0 0 / 22%), 0 1px 2px rgb(0 0 0 / 5%);
+  /* The queued messages' tab: the composer tray's ground, so the two read as one shell. */
+  --composer-queue: #f5f5f5;
+  --composer-thumb: #ffffff;
+  --composer-thumb-shadow: 0 0 0 0.5px rgb(0 0 0 / 8%), 0 1px 2px rgb(0 0 0 / 10%);
+  --composer-meter-ok: #22a06b;
+  --composer-meter-ok-wash: rgb(34 160 107 / 16%);
+  --composer-meter-mid: #3e7bfa;
+  --composer-meter-mid-wash: rgb(62 123 250 / 16%);
+  --composer-meter-high: #e8833a;
+  --composer-meter-high-wash: rgb(232 131 58 / 18%);
+  --composer-meter-full: #e5484d;
+  --composer-meter-full-wash: rgb(229 72 77 / 16%);
+  --composer-waiting: #d9480f;
+  --composer-waiting-dot: #f2581b;
+  --composer-waiting-halo: rgb(242 88 27 / 18%);
+  /* Ultracode: its violet words and the glow under the model menu, from its crest down. */
+  --composer-ultra-text: #7c3aed;
+  --composer-ultra-shine: #e9d5ff;
+  --composer-ultra-1: #e879f9;
+  --composer-ultra-2: #8b5cf6;
+  --composer-ultra-3: #3b82f6;
+  /* The effort dial in the model menus: its face and rim, the ticks and names along its arc, the
+     ticks lit up to the level at the mark, and the lens behind the mark. */
+  --dial-face: color-mix(in srgb, var(--composer-strong) 4.5%, transparent);
+  --dial-rim: color-mix(in srgb, var(--composer-strong) 13%, transparent);
+  --dial-tick: color-mix(in srgb, var(--composer-strong) 24%, transparent);
+  --dial-tick-major: color-mix(in srgb, var(--composer-strong) 52%, transparent);
+  --dial-lit: color-mix(in srgb, var(--control-on) 62%, transparent);
+  --dial-lit-major: color-mix(in srgb, var(--control-on) 95%, transparent);
+  --dial-name: color-mix(in srgb, var(--composer-strong) 50%, transparent);
+  --dial-name-on: color-mix(in srgb, var(--composer-strong) 90%, transparent);
+  --dial-lens: color-mix(in srgb, var(--control-on) 8%, transparent);
+  /* The GitHub star card: the glow behind its Star button from its crest down, and the colors
+     flowing through its ask. */
+  --star-glow-1: color-mix(in srgb, var(--tile-amber) 85%, var(--send));
+  --star-glow-2: var(--send);
+  --star-glow-3: color-mix(in srgb, var(--send) 70%, var(--danger));
+  --star-text-amber: color-mix(in srgb, var(--tile-amber) 85%, var(--send));
+  --star-text-peach: color-mix(in srgb, var(--send) 45%, var(--tile-amber));
+
+  /* The artifact canvas: the colors its notes take, a sticky's paper and ink, the snapping guides
+     and the one ink every agent's pointer and outline share. */
+  --note-ink: #1f1f1f;
+  --note-red: #e5484d;
+  --note-orange: #f2581b;
+  --note-yellow: #e9a800;
+  --note-green: #30a46c;
+  --note-blue: #0090ff;
+  --note-violet: #7653c9;
+  --sticky-paper: #fff0b3;
+  --sticky-ink: #4d3b00;
+  --canvas-guide: #f2581b;
+  --canvas-guide-label: #c2410c;
+  --agent-ink: #171717;
+  --agent-flag: #141416;
+  --agent-flag-ink: #ffffff;
+  /* The light along a surface an agent uses: fox, amber, rose and a soft orange, turning. Dark
+     adds the light to the page under it. */
+  --control-light-1: #ff5a1f;
+  --control-light-2: #ffad33;
+  --control-light-3: #ff4d79;
+  --control-light-4: #ff8a4c;
+  --control-light-blend: normal;
+  --control-light-glow: 0.62;
+  --control-light-core: 0.42;
+  /* Floating takeover pill and held-input bubble over controlled surfaces. */
+  --control-pill-shadow:
+    0 0 0 var(--hairline) var(--border-strong), 0 6px 16px -6px rgb(0 0 0 / 16%),
+    0 2px 4px -1px rgb(0 0 0 / 6%);
+  --control-pill-shadow-hover:
+    0 0 0 var(--hairline) color-mix(in srgb, var(--fill-ink) 22%, transparent),
+    0 8px 18px -6px rgb(0 0 0 / 20%), 0 2px 5px -1px rgb(0 0 0 / 7%);
+  --control-pill-shadow-asks:
+    0 0 0 var(--hairline) var(--tone-amber-edge), 0 6px 16px -6px rgb(0 0 0 / 16%),
+    0 2px 4px -1px rgb(0 0 0 / 6%);
+  --control-bubble-shadow:
+    0 0 0 var(--hairline) var(--border-strong), 0 10px 26px -8px rgb(0 0 0 / 18%),
+    0 2px 6px -1px rgb(0 0 0 / 6%);
+
+  /* 未内置厂商图标的模型服务商首字母方块背景色。 */
+  --provider-tile-openai: #0d0d0d;
+  --provider-tile-openrouter: #6467f2;
+  --provider-tile-siliconflow: #7c3aed;
+  --provider-tile-ark: #1664ff;
+  --provider-tile-mimo: #ff6900;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+
+    --bg-app: #141416;
+    --bg-sidebar: #0e0e10;
+    --tutti-paper: #191716;
+    --tutti-mark: #fa4626;
+    --tutti-link: #ff8b71;
+    /* What floats over the page sits a step lighter than it, since shadows barely show here. */
+    --bg-surface: #212124;
+    --bg-subtle: #2a2a2d;
+    --bg-tray: #222222;
+    --bg-code-inline: rgb(255 106 43 / 14%);
+    --code-inline: #f2a27c;
+    --bg-code-block: #1b1b1f;
+    --code-block-ring: inset 0 0 0 0.5px rgb(255 255 255 / 5%);
+    --bg-hover: rgb(255 255 255 / 6%);
+    --bg-selected: rgb(255 255 255 / 8%);
+    --bg-raised: #2a2a2d;
+    /* Segmented controls: recessed well with an elevated cap so selection reads clearly in dark. */
+    --segment-track: rgb(0 0 0 / 32%);
+    --segment-track-border: rgb(255 255 255 / 9%);
+    --segment-thumb: #3f3f45;
+    --segment-thumb-border: rgb(255 255 255 / 18%);
+    --segment-thumb-highlight: rgb(255 255 255 / 12%);
+    --segment-thumb-shadow:
+      inset 0 0 0 1px var(--segment-thumb-border), inset 0 1px 0 var(--segment-thumb-highlight),
+      0 1px 2px rgb(0 0 0 / 50%);
+    --segment-text: rgb(255 255 255 / 58%);
+    --segment-text-hover: rgb(255 255 255 / 84%);
+    --segment-text-active: rgb(255 255 255 / 96%);
+    --segment-icon: rgb(255 255 255 / 50%);
+    --segment-wash: rgb(255 255 255 / 7%);
+    --segment-fill: rgb(255 255 255 / 14%);
+
+    --border-default: rgb(255 255 255 / 12%);
+    --border-subtle: rgb(255 255 255 / 8%);
+    --border-strong: rgb(255 255 255 / 18%);
+    /* session: the thread and its header. */
+    --thread-ink: rgb(255 255 255 / 90%);
+    --thread-text: var(--shell-row);
+    --thread-prose: var(--shell-row);
+    --thread-quiet: rgb(255 255 255 / 60%);
+    --thread-muted: rgb(255 255 255 / 54%);
+    --thread-faint: rgb(255 255 255 / 42%);
+    --thread-shimmer: #ffffff;
+    --thread-chip: var(--bg-hover);
+    --thread-hover: rgb(255 255 255 / 5%);
+    --thread-line: var(--border-subtle);
+    --thread-line-strong: rgb(255 255 255 / 14%);
+    --thread-card: color-mix(in srgb, var(--bg-surface) 57.5%, var(--bg-app));
+    --thread-fox: var(--send);
+    --thread-fox-halo: color-mix(in srgb, var(--thread-fox) 24%, transparent);
+    --thread-rail: color-mix(in srgb, var(--control-on) 70%, var(--bg-app));
+    --thread-add: var(--ansi-green);
+    --thread-del: #f87171;
+    --thread-done: #3fbf86;
+    --thread-card-shadow: 0 0 0 0.5px rgb(255 255 255 / 10%), 0 1px 2px rgb(0 0 0 / 40%);
+    --thread-float-shadow: 0 0 0 0.5px rgb(255 255 255 / 14%), 0 6px 16px -6px rgb(0 0 0 / 60%);
+    --thread-pill-shadow: 0 6px 16px -6px rgb(0 0 0 / 60%);
+    --hud-bg: rgb(52 52 56 / 72%);
+    --hud-edge: rgb(255 255 255 / 10%);
+    --tray-sheet: #141416;
+    --tray-hairline: rgb(255 255 255 / 10%);
+    --tray-divider: rgb(255 255 255 / 8.5%);
+    --tray-tile-bg: #212124;
+    --tray-tile-hover: #2a2a2d;
+    --tray-tile-press: #323236;
+    --tray-tile-on-bg: #222a3b;
+    --tray-tile-on-hover: #273249;
+    --tray-tile-on-press: #2c3a57;
+    --tray-warn-bg: rgb(245 158 11 / 14%);
+    --tray-warn-hover: rgb(245 158 11 / 20%);
+    --tray-warn-ink: #fbbf24;
+    --tray-danger-bg: rgb(240 110 103 / 14%);
+    --tray-danger-hover: rgb(240 110 103 / 20%);
+    --tray-ink: #f4f4f5;
+    --tray-ink-2: rgb(255 255 255 / 74%);
+    --tray-ink-3: rgb(255 255 255 / 52%);
+    --tray-on-solid: #ffffff;
+    --tray-accent: #6b9bff;
+    --tray-accent-soft: rgb(107 155 255 / 18%);
+    --tray-fox: #ff6b2c;
+    --tray-fox-soft: rgb(255 107 44 / 18%);
+    --tray-bar-idle: rgb(255 255 255 / 16%);
+    --tray-bar-peak: #ff6b2c;
+    --tray-pos: #3fbf86;
+    --tray-danger: #f06e67;
+    --tray-drawer-bg: #1a1a1d;
+    --tray-badge-ring: #212124;
+    --tray-skel-a: rgb(255 255 255 / 8%);
+    --tray-skel-b: rgb(255 255 255 / 15%);
+    --tray-tip-bg: #0e0e10;
+    --tray-tip-ink: #f4f4f5;
+    --tray-tip-border: rgb(255 255 255 / 14%);
+    --tray-tip-shadow: 0 12px 28px rgb(0 0 0 / 52%);
+    --tray-remove-bg: rgb(255 255 255 / 16%);
+    --tray-gear-hover: rgb(255 255 255 / 12%);
+    --tray-resize-shadow: 0 1px 3px rgb(0 0 0 / 40%);
+    --tray-ghost-shadow: 0 14px 28px -6px rgb(0 0 0 / 56%);
+
+    --text-primary: #d0d0d0;
+    --fill-ink: #e6e6e7;
+    --text-secondary: #ababad;
+    --text-tertiary: #98989b;
+    --text-placeholder: #98989b;
+    --text-disabled: #6e6e72;
+    --icon-default: #a5a5a7;
+
+    --attention: #fb8a55;
+    --attention-dot: #fa6e28;
+    --attention-ring-strength: 38%;
+    --attention-halo-strength: 0%;
+    --danger: #ea8a7d;
+    --success: #6fbf8f;
+    --merged: #b798d4;
+    /* The dot on an added agent's mark. */
+    --agent-teal: #45a99a;
+    --agent-violet: #9a80dc;
+    --agent-amber: #d29a32;
+    --agent-rose: #da6489;
+    --agent-green: #6aac55;
+    --agent-slate: #8d96a4;
+    --project-icon-red: #f07b72;
+    --project-icon-orange: #f5904c;
+    --project-icon-yellow: #e6b84c;
+    --project-icon-green: #5cc185;
+    --project-icon-blue: #68a6f8;
+    --project-icon-purple: #a98be8;
+    --project-icon-pink: #eb7ca4;
+    --project-icon-slate: #9aa4b2;
+    /* Dark-mode palette tokens for Bot avatars (kept in sync with [data-theme='dark']). */
+    --bot-avatar-fox-bg: #362219;
+    --bot-avatar-fox-fg: #ff9a6c;
+    --bot-avatar-slate-bg: #252a32;
+    --bot-avatar-slate-fg: #c2cbd6;
+    --bot-avatar-sage-bg: #1c2e24;
+    --bot-avatar-sage-fg: #7fd4a0;
+    --bot-avatar-indigo-bg: #22253a;
+    --bot-avatar-indigo-fg: #9ca8ff;
+    --bot-avatar-amber-bg: #312819;
+    --bot-avatar-amber-fg: #ebbd62;
+    --bot-avatar-rose-bg: #361f27;
+    --bot-avatar-rose-fg: #f08ca9;
+    --bot-avatar-cyan-bg: #192d33;
+    --bot-avatar-cyan-fg: #72cfe0;
+    --bot-avatar-plum-bg: #2c2136;
+    --bot-avatar-plum-fg: #cca2f0;
+    --bot-dock-bg: color-mix(in srgb, var(--bg-surface) 38%, var(--bg-app));
+    --bot-dock-bg-hover: color-mix(in srgb, var(--bg-surface) 92%, var(--bg-app));
+    --bot-dock-scrim: rgb(0 0 0 / 32%);
+    --bot-dock-shadow: 0 -10px 28px rgb(0 0 0 / 48%), 0 -1px 0 var(--border-default);
+    --brand-kettu-tile: linear-gradient(180deg, #ff7a3d, #e8540f);
+    --info: #aeb6c1;
+    --warning: #d9b463;
+    --link: #e8ecf1;
+    --link-hover: #e8ecf1;
+    --focus: #5b9aff;
+    --focus-halo-strength: 50%;
+    --selection: rgb(255 106 43 / 24%);
+    --edit-ring: #ff6a2b;
+    --edit-selection: rgb(255 106 43 / 24%);
+
+    --danger-tint: #28282f;
+    --danger-border: #413539;
+    --success-tint: #1e2a2d;
+    /* The light theme's danger, faint: the dark one mixed in reads pink on the dark surface. */
+    --destructive-ring-color: rgb(172 59 45 / 35%);
+    --info-tint: #252b33;
+    --warning-tint: #272b2d;
+    --info-tint-hover: #2b3139;
+    --queue-back: #141920;
+    --canvas: #ffffff;
+    --scrollbar-thumb: rgb(230 236 245 / 20%);
+    --scrim: rgb(0 0 0 / 50%);
+    --viewer-canvas-scrim: rgb(20 20 22 / 96%);
+    --svg-paper: #ececef;
+    --svg-paper-ink: #1d1d1f;
+    --svg-paper-muted: #5c5c63;
+    --svg-paper-hover: rgb(0 0 0 / 7%);
+    --diagram-node-bg: #202026;
+    --diagram-node-border: #34363f;
+    --diagram-primary-bg: #1b2538;
+    --diagram-primary-border: #324d78;
+    --diagram-primary-ink: #9bc0fb;
+    --diagram-cluster-bg: #1a1b20;
+    --diagram-edge: #626977;
+    --diagram-label-bg: #141416;
+    --mark: oklch(0.8 0.13 88 / 32%);
+    --checker: rgb(230 236 245 / 7%);
+    --media-control: rgb(255 255 255 / 92%);
+    --media-control-ink: #10161e;
+    --media-foreground: #ffffff;
+    --media-track: rgb(255 255 255 / 30%);
+    --media-shade: rgb(10 14 20 / 55%);
+    --media-badge: rgb(16 22 30 / 65%);
+    --media-overlay: rgb(16 22 30 / 72%);
+    /* 暗色悬停提示与划词悬浮条语义色：深灰浮层 + 柔和微亮描边 + 白字，避免反色刺眼泛白。 */
+    --tooltip-bg: #2c2c30;
+    --tooltip-fg: #f4f4f5;
+    --tooltip-border: rgb(255 255 255 / 14%);
+
+    --elevation-popover: 0 12px 28px -10px rgb(0 0 0 / 50%), 0 1px 2px rgb(0 0 0 / 40%);
+    --elevation-tray-pop: 0 -14px 32px -12px rgb(0 0 0 / 60%);
+    --elevation-control: 0 0 #0000;
+    --elevation-control-hover: 0 0 #0000;
+    --elevation-card: 0 1px 2px rgb(0 0 0 / 40%);
+    --elevation-float: 0 16px 36px -16px rgb(0 0 0 / 70%);
+    --elevation-attention: 0 0 #0000;
+    --elevation-sunk: 0 0 #0000;
+    --elevation-thumb: 0 1px 3px rgb(0 0 0 / 22%);
+    --elevation-raised: 0 1px 2px rgb(0 0 0 / 40%);
+    --elevation-dialog: 0 24px 56px -16px rgb(0 0 0 / 60%), 0 1px 2px rgb(0 0 0 / 40%);
+    --elevation-primary: 0 2px 4px rgb(0 0 0 / 40%);
+    --elevation-media: 0 1px 2px rgb(16 22 30 / 5%);
+    --elevation-media-control: 0 4px 14px rgb(0 0 0 / 25%);
+    --highlight: 0 0 #0000;
+
+    /* The control blue's tint, a step stronger, with light blue text. */
+    --primary-from: rgb(91 154 255 / 16%);
+    --primary-to: rgb(91 154 255 / 16%);
+    --primary-hover-from: rgb(91 154 255 / 23%);
+    --primary-hover-to: rgb(91 154 255 / 23%);
+    --primary-ring: transparent;
+    --primary-highlight: transparent;
+    --primary-foreground: #a3c6ff;
+    /* On the dark page's lighter red the ink reads, where white falls to 2.4:1. */
+    --destructive-foreground: #121213;
+
+    --control-on: #5b9aff;
+    --control-on-tint: color-mix(in srgb, var(--control-on) 11%, transparent);
+    /* The commented passage and its number, a step stronger. */
+    --comment-mark: color-mix(in srgb, var(--control-on) 22%, transparent);
+    --comment-mark-hover: color-mix(in srgb, var(--control-on) 36%, transparent);
+    --comment-num: color-mix(in srgb, var(--control-on) 16%, var(--bg-app));
+    --comment-num-hover: color-mix(in srgb, var(--control-on) 22%, var(--bg-app));
+    --switch-on: #4d8dff;
+    --send: #f2581b;
+    --switch-thumb: #ffffff;
+    --track: #3a424d;
+
+    --limit-ok: #3987e5;
+    --limit-warn: #d4a017;
+    --limit-bad: #e5605a;
+
+    --plan-wave-surface: rgb(255 255 255 / 4.4%);
+    --plan-wave-border: rgb(255 255 255 / 8.5%);
+    --plan-wave-border-hover: rgb(255 255 255 / 16%);
+    --plan-wave-hi: rgb(255 255 255 / 14%);
+    --plan-wave-safe: #369af6;
+    --plan-wave-safe-alt: #60c0ff;
+    --plan-wave-mid: #7c78f8;
+    --plan-wave-mid-alt: #9e9aff;
+    --plan-wave-warn: #e2aa1c;
+    --plan-wave-warn-alt: #f8c846;
+    --plan-wave-crit: #ee605a;
+    --plan-wave-crit-alt: #fe8072;
+    --plan-wave-a: 0.14;
+    --plan-wave-b: 0.3;
+    --plan-wave-back: 0.16;
+    --plan-wave-stroke: 0.52;
+    --plan-wave-crit-b: 0.36;
+    --plan-wave-crit-stroke: 0.62;
+    --plan-wave-ring: 36%;
+    --plan-wave-crit-ring: 44%;
+
+    --usage-green: #4cc15a;
+    --usage-blue: #3987e5;
+    --usage-orange: #f2a03d;
+    --usage-red: #e5605a;
+    --ring-tint: 24%;
+    --ring-passed: 28%;
+
+    /* The account's avatar, a letter on a dark gradient, and the tile Kettu's mark sits on in
+       the update card: dark in both themes, with white on them. */
+    --avatar-from: #3b4552;
+    --avatar-to: #1a212a;
+    --kettu-tile: #10161e;
+    --on-fill: #ffffff;
+
+    --syntax-keyword: #c29bff;
+    --syntax-string: #5cc08e;
+    --syntax-number: #f0a35e;
+    --syntax-function: #79b0ff;
+    --syntax-type: #e3b341;
+    --syntax-comment: #7d8590;
+    --diff-add: rgb(63 185 120 / 12%);
+    --diff-add-word: rgb(63 185 120 / 28%);
+    --diff-del: rgb(248 81 73 / 10%);
+    --diff-del-word: rgb(248 81 73 / 28%);
+    --code-success: #5cc08e;
+    --code-danger: #ff7b72;
+
+    --brand-opencode-frame: #ffffff;
+    --brand-cloudflare: #f48120;
+    --brand-opencode-fill: #5a5858;
+    --brand-bob-violet: #bc93fd;
+    --brand-bob-blue: #4587fd;
+    --brand-bob-body: #f4f4f4;
+    --brand-nvidia: #76b900;
+    --brand-subq-yellow: #ffe237;
+    --brand-subq-blue: #3b6cff;
+    --brand-subq-gray: #9a9a9a;
+    --brand-subq-green: #52a341;
+
+    --kind-web: #6cc0d2;
+    --kind-web-tint: #1e3236;
+    --kind-canvas: #a88beb;
+    --canvas-dot: #3a3a40;
+    --canvas-stage: color-mix(in srgb, #000000 22%, #141416);
+    --canvas-frame-shadow: 0 0 0 1px rgb(255 255 255 / 10%), 0 8px 22px rgb(0 0 0 / 40%);
+    --canvas-frame-lift: 0 8px 22px rgb(0 0 0 / 40%);
+    --kind-canvas-tint: #2b2540;
+    --kind-document: #7fa9f2;
+    --kind-document-tint: #1f2a3d;
+    --kind-slides: #f2a066;
+    --kind-slides-tint: #3a271b;
+    --kind-sheet: #74cf9c;
+    --kind-sheet-tint: #1b2f25;
+    --artifact-glow: 0;
+    --artifact-glow-hover: 0;
+    --artifact-card-shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 12px 32px rgb(0 0 0 / 30%);
+    --artifact-card-shadow-hover: 0 1px 2px rgb(0 0 0 / 45%), 0 16px 36px rgb(0 0 0 / 40%);
+    --artifact-page-lift:
+      0 0 0 0.5px rgb(255 255 255 / 16%), 0 12px 24px -8px rgb(0 0 0 / 70%),
+      0 2px 4px rgb(0 0 0 / 40%);
+    --artifact-card-pressed: inset 0 1px 2px rgb(0 0 0 / 30%);
+    --artifact-sheet-behind: 0.8;
+
+    --agent-opencode: oklch(0.74 0 0);
+    /* Pi's yellow mixed 86% with the dark surface. */
+    --agent-pi: oklch(0.749 0.115 84.2);
+    --agent-other: oklch(0.46 0 0);
+    --agent-step: 0.14;
+    --heat-0: var(--bg-subtle);
+    --heat-step-1: 20%;
+    --heat-step-2: 40%;
+    --heat-step-3: 66%;
+    --heat-step-4: 9%;
+
+    --context-1: #3987e5;
+    --context-2: #d95926;
+    --context-3: #199e70;
+    --context-4: #c98500;
+    --context-5: #8a939e;
+    --context-6: #69727d;
+    --context-7: #4f5761;
+
+    --ansi-black: #43454a;
+    --ansi-red: #f07167;
+    --ansi-green: #4ade80;
+    --ansi-yellow: #f2a65a;
+    --ansi-blue: #7fa8e8;
+    --ansi-magenta: #a5a5ff;
+    --ansi-cyan: #5fc8e8;
+    --ansi-white: #d4d4d4;
+    --ansi-bright-black: #74767c;
+    --ansi-bright-red: #f4948c;
+    --ansi-bright-green: #7fcca4;
+    --ansi-bright-yellow: #e5bd6a;
+    --ansi-bright-blue: #9fbff0;
+    --ansi-bright-magenta: #e3a9dd;
+    --ansi-bright-cyan: #90d2e0;
+    --ansi-bright-white: #ececec;
+
+    --elevation-sheet: 0 0 #0000;
+    --elevation-page: 0 0 0 1px var(--border-default), var(--elevation-page-drop);
+    --elevation-page-lift: 0 0 0 1px var(--border-strong);
+
+    /* panes */
+    --terminal-selection-tint: rgb(242 88 27 / 22%);
+    --terminal-selection-inactive: rgb(255 255 255 / 12%);
+    --terminal-scrollbar: rgb(255 255 255 / 18%);
+    --terminal-scrollbar-hover: rgb(255 255 255 / 34%);
+    --terminal-scrollbar-active: rgb(255 255 255 / 48%);
+    --terminal-match: #5c4814;
+    --terminal-match-fg: #fef3c7;
+    --terminal-match-active: #ff6a2b;
+    --terminal-match-active-fg: #111113;
+    --pane-fox: var(--send);
+    --pane-muted: rgb(255 255 255 / 54%);
+    --pane-live: #22a06b;
+    --pane-modified: var(--ansi-yellow);
+    --pane-added: var(--ansi-green);
+    --pane-phone: #0d0d0f;
+    --pane-phone-edge: #2a2a2e;
+    --pane-agent: #ff6a2b;
+    --pane-agent-ink: #ffa47a;
+    --pane-asks: #c084fc;
+    --pane-asks-ink: #e4c8ff;
+    --pane-you: #38bdf8;
+    --pane-you-ink: #a5e0fb;
+    --pane-tab-hover: var(--bg-hover);
+    --pane-tab-ink: #9898a1;
+    --pane-tab-ink-active: #f2f2f5;
+    --pane-tab-icon: #7a7a84;
+    --pane-tab-icon-active: #dcdce2;
+    --pane-tab-card: color-mix(in srgb, var(--bg-app) 89%, #ffffff);
+    --pane-tab-card-shadow:
+      0 0 0 1px rgb(255 255 255 / 9%), 0 1px 2px rgb(0 0 0 / 45%), 0 2px 6px -2px rgb(0 0 0 / 40%);
+    --pane-tab-tool-hover: rgb(255 255 255 / 8%);
+    --pane-tab-x-hover: rgb(255 255 255 / 12%);
+    --pane-tab-drag-shadow: 0 4px 12px -2px rgb(0 0 0 / 48%), 0 0 0 1px var(--border-default);
+
+    /* shell: the window frame, AffectUI's App Shell: its rows, cards, lines and shadows. */
+    --shell-tray: #1d1d20;
+    --shell-card: color-mix(in srgb, var(--bg-surface) 57.5%, var(--bg-app));
+    --menu-well: var(--bg-app);
+    --shell-line-soft: rgb(255 255 255 / 5%);
+    --shell-strong: #ffffff;
+    --shell-ink: rgb(255 255 255 / 90%);
+    --shell-text: var(--shell-row);
+    --shell-row: rgb(255 255 255 / 80%);
+    --shell-muted: rgb(255 255 255 / 54%);
+    --shell-faint: rgb(255 255 255 / 42%);
+    --shell-chip: var(--bg-hover);
+    --shell-chip-hover: rgb(255 255 255 / 9%);
+    --shell-hover: rgb(255 255 255 / 5%);
+    --shell-accent: #5b9aff;
+    --shell-button: #f4f4f5;
+    --shell-button-hover: #ffffff;
+    --shell-accent-soft: rgb(91 154 255 / 16%);
+    --shell-shadow: var(--elevation-card);
+    --shell-card-shadow: 0 0 0 0.5px rgb(255 255 255 / 10%), 0 1px 2px rgb(0 0 0 / 40%);
+    --shell-card-shadow-hover: 0 0 0 0.5px rgb(255 255 255 / 16%), 0 2px 6px rgb(0 0 0 / 40%);
+    --shell-frame: color-mix(in srgb, var(--bg-hover) 50%, transparent);
+    --shell-line-strong: rgb(255 255 255 / 14%);
+    --shell-edge-active: rgb(255 255 255 / 18%);
+    --shell-subtle: #18181b;
+    --shell-disabled: #3a3a3f;
+    --shell-on-ink: #111113;
+    --shell-ink-hover: #d4d4d8;
+    --shell-select: rgb(255 255 255 / 8%);
+    --shell-toggle-off: #3a3a3f;
+    --shell-switch-on: #4d8dff;
+    --shell-logo-bg: #2a2a2e;
+    --shell-scrim: rgb(0 0 0 / 45%);
+    --shell-dialog-shadow:
+      inset 0 0 0 0.5px var(--shell-line-strong), 0 24px 64px -16px rgb(0 0 0 / 60%),
+      0 4px 12px rgb(0 0 0 / 30%);
+
+    /* settings: the Settings modal, over the shared modal scrim. */
+    --settings-scrim: var(--scrim);
+    --settings-drop: 0 24px 64px -16px rgb(0 0 0 / 60%), 0 4px 12px rgb(0 0 0 / 30%);
+    --settings-notify-drop: 0 8px 24px -10px rgb(0 0 0 / 50%);
+    --settings-warn-bg: rgb(251 191 36 / 12%);
+    --settings-warn-ink: #fbbf24;
+    --settings-term-bg: #17181c;
+    --settings-term-ink: #e6e6e6;
+    --settings-term-faint: #8a8a8a;
+    --settings-term-path: #7fa8e8;
+    --settings-term-branch: #c79bf2;
+    --settings-term-ok: #5bb98a;
+
+    /* onboarding */
+    --onboarding-sky-top: #0b1122;
+    --onboarding-sky-mid: #10141f;
+    --onboarding-sky-low: #13151b;
+    --onboarding-star: rgb(255 255 255 / 45%);
+    --onboarding-fox-ink: #ff8f5e;
+    --onboarding-fox-tint: rgb(255 122 69 / 13%);
+    --onboarding-fox-line: rgb(255 122 69 / 18%);
+    --onboarding-snow-ink: #8cb8ee;
+    --onboarding-snow-tint: rgb(120 170 240 / 12%);
+    --onboarding-snow-line: rgb(120 170 240 / 18%);
+    --onboarding-picture-shadow: rgb(0 0 0 / 40%);
+    --onboarding-fox-shadow: rgb(0 0 0 / 50%);
+    --onboarding-glow-warm: rgb(242 88 27 / 16%);
+    --onboarding-glow-cool: rgb(91 154 255 / 5%);
+    --onboarding-wire: rgb(91 154 255 / 60%);
+    --onboarding-relay-ring: rgb(255 122 69 / 32%);
+    --onboarding-relay-glow: rgb(255 122 69 / 30%);
+    --onboarding-mask: #000000;
+
+    /* pages: Routines, Usage and Artifacts on affectUI. */
+    --tone-amber: #fbbf24;
+    --tone-amber-dot: #f59e0b;
+    --tone-amber-halo: rgb(245 158 11 / 18%);
+    --tone-amber-fill: rgb(245 158 11 / 8%);
+    --tone-amber-edge: rgb(245 158 11 / 35%);
+    --tone-red: #f87171;
+    --tone-red-fill: rgb(248 113 113 / 8%);
+    --tone-red-edge: rgb(248 113 113 / 30%);
+    --tone-green: #16a34a;
+    --tone-editing: #22a06b;
+    --tone-editing-halo: rgb(34 160 107 / 20%);
+    --plan-warn-text: #e0b03a;
+    --plan-bad-text: #f0716b;
+    --plan-bad-chip: rgb(229 96 90 / 16%);
+    --plan-bad-chip-text: #f0716b;
+    --tray-edge: rgb(255 255 255 / 10%);
+    --hover-card-drop: 0 8px 24px -6px rgb(0 0 0 / 18%);
+    --sketch-accent: #2f6bff;
+    --sketch-on-accent: var(--on-fill);
+    --sketch-on-accent-soft: color-mix(in srgb, var(--on-fill) 55%, transparent);
+    --sketch-on-accent-bar: color-mix(in srgb, var(--on-fill) 60%, transparent);
+    --series-1: #2f6bff;
+    --series-2: #8b5cf6;
+    --series-3: #14b8a6;
+    --series-4: #f59e0b;
+    --series-5: #ec4899;
+    --series-6: #64748b;
+
+    /* composer: the composer's tray, popovers and menus, New session's list. */
+    --composer-strong: #ffffff;
+    --composer-ink: rgb(255 255 255 / 90%);
+    --composer-text: var(--shell-row);
+    --composer-muted: rgb(255 255 255 / 54%);
+    --composer-faint: rgb(255 255 255 / 42%);
+    --composer-line: var(--border-subtle);
+    --composer-line-strong: rgb(255 255 255 / 14%);
+    --composer-chip: var(--bg-hover);
+    --composer-chip-hover: rgb(255 255 255 / 9%);
+    --composer-hover-fill: rgb(255 255 255 / 5%);
+    --ctx-mcp-tile: #252529;
+    --ctx-mcp-tile-ink: rgb(255 255 255 / 76%);
+    --ctx-mcp-tile-ring: rgb(255 255 255 / 10%);
+    --composer-card: color-mix(in srgb, var(--bg-surface) 57.5%, var(--bg-app));
+    --composer-panel: var(--bg-app);
+    --composer-queue: #161618;
+    --composer-pop-shadow:
+      0 0 0 0.5px rgb(255 255 255 / 14%), 0 16px 36px -12px rgb(0 0 0 / 22%),
+      0 1px 2px rgb(0 0 0 / 5%);
+    --composer-thumb: rgb(255 255 255 / 16%);
+    --composer-thumb-shadow: 0 1px 2px rgb(0 0 0 / 40%);
+    --composer-waiting: #ff8a5c;
+    --composer-ultra-text: #a78bfa;
+    --composer-ultra-shine: #faf5ff;
+    /* The effort dial and the switch cards, as in the light theme. */
+    --dial-face: color-mix(in srgb, var(--composer-strong) 6%, transparent);
+    --dial-rim: color-mix(in srgb, var(--composer-strong) 16%, transparent);
+    --dial-tick: color-mix(in srgb, var(--composer-strong) 22%, transparent);
+    --dial-tick-major: color-mix(in srgb, var(--composer-strong) 56%, transparent);
+    --dial-lit: color-mix(in srgb, var(--control-on) 72%, transparent);
+    --dial-lit-major: var(--control-on);
+    --dial-name: color-mix(in srgb, var(--composer-strong) 50%, transparent);
+    --dial-name-on: color-mix(in srgb, var(--composer-strong) 95%, transparent);
+    --dial-lens: color-mix(in srgb, var(--control-on) 14%, transparent);
+
+    /* The artifact canvas, as in the light theme. */
+    --note-ink: #ededed;
+    --note-red: #ff6369;
+    --note-orange: #ff7a3d;
+    --note-yellow: #f5c542;
+    --note-green: #4cc38a;
+    --note-blue: #52a9ff;
+    --note-violet: #a88beb;
+    --sticky-paper: #5a4812;
+    --sticky-ink: #fdeeb5;
+    --canvas-guide: #ff7a3d;
+    --canvas-guide-label: #c2410c;
+    --agent-ink: #e4e4e7;
+    --agent-flag: #f4f4f5;
+    --agent-flag-ink: #141416;
+    --control-light-1: #ff6a2b;
+    --control-light-2: #ffc24d;
+    --control-light-3: #ff6b93;
+    --control-light-4: #ff9a5c;
+    --control-light-blend: plus-lighter;
+    --control-light-glow: 0.82;
+    --control-light-core: 0.62;
+    --control-pill-shadow:
+      inset 0 var(--hairline) 0 rgb(255 255 255 / 7%), 0 0 0 var(--hairline) var(--border-strong),
+      0 8px 18px -6px rgb(0 0 0 / 56%), 0 2px 4px rgb(0 0 0 / 32%);
+    --control-pill-shadow-hover:
+      inset 0 var(--hairline) 0 rgb(255 255 255 / 10%),
+      0 0 0 var(--hairline) rgb(255 255 255 / 24%), 0 10px 20px -6px rgb(0 0 0 / 64%),
+      0 2px 5px rgb(0 0 0 / 38%);
+    --control-pill-shadow-asks:
+      inset 0 var(--hairline) 0 rgb(255 255 255 / 7%), 0 0 0 var(--hairline) var(--tone-amber-edge),
+      0 8px 18px -6px rgb(0 0 0 / 56%), 0 2px 4px rgb(0 0 0 / 32%);
+    --control-bubble-shadow:
+      inset 0 var(--hairline) 0 rgb(255 255 255 / 7%), 0 0 0 var(--hairline) var(--border-strong),
+      0 12px 28px -8px rgb(0 0 0 / 60%), 0 2px 6px rgb(0 0 0 / 36%);
+
+    /* 未内置厂商图标的模型服务商首字母方块背景色。 */
+    --provider-tile-openai: #2b2b30;
+    --provider-tile-openrouter: #6467f2;
+    --provider-tile-siliconflow: #7c3aed;
+    --provider-tile-ark: #2570ff;
+    --provider-tile-mimo: #ff6900;
+  }
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg-app: #141416;
+  --bg-sidebar: #0e0e10;
+  --tutti-paper: #191716;
+  --tutti-mark: #fa4626;
+  --tutti-link: #ff8b71;
+  /* What floats over the page sits a step lighter than it, since shadows barely show here. */
+  --bg-surface: #212124;
+  --bg-subtle: #2a2a2d;
+  --bg-tray: #222222;
+  --bg-code-inline: rgb(255 106 43 / 14%);
+  --code-inline: #f2a27c;
+  --bg-code-block: #1b1b1f;
+  --code-block-ring: inset 0 0 0 0.5px rgb(255 255 255 / 5%);
+  --bg-hover: rgb(255 255 255 / 6%);
+  --bg-selected: rgb(255 255 255 / 8%);
+  --bg-raised: #2a2a2d;
+  /* Segmented controls: recessed well with an elevated cap so selection reads clearly in dark. */
+  --segment-track: rgb(0 0 0 / 32%);
+  --segment-track-border: rgb(255 255 255 / 9%);
+  --segment-thumb: #3f3f45;
+  --segment-thumb-border: rgb(255 255 255 / 18%);
+  --segment-thumb-highlight: rgb(255 255 255 / 12%);
+  --segment-thumb-shadow:
+    inset 0 0 0 1px var(--segment-thumb-border), inset 0 1px 0 var(--segment-thumb-highlight),
+    0 1px 2px rgb(0 0 0 / 50%);
+  --segment-text: rgb(255 255 255 / 58%);
+  --segment-text-hover: rgb(255 255 255 / 84%);
+  --segment-text-active: rgb(255 255 255 / 96%);
+  --segment-icon: rgb(255 255 255 / 50%);
+  --segment-wash: rgb(255 255 255 / 7%);
+  --segment-fill: rgb(255 255 255 / 14%);
+
+  --border-default: rgb(255 255 255 / 12%);
+  --border-subtle: rgb(255 255 255 / 8%);
+  --border-strong: rgb(255 255 255 / 18%);
+  /* session: the thread and its header. */
+  --thread-ink: rgb(255 255 255 / 90%);
+  --thread-text: var(--shell-row);
+  --thread-prose: var(--shell-row);
+  --thread-quiet: rgb(255 255 255 / 60%);
+  --thread-muted: rgb(255 255 255 / 54%);
+  --thread-faint: rgb(255 255 255 / 42%);
+  --thread-shimmer: #ffffff;
+  --thread-chip: var(--bg-hover);
+  --thread-hover: rgb(255 255 255 / 5%);
+  --thread-line: var(--border-subtle);
+  --thread-line-strong: rgb(255 255 255 / 14%);
+  --thread-card: color-mix(in srgb, var(--bg-surface) 57.5%, var(--bg-app));
+  --thread-fox: var(--send);
+  --thread-fox-halo: color-mix(in srgb, var(--thread-fox) 24%, transparent);
+  --thread-rail: color-mix(in srgb, var(--control-on) 70%, var(--bg-app));
+  --thread-add: var(--ansi-green);
+  --thread-del: #f87171;
+  --thread-done: #3fbf86;
+  --thread-card-shadow: 0 0 0 0.5px rgb(255 255 255 / 10%), 0 1px 2px rgb(0 0 0 / 40%);
+  --thread-float-shadow: 0 0 0 0.5px rgb(255 255 255 / 14%), 0 6px 16px -6px rgb(0 0 0 / 60%);
+  --thread-pill-shadow: 0 6px 16px -6px rgb(0 0 0 / 60%);
+  --hud-bg: rgb(52 52 56 / 72%);
+  --hud-edge: rgb(255 255 255 / 10%);
+  --tray-sheet: #141416;
+  --tray-hairline: rgb(255 255 255 / 10%);
+  --tray-divider: rgb(255 255 255 / 8.5%);
+  --tray-tile-bg: #212124;
+  --tray-tile-hover: #2a2a2d;
+  --tray-tile-press: #323236;
+  --tray-tile-on-bg: #222a3b;
+  --tray-tile-on-hover: #273249;
+  --tray-tile-on-press: #2c3a57;
+  --tray-warn-bg: rgb(245 158 11 / 14%);
+  --tray-warn-hover: rgb(245 158 11 / 20%);
+  --tray-warn-ink: #fbbf24;
+  --tray-danger-bg: rgb(240 110 103 / 14%);
+  --tray-danger-hover: rgb(240 110 103 / 20%);
+  --tray-ink: #f4f4f5;
+  --tray-ink-2: rgb(255 255 255 / 74%);
+  --tray-ink-3: rgb(255 255 255 / 52%);
+  --tray-on-solid: #ffffff;
+  --tray-accent: #6b9bff;
+  --tray-accent-soft: rgb(107 155 255 / 18%);
+  --tray-fox: #ff6b2c;
+  --tray-fox-soft: rgb(255 107 44 / 18%);
+  --tray-bar-idle: rgb(255 255 255 / 16%);
+  --tray-bar-peak: #ff6b2c;
+  --tray-pos: #3fbf86;
+  --tray-danger: #f06e67;
+  --tray-drawer-bg: #1a1a1d;
+  --tray-badge-ring: #212124;
+  --tray-skel-a: rgb(255 255 255 / 8%);
+  --tray-skel-b: rgb(255 255 255 / 15%);
+  --tray-tip-bg: #0e0e10;
+  --tray-tip-ink: #f4f4f5;
+  --tray-tip-border: rgb(255 255 255 / 14%);
+  --tray-tip-shadow: 0 12px 28px rgb(0 0 0 / 52%);
+  --tray-remove-bg: rgb(255 255 255 / 16%);
+  --tray-gear-hover: rgb(255 255 255 / 12%);
+  --tray-resize-shadow: 0 1px 3px rgb(0 0 0 / 40%);
+  --tray-ghost-shadow: 0 14px 28px -6px rgb(0 0 0 / 56%);
+
+  --text-primary: #d0d0d0;
+  --fill-ink: #e6e6e7;
+  --text-secondary: #ababad;
+  --text-tertiary: #98989b;
+  --text-placeholder: #98989b;
+  --text-disabled: #6e6e72;
+  --icon-default: #a5a5a7;
+
+  --attention: #fb8a55;
+  --attention-dot: #fa6e28;
+  --attention-ring-strength: 38%;
+  --attention-halo-strength: 0%;
+  --danger: #ea8a7d;
+  --success: #6fbf8f;
+  --merged: #b798d4;
+  /* The dot on an added agent's mark. */
+  --agent-teal: #45a99a;
+  --agent-violet: #9a80dc;
+  --agent-amber: #d29a32;
+  --agent-rose: #da6489;
+  --agent-green: #6aac55;
+  --agent-slate: #8d96a4;
+  --project-icon-red: #f07b72;
+  --project-icon-orange: #f5904c;
+  --project-icon-yellow: #e6b84c;
+  --project-icon-green: #5cc185;
+  --project-icon-blue: #68a6f8;
+  --project-icon-purple: #a98be8;
+  --project-icon-pink: #eb7ca4;
+  --project-icon-slate: #9aa4b2;
+  /* Dark-mode palette tokens for Bot avatars (kept in sync with prefers-color-scheme: dark). */
+  --bot-avatar-fox-bg: #362219;
+  --bot-avatar-fox-fg: #ff9a6c;
+  --bot-avatar-slate-bg: #252a32;
+  --bot-avatar-slate-fg: #c2cbd6;
+  --bot-avatar-sage-bg: #1c2e24;
+  --bot-avatar-sage-fg: #7fd4a0;
+  --bot-avatar-indigo-bg: #22253a;
+  --bot-avatar-indigo-fg: #9ca8ff;
+  --bot-avatar-amber-bg: #312819;
+  --bot-avatar-amber-fg: #ebbd62;
+  --bot-avatar-rose-bg: #361f27;
+  --bot-avatar-rose-fg: #f08ca9;
+  --bot-avatar-cyan-bg: #192d33;
+  --bot-avatar-cyan-fg: #72cfe0;
+  --bot-avatar-plum-bg: #2c2136;
+  --bot-avatar-plum-fg: #cca2f0;
+  --bot-dock-bg: color-mix(in srgb, var(--bg-surface) 38%, var(--bg-app));
+  --bot-dock-bg-hover: color-mix(in srgb, var(--bg-surface) 92%, var(--bg-app));
+  --bot-dock-scrim: rgb(0 0 0 / 32%);
+  --bot-dock-shadow: 0 -10px 28px rgb(0 0 0 / 48%), 0 -1px 0 var(--border-default);
+  --brand-kettu-tile: linear-gradient(180deg, #ff7a3d, #e8540f);
+  --info: #aeb6c1;
+  --warning: #d9b463;
+  --link: #e8ecf1;
+  --link-hover: #e8ecf1;
+  --focus: #5b9aff;
+  --focus-halo-strength: 50%;
+  --selection: rgb(255 106 43 / 24%);
+  --edit-ring: #ff6a2b;
+  --edit-selection: rgb(255 106 43 / 24%);
+
+  --danger-tint: #28282f;
+  --danger-border: #413539;
+  --success-tint: #1e2a2d;
+  --destructive-ring-color: rgb(172 59 45 / 35%);
+  --info-tint: #252b33;
+  --warning-tint: #272b2d;
+  --info-tint-hover: #2b3139;
+  --queue-back: #141920;
+  --canvas: #ffffff;
+  --scrollbar-thumb: rgb(230 236 245 / 20%);
+  --scrim: rgb(0 0 0 / 50%);
+  --viewer-canvas-scrim: rgb(20 20 22 / 96%);
+  --svg-paper: #ececef;
+  --svg-paper-ink: #1d1d1f;
+  --svg-paper-muted: #5c5c63;
+  --svg-paper-hover: rgb(0 0 0 / 7%);
+  --diagram-node-bg: #202026;
+  --diagram-node-border: #34363f;
+  --diagram-primary-bg: #1b2538;
+  --diagram-primary-border: #324d78;
+  --diagram-primary-ink: #9bc0fb;
+  --diagram-cluster-bg: #1a1b20;
+  --diagram-edge: #626977;
+  --diagram-label-bg: #141416;
+  --mark: oklch(0.8 0.13 88 / 32%);
+  --checker: rgb(230 236 245 / 7%);
+  --media-control: rgb(255 255 255 / 92%);
+  --media-control-ink: #10161e;
+  --media-foreground: #ffffff;
+  --media-track: rgb(255 255 255 / 30%);
+  --media-shade: rgb(10 14 20 / 55%);
+  --media-badge: rgb(16 22 30 / 65%);
+  --media-overlay: rgb(16 22 30 / 72%);
+  /* 暗色悬停提示与划词悬浮条语义色：与 prefers-color-scheme: dark 保持一致。 */
+  --tooltip-bg: #2c2c30;
+  --tooltip-fg: #f4f4f5;
+  --tooltip-border: rgb(255 255 255 / 14%);
+
+  --elevation-popover: 0 12px 28px -10px rgb(0 0 0 / 50%), 0 1px 2px rgb(0 0 0 / 40%);
+  --elevation-tray-pop: 0 -14px 32px -12px rgb(0 0 0 / 60%);
+  --elevation-control: 0 0 #0000;
+  --elevation-control-hover: 0 0 #0000;
+  --elevation-card: 0 1px 2px rgb(0 0 0 / 40%);
+  --elevation-float: 0 16px 36px -16px rgb(0 0 0 / 70%);
+  --elevation-attention: 0 0 #0000;
+  --elevation-sunk: 0 0 #0000;
+  --elevation-thumb: 0 1px 3px rgb(0 0 0 / 22%);
+  --elevation-raised: 0 1px 2px rgb(0 0 0 / 40%);
+  --elevation-dialog: 0 24px 56px -16px rgb(0 0 0 / 60%), 0 1px 2px rgb(0 0 0 / 40%);
+  --elevation-primary: 0 2px 4px rgb(0 0 0 / 40%);
+  --elevation-media: 0 1px 2px rgb(16 22 30 / 5%);
+  --elevation-media-control: 0 4px 14px rgb(0 0 0 / 25%);
+  --highlight: 0 0 #0000;
+
+  /* The control blue's tint, a step stronger, with light blue text. */
+  --primary-from: rgb(91 154 255 / 16%);
+  --primary-to: rgb(91 154 255 / 16%);
+  --primary-hover-from: rgb(91 154 255 / 23%);
+  --primary-hover-to: rgb(91 154 255 / 23%);
+  --primary-ring: transparent;
+  --primary-highlight: transparent;
+  --primary-foreground: #a3c6ff;
+  /* On the dark page's lighter red the ink reads, where white falls to 2.4:1. */
+  --destructive-foreground: #121213;
+
+  --control-on: #5b9aff;
+  --control-on-tint: color-mix(in srgb, var(--control-on) 11%, transparent);
+  /* The commented passage and its number, a step stronger. */
+  --comment-mark: color-mix(in srgb, var(--control-on) 22%, transparent);
+  --comment-mark-hover: color-mix(in srgb, var(--control-on) 36%, transparent);
+  --comment-num: color-mix(in srgb, var(--control-on) 16%, var(--bg-app));
+  --comment-num-hover: color-mix(in srgb, var(--control-on) 22%, var(--bg-app));
+  --switch-on: #4d8dff;
+  --send: #f2581b;
+  --switch-thumb: #ffffff;
+  --track: #3a424d;
+
+  --limit-ok: #3987e5;
+  --limit-warn: #d4a017;
+  --limit-bad: #e5605a;
+
+  --plan-wave-surface: rgb(255 255 255 / 4.4%);
+  --plan-wave-border: rgb(255 255 255 / 8.5%);
+  --plan-wave-border-hover: rgb(255 255 255 / 16%);
+  --plan-wave-hi: rgb(255 255 255 / 14%);
+  --plan-wave-safe: #369af6;
+  --plan-wave-safe-alt: #60c0ff;
+  --plan-wave-mid: #7c78f8;
+  --plan-wave-mid-alt: #9e9aff;
+  --plan-wave-warn: #e2aa1c;
+  --plan-wave-warn-alt: #f8c846;
+  --plan-wave-crit: #ee605a;
+  --plan-wave-crit-alt: #fe8072;
+  --plan-wave-a: 0.14;
+  --plan-wave-b: 0.3;
+  --plan-wave-back: 0.16;
+  --plan-wave-stroke: 0.52;
+  --plan-wave-crit-b: 0.36;
+  --plan-wave-crit-stroke: 0.62;
+  --plan-wave-ring: 36%;
+  --plan-wave-crit-ring: 44%;
+
+  --usage-green: #4cc15a;
+  --usage-blue: #3987e5;
+  --usage-orange: #f2a03d;
+  --usage-red: #e5605a;
+  --ring-tint: 24%;
+  --ring-passed: 28%;
+
+  /* The account's avatar, a letter on a dark gradient, and the tile Kettu's mark sits on in
+     the update card: dark in both themes, with white on them. */
+  --avatar-from: #3b4552;
+  --avatar-to: #1a212a;
+  --kettu-tile: #10161e;
+  --on-fill: #ffffff;
+
+  --syntax-keyword: #c29bff;
+  --syntax-string: #5cc08e;
+  --syntax-number: #f0a35e;
+  --syntax-function: #79b0ff;
+  --syntax-type: #e3b341;
+  --syntax-comment: #7d8590;
+  --diff-add: rgb(63 185 120 / 12%);
+  --diff-add-word: rgb(63 185 120 / 28%);
+  --diff-del: rgb(248 81 73 / 10%);
+  --diff-del-word: rgb(248 81 73 / 28%);
+  --code-success: #5cc08e;
+  --code-danger: #ff7b72;
+
+  --brand-opencode-frame: #ffffff;
+  --brand-cloudflare: #f48120;
+  --brand-opencode-fill: #5a5858;
+  --brand-bob-violet: #bc93fd;
+  --brand-bob-blue: #4587fd;
+  --brand-bob-body: #f4f4f4;
+  --brand-nvidia: #76b900;
+  --brand-subq-yellow: #ffe237;
+  --brand-subq-blue: #3b6cff;
+  --brand-subq-gray: #9a9a9a;
+  --brand-subq-green: #52a341;
+
+  --kind-web: #6cc0d2;
+  --kind-web-tint: #1e3236;
+  --kind-canvas: #a88beb;
+  --canvas-dot: #3a3a40;
+  --canvas-stage: color-mix(in srgb, #000000 22%, #141416);
+  --canvas-frame-shadow: 0 0 0 1px rgb(255 255 255 / 10%), 0 8px 22px rgb(0 0 0 / 40%);
+  --canvas-frame-lift: 0 8px 22px rgb(0 0 0 / 40%);
+  --kind-canvas-tint: #2b2540;
+  --kind-document: #7fa9f2;
+  --kind-document-tint: #1f2a3d;
+  --kind-slides: #f2a066;
+  --kind-slides-tint: #3a271b;
+  --kind-sheet: #74cf9c;
+  --kind-sheet-tint: #1b2f25;
+  --artifact-glow: 0;
+  --artifact-glow-hover: 0;
+  --artifact-card-shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 12px 32px rgb(0 0 0 / 30%);
+  --artifact-card-shadow-hover: 0 1px 2px rgb(0 0 0 / 45%), 0 16px 36px rgb(0 0 0 / 40%);
+  --artifact-page-lift:
+    0 0 0 0.5px rgb(255 255 255 / 16%), 0 12px 24px -8px rgb(0 0 0 / 70%),
+    0 2px 4px rgb(0 0 0 / 40%);
+  --artifact-card-pressed: inset 0 1px 2px rgb(0 0 0 / 30%);
+  --artifact-sheet-behind: 0.8;
+
+  --agent-opencode: oklch(0.74 0 0);
+  /* Pi's yellow mixed 86% with the dark surface. */
+  --agent-pi: oklch(0.749 0.115 84.2);
+  --agent-other: oklch(0.46 0 0);
+  --agent-step: 0.14;
+  --heat-0: var(--bg-subtle);
+  --heat-step-1: 20%;
+  --heat-step-2: 40%;
+  --heat-step-3: 66%;
+  --heat-step-4: 9%;
+
+  --context-1: #3987e5;
+  --context-2: #d95926;
+  --context-3: #199e70;
+  --context-4: #c98500;
+  --context-5: #8a939e;
+  --context-6: #69727d;
+  --context-7: #4f5761;
+
+  --ansi-black: #43454a;
+  --ansi-red: #f07167;
+  --ansi-green: #4ade80;
+  --ansi-yellow: #f2a65a;
+  --ansi-blue: #7fa8e8;
+  --ansi-magenta: #a5a5ff;
+  --ansi-cyan: #5fc8e8;
+  --ansi-white: #d4d4d4;
+  --ansi-bright-black: #74767c;
+  --ansi-bright-red: #f4948c;
+  --ansi-bright-green: #7fcca4;
+  --ansi-bright-yellow: #e5bd6a;
+  --ansi-bright-blue: #9fbff0;
+  --ansi-bright-magenta: #e3a9dd;
+  --ansi-bright-cyan: #90d2e0;
+  --ansi-bright-white: #ececec;
+
+  --elevation-sheet: 0 0 #0000;
+  --elevation-page: 0 0 0 1px var(--border-default), var(--elevation-page-drop);
+  --elevation-page-lift: 0 0 0 1px var(--border-strong);
+
+  /* panes */
+  --terminal-selection-tint: rgb(242 88 27 / 22%);
+  --terminal-selection-inactive: rgb(255 255 255 / 12%);
+  --terminal-scrollbar: rgb(255 255 255 / 18%);
+  --terminal-scrollbar-hover: rgb(255 255 255 / 34%);
+  --terminal-scrollbar-active: rgb(255 255 255 / 48%);
+  --terminal-match: #5c4814;
+  --terminal-match-fg: #fef3c7;
+  --terminal-match-active: #ff6a2b;
+  --terminal-match-active-fg: #111113;
+  --pane-fox: var(--send);
+  --pane-muted: rgb(255 255 255 / 54%);
+  --pane-live: #22a06b;
+  --pane-modified: var(--ansi-yellow);
+  --pane-added: var(--ansi-green);
+  --pane-phone: #0d0d0f;
+  --pane-phone-edge: #2a2a2e;
+  --pane-agent: #ff6a2b;
+  --pane-agent-ink: #ffa47a;
+  --pane-asks: #c084fc;
+  --pane-asks-ink: #e4c8ff;
+  --pane-you: #38bdf8;
+  --pane-you-ink: #a5e0fb;
+  --pane-tab-hover: var(--bg-hover);
+  --pane-tab-ink: #9898a1;
+  --pane-tab-ink-active: #f2f2f5;
+  --pane-tab-icon: #7a7a84;
+  --pane-tab-icon-active: #dcdce2;
+  --pane-tab-card: color-mix(in srgb, var(--bg-app) 89%, #ffffff);
+  --pane-tab-card-shadow:
+    0 0 0 1px rgb(255 255 255 / 9%), 0 1px 2px rgb(0 0 0 / 45%), 0 2px 6px -2px rgb(0 0 0 / 40%);
+  --pane-tab-tool-hover: rgb(255 255 255 / 8%);
+  --pane-tab-x-hover: rgb(255 255 255 / 12%);
+  --pane-tab-drag-shadow: 0 4px 12px -2px rgb(0 0 0 / 48%), 0 0 0 1px var(--border-default);
+
+  /* shell: the window frame, AffectUI's App Shell: its rows, cards, lines and shadows. */
+  --shell-tray: #1d1d20;
+  --shell-card: color-mix(in srgb, var(--bg-surface) 57.5%, var(--bg-app));
+  --menu-well: var(--bg-app);
+  --shell-line-soft: rgb(255 255 255 / 5%);
+  --shell-strong: #ffffff;
+  --shell-ink: rgb(255 255 255 / 90%);
+  --shell-text: var(--shell-row);
+  --shell-row: rgb(255 255 255 / 80%);
+  --shell-muted: rgb(255 255 255 / 54%);
+  --shell-faint: rgb(255 255 255 / 42%);
+  --shell-chip: var(--bg-hover);
+  --shell-chip-hover: rgb(255 255 255 / 9%);
+  --shell-hover: rgb(255 255 255 / 5%);
+  --shell-accent: #5b9aff;
+  --shell-button: #f4f4f5;
+  --shell-button-hover: #ffffff;
+  --shell-accent-soft: rgb(91 154 255 / 16%);
+  --shell-shadow: var(--elevation-card);
+  --shell-card-shadow: 0 0 0 0.5px rgb(255 255 255 / 10%), 0 1px 2px rgb(0 0 0 / 40%);
+  --shell-card-shadow-hover: 0 0 0 0.5px rgb(255 255 255 / 16%), 0 2px 6px rgb(0 0 0 / 40%);
+  --shell-frame: color-mix(in srgb, var(--bg-hover) 50%, transparent);
+  --shell-line-strong: rgb(255 255 255 / 14%);
+  --shell-edge-active: rgb(255 255 255 / 18%);
+  --shell-subtle: #18181b;
+  --shell-disabled: #3a3a3f;
+  --shell-on-ink: #111113;
+  --shell-ink-hover: #d4d4d8;
+  --shell-select: rgb(255 255 255 / 8%);
+  --shell-toggle-off: #3a3a3f;
+  --shell-switch-on: #4d8dff;
+  --shell-logo-bg: #2a2a2e;
+  --shell-scrim: rgb(0 0 0 / 45%);
+  --shell-dialog-shadow:
+    inset 0 0 0 0.5px var(--shell-line-strong), 0 24px 64px -16px rgb(0 0 0 / 60%),
+    0 4px 12px rgb(0 0 0 / 30%);
+
+  /* settings: the Settings modal, over the shared modal scrim. */
+  --settings-scrim: var(--scrim);
+  --settings-drop: 0 24px 64px -16px rgb(0 0 0 / 60%), 0 4px 12px rgb(0 0 0 / 30%);
+  --settings-notify-drop: 0 8px 24px -10px rgb(0 0 0 / 50%);
+  --settings-warn-bg: rgb(251 191 36 / 12%);
+  --settings-warn-ink: #fbbf24;
+  --settings-term-bg: #17181c;
+  --settings-term-ink: #e6e6e6;
+  --settings-term-faint: #8a8a8a;
+  --settings-term-path: #7fa8e8;
+  --settings-term-branch: #c79bf2;
+  --settings-term-ok: #5bb98a;
+
+  /* onboarding */
+  --onboarding-sky-top: #0b1122;
+  --onboarding-sky-mid: #10141f;
+  --onboarding-sky-low: #13151b;
+  --onboarding-star: rgb(255 255 255 / 45%);
+  --onboarding-fox-ink: #ff8f5e;
+  --onboarding-fox-tint: rgb(255 122 69 / 13%);
+  --onboarding-fox-line: rgb(255 122 69 / 18%);
+  --onboarding-snow-ink: #8cb8ee;
+  --onboarding-snow-tint: rgb(120 170 240 / 12%);
+  --onboarding-snow-line: rgb(120 170 240 / 18%);
+  --onboarding-picture-shadow: rgb(0 0 0 / 40%);
+  --onboarding-fox-shadow: rgb(0 0 0 / 50%);
+  --onboarding-glow-warm: rgb(242 88 27 / 16%);
+  --onboarding-glow-cool: rgb(91 154 255 / 5%);
+  --onboarding-wire: rgb(91 154 255 / 60%);
+  --onboarding-relay-ring: rgb(255 122 69 / 32%);
+  --onboarding-relay-glow: rgb(255 122 69 / 30%);
+  --onboarding-mask: #000000;
+
+  /* pages: Routines, Usage and Artifacts on affectUI. */
+  --tone-amber: #fbbf24;
+  --tone-amber-dot: #f59e0b;
+  --tone-amber-halo: rgb(245 158 11 / 18%);
+  --tone-amber-fill: rgb(245 158 11 / 8%);
+  --tone-amber-edge: rgb(245 158 11 / 35%);
+  --tone-red: #f87171;
+  --tone-red-fill: rgb(248 113 113 / 8%);
+  --tone-red-edge: rgb(248 113 113 / 30%);
+  --tone-green: #16a34a;
+  --tone-editing: #22a06b;
+  --tone-editing-halo: rgb(34 160 107 / 20%);
+  --plan-warn-text: #e0b03a;
+  --plan-bad-text: #f0716b;
+  --plan-bad-chip: rgb(229 96 90 / 16%);
+  --plan-bad-chip-text: #f0716b;
+  --tray-edge: rgb(255 255 255 / 10%);
+  --hover-card-drop: 0 8px 24px -6px rgb(0 0 0 / 18%);
+  --sketch-accent: #2f6bff;
+  --sketch-on-accent: var(--on-fill);
+  --sketch-on-accent-soft: color-mix(in srgb, var(--on-fill) 55%, transparent);
+  --sketch-on-accent-bar: color-mix(in srgb, var(--on-fill) 60%, transparent);
+  --series-1: #2f6bff;
+  --series-2: #8b5cf6;
+  --series-3: #14b8a6;
+  --series-4: #f59e0b;
+  --series-5: #ec4899;
+  --series-6: #64748b;
+
+  /* composer: the composer's tray, popovers and menus, New session's list. */
+  --composer-strong: #ffffff;
+  --composer-ink: rgb(255 255 255 / 90%);
+  --composer-text: var(--shell-row);
+  --composer-muted: rgb(255 255 255 / 54%);
+  --composer-faint: rgb(255 255 255 / 42%);
+  --composer-line: var(--border-subtle);
+  --composer-line-strong: rgb(255 255 255 / 14%);
+  --composer-chip: var(--bg-hover);
+  --composer-chip-hover: rgb(255 255 255 / 9%);
+  --composer-hover-fill: rgb(255 255 255 / 5%);
+  --ctx-mcp-tile: #252529;
+  --ctx-mcp-tile-ink: rgb(255 255 255 / 76%);
+  --ctx-mcp-tile-ring: rgb(255 255 255 / 10%);
+  --composer-card: color-mix(in srgb, var(--bg-surface) 57.5%, var(--bg-app));
+  --composer-panel: var(--bg-app);
+  --composer-queue: #161618;
+  --composer-pop-shadow:
+    0 0 0 0.5px rgb(255 255 255 / 14%), 0 16px 36px -12px rgb(0 0 0 / 22%),
+    0 1px 2px rgb(0 0 0 / 5%);
+  --composer-thumb: rgb(255 255 255 / 16%);
+  --composer-thumb-shadow: 0 1px 2px rgb(0 0 0 / 40%);
+  --composer-waiting: #ff8a5c;
+  --composer-ultra-text: #a78bfa;
+  --composer-ultra-shine: #faf5ff;
+  /* The effort dial and the switch cards, as in the light theme. */
+  --dial-face: color-mix(in srgb, var(--composer-strong) 6%, transparent);
+  --dial-rim: color-mix(in srgb, var(--composer-strong) 16%, transparent);
+  --dial-tick: color-mix(in srgb, var(--composer-strong) 22%, transparent);
+  --dial-tick-major: color-mix(in srgb, var(--composer-strong) 56%, transparent);
+  --dial-lit: color-mix(in srgb, var(--control-on) 72%, transparent);
+  --dial-lit-major: var(--control-on);
+  --dial-name: color-mix(in srgb, var(--composer-strong) 50%, transparent);
+  --dial-name-on: color-mix(in srgb, var(--composer-strong) 95%, transparent);
+  --dial-lens: color-mix(in srgb, var(--control-on) 14%, transparent);
+
+  /* The artifact canvas, as in the light theme. */
+  --note-ink: #ededed;
+  --note-red: #ff6369;
+  --note-orange: #ff7a3d;
+  --note-yellow: #f5c542;
+  --note-green: #4cc38a;
+  --note-blue: #52a9ff;
+  --note-violet: #a88beb;
+  --sticky-paper: #5a4812;
+  --sticky-ink: #fdeeb5;
+  --canvas-guide: #ff7a3d;
+  --canvas-guide-label: #c2410c;
+  --agent-ink: #e4e4e7;
+  --agent-flag: #f4f4f5;
+  --agent-flag-ink: #141416;
+  --control-light-1: #ff6a2b;
+  --control-light-2: #ffc24d;
+  --control-light-3: #ff6b93;
+  --control-light-4: #ff9a5c;
+  --control-light-blend: plus-lighter;
+  --control-light-glow: 0.82;
+  --control-light-core: 0.62;
+  --control-pill-shadow:
+    inset 0 var(--hairline) 0 rgb(255 255 255 / 7%), 0 0 0 var(--hairline) var(--border-strong),
+    0 8px 18px -6px rgb(0 0 0 / 56%), 0 2px 4px rgb(0 0 0 / 32%);
+  --control-pill-shadow-hover:
+    inset 0 var(--hairline) 0 rgb(255 255 255 / 10%), 0 0 0 var(--hairline) rgb(255 255 255 / 24%),
+    0 10px 20px -6px rgb(0 0 0 / 64%), 0 2px 5px rgb(0 0 0 / 38%);
+  --control-pill-shadow-asks:
+    inset 0 var(--hairline) 0 rgb(255 255 255 / 7%), 0 0 0 var(--hairline) var(--tone-amber-edge),
+    0 8px 18px -6px rgb(0 0 0 / 56%), 0 2px 4px rgb(0 0 0 / 32%);
+  --control-bubble-shadow:
+    inset 0 var(--hairline) 0 rgb(255 255 255 / 7%), 0 0 0 var(--hairline) var(--border-strong),
+    0 12px 28px -8px rgb(0 0 0 / 60%), 0 2px 6px rgb(0 0 0 / 36%);
+
+  /* 未内置厂商图标的模型服务商首字母方块背景色。 */
+  --provider-tile-openai: #2b2b30;
+  --provider-tile-openrouter: #6467f2;
+  --provider-tile-siliconflow: #7c3aed;
+  --provider-tile-ark: #2570ff;
+  --provider-tile-mimo: #ff6900;
+}
+
+/* themes: an installed theme sets only the tokens a theme file may hold (THEME_TOKENS in
+   shared/themes.ts). While one shows, <html> carries data-installed-theme (lib/theme-style.ts), and
+   the areas' tokens that the built-in theme draws in values of their own take the theme's instead:
+   the steps of ink become its text colors, the hairlines its borders, the fills its surfaces and
+   the blue accent its on color. Tokens defined from the theme's above follow it already. Shadows'
+   drops, a phone's bezel, the terminal drawn in Settings and Ultracode's violet keep their values. */
+:root[data-installed-theme],
+[data-installed-theme] [data-theme] {
+  --fill-ink: var(--text-primary);
+  --thread-ink: var(--text-primary);
+  --thread-text: var(--text-secondary);
+  --thread-prose: var(--text-primary);
+  --thread-quiet: var(--text-tertiary);
+  --thread-muted: var(--text-tertiary);
+  --thread-faint: var(--text-disabled);
+  --thread-hover: color-mix(in srgb, var(--bg-hover) 75%, transparent);
+  --thread-line-strong: var(--border-default);
+  --thread-del: var(--code-danger);
+  --thread-done: var(--success);
+  --thread-card-shadow: 0 0 0 0.5px var(--border-subtle), var(--elevation-card);
+  --thread-float-shadow:
+    0 0 0 0.5px var(--border-default),
+    0 6px 16px -6px light-dark(rgb(0 0 0 / 20%), rgb(0 0 0 / 60%));
+  --viewer-canvas-scrim: color-mix(in srgb, var(--bg-app) 96%, transparent);
+  --diagram-node-bg: var(--bg-surface);
+  --diagram-node-border: var(--border-default);
+  --diagram-primary-bg: color-mix(in srgb, var(--control-on) 12%, var(--bg-surface));
+  --diagram-primary-border: color-mix(in srgb, var(--control-on) 38%, var(--bg-surface));
+  --diagram-primary-ink: var(--text-primary);
+  --diagram-cluster-bg: var(--bg-subtle);
+  --diagram-edge: var(--border-strong);
+  --diagram-label-bg: var(--bg-app);
+
+  --terminal-selection-tint: var(--selection);
+  --pane-muted: var(--icon-default);
+  --pane-live: var(--success);
+  --pane-tab-hover: var(--bg-hover);
+  --pane-tab-ink: var(--text-secondary);
+  --pane-tab-ink-active: var(--text-primary);
+  --pane-tab-icon: var(--text-tertiary);
+  --pane-tab-icon-active: var(--text-primary);
+  --pane-tab-card: light-dark(
+    var(--bg-app),
+    color-mix(in srgb, var(--bg-app) 89%, var(--text-primary))
+  );
+  --pane-tab-card-shadow:
+    0 0 0 1px light-dark(var(--border-default), var(--border-strong)),
+    0 1px 2px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 45%)),
+    0 2px 4px -2px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 40%));
+  --pane-tab-tool-hover: var(--bg-hover);
+  --pane-tab-x-hover: var(--bg-selected);
+  --pane-tab-drag-shadow: var(--elevation-float);
+
+  --shell-tray: var(--bg-subtle);
+  --shell-line-soft: color-mix(in srgb, var(--border-subtle) 66%, transparent);
+  --shell-strong: var(--text-primary);
+  --shell-ink: var(--text-primary);
+  --shell-text: var(--text-secondary);
+  --shell-row: var(--text-secondary);
+  --shell-muted: var(--text-tertiary);
+  --shell-faint: var(--text-disabled);
+  --shell-chip-hover: var(--bg-selected);
+  --shell-hover: color-mix(in srgb, var(--bg-hover) 75%, transparent);
+  --shell-accent: var(--control-on);
+  --shell-button: var(--primary-from);
+  --shell-button-hover: var(--primary-hover-from);
+  --shell-accent-soft: var(--control-on-tint);
+  --shell-card-shadow: 0 0 0 0.5px var(--border-subtle), var(--elevation-card);
+  --shell-card-shadow-hover: 0 0 0 0.5px var(--border-default), var(--elevation-card);
+  --shell-line-strong: var(--border-default);
+  --shell-edge-active: var(--border-strong);
+  /* A shade under the card, toward the desk. */
+  --shell-subtle: color-mix(in srgb, var(--bg-surface), var(--bg-sidebar));
+  --shell-disabled: var(--text-disabled);
+  --shell-on-ink: var(--primary-foreground);
+  --shell-ink-hover: var(--primary-hover-from);
+  --shell-select: var(--bg-selected);
+  --shell-toggle-off: var(--track);
+  --shell-switch-on: var(--switch-on);
+  --shell-logo-bg: var(--bg-raised);
+  --shell-scrim: var(--scrim);
+  --shell-danger: var(--danger);
+  --shell-danger-hover: color-mix(in srgb, var(--danger) 88%, var(--text-primary));
+
+  --settings-scrim: var(--scrim);
+  --settings-warn-bg: color-mix(in srgb, var(--warning) 12%, transparent);
+  --settings-warn-ink: var(--warning);
+
+  --tone-amber: var(--warning);
+  --tone-amber-dot: var(--warning);
+  --tone-amber-halo: color-mix(in srgb, var(--warning) 18%, transparent);
+  --tone-amber-fill: color-mix(in srgb, var(--warning) 8%, transparent);
+  --tone-amber-edge: color-mix(in srgb, var(--warning) 35%, transparent);
+  --tone-red: var(--danger);
+  --tone-red-fill: color-mix(in srgb, var(--danger) 7%, transparent);
+  --tone-red-edge: color-mix(in srgb, var(--danger) 30%, transparent);
+  --tone-green: var(--success);
+  --tone-editing: var(--success);
+  --tone-editing-halo: color-mix(in srgb, var(--success) 20%, transparent);
+  --plan-warn-text: var(--warning);
+  --plan-bad-text: var(--danger);
+  --plan-bad-chip: color-mix(in srgb, var(--danger) 12%, transparent);
+  --plan-bad-chip-text: var(--danger);
+  --plan-wave-surface: color-mix(in srgb, var(--composer-strong) 3.8%, transparent);
+  --plan-wave-border: color-mix(in srgb, var(--composer-strong) 8.5%, transparent);
+  --plan-wave-border-hover: color-mix(in srgb, var(--composer-strong) 16%, transparent);
+  --plan-wave-hi: color-mix(in srgb, var(--bg-surface) 45%, transparent);
+  --plan-wave-safe: var(--limit-ok);
+  --plan-wave-safe-alt: color-mix(in srgb, var(--limit-ok) 72%, var(--bg-app));
+  --plan-wave-mid: color-mix(in srgb, var(--limit-ok) 58%, var(--series-2));
+  --plan-wave-mid-alt: color-mix(in srgb, var(--series-2) 64%, var(--limit-ok));
+  --plan-wave-warn: var(--limit-warn);
+  --plan-wave-warn-alt: color-mix(in srgb, var(--limit-warn) 76%, var(--bg-app));
+  --plan-wave-crit: var(--limit-bad);
+  --plan-wave-crit-alt: color-mix(in srgb, var(--limit-bad) 76%, var(--bg-app));
+  --tray-edge: var(--border-subtle);
+  --sketch-accent: var(--context-1);
+  --series-1: var(--context-1);
+  --series-2: var(--context-2);
+  --series-3: var(--context-3);
+  --series-4: var(--context-4);
+  --series-5: var(--context-5);
+  --series-6: var(--context-6);
+
+  --composer-strong: var(--text-primary);
+  --composer-ink: var(--text-primary);
+  --composer-text: var(--text-secondary);
+  --composer-muted: var(--text-tertiary);
+  --composer-faint: var(--text-disabled);
+  --composer-line-strong: var(--border-default);
+  --composer-queue: light-dark(var(--bg-subtle), var(--shell-subtle));
+  --composer-chip-hover: var(--bg-selected);
+  --composer-hover-fill: color-mix(in srgb, var(--bg-hover) 75%, transparent);
+  --ctx-mcp-tile: var(--bg-subtle);
+  --ctx-mcp-tile-ink: var(--text-secondary);
+  --ctx-mcp-tile-ring: var(--border-subtle);
+  --composer-pop-shadow: 0 0 0 0.5px var(--border-default), var(--elevation-popover);
+  --composer-thumb: var(--bg-raised);
+  --composer-thumb-shadow: 0 0 0 0.5px var(--border-subtle), var(--elevation-thumb);
+  /* The meters' four levels are the context ring's. */
+  --composer-meter-ok: var(--usage-green);
+  --composer-meter-ok-wash: color-mix(in srgb, var(--usage-green) var(--ring-tint), transparent);
+  --composer-meter-mid: var(--usage-blue);
+  --composer-meter-mid-wash: color-mix(in srgb, var(--usage-blue) var(--ring-tint), transparent);
+  --composer-meter-high: var(--usage-orange);
+  --composer-meter-high-wash: color-mix(in srgb, var(--usage-orange) var(--ring-tint), transparent);
+  --composer-meter-full: var(--usage-red);
+  --composer-meter-full-wash: color-mix(in srgb, var(--usage-red) var(--ring-tint), transparent);
+  --composer-waiting: var(--attention);
+  --composer-waiting-dot: var(--attention-dot);
+  --composer-waiting-halo: var(--attention-halo);
+
+  --segment-track: light-dark(var(--bg-hover), rgb(0 0 0 / 32%));
+  --segment-track-border: var(--border-subtle);
+  --segment-thumb: light-dark(
+    var(--bg-raised),
+    color-mix(in srgb, var(--bg-raised) 95%, var(--text-primary))
+  );
+  --segment-thumb-border: light-dark(var(--border-default), var(--border-strong));
+  --segment-thumb-highlight: light-dark(transparent, rgb(255 255 255 / 10%));
+  --segment-thumb-shadow:
+    inset 0 0 0 1px var(--segment-thumb-border), inset 0 1px 0 var(--segment-thumb-highlight),
+    var(--elevation-card);
+  --segment-text: var(--text-secondary);
+  --segment-text-hover: var(--text-primary);
+  --segment-text-active: var(--text-primary);
+  --segment-icon: var(--icon-default);
+  --segment-wash: var(--bg-hover);
+  --segment-fill: var(--bg-selected);
+
+  --bot-dock-bg: light-dark(
+    color-mix(in srgb, var(--bg-subtle) 48%, var(--bg-app)),
+    color-mix(in srgb, var(--bg-surface) 45%, var(--bg-app))
+  );
+  --bot-dock-bg-hover: light-dark(
+    var(--bg-subtle),
+    color-mix(in srgb, var(--bg-surface) 92%, var(--bg-app))
+  );
+  --bot-dock-scrim: light-dark(
+    color-mix(in srgb, var(--scrim) 24%, transparent),
+    color-mix(in srgb, var(--scrim) 64%, transparent)
+  );
+  --bot-dock-shadow:
+    0 -8px 22px light-dark(rgb(0 0 0 / 7%), rgb(0 0 0 / 48%)), 0 -1px 0 var(--border-default);
+}
+
+/* Roles built from the tokens above. They sit on every theme scope, so a subtree with a theme of
+   its own, such as the theme previews in Settings, resolves them against its own values. */
+:root,
+[data-theme] {
+  /* An artifact's states: the orange of an agent writing a piece, the warning of a piece that
+     cannot show, the amber dot of a computer being reached, and the band of light over a wait,
+     a sheen of the text's own color so it reads over light and dark pictures alike. */
+  --artifact-writing: var(--pane-agent);
+  --artifact-writing-ink: var(--pane-agent-ink);
+  --artifact-writing-tint: color-mix(in srgb, var(--pane-agent) 12%, transparent);
+  --artifact-fault: var(--danger);
+  --artifact-fault-tint: color-mix(in srgb, var(--danger) 12%, transparent);
+  --artifact-wait: var(--warning);
+  --artifact-wait-halo: color-mix(in srgb, var(--warning) 20%, transparent);
+  --artifact-band: color-mix(in srgb, var(--fill-ink) 9%, transparent);
+  --artifact-band-duration: 1.6s;
+  --artifact-pulse-duration: 1.6s;
+
+  /* Prose in Markdown: the primary text. */
+  --prose-text: var(--text-primary);
+
+  /* shadcn/ui's names, so its components pick the palette up unchanged. */
+  --background: var(--bg-app);
+  --foreground: var(--text-primary);
+  --card: var(--bg-surface);
+  --card-foreground: var(--text-primary);
+  --popover: var(--bg-surface);
+  --popover-foreground: var(--text-primary);
+  --primary: var(--fill-ink);
+  --secondary: var(--bg-subtle);
+  --secondary-foreground: var(--text-primary);
+  --muted: var(--bg-subtle);
+  --muted-foreground: var(--text-tertiary);
+  --accent: var(--bg-hover);
+  --accent-foreground: var(--text-primary);
+  --destructive: var(--danger);
+  --border: var(--border-default);
+  --border-soft: var(--border-subtle);
+  --input: var(--border-default);
+  --ring: var(--focus-ring-color);
+  --sidebar: var(--bg-sidebar);
+  /* The desk itself: the window behind the sheets. --bg-sidebar stays the solid color it stands
+     for elsewhere. */
+  --bg-desk: var(--bg-sidebar);
+  --sidebar-foreground: var(--text-primary);
+  --sidebar-primary: var(--text-primary);
+  --sidebar-primary-foreground: var(--bg-surface);
+  --sidebar-accent: var(--bg-hover);
+  --sidebar-accent-foreground: var(--text-primary);
+  --sidebar-border: var(--border-subtle);
+  --sidebar-ring: var(--focus-ring-color);
+  --chart-1: var(--text-disabled);
+  --chart-2: var(--text-tertiary);
+  --chart-3: var(--text-secondary);
+  --chart-4: var(--fill-ink);
+  --chart-5: var(--fill-ink);
+
+  /* Neutral fills of controls. */
+  --tile: var(--bg-subtle);
+  --pressed: var(--bg-selected);
+  --pressed-hover: color-mix(in srgb, var(--bg-selected), var(--fill-ink) 5%);
+  /* The edge of the queued card right behind the front one, halfway there. */
+  --queue-back-near: color-mix(in oklab, var(--bg-surface), var(--queue-back) 50%);
+  /* Sidebar rows picked together with Mod-click or Shift-click, for a menu that acts on all. */
+  --row-picked: color-mix(in srgb, var(--control-on) 12%, transparent);
+
+  /* Keyboard focus: the fox at half strength, 2 px clear of the control. A field takes a 1 px
+     line and a halo instead. */
+  --focus-ring-color: color-mix(in srgb, var(--focus) 50%, transparent);
+  --focus-halo: 0 0 0 3px color-mix(in srgb, var(--focus) var(--focus-halo-strength), transparent);
+
+  /* Meaning, derived. */
+  --attention-foreground: var(--bg-surface);
+  --destructive-tint: var(--danger-tint);
+  --destructive-tint-hover: color-mix(in srgb, var(--danger) 13%, transparent);
+  /* 工作流卡片状态描边：已接受/已批准使用成功色，已拒绝/加载失败使用危险色，随主题自动派生。 */
+  --workflow-good-edge: color-mix(in srgb, var(--success) 35%, transparent);
+  --workflow-bad-edge: color-mix(in srgb, var(--danger) 35%, transparent);
+  /* The line a reference points at, in the Files pane's editor. */
+  --marked-line: color-mix(in srgb, var(--info) 7%, transparent);
+  /* Branch graph lanes: semantic palette derived from the theme's icon hues. */
+  --git-graph-lane-0: var(--project-icon-blue);
+  --git-graph-lane-1: var(--project-icon-green);
+  --git-graph-lane-2: var(--project-icon-purple);
+  --git-graph-lane-3: var(--project-icon-orange);
+  --git-graph-lane-4: var(--project-icon-pink);
+  --git-graph-lane-5: var(--project-icon-yellow);
+  --git-graph-lane-6: var(--project-icon-red);
+  --git-graph-lane-7: var(--project-icon-slate);
+  /* What a typed filter matched in a menu's rows: the fox, faint. */
+  --match: color-mix(in srgb, var(--attention-dot) 16%, transparent);
+
+  /* A chart's series: the brand colors, a shade toward the card they are drawn on. */
+  --agent-claude-code: color-mix(in oklch, var(--brand-claude) 86%, var(--bg-surface));
+  --agent-codex: color-mix(in oklch, var(--brand-codex-2) 86%, var(--bg-surface));
+  --agent-omp: color-mix(in oklch, var(--brand-omp-2) 86%, var(--bg-surface));
+  --agent-muse: color-mix(in oklch, var(--brand-muse) 86%, var(--bg-surface));
+  --agent-codewhale: color-mix(in oklch, var(--brand-codewhale-1) 86%, var(--bg-surface));
+  --agent-deepseek: color-mix(in oklch, var(--brand-deepseek) 86%, var(--bg-surface));
+  /* The further agents of a harness that can have several: a step, two, then one toward the card. */
+  --agent-claude-code-2: oklch(from var(--agent-claude-code) calc(l + var(--agent-step)) c h);
+  --agent-claude-code-3: oklch(from var(--agent-claude-code) calc(l + 2 * var(--agent-step)) c h);
+  --agent-claude-code-4: oklch(from var(--agent-claude-code) calc(l - var(--agent-step)) c h);
+  --agent-codex-2: oklch(from var(--agent-codex) calc(l + var(--agent-step)) c h);
+  --agent-codex-3: oklch(from var(--agent-codex) calc(l + 2 * var(--agent-step)) c h);
+  --agent-codex-4: oklch(from var(--agent-codex) calc(l - var(--agent-step)) c h);
+  /* The halo around a needs-you dot, a little stronger on dark. */
+  --attention-halo: light-dark(
+    color-mix(in srgb, var(--attention-dot) 18%, transparent),
+    color-mix(in srgb, var(--attention-dot) 22%, transparent)
+  );
+  /* Amounts deepen in the fox orange laid over the card, mixed so each step is opaque. */
+  --heat-hue: var(--attention-dot);
+  /* Folded "other" slice in the usage breakdown, kept neutral so it does not compete with series hues. */
+  --share-rest: var(--agent-other);
+  /* Token 构成五类配色：缓存读/写为深浅蓝，输入、输出、推理分别为翡翠绿、狐狸橙与紫罗兰。 */
+  --part-cache-read: light-dark(#2a78d6, #3987e5);
+  --part-cache-write: light-dark(#7cb6f4, #7bb6f8);
+  --part-input: light-dark(#1baf7a, #22b57f);
+  --part-output: light-dark(#eb6834, #ee7444);
+  --part-reasoning: light-dark(#8b5cf6, #a17dff);
+  /* The Usage page: its wells, a figure's earlier bars, the weekends behind a chart of days, the
+     busiest hours behind the time of day, and its other hours. */
+  --usage-well: light-dark(
+    color-mix(in srgb, var(--bg-subtle) 55%, var(--bg-surface)),
+    var(--shell-card)
+  );
+  --usage-ghost: color-mix(in srgb, var(--fill-ink) 10%, var(--bg-surface));
+  --usage-weekend: color-mix(in srgb, var(--fill-ink) 2.5%, transparent);
+  --usage-band: color-mix(in srgb, var(--heat-hue) 7%, transparent);
+  --usage-hour: color-mix(in srgb, var(--heat-hue) 48%, var(--bg-surface));
+  --heat-1: color-mix(in srgb, var(--heat-hue) var(--heat-step-1), var(--bg-surface));
+  --heat-2: color-mix(in srgb, var(--heat-hue) var(--heat-step-2), var(--bg-surface));
+  --heat-3: color-mix(in srgb, var(--heat-hue) var(--heat-step-3), var(--bg-surface));
+  --heat-4: color-mix(in srgb, var(--heat-hue), var(--fill-ink) var(--heat-step-4));
+  /* A day outside the range keeps its step's lightness in gray. */
+  --heat-out-1: oklch(from var(--heat-1) l 0 h);
+  --heat-out-2: oklch(from var(--heat-2) l 0 h);
+  --heat-out-3: oklch(from var(--heat-3) l 0 h);
+  --heat-out-4: oklch(from var(--heat-4) l 0 h);
+
+  /* The autocompact buffer in the context bar: the reserved gray, hatched. */
+  --context-hatch: repeating-linear-gradient(135deg, var(--context-7) 0 2px, transparent 2px 4px);
+  /* The tile after the themes in Settings › Appearance, which offers more: faint diagonal lines. */
+  --tile-hatch: repeating-linear-gradient(135deg, transparent 0 6px, var(--bg-hover) 6px 7px);
+
+  /* panes: the terminal's screen, on the pane's sheet, in the primary ink with the fox's cursor
+     and selection. */
+  --terminal-background: var(--bg-app);
+  --terminal-foreground: var(--text-primary);
+  --terminal-cursor: var(--pane-fox);
+  --terminal-selection: var(--terminal-selection-tint);
+
+  /* The primary button's gradients, from their stops, so a theme sets them as colors. */
+  --primary-gradient: linear-gradient(180deg, var(--primary-from), var(--primary-to));
+  --primary-gradient-hover: linear-gradient(
+    180deg,
+    var(--primary-hover-from),
+    var(--primary-hover-to)
+  );
+  /* A session using the computer: the solid label on the composer, darkened so its white text
+     reads at 5:1, and the fox line of the label that waits for an app's answer. */
+  --computer-line: color-mix(in srgb, var(--send) 42%, transparent);
+  --computer-label: color-mix(in srgb, var(--send) 80%, black);
+  /* The floating label over the desktop: its shadow on any wallpaper, in the fox while the agent
+     works and neutral once the user took the app over. */
+  --computer-float-shadow:
+    0 10px 28px -8px color-mix(in srgb, var(--computer-label) 55%, transparent),
+    0 0 0 0.5px rgb(0 0 0 / 10%);
+  --computer-float-you-shadow:
+    0 10px 28px -8px light-dark(rgb(0 0 0 / 30%), rgb(0 0 0 / 60%)),
+    0 0 0 0.5px light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 12%));
+
+  /* Each layer's 1 px ring sits outside its box, so it takes no layout space, follows the radius
+     and shows against the desk. */
+  --card-ring: 0 0 0 var(--hairline) var(--border-subtle), var(--elevation-card), var(--highlight);
+  --outline-ring:
+    0 0 0 var(--hairline) var(--border-default), var(--elevation-control), var(--highlight);
+  --outline-hover:
+    0 0 0 var(--hairline) var(--border-strong), var(--elevation-control-hover), var(--highlight);
+  --sunk-ring: inset 0 0 0 var(--hairline) var(--border-subtle), var(--elevation-sunk);
+  /* A field draws its line as a border, which an invalid or focused field recolors; this is the
+     depth. */
+  --field-shadow: var(--elevation-control), var(--highlight);
+  --field-focus-shadow: var(--focus-halo);
+  --primary-shadow:
+    inset 0 0 0 var(--hairline) var(--primary-ring), inset 0 1px 0 var(--primary-highlight);
+  /* A filled destructive button is flat; a destructive one in a row has a thin red ring. */
+  --destructive-shadow: var(--elevation-primary);
+  --destructive-ring: inset 0 0 0 var(--hairline) var(--destructive-ring-color);
+  --destructive-ring-hover: inset 0 0 0 var(--hairline)
+    color-mix(in srgb, var(--danger) 65%, transparent);
+  --menu-ring:
+    0 0 0 var(--hairline) var(--border-subtle), var(--elevation-popover), var(--highlight);
+  --dialog-ring:
+    0 0 0 var(--hairline) var(--border-subtle), var(--elevation-dialog), var(--highlight);
+  --float-shadow: var(--elevation-card), var(--elevation-float);
+  /* The composer's ring is lighter than a control's: it is large, and its drop carries it. */
+  --composer-ring:
+    0 0 0 var(--hairline) color-mix(in srgb, var(--border-default) 75%, transparent),
+    var(--elevation-float), var(--highlight);
+  --composer-hover:
+    0 0 0 var(--hairline) var(--border-strong), var(--elevation-float), var(--highlight);
+  /* The composer while typed in: the fox caret marks it, so the frame stays as it is. */
+  --composer-focus: var(--composer-ring);
+  /* The ink tile with its fox, the same in both modes. */
+  --app-mark-tile: #10161e;
+  --app-mark: #fa5615;
+  /* An option tile in a card waiting on the user: a hairline edge, the fox edge once chosen, and
+     its number key's edge in a lighter fox. */
+  --tile-ring: inset 0 0 0 var(--hairline) var(--border-default);
+  --tile-on-ring: inset 0 0 0 1.5px var(--control-on);
+  --tile-key-on-ring: inset 0 0 0 var(--hairline)
+    color-mix(in srgb, var(--control-on) 40%, transparent);
+  /* An empty radio or check box. */
+  --mark-ring: inset 0 0 0 1.5px var(--border-strong);
+  /* A card waiting on the user: a fox ring with a faint halo. */
+  --attention-ring-shadow:
+    0 0 0 var(--hairline)
+      color-mix(in srgb, var(--attention-dot) var(--attention-ring-strength), transparent),
+    0 0 0 4px color-mix(in srgb, var(--attention-dot) var(--attention-halo-strength), transparent),
+    var(--elevation-attention);
+  /* The sidebar's update card under the pointer, while its list is open, and after a failed
+     update: red only on the edge. */
+  --card-lift: var(--card-ring), 0 4px 14px -6px rgb(16 22 30 / 18%);
+  --card-open: 0 0 0 1.5px var(--text-tertiary);
+  --card-failed:
+    0 0 0 var(--hairline) color-mix(in srgb, var(--danger) 28%, transparent), var(--elevation-card);
+  /* A selected row and the chosen segment, raised from what they sit on. */
+  --raised-ring: 0 0 0 var(--hairline) var(--sheet-line), var(--elevation-raised);
+  --segment-ring: var(--segment-thumb-shadow);
+  --thumb-shadow: var(--elevation-thumb);
+  /* A sheet's ring, and a raised row's, a shade fainter than the subtle line. */
+  --sheet-line: color-mix(in srgb, var(--border-subtle) 87.5%, transparent);
+  --sheet-ring: 0 0 0 var(--hairline) var(--sheet-line), var(--elevation-sheet);
+  /* The pane in focus in a split view: its ring in the strong border color. */
+  --sheet-focused-ring: 0 0 0 var(--hairline) var(--border-strong), var(--elevation-sheet);
+  --elevation-sm: var(--elevation-card);
+  --elevation-md: var(--elevation-popover);
+  --elevation-lg: var(--elevation-popover);
+
+  /* Simulated OS system bar backgrounds for Settings › Appearance tray/menu bar icon preview. */
+  --tray-bar-win-navy: linear-gradient(180deg, #0f3c86 0%, #0b2f6c 100%);
+  --tray-bar-win-light: linear-gradient(180deg, #f3f6fb 0%, #eaeff7 100%);
+  --tray-bar-win-dark: linear-gradient(180deg, #202124 0%, #1a1b1e 100%);
+  --tray-bar-win-mica: linear-gradient(90deg, #1a3356 0%, #265573 45%, #3c4f76 75%, #1d3452 100%);
+  --tray-bar-mac-light: linear-gradient(90deg, #dfe8f2 0%, #eaeef5 50%, #e6e2ec 100%);
+  --tray-bar-mac-dark: linear-gradient(90deg, #1f232b 0%, #262932 50%, #21232b 100%);
+  --tray-bar-mac-color: linear-gradient(90deg, #12354a 0%, #1a5968 48%, #2b6f6a 82%, #1b4757 100%);
+  --tray-bar-mac-notch: #080809;
+  --tray-bar-lin-gnome: #141416;
+  --tray-bar-lin-kde: #eff0f1;
+  --tray-bar-ink-dark: rgb(255 255 255 / 92%);
+  --tray-bar-ink-dark-muted: rgb(255 255 255 / 72%);
+  --tray-bar-ink-light: rgb(20 20 22 / 88%);
+  --tray-bar-ink-light-muted: rgb(20 20 22 / 60%);
+  --tray-bar-line-dark: rgb(255 255 255 / 12%);
+  --tray-bar-line-light: rgb(0 0 0 / 12%);
+  --tray-bar-focus-dark: rgb(255 255 255 / 15%);
+  --tray-bar-focus-dark-ring: rgb(255 255 255 / 24%);
+  --tray-bar-focus-light: rgb(0 0 0 / 8%);
+  --tray-bar-focus-light-ring: rgb(0 0 0 / 15%);
+  --tray-stage-light: #eef2f6;
+  --tray-stage-dark: #182338;
+  --tray-edge-light: rgb(255 255 255 / 38%);
+  --tray-edge-dark: rgb(0 0 0 / 20%);
+  --tray-swatch-ring: rgb(0 0 0 / 15%);
+  --tray-notch-bg: #000000;
+  --tray-notch-cam: #1a2433;
+  --tray-sibling-ok: #2bb656;
+  --tray-sibling-ok-inner: #e8f9ee;
+}

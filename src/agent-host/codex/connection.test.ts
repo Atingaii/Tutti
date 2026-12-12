@@ -1,0 +1,5250 @@
+// The Codex connection against a scripted app-server: the handshake, sessions and the settings
+// each turn carries, streaming into the thread, approvals, steering, forks, hidden sessions,
+// limits and sign-in.
+
+import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { AgentAccount, ProviderBalance } from '@shared/agent-host'
+import type { MarketServer } from '@shared/marketplace'
+import {
+  applyPatches,
+  threadEntries,
+  threadFromSnapshot,
+  type ConfigOption,
+  type SideChatStep,
+  type ThreadEntry,
+  type ThreadState,
+} from '@shared/thread'
+import type { ProgramOptions, ProgramRun } from '../adapter-install'
+import {
+  AgentRequestError,
+  RewindPointMissingError,
+  type ConnectionHooks,
+  type PermissionAnswer,
+  type PermissionRequest,
+  type SessionTarget,
+  type SideTurnSteerHandle,
+} from '../connection'
+import { libraryServers, parseMarketKeys, type OwnServer } from '../marketplace/servers'
+import { TextRing } from '../ring'
+import { newTurnScope, type MapperEffect } from '../session-updates'
+import {
+  FAKE_MODELS,
+  FakeAppServer,
+  FakeRpcError,
+  threadResponse,
+  turn,
+} from '../testing/fake-app-server'
+import { SIDE_INSTRUCTIONS } from '../side-chat'
+import { CodexConnection, userInputs } from './connection'
+import type { Model } from './protocol'
+import {
+  isSubagentNotification,
+  unwrapSubagentNotification,
+  wrapSubagentNotification,
+} from './subagent-notification'
+
+const SPEC = {
+  command: '/opt/codex/bin/codex',
+  args: ['app-server'],
+  env: { CODEX_MANAGED_BY_NPM: '1' },
+  shell: false,
+  display: { command: '/opt/codex/bin/codex', args: ['app-server'], env: {} },
+}
+
+const question = {
+  id: 'q',
+  header: 'Plan',
+  question: 'Which one?',
+  isOther: false,
+  isSecret: false,
+}
+
+const choice = (label: string, description = '') => ({ label, description })
+
+function hooks() {
+  const accounts: AgentAccount[] = []
+  const balances: ProviderBalance[][] = []
+  const ignored: string[] = []
+  const logs: string[] = []
+  const value: ConnectionHooks = {
+    traffic: () => {},
+    account: (account) => accounts.push(account),
+    balances: (next) => balances.push(next),
+    ignored: (_id, what) => ignored.push(what),
+    log: (_level, message) => logs.push(message),
+  }
+  return { value, accounts, balances, ignored, logs }
+}
+
+async function connect(options: { run?: (o: ProgramOptions) => Promise<ProgramRun> } = {}) {
+  const server = new FakeAppServer()
+  const h = hooks()
+  const connection = new CodexConnection(server.transport, h.value, {
+    spec: SPEC,
+    env: { HOME: '/home' },
+    platform: 'darwin',
+    ...(options.run ? { run: options.run } : {}),
+  })
+  const init = await connection.initialize('1.2.3')
+  return { server, connection, init, ...h }
+}
+
+/** A session's view of its thread: the patches applied, the effects and the requests kept. */
+function threadTarget(
+  answer: (request: PermissionRequest) => PermissionAnswer | Promise<PermissionAnswer> = () =>
+    'cancelled',
+) {
+  let thread: ThreadState = threadFromSnapshot({
+    session: {
+      id: 's',
+      agentId: 'codex',
+      projectPath: os.tmpdir(),
+      acpSessionId: 'thread-1',
+      status: 'running',
+      title: null,
+      config: [],
+      commands: [],
+      usage: null,
+      error: null,
+      turnStartedAt: null,
+      turnStartUsed: null,
+      createdAt: 0,
+      updatedAt: 0,
+      parentId: null,
+      origin: 'user',
+      subagent: null,
+      routine: null,
+      queue: [],
+      queuePaused: false,
+    },
+    entries: [],
+    seq: 0,
+  })
+  let n = 0
+  const scope = newTurnScope()
+  const effects: MapperEffect[] = []
+  const requests: { request: PermissionRequest; signal: AbortSignal }[] = []
+  const sent: string[] = []
+  const approvals: string[] = []
+  const sentNow: string[] = []
+  const state = { replaying: false }
+  const target: SessionTarget = {
+    context: () => ({
+      thread,
+      replaying: state.replaying,
+      cancelling: false,
+      scope,
+      now: 5_000,
+      nextId: () => `e:${++n}`,
+      sessionIdFor: () => null,
+    }),
+    apply: (output) => {
+      thread = applyPatches(thread, output.patches)
+      effects.push(...output.effects)
+    },
+    requestPermission: async (request, signal) => {
+      requests.push({ request, signal })
+      target.apply(request.output)
+      return answer(request)
+    },
+    send: (text, options) => {
+      sent.push(text)
+      if (options?.approval) approvals.push(text)
+      if (options?.now) sentNow.push(text)
+    },
+    startMode: () => null,
+  }
+  return {
+    target,
+    state,
+    effects,
+    requests,
+    sent,
+    approvals,
+    sentNow,
+    entries: (): ThreadEntry[] => threadEntries(thread),
+    entry: (id: string) => thread.byId[id],
+    thread: () => thread,
+  }
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+async function until(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !check(); i++) await tick()
+  if (!check()) throw new Error('timed out')
+}
+
+const usage = (total: number, input: number, cached: number, output: number) => ({
+  totalTokens: total,
+  inputTokens: input,
+  cachedInputTokens: cached,
+  cacheWriteInputTokens: 0,
+  outputTokens: output,
+  reasoningOutputTokens: 4,
+})
+
+describe('the handshake', () => {
+  it('opens the experimental API, reads the version and offers codex login in a terminal', async () => {
+    const { server, init, accounts } = await connect()
+    expect(server.requests[0]).toEqual({
+      method: 'initialize',
+      params: {
+        clientInfo: { name: 'Kettu', title: 'Kettu', version: '1.2.3' },
+        capabilities: {
+          experimentalApi: true,
+          requestAttestation: false,
+          optOutNotificationMethods: ['turn/moderationMetadata'],
+        },
+      },
+    })
+    expect(server.requests[1]?.method).toBe('initialized')
+    expect(init.version).toBe('0.166.0')
+    expect(init.capabilities).toMatchObject({
+      loadSession: true,
+      resumeSession: true,
+      forkSession: true,
+      forkAtMessage: true,
+      steering: true,
+      ownTitles: null,
+      logout: true,
+      authStatus: true,
+      mcpHttp: true,
+    })
+    expect(init.authMethods.map((m) => [m.id, m.type, m.command, m.args])).toEqual([
+      ['chat-gpt', 'terminal', SPEC.command, ['login']],
+      ['chat-gpt-device-code', 'terminal', SPEC.command, ['login', '--device-auth']],
+      ['api-key', 'terminal', SPEC.command, ['login', '--with-api-key']],
+    ])
+    await until(() => accounts.length > 0)
+    expect(accounts[0]).toEqual({
+      kind: 'account',
+      label: 'ChatGPT Plus',
+      email: 'developer@example.com',
+    })
+    // app-server's own sign-in is never used.
+    expect(server.requests.some((r) => r.method.startsWith('account/login'))).toBe(false)
+  })
+
+  it('signs out with codex logout, run with the agent environment', async () => {
+    const runs: ProgramOptions[] = []
+    const { connection, server } = await connect({
+      run: async (options) => {
+        runs.push(options)
+        return {
+          code: 0,
+          signal: null,
+          timedOut: false,
+          aborted: false,
+          output: new TextRing(64),
+          stdout: '',
+        }
+      },
+    })
+    await connection.logout()
+    expect(runs).toEqual([
+      expect.objectContaining({
+        program: SPEC.command,
+        args: ['logout'],
+        env: { HOME: '/home', CODEX_MANAGED_BY_NPM: '1' },
+      }),
+    ])
+    expect(server.requests.some((r) => r.method.startsWith('account/logout'))).toBe(false)
+  })
+})
+
+describe('context estimates', () => {
+  it('estimates enabled skills and the tool catalogs of the thread’s MCP servers', async () => {
+    const { server, connection } = await connect()
+    server.skills = [
+      { name: 'build', description: '构建', path: '/repo/build/SKILL.md', enabled: true },
+      { name: 'hidden', description: 'Unused', path: '/repo/hidden/SKILL.md', enabled: false },
+    ]
+    const connected = { runtimeStatus: 'connected', toolsError: null, authStatus: 'unsupported' }
+    server.on('mcpServerStatus/list', ({ cursor }) =>
+      cursor === null
+        ? {
+            nextCursor: 'next',
+            data: [
+              {
+                ...connected,
+                name: 'files',
+                tools: {
+                  mcp__files__read: {
+                    name: 'read',
+                    description: 'Read a file',
+                    inputSchema: { type: 'object', properties: { path: { type: 'string' } } },
+                    _meta: { annotation: 'Only for clients' },
+                  },
+                },
+              },
+            ],
+          }
+        : {
+            nextCursor: null,
+            data: [
+              { ...connected, name: 'empty', tools: {} },
+              { ...connected, name: 'disabled', runtimeStatus: 'disabled', tools: {} },
+              { ...connected, name: 'offline', toolsError: 'Discovery failed', tools: {} },
+            ],
+          },
+    )
+    const { sessionId } = await connection.newSession('/repo')
+
+    expect(await connection.readContextEstimates(sessionId, '/repo')).toEqual({
+      skills: [{ name: 'build', tokens: 12 }],
+      mcpServers: [
+        { name: 'files', tokens: 32 },
+        { name: 'empty', tokens: 0 },
+        { name: 'offline', tokens: null },
+      ],
+    })
+    expect(server.sent('skills/list').at(-1)).toEqual({ cwds: ['/repo'] })
+    expect(server.sent('mcpServerStatus/list')).toEqual([
+      { cursor: null, detail: 'toolsAndAuthOnly', threadId: sessionId },
+      { cursor: 'next', detail: 'toolsAndAuthOnly', threadId: sessionId },
+    ])
+    expect(server.sent('turn/start')).toEqual([])
+  })
+
+  it('keeps the skill estimate when the thread’s MCP catalog is unavailable', async () => {
+    const { server, connection } = await connect()
+    server.on('mcpServerStatus/list', () => {
+      throw new FakeRpcError(-32002, 'Thread not loaded')
+    })
+    expect(await connection.readContextEstimates('thread-1', '/repo')).toEqual({
+      skills: [],
+      mcpServers: null,
+    })
+    expect(server.sent('mcpServerStatus/list')).toHaveLength(1)
+  })
+})
+
+describe('sessions', () => {
+  it('trusts the folder only once its own settings may load, and turns its servers off', async () => {
+    const { server, connection } = await connect()
+    const kettuDb = {
+      type: 'http' as const,
+      name: 'db-kettu',
+      url: 'http://127.0.0.1:9/servers/db',
+      headers: [],
+      replaces: ['db'],
+    }
+    await connection.newSession('/project', { projectServers: ['db', 'shell'] })
+    await connection.newSession('/project', {
+      projectTrusted: true,
+      projectServers: ['db', 'shell'],
+      mcpServers: [kettuDb],
+    })
+    await connection.resumeSession('thread-7', '/project', { projectTrusted: true })
+    const [held, trusted] = server.sent('thread/start')
+    expect(held).toMatchObject({
+      config: {
+        projects: { '/project': { trust_level: 'untrusted' } },
+        mcp_servers: { db: { enabled: false }, shell: { enabled: false } },
+      },
+    })
+    expect(trusted).toMatchObject({
+      config: {
+        projects: { '/project': { trust_level: 'trusted' } },
+        mcp_servers: {
+          'db-kettu': { url: 'http://127.0.0.1:9/servers/db' },
+          db: { enabled: false },
+          shell: { enabled: false },
+        },
+      },
+    })
+    expect(server.sent('thread/resume')[0]).toMatchObject({
+      config: { projects: { '/project': { trust_level: 'trusted' } } },
+    })
+  })
+
+  it('starts a thread with the default mode, the folder untrusted and Kettu’s MCP server', async () => {
+    const { server, connection } = await connect()
+    const opened = await connection.newSession('/project', {
+      mcpServers: [
+        {
+          type: 'http',
+          name: 'kettu',
+          url: 'http://127.0.0.1:9/mcp',
+          headers: [{ name: 'Authorization', value: 'Bearer t' }],
+          autoAllow: ['set_plan'],
+          prompt: 'Plan first.',
+        },
+      ],
+    })
+    expect(opened.sessionId).toBe('thread-1')
+    expect(server.sent('thread/start')[0]).toEqual({
+      cwd: '/project',
+      approvalPolicy: 'on-request',
+      approvalsReviewer: 'auto_review',
+      sandbox: 'workspace-write',
+      config: {
+        projects: { '/project': { trust_level: 'untrusted' } },
+        features: { default_mode_request_user_input: true, mcp_tool_list_changed: true },
+        suppress_unstable_features_warning: true,
+        thread_unload_delay_secs: 0,
+        mcp_servers: {
+          kettu: {
+            url: 'http://127.0.0.1:9/mcp',
+            http_headers: { Authorization: 'Bearer t' },
+            tools: { set_plan: { approval_mode: 'approve' } },
+          },
+        },
+      },
+      developerInstructions: 'Plan first.',
+      ephemeral: false,
+      experimentalRawEvents: false,
+    })
+    expect(opened.config.map((o) => [o.id, o.category, o.value])).toEqual([
+      ['mode', 'mode', 'agent'],
+      ['collaboration_mode', 'other', 'default'],
+      ['model', 'model', 'gpt-6.1-sol'],
+      ['reasoning_effort', 'thought_level', 'medium'],
+      ['fast-mode', 'model_config', false],
+    ])
+    expect(opened.config[0]?.choices?.map((c) => c.value)).toEqual([
+      'read-only',
+      'workspace-write',
+      'agent',
+      'agent-full-access',
+    ])
+  })
+
+  it('starts, resumes, and forks directly in agent-full-access when options.fullAccess is true (#4994)', async () => {
+    const { server, connection } = await connect()
+    server.on('thread/start', () =>
+      threadResponse('thread-full', {
+        approvalPolicy: 'never',
+        approvalsReviewer: 'user',
+        sandbox: { type: 'dangerFullAccess' },
+      }),
+    )
+    const opened = await connection.newSession('/project', { fullAccess: true })
+    expect(server.sent('thread/start')[0]).toMatchObject({
+      cwd: '/project',
+      approvalPolicy: 'never',
+      approvalsReviewer: 'user',
+      sandbox: 'danger-full-access',
+    })
+    expect(opened.config.find((o) => o.id === 'mode')?.value).toBe('agent-full-access')
+
+    // Hidden probes never enter Full access even if fullAccess is passed.
+    await connection.newSession('/project', { hidden: 'options', fullAccess: true })
+    expect(server.sent('thread/start')[1]).toMatchObject({
+      approvalPolicy: 'on-request',
+      approvalsReviewer: 'auto_review',
+      sandbox: 'workspace-write',
+      ephemeral: true,
+    })
+
+    // Cold resume with fullAccess sends danger-full-access + never on thread/resume.
+    server.on('thread/resume', () =>
+      threadResponse('thread-cold', {
+        approvalPolicy: 'never',
+        approvalsReviewer: 'user',
+        sandbox: { type: 'dangerFullAccess' },
+      }),
+    )
+    const resumed = await connection.resumeSession('thread-cold', '/project', { fullAccess: true })
+    expect(server.sent('thread/resume')[0]).toMatchObject({
+      threadId: 'thread-cold',
+      approvalPolicy: 'never',
+      approvalsReviewer: 'user',
+      sandbox: 'danger-full-access',
+    })
+    expect(resumed.config.find((o) => o.id === 'mode')?.value).toBe('agent-full-access')
+
+    // Cold fork with fullAccess sends danger-full-access + never on thread/fork.
+    server.on('thread/fork', () =>
+      threadResponse('thread-forked', {
+        approvalPolicy: 'never',
+        approvalsReviewer: 'user',
+        sandbox: { type: 'dangerFullAccess' },
+      }),
+    )
+    const forked = await connection.forkSession('thread-unknown', '/project', { fullAccess: true })
+    expect(server.sent('thread/fork')[0]).toMatchObject({
+      threadId: 'thread-unknown',
+      approvalPolicy: 'never',
+      approvalsReviewer: 'user',
+      sandbox: 'danger-full-access',
+    })
+    expect(forked.config.find((o) => o.id === 'mode')?.value).toBe('agent-full-access')
+  })
+
+  it('falls back from approvalPolicy never to on-request when Codex constrains sandbox away from dangerFullAccess so MCP tool calls auto-approve instead of failing (#4994)', async () => {
+    const { server, connection } = await connect()
+    server.on('thread/start', () =>
+      threadResponse('thread-constrained', {
+        approvalPolicy: 'never',
+        approvalsReviewer: 'user',
+        sandbox: {
+          type: 'workspaceWrite',
+          writableRoots: [],
+          networkAccess: false,
+          excludeTmpdirEnvVar: false,
+          excludeSlashTmp: false,
+        },
+      }),
+    )
+    const opened = await connection.newSession('/project', { fullAccess: true })
+    expect(opened.config.find((o) => o.id === 'mode')?.value).toBe('agent-full-access')
+    // Immediately corrects approvalPolicy away from 'never' so Codex does not reject MCP calls.
+    await until(() => server.sent('thread/settings/update').length === 1)
+    expect(server.sent('thread/settings/update')[0]).toMatchObject({
+      threadId: 'thread-constrained',
+      approvalPolicy: 'on-request',
+      approvalsReviewer: 'user',
+    })
+
+    // Subsequent turns also send approvalPolicy: 'on-request' while constrained, and Kettu
+    // auto-approves the resulting MCP tool approval request in Full access.
+    const t = threadTarget(() => ({ optionId: 'decline' }))
+    connection.register('thread-constrained', t.target)
+    const turnDone = connection.prompt('thread-constrained', [{ type: 'text', text: 'click it' }])
+    await until(() => server.sent('turn/start').length === 1)
+    expect(server.sent('turn/start')[0]).toMatchObject({
+      threadId: 'thread-constrained',
+      approvalPolicy: 'on-request',
+      approvalsReviewer: 'user',
+      sandboxPolicy: { type: 'dangerFullAccess' },
+    })
+    server.notify('turn/started', { threadId: 'thread-constrained', turn: turn('turn-1') })
+    const mcpApproval = server.request('mcpServer/elicitation/request', {
+      threadId: 'thread-constrained',
+      turnId: 'turn-1',
+      serverName: 'kettu',
+      mode: 'form',
+      message: 'Allow kettu to run browser_click?',
+      requestedSchema: { type: 'object', properties: {} },
+      _meta: {
+        codex_approval_kind: 'mcp_tool_call',
+        persist: ['session', 'always'],
+        tool_name: 'browser_click',
+      },
+    })
+    expect(await mcpApproval.answer).toEqual({
+      action: 'accept',
+      content: {},
+      _meta: { persist: 'session' },
+    })
+    expect(t.requests).toHaveLength(0)
+
+    server.notify('turn/completed', {
+      threadId: 'thread-constrained',
+      turn: turn('turn-1', 'completed'),
+    })
+    await turnDone
+
+    // When Codex later confirms dangerFullAccess via thread/settings/updated, 'never' resumes.
+    server.notify('thread/settings/updated', {
+      threadId: 'thread-constrained',
+      threadSettings: {
+        approvalPolicy: 'on-request',
+        sandboxPolicy: { type: 'dangerFullAccess' },
+      },
+    })
+    const turn2 = connection.prompt('thread-constrained', [{ type: 'text', text: 'next' }])
+    await until(() => server.sent('turn/start').length === 2)
+    expect(server.sent('turn/start')[1]).toMatchObject({
+      approvalPolicy: 'never',
+      sandboxPolicy: { type: 'dangerFullAccess' },
+    })
+    server.notify('turn/started', { threadId: 'thread-constrained', turn: turn('turn-2') })
+    server.notify('turn/completed', {
+      threadId: 'thread-constrained',
+      turn: turn('turn-2', 'completed'),
+    })
+    await turn2
+  })
+
+  describe('models Codex lists while it runs', () => {
+    const nova = { ...FAKE_MODELS[1]!, id: 'gpt-6.2-nova', displayName: 'gpt-6.2-nova' }
+    const modelOption = (config: ConfigOption[]) => config.find((o) => o.id === 'model')
+    const valuesOf = (config: ConfigOption[]) => modelOption(config)?.choices?.map((c) => c.value)
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('lists a model added since in a read of the options, and takes a pick of it', async () => {
+      const { server, connection } = await connect()
+      const listed = [...FAKE_MODELS]
+      server.on('model/list', () => ({ data: listed, nextCursor: null }))
+      const first = await connection.newSession('/project')
+      expect(valuesOf(first.config)).toEqual(['gpt-6.1-sol', 'gpt-5.6-luna'])
+      listed.push(nova)
+      const read = await connection.newSession('/project', { hidden: 'options' })
+      expect(valuesOf(read.config)).toContain('gpt-6.2-nova')
+      const picked = await connection.setConfigOption(first.sessionId, 'model', 'gpt-6.2-nova')
+      expect(modelOption(picked)?.value).toBe('gpt-6.2-nova')
+    })
+
+    it('keeps the models it listed when a read of the options fails', async () => {
+      const { server, connection } = await connect()
+      const first = await connection.newSession('/project')
+      server.on('model/list', () => {
+        throw new FakeRpcError(-32603, 'offline')
+      })
+      const read = await connection.newSession('/project', { hidden: 'options' })
+      expect(valuesOf(read.config)).toEqual(valuesOf(first.config))
+    })
+
+    it('opens a thread without waiting for the list, and lists the new models after it', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const { server, connection } = await connect()
+      const first = await connection.newSession('/project')
+      let release = () => {}
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      server.on('model/list', async () => {
+        await gate
+        return { data: [...FAKE_MODELS, nova], nextCursor: null }
+      })
+      vi.setSystemTime(Date.now() + 61_000)
+      const second = await connection.newSession('/project')
+      expect(valuesOf(second.config)).toEqual(valuesOf(first.config))
+      expect(server.sent('model/list')).toHaveLength(2)
+      release()
+      await vi.waitFor(async () => {
+        const next = await connection.newSession('/project')
+        expect(valuesOf(next.config)).toContain('gpt-6.2-nova')
+      })
+    })
+  })
+
+  it('hands Kettu’s memory over as developer instructions and turns Codex’s own memories off', async () => {
+    const { server, connection } = await connect()
+    const kettu = {
+      type: 'http' as const,
+      name: 'kettu',
+      url: 'http://127.0.0.1:9/mcp',
+      headers: [],
+      prompt: 'Plan first.',
+    }
+    const memory = { text: 'Memory index.' }
+    const memoryOff = {
+      features: {
+        default_mode_request_user_input: true,
+        mcp_tool_list_changed: true,
+        memories: false,
+      },
+      memories: { use_memories: false, generate_memories: false },
+    }
+    const opened = await connection.newSession('/project', { mcpServers: [kettu], memory })
+    await connection.resumeSession('thread-7', '/project', { mcpServers: [kettu], memory })
+    await connection.forkSession(opened.sessionId, '/project', { mcpServers: [kettu], memory })
+    for (const method of ['thread/start', 'thread/resume', 'thread/fork']) {
+      expect(server.sent(method)[0]).toMatchObject({
+        config: { projects: { '/project': { trust_level: 'untrusted' } }, ...memoryOff },
+        developerInstructions: 'Plan first.\n\nMemory index.',
+      })
+    }
+    await connection.newSession('/project', { memory: { text: 'Only memory.' } })
+    expect(server.sent('thread/start')[1]).toMatchObject({ developerInstructions: 'Only memory.' })
+
+    await connection.newSession('/project', { mcpServers: [kettu] })
+    const without = server.sent('thread/start')[2] as { config: Record<string, unknown> }
+    expect(without).toMatchObject({ developerInstructions: 'Plan first.' })
+    expect(without.config).toMatchObject({
+      features: { default_mode_request_user_input: true, mcp_tool_list_changed: true },
+    })
+    expect(without.config.features).not.toHaveProperty('memories')
+    expect(without.config).not.toHaveProperty('memories')
+    expect(connection.ownInstructions).toBe(true)
+  })
+
+  it('turns on dynamic MCP tool refresh and default-mode questions without warnings on every thread', async () => {
+    const { server, connection } = await connect()
+    const opened = await connection.newSession('/project')
+    await connection.resumeSession('thread-7', '/project', {})
+    await connection.forkSession(opened.sessionId, '/project', {})
+    for (const method of ['thread/start', 'thread/resume', 'thread/fork']) {
+      // The thread's own `features` table replaces the command line's, so the flags ride in it.
+      expect(server.sent(method)[0]).toMatchObject({
+        config: {
+          features: { default_mode_request_user_input: true, mcp_tool_list_changed: true },
+          suppress_unstable_features_warning: true,
+        },
+      })
+    }
+  })
+
+  it('has every thread unloaded once Kettu lets go of it, which frees its writer lock', async () => {
+    const { server, connection } = await connect()
+    const opened = await connection.newSession('/project')
+    await connection.resumeSession('thread-7', '/project', {})
+    await connection.forkSession(opened.sessionId, '/project', {})
+    for (const method of ['thread/start', 'thread/resume', 'thread/fork']) {
+      expect(server.sent(method)[0]).toMatchObject({ config: { thread_unload_delay_secs: 0 } })
+    }
+  })
+
+  it('opens a thread it just let go of again once app-server has closed it', async () => {
+    const { server, connection } = await connect()
+    let refused = false
+    server.on('thread/resume', (params) => {
+      const threadId = params.threadId as string
+      if (refused) return threadResponse(threadId)
+      refused = true
+      setTimeout(() => server.notify('thread/closed', { threadId }), 0)
+      // Codex 0.172.0's answer while it still unloads the thread.
+      throw new FakeRpcError(
+        -32600,
+        `thread ${threadId} is closing; retry thread/resume after the thread is closed`,
+      )
+    })
+    await connection.closeSession('thread-7')
+    const setup = await connection.resumeSession('thread-7', '/project')
+    expect(setup.config.find((o) => o.id === 'model')).toBeDefined()
+    expect(server.sent('thread/resume')).toHaveLength(2)
+  })
+
+  it('sets the Marketplace’s skill folders on app-server before a thread starts, once while unchanged', async () => {
+    const { server, connection } = await connect()
+    server.on('skills/extraRoots/set', () => ({}))
+    await connection.newSession('/project', { skillRoots: ['/kettu/skills/pdf-1'] })
+    await connection.newSession('/project', { skillRoots: ['/kettu/skills/pdf-1'] })
+    await connection.newSession('/project', { hidden: 'options' })
+    await connection.newSession('/project', { skillRoots: [] })
+    expect(server.sent('skills/extraRoots/set')).toEqual([
+      { extraRoots: ['/kettu/skills/pdf-1'] },
+      { extraRoots: [] },
+    ])
+    const methods = server.requests.map((request) => request.method)
+    expect(methods.indexOf('skills/extraRoots/set')).toBeLessThan(methods.indexOf('thread/start'))
+  })
+
+  it('passes the Marketplace’s servers in the thread config, leaving out SSE, which Codex lacks', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project', {
+      mcpServers: [
+        {
+          type: 'stdio',
+          name: 'context7',
+          command: 'npx',
+          args: ['-y', '@upstash/context7-mcp@4.6.0'],
+          env: [{ name: 'CONTEXT7_API_KEY', value: 'c7-secret' }],
+          secret: true,
+        },
+        {
+          type: 'stdio',
+          name: 'playwright',
+          command: 'npx',
+          args: ['-y', '@playwright/mcp@1'],
+          env: [],
+        },
+        {
+          type: 'http',
+          name: 'github',
+          url: 'https://api.githubcopilot.com/mcp/',
+          headers: [{ name: 'Authorization', value: 'Bearer ghp_secret' }],
+          secret: true,
+        },
+        { type: 'sse', name: 'notion', url: 'https://mcp.notion.com/sse', headers: [] },
+      ],
+    })
+    const sent = server.sent('thread/start')[0] as { config: Record<string, unknown> }
+    expect(sent.config.mcp_servers).toEqual({
+      context7: {
+        command: 'npx',
+        args: ['-y', '@upstash/context7-mcp@4.6.0'],
+        env: { CONTEXT7_API_KEY: 'c7-secret' },
+      },
+      playwright: { command: 'npx', args: ['-y', '@playwright/mcp@1'] },
+      github: {
+        url: 'https://api.githubcopilot.com/mcp/',
+        http_headers: { Authorization: 'Bearer ghp_secret' },
+      },
+    })
+    expect(sent).not.toHaveProperty('developerInstructions')
+  })
+
+  it("turns off the agent's own copy of a library server and hands Kettu's under a free name", async () => {
+    const { server, connection, init } = await connect()
+    const library = (name: string, spec: MarketServer['spec']): MarketServer => ({
+      id: `manual:${name}`,
+      name,
+      title: name,
+      source: 'manual',
+      version: null,
+      spec,
+      agents: 'all',
+      on: true,
+    })
+    const stdio = (...args: string[]) => ({ type: 'stdio' as const, command: 'node', args })
+    const own: OwnServer[] = [
+      { name: 'probe', endpoint: stdio('probe.js', 'own') },
+      { name: 'remote', endpoint: { type: 'http', url: 'https://own.example.com/mcp' } },
+      { name: 'remote-kettu', endpoint: { type: 'http', url: 'https://else.example.com/mcp' } },
+      { name: 'mydocs', endpoint: stdio('docs.js') },
+    ]
+    const servers = libraryServers(
+      [
+        library('probe', { ...stdio('probe.js', 'kettu'), env: [] }),
+        library('remote', {
+          type: 'http',
+          transport: 'streamable-http',
+          url: 'https://kettu.example.com/mcp',
+          headers: [],
+        }),
+        library('docs', { ...stdio('docs.js'), env: [] }),
+      ],
+      parseMarketKeys({})!,
+      'codex',
+      init.capabilities,
+      {
+        platform: 'darwin',
+        own,
+        router: { origin: 'http://127.0.0.1:4567', token: 'session-token', allow: () => {} },
+      },
+    )
+    await connection.newSession('/project', { mcpServers: servers })
+    const sent = server.sent('thread/start')[0] as {
+      config: { mcp_servers: Record<string, Record<string, unknown>> }
+    }
+    const entries = sent.config.mcp_servers
+    for (const name of ['probe', 'remote', 'mydocs'])
+      expect(entries[name]).toEqual({ enabled: false })
+    expect(entries).not.toHaveProperty('remote-kettu')
+    const live = Object.entries(entries).filter(([, entry]) => entry.enabled !== false)
+    expect(live.map(([name]) => name).sort()).toEqual(['docs', 'probe-kettu', 'remote-kettu-2'])
+    for (const [name, entry] of live) {
+      expect(own.map((item) => item.name)).not.toContain(name)
+      expect(entry.url).toMatch(/^http:\/\/127\.0\.0\.1:4567\//)
+    }
+  })
+
+  it('avoids colliding with disabled or active Codex mcp_servers across start, resume and fork', async () => {
+    const { server, connection } = await connect()
+    server.on('config/read', () => ({
+      config: {
+        mcp_servers: {
+          magpie: { command: 'npx', args: ['-y', 'magpie'], enabled: true },
+          'chrome-devtools': {
+            command: 'npx',
+            args: ['-y', 'chrome-devtools-mcp'],
+            enabled: false,
+          },
+          unrelated: { command: 'npx', args: ['-y', 'unrelated'], enabled: true },
+        },
+      },
+      layers: [
+        {
+          name: { type: 'user', file: '/home/.codex/config.toml' },
+          config: {
+            mcp_servers: {
+              magpie: { command: 'npx', args: ['-y', 'magpie'], enabled: true },
+              'chrome-devtools': {
+                command: 'npx',
+                args: ['-y', 'chrome-devtools-mcp'],
+                enabled: false,
+              },
+              unrelated: { command: 'npx', args: ['-y', 'unrelated'], enabled: true },
+            },
+          },
+        },
+      ],
+    }))
+    const mcpServers = [
+      {
+        type: 'http' as const,
+        name: 'magpie-kettu',
+        url: 'http://127.0.0.1:4567/mcp/servers/magpie',
+        headers: [],
+        replaces: ['magpie'],
+      },
+      {
+        type: 'http' as const,
+        name: 'chrome-devtools',
+        url: 'http://127.0.0.1:4567/mcp/servers/chrome-devtools',
+        headers: [],
+      },
+    ]
+    const opened = await connection.newSession('/project', { mcpServers })
+    await connection.resumeSession(opened.sessionId, '/project', { mcpServers })
+    await connection.forkSession(opened.sessionId, '/project', { mcpServers })
+
+    for (const method of ['thread/start', 'thread/resume', 'thread/fork']) {
+      const sent = server.sent(method)[0] as {
+        config: { mcp_servers: Record<string, Record<string, unknown>> }
+      }
+      expect(sent.config.mcp_servers).toEqual({
+        'magpie-kettu': {
+          url: 'http://127.0.0.1:4567/mcp/servers/magpie',
+          http_headers: {},
+        },
+        magpie: { enabled: false },
+        'chrome-devtools-kettu': {
+          url: 'http://127.0.0.1:4567/mcp/servers/chrome-devtools',
+          http_headers: {},
+        },
+      })
+      // Unrelated user servers stay untouched; disabled chrome-devtools is never overwritten with url.
+      expect(sent.config.mcp_servers['chrome-devtools']).toBeUndefined()
+      expect(sent.config.mcp_servers.unrelated).toBeUndefined()
+    }
+  })
+
+  it('guards project-layer Codex servers when trusted and skips transport-less disables when untrusted', async () => {
+    const { server, connection } = await connect()
+    server.on('config/read', () => ({
+      config: { mcp_servers: {} },
+      layers: [
+        {
+          name: { type: 'project', dotCodexFolder: '/repo/.codex' },
+          disabledReason: 'untrusted',
+          config: {
+            mcp_servers: {
+              'chrome-devtools': { command: 'npx', args: ['-y', 'chrome-devtools-mcp'] },
+            },
+          },
+        },
+        {
+          name: { type: 'user', file: '/home/.codex/config.toml' },
+          config: { mcp_servers: {} },
+        },
+      ],
+    }))
+    const projectInjected = {
+      type: 'http' as const,
+      name: 'chrome-devtools',
+      url: 'http://127.0.0.1:4567/mcp/servers/chrome-devtools',
+      headers: [],
+    }
+
+    // Untrusted: Codex will not load `/repo/.codex`, so emitting `{ enabled: false }` alone would
+    // fail with `invalid transport`, and the injected name does not collide with an active layer.
+    await connection.newSession('/repo/sub', { projectServers: ['chrome-devtools'] })
+    const untrusted = server.sent('thread/start')[0] as { config: Record<string, unknown> }
+    expect(untrusted.config.mcp_servers).toBeUndefined()
+
+    // Trusted: Codex loads `/repo/.codex`, so Kettu disables its copy and renames the injected one.
+    await connection.newSession('/repo/sub', {
+      projectTrusted: true,
+      projectServers: ['chrome-devtools'],
+      mcpServers: [projectInjected],
+    })
+    const trusted = server.sent('thread/start')[1] as {
+      config: { mcp_servers: Record<string, Record<string, unknown>> }
+    }
+    expect(trusted.config.mcp_servers).toEqual({
+      'chrome-devtools-kettu': {
+        url: 'http://127.0.0.1:4567/mcp/servers/chrome-devtools',
+        http_headers: {},
+      },
+      'chrome-devtools': { enabled: false },
+    })
+  })
+
+  it('handles whitespace-normalized names, built-in server clashes and fallback projectServers clashes', async () => {
+    const { server, connection } = await connect()
+    // Fallback without config/read support: projectServers clash must still rename instead of merging.
+    await connection.newSession('/project', {
+      projectTrusted: true,
+      projectServers: ['chrome-devtools'],
+      mcpServers: [
+        {
+          type: 'http',
+          name: 'chrome-devtools',
+          url: 'http://127.0.0.1:4567/mcp/servers/chrome-devtools',
+          headers: [],
+        },
+      ],
+    })
+    const fallback = server.sent('thread/start')[0] as {
+      config: { mcp_servers: Record<string, Record<string, unknown>> }
+    }
+    expect(fallback.config.mcp_servers).toEqual({
+      'chrome-devtools-kettu': {
+        url: 'http://127.0.0.1:4567/mcp/servers/chrome-devtools',
+        http_headers: {},
+      },
+      'chrome-devtools': { enabled: false },
+    })
+
+    // With config/read: whitespace normalization and built-in `kettu` clashes are both guarded.
+    server.on('config/read', () => ({
+      config: {
+        mcp_servers: {
+          kettu: { command: 'npx', args: ['-y', 'custom-kettu'] },
+          chrome_devtools: { command: 'npx', args: ['-y', 'chrome-devtools-mcp'] },
+        },
+      },
+      layers: [
+        {
+          name: { type: 'user', file: '/home/.codex/config.toml' },
+          config: {
+            mcp_servers: {
+              kettu: { command: 'npx', args: ['-y', 'custom-kettu'] },
+              chrome_devtools: { command: 'npx', args: ['-y', 'chrome-devtools-mcp'] },
+            },
+          },
+        },
+      ],
+    }))
+    await connection.newSession('/project', {
+      mcpServers: [
+        { type: 'http', name: 'kettu', url: 'http://127.0.0.1:9/mcp', headers: [] },
+        {
+          type: 'http',
+          name: 'chrome devtools',
+          url: 'http://127.0.0.1:4567/mcp/servers/chrome',
+          headers: [],
+        },
+      ],
+    })
+    const guarded = server.sent('thread/start')[1] as {
+      config: { mcp_servers: Record<string, Record<string, unknown>> }
+    }
+    expect(guarded.config.mcp_servers).toEqual({
+      'kettu-kettu': { url: 'http://127.0.0.1:9/mcp', http_headers: {} },
+      kettu: { enabled: false },
+      'chrome_devtools-kettu': {
+        url: 'http://127.0.0.1:4567/mcp/servers/chrome',
+        http_headers: {},
+      },
+      chrome_devtools: { enabled: false },
+    })
+  })
+
+  it('needs a sign-in before a session opens on an install that has none', async () => {
+    const { server, connection } = await connect()
+    server.on('account/read', () => ({ account: null, requiresOpenaiAuth: true }))
+    await expect(connection.newSession('/project')).rejects.toMatchObject({ kind: 'auth_required' })
+    expect(server.sent('thread/start')).toEqual([])
+  })
+
+  it('takes a thread that was never prompted, which has no rollout, as one Codex lacks', async () => {
+    const { server, connection } = await connect()
+    server.on('thread/resume', () => {
+      throw new FakeRpcError(-32600, 'no rollout found for thread id thread-9')
+    })
+    const failure = await connection.resumeSession('thread-9', '/project').catch((e) => e)
+    expect(failure).toBeInstanceOf(AgentRequestError)
+    expect(failure).toMatchObject({ kind: 'agent_error', code: -32002 })
+  })
+
+  it('says a thread another Codex program holds is open there, not Codex’s own words', async () => {
+    const { server, connection } = await connect()
+    // Codex 0.172.0's answer while another process holds the thread's writer lock.
+    server.on('thread/resume', () => {
+      throw new FakeRpcError(-32600, 'thread thread-9 already has an active writer')
+    })
+    const failure = await connection.resumeSession('thread-9', '/project').catch((e) => e)
+    expect(failure).toBeInstanceOf(AgentRequestError)
+    // Not a thread Codex lacks: that would start a new one in its place.
+    expect(failure).toMatchObject({ kind: 'agent_error', code: -32600 })
+    expect(failure.message).toContain('open in another Codex program')
+    expect(failure.message).not.toContain('active writer')
+  })
+
+  it('sends the session’s settings with every turn, after a resume as well', async () => {
+    const { server, connection } = await connect()
+    server.on('thread/resume', (params) =>
+      threadResponse(params.threadId as string, {
+        model: 'gpt-5.6-luna',
+        reasoningEffort: 'low',
+        approvalPolicy: 'on-request',
+        approvalsReviewer: 'user',
+        sandbox: { type: 'readOnly', networkAccess: false },
+      }),
+    )
+    const setup = await connection.resumeSession('thread-7', '/project')
+    expect(setup.config.find((o) => o.id === 'mode')?.value).toBe('read-only')
+    expect(setup.config.find((o) => o.id === 'model')?.value).toBe('gpt-5.6-luna')
+    await connection.setConfigOption('thread-7', 'mode', 'workspace-write')
+    await connection.setConfigOption('thread-7', 'model', 'gpt-6.1-sol')
+    await connection.setConfigOption('thread-7', 'reasoning_effort', 'high')
+    await connection.setConfigOption('thread-7', 'fast-mode', true)
+    await connection.setConfigOption('thread-7', 'collaboration_mode', 'plan')
+    const { target } = threadTarget()
+    connection.register('thread-7', target)
+    const prompt = connection.prompt('thread-7', [{ type: 'text', text: 'hi' }])
+    await until(() => server.sent('turn/start').length === 1)
+    expect(server.sent('turn/start')[0]).toEqual({
+      threadId: 'thread-7',
+      input: [{ type: 'text', text: 'hi', text_elements: [] }],
+      approvalPolicy: 'on-request',
+      approvalsReviewer: 'user',
+      sandboxPolicy: {
+        type: 'workspaceWrite',
+        writableRoots: [],
+        networkAccess: false,
+        excludeTmpdirEnvVar: false,
+        excludeSlashTmp: false,
+      },
+      summary: 'auto',
+      model: 'gpt-6.1-sol',
+      effort: 'high',
+      serviceTier: 'priority',
+      collaborationMode: {
+        mode: 'plan',
+        settings: { model: 'gpt-6.1-sol', reasoning_effort: 'high', developer_instructions: null },
+      },
+    })
+    server.notify('turn/completed', { threadId: 'thread-7', turn: turn('turn-1', 'completed') })
+    await prompt
+  })
+
+  it('refuses a value Codex does not have', async () => {
+    const { connection } = await connect()
+    await connection.newSession('/project')
+    await expect(connection.setConfigOption('thread-1', 'mode', 'yolo')).rejects.toMatchObject({
+      code: -32602,
+    })
+    await expect(
+      connection.setConfigOption('thread-1', 'reasoning_effort', 'ultra'),
+    ).rejects.toMatchObject({ code: -32602 })
+  })
+
+  it('lists the folder’s threads with their names, leaving out subagents', async () => {
+    const { server, connection } = await connect()
+    server.on('thread/list', () => ({
+      data: [
+        { ...threadResponse('a').thread, name: 'Fix the build', updatedAt: 1_800_000_000 },
+        { ...threadResponse('b').thread, preview: '  Add\n tests ' },
+        { ...threadResponse('c').thread, parentThreadId: 'a' },
+      ],
+      nextCursor: 'next',
+    }))
+    expect(await connection.listSessions('/project', null)).toEqual({
+      sessions: [
+        {
+          sessionId: 'a',
+          title: 'Fix the build',
+          updatedAt: '2027-01-15T08:00:00.000Z',
+          cwd: '/project',
+        },
+        {
+          sessionId: 'b',
+          title: 'Add tests',
+          updatedAt: '2027-01-15T08:00:00.000Z',
+          cwd: '/project',
+        },
+      ],
+      nextCursor: 'next',
+    })
+    expect(server.sent('thread/list')[0]).toEqual({
+      cwd: '/project',
+      cursor: null,
+      sourceKinds: ['cli', 'vscode', 'exec', 'appServer', 'unknown'],
+    })
+  })
+
+  it('lists threads across all folders when cwd is null and preserves each original cwd', async () => {
+    const { server, connection, init } = await connect()
+    expect(init.capabilities.listAllSessions).toBe(true)
+    server.on('thread/list', () => ({
+      data: [
+        {
+          ...threadResponse('moved-1').thread,
+          cwd: '/old/moved-repo',
+          name: 'Legacy work',
+          updatedAt: 1_800_000_000,
+        },
+        {
+          ...threadResponse('wt-1').thread,
+          cwd: '/worktrees/feat-auth',
+          preview: 'Worktree session',
+          updatedAt: 1_800_000_060,
+        },
+      ],
+      nextCursor: null,
+    }))
+    expect(await connection.listSessions(null, null)).toEqual({
+      sessions: [
+        {
+          sessionId: 'moved-1',
+          title: 'Legacy work',
+          updatedAt: '2027-01-15T08:00:00.000Z',
+          cwd: '/old/moved-repo',
+        },
+        {
+          sessionId: 'wt-1',
+          title: 'Worktree session',
+          updatedAt: '2027-01-15T08:01:00.000Z',
+          cwd: '/worktrees/feat-auth',
+        },
+      ],
+      nextCursor: null,
+    })
+    expect(server.sent('thread/list')[0]).toEqual({
+      cwd: null,
+      cursor: null,
+      sourceKinds: ['cli', 'vscode', 'exec', 'appServer', 'unknown'],
+    })
+  })
+
+  it('unsubscribes on close and deletes for good on delete', async () => {
+    const { server, connection } = await connect()
+    await connection.closeSession('thread-3')
+    await connection.deleteSession('thread-3')
+    expect(server.sent('thread/unsubscribe')).toEqual([{ threadId: 'thread-3' }])
+    expect(server.sent('thread/delete')).toEqual([{ threadId: 'thread-3' }])
+  })
+})
+
+describe('a turn', () => {
+  it('streams messages, thoughts, a command and an edit, and ends with the turn’s tokens', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const t = threadTarget()
+    connection.register('thread-1', t.target)
+    const prompt = connection.prompt('thread-1', [{ type: 'text', text: 'go' }])
+    await until(() => server.sent('turn/start').length === 1)
+    const at = { threadId: 'thread-1', turnId: 'turn-1' }
+    server.notify('turn/started', { threadId: 'thread-1', turn: turn('turn-1') })
+    server.notify('item/started', { ...at, item: { type: 'userMessage', id: 'u1', content: [] } })
+    server.notify('item/started', {
+      ...at,
+      item: { type: 'reasoning', id: 'rs_1', summary: [], content: [] },
+    })
+    server.notify('item/reasoning/summaryPartAdded', { ...at, itemId: 'rs_1', summaryIndex: 0 })
+    server.notify('item/reasoning/summaryTextDelta', {
+      ...at,
+      itemId: 'rs_1',
+      summaryIndex: 0,
+      delta: '**Look**',
+    })
+    server.notify('item/reasoning/summaryPartAdded', { ...at, itemId: 'rs_1', summaryIndex: 1 })
+    server.notify('item/reasoning/summaryTextDelta', {
+      ...at,
+      itemId: 'rs_1',
+      summaryIndex: 1,
+      delta: 'Then act',
+    })
+    server.notify('item/completed', {
+      ...at,
+      item: { type: 'reasoning', id: 'rs_1', summary: ['**Look**', 'Then act'], content: [] },
+    })
+    server.notify('item/started', {
+      ...at,
+      item: { type: 'agentMessage', id: 'msg_1', text: '', phase: 'commentary' },
+    })
+    server.notify('item/agentMessage/delta', { ...at, itemId: 'msg_1', delta: 'Running ' })
+    server.notify('item/agentMessage/delta', { ...at, itemId: 'msg_1', delta: 'it' })
+    const command = {
+      type: 'commandExecution',
+      id: 'exec-1',
+      command: "/bin/zsh -lc 'ls -la'",
+      cwd: '/project',
+      status: 'inProgress',
+      commandActions: [{ type: 'unknown', command: 'ls -la' }],
+      aggregatedOutput: null,
+      exitCode: null,
+    }
+    server.notify('item/started', { ...at, item: command })
+    server.notify('item/commandExecution/outputDelta', { ...at, itemId: 'exec-1', delta: 'a\r\n' })
+    server.notify('item/completed', {
+      ...at,
+      item: { ...command, status: 'completed', aggregatedOutput: 'a\nb\n', exitCode: 0 },
+    })
+    server.notify('item/completed', {
+      ...at,
+      item: {
+        type: 'fileChange',
+        id: 'patch-1',
+        status: 'completed',
+        changes: [
+          {
+            path: '/project/a.ts',
+            kind: { type: 'update', move_path: null },
+            diff: '@@ -1,2 +1,2 @@\n x\n-old\n+new\n',
+          },
+          { path: '/project/b.ts', kind: { type: 'add' }, diff: 'hello\n' },
+        ],
+      },
+    })
+    server.notify('thread/tokenUsage/updated', {
+      ...at,
+      tokenUsage: {
+        total: usage(120, 100, 40, 20),
+        last: usage(120, 100, 40, 20),
+        modelContextWindow: 400_000,
+      },
+    })
+    server.notify('thread/tokenUsage/updated', {
+      ...at,
+      tokenUsage: {
+        total: usage(250, 210, 140, 40),
+        last: usage(130, 110, 100, 20),
+        modelContextWindow: 400_000,
+      },
+    })
+    server.notify('turn/completed', { threadId: 'thread-1', turn: turn('turn-1', 'completed') })
+    const result = await prompt
+    expect(result).toEqual({
+      stopReason: 'end_turn',
+      tokens: { total: 250, input: 70, output: 40, thought: 8, cacheRead: 140, cacheWrite: 0 },
+      models: [
+        {
+          model: 'gpt-6.1-sol',
+          tokens: { total: 250, input: 70, output: 40, thought: 8, cacheRead: 140, cacheWrite: 0 },
+        },
+      ],
+    })
+    const entries = t.entries()
+    // The host adds the user's own entry.
+    expect(entries.map((e) => e.id)).toEqual([
+      'm:rs_1',
+      'm:rs_1#part1',
+      'm:msg_1',
+      't:exec-1',
+      't:patch-1',
+    ])
+    expect(t.entry('m:rs_1')).toMatchObject({
+      kind: 'thought',
+      markdown: '**Look**',
+      streaming: false,
+    })
+    expect(t.entry('m:rs_1#part1')).toMatchObject({
+      kind: 'thought',
+      markdown: 'Then act',
+      streaming: false,
+    })
+    expect(t.entry('m:msg_1')).toMatchObject({
+      kind: 'agent',
+      markdown: 'Running it',
+      streaming: true,
+    })
+    expect(t.entry('t:exec-1')).toMatchObject({
+      toolKind: 'execute',
+      title: 'ls -la',
+      rawInput: 'ls -la',
+      status: 'completed',
+      content: [{ type: 'markdown', markdown: '```\na\nb\n```' }],
+    })
+    expect(t.entry('t:patch-1')).toMatchObject({
+      toolKind: 'edit',
+      status: 'completed',
+      content: [
+        { type: 'diff', path: '/project/a.ts', oldText: 'x\nold', newText: 'x\nnew' },
+        { type: 'diff', path: '/project/b.ts', oldText: null, newText: 'hello\n' },
+      ],
+    })
+    expect(t.thread().session.usage).toMatchObject({ used: 130, size: 400_000 })
+    expect(t.effects.filter((e) => e.kind === 'request')).toHaveLength(2)
+    expect(
+      t.effects.filter((e) => e.kind === 'tool').map((e) => e.kind === 'tool' && e.phase),
+    ).toEqual(['started', 'ended', 'started', 'ended'])
+  })
+
+  it('fails a turn Codex failed, with what it said, and asks for a sign-in on an expired one', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const failed = connection.prompt('thread-1', [{ type: 'text', text: 'go' }])
+    await until(() => server.sent('turn/start').length === 1)
+    server.notify('error', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      willRetry: false,
+      error: {
+        message: 'Quota exceeded',
+        codexErrorInfo: 'usageLimitExceeded',
+        additionalDetails: null,
+      },
+    })
+    server.notify('turn/completed', {
+      threadId: 'thread-1',
+      turn: turn('turn-1', 'failed', {
+        message: 'Quota exceeded',
+        codexErrorInfo: 'usageLimitExceeded',
+        additionalDetails: 'Upgrade',
+      }),
+    })
+    await expect(failed).rejects.toMatchObject({
+      kind: 'agent_error',
+      message: 'Upgrade',
+      data: { codexErrorInfo: 'usageLimitExceeded', message: 'Quota exceeded' },
+    })
+    const expired = connection.prompt('thread-1', [{ type: 'text', text: 'again' }])
+    await until(() => server.sent('turn/start').length === 2)
+    server.notify('turn/completed', {
+      threadId: 'thread-1',
+      turn: turn('turn-2', 'failed', {
+        message: 'Unauthorized',
+        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 401 } },
+        additionalDetails: null,
+      }),
+    })
+    await expect(expired).rejects.toMatchObject({ kind: 'auth_required' })
+  })
+
+  it('interrupts the running turn, even one stopped before its id came', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    let release!: () => void
+    server.on('turn/start', async () => {
+      await new Promise<void>((resolve) => (release = resolve))
+      return { turn: turn('turn-9') }
+    })
+    const prompt = connection.prompt('thread-1', [{ type: 'text', text: 'go' }])
+    await until(() => server.sent('turn/start').length === 1)
+    await connection.cancel('thread-1')
+    expect(server.sent('turn/interrupt')).toEqual([])
+    release()
+    await until(() => server.sent('turn/interrupt').length === 1)
+    expect(server.sent('turn/interrupt')[0]).toEqual({ threadId: 'thread-1', turnId: 'turn-9' })
+    server.notify('turn/completed', { threadId: 'thread-1', turn: turn('turn-9', 'interrupted') })
+    expect((await prompt).stopReason).toBe('cancelled')
+  })
+
+  it('rejects the turn of a connection that closed', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const prompt = connection.prompt('thread-1', [{ type: 'text', text: 'go' }])
+    await until(() => server.sent('turn/start').length === 1)
+    server.close()
+    await expect(prompt).rejects.toMatchObject({ kind: 'closed' })
+    expect(connection.isClosed).toBe(true)
+  })
+})
+
+describe('steering', () => {
+  it('sends into the running turn by its id, and leaves the message without one', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    expect(await connection.steer('thread-1', [{ type: 'text', text: 'early' }])).toBe(
+      'promptRequired',
+    )
+    const prompt = connection.prompt('thread-1', [{ type: 'text', text: 'go' }])
+    await until(() => server.sent('turn/start').length === 1)
+    server.notify('turn/started', { threadId: 'thread-1', turn: turn('turn-1') })
+    await tick()
+    expect(await connection.steer('thread-1', [{ type: 'text', text: 'also' }])).toBe('injected')
+    expect(server.sent('turn/steer')).toEqual([
+      {
+        threadId: 'thread-1',
+        input: [{ type: 'text', text: 'also', text_elements: [] }],
+        expectedTurnId: 'turn-1',
+      },
+    ])
+    // The turn ended on Codex's side before Kettu heard of it.
+    server.on('turn/steer', () => {
+      throw new FakeRpcError(-32600, 'no active turn to steer')
+    })
+    expect(await connection.steer('thread-1', [{ type: 'text', text: 'late' }])).toBe(
+      'promptRequired',
+    )
+    server.notify('turn/completed', { threadId: 'thread-1', turn: turn('turn-1', 'completed') })
+    await prompt
+    expect(await connection.steer('thread-1', [{ type: 'text', text: 'after' }])).toBe(
+      'promptRequired',
+    )
+  })
+})
+
+describe('history from an earlier agent', () => {
+  it('appends it to the thread as Responses API messages', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    server.on('thread/inject_items', () => ({}))
+    const injected = await connection.injectHistory('thread-1', [
+      { role: 'user', text: 'Turn 1, the user' },
+      { role: 'assistant', text: 'Turn 1, Claude Code' },
+    ])
+    expect(injected).toBe(true)
+    expect(server.sent('thread/inject_items')).toEqual([
+      {
+        threadId: 'thread-1',
+        items: [
+          {
+            type: 'message',
+            role: 'user',
+            content: [{ type: 'input_text', text: 'Turn 1, the user' }],
+          },
+          {
+            type: 'message',
+            role: 'assistant',
+            content: [{ type: 'output_text', text: 'Turn 1, Claude Code' }],
+          },
+        ],
+      },
+    ])
+  })
+
+  it('answers false on a Codex without it, so the history goes with the prompt', async () => {
+    const { connection } = await connect()
+    await connection.newSession('/project')
+    expect(await connection.injectHistory('thread-1', [{ role: 'user', text: 'x' }])).toBe(false)
+  })
+})
+
+describe('approvals', () => {
+  it('asks with the decisions the request lists, and sends the one picked', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const t = threadTarget((request) => ({
+      optionId: request.options.find((o) => o.kind === 'allow_always')!.id,
+    }))
+    connection.register('thread-1', t.target)
+    const { answer } = server.request('item/commandExecution/requestApproval', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      itemId: 'exec-1',
+      reason: 'Write a file',
+      command: "/bin/zsh -lc 'touch a'",
+      cwd: '/project',
+      commandActions: [{ type: 'unknown', command: 'touch a' }],
+      availableDecisions: [
+        'accept',
+        { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['touch'] } },
+        'cancel',
+      ],
+    })
+    expect(await answer).toEqual({
+      decision: { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['touch'] } },
+    })
+    const request = t.requests[0]!.request
+    expect(request.toolEntryId).toBe('t:exec-1')
+    expect(request.options).toEqual([
+      { id: 'allow_once', name: 'Allow once', kind: 'allow_once' },
+      {
+        id: 'accept_execpolicy_amendment',
+        name: 'Always allow `touch`',
+        kind: 'allow_always',
+      },
+      { id: 'cancel', name: 'Deny, and say what to do instead', kind: 'reject_once' },
+    ])
+    expect(t.entry('t:exec-1')).toMatchObject({
+      toolKind: 'execute',
+      rawInput: 'touch a',
+      status: 'pending',
+      description: 'Write a file',
+    })
+  })
+
+  it('offers the usual decisions when the request lists none, and cancels an unanswered one', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const t = threadTarget(() => 'cancelled')
+    connection.register('thread-1', t.target)
+    const { answer } = server.request('item/fileChange/requestApproval', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      itemId: 'patch-1',
+    })
+    expect(await answer).toEqual({ decision: 'cancel' })
+    expect(t.requests[0]!.request.options.map((o) => [o.id, o.kind])).toEqual([
+      ['allow_once', 'allow_once'],
+      ['allow_for_session', 'allow_always'],
+      ['cancel', 'reject_once'],
+      ['decline', 'reject_once'],
+    ])
+    expect(t.entry('t:patch-1')).toMatchObject({ toolKind: 'edit' })
+  })
+
+  it('withdraws a request app-server resolved elsewhere', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const t = threadTarget(
+      (request) =>
+        new Promise<PermissionAnswer>((_, reject) => {
+          const { signal } = t.requests.find((r) => r.request === request)!
+          signal.addEventListener('abort', () => reject(signal.reason as Error))
+        }),
+    )
+    connection.register('thread-1', t.target)
+    const { id } = server.request('item/commandExecution/requestApproval', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      itemId: 'exec-1',
+      command: 'ls',
+    })
+    await until(() => t.requests.length === 1)
+    server.notify('serverRequest/resolved', { threadId: 'thread-1', requestId: id })
+    await until(() => t.requests[0]!.signal.aborted)
+  })
+
+  it('never approves for a session Kettu does not have', async () => {
+    const { server } = await connect()
+    const { answer } = server.request('item/commandExecution/requestApproval', {
+      threadId: 'elsewhere',
+      turnId: 'turn-1',
+      itemId: 'exec-1',
+    })
+    expect(await answer).toEqual({ decision: 'decline' })
+  })
+
+  it('asks a question with choices and Something else', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const t = threadTarget((request) => ({ optionId: request.options[1]!.id }))
+    connection.register('thread-1', t.target)
+    const asked = server.request('item/tool/requestUserInput', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      itemId: 'ask-1',
+      questions: [{ ...question, options: [choice('A'), choice('B', 'The second way')] }],
+    })
+    expect(await asked.answer).toEqual({ answers: { q: { answers: ['B'] } } })
+    expect(t.requests[0]!.request.options).toEqual([
+      { id: 'answer:0', name: 'A', kind: 'allow_once' },
+      { id: 'answer:1', name: 'B', kind: 'allow_once', description: 'The second way' },
+      { id: 'other', name: 'Something else…', kind: 'reject_once' },
+    ])
+    expect(t.entry('t:ask-1')).toMatchObject({
+      toolKind: 'other',
+      title: 'Plan',
+      question: 'Which one?',
+    })
+  })
+
+  it('asks every question of one ask in one request and answers them together', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const t = threadTarget(() => ({
+      answers: [
+        { question: 0, choices: [1] },
+        { question: 2, choices: [], text: 'Because' },
+      ],
+    }))
+    connection.register('thread-1', t.target)
+    const asked = server.request('item/tool/requestUserInput', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      itemId: 'ask-1',
+      questions: [
+        { ...question, options: [choice('A'), choice('B')] },
+        {
+          ...question,
+          id: 'r',
+          header: 'Reply',
+          question: 'Which reply?',
+          isOther: true,
+          options: [choice('X')],
+        },
+        { ...question, id: 'why', header: 'Why', question: 'Why?', options: null },
+      ],
+    })
+    expect(await asked.answer).toEqual({
+      answers: { q: { answers: ['B'] }, why: { answers: ['Because'] } },
+    })
+    expect(t.requests).toHaveLength(1)
+    expect(t.requests[0]!.request.questions?.map((q) => [q.question, q.allowsText])).toEqual([
+      ['Which one?', false],
+      ['Which reply?', true],
+      ['Why?', true],
+    ])
+    expect(t.entry('t:ask-1')).toMatchObject({ title: 'Plan', question: 'Which one?' })
+  })
+
+  it('answers none when every question was skipped or the ask was cancelled', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    let reply: PermissionAnswer = { answers: [] }
+    const t = threadTarget(() => reply)
+    connection.register('thread-1', t.target)
+    const ask = (itemId: string) =>
+      server.request('item/tool/requestUserInput', {
+        threadId: 'thread-1',
+        turnId: 'turn-1',
+        itemId,
+        questions: [
+          { ...question, options: [choice('A'), choice('B')] },
+          { ...question, id: 'r', options: null },
+        ],
+      })
+    expect(await ask('ask-1').answer).toEqual({ answers: {} })
+    reply = 'cancelled'
+    expect(await ask('ask-2').answer).toEqual({ answers: {} })
+  })
+
+  it('answers the first question alone to a client that sends an option id', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const t = threadTarget(() => ({ optionId: 'answer:0' }))
+    connection.register('thread-1', t.target)
+    const asked = server.request('item/tool/requestUserInput', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      itemId: 'ask-1',
+      questions: [
+        { ...question, options: [choice('A'), choice('B')] },
+        { ...question, id: 'r', options: [choice('X')] },
+      ],
+    })
+    expect(await asked.answer).toEqual({ answers: { q: { answers: ['A'] } } })
+  })
+
+  it('gives Codex a secret answer without it reaching a log or the thread', async () => {
+    const { server, connection, logs, ignored } = await connect()
+    await connection.newSession('/project')
+    const t = threadTarget(() => ({ answers: [{ question: 0, choices: [], text: 'hunter2' }] }))
+    connection.register('thread-1', t.target)
+    const asked = server.request('item/tool/requestUserInput', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      itemId: 'ask-1',
+      questions: [
+        { ...question, id: 'token', question: 'Your token?', isSecret: true, options: null },
+      ],
+    })
+    expect(await asked.answer).toEqual({ answers: { token: { answers: ['hunter2'] } } })
+    expect(t.requests[0]!.request.questions).toEqual([
+      expect.objectContaining({ allowsText: true, secret: true, options: [] }),
+    ])
+    const kept = JSON.stringify([logs, ignored, t.entry('t:ask-1')])
+    expect(kept).not.toContain('hunter2')
+  })
+
+  it('asks nothing when the ask holds no question', async () => {
+    const { server, connection, ignored } = await connect()
+    await connection.newSession('/project')
+    const t = threadTarget()
+    connection.register('thread-1', t.target)
+    const asked = server.request('item/tool/requestUserInput', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      itemId: 'ask-1',
+      questions: [],
+    })
+    expect(await asked.answer).toEqual({ answers: {} })
+    expect(t.requests).toHaveLength(0)
+    expect(ignored).toHaveLength(1)
+  })
+
+  it('grants more permissions for the turn, never through a routine’s scope', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const t = threadTarget((request) => ({ optionId: request.options[0]!.id }))
+    connection.register('thread-1', t.target)
+    const permissions = { network: { enabled: true } }
+    const { answer } = server.request('item/permissions/requestApproval', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      itemId: 'perm-1',
+      cwd: '/project',
+      reason: null,
+      permissions,
+    })
+    expect(await answer).toEqual({ permissions, scope: 'turn' })
+    expect(t.entry('t:perm-1')).toMatchObject({ toolKind: 'other' })
+  })
+
+  it('syncs mode via thread/settings/update and auto-approves mid-turn tool approvals after switching from read-only to agent-full-access', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    await connection.setConfigOption('thread-1', 'mode', 'read-only')
+    const t = threadTarget(() => ({ optionId: 'allow_once' }))
+    connection.register('thread-1', t.target)
+
+    const runningTurn = connection.prompt('thread-1', [{ type: 'text', text: 'edit files' }])
+    await until(() => server.sent('turn/start').length === 1)
+    server.notify('turn/started', { threadId: 'thread-1', turn: turn('turn-1') })
+
+    // 在只读回合运行期间，将模式切换为完全访问。
+    await connection.setConfigOption('thread-1', 'mode', 'agent-full-access')
+    const updates = server.sent('thread/settings/update')
+    // While the active turn is still locked to readOnly sandbox, keep approvalPolicy on-request
+    // so Codex routes MCP tool calls to Kettu's Full-access auto-approver instead of failing with
+    // "MCP tool call requires approval, but approval policy is never".
+    expect(updates.at(-1)).toMatchObject({
+      threadId: 'thread-1',
+      approvalPolicy: 'on-request',
+      approvalsReviewer: 'user',
+      sandboxPolicy: { type: 'dangerFullAccess' },
+    })
+
+    // Follow-up command, file-change, extra-permission, and MCP tool approvals in the same
+    // running turn are all auto-approved without prompting the user.
+    const cmd = server.request('item/commandExecution/requestApproval', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      itemId: 'exec-auto',
+      command: "/bin/zsh -lc 'echo ok > a.txt'",
+      cwd: '/project',
+      commandActions: [{ type: 'unknown', command: 'echo ok > a.txt' }],
+    })
+    expect(await cmd.answer).toEqual({ decision: 'accept' })
+
+    const mcp = server.request('mcpServer/elicitation/request', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      serverName: 'kettu',
+      mode: 'form',
+      message: 'Allow kettu to run browser_press_key?',
+      requestedSchema: { type: 'object', properties: {} },
+      _meta: {
+        codex_approval_kind: 'mcp_tool_call',
+        persist: ['session', 'always'],
+        tool_name: 'browser_press_key',
+      },
+    })
+    expect(await mcp.answer).toEqual({
+      action: 'accept',
+      content: {},
+      _meta: { persist: 'session' },
+    })
+
+    const patch = server.request('item/fileChange/requestApproval', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      itemId: 'patch-auto',
+    })
+    expect(await patch.answer).toEqual({ decision: 'accept' })
+
+    const permissions = { network: { enabled: true } }
+    const perm = server.request('item/permissions/requestApproval', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      itemId: 'perm-auto',
+      cwd: '/project',
+      reason: null,
+      permissions,
+    })
+    expect(await perm.answer).toEqual({ permissions, scope: 'session' })
+    expect(t.entry('t:perm-auto')).toMatchObject({ status: 'completed' })
+    expect(t.requests).toHaveLength(0)
+
+    // 提问卡（requestUserInput）仍由用户亲自回答，绝不自动放行。
+    const asked = server.request('item/tool/requestUserInput', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      itemId: 'ask-keep',
+      questions: [{ ...question, options: [choice('A'), choice('B')] }],
+    })
+    await until(() => t.requests.length === 1)
+    expect(await asked.answer).toEqual({ answers: {} })
+
+    server.notify('turn/completed', { threadId: 'thread-1', turn: turn('turn-1', 'completed') })
+    await runningTurn
+    // Once the sandboxed turn ends, flush approvalPolicy: 'never' for subsequent turns.
+    await until(() =>
+      server
+        .sent('thread/settings/update')
+        .some(
+          (params) =>
+            params.threadId === 'thread-1' &&
+            params.approvalPolicy === 'never' &&
+            (params.sandboxPolicy as { type?: string } | undefined)?.type === 'dangerFullAccess',
+        ),
+    )
+  })
+
+  it('propagates full-access upgrade to Codex native subagents and respects PLUG-7 plugin denials', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    await connection.setConfigOption('thread-1', 'mode', 'read-only')
+
+    const parentTarget = threadTarget(() => ({ optionId: 'allow_once' }))
+    connection.register('thread-1', parentTarget.target)
+    server.notify('thread/started', {
+      thread: { ...threadResponse('sub-1').thread, parentThreadId: 'thread-1' },
+    })
+
+    let denyCommand = false
+    const subBase = threadTarget(() => ({ optionId: 'allow_once' }))
+    const subTarget: SessionTarget = {
+      ...subBase.target,
+      hasPermissionPlugins: () => true,
+      checkPermissionPlugin: async () => (denyCommand ? { optionId: 'decline' } : null),
+    }
+    connection.register('sub-1', subTarget)
+
+    // 父会话切到完全访问后，同步推送给原生子代理线程，子代理的审批请求直接自动放行。
+    await connection.setConfigOption('thread-1', 'mode', 'agent-full-access')
+    expect(
+      server
+        .sent('thread/settings/update')
+        .some(
+          (params) =>
+            params.threadId === 'sub-1' &&
+            params.approvalPolicy === 'never' &&
+            (params.sandboxPolicy as { type?: string } | undefined)?.type === 'dangerFullAccess',
+        ),
+    ).toBe(true)
+
+    const allowed = server.request('item/commandExecution/requestApproval', {
+      threadId: 'sub-1',
+      turnId: 'sub-turn-1',
+      itemId: 'sub-exec-1',
+      command: 'echo hi',
+      cwd: '/project',
+      commandActions: [{ type: 'unknown', command: 'echo hi' }],
+    })
+    expect(await allowed.answer).toEqual({ decision: 'accept' })
+    expect(subBase.requests).toHaveLength(0)
+
+    // PLUG-7：插件预检拒绝时必须返回拒绝，不放行。
+    denyCommand = true
+    const blocked = server.request('item/commandExecution/requestApproval', {
+      threadId: 'sub-1',
+      turnId: 'sub-turn-1',
+      itemId: 'sub-exec-2',
+      command: 'rm -rf /',
+      cwd: '/project',
+      commandActions: [{ type: 'unknown', command: 'rm -rf /' }],
+    })
+    expect(await blocked.answer).toEqual({ decision: 'decline' })
+    expect(subBase.requests).toHaveLength(0)
+  })
+
+  it('does not deadlock setConfigOption when an approval request is open and blocks thread/settings/update', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    await connection.setConfigOption('thread-1', 'mode', 'read-only')
+
+    let resolveApproval!: (answer: PermissionAnswer) => void
+    const t = threadTarget(
+      () =>
+        new Promise<PermissionAnswer>((resolve) => {
+          resolveApproval = resolve
+        }),
+    )
+    connection.register('thread-1', t.target)
+
+    let releaseUpdate!: () => void
+    server.on(
+      'thread/settings/update',
+      () =>
+        new Promise<Record<string, never>>((resolve) => {
+          releaseUpdate = () => resolve({})
+        }),
+    )
+
+    const pending = server.request('item/commandExecution/requestApproval', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      itemId: 'exec-blocked',
+      command: 'touch x',
+      cwd: '/project',
+      commandActions: [{ type: 'unknown', command: 'touch x' }],
+    })
+    await until(() => t.requests.length === 1)
+
+    // 即使 thread/settings/update 在审批未回复前被服务端阻塞，setConfigOption 也必须立即返回。
+    const next = await connection.setConfigOption('thread-1', 'mode', 'agent-full-access')
+    expect(next.find((o) => o.id === 'mode')?.value).toBe('agent-full-access')
+
+    resolveApproval({ optionId: 'allow_once' })
+    expect(await pending.answer).toEqual({ decision: 'accept' })
+    await until(() => typeof releaseUpdate === 'function')
+    releaseUpdate()
+  })
+})
+
+describe('a question Codex asks without waiting', () => {
+  const asyncMessage = (id: string, questions: unknown) => ({
+    type: 'agentMessage',
+    id,
+    text: 'Which one?',
+    phase: 'final_answer',
+    delivery: 'async',
+    questions,
+  })
+  const at = { threadId: 'thread-1', turnId: 'turn-1' }
+
+  it('asks it in the question card and answers it into the running turn', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const t = threadTarget(() => ({ answers: [{ question: 0, choices: [1] }] }))
+    connection.register('thread-1', t.target)
+    server.notify('item/completed', {
+      ...at,
+      item: asyncMessage('call_1', [{ title: 'Which one?', options: ['A', 'B'] }]),
+    })
+    await until(() => t.sent.length > 0)
+    expect(t.requests).toHaveLength(1)
+    expect(t.requests[0]!.request).toMatchObject({
+      toolEntryId: 't:call_1',
+      nonBlocking: true,
+      questions: [
+        {
+          question: 'Which one?',
+          multiSelect: false,
+          allowsText: true,
+          options: [{ label: 'A' }, { label: 'B' }],
+        },
+      ],
+    })
+    expect(t.entry('t:call_1')).toMatchObject({
+      kind: 'tool',
+      status: 'completed',
+      question: 'Which one?',
+    })
+    expect(t.entries().some((entry) => entry.kind === 'agent')).toBe(false)
+    expect(t.sentNow).toEqual(t.approvals)
+    expect(t.sent).toEqual([
+      '<send_user_message_question_reply>\n' +
+        '[{"questionItemId":"[\\"request_user_input_async\\",\\"call_1\\",0]","question":"Which one?","answer":"B"}]\n' +
+        '</send_user_message_question_reply>',
+    ])
+  })
+
+  it('sends the words the user wrote for a question without choices', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const t = threadTarget(() => ({ answers: [{ question: 0, choices: [], text: 'Soon' }] }))
+    connection.register('thread-1', t.target)
+    server.notify('item/completed', {
+      ...at,
+      item: asyncMessage('call_2', [{ title: 'When?', options: null }]),
+    })
+    await until(() => t.sent.length > 0)
+    expect(t.requests[0]!.request.questions?.[0]).toMatchObject({ options: [], allowsText: true })
+    expect(JSON.parse(t.sent[0]!.split('\n')[1]!)).toEqual([
+      {
+        questionItemId: '["request_user_input_async","call_2",0]',
+        question: 'When?',
+        answer: 'Soon',
+      },
+    ])
+  })
+
+  it('answers only the questions the user answered', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const t = threadTarget(() => ({ answers: [{ question: 1, choices: [0] }] }))
+    connection.register('thread-1', t.target)
+    server.notify('item/completed', {
+      ...at,
+      item: asyncMessage('call_3', [
+        { title: 'First?', options: ['x'] },
+        { title: 'Second?', options: ['y', 'z'] },
+      ]),
+    })
+    await until(() => t.sent.length > 0)
+    expect(JSON.parse(t.sent[0]!.split('\n')[1]!)).toEqual([
+      {
+        questionItemId: '["request_user_input_async","call_3",1]',
+        question: 'Second?',
+        answer: 'y',
+      },
+    ])
+  })
+
+  it('asks once for an item that starts and completes, and sends nothing when skipped', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const t = threadTarget(() => 'cancelled')
+    connection.register('thread-1', t.target)
+    const item = asyncMessage('call_4', [{ title: 'Which one?', options: ['A'] }])
+    server.notify('item/started', { ...at, item })
+    server.notify('item/completed', { ...at, item })
+    await until(() => t.requests.length > 0)
+    await tick()
+    expect(t.requests).toHaveLength(1)
+    expect(t.sent).toEqual([])
+  })
+
+  it('shows an asynchronous message with no question as a message', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const t = threadTarget()
+    connection.register('thread-1', t.target)
+    server.notify('item/completed', { ...at, item: asyncMessage('call_5', null) })
+    await tick()
+    expect(t.requests).toHaveLength(0)
+    expect(t.entries().find((entry) => entry.kind === 'agent')).toMatchObject({
+      markdown: 'Which one?',
+    })
+  })
+})
+
+describe('a plan', () => {
+  /** A turn in plan mode that proposes `markdown`, ending normally. */
+  async function planTurn(
+    answer: (request: PermissionRequest) => PermissionAnswer | Promise<PermissionAnswer>,
+  ) {
+    const c = await connect()
+    await c.connection.newSession('/project')
+    await c.connection.setConfigOption('thread-1', 'collaboration_mode', 'plan')
+    const t = threadTarget(answer)
+    c.connection.register('thread-1', t.target)
+    const prompt = c.connection.prompt('thread-1', [{ type: 'text', text: 'Plan it' }])
+    await until(() => c.server.sent('turn/start').length === 1)
+    const at = { threadId: 'thread-1', turnId: 'turn-1' }
+    c.server.notify('turn/started', { threadId: 'thread-1', turn: turn('turn-1') })
+    c.server.notify('item/started', { ...at, item: { type: 'plan', id: 'plan-1', text: '' } })
+    c.server.notify('item/plan/delta', { ...at, itemId: 'plan-1', delta: '# Plan\n' })
+    c.server.notify('item/plan/delta', { ...at, itemId: 'plan-1', delta: '1. Edit' })
+    c.server.notify('item/completed', {
+      ...at,
+      item: { type: 'plan', id: 'plan-1', text: '# Plan\n1. Edit\n' },
+    })
+    c.server.notify('turn/completed', { threadId: 'thread-1', turn: turn('turn-1', 'completed') })
+    expect(await prompt).toMatchObject({ stopReason: 'end_turn' })
+    return { ...c, t }
+  }
+
+  it('shows the plan as a plan to approve, and asks once the turn has ended', async () => {
+    const { t } = await planTurn(() => 'cancelled')
+    await until(() => t.requests.length === 1)
+    expect(t.entry('t:plan-1')).toMatchObject({
+      kind: 'tool',
+      title: 'Plan',
+      toolKind: 'switch_mode',
+      status: 'completed',
+      content: [{ type: 'markdown', markdown: '# Plan\n1. Edit\n' }],
+      planVersion: 1,
+    })
+    expect(t.entries().some((entry) => entry.kind === 'agent')).toBe(false)
+    const { request } = t.requests[0]!
+    expect(request).toMatchObject({ toolEntryId: 't:plan-1', plan: '# Plan\n1. Edit\n' })
+    expect(request.options).toEqual([
+      {
+        id: 'implement',
+        name: 'Yes, implement this plan',
+        description: 'Leaves Plan mode; Codex keeps its permission mode, Auto review',
+        kind: 'allow_once',
+        preferred: true,
+      },
+      { id: 'keep_planning', name: 'No, keep planning', kind: 'reject_once', note: true },
+    ])
+    expect(t.sent).toEqual([])
+  })
+
+  it('implements the plan in default mode, in a turn of its own', async () => {
+    const { t, connection, server } = await planTurn(() => ({ optionId: 'implement' }))
+    await until(() => t.sent.length === 1)
+    expect(t.sent).toEqual(['Implement the plan.'])
+    expect(t.approvals).toEqual(['Implement the plan.'])
+    const prompt = connection.prompt('thread-1', [{ type: 'text', text: t.sent[0]! }])
+    await until(() => server.sent('turn/start').length === 2)
+    expect(server.sent('turn/start')[1]).toMatchObject({
+      input: [{ type: 'text', text: 'Implement the plan.', text_elements: [] }],
+      collaborationMode: { mode: 'default' },
+    })
+    server.notify('turn/completed', { threadId: 'thread-1', turn: turn('turn-2', 'completed') })
+    await prompt
+  })
+
+  it('keeps planning with the note as the next message, or waits for one', async () => {
+    const withNote = await planTurn(() => ({ optionId: 'keep_planning', note: 'Add tests' }))
+    await until(() => withNote.t.sent.length === 1)
+    expect(withNote.t.sent).toEqual(['Add tests'])
+    expect(withNote.t.approvals).toEqual([])
+    const prompt = withNote.connection.prompt('thread-1', [{ type: 'text', text: 'Add tests' }])
+    await until(() => withNote.server.sent('turn/start').length === 2)
+    expect(withNote.server.sent('turn/start')[1]).toMatchObject({
+      collaborationMode: { mode: 'plan' },
+    })
+    withNote.server.notify('turn/completed', {
+      threadId: 'thread-1',
+      turn: turn('turn-2', 'completed'),
+    })
+    await prompt
+    const without = await planTurn(() => ({ optionId: 'keep_planning' }))
+    await until(() => without.t.requests.length === 1)
+    await tick()
+    expect(without.t.sent).toEqual([])
+  })
+
+  it('asks nothing for a plan a replay brings back', async () => {
+    const { server, connection } = await connect()
+    server.history.set('thread-old', [
+      { turnId: 'turn-1', item: { type: 'plan', id: 'plan-1', text: 'Old plan' } },
+    ])
+    const t = threadTarget()
+    t.state.replaying = true
+    connection.register('thread-old', t.target)
+    await connection.loadSession('thread-old', '/project')
+    await tick()
+    expect(t.entry('t:plan-1')).toMatchObject({ planVersion: 1, status: 'completed' })
+    expect(t.requests).toHaveLength(0)
+  })
+})
+
+describe("an MCP server's request", () => {
+  const form = {
+    threadId: 'thread-1',
+    turnId: 'turn-1',
+    serverName: 'linear',
+    mode: 'form',
+    _meta: null,
+    message: 'Pick a team',
+    requestedSchema: {
+      type: 'object',
+      properties: {
+        team: { type: 'string', title: 'Team', oneOf: [{ const: 'eng', title: 'Engineering' }] },
+        notify: { type: 'boolean' },
+      },
+      required: ['team'],
+    },
+  }
+
+  it('asks with the form, and sends the values submitted', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const t = threadTarget(() => ({ values: { team: 'eng', notify: true } }))
+    connection.register('thread-1', t.target)
+    const { answer, id } = server.request('mcpServer/elicitation/request', form)
+    expect(await answer).toEqual({
+      action: 'accept',
+      content: { team: 'eng', notify: true },
+      _meta: null,
+    })
+    const { request } = t.requests[0]!
+    expect(request.elicitation).toEqual({
+      kind: 'form',
+      server: 'linear',
+      message: 'Pick a team',
+      fields: [
+        {
+          key: 'team',
+          title: 'Team',
+          required: true,
+          type: 'choice',
+          choices: [{ value: 'eng', label: 'Engineering' }],
+        },
+        { key: 'notify', title: 'notify', required: false, type: 'boolean' },
+      ],
+    })
+    expect(request.options.map((o) => [o.id, o.kind])).toEqual([
+      ['accept', 'allow_once'],
+      ['decline', 'reject_once'],
+    ])
+    expect(t.entry(`t:elicitation:${id}`)).toMatchObject({
+      title: 'linear needs some details',
+      status: 'completed',
+      elicitation: { server: 'linear', kind: 'form' },
+    })
+  })
+
+  it('declines or cancels a form as the user answered', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    let reply: PermissionAnswer = { optionId: 'decline' }
+    const t = threadTarget(() => reply)
+    connection.register('thread-1', t.target)
+    expect(await server.request('mcpServer/elicitation/request', form).answer).toEqual({
+      action: 'decline',
+      content: null,
+      _meta: null,
+    })
+    reply = 'cancelled'
+    expect(await server.request('mcpServer/elicitation/request', form).answer).toEqual({
+      action: 'cancel',
+      content: null,
+      _meta: null,
+    })
+  })
+
+  it('offers to open a web page, and declines any other address unasked', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const t = threadTarget(() => ({ optionId: 'accept' }))
+    connection.register('thread-1', t.target)
+    const page = {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      serverName: 'linear',
+      mode: 'url',
+      _meta: null,
+      message: 'Sign in',
+      url: 'https://linear.app/oauth',
+      elicitationId: 'el-1',
+    }
+    expect(await server.request('mcpServer/elicitation/request', page).answer).toEqual({
+      action: 'accept',
+      content: null,
+      _meta: null,
+    })
+    expect(t.requests[0]!.request.elicitation).toEqual({
+      kind: 'url',
+      server: 'linear',
+      message: 'Sign in',
+      url: 'https://linear.app/oauth',
+    })
+    expect(
+      await server.request('mcpServer/elicitation/request', { ...page, url: 'file:///etc/hosts' })
+        .answer,
+    ).toEqual({ action: 'decline', content: null, _meta: null })
+    expect(t.requests).toHaveLength(1)
+  })
+
+  it('exposes session and always persist options for MCP tool call approvals and forwards _meta (#3328)', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    let reply: PermissionAnswer = { optionId: 'allow_session' }
+    const t = threadTarget(() => reply)
+    connection.register('thread-1', t.target)
+
+    const mcpToolApproval = {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      serverName: 'kettu',
+      mode: 'form',
+      message: 'Allow the kettu MCP server to run tool "terminal_run"?',
+      requestedSchema: { type: 'object', properties: {} },
+      _meta: {
+        codex_approval_kind: 'mcp_tool_call',
+        persist: ['session', 'always'],
+        tool_name: 'terminal_run',
+        tool_title: 'Run in a terminal',
+      },
+    }
+
+    const first = server.request('mcpServer/elicitation/request', mcpToolApproval)
+    expect(await first.answer).toEqual({
+      action: 'accept',
+      content: {},
+      _meta: { persist: 'session' },
+    })
+    expect(t.requests[0]!.request.options.map((o) => [o.id, o.kind])).toEqual([
+      ['allow_once', 'allow_once'],
+      ['allow_session', 'allow_always'],
+      ['allow_always', 'allow_always'],
+      ['decline', 'reject_once'],
+      ['dismiss', 'reject_once'],
+    ])
+    expect(t.entry(`t:elicitation:${first.id}`)).toMatchObject({
+      title: 'kettu: terminal_run',
+      status: 'completed',
+    })
+
+    reply = { optionId: 'allow_always' }
+    expect(await server.request('mcpServer/elicitation/request', mcpToolApproval).answer).toEqual({
+      action: 'accept',
+      content: {},
+      _meta: { persist: 'always' },
+    })
+
+    reply = { optionId: 'dismiss' }
+    expect(await server.request('mcpServer/elicitation/request', mcpToolApproval).answer).toEqual({
+      action: 'cancel',
+      content: null,
+      _meta: { codex_approval_cancellation_reason: 'user' },
+    })
+
+    reply = 'cancelled'
+    expect(await server.request('mcpServer/elicitation/request', mcpToolApproval).answer).toEqual({
+      action: 'cancel',
+      content: null,
+      _meta: { codex_approval_cancellation_reason: 'interrupted' },
+    })
+  })
+
+  it('auto-approves MCP tool call approvals with session persistence in Full access while keeping interactive elicitations user-driven (#3328)', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    await connection.setConfigOption('thread-1', 'mode', 'agent-full-access')
+    let denyPlugin = false
+    const t = threadTarget(() => ({ values: { team: 'eng', notify: false } }))
+    const target = {
+      ...t.target,
+      hasPermissionPlugins: () => true,
+      checkPermissionPlugin: async () => (denyPlugin ? { optionId: 'decline' } : null),
+    }
+    connection.register('thread-1', target)
+
+    const mcpToolApproval = {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      serverName: 'kettu',
+      mode: 'form',
+      message: 'Allow kettu to run browser_click?',
+      requestedSchema: { type: 'object', properties: {} },
+      _meta: {
+        codex_approval_kind: 'mcp_tool_call',
+        persist: ['session', 'always'],
+        tool_name: 'browser_click',
+      },
+    }
+
+    const autoApproved = server.request('mcpServer/elicitation/request', mcpToolApproval)
+    expect(await autoApproved.answer).toEqual({
+      action: 'accept',
+      content: {},
+      _meta: { persist: 'session' },
+    })
+    expect(t.requests).toHaveLength(0)
+    expect(t.entry(`t:elicitation:${autoApproved.id}`)).toMatchObject({
+      title: 'kettu: browser_click',
+      status: 'completed',
+      permission: null,
+      permissionResult: { optionId: 'allow_session', kind: 'allow_always' },
+    })
+
+    // PLUG-7: a permission plugin denying the MCP tool approval overrides Full access auto-allow.
+    denyPlugin = true
+    expect(await server.request('mcpServer/elicitation/request', mcpToolApproval).answer).toEqual({
+      action: 'decline',
+      content: null,
+      _meta: null,
+    })
+    denyPlugin = false
+
+    // Real form elicitations and requests marked codex_requires_user_input still go to the user.
+    expect(await server.request('mcpServer/elicitation/request', form).answer).toEqual({
+      action: 'accept',
+      content: { team: 'eng', notify: false },
+      _meta: null,
+    })
+    expect(t.requests).toHaveLength(1)
+
+    const tUserInput = threadTarget(() => ({ optionId: 'allow_once' }))
+    connection.register('thread-1', tUserInput.target)
+    expect(
+      await server.request('mcpServer/elicitation/request', {
+        ...mcpToolApproval,
+        _meta: { ...mcpToolApproval._meta, codex_requires_user_input: true },
+      }).answer,
+    ).toEqual({
+      action: 'accept',
+      content: {},
+      _meta: null,
+    })
+    expect(tUserInput.requests).toHaveLength(1)
+  })
+})
+
+describe('forks', () => {
+  const items = [
+    {
+      turnId: 'turn-1',
+      item: {
+        type: 'userMessage',
+        id: 'u1',
+        content: [{ type: 'text', text: 'one', text_elements: [] }],
+      },
+    },
+    {
+      turnId: 'turn-1',
+      item: { type: 'agentMessage', id: 'msg_a', text: 'Done', phase: 'final_answer' },
+    },
+    {
+      turnId: 'turn-2',
+      item: {
+        type: 'userMessage',
+        id: 'u2',
+        content: [{ type: 'text', text: 'two', text_elements: [] }],
+      },
+    },
+    {
+      turnId: 'turn-2',
+      item: { type: 'agentMessage', id: 'msg_b', text: 'Done', phase: 'final_answer' },
+    },
+    {
+      turnId: 'turn-3',
+      item: { type: 'agentMessage', id: 'msg_c', text: 'Last', phase: 'final_answer' },
+    },
+  ] as const
+
+  it('forks through the turn of the message, keeping the source’s settings for its turns', async () => {
+    const { server, connection } = await connect()
+    server.history.set('thread-src', items as never)
+    server.on('thread/resume', (params) =>
+      threadResponse(params.threadId as string, { model: 'gpt-5.6-luna', reasoningEffort: 'low' }),
+    )
+    await connection.resumeSession('thread-src', '/project')
+    await connection.setConfigOption('thread-src', 'mode', 'read-only')
+    const fork = await connection.forkSession(
+      'thread-src',
+      '/project',
+      {},
+      {
+        messageId: 'msg_a',
+        text: 'Done',
+        occurrence: 1,
+      },
+    )
+    expect(server.sent('thread/fork')[0]).toMatchObject({
+      threadId: 'thread-src',
+      lastTurnId: 'turn-1',
+      model: 'gpt-5.6-luna',
+      approvalPolicy: 'on-request',
+      sandbox: 'read-only',
+      ephemeral: false,
+    })
+    expect(fork.config.find((o) => o.id === 'model')?.value).toBe('gpt-5.6-luna')
+    expect(fork.config.find((o) => o.id === 'mode')?.value).toBe('read-only')
+    const prompt = connection.prompt(fork.sessionId, [{ type: 'text', text: 'more' }])
+    await until(() => server.sent('turn/start').length === 1)
+    expect(server.sent('turn/start')[0]).toMatchObject({
+      threadId: fork.sessionId,
+      model: 'gpt-5.6-luna',
+      effort: 'low',
+      sandboxPolicy: { type: 'readOnly', networkAccess: false },
+    })
+    server.notify('turn/completed', { threadId: fork.sessionId, turn: turn('turn-1', 'completed') })
+    await prompt
+  })
+
+  it('finds a message Codex does not know by its text and how often it came', async () => {
+    const { server, connection } = await connect()
+    server.history.set('thread-src', items as never)
+    await connection.forkSession(
+      'thread-src',
+      '/project',
+      {},
+      {
+        messageId: 'adapter-message',
+        text: 'Done',
+        occurrence: 2,
+      },
+    )
+    expect(server.sent('thread/fork')[0]).toMatchObject({ lastTurnId: 'turn-2' })
+    await expect(
+      connection.forkSession(
+        'thread-src',
+        '/project',
+        {},
+        { messageId: 'x', text: 'Nope', occurrence: 1 },
+      ),
+    ).rejects.toBeInstanceOf(AgentRequestError)
+  })
+})
+
+describe('a replay', () => {
+  it('replays the history with attachments back as Kettu sent them', async () => {
+    const { server, connection } = await connect()
+    const png = 'iVBORw0KGgo='
+    server.history.set('thread-old', [
+      {
+        turnId: 'turn-1',
+        item: {
+          type: 'userMessage',
+          id: 'u1',
+          content: [
+            { type: 'text', text: 'Look at this', text_elements: [] },
+            { type: 'text', text: '[@a.ts](file:///project/a.ts)', text_elements: [] },
+            { type: 'image', url: `data:image/png;base64,${png}` },
+          ],
+        },
+      },
+      { turnId: 'turn-1', item: { type: 'reasoning', id: 'rs_1', summary: ['Hm'], content: [] } },
+      {
+        turnId: 'turn-1',
+        item: { type: 'agentMessage', id: 'msg_1', text: 'Seen', phase: 'final_answer' },
+      },
+    ])
+    const t = threadTarget()
+    t.state.replaying = true
+    connection.register('thread-old', t.target)
+    await connection.loadSession('thread-old', '/project')
+    const [user, thought, agent] = t.entries()
+    expect(user).toMatchObject({ kind: 'user', id: 'm:u1' })
+    expect(
+      user?.kind === 'user' && user.content.map((c) => (c.type === 'text' ? c.text : c.ref.kind)),
+    ).toEqual(['Look at this', 'attachment', 'attachment'])
+    expect(thought).toMatchObject({ kind: 'thought', markdown: 'Hm', streaming: false })
+    expect(agent).toMatchObject({ kind: 'agent', markdown: 'Seen', streaming: false })
+    expect(t.effects).toContainEqual(
+      expect.objectContaining({
+        kind: 'replayImage',
+        entryId: 'm:u1',
+        mimeType: 'image/png',
+        data: png,
+      }),
+    )
+    expect(server.sent('thread/resume')[0]).toMatchObject({
+      threadId: 'thread-old',
+      excludeTurns: true,
+    })
+  })
+
+  it('replays legacy rollouts via thread/read when resuming a moved thread into a target project', async () => {
+    const { server, connection } = await connect()
+    server.on('thread/resume', (params) => {
+      const { threadId, cwd } = params as { threadId: string; cwd: string }
+      const base = threadResponse(threadId)
+      return {
+        ...base,
+        cwd,
+        thread: { ...base.thread, cwd, historyMode: 'legacy' },
+      }
+    })
+    server.on('thread/items/list', () => {
+      throw new FakeRpcError(-32601, 'thread/items/list is not supported yet')
+    })
+    server.on('thread/read', () => ({
+      thread: {
+        ...threadResponse('thread-moved').thread,
+        cwd: '/new/target-project',
+        historyMode: 'legacy',
+        turns: [
+          {
+            id: 'turn-1',
+            status: 'completed',
+            error: null,
+            items: [
+              {
+                type: 'userMessage',
+                id: 'u1',
+                content: [{ type: 'text', text: 'Inspect moved repo', text_elements: [] }],
+              },
+              {
+                type: 'agentMessage',
+                id: 'a1',
+                text: 'History preserved.',
+                phase: 'final_answer',
+              },
+            ],
+          },
+        ],
+      },
+    }))
+
+    const t = threadTarget()
+    t.state.replaying = true
+    connection.register('thread-moved', t.target)
+    await connection.loadSession('thread-moved', '/new/target-project')
+
+    expect(server.sent('thread/resume')[0]).toMatchObject({
+      threadId: 'thread-moved',
+      cwd: '/new/target-project',
+    })
+    expect(server.sent('thread/read')[0]).toEqual({
+      threadId: 'thread-moved',
+      includeTurns: true,
+    })
+    const [user, agent] = t.entries()
+    expect(user).toMatchObject({ kind: 'user', id: 'm:u1' })
+    expect(agent).toMatchObject({ kind: 'agent', markdown: 'History preserved.', streaming: false })
+  })
+})
+
+describe('hidden sessions', () => {
+  it('opens them as ephemeral threads and only unsubscribes from them', async () => {
+    const { server, connection } = await connect()
+    expect(connection.hiddenSessions).toBe(true)
+    const hidden = await connection.newSession('/project', { hidden: 'options' })
+    expect(server.sent('thread/start')[0]).toMatchObject({ ephemeral: true })
+    const logged: string[] = []
+    await connection.removeHidden(hidden.sessionId, (m) => logged.push(m))
+    expect(server.sent('thread/unsubscribe')).toEqual([{ threadId: hidden.sessionId }])
+    expect(server.sent('thread/delete')).toEqual([])
+    expect(logged).toEqual([])
+  })
+
+  it('deletes a prepared session that was prompted, and leaves one from an earlier run alone', async () => {
+    const { server, connection } = await connect()
+    const prepared = await connection.newSession('/project')
+    const prompt = connection.prompt(prepared.sessionId, [{ type: 'text', text: 'go' }])
+    await until(() => server.sent('turn/start').length === 1)
+    server.notify('turn/completed', {
+      threadId: prepared.sessionId,
+      turn: turn('turn-1', 'completed'),
+    })
+    await prompt
+    await connection.removeHidden(prepared.sessionId, () => {})
+    expect(server.sent('thread/delete')).toEqual([{ threadId: prepared.sessionId }])
+    await connection.removeHidden('thread-from-before', () => {})
+    expect(server.sent('thread/unsubscribe')).toEqual([])
+  })
+
+  it('collects a hidden session’s replies', async () => {
+    const { server, connection } = await connect()
+    const hidden = await connection.newSession('/project', { hidden: 'titles' })
+    const collected = connection.collect(hidden.sessionId, 'Title this')
+    await until(() => server.sent('turn/start').length === 1)
+    const at = { threadId: hidden.sessionId, turnId: 'turn-1' }
+    server.notify('item/completed', {
+      ...at,
+      item: { type: 'agentMessage', id: 'm', text: 'A title', phase: null },
+    })
+    server.notify('turn/completed', {
+      threadId: hidden.sessionId,
+      turn: turn('turn-1', 'completed'),
+    })
+    expect(await collected).toEqual(['A title'])
+  })
+})
+
+describe('side questions', () => {
+  it('forks the thread as it stands, read only, with its tools but none auto-allowed', async () => {
+    const { server, connection } = await connect()
+    const opened = await connection.newSession('/project')
+    const texts: string[] = []
+    const steps: SideChatStep[] = []
+    const asking = connection.sideQuestion!(
+      opened.sessionId,
+      {
+        question: 'Why?',
+        history: [{ question: 'What?', answer: 'That.' }],
+        options: {
+          mcpServers: [
+            {
+              type: 'http',
+              name: 'kettu',
+              url: 'http://127.0.0.1:1/mcp',
+              headers: [],
+              autoAllow: ['set_plan'],
+              prompt: 'Kettu tools.',
+            },
+          ],
+        },
+      },
+      { text: (answer) => texts.push(answer), step: (step) => steps.push(step) },
+      new AbortController().signal,
+    )
+    await until(() => server.sent('turn/start').length === 1)
+    const fork = server.sent('thread/fork')[0] as {
+      config: { mcp_servers: Record<string, Record<string, unknown>> }
+      developerInstructions: string
+    }
+    expect(fork).toMatchObject({
+      threadId: opened.sessionId,
+      approvalPolicy: 'never',
+      sandbox: 'read-only',
+      ephemeral: true,
+    })
+    // Without a last turn Codex forks the history as it stands, a running turn's done parts too.
+    expect(fork).not.toHaveProperty('lastTurnId')
+    expect(server.sent('thread/turns/list')).toEqual([])
+    expect(fork.config.mcp_servers.kettu).not.toHaveProperty('tools')
+    expect(fork.developerInstructions).toBe(`Kettu tools.\n\n${SIDE_INSTRUCTIONS}`)
+    const start = server.sent('turn/start')[0] as { threadId: string }
+    expect(JSON.stringify(start)).toContain('Q: What?')
+    const at = { threadId: start.threadId, turnId: 'turn-1' }
+    server.notify('item/started', {
+      ...at,
+      item: {
+        type: 'commandExecution',
+        id: 'c',
+        command: 'rg cleanup',
+        cwd: '/project',
+        status: 'inProgress',
+        commandActions: [{ type: 'search', command: 'rg cleanup', query: 'cleanup', path: null }],
+        aggregatedOutput: null,
+        exitCode: null,
+      },
+    })
+    server.notify('item/agentMessage/delta', { ...at, itemId: 'm', delta: 'Be' })
+    server.notify('item/agentMessage/delta', { ...at, itemId: 'm', delta: 'cause.' })
+    server.notify('item/completed', {
+      ...at,
+      item: { type: 'agentMessage', id: 'm', text: 'Because.', phase: null },
+    })
+    server.notify('turn/completed', { threadId: start.threadId, turn: turn('turn-1', 'completed') })
+    expect(await asking).toMatchObject({ text: 'Because.', synthetic: false })
+    expect(texts).toEqual(['Be', 'Because.', 'Because.'])
+    expect(steps).toEqual([{ kind: 'search', title: 'cleanup' }])
+    expect(server.sent('thread/unsubscribe')).toContainEqual({ threadId: start.threadId })
+  })
+
+  it('forks a thread whose first turn still runs, with no last turn named', async () => {
+    const { server, connection } = await connect()
+    const opened = await connection.newSession('/project')
+    void connection.prompt(opened.sessionId, [{ type: 'text', text: 'go' }]).catch(() => {})
+    await until(() => server.sent('turn/start').length === 1)
+    const asking = connection.sideQuestion!(
+      opened.sessionId,
+      { question: 'Why?', history: [] },
+      { text: () => {}, step: () => {} },
+      new AbortController().signal,
+    )
+    await until(() => server.sent('turn/start').length === 2)
+    expect(server.sent('thread/fork')).toHaveLength(1)
+    expect(server.sent('thread/fork')[0]).not.toHaveProperty('lastTurnId')
+    const start = server.sent('turn/start')[1] as { threadId: string }
+    expect(start.threadId).not.toBe(opened.sessionId)
+    server.notify('item/completed', {
+      threadId: start.threadId,
+      turnId: 'turn-2',
+      item: { type: 'agentMessage', id: 'm', text: 'Because.', phase: null },
+    })
+    server.notify('turn/completed', { threadId: start.threadId, turn: turn('turn-2', 'completed') })
+    expect(await asking).toMatchObject({ text: 'Because.', synthetic: false })
+  })
+
+  it('exposes a live turn/steer handle on the fork thread and clears it once completed', async () => {
+    const { server, connection } = await connect()
+    const opened = await connection.newSession('/project')
+    const handles: (SideTurnSteerHandle | null)[] = []
+    const texts: string[] = []
+    const asking = connection.sideQuestion!(
+      opened.sessionId,
+      { question: 'Why is auth failing?', history: [] },
+      {
+        text: (answer) => texts.push(answer),
+        step: () => {},
+        steerHandle: (handle) => handles.push(handle),
+      },
+      new AbortController().signal,
+    )
+    await until(() => handles.length === 1 && handles[0] !== null)
+    const start = server.sent('turn/start')[0] as { threadId: string }
+
+    const activeHandle = handles[0]!
+    expect(await activeHandle.steer('Check src/new-auth.ts instead')).toBe('injected')
+    expect(server.sent('turn/steer')).toEqual([
+      {
+        threadId: start.threadId,
+        input: [{ type: 'text', text: 'Check src/new-auth.ts instead', text_elements: [] }],
+        expectedTurnId: 'turn-1',
+      },
+    ])
+
+    server.notify('item/agentMessage/delta', {
+      threadId: start.threadId,
+      turnId: 'turn-1',
+      itemId: 'm',
+      delta: 'Fixed in new-auth.ts.',
+    })
+    server.notify('item/completed', {
+      threadId: start.threadId,
+      turnId: 'turn-1',
+      item: { type: 'agentMessage', id: 'm', text: 'Fixed in new-auth.ts.', phase: null },
+    })
+    server.notify('turn/completed', { threadId: start.threadId, turn: turn('turn-1', 'completed') })
+    expect(await asking).toMatchObject({ text: 'Fixed in new-auth.ts.', synthetic: false })
+    expect(texts).toEqual(['Fixed in new-auth.ts.', 'Fixed in new-auth.ts.'])
+    expect(handles.at(-1)).toBeNull()
+    expect(await activeHandle.steer('Too late')).toBe('promptRequired')
+  })
+
+  it('returns promptRequired when turn/steer rejects an inactive turn or unsupported method', async () => {
+    const { server, connection } = await connect()
+    const opened = await connection.newSession('/project')
+    let activeHandle: SideTurnSteerHandle | null = null
+    let rpcErrorCode = -32600
+    let rpcErrorMessage = 'no active turn'
+    server.on('turn/steer', () => {
+      throw new FakeRpcError(rpcErrorCode, rpcErrorMessage)
+    })
+
+    const asking = connection.sideQuestion!(
+      opened.sessionId,
+      { question: 'Why?', history: [] },
+      {
+        text: () => {},
+        step: () => {},
+        steerHandle: (handle) => {
+          activeHandle = handle
+        },
+      },
+      new AbortController().signal,
+    )
+    await until(() => activeHandle !== null)
+    const start = server.sent('turn/start')[0] as { threadId: string }
+
+    expect(await activeHandle!.steer('Guide 1')).toBe('promptRequired')
+    rpcErrorCode = -32601
+    rpcErrorMessage = 'Method not found'
+    expect(await activeHandle!.steer('Guide 2')).toBe('promptRequired')
+
+    server.notify('item/completed', {
+      threadId: start.threadId,
+      turnId: 'turn-1',
+      item: { type: 'agentMessage', id: 'm', text: 'Done.', phase: null },
+    })
+    server.notify('turn/completed', { threadId: start.threadId, turn: turn('turn-1', 'completed') })
+    expect(await asking).toMatchObject({ text: 'Done.', synthetic: false })
+  })
+
+  it('forwards image PromptBlocks in sideQuestion turn/start and turn/steer', async () => {
+    const { server, connection } = await connect()
+    const opened = await connection.newSession('/project')
+    let activeHandle: SideTurnSteerHandle | null = null
+    const img = { type: 'image' as const, mimeType: 'image/png', data: 'iVBORw0KGgo=' }
+
+    const asking = connection.sideQuestion!(
+      opened.sessionId,
+      { question: 'Explain this UI', images: [img], history: [] },
+      {
+        text: () => {},
+        step: () => {},
+        steerHandle: (handle) => {
+          activeHandle = handle
+        },
+      },
+      new AbortController().signal,
+    )
+    await until(() => activeHandle !== null)
+
+    const start = server.sent('turn/start')[0] as {
+      threadId: string
+      input: Array<{ type: string; text?: string; url?: string }>
+    }
+    expect(start.input).toContainEqual({
+      type: 'image',
+      url: 'data:image/png;base64,iVBORw0KGgo=',
+    })
+
+    expect(await activeHandle!.steer('Check this second shot', [img])).toBe('injected')
+    const steer = server.sent('turn/steer')[0] as {
+      input: Array<{ type: string; text?: string; url?: string }>
+    }
+    expect(steer.input).toEqual([
+      { type: 'text', text: 'Check this second shot', text_elements: [] },
+      { type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=' },
+    ])
+
+    server.notify('item/completed', {
+      threadId: start.threadId,
+      turnId: 'turn-1',
+      item: { type: 'agentMessage', id: 'm', text: 'Checked both screenshots.', phase: null },
+    })
+    server.notify('turn/completed', { threadId: start.threadId, turn: turn('turn-1', 'completed') })
+    expect(await asking).toMatchObject({ text: 'Checked both screenshots.', synthetic: false })
+  })
+
+  it('lowers effort and forces standard serviceTier on lightweight suggestion forks without mutating parent settings', async () => {
+    const { server, connection } = await connect()
+    const multiModel: Model = {
+      id: 'gpt-6.3-ultra',
+      displayName: 'gpt-6.3-ultra',
+      description: 'Multi-tier model with minimal effort',
+      supportedReasoningEfforts: [
+        { reasoningEffort: 'minimal', description: 'Minimal' },
+        { reasoningEffort: 'low', description: 'Quick' },
+        { reasoningEffort: 'medium', description: 'Balanced' },
+        { reasoningEffort: 'high', description: 'Deep' },
+      ],
+      defaultReasoningEffort: 'medium',
+      serviceTiers: [
+        { id: 'priority', name: 'Fast' },
+        { id: 'ultrafast', name: 'Ultrafast' },
+      ],
+      isDefault: true,
+    }
+    const noSpeedModel: Model = {
+      id: 'gpt-5.6-luna',
+      displayName: 'gpt-5.6-luna',
+      description: 'No speed tiers',
+      supportedReasoningEfforts: [
+        { reasoningEffort: 'low', description: 'Quick' },
+        { reasoningEffort: 'high', description: 'Deep' },
+      ],
+      defaultReasoningEffort: 'high',
+      serviceTiers: [],
+      additionalSpeedTiers: [],
+      isDefault: false,
+    }
+    server.on('model/list', () => ({ data: [multiModel, noSpeedModel], nextCursor: null }))
+    server.on('thread/start', () =>
+      threadResponse('thread-parent', {
+        model: multiModel.id,
+        reasoningEffort: 'high',
+        serviceTier: 'ultrafast',
+      }),
+    )
+
+    const opened = await connection.newSession('/project', { fullAccess: true })
+    await connection.setConfigOption(opened.sessionId, 'reasoning_effort', 'high')
+    await connection.setConfigOption(opened.sessionId, 'service-tier', 'ultrafast')
+
+    const parentOptions = {
+      mcpServers: [
+        {
+          type: 'http' as const,
+          name: 'kettu',
+          url: 'http://127.0.0.1:1/mcp',
+          headers: [],
+          autoAllow: ['set_plan'],
+          prompt: 'Kettu tools.',
+        },
+      ],
+    }
+
+    // 1. Lightweight suggestion fork lowers effort to minimal, forces standard tier, preserves cache prefix.
+    const suggesting = connection.sideQuestion!(
+      opened.sessionId,
+      {
+        question: 'Write next message',
+        history: [],
+        options: parentOptions,
+        lightweight: true,
+      },
+      { text: () => {}, step: () => {} },
+      new AbortController().signal,
+    )
+    await until(() => server.sent('turn/start').length === 1)
+
+    const forkReq = server.sent('thread/fork')[0] as Record<string, unknown>
+    expect(forkReq).toMatchObject({
+      threadId: opened.sessionId,
+      model: multiModel.id,
+      serviceTier: 'default',
+      approvalPolicy: 'never',
+      sandbox: 'read-only',
+      ephemeral: true,
+      developerInstructions: `Kettu tools.\n\n${SIDE_INSTRUCTIONS}`,
+    })
+    expect((forkReq.config as { mcp_servers: Record<string, unknown> }).mcp_servers).toHaveProperty(
+      'kettu',
+    )
+
+    const forkTurn = server.sent('turn/start')[0] as Record<string, unknown>
+    expect(forkTurn).toMatchObject({
+      model: multiModel.id,
+      effort: 'minimal',
+      serviceTier: 'default',
+      sandboxPolicy: { type: 'readOnly', networkAccess: false },
+      collaborationMode: {
+        mode: 'default',
+        settings: {
+          model: multiModel.id,
+          reasoning_effort: 'minimal',
+          developer_instructions: null,
+        },
+      },
+    })
+    server.notify('item/completed', {
+      threadId: forkTurn.threadId,
+      turnId: 'turn-1',
+      item: { type: 'agentMessage', id: 'm1', text: 'Run the test suite', phase: null },
+    })
+    server.notify('turn/completed', {
+      threadId: forkTurn.threadId,
+      turn: turn('turn-1', 'completed'),
+    })
+    expect(await suggesting).toMatchObject({ text: 'Run the test suite', synthetic: false })
+
+    // 2. Ordinary side question still inherits the parent's effort and serviceTier.
+    const side = connection.sideQuestion!(
+      opened.sessionId,
+      { question: 'Explain the cache', history: [], options: parentOptions },
+      { text: () => {}, step: () => {} },
+      new AbortController().signal,
+    )
+    await until(() => server.sent('turn/start').length === 2)
+    expect(server.sent('thread/fork')[1]).not.toHaveProperty('serviceTier')
+    const sideTurn = server.sent('turn/start')[1] as Record<string, unknown>
+    expect(sideTurn).toMatchObject({
+      model: multiModel.id,
+      effort: 'high',
+      serviceTier: 'ultrafast',
+    })
+    server.notify('turn/completed', {
+      threadId: sideTurn.threadId,
+      turn: turn('turn-2', 'completed'),
+    })
+    await side
+
+    // 3. Subsequent parent turn still uses its untouched high effort, ultrafast tier and full-access mode.
+    const parentTurnPromise = connection.prompt(opened.sessionId, [
+      { type: 'text', text: 'Continue' },
+    ])
+    await until(() => server.sent('turn/start').length === 3)
+    expect(server.sent('turn/start')[2]).toMatchObject({
+      threadId: opened.sessionId,
+      model: multiModel.id,
+      effort: 'high',
+      serviceTier: 'ultrafast',
+      approvalPolicy: 'never',
+      sandboxPolicy: { type: 'dangerFullAccess' },
+    })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-3', 'completed'),
+    })
+    await parentTurnPromise
+
+    // 4. On a model without advertised speed tiers, lightweight fork lowers effort and omits serviceTier.
+    await connection.setConfigOption(opened.sessionId, 'model', noSpeedModel.id)
+    await connection.setConfigOption(opened.sessionId, 'reasoning_effort', 'high')
+    const noSpeedSuggest = connection.sideQuestion!(
+      opened.sessionId,
+      { question: 'Write next message', history: [], lightweight: true },
+      { text: () => {}, step: () => {} },
+      new AbortController().signal,
+    )
+    await until(() => server.sent('turn/start').length === 4)
+    expect(server.sent('thread/fork')[2]).not.toHaveProperty('serviceTier')
+    const noSpeedTurn = server.sent('turn/start')[3] as Record<string, unknown>
+    expect(noSpeedTurn).toMatchObject({ model: noSpeedModel.id, effort: 'low' })
+    expect(noSpeedTurn).not.toHaveProperty('serviceTier')
+    server.notify('turn/completed', {
+      threadId: noSpeedTurn.threadId,
+      turn: turn('turn-4', 'completed'),
+    })
+    await noSpeedSuggest
+  })
+
+  it('applies per-question model, effort and fast overrides in thread/fork and turn/start without mutating parent', async () => {
+    const { server, connection } = await connect()
+    const fastModel = {
+      id: 'gpt-6.2-sol',
+      model: 'gpt-6.2-sol',
+      displayName: 'gpt-6.2-sol',
+      description: 'Supports speed tiers',
+      supportedReasoningEfforts: [
+        { reasoningEffort: 'low', description: 'Quick' },
+        { reasoningEffort: 'medium', description: 'Balanced' },
+        { reasoningEffort: 'high', description: 'Deep' },
+        { reasoningEffort: 'xhigh', description: 'Deepest' },
+      ],
+      defaultReasoningEffort: 'high',
+      serviceTiers: [
+        { id: 'priority', name: 'Fast', description: '2x speed' },
+        { id: 'ultrafast', name: 'Ultrafast', description: '4x speed' },
+      ],
+      isDefault: true,
+    }
+    const liteModel = {
+      id: 'gpt-5.6-luna',
+      model: 'gpt-5.6-luna',
+      displayName: 'gpt-5.6-luna',
+      description: 'No speed tiers',
+      supportedReasoningEfforts: [
+        { reasoningEffort: 'low', description: 'Quick' },
+        { reasoningEffort: 'medium', description: 'Balanced' },
+      ],
+      defaultReasoningEffort: 'medium',
+      serviceTiers: [],
+      additionalSpeedTiers: [],
+      isDefault: false,
+    }
+    server.on('model/list', () => ({ data: [fastModel, liteModel], nextCursor: null }))
+    server.on('thread/start', () =>
+      threadResponse('thread-parent', {
+        model: fastModel.id,
+        reasoningEffort: 'high',
+        serviceTier: 'default',
+      }),
+    )
+
+    const opened = await connection.newSession('/project')
+
+    // 1. Override effort + fast: true on parent's model.
+    const fastAsk = connection.sideQuestion!(
+      opened.sessionId,
+      { question: 'Quick check', history: [], effort: 'low', fast: true },
+      { text: () => {}, step: () => {} },
+      new AbortController().signal,
+    )
+    await until(() => server.sent('turn/start').length === 1)
+    expect(server.sent('thread/fork')[0]).toMatchObject({
+      threadId: opened.sessionId,
+      model: fastModel.id,
+      serviceTier: 'priority',
+    })
+    const fastTurn = server.sent('turn/start')[0] as Record<string, unknown>
+    expect(fastTurn).toMatchObject({
+      model: fastModel.id,
+      effort: 'low',
+      serviceTier: 'priority',
+      collaborationMode: {
+        settings: { model: fastModel.id, reasoning_effort: 'low' },
+      },
+    })
+    server.notify('item/completed', {
+      threadId: fastTurn.threadId,
+      turnId: 'turn-1',
+      item: { type: 'agentMessage', id: 'm1', text: 'Fast answer', phase: null },
+    })
+    server.notify('turn/completed', {
+      threadId: fastTurn.threadId,
+      turn: turn('turn-1', 'completed'),
+    })
+    expect(await fastAsk).toMatchObject({ text: 'Fast answer', model: fastModel.id })
+
+    // 2. Override model to liteModel + effort xhigh (clamped to medium) + fast: true (omitted since unsupported).
+    const switchedAsk = connection.sideQuestion!(
+      opened.sessionId,
+      {
+        question: 'Use another model',
+        history: [],
+        model: liteModel.id,
+        effort: 'xhigh',
+        fast: true,
+      },
+      { text: () => {}, step: () => {} },
+      new AbortController().signal,
+    )
+    await until(() => server.sent('turn/start').length === 2)
+    expect(server.sent('thread/fork')[1]).toMatchObject({
+      threadId: opened.sessionId,
+      model: liteModel.id,
+    })
+    expect(server.sent('thread/fork')[1]).not.toHaveProperty('serviceTier')
+    const switchedTurn = server.sent('turn/start')[1] as Record<string, unknown>
+    expect(switchedTurn).toMatchObject({
+      model: liteModel.id,
+      effort: 'medium',
+      collaborationMode: {
+        settings: { model: liteModel.id, reasoning_effort: 'medium' },
+      },
+    })
+    expect(switchedTurn).not.toHaveProperty('serviceTier')
+    server.notify('turn/completed', {
+      threadId: switchedTurn.threadId,
+      turn: turn('turn-2', 'completed'),
+    })
+    await switchedAsk
+
+    // 3. Force fast: false when parent has fast enabled -> sends serviceTier: 'default' on fork & turn.
+    await connection.setConfigOption(opened.sessionId, 'service-tier', 'priority')
+    const slowAsk = connection.sideQuestion!(
+      opened.sessionId,
+      { question: 'Standard speed', history: [], fast: false },
+      { text: () => {}, step: () => {} },
+      new AbortController().signal,
+    )
+    await until(() => server.sent('turn/start').length === 3)
+    expect(server.sent('thread/fork')[2]).toMatchObject({
+      model: fastModel.id,
+      serviceTier: 'default',
+    })
+    const slowTurn = server.sent('turn/start')[2] as Record<string, unknown>
+    expect(slowTurn).toMatchObject({
+      model: fastModel.id,
+      effort: 'high',
+      serviceTier: 'default',
+    })
+    server.notify('turn/completed', {
+      threadId: slowTurn.threadId,
+      turn: turn('turn-3', 'completed'),
+    })
+    await slowAsk
+
+    // 4. Parent session remains completely untouched (fastModel, high effort, priority tier).
+    const parentTurn = connection.prompt(opened.sessionId, [{ type: 'text', text: 'Continue' }])
+    await until(() => server.sent('turn/start').length === 4)
+    expect(server.sent('turn/start')[3]).toMatchObject({
+      threadId: opened.sessionId,
+      model: fastModel.id,
+      effort: 'high',
+      serviceTier: 'priority',
+    })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-4', 'completed'),
+    })
+    await parentTurn
+  })
+})
+
+describe('limits and subagents', () => {
+  it('reports a subagent thread to its parent, with its turns, and stops it on its own', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const parent = threadTarget()
+    connection.register('thread-1', parent.target)
+    server.notify('item/started', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      item: {
+        type: 'collabAgentToolCall',
+        id: 'call-1',
+        tool: 'spawnAgent',
+        status: 'inProgress',
+        senderThreadId: 'thread-1',
+        receiverThreadIds: ['child-1'],
+        prompt: 'Look around',
+        agentsStates: {},
+      },
+    })
+    server.notify('thread/started', {
+      thread: {
+        ...threadResponse('child-1').thread,
+        parentThreadId: 'thread-1',
+        agentNickname: 'Scout',
+      },
+    })
+    server.notify('turn/started', { threadId: 'child-1', turn: turn('child-turn') })
+    server.notify('thread/tokenUsage/updated', {
+      threadId: 'child-1',
+      turnId: 'child-turn',
+      tokenUsage: { total: usage(10, 8, 0, 2), last: usage(10, 8, 0, 2), modelContextWindow: 1000 },
+    })
+    await until(() => parent.effects.filter((e) => e.kind === 'subagent').length >= 3)
+    expect(connection.rootOf('child-1')).toBe('thread-1')
+    await connection.cancel('child-1')
+    expect(server.sent('turn/interrupt')).toEqual([{ threadId: 'child-1', turnId: 'child-turn' }])
+    server.notify('turn/completed', {
+      threadId: 'child-1',
+      turn: turn('child-turn', 'interrupted'),
+    })
+    await until(() => parent.effects.filter((e) => e.kind === 'subagent').length >= 4)
+    expect(parent.effects.filter((e) => e.kind === 'subagent')).toEqual([
+      { kind: 'subagent', sessionId: 'child-1', canCancel: true, description: 'Look around' },
+      { kind: 'subagent', sessionId: 'child-1', canCancel: true, title: 'Scout' },
+      { kind: 'subagent', sessionId: 'child-1', state: { kind: 'running' } },
+      {
+        kind: 'subagent',
+        sessionId: 'child-1',
+        state: {
+          kind: 'idle',
+          stopReason: 'cancelled',
+          error: null,
+          tokens: { total: 10, input: 8, output: 2, thought: 4, cacheRead: 0, cacheWrite: 0 },
+        },
+      },
+    ])
+    expect(parent.entry('t:call-1')).toMatchObject({ title: 'Start subagent', toolKind: 'other' })
+  })
+
+  it('reports what it does not use', async () => {
+    const { server, connection, ignored } = await connect()
+    await connection.newSession('/project')
+    connection.register('thread-1', threadTarget().target)
+    server.notify('item/someNewThing', { threadId: 'thread-1' })
+    server.notify('turn/diff/updated', { threadId: 'thread-1', turnId: 't', diff: '' })
+    await until(() => ignored.length > 0)
+    expect(ignored).toEqual(['notification item/someNewThing'])
+  })
+})
+
+describe('fast mode', () => {
+  it('omits serviceTier on turns and settings updates when the model advertises no fast tier', async () => {
+    const { server, connection } = await connect()
+    server.on('model/list', () => ({
+      data: [
+        ...FAKE_MODELS,
+        {
+          id: 'custom-gateway-model',
+          displayName: 'custom-gateway-model',
+          description: 'Custom model without serviceTiers',
+          supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'Balanced' }],
+          defaultReasoningEffort: 'medium',
+          isDefault: false,
+        },
+      ],
+      nextCursor: null,
+    }))
+    server.on('thread/start', () =>
+      threadResponse('thread-custom', {
+        model: 'custom-gateway-model',
+        reasoningEffort: 'medium',
+        serviceTier: 'fast',
+      }),
+    )
+    const opened = await connection.newSession('/project')
+    // Do not force-show the Fast mode toggle when model/list advertises no fast tier.
+    expect(opened.config.find((o) => o.id === 'fast-mode')).toBeUndefined()
+
+    const prompt = connection.prompt(opened.sessionId, [{ type: 'text', text: 'hello' }])
+    await until(() => server.sent('turn/start').length === 1)
+    expect(server.sent('turn/start')[0]).not.toHaveProperty('serviceTier')
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-1', 'completed'),
+    })
+    await prompt
+
+    const compact = connection.prompt(opened.sessionId, [{ type: 'text', text: '/compact' }])
+    await until(() => server.sent('thread/settings/update').length === 1)
+    expect(server.sent('thread/settings/update')[0]).not.toHaveProperty('serviceTier')
+    server.notify('turn/started', { threadId: opened.sessionId, turn: turn('turn-2') })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-2', 'completed'),
+    })
+    await compact
+  })
+
+  it('omits serviceTier when switching to a model without fast support and restores it when switching back', async () => {
+    const { server, connection } = await connect()
+    const opened = await connection.newSession('/project')
+    await connection.setConfigOption(opened.sessionId, 'fast-mode', true)
+
+    const switched = await connection.setConfigOption(opened.sessionId, 'model', 'gpt-5.6-luna')
+    expect(switched.find((o) => o.id === 'fast-mode')).toBeUndefined()
+
+    const first = connection.prompt(opened.sessionId, [{ type: 'text', text: 'on luna' }])
+    await until(() => server.sent('turn/start').length === 1)
+    expect(server.sent('turn/start')[0]).not.toHaveProperty('serviceTier')
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-1', 'completed'),
+    })
+    await first
+
+    const back = await connection.setConfigOption(opened.sessionId, 'model', 'gpt-6.1-sol')
+    expect(back.find((o) => o.id === 'fast-mode')?.value).toBe(true)
+
+    const second = connection.prompt(opened.sessionId, [{ type: 'text', text: 'on sol' }])
+    await until(() => server.sent('turn/start').length === 2)
+    expect(server.sent('turn/start')[1]).toMatchObject({ serviceTier: 'priority' })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-2', 'completed'),
+    })
+    await second
+  })
+
+  it('treats fast and priority as aliases when reading initial and resumed serviceTier', async () => {
+    const { server, connection } = await connect()
+    // Model advertises serviceTiers id 'priority', while thread/start reports 'fast'.
+    server.on('thread/start', () => threadResponse('thread-fast-alias', { serviceTier: 'fast' }))
+    const opened = await connection.newSession('/project')
+    expect(opened.config.find((o) => o.id === 'fast-mode')?.value).toBe(true)
+    const p1 = connection.prompt(opened.sessionId, [{ type: 'text', text: 'go' }])
+    await until(() => server.sent('turn/start').length === 1)
+    expect(server.sent('turn/start')[0]).toMatchObject({ serviceTier: 'priority' })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-1', 'completed'),
+    })
+    await p1
+
+    // Model advertises additionalSpeedTiers ['fast'], while thread/resume reports 'priority'.
+    server.on('model/list', () => ({
+      data: [
+        {
+          id: 'gpt-speed-only',
+          displayName: 'gpt-speed-only',
+          description: 'Legacy speed tier model',
+          supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'Balanced' }],
+          defaultReasoningEffort: 'medium',
+          additionalSpeedTiers: ['fast'],
+          isDefault: true,
+        },
+      ],
+      nextCursor: null,
+    }))
+    await connection.newSession('/project', { hidden: 'options' })
+    server.on('thread/resume', (params) =>
+      threadResponse(params.threadId as string, {
+        model: 'gpt-speed-only',
+        serviceTier: 'priority',
+      }),
+    )
+    const resumed = await connection.resumeSession('thread-priority-alias', '/project')
+    expect(resumed.config.find((o) => o.id === 'fast-mode')?.value).toBe(true)
+    const p2 = connection.prompt('thread-priority-alias', [{ type: 'text', text: 'resume go' }])
+    await until(() => server.sent('turn/start').length === 2)
+    expect(server.sent('turn/start')[1]).toMatchObject({ serviceTier: 'fast' })
+    server.notify('turn/completed', {
+      threadId: 'thread-priority-alias',
+      turn: turn('turn-2', 'completed'),
+    })
+    await p2
+
+    // Default or null serviceTier stays false.
+    server.on('thread/resume', (params) =>
+      threadResponse(params.threadId as string, {
+        model: 'gpt-speed-only',
+        serviceTier: null,
+      }),
+    )
+    const resumedNull = await connection.resumeSession('thread-null-tier', '/project')
+    expect(resumedNull.config.find((o) => o.id === 'fast-mode')?.value).toBe(false)
+  })
+
+  it('toggles fast mode with /fast, updates session config, and applies serviceTier on next turn', async () => {
+    const { server, connection } = await connect()
+    const opened = await connection.newSession('/project')
+    const t = threadTarget()
+    t.target.apply({
+      patches: [{ op: 'session.update', changes: { config: opened.config } }],
+      effects: [],
+    })
+    connection.register(opened.sessionId, t.target)
+    await until(() => t.thread().session.commands.some((c) => c.name === 'fast'))
+    expect(t.thread().session.commands.find((c) => c.name === 'fast')).toMatchObject({
+      name: 'fast',
+      inputHint: expect.any(String),
+    })
+
+    // /fast toggles off -> on
+    const toggledOn = await connection.prompt(opened.sessionId, [{ type: 'text', text: '/fast' }])
+    expect(toggledOn.stopReason).toBe('end_turn')
+    expect(server.sent('turn/start')).toEqual([])
+    expect(t.thread().session.config.find((o) => o.id === 'fast-mode')?.value).toBe(true)
+    expect(t.entries().at(-1)).toMatchObject({ kind: 'agent' })
+
+    // Next turn carries the advertised fast tier
+    const turnOn = connection.prompt(opened.sessionId, [{ type: 'text', text: 'fast turn' }])
+    await until(() => server.sent('turn/start').length === 1)
+    expect(server.sent('turn/start')[0]).toMatchObject({ serviceTier: 'priority' })
+    // While running, steering with /fast queues it as its own command instead of steering text.
+    server.notify('turn/started', { threadId: opened.sessionId, turn: turn('turn-1') })
+    await tick()
+    expect(await connection.steer(opened.sessionId, [{ type: 'text', text: '/fast off' }])).toBe(
+      'promptRequired',
+    )
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-1', 'completed'),
+    })
+    await turnOn
+
+    // /fast status reports status without changing it
+    const beforeStatus = t.entries().length
+    await connection.prompt(opened.sessionId, [{ type: 'text', text: '/fast status' }])
+    expect(t.thread().session.config.find((o) => o.id === 'fast-mode')?.value).toBe(true)
+    expect(t.entries().length).toBe(beforeStatus + 1)
+
+    // /fast off turns it off and next turn sends default
+    await connection.prompt(opened.sessionId, [{ type: 'text', text: '/fast off' }])
+    expect(t.thread().session.config.find((o) => o.id === 'fast-mode')?.value).toBe(false)
+    const turnOff = connection.prompt(opened.sessionId, [{ type: 'text', text: 'normal turn' }])
+    await until(() => server.sent('turn/start').length === 2)
+    expect(server.sent('turn/start')[1]).toMatchObject({ serviceTier: 'default' })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-2', 'completed'),
+    })
+    await turnOff
+
+    // /fast on turns it on explicitly, /fast toggles it back off, and invalid argument replies
+    // with usage without changing state.
+    await connection.prompt(opened.sessionId, [{ type: 'text', text: '/fast on' }])
+    expect(t.thread().session.config.find((o) => o.id === 'fast-mode')?.value).toBe(true)
+    const beforeInvalid = t.entries().length
+    await connection.prompt(opened.sessionId, [{ type: 'text', text: '/fast turbo' }])
+    expect(t.thread().session.config.find((o) => o.id === 'fast-mode')?.value).toBe(true)
+    expect(t.entries().length).toBe(beforeInvalid + 1)
+    await connection.prompt(opened.sessionId, [{ type: 'text', text: '/fast' }])
+    expect(t.thread().session.config.find((o) => o.id === 'fast-mode')?.value).toBe(false)
+    expect(server.sent('turn/start')).toHaveLength(2)
+  })
+
+  it('replies cleanly for /fast on a model without fast support without sending it to the model', async () => {
+    const { server, connection } = await connect()
+    server.on('thread/start', () =>
+      threadResponse('thread-luna', { model: 'gpt-5.6-luna', reasoningEffort: 'low' }),
+    )
+    const opened = await connection.newSession('/project')
+    const t = threadTarget()
+    t.target.apply({
+      patches: [{ op: 'session.update', changes: { config: opened.config } }],
+      effects: [],
+    })
+    connection.register(opened.sessionId, t.target)
+
+    const result = await connection.prompt(opened.sessionId, [{ type: 'text', text: '/fast on' }])
+    expect(result.stopReason).toBe('end_turn')
+    expect(server.sent('turn/start')).toEqual([])
+    expect(t.thread().session.config.find((o) => o.id === 'fast-mode')).toBeUndefined()
+    const reply = t.entries().at(-1)
+    expect(reply).toMatchObject({ kind: 'agent' })
+    expect(reply?.kind === 'agent' && reply.markdown).toContain('gpt-5.6-luna')
+  })
+})
+
+describe('speed tiers (Fast and Ultrafast)', () => {
+  const ULTRA_MODEL = {
+    id: 'gpt-6.3-ultra',
+    displayName: 'gpt-6.3-ultra',
+    description: 'Model advertising both Fast and Ultrafast service tiers',
+    supportedReasoningEfforts: [
+      { reasoningEffort: 'low', description: 'Quick' },
+      { reasoningEffort: 'medium', description: 'Balanced' },
+      { reasoningEffort: 'high', description: 'Deep' },
+    ],
+    defaultReasoningEffort: 'medium',
+    serviceTiers: [
+      { id: 'priority', name: 'Fast', description: '2x speed, increased usage' },
+      { id: 'ultrafast', name: 'Ultrafast', description: 'Fastest available responses' },
+    ],
+    isDefault: true,
+  }
+
+  const MULTI_MODELS = [ULTRA_MODEL, ...FAKE_MODELS]
+
+  it('switches Standard -> Fast -> Ultrafast -> Standard via service-tier option and sends exact serviceTier', async () => {
+    const { server, connection } = await connect()
+    server.on('model/list', () => ({ data: MULTI_MODELS, nextCursor: null }))
+    server.on('thread/start', () =>
+      threadResponse('thread-ultra-1', { model: ULTRA_MODEL.id, serviceTier: 'default' }),
+    )
+
+    const opened = await connection.newSession('/project')
+    expect(opened.config.find((o) => o.id === 'fast-mode')).toBeUndefined()
+    const initialSpeed = opened.config.find((o) => o.id === 'service-tier')
+    expect(initialSpeed).toMatchObject({
+      id: 'service-tier',
+      category: 'model_config',
+      type: 'select',
+      value: 'default',
+    })
+    expect(initialSpeed?.choices?.map((c) => c.value)).toEqual(['default', 'priority', 'ultrafast'])
+
+    // Standard -> Fast
+    const fastConfig = await connection.setConfigOption(
+      opened.sessionId,
+      'service-tier',
+      'priority',
+    )
+    expect(fastConfig.find((o) => o.id === 'service-tier')?.value).toBe('priority')
+    const turnFast = connection.prompt(opened.sessionId, [{ type: 'text', text: 'fast turn' }])
+    await until(() => server.sent('turn/start').length === 1)
+    expect(server.sent('turn/start')[0]).toMatchObject({ serviceTier: 'priority' })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-1', 'completed'),
+    })
+    await turnFast
+
+    // Fast -> Ultrafast
+    const ultraConfig = await connection.setConfigOption(
+      opened.sessionId,
+      'service-tier',
+      'ultrafast',
+    )
+    expect(ultraConfig.find((o) => o.id === 'service-tier')?.value).toBe('ultrafast')
+    const turnUltra = connection.prompt(opened.sessionId, [{ type: 'text', text: 'ultra turn' }])
+    await until(() => server.sent('turn/start').length === 2)
+    expect(server.sent('turn/start')[1]).toMatchObject({ serviceTier: 'ultrafast' })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-2', 'completed'),
+    })
+    await turnUltra
+
+    // Command turns (e.g. /compact) carry ultrafast in thread/settings/update
+    const compact = connection.prompt(opened.sessionId, [{ type: 'text', text: '/compact' }])
+    await until(() => server.sent('thread/settings/update').length === 1)
+    expect(server.sent('thread/settings/update')[0]).toMatchObject({ serviceTier: 'ultrafast' })
+    server.notify('turn/started', { threadId: opened.sessionId, turn: turn('turn-compact') })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-compact', 'completed'),
+    })
+    await compact
+
+    // Ultrafast -> Standard
+    const standardConfig = await connection.setConfigOption(
+      opened.sessionId,
+      'service-tier',
+      'default',
+    )
+    expect(standardConfig.find((o) => o.id === 'service-tier')?.value).toBe('default')
+    const turnStd = connection.prompt(opened.sessionId, [{ type: 'text', text: 'std turn' }])
+    await until(() => server.sent('turn/start').length === 3)
+    expect(server.sent('turn/start')[2]).toMatchObject({ serviceTier: 'default' })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-3', 'completed'),
+    })
+    await turnStd
+  })
+
+  it('supports /ultrafast alongside /fast and switches cleanly between them', async () => {
+    const { server, connection } = await connect()
+    server.on('model/list', () => ({ data: MULTI_MODELS, nextCursor: null }))
+    server.on('thread/start', () =>
+      threadResponse('thread-ultra-cmd', { model: ULTRA_MODEL.id, serviceTier: 'default' }),
+    )
+
+    const opened = await connection.newSession('/project')
+    const t = threadTarget()
+    t.target.apply({
+      patches: [{ op: 'session.update', changes: { config: opened.config } }],
+      effects: [],
+    })
+    connection.register(opened.sessionId, t.target)
+    await until(() => t.thread().session.commands.some((c) => c.name === 'ultrafast'))
+    expect(t.thread().session.commands.find((c) => c.name === 'ultrafast')).toMatchObject({
+      name: 'ultrafast',
+      inputHint: expect.any(String),
+    })
+
+    // Standard -> /ultrafast -> Ultrafast
+    const onUltra = await connection.prompt(opened.sessionId, [
+      { type: 'text', text: '/ultrafast' },
+    ])
+    expect(onUltra.stopReason).toBe('end_turn')
+    expect(server.sent('turn/start')).toEqual([])
+    expect(t.thread().session.config.find((o) => o.id === 'service-tier')?.value).toBe('ultrafast')
+
+    // Next turn uses ultrafast; steering /ultrafast off queues as command
+    const p1 = connection.prompt(opened.sessionId, [{ type: 'text', text: 'go ultra' }])
+    await until(() => server.sent('turn/start').length === 1)
+    expect(server.sent('turn/start')[0]).toMatchObject({ serviceTier: 'ultrafast' })
+    server.notify('turn/started', { threadId: opened.sessionId, turn: turn('turn-1') })
+    await tick()
+    expect(
+      await connection.steer(opened.sessionId, [{ type: 'text', text: '/ultrafast off' }]),
+    ).toBe('promptRequired')
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-1', 'completed'),
+    })
+    await p1
+
+    // Ultrafast -> /fast switches from Ultrafast to Fast
+    await connection.prompt(opened.sessionId, [{ type: 'text', text: '/fast' }])
+    expect(t.thread().session.config.find((o) => o.id === 'service-tier')?.value).toBe('priority')
+
+    // Fast -> /ultrafast switches from Fast to Ultrafast
+    await connection.prompt(opened.sessionId, [{ type: 'text', text: '/ultrafast' }])
+    expect(t.thread().session.config.find((o) => o.id === 'service-tier')?.value).toBe('ultrafast')
+
+    // /ultrafast status & invalid argument keep state
+    await connection.prompt(opened.sessionId, [{ type: 'text', text: '/ultrafast status' }])
+    expect(t.thread().session.config.find((o) => o.id === 'service-tier')?.value).toBe('ultrafast')
+    await connection.prompt(opened.sessionId, [{ type: 'text', text: '/ultrafast bogus' }])
+    expect(t.thread().session.config.find((o) => o.id === 'service-tier')?.value).toBe('ultrafast')
+
+    // /ultrafast toggles back to Standard
+    await connection.prompt(opened.sessionId, [{ type: 'text', text: '/ultrafast' }])
+    expect(t.thread().session.config.find((o) => o.id === 'service-tier')?.value).toBe('default')
+
+    // /ultrafast on & /ultrafast off explicitly
+    await connection.prompt(opened.sessionId, [{ type: 'text', text: '/ultrafast on' }])
+    expect(t.thread().session.config.find((o) => o.id === 'service-tier')?.value).toBe('ultrafast')
+    await connection.prompt(opened.sessionId, [{ type: 'text', text: '/ultrafast off' }])
+    expect(t.thread().session.config.find((o) => o.id === 'service-tier')?.value).toBe('default')
+  })
+
+  it('replies cleanly for /ultrafast on a model that only supports Fast or no speed tiers', async () => {
+    const { server, connection } = await connect()
+    const opened = await connection.newSession('/project')
+    const t = threadTarget()
+    t.target.apply({
+      patches: [{ op: 'session.update', changes: { config: opened.config } }],
+      effects: [],
+    })
+    connection.register(opened.sessionId, t.target)
+
+    const result = await connection.prompt(opened.sessionId, [{ type: 'text', text: '/ultrafast' }])
+    expect(result.stopReason).toBe('end_turn')
+    expect(server.sent('turn/start')).toEqual([])
+    expect(t.thread().session.config.find((o) => o.id === 'fast-mode')?.value).toBe(false)
+    const reply = t.entries().at(-1)
+    expect(reply).toMatchObject({ kind: 'agent' })
+    expect(reply?.kind === 'agent' && reply.markdown).toContain('gpt-6.1-sol')
+
+    // Also verify manual /ultrafast on a model with no speed tiers at all.
+    await connection.setConfigOption(opened.sessionId, 'model', 'gpt-5.6-luna')
+    const noSpeedResult = await connection.prompt(opened.sessionId, [
+      { type: 'text', text: '/ultrafast on' },
+    ])
+    expect(noSpeedResult.stopReason).toBe('end_turn')
+    expect(server.sent('turn/start')).toEqual([])
+    const lunaReply = t.entries().at(-1)
+    expect(lunaReply).toMatchObject({ kind: 'agent' })
+    expect(lunaReply?.kind === 'agent' && lunaReply.markdown).toContain('gpt-5.6-luna')
+  })
+
+  it('aligns /fast and /ultrafast command visibility with active model serviceTiers on open, resume, and model switch', async () => {
+    const { server, connection } = await connect()
+    server.skills = [
+      {
+        name: 'build',
+        description: 'Run build',
+        path: '/project/.codex/skills/build/SKILL.md',
+        enabled: true,
+      },
+    ]
+    server.on('model/list', () => ({ data: MULTI_MODELS, nextCursor: null }))
+
+    // 1. Model with no speed tiers -> neither /fast nor /ultrafast in emitted commands.
+    server.on('thread/start', () =>
+      threadResponse('thread-cmd-none', { model: 'gpt-5.6-luna', reasoningEffort: 'low' }),
+    )
+    const openedNone = await connection.newSession('/project')
+    const noneTarget = threadTarget()
+    connection.register(openedNone.sessionId, noneTarget.target)
+    await until(() => noneTarget.thread().session.commands.some((c) => c.name === 'compact'))
+    expect(noneTarget.thread().session.commands.map((c) => c.name)).not.toContain('fast')
+    expect(noneTarget.thread().session.commands.map((c) => c.name)).not.toContain('ultrafast')
+    expect(noneTarget.thread().session.commands.map((c) => c.name)).toContain('$build')
+
+    // 2. Switch to Fast-only model -> /fast appears, /ultrafast stays absent, skills preserved.
+    await connection.setConfigOption(openedNone.sessionId, 'model', 'gpt-6.1-sol')
+    expect(noneTarget.thread().session.commands.map((c) => c.name)).toContain('fast')
+    expect(noneTarget.thread().session.commands.map((c) => c.name)).not.toContain('ultrafast')
+    expect(noneTarget.thread().session.commands.map((c) => c.name)).toContain('$build')
+
+    // 3. Switch to Fast + Ultrafast model -> both /fast and /ultrafast appear.
+    await connection.setConfigOption(openedNone.sessionId, 'model', ULTRA_MODEL.id)
+    expect(noneTarget.thread().session.commands.map((c) => c.name)).toContain('fast')
+    expect(noneTarget.thread().session.commands.map((c) => c.name)).toContain('ultrafast')
+    expect(noneTarget.thread().session.commands.map((c) => c.name)).toContain('$build')
+
+    // 4. Switch back to no-speed model -> both /fast and /ultrafast are removed.
+    await connection.setConfigOption(openedNone.sessionId, 'model', 'gpt-5.6-luna')
+    expect(noneTarget.thread().session.commands.map((c) => c.name)).not.toContain('fast')
+    expect(noneTarget.thread().session.commands.map((c) => c.name)).not.toContain('ultrafast')
+    expect(noneTarget.thread().session.commands.map((c) => c.name)).toContain('$build')
+
+    // 5. Resume a session on a Fast-only model -> /fast present, /ultrafast absent.
+    server.on('thread/resume', (params) =>
+      threadResponse(params.threadId as string, { model: 'gpt-6.1-sol', serviceTier: 'default' }),
+    )
+    await connection.resumeSession('thread-cmd-resume', '/project')
+    const resumeTarget = threadTarget()
+    connection.register('thread-cmd-resume', resumeTarget.target)
+    await until(() => resumeTarget.thread().session.commands.some((c) => c.name === 'compact'))
+    expect(resumeTarget.thread().session.commands.map((c) => c.name)).toContain('fast')
+    expect(resumeTarget.thread().session.commands.map((c) => c.name)).not.toContain('ultrafast')
+  })
+
+  it('refreshes active session commands when model/list updates advertised serviceTiers', async () => {
+    const { server, connection } = await connect()
+    const dynamicModel = {
+      ...ULTRA_MODEL,
+      serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed' }],
+    }
+    server.on('model/list', () => ({ data: [dynamicModel], nextCursor: null }))
+    server.on('thread/start', () =>
+      threadResponse('thread-cmd-refresh', { model: dynamicModel.id, serviceTier: 'default' }),
+    )
+
+    const opened = await connection.newSession('/project')
+    const t = threadTarget()
+    connection.register(opened.sessionId, t.target)
+    await until(() => t.thread().session.commands.some((c) => c.name === 'fast'))
+    expect(t.thread().session.commands.map((c) => c.name)).not.toContain('ultrafast')
+
+    // Catalog later advertises ultrafast for the same model; refreshing options updates commands.
+    server.on('model/list', () => ({ data: [ULTRA_MODEL], nextCursor: null }))
+    server.on('thread/start', () =>
+      threadResponse('thread-hidden-options', { model: ULTRA_MODEL.id, serviceTier: 'default' }),
+    )
+    await connection.newSession('/project', { hidden: 'options' })
+    expect(t.thread().session.commands.map((c) => c.name)).toContain('fast')
+    expect(t.thread().session.commands.map((c) => c.name)).toContain('ultrafast')
+  })
+
+  it('emits commands for the newly selected model even when model changes while skills/list is in flight', async () => {
+    const { server, connection } = await connect()
+    server.on('model/list', () => ({ data: MULTI_MODELS, nextCursor: null }))
+    server.on('thread/start', () =>
+      threadResponse('thread-cmd-race', { model: 'gpt-6.1-sol', serviceTier: 'default' }),
+    )
+    let releaseSkills: (() => void) | null = null
+    let skillsCalls = 0
+    server.on('skills/list', async () => {
+      skillsCalls++
+      if (skillsCalls === 2) {
+        await new Promise<void>((resolve) => {
+          releaseSkills = resolve
+        })
+      }
+      return {
+        data: [
+          {
+            cwd: '/project',
+            skills: [
+              {
+                name: 'deploy',
+                description: 'Deploy app',
+                path: '/project/.codex/skills/deploy/SKILL.md',
+                enabled: true,
+              },
+            ],
+            errors: [],
+          },
+        ],
+      }
+    })
+
+    const opened = await connection.newSession('/project')
+    const t = threadTarget()
+    connection.register(opened.sessionId, t.target)
+    await until(() => releaseSkills !== null)
+
+    // Switch to Ultrafast model before the register's skills/list call resolves.
+    await connection.setConfigOption(opened.sessionId, 'model', ULTRA_MODEL.id)
+    releaseSkills!()
+    await until(() => t.thread().session.commands.some((c) => c.name === 'ultrafast'))
+    expect(t.thread().session.commands.map((c) => c.name)).toContain('fast')
+    expect(t.thread().session.commands.map((c) => c.name)).toContain('ultrafast')
+    expect(t.thread().session.commands.map((c) => c.name)).toContain('$deploy')
+  })
+
+  it('reads initial and resumed ultrafast serviceTier including legacy additionalSpeedTiers', async () => {
+    const { server, connection } = await connect()
+    const legacyUltra = {
+      id: 'gpt-legacy-ultra',
+      displayName: 'gpt-legacy-ultra',
+      description: 'Legacy speed tiers',
+      supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'Balanced' }],
+      defaultReasoningEffort: 'medium',
+      additionalSpeedTiers: ['fast', 'ultrafast'],
+      isDefault: false,
+    }
+    server.on('model/list', () => ({ data: [ULTRA_MODEL, legacyUltra], nextCursor: null }))
+    server.on('thread/start', () =>
+      threadResponse('thread-init-ultra', { model: ULTRA_MODEL.id, serviceTier: 'ultrafast' }),
+    )
+    const opened = await connection.newSession('/project')
+    expect(opened.config.find((o) => o.id === 'service-tier')?.value).toBe('ultrafast')
+    const p1 = connection.prompt(opened.sessionId, [{ type: 'text', text: 'first' }])
+    await until(() => server.sent('turn/start').length === 1)
+    expect(server.sent('turn/start')[0]).toMatchObject({ serviceTier: 'ultrafast' })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-1', 'completed'),
+    })
+    await p1
+
+    server.on('thread/resume', (params) =>
+      threadResponse(params.threadId as string, {
+        model: legacyUltra.id,
+        serviceTier: 'ultra_fast',
+      }),
+    )
+    const resumed = await connection.resumeSession('thread-resume-ultra', '/project')
+    expect(resumed.config.find((o) => o.id === 'service-tier')?.value).toBe('ultrafast')
+    const p2 = connection.prompt('thread-resume-ultra', [{ type: 'text', text: 'resumed' }])
+    await until(() => server.sent('turn/start').length === 2)
+    expect(server.sent('turn/start')[1]).toMatchObject({ serviceTier: 'ultrafast' })
+    server.notify('turn/completed', {
+      threadId: 'thread-resume-ultra',
+      turn: turn('turn-2', 'completed'),
+    })
+    await p2
+  })
+
+  it('omits unsupported ultrafast tier when switching models and restores it when switching back', async () => {
+    const { server, connection } = await connect()
+    server.on('model/list', () => ({ data: MULTI_MODELS, nextCursor: null }))
+    server.on('thread/start', () =>
+      threadResponse('thread-switch-ultra', { model: ULTRA_MODEL.id, serviceTier: 'default' }),
+    )
+
+    const opened = await connection.newSession('/project')
+    await connection.setConfigOption(opened.sessionId, 'service-tier', 'ultrafast')
+
+    // Switch to Fast-only model: ultrafast is unsupported, so fast-mode shows false and turn omits serviceTier.
+    const onFastOnly = await connection.setConfigOption(opened.sessionId, 'model', 'gpt-6.1-sol')
+    expect(onFastOnly.find((o) => o.id === 'service-tier')).toBeUndefined()
+    expect(onFastOnly.find((o) => o.id === 'fast-mode')?.value).toBe(false)
+    const p1 = connection.prompt(opened.sessionId, [{ type: 'text', text: 'on sol' }])
+    await until(() => server.sent('turn/start').length === 1)
+    expect(server.sent('turn/start')[0]).not.toHaveProperty('serviceTier')
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-1', 'completed'),
+    })
+    await p1
+
+    // Switch to model with no speed tiers at all.
+    const onNone = await connection.setConfigOption(opened.sessionId, 'model', 'gpt-5.6-luna')
+    expect(onNone.find((o) => o.id === 'service-tier')).toBeUndefined()
+    expect(onNone.find((o) => o.id === 'fast-mode')).toBeUndefined()
+    const p2 = connection.prompt(opened.sessionId, [{ type: 'text', text: 'on luna' }])
+    await until(() => server.sent('turn/start').length === 2)
+    expect(server.sent('turn/start')[1]).not.toHaveProperty('serviceTier')
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-2', 'completed'),
+    })
+    await p2
+
+    // Switch back to Ultrafast-capable model: ultrafast is restored.
+    const back = await connection.setConfigOption(opened.sessionId, 'model', ULTRA_MODEL.id)
+    expect(back.find((o) => o.id === 'service-tier')?.value).toBe('ultrafast')
+    const p3 = connection.prompt(opened.sessionId, [{ type: 'text', text: 'back on ultra' }])
+    await until(() => server.sent('turn/start').length === 3)
+    expect(server.sent('turn/start')[2]).toMatchObject({ serviceTier: 'ultrafast' })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-3', 'completed'),
+    })
+    await p3
+  })
+
+  it('stays backward-compatible with legacy fast-mode preference on multi-tier models', async () => {
+    const { server, connection } = await connect()
+    server.on('model/list', () => ({ data: MULTI_MODELS, nextCursor: null }))
+    server.on('thread/start', () =>
+      threadResponse('thread-compat', { model: ULTRA_MODEL.id, serviceTier: 'default' }),
+    )
+
+    const opened = await connection.newSession('/project')
+    const afterOn = await connection.setConfigOption(opened.sessionId, 'fast-mode', true)
+    expect(afterOn.find((o) => o.id === 'service-tier')?.value).toBe('priority')
+
+    const afterOff = await connection.setConfigOption(opened.sessionId, 'fast-mode', 'off')
+    expect(afterOff.find((o) => o.id === 'service-tier')?.value).toBe('default')
+  })
+
+  it('enriches per-thread warnings with matching process-level configWarning metadata and codexHome layer', async () => {
+    const { server, connection } = await connect()
+    const summary = '`[features].multi_agent` is deprecated. It still controls the V1 fallback.'
+    server.notify('configWarning', {
+      summary,
+      details: 'Migrate to [agents] settings.',
+      path: '/home/.codex/config.toml',
+      range: { start: { line: 5, column: 1 }, end: { line: 5, column: 18 } },
+    })
+    await until(() => true)
+
+    const opened = await connection.newSession('/project')
+    const target = threadTarget()
+    connection.register(opened.sessionId, target.target)
+    // Codex repeats the same warning on the thread as a `warning` notification; it should dedupe
+    // and retain the structured path/range metadata from `configWarning`.
+    server.notify('warning', { threadId: opened.sessionId, message: summary })
+    await until(() => target.entries().some((entry) => entry.kind === 'notice'))
+
+    const notices = target.entries().filter((entry) => entry.kind === 'notice')
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatchObject({
+      kind: 'notice',
+      severity: 'warning',
+      title: 'Codex configuration warning',
+      description: `${summary}\nMigrate to [agents] settings.`,
+      configWarning: {
+        agent: 'codex',
+        impact: 'deprecated',
+        sources: [{ layer: 'user', path: '/home/.codex/config.toml', line: 5, column: 1 }],
+        details: 'Migrate to [agents] settings.',
+        docsUrl: 'https://developers.openai.com/codex/config-reference',
+      },
+    })
+  })
+
+  it('surfaces startup parse configWarning notifications with path and range on new user sessions', async () => {
+    const { server, connection } = await connect()
+    server.notify('configWarning', {
+      summary: 'Invalid configuration; using defaults.',
+      details: '/home/.codex/config.toml:1:22: unclosed array, expected `]`',
+      path: '/home/.codex/config.toml',
+      range: { start: { line: 1, column: 22 }, end: { line: 1, column: 22 } },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    const opened = await connection.newSession('/project')
+    const target = threadTarget()
+    connection.register(opened.sessionId, target.target)
+
+    const notices = target.entries().filter((entry) => entry.kind === 'notice')
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatchObject({
+      kind: 'notice',
+      severity: 'warning',
+      title: 'Codex configuration warning',
+      configWarning: {
+        agent: 'codex',
+        impact: 'invalid',
+        sources: [{ layer: 'user', path: '/home/.codex/config.toml', line: 1, column: 22 }],
+      },
+    })
+  })
+
+  it('routes thread-scoped configWarning notifications directly without duplicating ignored settings', async () => {
+    const { server, connection } = await connect()
+    const opened = await connection.newSession('/project')
+    const target = threadTarget()
+    connection.register(opened.sessionId, target.target)
+
+    const summary =
+      'Codex is ignoring 1 unrecognized configuration setting. Check for typos or deprecated settings.\n' +
+      '  user (/home/.codex/config.toml): `disable_response_storage` is ignored.'
+    server.notify('configWarning', {
+      threadId: opened.sessionId,
+      summary,
+      details: null,
+    })
+    await until(() => target.entries().some((entry) => entry.kind === 'notice'))
+
+    const notices = target.entries().filter((entry) => entry.kind === 'notice')
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatchObject({
+      kind: 'notice',
+      severity: 'warning',
+      title: 'Codex configuration warning',
+      description: summary,
+      configWarning: {
+        agent: 'codex',
+        impact: 'ignored',
+        sources: [{ layer: 'user', path: '/home/.codex/config.toml' }],
+      },
+    })
+  })
+
+  it('suppresses omitted service_tier warning notifications from thread notices and logs them', async () => {
+    const { server, connection, logs } = await connect()
+    const opened = await connection.newSession('/project')
+    const target = threadTarget()
+    connection.register(opened.sessionId, target.target)
+
+    const omitted =
+      'Configured service tier `priority` is not advertised as supported for model `group/pro` and will be omitted from requests.'
+    server.notify('warning', { threadId: opened.sessionId, message: omitted })
+    server.notify('warning', { threadId: opened.sessionId, message: 'Keep this warning.' })
+    await until(() => target.entries().some((entry) => entry.kind === 'notice'))
+
+    expect(target.entries().filter((entry) => entry.kind === 'notice')).toEqual([
+      expect.objectContaining({
+        kind: 'notice',
+        severity: 'warning',
+        title: 'Keep this warning.',
+      }),
+    ])
+    expect(logs.some((line) => line.includes(omitted))).toBe(true)
+  })
+
+  it('resets serviceTier to default on thread/start and thread/resume when launching with a third-party provider', async () => {
+    const { server, connection } = await connect()
+    const providerLaunch = {
+      env: {},
+      codexThreadConfig: {
+        modelProvider: 'kettu_custom',
+        model: 'group/pro',
+        config: {
+          model_provider: 'kettu_custom',
+          model: 'group/pro',
+          service_tier: 'default',
+          model_providers: {
+            kettu_custom: {
+              name: 'Custom',
+              base_url: 'https://proxy.example.com/v1',
+              wire_api: 'responses',
+              requires_openai_auth: false,
+            },
+          },
+        },
+      },
+    }
+
+    const nativeOpened = await connection.newSession('/project')
+    expect((server.sent('thread/start')[0] as Record<string, unknown>).serviceTier).toBeUndefined()
+
+    const opened = await connection.newSession('/project', { providerLaunch })
+    expect(server.sent('thread/start')[1]).toMatchObject({
+      modelProvider: 'kettu_custom',
+      model: 'group/pro',
+      serviceTier: 'default',
+      config: expect.objectContaining({ service_tier: 'default' }),
+    })
+
+    await connection.resumeSession(opened.sessionId, '/project', { providerLaunch })
+    expect(server.sent('thread/resume').at(-1)).toMatchObject({
+      threadId: opened.sessionId,
+      modelProvider: 'kettu_custom',
+      model: 'group/pro',
+      serviceTier: 'default',
+      config: expect.objectContaining({ service_tier: 'default' }),
+    })
+    expect(nativeOpened.sessionId).not.toBe('')
+  })
+
+  it('passes additionalDirectories to writableRoots and trust while keeping read-only and full-access intact', async () => {
+    const { server, connection } = await connect()
+    const extra = ['/code/kettu-cloud', '/code/kettu-ios']
+    const workspace = '<kettu-workspace>\n- kettu (primary cwd): /project\n</kettu-workspace>'
+
+    const opened = await connection.newSession('/project', {
+      additionalDirectories: extra,
+      projectTrusted: true,
+      workspace,
+    })
+    expect(server.sent('thread/start')[0]).toMatchObject({
+      config: expect.objectContaining({
+        projects: expect.objectContaining({
+          '/project': { trust_level: 'trusted' },
+          '/code/kettu-cloud': { trust_level: 'trusted' },
+          '/code/kettu-ios': { trust_level: 'trusted' },
+        }),
+      }),
+      developerInstructions: workspace,
+    })
+
+    // Default 'agent' mode (workspaceWrite) grants writableRoots.
+    const agentTurn = connection.prompt(opened.sessionId, [{ type: 'text', text: 'edit' }])
+    await until(() => server.sent('turn/start').length === 1)
+    expect(server.sent('turn/start')[0]).toMatchObject({
+      sandboxPolicy: {
+        type: 'workspaceWrite',
+        writableRoots: extra,
+      },
+    })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-1', 'completed'),
+    })
+    await agentTurn
+
+    // Switching to read-only must keep readOnly sandbox without granting writableRoots.
+    await connection.setConfigOption(opened.sessionId, 'mode', 'read-only')
+    const roTurn = connection.prompt(opened.sessionId, [{ type: 'text', text: 'inspect' }])
+    await until(() => server.sent('turn/start').length === 2)
+    expect(server.sent('turn/start')[1]).toMatchObject({
+      sandboxPolicy: { type: 'readOnly', networkAccess: false },
+    })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-2', 'completed'),
+    })
+    await roTurn
+
+    // Switching to agent-full-access keeps dangerFullAccess unchanged.
+    await connection.setConfigOption(opened.sessionId, 'mode', 'agent-full-access')
+    const fullTurn = connection.prompt(opened.sessionId, [{ type: 'text', text: 'run' }])
+    await until(() => server.sent('turn/start').length === 3)
+    expect(server.sent('turn/start')[2]).toMatchObject({
+      sandboxPolicy: { type: 'dangerFullAccess' },
+    })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-3', 'completed'),
+    })
+    await fullTurn
+
+    // Resuming updates additionalDirectories and trust roots for subsequent turns.
+    await connection.setConfigOption(opened.sessionId, 'mode', 'workspace-write')
+    const updatedExtra = ['/code/kettu-docs']
+    await connection.resumeSession(opened.sessionId, '/project', {
+      additionalDirectories: updatedExtra,
+    })
+    expect(server.sent('thread/resume')[0]).toMatchObject({
+      config: expect.objectContaining({
+        projects: expect.objectContaining({
+          '/project': { trust_level: 'untrusted' },
+          '/code/kettu-docs': { trust_level: 'untrusted' },
+        }),
+      }),
+    })
+    const resumedTurn = connection.prompt(opened.sessionId, [
+      { type: 'text', text: 'after resume' },
+    ])
+    await until(() => server.sent('turn/start').length === 4)
+    expect(server.sent('turn/start')[3]).toMatchObject({
+      sandboxPolicy: {
+        type: 'workspaceWrite',
+        writableRoots: updatedExtra,
+      },
+    })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-4', 'completed'),
+    })
+    await resumedTurn
+  })
+
+  it('falls back to rateLimits when rateLimitsByLimitId is an empty object (#3188)', async () => {
+    const { server, connection } = await connect()
+    server.on('account/rateLimits/read', () => ({
+      rateLimits: {
+        limitId: 'codex',
+        limitName: null,
+        primary: { usedPercent: 35, windowDurationMins: 300, resetsAt: 1_764_007_200 },
+        secondary: { usedPercent: 12, windowDurationMins: 10_080, resetsAt: 1_764_500_000 },
+      },
+      rateLimitsByLimitId: {},
+    }))
+    const limits = await connection.readLimits()
+    expect(limits).toEqual([
+      expect.objectContaining({ window: 'five_hour', usedPercent: 35 }),
+      expect.objectContaining({ window: 'seven_day', usedPercent: 12 }),
+    ])
+  })
+
+  it('maps Enterprise individualLimit, null windowDurationMins, credits and sparse updates (#4841)', async () => {
+    const { server, connection, balances } = await connect()
+    server.on('account/rateLimits/read', () => ({
+      rateLimits: {
+        limitId: 'codex',
+        limitName: null,
+        planType: 'enterprise_cbp_usage_based',
+        primary: null,
+        secondary: null,
+        individualLimit: {
+          unit: 'usd',
+          used: '958.26',
+          limit: '5682.00',
+          remainingPercent: 83,
+          resetsAt: 1_798_761_600,
+        },
+        credits: {
+          hasCredits: true,
+          unlimited: false,
+          balance: '4723.74',
+        },
+      },
+      rateLimitsByLimitId: null,
+    }))
+    const limits = await connection.readLimits()
+    expect(limits).toEqual([
+      expect.objectContaining({
+        window: 'monthly',
+        usedPercent: 17,
+        resetsAt: 1_798_761_600_000,
+        amount: { used: 958.26, total: 5682, unit: 'USD' },
+      }),
+    ])
+    expect(balances).toEqual([[{ label: 'Balance', amount: 4723.74, currency: 'credits' }]])
+
+    // 稀疏推送不带 credits 时不应清空已上报的余额，且应保留 windowDurationMins === null 的窗口。
+    const { sessionId } = await connection.newSession('/project')
+    const t = threadTarget()
+    connection.register(sessionId, t.target)
+
+    server.notify('account/rateLimits/updated', {
+      rateLimits: {
+        limitId: 'codex',
+        limitName: null,
+        planType: 'enterprise',
+        primary: { usedPercent: 22, windowDurationMins: null, resetsAt: 1_798_761_600 },
+        secondary: null,
+        credits: null,
+      },
+    })
+    await until(() => t.effects.some((effect) => effect.kind === 'limit'))
+    expect(t.effects).toContainEqual({
+      kind: 'limit',
+      limit: expect.objectContaining({ window: 'usage', usedPercent: 22 }),
+    })
+    expect(balances).toHaveLength(1)
+  })
+})
+
+describe('inter-session notifications', () => {
+  it('wraps inter-session prompt and steer texts in subagent_notification while leaving human prompts untouched', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+
+    // Regular human prompt and steer stay unwrapped.
+    const humanTurn = connection.prompt('thread-1', [{ type: 'text', text: 'Investigate bug' }])
+    await until(() => server.sent('turn/start').length === 1)
+    expect(server.sent('turn/start')[0]).toMatchObject({
+      threadId: 'thread-1',
+      input: [{ type: 'text', text: 'Investigate bug', text_elements: [] }],
+    })
+    server.notify('turn/started', { threadId: 'thread-1', turn: turn('turn-1') })
+    await tick()
+
+    expect(await connection.steer('thread-1', [{ type: 'text', text: 'Human steer' }])).toBe(
+      'injected',
+    )
+    expect(server.sent('turn/steer')[0]).toEqual({
+      threadId: 'thread-1',
+      input: [{ type: 'text', text: 'Human steer', text_elements: [] }],
+      expectedTurnId: 'turn-1',
+    })
+
+    // Inter-session steer (including slash-prefixed text and embedded closing tags) is wrapped.
+    const steerText = '/status report with </subagent_notification> literal inside'
+    expect(
+      await connection.steer('thread-1', [{ type: 'text', text: steerText }], {
+        interSession: true,
+      }),
+    ).toBe('injected')
+    const steeredInput = (server.sent('turn/steer')[1] as { input: { text: string }[] }).input
+    expect(steeredInput).toEqual([
+      {
+        type: 'text',
+        text: `<subagent_notification>\n${steerText}\n</subagent_notification>`,
+        text_elements: [],
+      },
+    ])
+    expect(isSubagentNotification(steeredInput[0]!.text)).toBe(true)
+    expect(unwrapSubagentNotification(steeredInput[0]!.text)).toBe(steerText)
+
+    server.notify('turn/completed', { threadId: 'thread-1', turn: turn('turn-1', 'completed') })
+    await humanTurn
+
+    // Idle inter-session prompt is wrapped on turn/start and skips local slash command interception.
+    const reportText = '/compact follow-up from child session'
+    const interTurn = connection.prompt(
+      'thread-1',
+      [{ type: 'text', text: reportText }],
+      undefined,
+      { interSession: true },
+    )
+    await until(() => server.sent('turn/start').length === 2)
+    const startedInput = (server.sent('turn/start')[1] as { input: { text: string }[] }).input
+    expect(startedInput).toEqual([
+      {
+        type: 'text',
+        text: `<subagent_notification>\n${reportText}\n</subagent_notification>`,
+        text_elements: [],
+      },
+    ])
+    expect(isSubagentNotification(startedInput[0]!.text)).toBe(true)
+    expect(unwrapSubagentNotification(startedInput[0]!.text)).toBe(reportText)
+    server.notify('turn/completed', { threadId: 'thread-1', turn: turn('turn-2', 'completed') })
+    await interTurn
+  })
+
+  it('wraps multi-block inter-session inputs cleanly and preserves round-trip edge cases', () => {
+    const nested = '<subagent_notification>already tagged</subagent_notification>'
+    const wrappedNested = wrapSubagentNotification(nested)
+    expect(isSubagentNotification(wrappedNested)).toBe(true)
+    expect(unwrapSubagentNotification(wrappedNested)).toBe(nested)
+    expect(
+      unwrapSubagentNotification('<SUBAGENT_NOTIFICATION>\nUPPER\n</SUBAGENT_NOTIFICATION>'),
+    ).toBe('UPPER')
+    expect(isSubagentNotification('<subagent_notification>   ')).toBe(false)
+    expect(wrapSubagentNotification('')).toBe('')
+
+    const inputs = userInputs(
+      [
+        { type: 'text', text: 'From child 1' },
+        { type: 'image', mimeType: 'image/png', data: 'AAAA' },
+        { type: 'resource_link', uri: 'file:///repo/a.ts', name: 'a.ts' },
+      ],
+      { interSession: true },
+    )
+    expect(inputs).toEqual([
+      {
+        type: 'text',
+        text: '<subagent_notification>\nFrom child 1\n</subagent_notification>',
+        text_elements: [],
+      },
+      { type: 'image', url: 'data:image/png;base64,AAAA' },
+      {
+        type: 'text',
+        text: '<subagent_notification>\n[@a.ts](file:///repo/a.ts)\n</subagent_notification>',
+        text_elements: [],
+      },
+    ])
+  })
+
+  it('keeps replay, rewind, fork and listed titles clean when Codex omits or replays wrapped notifications', async () => {
+    const { server, connection } = await connect()
+    server.history.set('thread-hist', [
+      {
+        turnId: 'turn-1',
+        item: {
+          type: 'userMessage',
+          id: 'u1',
+          content: [{ type: 'text', text: 'First human prompt', text_elements: [] }],
+        },
+      },
+      {
+        turnId: 'turn-1',
+        item: { type: 'agentMessage', id: 'a1', text: 'First reply', phase: 'final_answer' },
+      },
+      {
+        turnId: 'turn-2',
+        item: {
+          type: 'userMessage',
+          id: 'u2',
+          content: [
+            {
+              type: 'text',
+              text: wrapSubagentNotification('Kettu: child finished.'),
+              text_elements: [],
+            },
+          ],
+        },
+      },
+      {
+        turnId: 'turn-2',
+        item: { type: 'agentMessage', id: 'a2', text: 'Handled report', phase: 'final_answer' },
+      },
+      {
+        turnId: 'turn-3',
+        item: {
+          type: 'userMessage',
+          id: 'u3',
+          content: [{ type: 'text', text: '<subagent_notification>', text_elements: [] }],
+        },
+      },
+      {
+        turnId: 'turn-3',
+        item: { type: 'agentMessage', id: 'a3', text: 'Explained tag', phase: 'final_answer' },
+      },
+    ])
+
+    const t = threadTarget()
+    t.state.replaying = true
+    connection.register('thread-hist', t.target)
+    await connection.loadSession('thread-hist', '/project')
+    const userTexts = t
+      .entries()
+      .filter((entry) => entry.kind === 'user')
+      .map((entry) => (entry.content[0]?.type === 'text' ? entry.content[0].text : ''))
+    expect(userTexts).toEqual([
+      'First human prompt',
+      'Kettu: child finished.',
+      '<subagent_notification>',
+    ])
+
+    // Text-fallback rewind must not match the wrapper tag of turn-2 when searching for literal tag text.
+    server.on('thread/read', () => ({
+      thread: { ...threadResponse('thread-hist').thread, historyMode: 'paginated' },
+    }))
+    server.on('thread/revert', () => ({ thread: threadResponse('thread-hist').thread }))
+    await connection.rewindSession('thread-hist', '/project', {
+      ref: null,
+      text: '<subagent_notification>',
+      occurrence: 1,
+    })
+    expect(server.sent('thread/revert')).toEqual([
+      { threadId: 'thread-hist', beforeTurnId: 'turn-3' },
+    ])
+
+    // Forking at the reply produced after a wrapped inter-session turn still resolves turn-2.
+    await connection.forkSession(
+      'thread-hist',
+      '/project',
+      {},
+      {
+        messageId: 'a2',
+        text: 'Handled report',
+        occurrence: 1,
+      },
+    )
+    expect(server.sent('thread/fork')[0]).toMatchObject({
+      threadId: 'thread-hist',
+      lastTurnId: 'turn-2',
+    })
+
+    // Listed preview strips any outer wrapper tags.
+    server.on('thread/list', () => ({
+      data: [
+        {
+          ...threadResponse('thread-listed').thread,
+          name: null,
+          preview: wrapSubagentNotification('Worker update'),
+        },
+      ],
+      nextCursor: null,
+    }))
+    const listed = await connection.listSessions('/project', null)
+    expect(listed.sessions[0]?.title).toBe('Worker update')
+  })
+
+  it('requests hidden models on model/list so hidden active models keep speed tiers and falls back on older servers', async () => {
+    const hiddenModel: Model = {
+      id: 'gpt-reserve',
+      model: 'gpt-reserve-slug',
+      displayName: 'gpt-reserve',
+      description: 'Hidden reserve model',
+      hidden: true,
+      supportedReasoningEfforts: [{ reasoningEffort: 'high', description: 'Deep' }],
+      defaultReasoningEffort: 'high',
+      serviceTiers: [
+        { id: 'priority', name: 'Fast', description: '2x speed' },
+        { id: 'ultrafast', name: 'Ultrafast', description: 'Fastest speed' },
+      ],
+      isDefault: false,
+    }
+    const { server, connection } = await connect()
+    server.on('model/list', (params) => ({
+      data: params.includeHidden ? [...FAKE_MODELS, hiddenModel] : FAKE_MODELS,
+      nextCursor: null,
+    }))
+    server.on('thread/start', () =>
+      threadResponse('thread-hidden-model', { model: 'gpt-reserve-slug', serviceTier: 'default' }),
+    )
+
+    const opened = await connection.newSession('/project')
+    expect(server.sent('model/list')[0]).toMatchObject({ includeHidden: true })
+    expect(
+      opened.config.find((o) => o.id === 'service-tier')?.choices?.map((c) => c.value),
+    ).toEqual(['default', 'priority', 'ultrafast'])
+    // Hidden models stay out of the picker choices except as the active selection.
+    expect(opened.config.find((o) => o.id === 'reasoning_effort')?.value).toBe('high')
+
+    // Older servers rejecting includeHidden with -32602 fall back to omitting it.
+    const older = await connect()
+    let calls = 0
+    older.server.on('model/list', (params) => {
+      calls++
+      if ('includeHidden' in params) {
+        throw new FakeRpcError(-32602, 'unknown field `includeHidden`')
+      }
+      return { data: FAKE_MODELS, nextCursor: null }
+    })
+    older.server.on('thread/start', () =>
+      threadResponse('thread-older-model', { model: 'gpt-6.1-sol', serviceTier: 'default' }),
+    )
+    const fallbackOpened = await older.connection.newSession('/project')
+    expect(calls).toBe(2)
+    expect(fallbackOpened.config.find((o) => o.id === 'fast-mode')?.value).toBe(false)
+  })
+
+  it('does not cache an empty model/list and republishes active session config on account/updated', async () => {
+    const { server, connection } = await connect()
+    let modelListCount = 0
+    const tierModel: Model = {
+      id: 'gpt-6.3-ultra',
+      displayName: 'gpt-6.3-ultra',
+      description: 'Multi-tier model',
+      supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'Balanced' }],
+      defaultReasoningEffort: 'medium',
+      serviceTiers: [
+        { id: 'priority', name: 'Fast', description: '2x speed' },
+        { id: 'ultrafast', name: 'Ultrafast', description: 'Fastest speed' },
+      ],
+      isDefault: true,
+    }
+    server.on('model/list', () => {
+      modelListCount++
+      // First call returns empty list (e.g. transient startup before catalog is ready).
+      if (modelListCount === 1) return { data: [], nextCursor: null }
+      // Second call returns model without speed tiers (e.g. free plan).
+      if (modelListCount === 2) {
+        return { data: [{ ...tierModel, serviceTiers: [] }], nextCursor: null }
+      }
+      // After account/updated, model advertises Fast + Ultrafast tiers.
+      return { data: [tierModel], nextCursor: null }
+    })
+    server.on('thread/start', () =>
+      threadResponse(`thread-acct-${modelListCount}`, {
+        model: tierModel.id,
+        serviceTier: 'default',
+      }),
+    )
+
+    // Empty first read is not cached, so opening a session queries again instead of sticking at [].
+    const first = await connection.newSession('/project')
+    expect(modelListCount).toBe(2)
+    expect(first.config.find((o) => o.id === 'service-tier')).toBeUndefined()
+
+    const t = threadTarget()
+    connection.register(first.sessionId, t.target)
+    // Simulate account change (e.g. upgrade/sign-in refresh); config updates with speed tiers.
+    server.notify('account/updated', {})
+    await until(() =>
+      t.thread().session.config.some((o) => o.id === 'service-tier' && o.type === 'select'),
+    )
+    expect(
+      t
+        .thread()
+        .session.config.find((o) => o.id === 'service-tier')
+        ?.choices?.map((c) => c.value),
+    ).toEqual(['default', 'priority', 'ultrafast'])
+  })
+
+  it('calibrates session context usage from the rollout for historical reasoning and unreported tool outputs (#3315)', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-codex-conn-ctx-'))
+    const rolloutFile = path.join(dir, 'rollout-test.jsonl')
+    try {
+      const { server, connection } = await connect()
+      const base = threadResponse('thread-ctx-1')
+      server.on('thread/start', () => ({
+        ...base,
+        thread: { ...base.thread, path: rolloutFile },
+      }))
+
+      // Rollout holds Turn 1's encrypted reasoning (8000 chars -> 1338 tokens) before Turn 2's user boundary,
+      // and reports last_token_usage without last_usage_includes_reasoning: true.
+      await writeFile(
+        rolloutFile,
+        [
+          JSON.stringify({
+            type: 'response_item',
+            payload: {
+              type: 'message',
+              role: 'user',
+              content: [{ type: 'input_text', text: 'Turn 1' }],
+            },
+          }),
+          JSON.stringify({
+            type: 'response_item',
+            payload: { type: 'reasoning', summary: [], encrypted_content: 'a'.repeat(8_000) },
+          }),
+          JSON.stringify({
+            type: 'response_item',
+            payload: {
+              type: 'message',
+              role: 'assistant',
+              content: [{ type: 'output_text', text: 'Done 1' }],
+            },
+          }),
+          JSON.stringify({
+            type: 'response_item',
+            payload: {
+              type: 'message',
+              role: 'user',
+              content: [{ type: 'input_text', text: 'Turn 2' }],
+            },
+          }),
+          JSON.stringify({
+            type: 'response_item',
+            payload: {
+              type: 'custom_tool_call',
+              name: 'exec_command',
+              call_id: 'call_1',
+              input: '{"cmd":"ls"}',
+            },
+          }),
+          JSON.stringify({
+            type: 'event_msg',
+            payload: {
+              type: 'token_count',
+              info: {
+                model_context_window: 475_000,
+                total_token_usage: {
+                  input_tokens: 300_000,
+                  cached_input_tokens: 0,
+                  output_tokens: 2_000,
+                  reasoning_output_tokens: 500,
+                  total_tokens: 302_000,
+                },
+                last_token_usage: {
+                  input_tokens: 300_000,
+                  cached_input_tokens: 0,
+                  output_tokens: 2_000,
+                  reasoning_output_tokens: 500,
+                  total_tokens: 302_000,
+                },
+              },
+            },
+          }),
+        ].join('\n') + '\n',
+      )
+
+      const opened = await connection.newSession('/project')
+      const t = threadTarget()
+      connection.register(opened.sessionId, t.target)
+
+      server.notify('thread/tokenUsage/updated', {
+        threadId: opened.sessionId,
+        turnId: 'turn-2',
+        tokenUsage: {
+          total: usage(302_000, 300_000, 0, 2_000),
+          last: usage(302_000, 300_000, 0, 2_000),
+          modelContextWindow: 475_000,
+        },
+      })
+
+      // Calibrates to include Turn 1's historical encrypted reasoning (1338 tokens).
+      await until(() => t.thread().session.usage?.used === 302_000 + 1338)
+      expect(t.thread().session.usage).toMatchObject({ used: 303_338, size: 475_000 })
+
+      // Append a large tool result (120,000 bytes -> ceil((120000 + 6)/4) = 30002 tokens) and emit item/completed.
+      await appendFile(
+        rolloutFile,
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'custom_tool_call_output',
+            call_id: 'call_1',
+            output: 'z'.repeat(120_000),
+          },
+        }) + '\n',
+      )
+      server.notify('item/completed', {
+        threadId: opened.sessionId,
+        turnId: 'turn-2',
+        item: {
+          type: 'commandExecution',
+          id: 'cmd-1',
+          command: 'ls',
+          cwd: '/project',
+          status: 'completed',
+          commandActions: [],
+          aggregatedOutput: 'z'.repeat(100),
+          exitCode: 0,
+        },
+      })
+
+      const expectedAfterTool = 302_000 + 1338 + Math.ceil((120_000 + 'call_1'.length) / 4)
+      await until(() => t.thread().session.usage?.used === expectedAfterTool)
+      expect(t.thread().session.usage).toMatchObject({ used: expectedAfterTool, size: 475_000 })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('hydrates fileId-only imageGeneration replays only from the thread folder under CODEX_HOME', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-codex-img-replay-'))
+    try {
+      const codexHome = path.join(dir, '.codex')
+      const threadDir = path.join(codexHome, 'generated_images', 'thread-img')
+      await mkdir(threadDir, { recursive: true })
+      const pngBytes = Buffer.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+      ])
+      const ownedFile = path.join(threadDir, 'exec-1.png')
+      const outsideFile = path.join(dir, 'outside.png')
+      const escapeLink = path.join(threadDir, 'escape.png')
+      await writeFile(ownedFile, pngBytes)
+      await writeFile(outsideFile, pngBytes)
+      await symlink(outsideFile, escapeLink)
+
+      const server = new FakeAppServer()
+      server.on('initialize', () => ({
+        userAgent: 'Kettu/0.173.0 (Mac OS 27.0.1; arm64) unknown (Kettu; 0.0.0-test)',
+        codexHome,
+        platformFamily: 'unix',
+        platformOs: 'macos',
+      }))
+      const h = hooks()
+      const connection = new CodexConnection(server.transport, h.value, {
+        spec: SPEC,
+        env: { HOME: dir },
+        platform: process.platform,
+      })
+      await connection.initialize('1.2.3')
+      server.history.set('thread-img', [
+        {
+          turnId: 'turn-1',
+          item: {
+            type: 'imageGeneration',
+            id: 'ig-owned',
+            status: 'completed',
+            revisedPrompt: 'Owned image',
+            fileId: 'file_owned',
+            savedPath: ownedFile,
+          },
+        },
+        {
+          turnId: 'turn-1',
+          item: {
+            type: 'imageGeneration',
+            id: 'ig-escape',
+            status: 'completed',
+            revisedPrompt: 'Escaped symlink',
+            fileId: 'file_escape',
+            savedPath: escapeLink,
+          },
+        },
+      ])
+
+      const t = threadTarget()
+      t.state.replaying = true
+      connection.register('thread-img', t.target)
+      await connection.loadSession('thread-img', '/project')
+
+      expect(t.entries()).toMatchObject([
+        {
+          kind: 'tool',
+          id: 't:ig-owned',
+          status: 'completed',
+          content: [
+            {
+              type: 'ref',
+              ref: { kind: 'image', mimeType: 'image/png', data: pngBytes.toString('base64') },
+            },
+          ],
+          locations: [{ path: ownedFile }],
+        },
+        {
+          kind: 'tool',
+          id: 't:ig-escape',
+          status: 'completed',
+          content: [
+            {
+              type: 'ref',
+              ref: { kind: 'unsupported', label: 'Generated image is unavailable' },
+            },
+          ],
+          locations: [{ path: escapeLink }],
+        },
+      ])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reuses the initial account/read once and re-reads account + models on readAuthStatus after external login', async () => {
+    const server = new FakeAppServer()
+    let signedIn = false
+    let accountReads = 0
+    let modelReads = 0
+    server.on('account/read', () => {
+      accountReads++
+      if (!signedIn) return { account: null, requiresOpenaiAuth: true }
+      return {
+        account: { type: 'chatgpt', email: 'after@example.com', planType: 'pro' },
+        requiresOpenaiAuth: true,
+      }
+    })
+    server.on('model/list', () => {
+      modelReads++
+      return { data: FAKE_MODELS, nextCursor: null }
+    })
+
+    const h = hooks()
+    const connection = new CodexConnection(server.transport, h.value, {
+      spec: SPEC,
+      env: { HOME: '/home' },
+      platform: 'darwin',
+    })
+    const init = await connection.initialize('1.2.3')
+    expect(init.capabilities.authStatus).toBe(true)
+
+    // 启动阶段紧随 initialize 的 readAuthStatus 应复用首轮 account/read，不发重复 RPC。
+    await connection.readAuthStatus()
+    expect(accountReads).toBe(1)
+    expect(h.accounts.at(-1)).toMatchObject({ kind: 'none', email: null })
+
+    // 模拟外部终端运行 codex login 写入 auth.json（app-server 不推送 account/updated）。
+    signedIn = true
+    await connection.readAuthStatus()
+    expect(accountReads).toBe(2)
+    expect(h.accounts.at(-1)).toEqual({
+      kind: 'account',
+      label: 'ChatGPT Pro 200',
+      email: 'after@example.com',
+    })
+    // 账号从 none 变为 ChatGPT 账号时，应主动失效模型缓存并在后台重新拉取 model/list。
+    await until(() => modelReads > 0)
+    expect(modelReads).toBe(1)
+  })
+
+  it('refreshes OAuth token on forced readAuthStatus and falls back to cached auth on failure', async () => {
+    const server = new FakeAppServer()
+    const seenRefreshFlags: boolean[] = []
+    let planType = 'plus'
+    let failRefresh = false
+    let modelReads = 0
+    server.on('account/read', (params) => {
+      const refreshToken = Boolean((params as { refreshToken?: boolean } | undefined)?.refreshToken)
+      seenRefreshFlags.push(refreshToken)
+      if (refreshToken && failRefresh) {
+        throw new Error('oauth refresh temporarily unavailable')
+      }
+      if (refreshToken) {
+        planType = 'prolite'
+      }
+      return {
+        account: { type: 'chatgpt', email: 'sub@example.com', planType },
+        requiresOpenaiAuth: true,
+      }
+    })
+    server.on('model/list', () => {
+      modelReads++
+      return { data: FAKE_MODELS, nextCursor: null }
+    })
+
+    const h = hooks()
+    const connection = new CodexConnection(server.transport, h.value, {
+      spec: SPEC,
+      env: { HOME: '/home' },
+      platform: 'darwin',
+    })
+    await connection.initialize('1.2.3')
+    await connection.readAuthStatus()
+    expect(seenRefreshFlags).toEqual([false])
+    expect(h.accounts.at(-1)).toEqual({
+      kind: 'account',
+      label: 'ChatGPT Plus',
+      email: 'sub@example.com',
+    })
+
+    // 强制刷新触发 refreshToken: true，拿到升级后的新套餐并刷新模型列表。
+    await connection.readAuthStatus({ force: true })
+    expect(seenRefreshFlags).toEqual([false, true])
+    expect(h.accounts.at(-1)).toEqual({
+      kind: 'account',
+      label: 'ChatGPT Pro 100',
+      email: 'sub@example.com',
+    })
+    await until(() => modelReads > 0)
+    expect(modelReads).toBe(1)
+
+    // refreshToken: true 临时失败时应优雅回退到 refreshToken: false，保留已有账号态。
+    failRefresh = true
+    await connection.readAuthStatus({ force: true })
+    expect(seenRefreshFlags).toEqual([false, true, true, false])
+    expect(h.accounts.at(-1)).toEqual({
+      kind: 'account',
+      label: 'ChatGPT Pro 100',
+      email: 'sub@example.com',
+    })
+  })
+
+  it('syncs updated planType from rateLimits reads and notifications without regressing on stale JWT', async () => {
+    const server = new FakeAppServer()
+    const refreshFlags: boolean[] = []
+    let jwtPlanType = 'plus'
+    let modelReads = 0
+    server.on('account/read', (params) => {
+      const refreshToken = Boolean((params as { refreshToken?: boolean } | undefined)?.refreshToken)
+      refreshFlags.push(refreshToken)
+      // 模拟外置凭据或 OAuth 延迟：即便收到 refreshToken: true，本地 JWT 仍返回旧套餐。
+      return {
+        account: { type: 'chatgpt', email: 'upgrade@example.com', planType: jwtPlanType },
+        requiresOpenaiAuth: true,
+      }
+    })
+    server.on('account/rateLimits/read', () => ({
+      rateLimits: {
+        limitId: 'codex',
+        limitName: null,
+        planType: 'promax',
+        primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: 2_000_000_000 },
+        secondary: null,
+      },
+      rateLimitsByLimitId: null,
+    }))
+    server.on('model/list', () => {
+      modelReads++
+      return { data: FAKE_MODELS, nextCursor: null }
+    })
+
+    const h = hooks()
+    const connection = new CodexConnection(server.transport, h.value, {
+      spec: SPEC,
+      env: { HOME: '/home' },
+      platform: 'darwin',
+    })
+    await connection.initialize('1.2.3')
+    await connection.readAuthStatus()
+    expect(h.accounts.at(-1)?.label).toBe('ChatGPT Plus')
+
+    // 限额读取拿到服务端最新 planType（promax），应立刻更新为 ChatGPT Pro 500 并仅触发一次后台令牌刷新。
+    await connection.readLimits()
+    expect(h.accounts.at(-1)).toEqual({
+      kind: 'account',
+      label: 'ChatGPT Pro 500',
+      email: 'upgrade@example.com',
+    })
+    await until(() => refreshFlags.includes(true))
+    expect(refreshFlags).toEqual([false, true])
+    // 后台刷新即便返回未更新的旧 JWT，也不应把刚同步的 ChatGPT Pro 500 覆盖回 ChatGPT Plus。
+    expect(h.accounts.at(-1)?.label).toBe('ChatGPT Pro 500')
+    await until(() => modelReads > 0)
+
+    // 再次轮询 readLimits 不应重复发起后台 refreshToken: true。
+    await connection.readLimits()
+    expect(refreshFlags).toEqual([false, true])
+
+    // 收到 account/rateLimits/updated 推送新套餐时同样实时更新。
+    server.notify('account/rateLimits/updated', {
+      rateLimits: {
+        limitId: 'codex',
+        limitName: null,
+        planType: 'self_serve_business_prolite',
+        primary: { usedPercent: 20, windowDurationMins: 300, resetsAt: 2_000_000_000 },
+        secondary: null,
+      },
+    })
+    await until(() => h.accounts.at(-1)?.label === 'ChatGPT Business Premium')
+    await until(() => refreshFlags.length === 3)
+    expect(refreshFlags).toEqual([false, true, true])
+
+    // 本地 JWT 最终更新后（如用户重新登录），直接采用最新 JWT 套餐。
+    jwtPlanType = 'pro'
+    await connection.readAuthStatus()
+    expect(h.accounts.at(-1)?.label).toBe('ChatGPT Pro 200')
+  })
+
+  it('ignores stale out-of-order account/read replies during concurrent readAuthStatus calls', async () => {
+    const server = new FakeAppServer()
+    const resolvers: Array<(value: unknown) => void> = []
+    server.on('account/read', () => new Promise((resolve) => resolvers.push(resolve)))
+
+    const h = hooks()
+    const connection = new CodexConnection(server.transport, h.value, {
+      spec: SPEC,
+      env: { HOME: '/home' },
+      platform: 'darwin',
+    })
+    await connection.initialize('1.2.3')
+    // 消耗 initialize 发起的首轮读取（先放行使其返回未登录）。
+    const initialDone = connection.readAuthStatus()
+    await until(() => resolvers.length === 1)
+    resolvers[0]!({ account: null, requiresOpenaiAuth: true })
+    await initialDone
+
+    // 并发触发两次 readAuthStatus，让后发出的新请求先返回，先发出的旧请求后返回。
+    const stale = connection.readAuthStatus()
+    await until(() => resolvers.length === 2)
+    const fresh = connection.readAuthStatus()
+    await until(() => resolvers.length === 3)
+
+    resolvers[2]!({
+      account: { type: 'chatgpt', email: 'fresh@example.com', planType: 'plus' },
+      requiresOpenaiAuth: true,
+    })
+    await fresh
+    resolvers[1]!({ account: null, requiresOpenaiAuth: true })
+    await stale
+
+    expect(h.accounts.at(-1)).toEqual({
+      kind: 'account',
+      label: 'ChatGPT Plus',
+      email: 'fresh@example.com',
+    })
+  })
+})
+
+describe('rewindSession', () => {
+  it('validates point.ref through paginated thread/turns/list and falls back to text matching after compaction', async () => {
+    const { server, connection } = await connect()
+    server.on('thread/turns/list', (params) =>
+      params.cursor === null
+        ? { data: [turn('turn-1', 'completed')], nextCursor: 'page-2' }
+        : { data: [turn('turn-2', 'completed')], nextCursor: null },
+    )
+    server.on('thread/revert', () => ({ thread: threadResponse('thread-1').thread }))
+
+    expect(
+      await connection.rewindSession('thread-1', '/project', {
+        ref: 'turn-2',
+        text: 'second message',
+        occurrence: 1,
+      }),
+    ).toEqual({ sessionId: 'thread-1' })
+    expect(server.sent('thread/turns/list')).toEqual([
+      { threadId: 'thread-1', cursor: null, limit: 200, itemsView: 'notLoaded' },
+      { threadId: 'thread-1', cursor: 'page-2', limit: 200, itemsView: 'notLoaded' },
+    ])
+    expect(server.sent('thread/read')).toEqual([{ threadId: 'thread-1' }])
+    expect(server.sent('thread/items/list')).toEqual([])
+    expect(server.sent('thread/revert')).toEqual([{ threadId: 'thread-1', beforeTurnId: 'turn-2' }])
+
+    // When thread/turns/list succeeds but no longer contains point.ref (e.g. compacted),
+    // rewind falls back to matching the user prompt text instead of sending the stale ref.
+    server.history.set('thread-1', [
+      {
+        turnId: 'turn-compacted',
+        item: {
+          type: 'userMessage',
+          id: 'u-compacted',
+          content: [{ type: 'text', text: 'compacted prompt', text_elements: [] }],
+        },
+      },
+    ])
+    await connection.rewindSession('thread-1', '/project', {
+      ref: 'turn-old',
+      text: 'compacted prompt',
+      occurrence: 1,
+    })
+    expect(server.sent('thread/revert').at(-1)).toEqual({
+      threadId: 'thread-1',
+      beforeTurnId: 'turn-compacted',
+    })
+  })
+
+  it('falls back to thread/read turns when thread/turns/list reports list_turns is not supported yet', async () => {
+    const { server, connection } = await connect()
+    server.on('thread/turns/list', () => {
+      throw new FakeRpcError(-32600, 'list_turns is not supported yet')
+    })
+    server.on('thread/read', (params) => ({
+      thread: {
+        ...threadResponse('thread-1').thread,
+        historyMode: 'paginated',
+        turns: params.includeTurns
+          ? [turn('turn-1', 'completed'), turn('turn-2', 'completed')]
+          : [],
+      },
+    }))
+    server.on('thread/revert', () => ({ thread: threadResponse('thread-1').thread }))
+
+    await connection.rewindSession('thread-1', '/project', {
+      ref: 'turn-2',
+      text: 'second message',
+      occurrence: 1,
+    })
+    expect(server.sent('thread/read')).toEqual([
+      { threadId: 'thread-1' },
+      { threadId: 'thread-1', includeTurns: true },
+    ])
+    expect(server.sent('thread/items/list')).toEqual([])
+    expect(server.sent('thread/revert')).toEqual([{ threadId: 'thread-1', beforeTurnId: 'turn-2' }])
+
+    // If thread/read turns are present but exclude a stale ref, fall back to text matching directly.
+    server.history.set('thread-1', [
+      {
+        turnId: 'turn-2',
+        item: {
+          type: 'userMessage',
+          id: 'u2',
+          content: [{ type: 'text', text: 'edited message', text_elements: [] }],
+        },
+      },
+    ])
+    await connection.rewindSession('thread-1', '/project', {
+      ref: 'turn-stale',
+      text: 'edited message',
+      occurrence: 1,
+    })
+    expect(server.sent('thread/revert')).toEqual([
+      { threadId: 'thread-1', beforeTurnId: 'turn-2' },
+      { threadId: 'thread-1', beforeTurnId: 'turn-2' },
+    ])
+  })
+
+  it('attempts thread/revert directly with point.ref when list_turns is unsupported and thread/read has no turns', async () => {
+    const { server, connection } = await connect()
+    server.on('thread/turns/list', () => {
+      throw new FakeRpcError(-32603, 'list_turns is not supported yet')
+    })
+    // Default thread/read returns historyMode: 'paginated' with turns: [].
+    server.on('thread/revert', () => ({ thread: threadResponse('thread-1').thread }))
+
+    expect(
+      await connection.rewindSession('thread-1', '/project', {
+        ref: 'turn-2',
+        text: 'second message',
+        occurrence: 1,
+      }),
+    ).toEqual({ sessionId: 'thread-1' })
+    expect(server.sent('thread/read')).toEqual([
+      { threadId: 'thread-1' },
+      { threadId: 'thread-1', includeTurns: true },
+    ])
+    expect(server.sent('thread/items/list')).toEqual([])
+    expect(server.sent('thread/revert')).toEqual([{ threadId: 'thread-1', beforeTurnId: 'turn-2' }])
+
+    // Also handles -32601 Method not found and thread/read rejecting includeTurns with -32602.
+    server.on('thread/turns/list', () => {
+      throw new FakeRpcError(-32601, 'Method not found')
+    })
+    server.on('thread/read', (params) => {
+      if (params.includeTurns) throw new FakeRpcError(-32602, 'unknown field `includeTurns`')
+      return { thread: threadResponse('thread-1').thread }
+    })
+    await connection.rewindSession('thread-1', '/project', {
+      ref: 'turn-3',
+      text: 'third message',
+      occurrence: 1,
+    })
+    expect(server.sent('thread/revert').at(-1)).toEqual({
+      threadId: 'thread-1',
+      beforeTurnId: 'turn-3',
+    })
+  })
+
+  it('falls back to text matching when direct thread/revert rejects an unverified ref as invalid', async () => {
+    const { server, connection } = await connect()
+    server.on('thread/turns/list', () => {
+      throw new FakeRpcError(-32600, 'list_turns is not supported yet')
+    })
+    server.history.set('thread-1', [
+      {
+        turnId: 'turn-1',
+        item: {
+          type: 'userMessage',
+          id: 'u1',
+          content: [{ type: 'text', text: 'first prompt', text_elements: [] }],
+        },
+      },
+      {
+        turnId: 'turn-rebuilt',
+        item: {
+          type: 'userMessage',
+          id: 'u2',
+          content: [{ type: 'text', text: 'target prompt', text_elements: [] }],
+        },
+      },
+    ])
+    server.on('thread/revert', (params) => {
+      if (params.beforeTurnId === 'turn-stale') {
+        throw new FakeRpcError(-32602, "turn 'turn-stale' not found")
+      }
+      return { thread: threadResponse('thread-1').thread }
+    })
+
+    await connection.rewindSession('thread-1', '/project', {
+      ref: 'turn-stale',
+      text: 'target prompt',
+      occurrence: 1,
+    })
+    expect(server.sent('thread/revert')).toEqual([
+      { threadId: 'thread-1', beforeTurnId: 'turn-stale' },
+      { threadId: 'thread-1', beforeTurnId: 'turn-rebuilt' },
+    ])
+
+    // When both unverified ref and text lookup miss, surface RewindPointMissingError.
+    await expect(
+      connection.rewindSession('thread-1', '/project', {
+        ref: 'turn-stale',
+        text: 'never existed',
+        occurrence: 1,
+      }),
+    ).rejects.toBeInstanceOf(RewindPointMissingError)
+  })
+
+  it('preserves non-ref thread/revert failures and non-unsupported thread/turns/list errors', async () => {
+    const { server, connection } = await connect()
+    server.on('thread/turns/list', () => {
+      throw new FakeRpcError(-32600, 'list_turns is not supported yet')
+    })
+    server.on('thread/revert', () => {
+      throw new FakeRpcError(-32603, 'temporary revert failure')
+    })
+
+    const revertErr = await connection
+      .rewindSession('thread-1', '/project', {
+        ref: 'turn-2',
+        text: 'second message',
+        occurrence: 1,
+      })
+      .catch((error: unknown) => error)
+    expect(revertErr).toBeInstanceOf(AgentRequestError)
+    expect(revertErr).not.toBeInstanceOf(RewindPointMissingError)
+    expect((revertErr as Error).message).toContain('temporary revert failure')
+    expect(server.sent('thread/items/list')).toEqual([])
+
+    // An unexpected error from thread/turns/list must not be swallowed.
+    server.on('thread/turns/list', () => {
+      throw new FakeRpcError(-32603, 'rollout storage corrupted')
+    })
+    await expect(
+      connection.rewindSession('thread-1', '/project', {
+        ref: 'turn-2',
+        text: 'second message',
+        occurrence: 1,
+      }),
+    ).rejects.toThrow('rollout storage corrupted')
+  })
+})

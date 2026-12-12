@@ -1,0 +1,794 @@
+{
+  "status": {
+    "repository": "Repository",
+    "pullRequestState": "Pull request #{{number}} · {{state}}",
+    "mergeRequestState": "Merge request !{{number}} · {{state}}",
+    "detachedAt": "Detached at {{ref}}",
+    "branch": "Branch {{name}}",
+    "noCommits": "no commits",
+    "notPublished": "Not published",
+    "operation": {
+      "merge": "Merging",
+      "rebase": "Rebasing",
+      "cherryPick": "Cherry-picking",
+      "revert": "Reverting"
+    },
+    "running": {
+      "fetch": "Fetching",
+      "pull": "Pulling",
+      "push": "Pushing",
+      "publish": "Publishing",
+      "switch": "Switching branch",
+      "commit": "Committing",
+      "discard": "Discarding changes",
+      "stashPush": "Stashing changes",
+      "stashApply": "Applying stash",
+      "stashPop": "Popping stash",
+      "stashDrop": "Dropping stash"
+    },
+    "chipHint": "Branch, sync and pull request · {{alt}}-click to switch branch",
+    "ahead_one": "{{count}} commit to push",
+    "ahead_other": "{{count}} commits to push",
+    "behind_one": "{{count}} commit to pull",
+    "behind_other": "{{count}} commits to pull"
+  },
+  "pr": {
+    "state": {
+      "open": "Open",
+      "draft": "Draft",
+      "merged": "Merged",
+      "closed": "Closed"
+    },
+    "icon": {
+      "none": "Pull request",
+      "open": "Pull request open",
+      "draft": "Pull request draft",
+      "merged": "Pull request merged",
+      "closed": "Pull request closed"
+    },
+    "checks": {
+      "passing": "Checks passing",
+      "failing": "Checks failing",
+      "pending": "Checks pending"
+    },
+    "checkCount": {
+      "passed": "{{count}} passed",
+      "failed": "{{count}} failed",
+      "pending": "{{count}} pending"
+    },
+    "review": {
+      "approved": "Approved",
+      "changesRequested": "Changes requested",
+      "reviewRequired": "Review required"
+    },
+    "openOnGitHub": "Open on GitHub",
+    "openOnGitLab": "Open on GitLab"
+  },
+  "mr": {
+    "icon": {
+      "none": "Merge request",
+      "open": "Merge request open",
+      "draft": "Merge request draft",
+      "merged": "Merge request merged",
+      "closed": "Merge request closed"
+    }
+  },
+  "prCard": {
+    "opened": "opened {{when}}",
+    "bot": "bot",
+    "installGh": "Install the <cli>GitHub CLI</cli> to see the pull request's state, checks and author.",
+    "signInGh": "Sign in to the GitHub CLI to see the pull request:",
+    "failed": "Couldn't load the pull request.",
+    "retry": "Retry"
+  },
+  "ref": {
+    "issue": "Issue",
+    "issueIcon": "Issue {{state}}",
+    "issueState": {
+      "open": "Open",
+      "completed": "Completed",
+      "notPlanned": "Not planned"
+    },
+    "stack": "Pull request stack",
+    "stackIcon": "Pull request stack {{state}}",
+    "stackTitle": "Stack #{{number}}",
+    "stackState": {
+      "open": "Open",
+      "closed": "Closed"
+    },
+    "stackPrCount_one": "{{count}} PR",
+    "stackPrCount_other": "{{count}} PRs",
+    "stackSummary_one": "{{count}} PR → {{base}}",
+    "stackSummary_other": "{{count}} PRs → {{base}}",
+    "stackEmpty": "No pull requests in this stack.",
+    "stackUnavailable": "Stack details aren't available here. Open it on GitHub to view.",
+    "stackLoadFailed": "Couldn't load stack details right now.",
+    "stackInstallGh": "Install the <cli>GitHub CLI</cli> to see this stack's pull requests.",
+    "stackSignInGh": "Sign in to the GitHub CLI to see this stack's pull requests:",
+    "closedBy": "Closed by",
+    "files_one": "{{count}} file",
+    "files_other": "{{count}} files",
+    "comments_one": "{{count}} comment",
+    "comments_other": "{{count}} comments",
+    "installGh": "Install the <cli>GitHub CLI</cli> to see its state and author.",
+    "signInGh": "Sign in to the GitHub CLI to see its state and author:",
+    "notFound": "#{{number}} was not found in this repository.",
+    "networkFailed": "Couldn't reach GitHub right now.",
+    "unreadable": "Kettu can't read this one. It may be private to an account the GitHub CLI isn't signed in to, or deleted.",
+    "autofix": {
+      "isolated": "Isolated worktree",
+      "retry": "Retry",
+      "disable": "Disable",
+      "phase": {
+        "watching": "AutoFix watching",
+        "fixing": "AutoFix fixing",
+        "pushed": "AutoFix pushed",
+        "halted": "AutoFix halted"
+      }
+    }
+  },
+  "popover": {
+    "notPublished": "not published",
+    "detached": "Detached HEAD",
+    "unborn": "No commits yet",
+    "switchBranch": "Switch branch",
+    "fromBase": "from {{base}} · {{fetched}}",
+    "changes": "Changes",
+    "commit": "Commit…",
+    "onBranch": "On this branch",
+    "copyPath": "Copy path",
+    "conflict": "Conflict",
+    "conflictsAndChanges": "Conflicts and changes",
+    "worktree": "worktree",
+    "viewAll": "View all",
+    "openInPane": "Open in the Git pane"
+  },
+  "pane": {
+    "branchGraph": "Branch graph",
+    "more": "More",
+    "copyBranch": "Copy branch name",
+    "openRepository": "Open repository on GitHub",
+    "openRepositoryGitLab": "Open repository on GitLab",
+    "notRepoTitle": "Not a Git repository",
+    "notRepoText": "Initialize Git in this folder to see its changes, commits and pull request here.",
+    "stale": "Couldn’t refresh just now. This is the last state Kettu read.",
+    "tab": {
+      "changes": "Changes",
+      "commits": "Commits",
+      "pr": "Pull request",
+      "mr": "Merge request"
+    },
+    "sync": {
+      "notPublished": "This branch isn’t on {{remote}} yet.",
+      "diverged": "Diverged: {{ahead}} to push and {{behind}} to pull",
+      "toPush_one": "{{count}} commit to push to {{upstream}}",
+      "toPush_other": "{{count}} commits to push to {{upstream}}",
+      "toPull_one": "{{count}} commit to pull from {{upstream}}",
+      "toPull_other": "{{count}} commits to pull from {{upstream}}",
+      "inSync": "In sync with {{upstream}} · {{fetched}}"
+    },
+    "changes": {
+      "emptyTitle": "No changes",
+      "emptyText": "Files you or the agent change show up here, ready to commit.",
+      "conflicts": "Conflicts",
+      "tickAll": "Select all files",
+      "tick": "Include {{name}} in the commit",
+      "discard": "Discard…",
+      "discardBlocked": "Finish the operation in progress first",
+      "discardTicked": "Discard the changes of the ticked files",
+      "openInFiles": "Open file",
+      "openDiffTab": "Open full diff in tab",
+      "openFullDiff": "Open full diff",
+      "expandDiff": "Expand diff for {{name}}",
+      "collapseDiff": "Collapse diff for {{name}}",
+      "inlineDiffRegion": "Inline diff for {{name}}",
+      "expandInline": "Expand inline diff",
+      "collapseInline": "Collapse inline diff",
+      "retry": "Retry",
+      "discardFile": "Discard changes",
+      "binary": "Binary file, no inline preview.",
+      "tooLarge": "Too large for an inline preview.",
+      "same": "No text difference to show.",
+      "renamedOnly": "Renamed from {{oldPath}} with no content changes.",
+      "emptyAdded": "Empty file added.",
+      "emptyDeleted": "Empty file deleted.",
+      "truncated": "Showing first {{shown}} of {{total}} diff lines.",
+      "truncatedGeneric": "Diff preview truncated."
+    },
+    "stash": {
+      "title": "Stash",
+      "save": "Stash",
+      "saveTooltip": "Save uncommitted changes to stash",
+      "saveAction": "Save stash",
+      "messageLabel": "Stash message",
+      "messagePlaceholder": "Optional message…",
+      "includeUntracked": "Include untracked files",
+      "includeUntrackedCount": "Include untracked ({{count}})",
+      "needUntracked": "Check Include untracked to stash new files",
+      "noChanges": "No uncommitted changes to stash",
+      "noCommits": "Make an initial commit before stashing",
+      "refresh": "Refresh stashes",
+      "empty": "No stashes yet.",
+      "apply": "Apply",
+      "applyTooltip": "Apply stash (keep in list)",
+      "pop": "Pop",
+      "popTooltip": "Pop stash (apply and remove)",
+      "drop": "Drop…",
+      "dropTooltip": "Drop stash"
+    },
+    "box": {
+      "tickFiles": "Tick the files to commit",
+      "writeMessage": "Write a commit message",
+      "cannotPush": "There is nowhere to push this branch from here",
+      "moreWays": "More ways to commit",
+      "commitPushAndPr": "Commit, push and open a pull request"
+    },
+    "commits": {
+      "emptyTitle": "No commits on this branch",
+      "emptyFrom": "Commits made after branching from {{base}} show up here.",
+      "emptyText": "Commits on this branch show up here.",
+      "toPull": "To pull",
+      "notPushed": "Not pushed",
+      "pushed": "Pushed"
+    },
+    "pr": {
+      "notGitHub": "This repository’s remote isn’t on a supported GitHub or GitLab host, so there is no pull or merge request page.",
+      "checks": "Checks",
+      "checkState": {
+        "passing": "Passing",
+        "failing": "Failing",
+        "pending": "Running"
+      },
+      "review": {
+        "title": "Review",
+        "approved": "A reviewer approved it.",
+        "changes_requested": "A reviewer asked for changes.",
+        "review_required": "Waiting for a review."
+      },
+      "mergeReady": "Ready",
+      "blocked": "Blocked",
+      "openLog": "Open log",
+      "copyLink": "Copy link",
+      "drafting": "Drafting…",
+      "drafted": "Drafted by the agent",
+      "draftedFallback": "Drafted by {{agent}} (fallback from {{from}})"
+    },
+    "mr": {
+      "none": "No merge request found for this branch."
+    }
+  },
+  "timeline": {
+    "files_one": "{{count}} file",
+    "files_other": "{{count}} files",
+    "openDiff": "Open the diff of {{name}}",
+    "copied": "Copied",
+    "copyId": "Copy commit id",
+    "copyMessage": "Copy message",
+    "openOnGitHub": "Open on GitHub",
+    "openOnGitLab": "Open on GitLab",
+    "more": "{{count}} more"
+  },
+  "prPart": {
+    "installGh": "Install the <cli>GitHub CLI</cli> to see and create pull requests.",
+    "signInGh": "Sign in to the GitHub CLI to see pull requests:",
+    "copyCommand": "Copy command",
+    "create": "Create pull request…",
+    "blocked": {
+      "conflicts": "Has conflicts with {{base}}"
+    },
+    "label": "Pull request",
+    "mergedAgo": "Merged {{when}}",
+    "closedAgo": "Closed {{when}}",
+    "tally": "{{passed}}/{{total}} passed",
+    "failedWord": "failed"
+  },
+  "mrPart": {
+    "installGlab": "Install the <cli>GitLab CLI (glab)</cli> to view merge requests for this branch.",
+    "signInGlab": "Sign in to the GitLab CLI to view merge requests:",
+    "label": "Merge request"
+  },
+  "sync": {
+    "fetched": "fetched {{when}}",
+    "neverFetched": "never fetched",
+    "noRemote": "No remote",
+    "fetch": "Fetch",
+    "pull": "Pull",
+    "push": "Push",
+    "publishRepo": "Publish…",
+    "waiting": "Waits for the running operation",
+    "step": {
+      "merge": "Finish the merge first.",
+      "rebase": "Finish the rebase first.",
+      "cherryPick": "Finish the cherry-pick first.",
+      "revert": "Finish the revert first.",
+      "conflicts": "Resolve the conflicts first."
+    },
+    "fetching": "fetching…"
+  },
+  "reason": {
+    "noBranch": "Not on a branch",
+    "operation": "{{operation}}",
+    "noRemote": "This repository has no remote",
+    "noUpstream": "The branch is not published yet",
+    "nothingToPush": "Nothing to push",
+    "diverged": "The branch has diverged from {{upstream}}",
+    "ghMissing": "Install the GitHub CLI to publish",
+    "ghSignedOut": "Sign in to the GitHub CLI to publish",
+    "unknownRemote": "Several remotes, and none is set for this branch",
+    "localUpstream": "The branch tracks a branch of this repository",
+    "otherName": "The branch tracks {{upstream}}, which has another name"
+  },
+  "hint": {
+    "noBranch": "Check out a branch to pull or push.",
+    "publishRepo": "Publish creates a GitHub repository and pushes this branch.",
+    "upToDate": "Up to date with {{upstream}}.",
+    "ghMissing": "Install the GitHub CLI to publish this repository to GitHub.",
+    "ghSignedOut": "Sign in to the GitHub CLI with gh auth login to publish this repository.",
+    "unknownRemote": "This repository has several remotes and none is set for this branch; push from the terminal, naming the remote.",
+    "localUpstream": "The branch tracks a branch of this repository, so a push has nowhere to go.",
+    "otherName": "The branch tracks {{upstream}}, which has another name, so git would not push it; push from the terminal, naming where it goes."
+  },
+  "failure": {
+    "operation": {
+      "fetch": "Fetch",
+      "pull": "Pull",
+      "push": "Push",
+      "publish": "Publish",
+      "switch": "Switch",
+      "commit": "Commit",
+      "discard": "Discard",
+      "stash": "Stash",
+      "stashApply": "Apply stash",
+      "stashPop": "Pop stash",
+      "stashDrop": "Drop stash"
+    },
+    "atomicUnsupported": "{{operation}} failed: the remote does not support atomic push. Push the branch alone instead.",
+    "rejected": "{{operation}} was rejected: the remote has new commits.",
+    "notFastForward": "{{operation}} stopped: the branches have diverged.",
+    "localChanges": "{{operation}} stopped: local changes would be overwritten.",
+    "auth": "{{operation}} failed: git could not sign in to the remote.",
+    "network": "{{operation}} failed: the remote cannot be reached.",
+    "remoteMissing": "{{operation}} failed: the remote repository was not found.",
+    "nameTaken": "{{operation}} failed: a repository with this name already exists.",
+    "timeout": "{{operation}} took too long and was stopped.",
+    "busy": "Another git operation is running in this repository.",
+    "other": "{{operation}} failed: {{detail}}",
+    "showLog": "Show log"
+  },
+  "dialog": {
+    "confirmPush": {
+      "title": "Push to {{branch}}?",
+      "description_one": "{{count}} commit goes straight to {{branch}}, the default branch, without a pull request.",
+      "description_other": "{{count}} commits go straight to {{branch}}, the default branch, without a pull request.",
+      "descriptionUncounted": "This branch goes straight to {{branch}}, the default branch, without a pull request.",
+      "tagsTitle": "Push {{branch}} with tags?",
+      "tagsDescription_one": "Unpushed commits on {{branch}} include {{count}} local tag not yet on {{remote}}.",
+      "tagsDescription_other": "Unpushed commits on {{branch}} include {{count}} local tags not yet on {{remote}}.",
+      "action": "Push to {{branch}}"
+    },
+    "pushTags": {
+      "detected_one": "{{count}} local tag to push",
+      "detected_other": "{{count}} local tags to push",
+      "atomicNote": "Atomic push sends the branch and these tags together, so either all succeed or none update.",
+      "checking": "Checking local tags...",
+      "pushWithTags": "Push branch & tags",
+      "pushBranchOnly": "Push branch only",
+      "publishWithTags": "Publish with tags",
+      "publishBranchOnly": "Publish branch only"
+    },
+    "publish": {
+      "title": "Publish to GitHub",
+      "description": "Creates a GitHub repository, adds it as origin and pushes this branch.",
+      "name": "Repository name",
+      "nameInvalid": "Use letters, digits, \".\", \"-\" and \"_\", up to 100 characters.",
+      "visibility": "Visibility",
+      "private": "Private",
+      "public": "Public",
+      "account": "It goes to {{account}} on GitHub.",
+      "ghMissing": "Publishing uses the <cli>GitHub CLI</cli>. Install it, then sign in with gh auth login.",
+      "ghSignedOut": "Publishing uses the GitHub CLI. Sign in first:",
+      "action": "Publish"
+    },
+    "createPr": {
+      "titleField": "Title",
+      "body": "Description",
+      "base": "Base",
+      "draft": "Open as a draft",
+      "action": "Create pull request",
+      "notOnGitHub": "The branch isn’t on GitHub yet.",
+      "pushesFirst": "Pushes first"
+    },
+    "log": {
+      "title": "{{operation}} log",
+      "copy": "Copy log",
+      "empty": "No output"
+    },
+    "discard": {
+      "titleOne": "Discard the changes to {{name}}?",
+      "title_one": "Discard the changes to {{count}} file?",
+      "title_other": "Discard the changes to {{count}} files?",
+      "description_one": "The file goes back to how the last commit has it, or is deleted if it is new. This can’t be undone.",
+      "description_other": "The files go back to how the last commit has them, and new files are deleted. This can’t be undone.",
+      "action": "Discard"
+    },
+    "dropStash": {
+      "title": "Drop {{ref}}?",
+      "description": "This removes the stashed changes permanently and can’t be undone.",
+      "descriptionWithMessage": "“{{message}}” will be removed permanently and can’t be undone.",
+      "action": "Drop"
+    },
+    "dirtyConflict": {
+      "switchTitle": "Local changes block switching to {{branch}}",
+      "pullTitle": "Local changes block pulling",
+      "description": "Git stopped because uncommitted changes would be overwritten. Stash them to continue safely, and restore anytime from the Stash section.",
+      "messageLabel": "Stash message (optional)",
+      "messagePlaceholder": "Leave blank to use Git’s default note",
+      "alreadyStashed": "Your previous changes were stashed safely, but the next step still stopped:",
+      "stashAndContinue": "Stash & continue",
+      "stashing": "Stashing…",
+      "continuing": "Continuing…"
+    },
+    "commit": {
+      "message": "Message",
+      "placeholder": "What changed, in one line\n\nWhy it changed",
+      "placeholderForRepo": "Commit message for {{name}}",
+      "write": "Write the message with AI",
+      "writing": "Writing the message…",
+      "filesChosen_one": "{{chosen}} of {{count}} file",
+      "filesChosen_other": "{{chosen}} of {{count}} files",
+      "commit": "Commit",
+      "commitAndPush": "Commit and push"
+    },
+    "publishBranch": {
+      "title": "Publish {{branch}}?",
+      "description": "This branch isn’t on a remote yet. Kettu will push it to <remote>{{remote}}</remote> and track it.",
+      "remote": "Remote",
+      "action": "Publish"
+    },
+    "newBranch": {
+      "title": "New branch",
+      "from": "Starts from {{branch}} and switches to it; uncommitted changes come along.",
+      "fromCommit": "Starts from {{commit}} and switches to it; uncommitted changes come along.",
+      "name": "Name",
+      "invalid": "Git can’t use this as a branch name.",
+      "action": "Create branch"
+    }
+  },
+  "switcher": {
+    "search": "Find or create a branch",
+    "searchLabel": "Find or create a branch",
+    "thisSession": "This session",
+    "recent": "Recent",
+    "default": "default",
+    "inWorktree": "in a worktree",
+    "newBranch": "New branch from here…",
+    "create": "Create {{name}} from here",
+    "checkedOutIn": "{{branch}} is checked out in {{folder}}"
+  },
+  "result": {
+    "fetched": "Fetched {{remote}}",
+    "fetchedNew_one": "Fetched · {{count}} new commit on {{branch}}",
+    "fetchedNew_other": "Fetched · {{count}} new commits on {{branch}}",
+    "fetchedNothing": "Fetched · nothing new on {{branch}}",
+    "pulled_one": "Pulled {{count}} commit",
+    "pulled_other": "Pulled {{count}} commits",
+    "pulledNothing": "Pulled · nothing new on {{branch}}",
+    "pushed_one": "Pushed {{count}} commit to {{remote}}",
+    "pushed_other": "Pushed {{count}} commits to {{remote}}",
+    "pushedBranch": "Pushed {{branch}} to {{remote}}",
+    "pushedWithTags_one": "Pushed {{branch}} and {{count}} tag to {{remote}}",
+    "pushedWithTags_other": "Pushed {{branch}} and {{count}} tags to {{remote}}",
+    "published": "Published {{branch}} to {{remote}}",
+    "publishedWithTags_one": "Published {{branch}} and {{count}} tag to {{remote}}",
+    "publishedWithTags_other": "Published {{branch}} and {{count}} tags to {{remote}}",
+    "publishedRepo": "Published {{name}} to GitHub",
+    "created": "Created {{branch}}",
+    "switched": "Switched to {{branch}}",
+    "committed_one": "Committed {{count}} file to {{branch}}",
+    "committed_other": "Committed {{count}} files to {{branch}}",
+    "committedDetached_one": "Committed {{count}} file",
+    "committedDetached_other": "Committed {{count}} files",
+    "discardedOne": "Discarded the changes to {{name}}",
+    "discarded_one": "Discarded the changes to {{count}} file",
+    "discarded_other": "Discarded the changes to {{count}} files",
+    "stashed": "Saved changes to stash",
+    "stashApplied": "Applied {{ref}}",
+    "stashPopped": "Popped {{ref}}",
+    "stashDropped": "Dropped {{ref}}",
+    "stashedAndSwitched": "Stashed changes and switched to {{branch}}",
+    "stashedAndCreated": "Stashed changes and created {{branch}}",
+    "stashedAndPulled": "Stashed changes and pulled",
+    "pushRejected": "Push rejected · new commits on {{remote}}",
+    "prCreated": "Pull request #{{number}} created",
+    "createPr": "Create PR",
+    "openPr": "Open",
+    "pullAndRetry": "Pull and retry",
+    "pushBranchOnly": "Push branch only"
+  },
+  "journey": {
+    "title": "Progress from changes to merge",
+    "label": {
+      "uncommitted": "Changes",
+      "conflicts": "Conflicts",
+      "local": "Not pushed",
+      "toPull": "To pull",
+      "pushed": "Pushed",
+      "remote": "Remote",
+      "pr": "PR",
+      "prNumber": "PR #{{number}}",
+      "mr": "MR",
+      "mrNumber": "MR !{{number}}",
+      "merge": "Merge",
+      "merged": "Merged"
+    },
+    "note": {
+      "files_one": "{{count}} file",
+      "files_other": "{{count}} files",
+      "commits_one": "{{count}} commit",
+      "commits_other": "{{count}} commits",
+      "published": "Published",
+      "notPublished": "Not published",
+      "signIn": "Sign in",
+      "installGh": "Needs gh",
+      "installGlab": "Needs glab",
+      "checkFailed": "{{name}} failed",
+      "checksPassed": "{{passed}}/{{total}} passed",
+      "passed": "Passed",
+      "draft": "Draft",
+      "closed": "Closed",
+      "open": "Open",
+      "ready": "Ready",
+      "ago": "{{when}}"
+    }
+  },
+  "next": {
+    "operation": {
+      "merge": "Merge",
+      "rebase": "Rebase",
+      "cherry-pick": "Cherry-pick",
+      "revert": "Revert"
+    },
+    "conflicts": {
+      "title_one": "{{operation}} stopped on {{count}} conflicting file",
+      "title_other": "{{operation}} stopped on {{count}} conflicting files",
+      "titleLoose_one": "{{count}} file has conflicts",
+      "titleLoose_other": "{{count}} files have conflicts",
+      "note": "Resolve them and carry on. Kettu doesn't merge changes for you."
+    },
+    "continue": {
+      "title": "{{operation}} is waiting to continue",
+      "note": "The conflicts are resolved. Continue it from the terminal."
+    },
+    "commit": {
+      "title_one": "Commit {{count}} changed file",
+      "title_other": "Commit {{count}} changed files",
+      "note": "Not committed yet",
+      "unpublished": "new branch, not pushed yet",
+      "checks": "{{name}} failed on the pull request, push the fix with it",
+      "checksMr": "{{name}} failed on the merge request, push the fix with it"
+    },
+    "noBranch": {
+      "unborn": "The first commit starts the branch."
+    },
+    "publishRepo": {
+      "title": "Publish this repository to GitHub"
+    },
+    "blocked": {
+      "title": "This branch can't be pushed from here"
+    },
+    "diverged": {
+      "title": "This branch and {{upstream}} have each moved on",
+      "note": "Pull only fast-forwards and push never forces, so rebase or merge first."
+    },
+    "pull": {
+      "title_one": "Pull {{count}} new commit",
+      "title_other": "Pull {{count}} new commits",
+      "note": "{{upstream}} has commits this branch doesn't."
+    },
+    "push": {
+      "title_one": "Push {{count}} commit to {{remote}}",
+      "title_other": "Push {{count}} commits to {{remote}}",
+      "note": {
+        "plain": "They are only on this computer.",
+        "pr": "Push first, then open a pull request.",
+        "updatesPr": "Pull request #{{number}} updates with the push.",
+        "updatesMr": "Merge request !{{number}} updates with the push."
+      }
+    },
+    "publishBranch": {
+      "title": "Publish the branch to {{remote}}",
+      "note_one": "{{count}} commit is only on this computer.",
+      "note_other": "{{count}} commits are only on this computer."
+    },
+    "createPr": {
+      "title": "Create a pull request",
+      "note": {
+        "ready": "Open one into {{base}} to get checks and a review.",
+        "noGh": "Open one into {{base}} on GitHub.",
+        "signedOut": "Open one into {{base}} on GitHub."
+      }
+    },
+    "fixChecks": {
+      "title_one": "The {{name}} check failed",
+      "title_other": "{{count}} checks failed",
+      "note": "Pull request #{{number}} can't merge until they pass.",
+      "noteMr": "Merge request !{{number}} can't merge until they pass."
+    },
+    "waiting": {
+      "draft": {
+        "title": "The pull request is a draft",
+        "note": "Mark it ready for review on GitHub."
+      },
+      "draftMr": {
+        "title": "The merge request is a draft",
+        "note": "Mark it ready for review on GitLab."
+      },
+      "conflicts": {
+        "title": "Conflicts with {{base}}",
+        "note": "They need resolving before it can merge."
+      },
+      "checks": {
+        "title": "Waiting for checks",
+        "note": "It can merge once they pass."
+      },
+      "review": {
+        "title": "Waiting for a review",
+        "note": "It can merge once it is approved."
+      },
+      "changes": {
+        "title": "Changes were requested",
+        "note": "Address them, then ask for another review."
+      },
+      "blocked": {
+        "title": "The pull request can't merge yet",
+        "note": "Open it on GitHub to see what blocks it."
+      },
+      "blockedMr": {
+        "title": "The merge request can't merge yet",
+        "note": "Open it on GitLab to see what blocks it."
+      },
+      "openMr": {
+        "title": "Merge request !{{number}} is open",
+        "note": "Open it on GitLab to review or merge."
+      }
+    },
+    "merge": {
+      "title": "Ready to merge",
+      "checks_one": "{{count}} check passed",
+      "checks_other": "{{count}} checks passed",
+      "approved": "approved",
+      "clean": "no conflicts with {{base}}"
+    },
+    "merged": {
+      "title": "Merged into {{base}}",
+      "note": "This branch's work is in {{base}}."
+    },
+    "closed": {
+      "title": "The pull request was closed",
+      "titleMr": "The merge request was closed",
+      "note": "It was closed without merging."
+    },
+    "upToDate": {
+      "title": "All up to date",
+      "empty": "Changes you make on {{branch}} show up here."
+    },
+    "action": {
+      "commitAndPublish": "Commit and publish branch",
+      "handOffConflicts": "Ask the agent to resolve",
+      "handOffRebase": "Ask the agent to rebase",
+      "handOffFix": "Ask the agent to fix",
+      "copyCommand": "Copy {{command}}",
+      "pullCount": "Pull {{count}}",
+      "push_one": "Push {{count}} commit",
+      "push_other": "Push {{count}} commits",
+      "publishBranch": "Publish branch",
+      "mergeOnGitHub": "Merge on GitHub",
+      "mergeOnGitLab": "Open on GitLab",
+      "openPr": "Open pull request",
+      "openMr": "Open merge request",
+      "viewPr": "View pull request",
+      "viewMr": "View merge request",
+      "switchTo": "Switch to {{base}}"
+    },
+    "reason": {
+      "pushFirst": "Push the branch first"
+    }
+  },
+  "tree": {
+    "newestFirst": "newest first",
+    "newOnRemote_one": "{{count}} new commit on {{remote}}",
+    "newOnRemote_other": "{{count}} new commits on {{remote}}",
+    "notPulled": "not pulled yet",
+    "moreLocal_one": "{{count}} more local commit",
+    "moreLocal_other": "{{count}} more local commits",
+    "morePushed_one": "{{count}} more pushed commit",
+    "morePushed_other": "{{count}} more pushed commits",
+    "onlyHere": "{{count}} only on this computer",
+    "inSync": "in sync",
+    "behind": "{{count}} behind",
+    "notPublished": "Not on {{remote}} yet",
+    "noRemote": "No remote yet",
+    "publish": "Publish",
+    "from": "from"
+  },
+  "handOff": {
+    "fix": "The {{check}} check failed on pull request #{{number}}. Please read its log and fix it.",
+    "fixMany": "These checks failed on pull request #{{number}}: {{checks}}. Please read their logs and fix them.",
+    "fixMr": "The {{check}} check failed on merge request !{{number}}. Please read its log and fix it.",
+    "fixManyMr": "These checks failed on merge request !{{number}}: {{checks}}. Please read their logs and fix them.",
+    "operation": {
+      "merge": "merge",
+      "rebase": "rebase",
+      "cherry-pick": "cherry-pick",
+      "revert": "revert"
+    },
+    "andMore": " and {{count}} more",
+    "stopped": "The {{operation}} on {{branch}} stopped on conflicts. Please resolve them and continue.",
+    "stoppedIn": "The {{operation}} on {{branch}} stopped on conflicts in {{files}}. Please resolve them and continue.",
+    "loose": "{{branch}} has conflicts. Please resolve them.",
+    "looseIn": "{{branch}} has conflicts in {{files}}. Please resolve them.",
+    "rebase": "{{branch}} and {{upstream}} have each gained commits. Please rebase {{branch}} onto {{upstream}} and resolve any conflicts."
+  },
+  "graph": {
+    "title": "Branch graph",
+    "listLabel": "Commit history graph",
+    "refresh": "Refresh branch graph",
+    "readOnly": "Read-only",
+    "loadedCount_one": "{{count}} commit",
+    "loadedCount_other": "{{count}} commits",
+    "loadedMoreCount": "{{count}}+ commits",
+    "loadMore": "Load more commits",
+    "loadingMore": "Loading more commits…",
+    "loadFailed": "Couldn’t load the branch graph.",
+    "emptyTitle": "No commits yet",
+    "emptyText": "Commits, branches and merges will show up here once this repository has history.",
+    "noChangedFiles": "No file changes in this commit.",
+    "parent": "Parent",
+    "parents": "Parents",
+    "rootCommit": "Initial commit",
+    "jumpToParent": "Select parent commit {{oid}}",
+    "closeDetails": "Close commit details",
+    "moreRefs": "+{{count}}"
+  },
+  "repos": {
+    "heading": "Repositories",
+    "switchRepository": "Switch repository",
+    "listLabel": "Project repositories",
+    "searchPlaceholder": "Filter repositories…",
+    "searchLabel": "Filter repositories",
+    "filteredCount": "{{shown}} of {{total}}",
+    "inThisProject": "In this project",
+    "addedFolders": "Added folders",
+    "projectRoot": "project root",
+    "sessionTag": "Session",
+    "missingTag": "Missing",
+    "otherChanges": "Other repositories have uncommitted changes",
+    "changesCount_one": "{{count}} changed file",
+    "changesCount_other": "{{count}} changed files",
+    "noMatch": "No matching repositories",
+    "noMatchHint": "Only the first 2 folder levels are scanned automatically.",
+    "keysMove": "↑↓ Move",
+    "keysSwitch": "↵ Switch",
+    "rescan": "Rescan",
+    "deepSearch": "Deep search",
+    "chooseFolder": "Choose folder…",
+    "cancelSearch": "Cancel",
+    "deepSearching": "Scanning {{scanned}} / {{max}} folders…",
+    "deepSearchingFound_one": "Scanning {{scanned}} / {{max}} folders · {{found}} found",
+    "deepSearchingFound_other": "Scanning {{scanned}} / {{max}} folders · {{found}} found",
+    "deepSearchAdded_one": "Found {{count}} deeper repository",
+    "deepSearchAdded_other": "Found {{count}} deeper repositories",
+    "deepSearchNone": "No deeper repositories found within {{depth}} levels",
+    "deepSearchTruncatedNone": "Reached the {{maxDirs}}-folder scan limit with no new repositories found",
+    "deepSearchTruncatedAdded_one": "Found {{count}} deeper repository (reached {{maxDirs}}-folder limit)",
+    "deepSearchTruncatedAdded_other": "Found {{count}} deeper repositories (reached {{maxDirs}}-folder limit)",
+    "deepSearchCancelled": "Deep search cancelled",
+    "folderAdded": "Added repository {{name}}",
+    "otherRepositories": "Other repositories…",
+    "addToWorktree": "Add {{name}} to worktree",
+    "addingToWorktree": "Adding…",
+    "addedToWorktree": "Added {{name}} to this session's worktree",
+    "emptyTitle": "No Git repositories found",
+    "emptyText": "Neither {{name}} nor its nested folders contain a Git repository."
+  }
+}

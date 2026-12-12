@@ -1,0 +1,307 @@
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type Ref,
+} from 'react'
+import { PinIcon, SidebarLeftIcon } from '@hugeicons/core-free-icons'
+import { useTranslation } from 'react-i18next'
+import { toggleAlwaysOnTop } from '@renderer/app/always-on-top'
+import { Icon } from '@renderer/components/affect/app-shell'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
+import { BackForward } from '@renderer/features/shell/back-forward'
+import { DebugMarker } from '@renderer/features/shell/debug-mode'
+import { HistoryDialog } from '@renderer/features/shell/history-dialog'
+import { TITLE_BUTTON } from '@renderer/features/shell/title-button'
+import { ToolbarButtonShell, ToolbarItemButton } from '@renderer/features/shell/toolbar-buttons'
+import { useToolbarStore, visibleToolbarItems } from '@renderer/features/shell/toolbar-model'
+import { useNotices } from '@renderer/features/sidebar/notices'
+import { hasBand, isWeb } from '@renderer/lib/platform'
+import { useAriaShortcut, useFormattedShortcut } from '@renderer/lib/shortcuts'
+import { cn } from '@renderer/lib/utils'
+import { useWindowFullScreen } from '@renderer/lib/window-fullscreen'
+import { useSettingsStore } from '@renderer/stores/settings'
+import { toggleSidebar, useViewStore } from '@renderer/stores/view'
+import { useCornered } from './corner'
+import { useNarrowWindow } from './narrow'
+import { leaveToggle, pointAtToggle } from './sidebar-peek'
+
+/**
+ * A sheet's head, as App Shell's chat bar: 52 px, the window's drag region. In the window's top
+ * left corner, with the sidebar hidden, it starts after the toggle, Back and Forward.
+ */
+export function TopBar({
+  children,
+  className,
+  cornered: given,
+}: {
+  children: ReactNode
+  className?: string
+  /** Whether it may take the window's top left corner; with the sidebar shown, none does. */
+  cornered?: boolean
+}) {
+  const corner = useCornered()
+  const cornered = (given ?? true) && corner
+  return (
+    <header
+      className={cn(
+        '@container/top-bar app-region-drag flex h-top-bar shrink-0 items-center gap-2.5 bg-app pr-3 pl-5 [--agent-dot-ring:var(--bg-app)]',
+        className,
+        cornered && 'pl-(--corner-inset)',
+      )}
+    >
+      {cornered && <CornerControlsSpace />}
+      {children}
+    </header>
+  )
+}
+
+/** The drag region beside the window controls on Windows and Linux. */
+export function TitleBand() {
+  if (!hasBand) return null
+  return <div className="app-region-drag absolute inset-x-0 top-0 h-(--title-bar)" />
+}
+
+/** Windows/Linux 标题带右侧窗口级操作区，位于 AppShell 之后以确保点击不被拖拽区拦截并精准避让系统按钮。 */
+export function TitleBandActions() {
+  if (!hasBand) return null
+  return (
+    <div className="kettu-band-actions">
+      <WindowPinButton />
+    </div>
+  )
+}
+
+/** 桌面端主窗口置顶一键切换按钮（macOS 位于左上角控件组，Windows/Linux 位于标题带右侧系统按钮旁）。 */
+export function WindowPinButton({ className }: { className?: string }) {
+  const { t } = useTranslation('shell')
+  const pinned = useSettingsStore((s) => s.settings.appearance.alwaysOnTop)
+  const shortcut = useFormattedShortcut('toggleAlwaysOnTop')
+  const ariaKey = useAriaShortcut('toggleAlwaysOnTop')
+  if (isWeb) return null
+  const label = pinned ? t('topBar.unpinWindow') : t('topBar.pinWindow')
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            data-pin-window=""
+            aria-label={label}
+            aria-pressed={pinned}
+            aria-keyshortcuts={ariaKey}
+            onClick={toggleAlwaysOnTop}
+            className={cn(TITLE_BUTTON, className)}
+          />
+        }
+      >
+        <Icon icon={PinIcon} size={16} />
+      </TooltipTrigger>
+      <TooltipContent side="bottom" className="px-2.25 py-1.5">
+        <span>
+          {label} <span className="opacity-60">{shortcut}</span>
+        </span>
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+/**
+ * The sidebar toggle, Back and Forward, and the user's left-group toolbar buttons in the window's
+ * top left corner after the traffic lights, where they stay whether the sidebar shows or not; with
+ * them the history dialog and debug mode's mark in a debug run.
+ */
+export function CornerControls() {
+  const toolbarLeft = useSettingsStore((s) => s.settings.appearance.toolbarLeft)
+  const toolbarRight = useSettingsStore((s) => s.settings.appearance.toolbarRight)
+  const toolbarHidden = useSettingsStore((s) => s.settings.appearance.toolbarHidden)
+  const folded = useToolbarStore((s) => s.folded)
+
+  const { left, showHistory } = visibleToolbarItems({ toolbarLeft, toolbarRight, toolbarHidden })
+  const foldedSet = new Set(folded)
+  const visibleLeft = left.filter((item) => !foldedSet.has(item))
+
+  return (
+    <>
+      <SidebarToggle />
+      {showHistory && <BackForward />}
+      {visibleLeft.map((item) => (
+        <ToolbarItemButton key={item} item={item} side="left" />
+      ))}
+      <DebugMarker />
+      <HistoryDialog />
+    </>
+  )
+}
+
+/**
+ * Keeps the corner controls clickable over a page head's drag region. Electron applies drag and
+ * no-drag regions in document order, so a head that reaches the corner later in the document
+ * would swallow clicks on the controls; this no-drag box comes after the whole frame.
+ */
+export function CornerDragHole() {
+  const [rect, setRect] = useState<DOMRect | null>(null)
+  const fullScreen = useWindowFullScreen()
+  useLayoutEffect(() => {
+    const tools = document.querySelector('.ui-as-corner__tools')
+    if (!tools) return
+    const update = (): void => setRect(tools.getBoundingClientRect())
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(tools)
+    window.addEventListener('resize', update)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', update)
+    }
+  }, [fullScreen])
+  if (!rect || rect.width === 0) return null
+  return (
+    <div
+      aria-hidden
+      className="app-region-no-drag pointer-events-none fixed"
+      style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
+    />
+  )
+}
+
+/**
+ * As the corner's hole, for the sidebar floating over the page: the page heads' drag regions under
+ * its top come later in the document and would take its clicks.
+ */
+export function PeekDragHole() {
+  const hole = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const side = document.querySelector<HTMLElement>('.ui-as-app > .ui-as-side')
+    const origin = side?.parentElement?.getBoundingClientRect()
+    if (!side || !origin || !hole.current) return
+    Object.assign(hole.current.style, {
+      left: `${origin.left + side.offsetLeft}px`,
+      top: `${origin.top + side.offsetTop}px`,
+      width: `${side.offsetWidth}px`,
+      height: `${side.offsetHeight}px`,
+    })
+  }, [])
+  return <div ref={hole} aria-hidden className="app-region-no-drag pointer-events-none fixed" />
+}
+
+/**
+ * Keeps the open narrow sidebar drawer and its backdrop scrim clickable over page heads' drag
+ * regions on desktop, and marks an overlay layer so native browser views freeze beneath the drawer.
+ */
+export function DrawerDragHole() {
+  return (
+    <div
+      aria-hidden
+      data-overlay-layer=""
+      className={cn(
+        'app-region-no-drag pointer-events-none fixed inset-0',
+        hasBand && 'top-(--title-bar)',
+      )}
+    />
+  )
+}
+
+/** Reserves the corner controls' width in a head without moving the controls into that sheet. */
+export function CornerControlsSpace({ className }: { className?: string; divided?: boolean }) {
+  const measured = useToolbarStore((s) => s.cornerControlsWidth)
+  return (
+    <div aria-hidden data-corner-space="" className={cn('flex shrink-0 items-center', className)}>
+      <span
+        className="h-7 w-(--corner-controls) shrink-0"
+        style={
+          measured != null ? ({ '--corner-controls': `${measured}px` } as CSSProperties) : undefined
+        }
+      />
+    </div>
+  )
+}
+
+/** Something clickable inside the drag region. */
+export function NoDrag({
+  children,
+  className,
+  ref,
+}: {
+  children: ReactNode
+  className?: string
+  ref?: Ref<HTMLDivElement>
+}) {
+  return (
+    <div ref={ref} className={cn('app-region-no-drag flex items-center', className)}>
+      {children}
+    </div>
+  )
+}
+
+export function SidebarToggle({ className }: { className?: string }) {
+  const { t } = useTranslation('shell')
+  const collapsed = useViewStore((s) => s.sidebarCollapsed)
+  const drawer = useViewStore((s) => s.sidebarDrawer)
+  // A narrow window's sidebar is a drawer, shown only while it is open.
+  const shown = useNarrowWindow() ? drawer : !collapsed
+  const { summary } = useNotices()
+  // The sidebar shows over the page while the pointer is on this button, which says the same.
+  const peeking = useViewStore((s) => s.sidebarPeek !== null)
+  const button = useRef<HTMLButtonElement>(null)
+  // Move focus out of the sidebar before collapsing makes it inert; a closing drawer, whose own
+  // button App Shell would return it to is not drawn, gives it back to this one.
+  useLayoutEffect(
+    () =>
+      useViewStore.subscribe((state, previous) => {
+        const at = document.activeElement
+        if (state.sidebarCollapsed && !previous.sidebarCollapsed) {
+          if (at?.closest('.ui-as-side')) button.current?.focus()
+        } else if (!state.sidebarDrawer && previous.sidebarDrawer) {
+          if (!at || at === document.body || at.closest('.ui-as-side')) button.current?.focus()
+        }
+      }),
+    [],
+  )
+  // Hidden, the sidebar's notices are out of sight, so the toggle marks and names them.
+  const notices = shown ? null : summary
+  const label = shown ? t('topBar.hideSidebar') : t('topBar.showSidebar')
+  const sidebarShortcut = useFormattedShortcut('toggleSidebar')
+  return (
+    <ToolbarButtonShell
+      tooltipDisabled={peeking}
+      tooltipClassName={cn(notices && 'flex-col items-start gap-0.5')}
+      tooltip={
+        <>
+          <span>
+            {label} <span className="opacity-60">{sidebarShortcut}</span>
+          </span>
+          {notices?.labels.map((notice) => (
+            <span key={notice} className="opacity-60">
+              {notice}
+            </span>
+          ))}
+        </>
+      }
+      button={
+        <button
+          ref={button}
+          type="button"
+          data-sidebar-toggle=""
+          aria-label={label}
+          aria-expanded={shown}
+          aria-description={notices?.name}
+          onClick={toggleSidebar}
+          onPointerEnter={(event) => event.pointerType !== 'touch' && pointAtToggle()}
+          onPointerLeave={leaveToggle}
+          className={cn(TITLE_BUTTON, className)}
+        />
+      }
+    >
+      <Icon icon={SidebarLeftIcon} size={16} />
+      {notices && (
+        <span
+          aria-hidden
+          className="absolute top-1.25 right-1.25 size-1.5 rounded-full bg-attention-dot shadow-[0_0_0_1.5px_var(--bg-sidebar)]"
+        />
+      )}
+    </ToolbarButtonShell>
+  )
+}

@@ -1,0 +1,332 @@
+// Routines: prompts that Kettu sends, each run a session of its own. See the routines design.
+
+import type { SessionSummary } from './agent-host'
+import { HARNESS_IDS, harnessOf } from './agents'
+import type { WorkflowPermissionMode } from './permission-modes'
+import type { AgentId, HarnessId, StopReason, TokenTotals } from './thread'
+
+/** Every harness Kettu supports can run routines. */
+export const ROUTINE_HARNESSES: readonly HarnessId[] = HARNESS_IDS
+
+/** Whether an agent's harness can execute routines. */
+export function canRunRoutines(agentId: AgentId): boolean {
+  return ROUTINE_HARNESSES.includes(harnessOf(agentId))
+}
+
+/** A run's trigger. Chaining adds kinds of its own later. */
+export type RunTrigger = 'schedule' | 'catch-up' | 'manual'
+
+/** When a routine runs. Only `schedule` exists until chaining's triggers do. */
+export type Schedule =
+  | { kind: 'once'; at: string } // local date and time, 'YYYY-MM-DDTHH:mm'
+  | { kind: 'every'; minutes: number; from: number } // elapsed time, counted from an instant
+  | { kind: 'weekly'; days: number[]; time: string } // 0 is Sunday; 'HH:mm' local
+  | { kind: 'cron'; expression: string } // five fields, local time
+
+/** What a run may do without asking, once the host answers inside it. */
+export interface PermissionScope {
+  level: 'read' | 'edit' | 'commands'
+  web: boolean
+}
+
+const SCOPE_ASKING_MODES: Partial<Record<HarnessId, Record<PermissionScope['level'], string>>> = {
+  'claude-code': { read: 'default', edit: 'default', commands: 'default' },
+  codex: { read: 'read-only', edit: 'workspace-write', commands: 'workspace-write' },
+  antigravity: { read: 'default', edit: 'default', commands: 'default' },
+  grok: { read: 'default', edit: 'default', commands: 'default' },
+  pi: { read: 'default', edit: 'default', commands: 'default' },
+  omp: { read: 'plan', edit: 'default', commands: 'default' },
+  deepseek: { read: 'read-only', edit: 'workspace-write', commands: 'workspace-write' },
+  opencode: { read: 'plan', edit: 'build', commands: 'build' },
+  zcode: { read: 'plan', edit: 'edit', commands: 'build' },
+  'fake-agent': { read: 'ask', edit: 'ask', commands: 'ask' },
+}
+
+/**
+ * Maps an agent and permission scope level to the non-full-access asking mode that enforces
+ * that ceiling. Returns null for harnesses without a known mode mapping.
+ */
+export function askingModeForScope(
+  agentId: AgentId,
+  level: PermissionScope['level'],
+): string | null {
+  return SCOPE_ASKING_MODES[harnessOf(agentId)]?.[level] ?? null
+}
+
+/** An agent option value a routine starts with, as sessions.create takes it. */
+export interface RoutineOption {
+  id: string
+  value: string | boolean
+}
+
+/** The routine and run reference a run's session carries. */
+export interface RoutineRef {
+  routineId: string
+  runId: string
+  trigger: RunTrigger
+  scheduledFor: number | null // the scheduled time it stands for; null for Run now
+}
+
+export interface Routine {
+  id: string // 'r-' and 12 hex digits
+  name: string // the user's, or the prompt's first line cut to 60 characters
+  prompt: string // sent as written
+  agentId: AgentId
+  projectPath: string | null // null: the routine's own scratch folder
+  /** 允许定时任务在项目目录外只读和搜索的额外本地文件夹路径列表。 */
+  readRoots?: string[]
+  /** Optional Bot ID that owns scheduled runs of this routine (uses Bot role, memory and alerts). */
+  botId?: string | null
+  options: RoutineOption[] // model, model_config and thought_level values
+  trigger: { kind: 'schedule'; schedule: Schedule }
+  scope: PermissionScope
+  /**
+   * Optional cross-harness session permission preset applied when runs start (reusing the 4-tier
+   * workflow permission model). Null or omitted keeps the legacy scope-gated asking mode.
+   */
+  permissionMode?: WorkflowPermissionMode | null
+  /**
+   * Whether runs of this routine may call `start_session` to spawn sub-sessions (off by default).
+   * When enabled, spawned sub-sessions are capped to this routine's permission ceiling.
+   */
+  allowSubsessions?: boolean
+  timeLimitMinutes: TimeLimitMinutes
+  keptRunSessions: KeptRunSessions // the latest runs whose sessions it keeps
+  enabled: boolean
+  createdAt: number
+  updatedAt: number
+  checkedThrough: number // every scheduled time up to here has run, been skipped or caught up
+}
+
+export const TIME_LIMITS = [15, 30, 60, 120, 240] as const
+export type TimeLimitMinutes = (typeof TIME_LIMITS)[number]
+
+/** How many of a routine's latest runs keep their sessions, as the user may choose. */
+export const KEPT_RUN_SESSIONS = [10, 25, 50, 100, 200] as const
+export type KeptRunSessions = (typeof KEPT_RUN_SESSIONS)[number]
+
+export const PROMPT_CHARS = 100_000
+export const ROUTINE_NAME_CHARS = 120
+export const ROUTINE_NAME_FROM_PROMPT = 60
+export const ROUTINE_OPTION_LIMIT = 20
+export const ROUTINE_OPTION_CHARS = 200
+export const ROUTINE_READ_ROOTS_LIMIT = 20
+export const ROUTINE_PATH_CHARS = 4096
+export const ROUTINE_ID = /^r-[0-9a-f]{12}$/
+
+/** A new routine, as the renderer asks for one; the host adds the rest. */
+export type RoutineDraft = Omit<
+  Routine,
+  'id' | 'createdAt' | 'updatedAt' | 'checkedThrough' | 'enabled'
+>
+
+/** What `routines.update` changes: any field of the draft, and the switch. */
+export type RoutineChanges = Partial<RoutineDraft> & { enabled?: boolean }
+
+export type RunStatus =
+  | 'queued' // due, waiting for a free slot
+  | 'starting' // its session is being created
+  | 'running'
+  | 'waiting' // a permission request beyond its scope waits for the user
+  | 'succeeded'
+  | 'failed'
+  | 'timed_out'
+  | 'cancelled' // stopped by the user
+  | 'interrupted' // stopped by quitting, or by the agent host stopping
+  | 'skipped'
+
+export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = [
+  'queued',
+  'starting',
+  'running',
+  'waiting',
+]
+
+export const ENDED_RUN_STATUSES: readonly RunStatus[] = [
+  'succeeded',
+  'failed',
+  'timed_out',
+  'cancelled',
+  'interrupted',
+]
+
+export const FAILED_RUN_STATUSES: readonly RunStatus[] = ['failed', 'timed_out']
+
+export const isActiveRun = (status: RunStatus): boolean => ACTIVE_RUN_STATUSES.includes(status)
+export const isEndedRun = (status: RunStatus): boolean => ENDED_RUN_STATUSES.includes(status)
+
+export interface RoutineRun {
+  id: string
+  routineId: string
+  trigger: RunTrigger
+  scheduledFor: number | null
+  count: number // scheduled times it stands for: more than 1 for a catch-up or merged skips
+  status: RunStatus
+  reason: 'overlap' | 'plan_limit' | null // why it was skipped
+  sessionId: string | null // null for a skip, and once the session is deleted or removed
+  startedAt: number | null
+  endedAt: number | null
+  workingMs: number // time working, without the time waiting for approval
+  stopReason: StopReason | null
+  error: { message: string; detail?: string } | null
+  output: string | null // the turn's answer, up to 64 KB
+  usage: TokenTotals | null
+  changedFiles: string[] // paths its edits touched, relative to the project
+  seen: boolean
+}
+
+/** How many runs of one routine the history reads at a time. */
+export const RUNS_PAGE = 50
+
+/** How many runs work at once across all routines. */
+export const WORKING_RUNS = 2
+
+/** The largest output a run keeps, in bytes. */
+export const RUN_OUTPUT_BYTES = 64 * 1024
+
+export interface RoutineView extends Routine {
+  state: 'on' | 'off' | 'done' | 'paused'
+  nextRunAt: number | null // null while off, done or paused
+  /** While its agent's plan-limit window is near: that window, which the routine waits out. */
+  pause: {
+    agentId: AgentId
+    window: string // the plan limit's window, such as 'five_hour'
+    usedPercent: number | null // null when the window is reached
+    resetsAt: number | null // null when the window gives no reset; the pause then lasts an hour
+  } | null
+  activeRun: RoutineRun | null
+  lastRun: RoutineRun | null
+  unseen: { failed: number; ended: number } // runs not seen since they ended
+  runs: number // every run on record, for the runs' count
+  sessions: number // runs that still have a session, for the delete confirmation
+}
+
+export interface RunView extends RoutineRun {
+  session: SessionSummary | null
+}
+
+/** A routine's runs page, newest first, with the cursor of the page before it. */
+export interface RunPage {
+  runs: RunView[]
+  older: number | null
+}
+
+/** What the Routines page shows of the routines file when it could not be read. */
+export interface RoutinesProblem {
+  reason: string
+  backup: string | null // the file it was moved to
+}
+
+export const DEFAULT_SCHEDULE: Schedule = { kind: 'weekly', days: [1, 2, 3, 4, 5], time: '09:00' }
+
+export const DEFAULT_SCOPE: PermissionScope = { level: 'read', web: false }
+
+export const DEFAULT_TIME_LIMIT: TimeLimitMinutes = 60
+
+/** Also what a routine saved before the setting existed keeps. */
+export const DEFAULT_KEPT_RUN_SESSIONS: KeptRunSessions = 100
+
+/** Whether a schedule has the fields its kind needs, within the ranges the form allows. */
+export function isSchedule(value: unknown): value is Schedule {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const schedule = value as Record<string, unknown>
+  switch (schedule.kind) {
+    case 'once':
+      return typeof schedule.at === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(schedule.at)
+    case 'every': {
+      const minutes = schedule.minutes
+      if (typeof minutes !== 'number' || !Number.isInteger(minutes)) return false
+      if (minutes < 5 || minutes > 720) return false
+      const from = schedule.from
+      return typeof from === 'number' && Number.isFinite(from) && from >= 0
+    }
+    case 'weekly':
+      return (
+        Array.isArray(schedule.days) &&
+        schedule.days.length > 0 &&
+        schedule.days.length <= 7 &&
+        schedule.days.every(
+          (day) => typeof day === 'number' && Number.isInteger(day) && day >= 0 && day <= 6,
+        ) &&
+        new Set(schedule.days).size === schedule.days.length &&
+        typeof schedule.time === 'string' &&
+        /^([01]\d|2[0-3]):[0-5]\d$/.test(schedule.time)
+      )
+    case 'cron':
+      return (
+        typeof schedule.expression === 'string' &&
+        schedule.expression.trim() !== '' &&
+        schedule.expression.length <= 200
+      )
+    default:
+      return false
+  }
+}
+
+export function isPermissionScope(value: unknown): value is PermissionScope {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const scope = value as Record<string, unknown>
+  return (
+    (scope.level === 'read' || scope.level === 'edit' || scope.level === 'commands') &&
+    typeof scope.web === 'boolean'
+  )
+}
+
+export function isTimeLimit(value: unknown): value is TimeLimitMinutes {
+  return (TIME_LIMITS as readonly unknown[]).includes(value)
+}
+
+export function isKeptRunSessions(value: unknown): value is KeptRunSessions {
+  return (KEPT_RUN_SESSIONS as readonly unknown[]).includes(value)
+}
+
+export function isRunStatus(value: unknown): value is RunStatus {
+  return (
+    value === 'queued' ||
+    value === 'starting' ||
+    value === 'running' ||
+    value === 'waiting' ||
+    value === 'succeeded' ||
+    value === 'failed' ||
+    value === 'timed_out' ||
+    value === 'cancelled' ||
+    value === 'interrupted' ||
+    value === 'skipped'
+  )
+}
+
+export function isRunTrigger(value: unknown): value is RunTrigger {
+  return value === 'schedule' || value === 'catch-up' || value === 'manual'
+}
+
+/** Whether a run record read from storage has every field, as its own type needs. */
+export function isRoutineRun(value: unknown): value is RoutineRun {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const run = value as Record<string, unknown>
+  const time = (v: unknown): boolean =>
+    v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0)
+  return (
+    typeof run.id === 'string' &&
+    typeof run.routineId === 'string' &&
+    isRunTrigger(run.trigger) &&
+    time(run.scheduledFor) &&
+    typeof run.count === 'number' &&
+    isRunStatus(run.status) &&
+    (run.reason === null || run.reason === 'overlap' || run.reason === 'plan_limit') &&
+    (run.sessionId === null || typeof run.sessionId === 'string') &&
+    time(run.startedAt) &&
+    time(run.endedAt) &&
+    typeof run.workingMs === 'number' &&
+    run.workingMs >= 0 &&
+    (run.stopReason === null || typeof run.stopReason === 'string') &&
+    (run.error === null ||
+      (typeof run.error === 'object' &&
+        run.error !== null &&
+        typeof (run.error as { message?: unknown }).message === 'string')) &&
+    (run.output === null || typeof run.output === 'string') &&
+    (run.usage === null || typeof run.usage === 'object') &&
+    Array.isArray(run.changedFiles) &&
+    run.changedFiles.every((path) => typeof path === 'string') &&
+    typeof run.seen === 'boolean'
+  )
+}

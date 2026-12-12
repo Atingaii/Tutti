@@ -1,0 +1,379 @@
+// Installing from the Kettu Marketplace: what the host lists of it, a listing's page, and where an
+// installed item stands with its listing. Skills and MCP servers from it are kept like any other,
+// with ids of `kettu:` and the listing's id; workflows go into the workflow library, which records the
+// listing and version.
+
+import type { CatalogServer } from './marketplace'
+import type { Workflow } from './workflow'
+import {
+  LISTING_ID,
+  type ListingVisibility,
+  type MarketListing,
+  type MarketLocaleText,
+  type MarketRuntimeTier,
+  type PublishAdds,
+  type PublishHarness,
+  type PublishKind,
+} from './market-publish'
+
+const KETTU_PREFIX = 'kettu:'
+
+/** The id a skill or MCP server from the listing is kept by. */
+export function kettuId(listingId: string): string {
+  return `${KETTU_PREFIX}${listingId}`
+}
+
+/** The listing a kept skill's or server's id names; null for any other source. */
+export function listingIdOf(id: string): string | null {
+  if (!id.startsWith(KETTU_PREFIX)) return null
+  const rest = id.slice(KETTU_PREFIX.length)
+  return LISTING_ID.test(rest) ? rest : null
+}
+
+const ASCII_WORD_RE = /[A-Za-z]+/g
+const HAN_CHAR_RE = /\p{Script=Han}/gu
+const KANA_CHAR_RE = /[\p{Script=Hiragana}\p{Script=Katakana}]/gu
+const HANGUL_CHAR_RE = /\p{Script=Hangul}/gu
+
+/** 社区本地化字段命中的来源层级。 */
+export type CommunityLocaleMatch = 'exact' | 'prefix' | 'en' | 'raw'
+
+/** 解析后的社区本地化文本及其回退来源信息。 */
+export interface ResolvedCommunityText {
+  text: string
+  source: CommunityLocaleMatch
+  /** 在非英文界面下因缺少译文而回退展示英文原文时为 true。 */
+  englishFallback: boolean
+}
+
+function normalizeLocale(locale: string): {
+  normalized: string
+  short: string
+  isEnglish: boolean
+} {
+  const normalized = locale.trim().replace(/_/g, '-')
+  const short = normalized.split('-')[0] ?? normalized
+  return {
+    normalized,
+    short,
+    isEnglish: short.toLowerCase() === 'en',
+  }
+}
+
+/** 判断原始文本是否已主要采用目标非英文文字体系（避免把中文作者直接写的中文简介误标为 EN）。 */
+function matchesTargetScript(text: string, shortLocale: string): boolean {
+  const lang = shortLocale.toLowerCase()
+  const latinWords = text.match(ASCII_WORD_RE)?.length ?? 0
+  if (lang === 'zh') {
+    const hanChars = text.match(HAN_CHAR_RE)?.length ?? 0
+    return hanChars > 0 && hanChars >= latinWords
+  }
+  if (lang === 'ja') {
+    const kanaChars = text.match(KANA_CHAR_RE)?.length ?? 0
+    return kanaChars > 0 && kanaChars >= latinWords
+  }
+  if (lang === 'ko') {
+    const hangulChars = text.match(HANGUL_CHAR_RE)?.length ?? 0
+    return hangulChars > 0 && hangulChars >= latinWords
+  }
+  return false
+}
+
+/** 安全读取纯对象映射中的语言条目，避免命中原型链属性并兼容大小写差异。 */
+function ownLocaleText(
+  locales: Record<string, MarketLocaleText> | undefined,
+  key: string | undefined,
+): MarketLocaleText | undefined {
+  if (!locales || !key) return undefined
+  if (Object.hasOwn(locales, key)) return locales[key]
+  const lower = key.toLowerCase()
+  for (const [candidate, value] of Object.entries(locales)) {
+    if (candidate.toLowerCase() === lower) return value
+  }
+  return undefined
+}
+
+/**
+ * 按「精确 locale -> 语言前缀 -> 默认英文（en）」顺序解析社区条目的本地化字段，
+ * 跳过空字符串或仅含空白的值，并返回命中的层级。
+ */
+function pickCommunityLocaleField(
+  locales: Record<string, MarketLocaleText> | undefined,
+  locale: string,
+  field: keyof MarketLocaleText,
+): { text: string; source: Exclude<CommunityLocaleMatch, 'raw'> } | null {
+  const { normalized, short, isEnglish } = normalizeLocale(locale)
+  const candidates: Array<{ key: string; source: Exclude<CommunityLocaleMatch, 'raw'> }> = []
+  if (normalized) candidates.push({ key: normalized, source: 'exact' })
+  if (short && short !== normalized) candidates.push({ key: short, source: 'prefix' })
+  if (!isEnglish) candidates.push({ key: 'en', source: 'en' })
+  for (const { key, source } of candidates) {
+    const value = ownLocaleText(locales, key)?.[field]?.trim()
+    if (value) return { text: value, source }
+  }
+  return null
+}
+
+/** 返回社区条目在指定语言下的展示名称（精确 locale -> 语言前缀 -> 默认英文 -> 原始 name）。 */
+export function communityName(
+  item: Pick<CommunityItem, 'name' | 'locales'>,
+  locale: string,
+): string {
+  return pickCommunityLocaleField(item.locales, locale, 'title')?.text ?? item.name
+}
+
+/** 返回社区条目在指定语言下的展示简介（精确 locale -> 语言前缀 -> 默认英文 -> 原始 description；无则返回 null）。 */
+export function communityDescription(
+  item: Pick<CommunityItem, 'description' | 'locales'>,
+  locale: string,
+): string | null {
+  return (
+    pickCommunityLocaleField(item.locales, locale, 'description')?.text ??
+    (item.description.trim() || null)
+  )
+}
+
+/**
+ * 解析社区条目在指定语言下的长简介（精确 locale -> 语言前缀 -> 默认英文 -> 原始 about），
+ * 并标明在非英文界面下是否因缺少对应译文而回退展示了英文原文。
+ */
+export function resolveCommunityAbout(
+  item: Pick<MarketListing, 'about' | 'locales'>,
+  locale: string,
+): ResolvedCommunityText | null {
+  const { normalized, short, isEnglish } = normalizeLocale(locale)
+  const picked = pickCommunityLocaleField(item.locales, locale, 'about')
+  if (picked) {
+    return {
+      text: picked.text,
+      source: picked.source,
+      englishFallback: !isEnglish && Boolean(normalized) && picked.source === 'en',
+    }
+  }
+  const raw = item.about?.trim()
+  if (!raw) return null
+  const hasLatinWords = (raw.match(ASCII_WORD_RE)?.length ?? 0) > 0
+  return {
+    text: raw,
+    source: 'raw',
+    englishFallback:
+      !isEnglish && Boolean(normalized) && hasLatinWords && !matchesTargetScript(raw, short),
+  }
+}
+
+/** 返回社区条目在指定语言下的长简介文本（精确 locale -> 语言前缀 -> 默认英文 -> 原始 about；无则返回 null）。 */
+export function communityAbout(
+  item: Pick<MarketListing, 'about' | 'locales'>,
+  locale: string,
+): string | null {
+  return resolveCommunityAbout(item, locale)?.text ?? null
+}
+
+/**
+ * 将本地补充的多语言文本（如已安装工作流/插件包自带的 locales）合入社区条目的 locales，
+ * 仅补齐缺失或空白字段，不覆盖云端已返回的本地化 title / description / about。
+ */
+export function mergeCommunityLocales<T extends { locales?: Record<string, MarketLocaleText> }>(
+  item: T,
+  extra: Record<string, MarketLocaleText> | undefined,
+): T {
+  if (!extra) return item
+  const entries = Object.entries(extra)
+  if (entries.length === 0) return item
+  const merged: Record<string, MarketLocaleText> = { ...(item.locales ?? {}) }
+  let changed = false
+  for (const [lang, incoming] of entries) {
+    const existingKey = Object.keys(merged).find(
+      (candidate) => candidate.toLowerCase() === lang.toLowerCase(),
+    )
+    const targetKey = existingKey ?? lang
+    const existing = merged[targetKey]
+    const title = existing?.title?.trim() ? existing.title : incoming.title?.trim() || undefined
+    const description = existing?.description?.trim()
+      ? existing.description
+      : incoming.description?.trim() || undefined
+    const about = existing?.about?.trim() ? existing.about : incoming.about?.trim() || undefined
+    if (
+      title !== existing?.title ||
+      description !== existing?.description ||
+      about !== existing?.about
+    ) {
+      merged[targetKey] = {
+        ...(title !== undefined ? { title } : {}),
+        ...(description !== undefined ? { description } : {}),
+        ...(about !== undefined ? { about } : {}),
+      }
+      changed = true
+    }
+  }
+  return changed ? { ...item, locales: merged } : item
+}
+
+/** 将工作流 locales 映射转为 MarketLocaleText 映射。 */
+export function workflowLocalesToMarket(
+  locales: Record<string, { name?: string; description?: string }> | null | undefined,
+): Record<string, MarketLocaleText> | undefined {
+  if (!locales) return undefined
+  const out: Record<string, MarketLocaleText> = {}
+  for (const [lang, text] of Object.entries(locales)) {
+    const title = text.name?.trim() || undefined
+    const description = text.description?.trim() || undefined
+    if (title !== undefined || description !== undefined) {
+      out[lang] = {
+        ...(title !== undefined ? { title } : {}),
+        ...(description !== undefined ? { description } : {}),
+      }
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/** 将已安装插件包自带的多语言 titles / descriptions 转为 MarketLocaleText 映射。 */
+export function pluginContentsLocales(
+  contents:
+    { titles?: Record<string, string>; descriptions?: Record<string, string> } | null | undefined,
+): Record<string, MarketLocaleText> | undefined {
+  if (!contents) return undefined
+  const out: Record<string, MarketLocaleText> = {}
+  for (const [lang, value] of Object.entries(contents.titles ?? {})) {
+    const trimmed = value.trim()
+    if (trimmed) out[lang] = { ...(out[lang] ?? {}), title: trimmed }
+  }
+  for (const [lang, value] of Object.entries(contents.descriptions ?? {})) {
+    const trimmed = value.trim()
+    if (!trimmed) continue
+    const existingKey = Object.keys(out).find((k) => k.toLowerCase() === lang.toLowerCase())
+    const key = existingKey ?? lang
+    out[key] = { ...(out[key] ?? {}), description: trimmed }
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/** One row of the directory's Community or Yours section. */
+export interface CommunityItem {
+  id: string
+  handle: string
+  slug: string
+  name: string
+  kind: PublishKind
+  harness?: PublishHarness
+  description: string
+  /** 分类标识（云端可选返回）。 */
+  category?: string | null
+  /** 附加标签（云端可选返回）。 */
+  tags?: string[]
+  /** 多语言标题与简介映射（云端可选返回）。 */
+  locales?: Record<string, MarketLocaleText>
+  /** 运行时分层等级（云端可选返回）。 */
+  runtimeTier?: MarketRuntimeTier
+  visibility: ListingVisibility
+  /** Published by Kettu's own publisher. */
+  official: boolean
+  version: string | null
+  /** Null for an Only me listing, whose installs are not counted for anyone to see. */
+  installs: number | null
+  updatedAt: string
+  /** A workflow's step names in order and those that wait for the user, as its publisher's check listed them. */
+  steps?: string[]
+  waits?: string[]
+  /** What a plugin's version holds, as its publisher's check listed it; only for a plugin. */
+  adds?: PublishAdds[]
+  /** A plugin's icon as a data URL, the host's checked copy of the one its version stores. */
+  icon?: string | null
+}
+
+export interface CommunityDirectory {
+  /** False while the host is not signed in to a Kettu account with Kettu's services on. */
+  signedIn: boolean
+  /** Public listings, most installed first. */
+  items: CommunityItem[]
+  /** The cursor of the next page; null on the last. */
+  next: string | null
+  /** The account's own Only me listings, which only its own hosts see. */
+  yours: CommunityItem[]
+  /** Why the directory, or the account's own listings, could not be read. */
+  error: string | null
+}
+
+/** A listing's page: what the service says of it, or that it is gone. */
+export type CommunityListing =
+  | {
+      state: 'listed'
+      listing: MarketListing
+      /** An MCP server's spec, as it would be installed; null when Kettu cannot run it. */
+      server: CatalogServer | null
+      /** An MCP server's bundle, installed in two steps; null when it has none. */
+      bundle: BundleRef | null
+      /** A plugin's icon as a data URL, as `CommunityItem.icon`; absent from older hosts. */
+      icon?: string | null
+    }
+  | { state: 'taken-down' }
+  // Deleted, never there, or another account's Only me listing.
+  | { state: 'gone' }
+
+/**
+ * A workflow listing's flow as its current version's `workflow.yaml` reads, for its page before it
+ * is added; null with why when the file is missing or the workflow format refuses it.
+ */
+export type CommunityWorkflow =
+  | { version: string; workflow: Workflow; problem: null }
+  | { version: string; workflow: null; problem: string }
+
+/** Where an installed item stands with its listing. */
+export type CommunityStanding =
+  | { state: 'listed' | 'unlisted'; current: string; versions: string[] }
+  | { state: 'taken-down' | 'gone' }
+  | { state: 'unknown'; error: string }
+
+export interface CommunityInstalled {
+  /** Always empty: clients from before Kettu stopped installing harness plugins require the field. */
+  plugins: never[]
+  /** By listing id, for every skill, workflow and MCP server installed from the Kettu Marketplace. */
+  standings: Record<string, CommunityStanding>
+}
+
+/**
+ * An MCP bundle (`.mcpb`) a server listing installs from: the version's own uploaded file, or an
+ * https `mcpb` package its `server.json` names with the SHA-256 the file must have.
+ */
+export type BundleRef =
+  | { from: 'upload'; path: string; size: number; sha256: string }
+  | { from: 'url'; url: string; sha256: string }
+
+/** What a bundle runs as. */
+export type BundleType = 'node' | 'python' | 'uv' | 'binary'
+
+/** A value the bundle asks for, from its manifest's `user_config`, in the manifest's order. */
+export interface BundleInput {
+  /** Its key in the manifest. */
+  key: string
+  title: string
+  description?: string
+  type: 'string' | 'number' | 'boolean' | 'directory' | 'file'
+  secret: boolean
+  required: boolean
+  multiple: boolean
+  default?: string
+  min?: number
+  max?: number
+  /** The environment variable it fills, whose value the key store keeps; null when it fills none. */
+  env: string | null
+  /** Whether it is written into the stored arguments; never for a secret. */
+  args: boolean
+}
+
+/** A bundle unpacked on the host and checked, waiting for Install; nothing of it has run. */
+export interface BundlePlan {
+  /** Names the unpacked folder for bundleCommit or bundleCancel; null when it cannot install. */
+  token: string | null
+  name: string
+  version: string
+  type: BundleType
+  /** What will run, without any value the user fills in. */
+  runs: string
+  inputs: BundleInput[]
+  /** Why it cannot run on this host; Install stays off. */
+  blocked: string | null
+  /** The values the arguments were given last time, by key, for an update. */
+  previous: Record<string, string> | null
+}

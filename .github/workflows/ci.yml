@@ -1,0 +1,223 @@
+name: CI
+
+on:
+  # Never on edits: the newest run on a commit gives its CI result, so a run that skipped the job
+  # would hide a failure on that commit. Building and packaging every platform is the release
+  # run's gate, in release.yml.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  # A pull request's caches stay with it, so a pull request can only start from caches saved on
+  # its base branch. A push to dev type-checks and lints to save them there, with pnpm's store.
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # A push to a draft and marking it ready a moment later start two runs in no fixed order, and
+  # the later one cancels the other and gives the commit its CI result. So a run whose event saw a
+  # draft asks whether the pull request is still one, and checks it when it is not. Non-draft runs
+  # also classify changed files here once so docs-only or style-only PRs skip unneeded jobs.
+  prepare:
+    name: Prepare
+    # Trusted repository branches (push to dev or non-fork PRs) may use CI_LINUX_RUNNER (or
+    # LINUX_RUNNER). Fork pull requests always run on GitHub-hosted ubuntu-24.04.
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_LINUX_RUNNER || vars.LINUX_RUNNER) || 'ubuntu-24.04' }}
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      draft: ${{ steps.state.outputs.draft }}
+      code: ${{ steps.changes.outputs.code }}
+      lint: ${{ steps.changes.outputs.lint }}
+    steps:
+      - name: Check draft state
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.pull_request.number }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          if [ "$IS_DRAFT" = "true" ]; then
+            echo "draft=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PULL" --jq .draft)" >> "$GITHUB_OUTPUT"
+          else
+            echo "draft=false" >> "$GITHUB_OUTPUT"
+          fi
+      # The merge commit and its base, so the diff between them is what the pull request changes.
+      - if: steps.state.outputs.draft == 'false'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      # Images have nothing to check, and styles and docs only lint, which checks their formatting,
+      # so downstream jobs skip what is unneeded while the final CI check still reports passing.
+      - name: Look for changes
+        if: steps.state.outputs.draft == 'false'
+        id: changes
+        run: |
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          if grep -qE '\.(ts|tsx|mts|cts|js|mjs|cjs|json|yaml|yml)$' <<< "$changed"; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "lint=true" >> "$GITHUB_OUTPUT"
+          elif grep -qE '\.(css|html|svg|md)$' <<< "$changed"; then
+            echo "code=false" >> "$GITHUB_OUTPUT"
+            echo "lint=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+            echo "lint=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  typecheck:
+    name: Typecheck
+    needs: prepare
+    if: ${{ !cancelled() && needs.prepare.outputs.draft == 'false' && needs.prepare.outputs.code == 'true' }}
+    # Trusted repository branches may use CI_LINUX_RUNNER (kept separate from release workflows'
+    # LINUX_RUNNER). Fork pull requests always stay on GitHub-hosted ubuntu-24.04.
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_LINUX_RUNNER || vars.LINUX_RUNNER) || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_LINUX_RUNNER != '' && '' || 'pnpm' }}
+      # Type checking only reads declarations and needs neither Electron nor native rebuilds.
+      - run: pnpm install --frozen-lockfile --ignore-scripts --prefer-offline
+      - uses: actions/cache@v6
+        with:
+          path: .tsbuildinfo
+          key: tsbuildinfo-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'tsconfig*.json', 'src/shared/tsconfig.json', 'packages/plugin-api/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            tsbuildinfo-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'tsconfig*.json', 'src/shared/tsconfig.json', 'packages/plugin-api/tsconfig.json') }}-
+      # Run the independent TypeScript projects concurrently across the runner's CPU cores,
+      # buffering logs per project so errors stay readable.
+      - name: Run typechecks in parallel
+        run: |
+          mkdir -p .tsbuildinfo
+          log_dir=$(mktemp -d)
+          trap 'rm -rf "$log_dir"' EXIT
+
+          run_check() {
+            local name="$1"
+            shift
+            (
+              start=$SECONDS
+              status=0
+              "$@" || status=$?
+              echo "[typecheck:$name] finished in $((SECONDS - start))s (exit $status)"
+              exit "$status"
+            ) >"$log_dir/$name.log" 2>&1 &
+            pids+=("$!:$name")
+          }
+
+          pids=()
+          # The renderer type check needs ~4.4 GB and node exceeds 2 GB in constrained containers.
+          run_check web env NODE_OPTIONS=--max-old-space-size=8192 pnpm exec tsc --noEmit -p tsconfig.web.json --composite false --incremental --tsBuildInfoFile .tsbuildinfo/web.tsbuildinfo
+          run_check node env NODE_OPTIONS=--max-old-space-size=4096 pnpm exec tsc --noEmit -p tsconfig.node.json --composite false --incremental --tsBuildInfoFile .tsbuildinfo/node.tsbuildinfo
+          run_check other bash -c 'pnpm typecheck:tools && pnpm typecheck:shared && pnpm typecheck:plugin-api'
+
+          failed=0
+          for entry in "${pids[@]}"; do
+            pid="${entry%%:*}"
+            name="${entry#*:}"
+            if ! wait "$pid"; then
+              failed=1
+            fi
+            cat "$log_dir/$name.log"
+          done
+          exit "$failed"
+
+  lint:
+    name: Lint
+    needs: prepare
+    if: ${{ !cancelled() && needs.prepare.outputs.draft == 'false' && needs.prepare.outputs.lint == 'true' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_LINUX_RUNNER || vars.LINUX_RUNNER) || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_LINUX_RUNNER != '' && '' || 'pnpm' }}
+      # Linting runs purely in Node.js and needs neither Electron nor native rebuilds.
+      - run: pnpm install --frozen-lockfile --ignore-scripts --prefer-offline
+      - uses: actions/cache@v6
+        with:
+          path: .eslintcache
+          key: eslint-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'eslint.config.mjs', 'tools/lint/**', 'tools/testing/projects.mjs') }}-${{ github.sha }}
+          restore-keys: |
+            eslint-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'eslint.config.mjs', 'tools/lint/**', 'tools/testing/projects.mjs') }}-
+      # Prettier keys its cache on its version and options, and on file content here as for ESLint.
+      - uses: actions/cache@v6
+        with:
+          path: node_modules/.cache/prettier
+          key: prettier-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', '.prettierrc.yaml', '.prettierignore') }}-${{ github.sha }}
+          restore-keys: |
+            prettier-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', '.prettierrc.yaml', '.prettierignore') }}-
+      # Use content hashing for the cache because actions/checkout resets file mtimes, and spread
+      # linting across all runner cores.
+      - name: Run lint
+        run: |
+          pnpm exec eslint --cache --cache-strategy content --concurrency=auto .
+          node tools/lint/css-colors.mjs
+          node tools/lint/css-vars.mjs
+          node tools/lint/contrast.mjs
+          node tools/lint/test-hygiene.mjs
+      # Runs even when ESLint failed, so one run reports both.
+      - name: Check formatting
+        if: ${{ !cancelled() }}
+        run: pnpm format:check --cache --cache-strategy content
+
+  test:
+    name: Test
+    needs: prepare
+    # Tests save no cache, so a push to dev skips them.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.prepare.outputs.draft == 'false' && needs.prepare.outputs.code == 'true' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_LINUX_RUNNER || vars.LINUX_RUNNER) || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_LINUX_RUNNER != '' && '' || 'pnpm' }}
+      # Vitest runs purely in Node.js and needs neither Electron nor native rebuilds (node-pty is faked).
+      - run: pnpm install --frozen-lockfile --ignore-scripts --prefer-offline
+      - name: Run tests
+        run: >-
+          pnpm exec vitest run
+          ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_LINUX_RUNNER != '' && '--maxWorkers=6' || '' }}
+
+  # The name is the check the ruleset on main requires. A skipped job still reports a check, which
+  # counts as passing, so a draft's skipped run must not be named CI, or a pull request marked ready
+  # could merge before the run that marking it ready starts has reported. GitHub shows a skipped
+  # job's name unevaluated; evaluated, it would read `CI (draft)`. Neither is CI.
+  check:
+    needs: [prepare, typecheck, lint, test]
+    name: ${{ github.event.pull_request.draft && needs.prepare.outputs.draft != 'false' && 'CI (draft)' || 'CI' }}
+    if: ${{ always() && !cancelled() && (!github.event.pull_request.draft || needs.prepare.outputs.draft == 'false') }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_LINUX_RUNNER || vars.LINUX_RUNNER) || 'ubuntu-24.04' }}
+    steps:
+      - name: Verify checks
+        env:
+          PREPARE_RESULT: ${{ needs.prepare.result }}
+          TYPECHECK_RESULT: ${{ needs.typecheck.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          if [ "$PREPARE_RESULT" != "success" ]; then
+            echo "::error::prepare job ended with $PREPARE_RESULT"
+            exit 1
+          fi
+          for pair in "typecheck:$TYPECHECK_RESULT" "lint:$LINT_RESULT" "test:$TEST_RESULT"; do
+            name="${pair%%:*}"
+            result="${pair#*:}"
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "::error::$name job ended with $result"
+              exit 1
+            fi
+          done

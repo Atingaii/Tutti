@@ -1,0 +1,1054 @@
+// The workflows a host can run: the user's library, one YAML file per workflow under
+// `<userData>/workflows`. A library workflow is usable only while its file's hash is the one the
+// user approved, so an agent cannot write itself an unchecked flow. The user's pins and the workflow
+// switches in Settings live beside it in `state/workflows.json`, never in the workflow files.
+
+import type { Stats } from 'node:fs'
+import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
+import path from 'node:path'
+import { isAgentId } from '@shared/agents'
+import { HANDLE, LISTING_ID, VERSION } from '@shared/market-publish'
+import { PLUGIN_ID, PLUGIN_ITEM_NAME } from '@shared/plugins'
+import {
+  isAutoModelCandidate,
+  isStepPick,
+  normalizeAutoModelPool,
+  WORKFLOW_FILE_BYTES,
+  WORKFLOW_ID_CHARS,
+  usableWorkflow,
+  type ApprovedWorkflow,
+  type AutoModelCandidate,
+  type Workflow,
+  type WorkflowAddSource,
+  type WorkflowEntry,
+  type WorkflowOrigin,
+  type WorkflowProblem,
+  type WorkflowSaveParams,
+  type WorkflowSaveResult,
+  type WorkflowSettingsChange,
+  type WorkflowSource,
+  type StepPick,
+} from '@shared/workflow'
+import type { AgentId } from '@shared/thread'
+import { HostError, invalidParams, notFound } from '../errors'
+import { t } from '../i18n'
+import { JsonFile, writeFileAtomic, type LogFn, type Migration } from '../storage'
+import { fileProblem, parseWorkflow, problemText, workflowHash, toolProblems } from './format'
+
+export const WORKFLOWS_VERSION = 2
+
+/** Upgrades v1 flat `autoPick: Record<AgentId, boolean>` to v2 `{ agents, pool }`. */
+export function migrateWorkflowsV1ToV2(data: Record<string, unknown>): Record<string, unknown> {
+  const rawAutoPick = data.autoPick
+  if (isRecord(rawAutoPick) && ('agents' in rawAutoPick || 'pool' in rawAutoPick)) {
+    return {
+      ...data,
+      autoPick: {
+        agents: isRecord(rawAutoPick.agents) ? rawAutoPick.agents : {},
+        pool: rawAutoPick.pool === undefined ? null : rawAutoPick.pool,
+      },
+    }
+  }
+  const agents: Partial<Record<AgentId, boolean>> = {}
+  if (isRecord(rawAutoPick)) {
+    for (const [agentId, allowed] of Object.entries(rawAutoPick)) {
+      if (isAgentId(agentId) && typeof allowed === 'boolean') agents[agentId] = allowed
+    }
+  }
+  return {
+    ...data,
+    autoPick: { agents, pool: null },
+  }
+}
+
+export const WORKFLOWS_MIGRATIONS: Readonly<Record<number, Migration>> = {
+  1: migrateWorkflowsV1ToV2,
+}
+const FETCH_TIMEOUT_MS = 15_000
+const MAX_LIBRARY = 200
+const ID = /^[a-z0-9][a-z0-9-]*$/
+const HASH = /^[0-9a-f]{64}$/
+
+export interface LibraryRecord {
+  source: WorkflowSource
+  origin: WorkflowOrigin | null
+  addedAt: number
+  /** The hash the user approved; null until they do. */
+  approved: string | null
+  /** When `approved` was approved; absent on records saved before this was kept. */
+  approvedAt?: number
+  /**
+   * The latest changed file hash seen after approval (empty when the file is gone or unreadable),
+   * paired with `changedAt` so reading the same changed file again keeps one time.
+   */
+  changedHash?: string
+  /** When that changed file was written or first noticed. */
+  changedAt?: number
+  /** 为 true 时在新建会话选择器与 Agent 建议列表中隐藏（#2853）。 */
+  disabled?: boolean
+}
+
+export interface AutoPickConfig {
+  /** Per-agent Auto permission override (`true` allow, `false` deny). */
+  agents: Partial<Record<AgentId, boolean>>
+  /**
+   * Default `(Agent, Model)` candidate pool when Auto is restricted.
+   * `null` keeps unrestricted Auto across all allowed agents.
+   */
+  pool: AutoModelCandidate[] | null
+}
+
+export interface WorkflowsFile {
+  version: 2
+  /** By workflow id; a file in the folder without a record is the user's own, unapproved. */
+  entries: Record<string, LibraryRecord>
+  pins: Record<string, Record<string, StepPick>>
+  suggest: boolean
+  autoPick: AutoPickConfig
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+const isNullableString = (value: unknown): value is string | null =>
+  value === null || typeof value === 'string'
+
+const isTime = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0
+
+const isHashOrEmpty = (value: unknown): value is string =>
+  value === '' || (typeof value === 'string' && HASH.test(value))
+
+function originOf(value: unknown): WorkflowOrigin | null | undefined {
+  if (value === null) return null
+  if (!isRecord(value)) return undefined
+  if (value.kind === 'github' && typeof value.url === 'string') {
+    return { kind: 'github', url: value.url }
+  }
+  if (value.kind === 'file' && typeof value.name === 'string') {
+    return { kind: 'file', name: value.name }
+  }
+  if (value.kind === 'agent' && typeof value.sessionId === 'string' && isAgentId(value.agentId)) {
+    return { kind: 'agent', sessionId: value.sessionId, agentId: value.agentId }
+  }
+  if (
+    value.kind === 'community' &&
+    typeof value.listingId === 'string' &&
+    LISTING_ID.test(value.listingId) &&
+    typeof value.version === 'string' &&
+    VERSION.test(value.version) &&
+    typeof value.handle === 'string' &&
+    HANDLE.test(value.handle) &&
+    typeof value.slug === 'string' &&
+    HANDLE.test(value.slug)
+  ) {
+    const { listingId, version, handle, slug } = value
+    return {
+      kind: 'community',
+      listingId,
+      version,
+      handle,
+      slug,
+      official: value.official === true,
+    }
+  }
+  if (
+    value.kind === 'plugin' &&
+    typeof value.pluginId === 'string' &&
+    PLUGIN_ID.test(value.pluginId) &&
+    typeof value.name === 'string' &&
+    PLUGIN_ITEM_NAME.test(value.name) &&
+    typeof value.plugin === 'string'
+  ) {
+    const { pluginId, name, plugin } = value
+    return { kind: 'plugin', pluginId, name, plugin }
+  }
+  return undefined
+}
+
+const SOURCES: ReadonlySet<unknown> = new Set([
+  'github',
+  'file',
+  'agent',
+  'user',
+  'community',
+  'plugin',
+])
+
+/** Where a workflow a plugin brought came from. */
+export type PluginOrigin = Extract<WorkflowOrigin, { kind: 'plugin' }>
+
+/** Where a workflow from the Kettu Marketplace came from. */
+export type CommunityOrigin = Extract<WorkflowOrigin, { kind: 'community' }>
+
+/** Parses the file; an entry or pin that does not read is dropped alone. */
+export function parseWorkflowsFile(data: Record<string, unknown>): WorkflowsFile | string {
+  if (!isRecord(data.entries)) return 'entries is not an object'
+  const entries: WorkflowsFile['entries'] = {}
+  for (const [id, raw] of Object.entries(data.entries)) {
+    if (!ID.test(id) || !isRecord(raw)) continue
+    const origin = originOf(raw.origin)
+    if (
+      !SOURCES.has(raw.source) ||
+      origin === undefined ||
+      // Only a listing's install is the Kettu Marketplace's, and it always names its listing.
+      (raw.source === 'community') !== (origin?.kind === 'community') ||
+      (raw.source === 'plugin') !== (origin?.kind === 'plugin') ||
+      typeof raw.addedAt !== 'number' ||
+      !isNullableString(raw.approved)
+    ) {
+      continue
+    }
+    const record: LibraryRecord = {
+      source: raw.source as WorkflowSource,
+      origin,
+      addedAt: raw.addedAt,
+      approved: raw.approved,
+    }
+    if (raw.approved !== null) {
+      if (isTime(raw.approvedAt)) record.approvedAt = raw.approvedAt
+      if (
+        isHashOrEmpty(raw.changedHash) &&
+        raw.changedHash !== raw.approved &&
+        isTime(raw.changedAt)
+      ) {
+        record.changedHash = raw.changedHash
+        record.changedAt = raw.changedAt
+      }
+    }
+    if (raw.disabled === true) record.disabled = true
+    entries[id] = record
+  }
+  const pins: WorkflowsFile['pins'] = {}
+  if (isRecord(data.pins)) {
+    for (const [workflowId, steps] of Object.entries(data.pins)) {
+      if (!isRecord(steps)) continue
+      const kept: Record<string, StepPick> = {}
+      for (const [stepId, pick] of Object.entries(steps)) {
+        if (isStepPick(pick)) kept[stepId] = { ...pick }
+      }
+      if (Object.keys(kept).length > 0) pins[workflowId] = kept
+    }
+  }
+  const autoPickAgents: Partial<Record<AgentId, boolean>> = {}
+  let autoPickPool: AutoModelCandidate[] | null = null
+  if (isRecord(data.autoPick)) {
+    if ('agents' in data.autoPick || 'pool' in data.autoPick) {
+      if (isRecord(data.autoPick.agents)) {
+        for (const [agentId, allowed] of Object.entries(data.autoPick.agents)) {
+          if (isAgentId(agentId) && typeof allowed === 'boolean') {
+            autoPickAgents[agentId] = allowed
+          }
+        }
+      }
+      if (Array.isArray(data.autoPick.pool)) {
+        const valid = data.autoPick.pool.filter(isAutoModelCandidate)
+        autoPickPool = normalizeAutoModelPool(valid) ?? []
+      }
+    } else {
+      // Defensive upgrade if an unmigrated v1 map is passed directly to parseWorkflowsFile.
+      for (const [agentId, allowed] of Object.entries(data.autoPick)) {
+        if (isAgentId(agentId) && typeof allowed === 'boolean') autoPickAgents[agentId] = allowed
+      }
+    }
+  }
+  return {
+    version: 2,
+    entries,
+    pins,
+    suggest: typeof data.suggest === 'boolean' ? data.suggest : true,
+    autoPick: { agents: autoPickAgents, pool: autoPickPool },
+  }
+}
+
+export function emptyWorkflowsFile(): WorkflowsFile {
+  return {
+    version: 2,
+    entries: {},
+    pins: {},
+    suggest: true,
+    autoPick: { agents: {}, pool: null },
+  }
+}
+
+export function workflowsFile(userDataPath: string, log: LogFn): JsonFile<WorkflowsFile> {
+  return new JsonFile<WorkflowsFile>({
+    file: path.join(userDataPath, 'state', 'workflows.json'),
+    version: WORKFLOWS_VERSION,
+    migrations: WORKFLOWS_MIGRATIONS,
+    parse: parseWorkflowsFile,
+    empty: emptyWorkflowsFile,
+    log,
+  })
+}
+
+/** What the library needs of the file, so tests can hand it one in memory. */
+export type WorkflowsStore = Pick<JsonFile<WorkflowsFile>, 'load' | 'save' | 'flush'>
+
+export interface WorkflowLibraryDeps {
+  /** `<userData>/workflows`. */
+  dir: string
+  /** Where the approved copy of each workflow file is kept, one file per workflow id. */
+  approvedDir?: string
+  file: WorkflowsStore
+  /** The Marketplace's MCP servers and Skills by the names agents know them by. */
+  knownTools(): { mcp: ReadonlySet<string>; skills: ReadonlySet<string> }
+  log: LogFn
+  fetch?: typeof fetch
+  now?: () => number
+  changed?(): void
+  /** Whether a plugin is on; a workflow of one that is off is not listed and cannot start a task. */
+  pluginOn?(pluginId: string): boolean
+}
+
+/** A workflow a task can lock: what it is and the hash of the file it came from. */
+export interface ResolvedWorkflow {
+  id: string
+  source: WorkflowSource
+  name: string
+  workflow: Workflow
+  hash: string
+}
+
+/** The raw file of a GitHub file URL, or null for any other URL. */
+export function githubRawUrl(value: string): string | null {
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return null
+  const parts = url.pathname.split('/').filter(Boolean)
+  if (url.hostname === 'raw.githubusercontent.com' && parts.length >= 4) {
+    return `https://raw.githubusercontent.com/${parts.map(encodeURIComponent).join('/')}`
+  }
+  if (url.hostname === 'github.com' && parts.length >= 5 && parts[2] === 'blob') {
+    const [owner, repo, , ...rest] = parts
+    return `https://raw.githubusercontent.com/${[owner!, repo!, ...rest].map(encodeURIComponent).join('/')}`
+  }
+  return null
+}
+
+/** A file name stem for a workflow's name: lowercase ASCII words joined by dashes. */
+export function workflowSlug(name: string): string {
+  const slug = name
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/g, '')
+  return slug || 'workflow'
+}
+
+interface Read {
+  id: string
+  text: string | null
+  problems: WorkflowProblem[]
+  workflow: Workflow | null
+  hash: string
+  mtimeMs: number | null
+}
+
+export interface WorkflowLibraryRead {
+  entry: WorkflowEntry
+  text: string | null
+  approved: ApprovedWorkflow | null
+}
+
+export class WorkflowLibrary {
+  private data: WorkflowsFile = emptyWorkflowsFile()
+  private readonly approvedDir: string
+  private readonly approvedSynced = new Map<string, string>()
+  private readonly fetch: typeof fetch
+  private readonly now: () => number
+
+  constructor(private readonly deps: WorkflowLibraryDeps) {
+    this.approvedDir = deps.approvedDir ?? path.join(deps.dir, '.approved')
+    this.fetch = deps.fetch ?? fetch
+    this.now = deps.now ?? Date.now
+  }
+
+  async load(): Promise<void> {
+    this.approvedSynced.clear()
+    this.data = await this.deps.file.load()
+  }
+
+  flush(): Promise<void> {
+    return this.deps.file.flush()
+  }
+
+  // Settings.
+
+  get suggest(): boolean {
+    return this.data.suggest
+  }
+
+  /** Whether Auto may pick the agent: the user's choice, else subscriptions yes and API keys no. */
+  autoPick(agentId: AgentId, apiKey: boolean): { allowed: boolean; byDefault: boolean } {
+    const byDefault = !apiKey
+    return { allowed: this.data.autoPick.agents[agentId] ?? byDefault, byDefault }
+  }
+
+  /** Persisted default `(Agent, Model)` candidate pool; null means unrestricted. */
+  autoModelPool(): AutoModelCandidate[] | null {
+    return this.data.autoPick.pool ? this.data.autoPick.pool.map((c) => ({ ...c })) : null
+  }
+
+  setSettings(change: WorkflowSettingsChange) {
+    if (change.suggest !== undefined) this.data.suggest = change.suggest
+    for (const [agentId, allowed] of Object.entries(change.autoPick ?? {})) {
+      if (allowed === null || allowed === undefined) {
+        delete this.data.autoPick.agents[agentId as AgentId]
+      } else {
+        this.data.autoPick.agents[agentId as AgentId] = allowed
+      }
+    }
+    if (change.autoModelPool !== undefined) {
+      this.data.autoPick.pool =
+        change.autoModelPool === null ? null : (normalizeAutoModelPool(change.autoModelPool) ?? [])
+    }
+    this.save()
+  }
+
+  // Reading.
+
+  /** The library but the workflows of plugins that are off, which come back when they are on. */
+  async list(): Promise<WorkflowEntry[]> {
+    const library = await this.readLibrary()
+    const visible = library.filter((read) => !this.pluginOff(read.id))
+    await Promise.all(
+      visible.map((read) => {
+        const record = this.data.entries[read.id]
+        return record ? this.ensureApprovedSnapshot(read, record) : Promise.resolve()
+      }),
+    )
+    return visible.map((read) => this.entryOf(read, this.data.entries[read.id]?.source ?? 'user'))
+  }
+
+  async read(workflowId: string): Promise<WorkflowLibraryRead> {
+    const read = await this.readOne(workflowId)
+    const record = this.data.entries[workflowId]
+    if (record) await this.ensureApprovedSnapshot(read, record)
+    const entry = this.entryOf(read, record?.source ?? 'user')
+    const approved =
+      entry.approval === 'changed' && record?.approved
+        ? await this.readApproved(workflowId, record, entry.changedAt)
+        : null
+    return { entry, text: read.text, approved }
+  }
+
+  /** The workflow a new task locks; refused when it does not read, has problems or is not approved. */
+  async resolve(workflowId: string): Promise<ResolvedWorkflow> {
+    const { entry } = await this.read(workflowId)
+    if (!entry.workflow || entry.problems.length > 0) {
+      const problem = entry.problems[0]
+      throw invalidParams(
+        t('workflow.unusable', {
+          name: entry.name,
+          problem: problem ? `${problem.at} ${problemText(problem)}`.trim() : '',
+        }),
+      )
+    }
+    if (!usableWorkflow(entry))
+      throw new HostError('restricted', t('workflow.notApproved', { name: entry.name }))
+    return {
+      id: entry.id,
+      source: entry.source,
+      name: entry.name,
+      workflow: entry.workflow,
+      hash: entry.hash,
+    }
+  }
+
+  pins(workflowId: string): Record<string, StepPick> {
+    return { ...(this.data.pins[workflowId] ?? {}) }
+  }
+
+  // Changes.
+
+  async approve(workflowId: string, hash: string): Promise<WorkflowEntry> {
+    const read = await this.readOne(workflowId)
+    if (read.text === null) throw notFound(t('workflow.notFound'))
+    // The user approves what they saw: a file changed since then must be looked at again.
+    if (read.hash !== hash) throw new HostError('conflict', t('workflow.changedSinceShown'))
+    if (!read.workflow) throw invalidParams(t('workflow.invalid'))
+    await this.keepApproved(workflowId, read.text)
+    this.approvedSynced.set(workflowId, hash)
+    const now = this.now()
+    const record: LibraryRecord = this.data.entries[workflowId] ?? {
+      source: 'user',
+      origin: null,
+      addedAt: now,
+      approved: null,
+    }
+    const sameApproval = record.approved === hash
+    record.approved = hash
+    if (!sameApproval || record.approvedAt === undefined) record.approvedAt = now
+    delete record.changedHash
+    delete record.changedAt
+    this.data.entries[workflowId] = record
+    this.prunePins(workflowId, read.workflow)
+    this.save()
+    this.deps.changed?.()
+    return this.entryOf(read, record.source)
+  }
+
+  async remove(workflowId: string): Promise<void> {
+    if (!ID.test(workflowId)) throw notFound(t('workflow.notFound'))
+    const origin = this.data.entries[workflowId]?.origin
+    if (origin?.kind === 'plugin') {
+      throw new HostError('restricted', t('plugins.fromPlugin', { plugin: origin.plugin }))
+    }
+    await rm(this.fileOf(workflowId), { force: true })
+    await rm(this.approvedFileOf(workflowId), { force: true })
+    this.approvedSynced.delete(workflowId)
+    delete this.data.entries[workflowId]
+    delete this.data.pins[workflowId]
+    this.save()
+    this.deps.changed?.()
+  }
+
+  async setPin(workflowId: string, stepId: string, pick: StepPick | null): Promise<WorkflowEntry> {
+    const { entry } = await this.read(workflowId)
+    if (!entry.workflow?.steps.some((step) => step.id === stepId && step.by === 'agent')) {
+      throw invalidParams(t('workflow.noSuchStep'))
+    }
+    const pins = { ...(this.data.pins[workflowId] ?? {}) }
+    if (pick === null) delete pins[stepId]
+    else pins[stepId] = { ...pick }
+    if (Object.keys(pins).length === 0) delete this.data.pins[workflowId]
+    else this.data.pins[workflowId] = pins
+    this.save()
+    this.deps.changed?.()
+    return { ...entry, pins }
+  }
+
+  /** 切换单条工作流的启用/隐藏状态（#2853）；停用后新建会话与 Agent 建议自动过滤。 */
+  async setEnabled(workflowId: string, enabled: boolean): Promise<WorkflowEntry> {
+    const read = await this.readOne(workflowId)
+    if (read.text === null && !this.data.entries[workflowId]) {
+      throw notFound(t('workflow.notFound'))
+    }
+    const now = this.now()
+    const record: LibraryRecord = this.data.entries[workflowId] ?? {
+      source: 'user',
+      origin: null,
+      addedAt: now,
+      approved: null,
+    }
+    if (enabled) delete record.disabled
+    else record.disabled = true
+    this.data.entries[workflowId] = record
+    this.save()
+    this.deps.changed?.()
+    return this.entryOf(read, record.source)
+  }
+
+  /** Adds a file from GitHub or the user's computer, unapproved. */
+  async add(source: WorkflowAddSource): Promise<WorkflowEntry> {
+    if (source.kind === 'url') {
+      const raw = githubRawUrl(source.url)
+      if (raw === null) throw invalidParams(t('workflow.notGithub'))
+      const text = await this.download(raw)
+      return this.write(text, 'github', { kind: 'github', url: source.url })
+    }
+    return this.write(source.text, 'file', { kind: 'file', name: source.name })
+  }
+
+  /**
+   * Creates or overwrites a user-authored workflow YAML from the editor and optionally approves
+   * the saved revision when it parses cleanly. Plugin-owned workflows remain read-only.
+   */
+  async saveUserWorkflow(params: WorkflowSaveParams): Promise<WorkflowSaveResult> {
+    const { text, approve } = params
+    if (Buffer.byteLength(text, 'utf8') > WORKFLOW_FILE_BYTES) {
+      throw invalidParams(t('workflow.tooLarge'))
+    }
+    let id = params.workflowId
+    const now = this.now()
+    if (id !== undefined) {
+      if (!ID.test(id)) throw notFound(t('workflow.notFound'))
+      const existing = await this.readOne(id)
+      const record = this.data.entries[id]
+      if (existing.text === null && !record) throw notFound(t('workflow.notFound'))
+      if (record?.origin?.kind === 'plugin') {
+        throw new HostError('restricted', t('plugins.fromPlugin', { plugin: record.origin.plugin }))
+      }
+      await mkdir(this.deps.dir, { recursive: true })
+      await writeFileAtomic(this.fileOf(id), text)
+      const nextRecord: LibraryRecord = record ?? {
+        source: 'user',
+        origin: null,
+        addedAt: now,
+        approved: null,
+      }
+      this.markReplaced(nextRecord, text)
+      this.data.entries[id] = nextRecord
+    } else {
+      const existing = await this.readLibrary()
+      if (existing.length >= MAX_LIBRARY) {
+        throw new HostError('restricted', t('workflow.libraryFull'))
+      }
+      const parsed = parseWorkflow(text)
+      const taken = new Set(existing.map((r) => r.id))
+      const base = workflowSlug(parsed.workflow?.name ?? 'workflow')
+      let nextId = base
+      for (let n = 2; taken.has(nextId); n++) {
+        nextId = `${base}-${n}`.slice(0, WORKFLOW_ID_CHARS)
+      }
+      id = nextId
+      await mkdir(this.deps.dir, { recursive: true })
+      await writeFileAtomic(this.fileOf(id), text)
+      this.data.entries[id] = { source: 'user', origin: null, addedAt: now, approved: null }
+    }
+
+    const saved = await this.readOne(id)
+    const record = this.data.entries[id]!
+    if (approve && saved.workflow) {
+      await this.keepApproved(id, text)
+      this.approvedSynced.set(id, saved.hash)
+      record.approved = saved.hash
+      record.approvedAt = now
+      delete record.changedHash
+      delete record.changedAt
+      this.prunePins(id, saved.workflow)
+    }
+    this.save()
+    this.deps.changed?.()
+    const entry = this.entryOf(saved, record.source)
+    return { entry, text, problems: entry.problems }
+  }
+
+  /** The Kettu Marketplace's listings the library has a workflow of. */
+  listingIds(): string[] {
+    return Object.values(this.data.entries).flatMap((record) =>
+      record.origin?.kind === 'community' ? [record.origin.listingId] : [],
+    )
+  }
+
+  /**
+   * Writes a listing's workflow, unapproved: in place of the version of it the library has, which
+   * stays approved only if the text is the same, or as a new workflow. One that does not read is
+   * refused with why and nothing is written.
+   */
+  async installListing(
+    text: string,
+    origin: CommunityOrigin,
+  ): Promise<{ entry: WorkflowEntry; updated: boolean }> {
+    if (Buffer.byteLength(text, 'utf8') > WORKFLOW_FILE_BYTES)
+      throw invalidParams(t('workflow.tooLarge'))
+    const read = parseWorkflow(text)
+    if (!read.workflow) {
+      const problem = read.problems[0]
+      throw invalidParams(
+        t('workflow.listingProblem', {
+          problem: problem ? `${problem.at} ${problemText(problem)}`.trim() : '',
+        }),
+      )
+    }
+    const id = Object.entries(this.data.entries).find(
+      ([, record]) =>
+        record.origin?.kind === 'community' && record.origin.listingId === origin.listingId,
+    )?.[0]
+    if (id === undefined)
+      return { entry: await this.write(text, 'community', origin), updated: false }
+    await mkdir(this.deps.dir, { recursive: true })
+    await writeFileAtomic(this.fileOf(id), text)
+    const record = this.data.entries[id]!
+    record.origin = { ...origin }
+    this.markReplaced(record, text)
+    this.save()
+    this.deps.changed?.()
+    return { entry: (await this.read(id)).entry, updated: true }
+  }
+
+  /**
+   * Writes a plugin's workflow: in place of the one it has by that name, which stays approved only
+   * if the text is the same, or as a new workflow, unapproved. Resolves to its id.
+   */
+  async installPlugin(text: string, origin: PluginOrigin): Promise<string> {
+    if (Buffer.byteLength(text, 'utf8') > WORKFLOW_FILE_BYTES)
+      throw invalidParams(t('workflow.tooLarge'))
+    const id = Object.entries(this.data.entries).find(
+      ([, record]) =>
+        record.origin?.kind === 'plugin' &&
+        record.origin.pluginId === origin.pluginId &&
+        record.origin.name === origin.name,
+    )?.[0]
+    if (id === undefined) return (await this.write(text, 'plugin', origin)).id
+    await mkdir(this.deps.dir, { recursive: true })
+    await writeFileAtomic(this.fileOf(id), text)
+    const record = this.data.entries[id]!
+    record.origin = { ...origin }
+    this.markReplaced(record, text)
+    this.save()
+    this.deps.changed?.()
+    return id
+  }
+
+  /** Removes a plugin's workflows, but for those it names in `keep`. */
+  async removePlugin(pluginId: string, keep: readonly string[] = []): Promise<void> {
+    let removed = false
+    for (const [id, record] of Object.entries(this.data.entries)) {
+      const { origin } = record
+      if (origin?.kind !== 'plugin' || origin.pluginId !== pluginId) continue
+      if (keep.includes(origin.name)) continue
+      await rm(this.fileOf(id), { force: true })
+      await rm(this.approvedFileOf(id), { force: true })
+      this.approvedSynced.delete(id)
+      delete this.data.entries[id]
+      delete this.data.pins[id]
+      removed = true
+    }
+    if (!removed) return
+    this.save()
+    this.deps.changed?.()
+  }
+
+  /** A plugin was turned on or off, which changes whether its workflows can be used. */
+  pluginChanged(): void {
+    this.deps.changed?.()
+  }
+
+  /**
+   * Reads a GitHub workflow again; a changed file replaces it and waits for approval again. Resolves
+   * to whether it changed.
+   */
+  async update(workflowId: string): Promise<{ entry: WorkflowEntry; changed: boolean }> {
+    const record = this.data.entries[workflowId]
+    if (record?.origin?.kind !== 'github') throw invalidParams(t('workflow.notFromGithub'))
+    const raw = githubRawUrl(record.origin.url)
+    if (raw === null) throw invalidParams(t('workflow.notGithub'))
+    const text = await this.download(raw)
+    const current = await this.readOne(workflowId)
+    if (current.text === text)
+      return { entry: this.entryOf(current, record.source), changed: false }
+    if (Buffer.byteLength(text, 'utf8') > WORKFLOW_FILE_BYTES)
+      throw invalidParams(t('workflow.tooLarge'))
+    await writeFileAtomic(this.fileOf(workflowId), text)
+    this.markReplaced(record, text)
+    this.save()
+    this.deps.changed?.()
+    return { entry: (await this.read(workflowId)).entry, changed: true }
+  }
+
+  /**
+   * A workflow an agent wrote, saved for the user to approve. One that does not read is refused with
+   * its problems, so the agent can fix it.
+   */
+  async create(
+    text: string,
+    by: { sessionId: string; agentId: AgentId },
+  ): Promise<WorkflowEntry | { problems: WorkflowProblem[] }> {
+    const read = parseWorkflow(text)
+    if (!read.workflow) return { problems: read.problems }
+    const tools = toolProblems(read.workflow, this.deps.knownTools())
+    if (tools.length > 0) return { problems: tools }
+    return this.write(text, 'agent', { kind: 'agent', ...by })
+  }
+
+  private async write(
+    text: string,
+    source: WorkflowSource,
+    origin: WorkflowOrigin,
+  ): Promise<WorkflowEntry> {
+    if (Buffer.byteLength(text, 'utf8') > WORKFLOW_FILE_BYTES)
+      throw invalidParams(t('workflow.tooLarge'))
+    const read = parseWorkflow(text)
+    const existing = await this.readLibrary()
+    if (existing.length >= MAX_LIBRARY) throw new HostError('restricted', t('workflow.libraryFull'))
+    const taken = new Set(existing.map((r) => r.id))
+    const base = workflowSlug(
+      read.workflow?.name ?? path.parse(origin.kind === 'file' ? origin.name : '').name,
+    )
+    let id = base
+    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`.slice(0, WORKFLOW_ID_CHARS)
+    await mkdir(this.deps.dir, { recursive: true })
+    await writeFileAtomic(this.fileOf(id), text)
+    this.data.entries[id] = { source, origin, addedAt: this.now(), approved: null }
+    this.save()
+    this.deps.changed?.()
+    return (await this.read(id)).entry
+  }
+
+  private async download(url: string): Promise<string> {
+    const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS)
+    let response: Response
+    try {
+      response = await this.fetch(url, { signal, headers: { accept: 'text/plain' } })
+    } catch (error) {
+      throw new HostError(
+        'unavailable',
+        t('workflow.downloadFailed', { error: (error as Error).message }),
+      )
+    }
+    if (!response.ok) {
+      throw new HostError('not_found', t('workflow.downloadStatus', { status: response.status }))
+    }
+    const length = Number(response.headers.get('content-length') ?? 0)
+    if (length > WORKFLOW_FILE_BYTES) throw invalidParams(t('workflow.tooLarge'))
+    const text = await response.text()
+    if (Buffer.byteLength(text, 'utf8') > WORKFLOW_FILE_BYTES)
+      throw invalidParams(t('workflow.tooLarge'))
+    return text
+  }
+
+  // The files.
+
+  private fileOf(id: string): string {
+    return path.join(this.deps.dir, `${id}.yaml`)
+  }
+
+  private approvedFileOf(id: string): string {
+    return path.join(this.approvedDir, `${id}.yaml`)
+  }
+
+  private async keepApproved(id: string, text: string): Promise<void> {
+    await mkdir(this.approvedDir, { recursive: true })
+    await writeFileAtomic(this.approvedFileOf(id), text)
+  }
+
+  private async readApprovedText(id: string, expectedHash: string): Promise<string | null> {
+    if (!ID.test(id) || !HASH.test(expectedHash)) return null
+    try {
+      const file = this.approvedFileOf(id)
+      if ((await stat(file)).size > WORKFLOW_FILE_BYTES) return null
+      const text = await readFile(file, 'utf8')
+      return workflowHash(text) === expectedHash ? text : null
+    } catch {
+      return null
+    }
+  }
+
+  private async readApproved(
+    id: string,
+    record: LibraryRecord,
+    changedAt: number | null,
+  ): Promise<ApprovedWorkflow> {
+    const hash = record.approved!
+    const text = await this.readApprovedText(id, hash)
+    const workflow = text === null ? null : parseWorkflow(text).workflow
+    return {
+      hash,
+      text,
+      workflow,
+      approvedAt: record.approvedAt ?? null,
+      changedAt,
+    }
+  }
+
+  /**
+   * Keeps an approved copy for records saved before snapshots existed, once the matching file is
+   * read unchanged, without inventing an approval time.
+   */
+  private async ensureApprovedSnapshot(read: Read, record: LibraryRecord): Promise<void> {
+    if (read.text === null || record.approved === null || record.approved !== read.hash) return
+    if (this.approvedSynced.get(read.id) === read.hash) return
+    const existing = await this.readApprovedText(read.id, read.hash)
+    if (existing !== null) {
+      this.approvedSynced.set(read.id, read.hash)
+      return
+    }
+    try {
+      await this.keepApproved(read.id, read.text)
+      this.approvedSynced.set(read.id, read.hash)
+    } catch (error) {
+      this.deps.log(
+        'warn',
+        `Could not keep approved copy of workflow ${read.id}: ${(error as Error).message}`,
+      )
+    }
+  }
+
+  private markReplaced(record: LibraryRecord, text: string): void {
+    if (record.approved === null) return
+    const nextHash = workflowHash(text)
+    if (nextHash === record.approved) {
+      delete record.changedHash
+      delete record.changedAt
+    } else if (record.changedHash !== nextHash || record.changedAt === undefined) {
+      record.changedHash = nextHash
+      record.changedAt = this.now()
+    }
+  }
+
+  private changedAtFor(read: Read, record: LibraryRecord): number {
+    const now = this.now()
+    if (read.mtimeMs !== null) {
+      const mtime = Math.trunc(read.mtimeMs)
+      if (
+        mtime >= 0 &&
+        mtime <= now &&
+        (record.approvedAt === undefined || mtime >= record.approvedAt)
+      ) {
+        return mtime
+      }
+    }
+    return now
+  }
+
+  private async readLibrary(): Promise<Read[]> {
+    let names: string[]
+    try {
+      names = (await readdir(this.deps.dir, { withFileTypes: true }))
+        .filter((entry) => entry.isFile() && /\.ya?ml$/i.test(entry.name))
+        .map((entry) => entry.name)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ENOENT' || code === 'ENOTDIR') return []
+      throw error
+    }
+    const ids = [...new Set(names.map((name) => name.replace(/\.ya?ml$/i, '').toLowerCase()))]
+      .filter((id) => ID.test(id) && id.length <= WORKFLOW_ID_CHARS)
+      .sort()
+      .slice(0, MAX_LIBRARY)
+    return Promise.all(ids.map((id) => this.readOne(id)))
+  }
+
+  private async readOne(id: string): Promise<Read> {
+    if (!ID.test(id))
+      return { id, text: null, problems: [], workflow: null, hash: '', mtimeMs: null }
+    for (const ext of ['yaml', 'yml']) {
+      const file = path.join(this.deps.dir, `${id}.${ext}`)
+      let info: Stats
+      let text: string
+      try {
+        info = await stat(file)
+        if (info.size > WORKFLOW_FILE_BYTES) {
+          return {
+            id,
+            text: null,
+            workflow: null,
+            hash: '',
+            mtimeMs: Number.isFinite(info.mtimeMs) ? info.mtimeMs : null,
+            problems: [
+              fileProblem('', 'workflowFile.fileTooLarge', { kb: WORKFLOW_FILE_BYTES / 1024 }),
+            ],
+          }
+        }
+        text = await readFile(file, 'utf8')
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code === 'ENOENT') continue
+        return {
+          id,
+          text: null,
+          workflow: null,
+          hash: '',
+          mtimeMs: null,
+          problems: [
+            fileProblem('', 'workflowFile.unreadable', { reason: (error as Error).message }),
+          ],
+        }
+      }
+      const read = parseWorkflow(text)
+      return {
+        id,
+        text,
+        workflow: read.workflow,
+        problems: read.problems,
+        hash: workflowHash(text),
+        mtimeMs: Number.isFinite(info.mtimeMs) ? info.mtimeMs : null,
+      }
+    }
+    return { id, text: null, workflow: null, hash: '', mtimeMs: null, problems: [] }
+  }
+
+  private entryOf(read: Read, source: WorkflowSource): WorkflowEntry {
+    const record = this.data.entries[read.id]
+    const problems = [...read.problems]
+    if (read.text === null && problems.length === 0) {
+      problems.push(fileProblem('', 'workflowFile.fileGone'))
+    }
+    if (read.workflow) problems.push(...toolProblems(read.workflow, this.deps.knownTools()))
+    const from = record?.origin
+    if (from?.kind === 'plugin' && this.pluginOff(read.id)) {
+      problems.push(fileProblem('', 'workflowFile.pluginOff', { plugin: from.plugin }))
+    }
+    const approval: WorkflowEntry['approval'] =
+      record?.approved == null ? 'pending' : record.approved === read.hash ? 'approved' : 'changed'
+    let changedAt: number | null = null
+    if (record && record.approved !== null) {
+      if (approval === 'changed') {
+        if (record.changedHash !== read.hash || record.changedAt === undefined) {
+          record.changedHash = read.hash
+          record.changedAt = this.changedAtFor(read, record)
+          this.save()
+        }
+        changedAt = record.changedAt
+      } else if (record.changedHash !== undefined || record.changedAt !== undefined) {
+        delete record.changedHash
+        delete record.changedAt
+        this.save()
+      }
+    }
+    return {
+      id: read.id,
+      source,
+      workflow: read.workflow,
+      name: read.workflow?.name ?? read.id,
+      problems: problems.map((problem) => ({ at: problem.at, message: problemText(problem) })),
+      approval,
+      hash: read.hash,
+      origin: record?.origin ?? null,
+      file: this.fileOf(read.id),
+      addedAt: record?.addedAt ?? null,
+      approvedAt: record?.approved != null ? (record.approvedAt ?? null) : null,
+      changedAt,
+      pins: this.livePins(read.id, read.workflow, approval === 'approved'),
+      enabled: record?.disabled !== true,
+    }
+  }
+
+  private pluginOff(workflowId: string): boolean {
+    const from = this.data.entries[workflowId]?.origin
+    return from?.kind === 'plugin' && this.deps.pluginOn?.(from.pluginId) === false
+  }
+
+  /**
+   * Removes pins for steps that no longer exist (or became manual `by: you`) in `workflow`,
+   * preserving every surviving step's local pin across workflow upgrades.
+   */
+  private prunePins(workflowId: string, workflow: Workflow): boolean {
+    const pins = this.data.pins[workflowId]
+    if (!pins) return false
+    const kept: Record<string, StepPick> = {}
+    let dropped = false
+    for (const [stepId, pick] of Object.entries(pins)) {
+      if (workflow.steps.some((step) => step.id === stepId && step.by === 'agent')) {
+        kept[stepId] = pick
+      } else {
+        dropped = true
+      }
+    }
+    if (!dropped) return false
+    if (Object.keys(kept).length === 0) delete this.data.pins[workflowId]
+    else this.data.pins[workflowId] = kept
+    return true
+  }
+
+  /**
+   * The workflow's pins: while an upgraded file awaits approval (`prune === false`), all saved
+   * pins stay intact so the Diff card can show which pins survive vs drop and reverts lose nothing.
+   */
+  private livePins(
+    workflowId: string,
+    workflow: Workflow | null,
+    prune = true,
+  ): Record<string, StepPick> {
+    const pins = this.data.pins[workflowId]
+    if (!pins || !workflow) return { ...(pins ?? {}) }
+    if (!prune) return { ...pins }
+    if (this.prunePins(workflowId, workflow)) {
+      this.save()
+    }
+    return { ...(this.data.pins[workflowId] ?? {}) }
+  }
+
+  private save(): void {
+    this.deps.file.save(this.data)
+  }
+}

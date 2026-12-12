@@ -1,0 +1,1912 @@
+// Core unit tests for Bot-owned read-only work sessions (#3901):
+// - User mutation refusal on bot_work sessions and copyBotWorkSession keeping the original Bot-owned
+// - Work permission routing through the Bot, strict refusal of Bot self-approval on requiresUser,
+//   explicit escalation + main-turn-end auto-escalation safety net, and answering escalated cards
+// - BotTools exposure and validation for answer_work_request / escalate_work_request
+// - Shared BotWorkRequestEntry and isBotWorkSession helpers
+
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  ALREADY_ANSWERED,
+  type AgentStatus,
+  type HostEvent,
+  type SessionSummary,
+} from '@shared/agent-host'
+import {
+  DEFAULT_BOT_LIMITS,
+  defaultBotAuthorizedHosts,
+  findBotWorkRequest,
+  isBotRequestAwaitingApproval,
+  isBotWorkSession,
+  resolveBotWorkPermissionDisplay,
+  type Bot,
+  type BotRequest,
+  type BotView,
+  type BotWorkPermissionAnswer,
+} from '@shared/bots'
+import { DEFAULT_SETTINGS, type HostSettings } from '@shared/settings'
+import {
+  isThreadEntry,
+  type BotWorkRequestEntry,
+  type ConfigOption,
+  type PermissionOption,
+  type StopReason,
+  type ToolEntry,
+} from '@shared/thread'
+import type { AgentManager } from '../agents'
+import type { PermissionRequest, SessionTarget } from '../connection'
+import { Diagnostics } from '../diagnostics'
+import { HostError } from '../errors'
+import type { Projects } from '../projects'
+import type { ScratchFolders } from '../scratch'
+import { SessionManager, type BotWorkPermissionSnapshot, type SessionEvents } from '../sessions'
+import { returnedFile, sessionsFile } from '../storage'
+import { BotManager, type BotSessionBridge } from './manager'
+import {
+  ANSWER_WORK_REQUEST,
+  BotTools,
+  botToolsForRole,
+  ESCALATE_WORK_REQUEST,
+  type BotToolsDeps,
+} from './tools'
+
+const ALLOW_AND_DENY: PermissionOption[] = [
+  { id: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+  { id: 'reject-once', name: 'Deny', kind: 'reject_once' },
+]
+
+function makeSettings(): HostSettings {
+  return {
+    locale: 'en',
+    initialSetupDone: true,
+    agents: {},
+    addedAgents: [],
+    disabledAgents: [],
+    proxy: { mode: 'environment' },
+    git: { ...DEFAULT_SETTINGS.git },
+    mcp: { kettu: { off: [] } },
+    marketplace: { mcp: [], skills: [] },
+    startModes: {},
+    idleSessions: DEFAULT_SETTINGS.idleSessions,
+    workflow: DEFAULT_SETTINGS.workflow,
+    startedSessions: DEFAULT_SETTINGS.startedSessions,
+    bots: { maxConcurrent: 6, allowAgentHandoff: true },
+    usage: { fromComputer: false },
+    sessionTitles: true,
+    promptSuggestions: true,
+    continueAfterLimit: true,
+    agentPasswords: false,
+    lightModel: { mode: 'small' },
+    defaultAgent: 'claude-code',
+    computerUse: DEFAULT_SETTINGS.computerUse,
+    downloadService: false,
+  }
+}
+
+function fakeAgent(id: AgentStatus['id'], name: string): AgentStatus {
+  return {
+    id,
+    name,
+    harnessId: id as AgentStatus['harnessId'],
+    harnessName: name,
+    isDefault: true,
+    hidden: false,
+    disabled: false,
+    apiKey: null,
+    state: 'ready',
+    version: '1.0.0',
+    package: null,
+    signIn: 'signed-in',
+    authMethods: [],
+    canLogout: false,
+    account: null,
+    limits: [],
+    detail: null,
+    installUrl: null,
+    progress: [],
+    launchCommand: id,
+    binaryOverride: null,
+    binaryCommand: null,
+    update: null,
+    updateCheckedAt: null,
+    updateSkipped: false,
+    task: null,
+    installMethods: [],
+    cli: null,
+    configDir: null,
+    kettuServer: { runs: true, active: true },
+    capabilities: {
+      loadSession: true,
+      listSessions: true,
+      resumeSession: true,
+      closeSession: true,
+      deleteSession: true,
+      forkSession: false,
+      forkAtMessage: false,
+      steering: true,
+      reports: false,
+      context: false,
+      liveContext: false,
+      account: false,
+      mcpHttp: true,
+      prompt: null,
+    },
+  }
+}
+
+function makeBot(overrides: Partial<Bot> = {}): Bot {
+  return {
+    id: 'bot-dev-3901',
+    name: 'Dev',
+    handle: 'dev',
+    description: '',
+    avatar: { kind: 'preset', preset: 'fox', palette: 'fox' },
+    agentId: 'claude-code',
+    model: null,
+    effort: null,
+    grants: [{ kind: 'computer', hostId: null, level: 'commands' }],
+    limits: { ...DEFAULT_BOT_LIMITS },
+    paused: false,
+    mainSessionId: null,
+    createdAt: 1_000,
+    updatedAt: 1_000,
+    ...overrides,
+  }
+}
+
+function makeBotView(overrides: Partial<BotView> = {}): BotView {
+  return {
+    ...makeBot(),
+    authorizedHosts: defaultBotAuthorizedHosts(),
+    unassignedTargetPolicy: 'ask',
+    targetMode: 'local',
+    targets: [],
+    scope: { level: 'commands', web: true },
+    roleMarkdown: '# Dev',
+    status: 'idle',
+    unread: false,
+    activeCount: 0,
+    needsYouCount: 0,
+    pendingHostCount: 0,
+    todayCount: 0,
+    memoryCount: 0,
+    lastActivityAt: null,
+    ...overrides,
+  }
+}
+
+function makePermissionSnapshot(
+  overrides: Partial<BotWorkPermissionSnapshot> = {},
+): BotWorkPermissionSnapshot {
+  return {
+    workSessionId: 'work-1',
+    botId: 'bot-dev-3901',
+    requestId: 'req-perm-1',
+    toolEntryId: 'tool-1',
+    toolTitle: 'Run rm -rf dist',
+    toolKind: 'execute',
+    agentId: 'claude-code',
+    hostId: null,
+    hostName: null,
+    projectPath: '/Users/dev/app',
+    locations: [],
+    rawInput: 'rm -rf dist',
+    permission: {
+      requestId: 'req-perm-1',
+      options: ALLOW_AND_DENY,
+      risky: true,
+      risk: 'risky',
+    },
+    reason: 'risky',
+    requiresUser: true,
+    ...overrides,
+  }
+}
+
+describe('SessionManager Bot work session ownership and read-only rules (#3901)', () => {
+  let tmpDir: string
+  let workspaceDir: string
+  let projectDir: string
+  const managers: SessionManager[] = []
+
+  beforeEach(async () => {
+    tmpDir = await mkdtemp(path.join(tmpdir(), 'kettu-bot-work-ro-'))
+    workspaceDir = path.join(tmpDir, 'bots', 'bot-dev-3901', 'workspace')
+    projectDir = path.join(tmpDir, 'project-app')
+    await mkdir(workspaceDir, { recursive: true })
+    await mkdir(projectDir, { recursive: true })
+  })
+
+  afterEach(async () => {
+    for (const m of managers.splice(0)) {
+      m.shutdown()
+      await m.flush()
+    }
+    await rm(tmpDir, { recursive: true, force: true })
+  })
+
+  function createSessionHarness() {
+    let acpSeq = 1
+    const targets = new Map<string, SessionTarget>()
+    const attentionEvents: Array<{ sessionId: string; kind: string }> = []
+    const badgeCounts: number[] = []
+    const requestedWorkPerms: BotWorkPermissionSnapshot[] = []
+    const settledWorkPerms: Array<{
+      workSessionId: string
+      requestId: string
+      result: NonNullable<ToolEntry['permissionResult']>
+    }> = []
+    const answeredEscalated: Array<{
+      mainSessionId: string
+      requestId: string
+      answer: BotWorkPermissionAnswer
+    }> = []
+
+    let releasePrompt: (() => void) | null = null
+    let rejectPrompt: ((error: Error) => void) | null = null
+    let promptCalls = 0
+    const configs = new Map<string, ConfigOption[]>()
+    const makeClaudeConfig = (): ConfigOption[] => [
+      {
+        id: 'mode',
+        name: 'Mode',
+        category: 'mode',
+        type: 'select',
+        value: 'default',
+        choices: [
+          { value: 'default', name: 'Ask' },
+          { value: 'acceptEdits', name: 'Accept edits' },
+          { value: 'plan', name: 'Plan' },
+          { value: 'auto', name: 'Auto' },
+          { value: 'bypassPermissions', name: 'Full access' },
+        ],
+      },
+    ]
+    const connection = {
+      isClosed: false,
+      closed: new Promise<void>(() => {}),
+      register: (acpId: string, t: SessionTarget) => {
+        targets.set(acpId, t)
+      },
+      unregister: (acpId: string) => {
+        targets.delete(acpId)
+      },
+      newSession: async () => {
+        const sessionId = `acp-${acpSeq++}`
+        const config = makeClaudeConfig()
+        configs.set(sessionId, config)
+        return {
+          sessionId,
+          config: structuredClone(config),
+          commands: [],
+        }
+      },
+      loadSession: async (sessionId: string) => ({
+        config: structuredClone(configs.get(sessionId) ?? makeClaudeConfig()),
+        commands: [],
+      }),
+      setConfigOption: async (acpSessionId: string, optionId: string, value: string | boolean) => {
+        const next = (configs.get(acpSessionId) ?? makeClaudeConfig()).map((opt) =>
+          opt.id === optionId ? ({ ...opt, value } as ConfigOption) : opt,
+        )
+        configs.set(acpSessionId, next)
+        return structuredClone(next)
+      },
+      prompt: () => {
+        promptCalls++
+        return new Promise<{ stopReason: StopReason; tokens: null; models: [] }>(
+          (resolve, reject) => {
+            releasePrompt = () => {
+              releasePrompt = null
+              rejectPrompt = null
+              resolve({ stopReason: 'end_turn', tokens: null, models: [] })
+            }
+            rejectPrompt = (error: Error) => {
+              releasePrompt = null
+              rejectPrompt = null
+              reject(error)
+            }
+          },
+        )
+      },
+      cancel: async () => {
+        releasePrompt?.()
+      },
+      closeSession: async () => {},
+    }
+    const runtime = {
+      agentId: 'claude-code' as const,
+      init: {
+        capabilities: {
+          loadSession: true,
+          closeSession: true,
+          forkSession: false,
+          prompt: { image: false, audio: false, embeddedContext: false },
+        },
+      },
+      connection,
+    }
+    const events = new Proxy(
+      {
+        attention: (sessionId: string, kind: string) => {
+          attentionEvents.push({ sessionId, kind })
+        },
+        badge: (count: number) => {
+          badgeCounts.push(count)
+        },
+      } as unknown as SessionEvents,
+      {
+        get(target, prop) {
+          if (prop in target) return (target as unknown as Record<PropertyKey, unknown>)[prop]
+          return () => {}
+        },
+      },
+    )
+    let unfinishedWorkSession = false
+    let activeWorkRequest = false
+    const addedProjects: string[] = []
+    const sessions = new SessionManager({
+      platform: 'darwin',
+      agents: {
+        has: () => true,
+        assertEnabled: () => {},
+        runningConfig: () => null,
+        sessionsChanged: () => {},
+        restoreConfig: (_agentId: string, config: unknown[]) => config,
+        status: () => ({ capabilities: runtime.init.capabilities, limits: [] }),
+        whileOpening: (_agentId: string, start: Promise<unknown>) => start,
+        runtime: () => runtime,
+        ensureReady: async () => runtime,
+        name: () => 'Claude Code',
+        signedIn: () => {},
+        authRequired: () => {},
+        hasContext: () => false,
+        refreshLimits: async () => {},
+      } as unknown as AgentManager,
+      projects: {
+        list: () => [{ path: projectDir, name: 'project-app', missing: false, lastOpenedAt: 1 }],
+        resolveDirectory: async (folder: string) => folder,
+        add: async (folder: string) => {
+          addedProjects.push(folder)
+        },
+      } as unknown as Projects,
+      scratch: { contains: () => false } as unknown as ScratchFolders,
+      file: sessionsFile(tmpDir, () => {}),
+      returned: returnedFile(tmpDir, () => {}),
+      portOpen: () => false,
+      threads: null,
+      reportsDir: path.join(tmpDir, 'reports'),
+      diagnostics: new Diagnostics(),
+      git: () => null,
+      events,
+      settings: () => ({ startModes: {} }) as never,
+      botWorkHasActiveRequest: () => activeWorkRequest,
+      botWorkHasUnfinishedRequest: () => unfinishedWorkSession,
+      botWorkFrom: (botId) => ({
+        sessionId: 'main-linked',
+        title: 'Dev',
+        bot: {
+          id: botId,
+          name: 'Dev',
+          avatar: { kind: 'preset', preset: 'fox', palette: 'fox' },
+          level: 'commands',
+        },
+      }),
+      botWorkPermissionRequested: (snapshot) => {
+        requestedWorkPerms.push(snapshot)
+      },
+      botWorkPermissionSettled: (workSessionId, requestId, result) => {
+        settledWorkPerms.push({ workSessionId, requestId, result })
+      },
+      botWorkRequestAnswered: async (mainSessionId, requestId, answer) => {
+        answeredEscalated.push({ mainSessionId, requestId, answer })
+        return { optionId: 'allow-once', kind: 'allow_once' }
+      },
+    })
+    managers.push(sessions)
+    return {
+      sessions,
+      targets,
+      attentionEvents,
+      badgeCounts,
+      requestedWorkPerms,
+      settledWorkPerms,
+      answeredEscalated,
+      hasPendingPrompt: () => releasePrompt !== null,
+      finishPrompt: () => releasePrompt?.(),
+      failPrompt: (error: Error) => rejectPrompt?.(error),
+      promptCallCount: () => promptCalls,
+      setUnfinishedWorkSession: (value: boolean) => {
+        unfinishedWorkSession = value
+      },
+      setActiveWorkRequest: (value: boolean) => {
+        activeWorkRequest = value
+      },
+      addedProjects,
+    }
+  }
+
+  it('rejects assertUserWritable on bot_work, routes risky work permissions to Bot without user attention, and copies without transferring ownership', async () => {
+    const h = createSessionHarness()
+    await h.sessions.load()
+    const bot = makeBot()
+    const { sessionId: mainId } = await h.sessions.createBotMainSession({
+      bot,
+      workspaceDir,
+      workspaceScoped: true,
+      title: bot.name,
+    })
+    const { sessionId: workId } = await h.sessions.createBotWorkSession({
+      projectPath: projectDir,
+      agentId: 'claude-code',
+      model: null,
+      prompt: 'Fix the failing test suite',
+      title: 'Fix failing tests',
+      level: 'commands',
+      bot: {
+        botId: bot.id,
+        role: 'work',
+        botName: bot.name,
+        botHandle: bot.handle,
+        sourceKind: 'main',
+      },
+    })
+
+    // Ownership checks: bot_work is read-only to user RPCs; bot_main remains user-writable.
+    expect(() => h.sessions.assertUserWritable(workId)).toThrowError(HostError)
+    expect(() => h.sessions.assertUserWritable(mainId)).not.toThrow()
+    expect(isBotWorkSession(h.sessions.summary(workId))).toBe(true)
+    expect(isBotWorkSession(h.sessions.summary(mainId))).toBe(false)
+
+    // Initial prompt inside bot_work is stamped with Bot attribution metadata.
+    const workSnap = await h.sessions.snapshot(workId)
+    const firstUser = workSnap.entries.find((e) => e.kind === 'user')
+    expect(firstUser?.kind).toBe('user')
+    if (firstUser?.kind === 'user') {
+      expect(firstUser.from?.bot?.id).toBe(bot.id)
+      expect(firstUser.from?.bot?.name).toBe('Dev')
+    }
+
+    // Risky command on bot_work is NEVER auto-approved even under commands level, fires
+    // botWorkPermissionRequested(requiresUser: true), and suppresses direct user attention.
+    const workSummary = h.sessions.summary(workId)
+    const workTarget = h.targets.get(workSummary.acpSessionId!)!
+    const riskyTool: ToolEntry = {
+      kind: 'tool',
+      id: 'tool-risky-1',
+      title: 'Run rm -rf dist',
+      toolKind: 'execute',
+      status: 'pending',
+      content: [],
+      locations: [],
+      rawInput: 'rm -rf dist',
+      permission: null,
+      permissionResult: null,
+    }
+    const permReq: PermissionRequest = {
+      toolCallId: 'call-risky-1',
+      toolEntryId: riskyTool.id,
+      options: ALLOW_AND_DENY,
+      risk: 'risky',
+      output: { patches: [{ op: 'entry.add', entry: riskyTool }], effects: [] },
+    }
+    const permPromise = workTarget.requestPermission(permReq, new AbortController().signal)
+    await vi.waitFor(() => expect(h.requestedWorkPerms).toHaveLength(1))
+    expect(h.requestedWorkPerms[0]).toMatchObject({
+      workSessionId: workId,
+      botId: bot.id,
+      reason: 'risky',
+      requiresUser: true,
+    })
+    expect(h.attentionEvents.filter((e) => e.sessionId === workId)).toHaveLength(0)
+
+    // Escalate into bot_main via addBotWorkRequestEntry: counts in main's waiting & attention,
+    // and answering forwards through botWorkRequestAnswered.
+    const requestId = h.requestedWorkPerms[0]!.requestId
+    const cardEntryId = await h.sessions.addBotWorkRequestEntry(mainId, {
+      kind: 'bot_work_request',
+      workSessionId: workId,
+      workSessionTitle: 'Fix failing tests',
+      workAgentId: 'claude-code',
+      workHostId: null,
+      workHostName: null,
+      toolTitle: riskyTool.title,
+      toolKind: riskyTool.toolKind,
+      locations: [],
+      rawInput: riskyTool.rawInput,
+      permission: h.requestedWorkPerms[0]!.permission,
+      permissionResult: null,
+    })
+    expect(cardEntryId).toBeTruthy()
+    expect(h.sessions.summary(mainId).permissionCount).toBe(1)
+    expect(h.attentionEvents.some((e) => e.sessionId === mainId && e.kind === 'permission')).toBe(
+      true,
+    )
+
+    // Answering the escalated card on main calls botWorkRequestAnswered and settles the card.
+    await h.sessions.respond(mainId, requestId, { optionId: 'allow-once' })
+    expect(h.answeredEscalated).toEqual([
+      { mainSessionId: mainId, requestId, answer: { optionId: 'allow-once' } },
+    ])
+    expect(h.sessions.summary(mainId).permissionCount).toBe(0)
+
+    // Forward the answer to the work session itself so its pending promise resolves cleanly.
+    await h.sessions.respondFromBot(workId, requestId, { optionId: 'allow-once' })
+    expect(await permPromise).toEqual({ optionId: 'allow-once' })
+    expect(
+      h.settledWorkPerms.some((s) => s.workSessionId === workId && s.requestId === requestId),
+    ).toBe(true)
+
+    // Copy as my session: creates a separate user-owned session while keeping original Bot-owned.
+    const copied = await h.sessions.copyBotWorkSession(workId)
+    expect(copied.id).not.toBe(workId)
+    expect(copied.origin).toBe('user')
+    expect(copied.bot).toBeNull()
+    expect(copied.projectPath).toBe(projectDir)
+    expect(h.sessions.summary(workId).origin).toBe('bot_work')
+    expect(h.sessions.summary(workId).bot?.botId).toBe(bot.id)
+    expect(() => h.sessions.assertUserWritable(copied.id)).not.toThrow()
+  })
+
+  it('allows project-side archive and unarchive of finished bot_work while blocking archive of running bot_work (#4449)', async () => {
+    const h = createSessionHarness()
+    await h.sessions.load()
+    const bot = makeBot()
+    const { sessionId: workId } = await h.sessions.createBotWorkSession({
+      projectPath: projectDir,
+      agentId: 'claude-code',
+      model: null,
+      prompt: 'Audit project dependencies',
+      title: 'Audit dependencies',
+      level: 'commands',
+      bot: {
+        botId: bot.id,
+        role: 'work',
+        botName: bot.name,
+        botHandle: bot.handle,
+        sourceKind: 'main',
+      },
+    })
+
+    // 运行中的 bot_work 既不可写，也不允许由用户在项目侧直接归档。
+    expect(h.sessions.summary(workId).status).toBe('running')
+    expect(() => h.sessions.assertUserWritable(workId)).toThrowError(HostError)
+    expect(() => h.sessions.assertUserArchivable(workId)).toThrowError(HostError)
+
+    // 轮次完成后变为 ready：依然保持对用户只读，但允许项目侧独立归档与恢复。
+    await vi.waitFor(() => expect(h.hasPendingPrompt()).toBe(true))
+    h.finishPrompt()
+    await vi.waitFor(() => expect(h.sessions.summary(workId).status).toBe('ready'))
+    expect(() => h.sessions.assertUserWritable(workId)).toThrowError(HostError)
+    expect(() => h.sessions.assertUserArchivable(workId)).not.toThrow()
+
+    await h.sessions.archive(workId, true)
+    const archived = h.sessions.summary(workId)
+    expect(archived.archivedAt).not.toBeNull()
+    expect(archived.origin).toBe('bot_work')
+    expect(archived.bot?.botId).toBe(bot.id)
+
+    await h.sessions.unarchive(workId)
+    const restored = h.sessions.summary(workId)
+    expect(restored.archivedAt).toBeNull()
+    expect(restored.origin).toBe('bot_work')
+    expect(restored.bot?.botId).toBe(bot.id)
+  })
+
+  it('blocks archiving bot_work while its Bot request is active and never registers Bot workspace on unarchive (#5016)', async () => {
+    const h = createSessionHarness()
+    await h.sessions.load()
+    const bot = makeBot()
+    const { sessionId: workId } = await h.sessions.createBotWorkSession({
+      projectPath: workspaceDir,
+      registerProject: false,
+      agentId: 'claude-code',
+      model: null,
+      prompt: 'Inspect Docker services via SSH',
+      title: 'Docker SSH check',
+      level: 'commands',
+      bot: {
+        botId: bot.id,
+        role: 'work',
+        botName: bot.name,
+        botHandle: bot.handle,
+        sourceKind: 'main',
+      },
+    })
+    expect(h.addedProjects).toEqual([])
+
+    await vi.waitFor(() => expect(h.hasPendingPrompt()).toBe(true))
+    h.finishPrompt()
+    await vi.waitFor(() => expect(h.sessions.summary(workId).status).toBe('ready'))
+
+    // Even when status is ready, an active BotRequest (e.g. waiting_user escalation) stays protected with archiveRunning.
+    h.setActiveWorkRequest(true)
+    expect(() => h.sessions.assertUserArchivable(workId)).toThrowError(HostError)
+    try {
+      h.sessions.assertUserArchivable(workId)
+    } catch (error) {
+      expect((error as HostError).code).toBe('restricted')
+      expect((error as HostError).message).not.toContain('read-only')
+    }
+
+    // Once the Bot request settles, archiving and unarchiving both work without adding the workspace as a sidebar project.
+    h.setActiveWorkRequest(false)
+    expect(() => h.sessions.assertUserArchivable(workId)).not.toThrow()
+    await h.sessions.archive(workId, true)
+    expect(h.sessions.summary(workId).archivedAt).not.toBeNull()
+
+    await h.sessions.unarchive(workId)
+    expect(h.sessions.summary(workId).archivedAt).toBeNull()
+    expect(h.addedProjects).toEqual([])
+  })
+
+  it('allows in-place retry of a failed bot_work turn, re-arms its BotRequest, and rejects non-failed bot_work retries (KR-115C3T)', async () => {
+    const h = createSessionHarness()
+    await h.sessions.load()
+
+    const botManager = new BotManager({
+      userDataPath: tmpDir,
+      platform: 'darwin',
+      homeDir: tmpDir,
+      hostName: () => 'Test Mac',
+      settings: makeSettings,
+      projects: () => [{ path: projectDir, name: 'project-app', missing: false, lastOpenedAt: 1 }],
+      agents: () => [fakeAgent('claude-code', 'Claude Code')],
+      sessions: {
+        createMainSession: (params) => h.sessions.createBotMainSession(params),
+        createWorkSession: (params) => h.sessions.createBotWorkSession(params),
+        sendMessage: async (sid, content) => {
+          await h.sessions.queue(sid, content)
+        },
+        readLatestReply: async () => 'Retried reply',
+        archiveSession: async (sid) => {
+          await h.sessions.archive(sid, true)
+        },
+        deleteSession: async (sid) => {
+          await h.sessions.delete(sid)
+        },
+        botRefOf: (sid) => h.sessions.botRefOf(sid),
+        countBotWorkSessions: () => 0,
+        isSessionRunning: (sid) => h.sessions.summary(sid).status === 'running',
+        refreshRelease: (sid) => h.sessions.refreshSessionRelease(sid),
+        upsertReceiptJob: () => {},
+        addHandoffEntry: () => null,
+        updateHandoffEntry: () => {},
+      },
+      emit: () => {},
+      log: () => {},
+      reportDebounceMs: 10,
+    })
+
+    try {
+      await botManager.load()
+      const bot = await botManager.create({
+        name: 'Dev',
+        handle: 'dev-retry',
+        agentId: 'claude-code',
+        grants: [{ kind: 'project', hostId: null, path: projectDir, level: 'commands' }],
+      })
+
+      const request = await botManager.dispatch({
+        botId: bot.id,
+        targetHostId: null,
+        projectPath: projectDir,
+        title: 'Run transient job',
+        prompt: 'Execute build',
+        source: { kind: 'main' },
+      })
+      const workId = request.sessionId!
+      await vi.waitFor(() => expect(h.hasPendingPrompt()).toBe(true))
+
+      // 1. Running bot_work: both assertUserWritable and assertUserRetryableBotWork reject.
+      expect(() => h.sessions.assertUserWritable(workId)).toThrowError(HostError)
+      await expect(h.sessions.assertUserRetryableBotWork(workId)).rejects.toMatchObject({
+        code: 'restricted',
+      })
+
+      // 2. Transient mid-turn error fails the turn and marks the BotRequest failed.
+      h.failPrompt(new Error('Transient network error'))
+      await vi.waitFor(() => expect(h.sessions.summary(workId).status).toBe('ready'))
+      await botManager.onLocalSessionUpdate({
+        sessionId: workId,
+        status: 'ready',
+        permissionCount: 0,
+        error: 'Transient network error',
+        lastTurnEndedAt: Date.now(),
+        lastTurnReason: 'failed',
+      })
+      const failedReq = (await botManager.workOf(bot.id)).find((r) => r.id === request.id)!
+      expect(failedReq.status).toBe('failed')
+      expect(failedReq.endedAt).not.toBeNull()
+      expect(failedReq.error).toContain('Transient network error')
+
+      // General writes remain blocked, but in-place retry is allowed.
+      expect(() => h.sessions.assertUserWritable(workId)).toThrowError(HostError)
+      await expect(h.sessions.assertUserRetryableBotWork(workId)).resolves.toBeUndefined()
+
+      // 3. Re-arm BotRequest and retry the failed turn in place.
+      const rearm = await botManager.rearmForRework(null, workId)
+      expect(rearm).not.toBeNull()
+      const rearmedReq = (await botManager.workOf(bot.id)).find((r) => r.id === request.id)!
+      expect(rearmedReq.status).toBe('running')
+      expect(rearmedReq.endedAt).toBeNull()
+      expect(rearmedReq.error).toBeNull()
+
+      const started = await h.sessions.retryBotWork(workId)
+      expect(started).toBe(true)
+      await vi.waitFor(() => expect(h.promptCallCount()).toBe(2))
+      await vi.waitFor(() => expect(h.hasPendingPrompt()).toBe(true))
+
+      // 4. Retried turn succeeds -> BotRequest transitions cleanly to delivered, and retry is now rejected again.
+      h.finishPrompt()
+      await vi.waitFor(() => expect(h.sessions.summary(workId).status).toBe('ready'))
+      await botManager.onLocalSessionUpdate({
+        sessionId: workId,
+        status: 'ready',
+        permissionCount: 0,
+        lastTurnEndedAt: Date.now(),
+        lastTurnReason: 'end_turn',
+      })
+      const deliveredReq = (await botManager.workOf(bot.id)).find((r) => r.id === request.id)!
+      expect(deliveredReq.status).toBe('delivered')
+      expect(deliveredReq.error).toBeNull()
+      await expect(h.sessions.assertUserRetryableBotWork(workId)).rejects.toMatchObject({
+        code: 'restricted',
+      })
+    } finally {
+      await botManager.dispose()
+    }
+  })
+
+  it('records device on settleBotWorkRequestEntry so late main-chat responses fail with ALREADY_ANSWERED and clears badge (#4603)', async () => {
+    const h = createSessionHarness()
+    await h.sessions.load()
+    const bot = makeBot()
+    const { sessionId: mainId } = await h.sessions.createBotMainSession({
+      bot,
+      workspaceDir,
+      workspaceScoped: true,
+      title: bot.name,
+    })
+    const { sessionId: workId } = await h.sessions.createBotWorkSession({
+      projectPath: projectDir,
+      agentId: 'claude-code',
+      model: null,
+      prompt: 'Run deploy script',
+      title: 'Deploy script',
+      level: 'commands',
+      bot: {
+        botId: bot.id,
+        role: 'work',
+        botName: bot.name,
+        botHandle: bot.handle,
+        sourceKind: 'routine',
+      },
+    })
+
+    const requestId = 'req-inline-sync-1'
+    await h.sessions.addBotWorkRequestEntry(mainId, {
+      kind: 'bot_work_request',
+      workSessionId: workId,
+      workSessionTitle: 'Deploy script',
+      workAgentId: 'claude-code',
+      workHostId: null,
+      workHostName: null,
+      toolTitle: 'Run deploy.sh',
+      toolKind: 'execute',
+      locations: [],
+      rawInput: './deploy.sh',
+      permission: { requestId, options: ALLOW_AND_DENY, risky: true },
+      permissionResult: null,
+    })
+    expect(h.sessions.summary(mainId).permissionCount).toBe(1)
+    expect(h.badgeCounts.at(-1)).toBe(1)
+
+    // 模拟在 bot_work 或其他设备就地审批后，反向结算主对话卡片并同步清空未审批角标。
+    const phone = { id: 'dev-phone', name: 'iPhone' }
+    expect(
+      h.sessions.settleBotWorkRequestEntry(mainId, requestId, {
+        optionId: 'allow-once',
+        kind: 'allow_once',
+        device: phone,
+      }),
+    ).toBe(true)
+    expect(h.sessions.summary(mainId).permissionCount).toBe(0)
+    expect(h.badgeCounts.at(-1)).toBe(0)
+
+    // 主对话/总览 Inbox 随后收到晚到的重复响应时，必须精准返回 ALREADY_ANSWERED 及抢先设备信息。
+    expect(() => h.sessions.respond(mainId, requestId, { optionId: 'allow-once' })).toThrowError(
+      expect.objectContaining({
+        code: 'not_found',
+        data: { reason: ALREADY_ANSWERED, device: phone },
+      }),
+    )
+
+    // 非用户审批结果（cancelled/withdrawn）不写入 answered，避免误报「已在其他设备处理」。
+    const withdrawnReq = 'req-withdrawn-1'
+    await h.sessions.addBotWorkRequestEntry(mainId, {
+      kind: 'bot_work_request',
+      workSessionId: workId,
+      workSessionTitle: 'Deploy script',
+      workAgentId: 'claude-code',
+      workHostId: null,
+      workHostName: null,
+      toolTitle: 'Run cleanup',
+      toolKind: 'execute',
+      locations: [],
+      permission: { requestId: withdrawnReq, options: ALLOW_AND_DENY, risky: true },
+      permissionResult: null,
+    })
+    expect(h.sessions.settleBotWorkRequestEntry(mainId, withdrawnReq, 'withdrawn')).toBe(true)
+    try {
+      await h.sessions.respond(mainId, withdrawnReq, { optionId: 'allow-once' })
+      expect.unreachable('withdrawn request should throw not_found')
+    } catch (error) {
+      expect(error).toBeInstanceOf(HostError)
+      expect((error as HostError).code).toBe('not_found')
+      expect((error as HostError).data).toBeUndefined()
+    }
+  })
+
+  it('enforces assertUserDeletable boundaries for bot_work: blocks running/unarchived, allows finished+archived (#4936)', async () => {
+    const h = createSessionHarness()
+    await h.sessions.load()
+    const bot = makeBot()
+    const { sessionId: workId } = await h.sessions.createBotWorkSession({
+      projectPath: projectDir,
+      agentId: 'claude-code',
+      model: null,
+      prompt: 'Audit repository',
+      title: 'Audit repository',
+      level: 'read',
+      bot: {
+        botId: bot.id,
+        role: 'work',
+        botName: bot.name,
+        botHandle: bot.handle,
+        sourceKind: 'main',
+      },
+    })
+
+    // 1. Running bot_work session is blocked by assertUserDeletable.
+    await vi.waitFor(() => expect(h.hasPendingPrompt()).toBe(true))
+    expect(() => h.sessions.assertUserDeletable(workId)).toThrowError(HostError)
+
+    // 2. Finished but unarchived bot_work session stays read-only and blocked.
+    h.finishPrompt()
+    await vi.waitFor(() => expect(h.sessions.summary(workId).status).toBe('ready'))
+    expect(() => h.sessions.assertUserDeletable(workId)).toThrowError(HostError)
+
+    // 3. Archived bot_work session still linked to an unfinished BotRequest stays blocked.
+    await h.sessions.archive(workId, true)
+    h.setUnfinishedWorkSession(true)
+    expect(() => h.sessions.assertUserDeletable(workId)).toThrowError(HostError)
+
+    // 4. Finished + archived bot_work session is deletable while remaining non-writable for other mutations.
+    h.setUnfinishedWorkSession(false)
+    expect(() => h.sessions.assertUserWritable(workId)).toThrowError(HostError)
+    expect(() => h.sessions.assertUserDeletable(workId)).not.toThrow()
+
+    await h.sessions.delete(workId)
+    expect(h.sessions.has(workId)).toBe(false)
+  })
+})
+
+describe('BotManager work-request routing, escalation, and copyAsMySession (#3901)', () => {
+  let tmpDir: string
+  const managers: BotManager[] = []
+
+  beforeEach(async () => {
+    tmpDir = await mkdtemp(path.join(tmpdir(), 'kettu-bot-mgr-3901-'))
+  })
+
+  afterEach(async () => {
+    for (const m of managers.splice(0)) await m.dispose()
+    await rm(tmpDir, { recursive: true, force: true })
+  })
+
+  function createManagerHarness() {
+    let seq = 1
+    let clock = 1_765_000_000_000
+    const sent: Array<{ sessionId: string; text: string; kettu?: true }> = []
+    const addedCards: Array<{
+      mainSessionId: string
+      entryId: string
+      entry: Omit<BotWorkRequestEntry, 'id' | 'after'>
+    }> = []
+    const settledCards: Array<{
+      mainSessionId: string
+      requestId: string
+      result: NonNullable<ToolEntry['permissionResult']>
+    }> = []
+    const forwardedAnswers: Array<{
+      sessionId: string
+      requestId: string
+      answer: BotWorkPermissionAnswer
+    }> = []
+    const copiedCalls: string[] = []
+    const stoppedCalls: string[] = []
+    const deletedWorkSessions: string[] = []
+    const activeWorkSessions = new Set<string>()
+    const emittedEvents: HostEvent[] = []
+    const remoteCalls: Array<{ kind: string; hostId?: string; sessionId?: string }> = []
+
+    const bridge: BotSessionBridge = {
+      createMainSession: vi.fn(async () => ({ sessionId: `main-${seq++}` })),
+      createWorkSession: vi.fn(async () => ({ sessionId: `work-${seq++}`, branch: 'feat/test' })),
+      sendMessage: vi.fn(async (sessionId, content, options) => {
+        const text = content
+          .map((c: { type: string; text?: string }) => (c.type === 'text' ? (c.text ?? '') : ''))
+          .join('\n')
+        sent.push({ sessionId, text, kettu: options?.kettu })
+      }),
+      readLatestReply: vi.fn(async () => 'Finished cleanly'),
+      archiveSession: vi.fn(async () => {}),
+      deleteSession: vi.fn(async (sessionId) => {
+        deletedWorkSessions.push(sessionId)
+      }),
+      deleteBotWorkSession: vi.fn(async (sessionId) => {
+        deletedWorkSessions.push(sessionId)
+      }),
+      isWorkSessionActive: (sessionId) => activeWorkSessions.has(sessionId),
+      stopSession: vi.fn(async (sessionId) => {
+        stoppedCalls.push(sessionId)
+      }),
+      countBotWorkSessions: () => 0,
+      countBotMainSessions: () => 1,
+      isBotMainNonEmpty: () => true,
+      isSessionRunning: () => false,
+      isSessionInFront: () => false,
+      markRead: vi.fn(),
+      upsertReceiptJob: vi.fn(),
+      addHandoffEntry: vi.fn(() => `handoff-${seq++}`),
+      updateHandoffEntry: vi.fn(),
+      copyBotWorkSession: vi.fn(async (sessionId): Promise<SessionSummary> => {
+        copiedCalls.push(sessionId)
+        return {
+          id: `copy-of-${sessionId}`,
+          agentId: 'claude-code',
+          projectPath: '/Users/dev/app',
+          scratch: false,
+          title: 'Copied work',
+          status: 'closed',
+          attention: 'none',
+          permissionCount: 0,
+          createdAt: clock,
+          updatedAt: clock,
+          parentId: null,
+          origin: 'user',
+          routine: null,
+          description: null,
+          missing: false,
+          branch: null,
+          pr: null,
+          cache: null,
+          model: null,
+          pinnedAt: null,
+          archivedAt: null,
+          acpSessionId: null,
+        }
+      }),
+      addBotWorkRequestEntry: vi.fn(async (mainSessionId, entry) => {
+        const entryId = `escalated-card-${seq++}`
+        addedCards.push({ mainSessionId, entryId, entry })
+        return entryId
+      }),
+      settleBotWorkRequestEntry: vi.fn((mainSessionId, requestId, result) => {
+        settledCards.push({ mainSessionId, requestId, result })
+        return true
+      }),
+      respondWorkPermission: vi.fn(
+        async (
+          sessionId: string,
+          requestId: string,
+          answer: BotWorkPermissionAnswer,
+        ): Promise<NonNullable<ToolEntry['permissionResult']>> => {
+          forwardedAnswers.push({ sessionId, requestId, answer })
+          if ('optionId' in answer) {
+            return {
+              optionId: answer.optionId,
+              kind: answer.optionId.includes('reject') ? 'reject_once' : 'allow_once',
+            }
+          }
+          return { optionId: 'answer', kind: 'allow_once' }
+        },
+      ),
+    }
+
+    const manager = new BotManager({
+      userDataPath: tmpDir,
+      platform: 'darwin',
+      hostName: () => 'MacBook Pro',
+      settings: () => makeSettings(),
+      projects: () => [{ path: '/Users/dev/app', name: 'app', missing: false, lastOpenedAt: 1 }],
+      agents: () => [fakeAgent('claude-code', 'Claude Code')],
+      sessions: bridge,
+      emit: (event) => {
+        emittedEvents.push(event)
+      },
+      remote: async (call) => {
+        remoteCalls.push(call as { kind: string; hostId?: string; sessionId?: string })
+        if (call.kind === 'delete_session') return { ok: true, data: null }
+        return { ok: false, code: 'failed', message: 'unhandled' }
+      },
+      now: () => ++clock,
+      reportDebounceMs: 10,
+      log: () => {},
+    })
+    managers.push(manager)
+    return {
+      manager,
+      bridge,
+      sent,
+      addedCards,
+      settledCards,
+      forwardedAnswers,
+      copiedCalls,
+      stoppedCalls,
+      deletedWorkSessions,
+      activeWorkSessions,
+      emittedEvents,
+      remoteCalls,
+    }
+  }
+
+  it('wakes the Bot for questions, refuses self-approval on requiresUser, escalates and forwards user answers, and auto-escalates when Bot turn ends', async () => {
+    const h = createManagerHarness()
+    await h.manager.load()
+    const bot = await h.manager.create({
+      name: 'Dev',
+      handle: 'dev',
+      agentId: 'claude-code',
+      grants: [{ kind: 'project', hostId: null, path: '/Users/dev/app', level: 'commands' }],
+    })
+    const { sessionId: mainId } = await h.manager.sendMain({ botId: bot.id, text: 'Start' })
+    const work = await h.manager.dispatch({
+      botId: bot.id,
+      targetHostId: null,
+      projectPath: '/Users/dev/app',
+      title: 'Release prep',
+      prompt: 'Prepare release',
+    })
+    const workSessionId = work.sessionId!
+
+    // 1. Non-user-required question keeps request 'running', wakes Bot, and allows Bot to answer.
+    const questionSnap = makePermissionSnapshot({
+      workSessionId,
+      botId: bot.id,
+      requestId: 'req-q-1',
+      toolTitle: 'Clarify version bump',
+      reason: 'question',
+      requiresUser: false,
+      permission: {
+        requestId: 'req-q-1',
+        options: ALLOW_AND_DENY,
+        questions: [
+          {
+            question: 'Minor or patch bump?',
+            header: 'Version',
+            options: [
+              { label: 'Patch', description: 'Bug fixes' },
+              { label: 'Minor', description: 'Features' },
+            ],
+            multiSelect: false,
+            allowsText: false,
+            secret: false,
+          },
+        ],
+      },
+    })
+    await h.manager.onWorkPermissionRequested(questionSnap)
+    expect((await h.manager.workOf(bot.id)).find((r) => r.id === work.id)?.status).toBe('running')
+    expect(h.sent.some((m) => m.sessionId === mainId && m.text.includes('req-q-1'))).toBe(true)
+
+    await h.manager.answerWorkRequestFromBot({
+      botId: bot.id,
+      workSessionId,
+      requestId: 'req-q-1',
+      answer: { answers: [{ question: 0, choices: [0] }] },
+    })
+    expect(h.forwardedAnswers).toEqual([
+      {
+        sessionId: workSessionId,
+        requestId: 'req-q-1',
+        answer: { answers: [{ question: 0, choices: [0] }] },
+      },
+    ])
+
+    // 2. Risky permission (requiresUser: true): Bot CANNOT self-approve, CAN reject, or CAN escalate.
+    const riskySnap = makePermissionSnapshot({
+      workSessionId,
+      botId: bot.id,
+      requestId: 'req-risk-1',
+      toolTitle: 'git push --force',
+      reason: 'risky',
+      requiresUser: true,
+    })
+    await h.manager.onWorkPermissionRequested(riskySnap)
+
+    await expect(
+      h.manager.answerWorkRequestFromBot({
+        botId: bot.id,
+        workSessionId,
+        requestId: 'req-risk-1',
+        answer: { optionId: 'allow-once' },
+      }),
+    ).rejects.toMatchObject({ code: 'restricted' })
+    expect(h.forwardedAnswers).toHaveLength(1)
+
+    // Escalate to user: adds bot_work_request card in main chat and sets waiting_user + waitingTitle.
+    const escalated = await h.manager.escalateWorkRequestFromBot({
+      botId: bot.id,
+      workSessionId,
+      requestId: 'req-risk-1',
+      title: 'Force push release branch',
+      reason: 'Rewrites remote history',
+    })
+    expect(h.addedCards).toHaveLength(1)
+    expect(escalated.entryId).toBe(h.addedCards[0]!.entryId)
+    const waitingReq = (await h.manager.workOf(bot.id)).find((r) => r.id === work.id)!
+    expect(waitingReq.status).toBe('waiting_user')
+    expect(waitingReq.waitingTitle).toBe('Force push release branch')
+    expect(waitingReq.escalatedEntryId).toBe(escalated.entryId)
+    expect((await h.manager.get(bot.id)).needsYouCount).toBe(1)
+
+    // User answers escalated card in main chat -> forwards answer, settles card, returns work to running.
+    await h.manager.answerEscalatedWorkRequest(mainId, 'req-risk-1', { optionId: 'allow-once' })
+    expect(h.forwardedAnswers).toHaveLength(2)
+    expect(h.forwardedAnswers[1]).toEqual({
+      sessionId: workSessionId,
+      requestId: 'req-risk-1',
+      answer: { optionId: 'allow-once' },
+    })
+    expect(h.settledCards).toHaveLength(1)
+    const resumedReq = (await h.manager.workOf(bot.id)).find((r) => r.id === work.id)!
+    expect(resumedReq.status).toBe('running')
+    expect(resumedReq.waitingTitle).toBeNull()
+    expect(resumedReq.escalatedEntryId).toBeNull()
+
+    // 3. Safety net: if Bot finishes main turn without answering or escalating, Kettu auto-escalates.
+    const droppedSnap = makePermissionSnapshot({
+      workSessionId,
+      botId: bot.id,
+      requestId: 'req-drop-1',
+      toolTitle: 'Delete staging bucket',
+      reason: 'above_grant',
+      requiresUser: true,
+    })
+    await h.manager.onWorkPermissionRequested(droppedSnap)
+    expect((await h.manager.workOf(bot.id)).find((r) => r.id === work.id)?.status).toBe('running')
+    await h.manager.onLocalSessionUpdate({
+      sessionId: mainId,
+      status: 'ready',
+      permissionCount: 0,
+    })
+    await vi.waitFor(() => expect(h.addedCards).toHaveLength(2))
+    const autoEscalated = (await h.manager.workOf(bot.id)).find((r) => r.id === work.id)!
+    expect(autoEscalated.status).toBe('waiting_user')
+    expect(autoEscalated.waitingTitle).toBe('Delete staging bucket')
+
+    // 4. Bot rejection is permitted even when requiresUser is true.
+    const rejectSnap = makePermissionSnapshot({
+      workSessionId,
+      botId: bot.id,
+      requestId: 'req-rej-1',
+      toolTitle: 'Publish npm package',
+      reason: 'outside_scope',
+      requiresUser: true,
+    })
+    await h.manager.onWorkPermissionRequested(rejectSnap)
+    await h.manager.answerWorkRequestFromBot({
+      botId: bot.id,
+      workSessionId,
+      requestId: 'req-rej-1',
+      answer: { optionId: 'reject-once' },
+    })
+    expect(h.forwardedAnswers.at(-1)).toEqual({
+      sessionId: workSessionId,
+      requestId: 'req-rej-1',
+      answer: { optionId: 'reject-once' },
+    })
+
+    // 5. copyAsMySession stops the active request, settles pending cards, keeps original in Bot ledger, and returns user copy.
+    const copyRes = await h.manager.copyAsMySession(workSessionId)
+    expect(h.copiedCalls).toEqual([workSessionId])
+    expect(copyRes.session.origin).toBe('user')
+    expect(copyRes.hostId).toBeNull()
+    const afterCopy = (await h.manager.workOf(bot.id)).find((r) => r.id === work.id)!
+    expect(afterCopy.status).toBe('cancelled')
+    expect(afterCopy.sessionId).toBe(workSessionId)
+  })
+
+  it('auto-escalates immediately without waking when the Bot is paused', async () => {
+    const h = createManagerHarness()
+    await h.manager.load()
+    const bot = await h.manager.create({
+      name: 'Dev',
+      handle: 'dev',
+      agentId: 'claude-code',
+      grants: [{ kind: 'project', hostId: null, path: '/Users/dev/app', level: 'commands' }],
+    })
+    await h.manager.sendMain({ botId: bot.id, text: 'Start' })
+    const work = await h.manager.dispatch({
+      botId: bot.id,
+      targetHostId: null,
+      projectPath: '/Users/dev/app',
+      title: 'Paused task',
+      prompt: 'Work',
+    })
+    await h.manager.setPaused(bot.id, true)
+    const sentBefore = h.sent.length
+
+    await h.manager.onWorkPermissionRequested(
+      makePermissionSnapshot({
+        workSessionId: work.sessionId!,
+        botId: bot.id,
+        requestId: 'req-paused-1',
+        toolTitle: 'Need approval while paused',
+      }),
+    )
+    expect(h.sent).toHaveLength(sentBefore)
+    expect(h.addedCards).toHaveLength(1)
+    expect((await h.manager.workOf(bot.id)).find((r) => r.id === work.id)?.status).toBe(
+      'waiting_user',
+    )
+  })
+
+  it('answers escalated work requests inline from bot_work, syncs bot_main and badges, and guards concurrent races (#4603)', async () => {
+    const h = createManagerHarness()
+    await h.manager.load()
+    const bot = await h.manager.create({
+      name: 'Dev',
+      handle: 'dev',
+      agentId: 'claude-code',
+      grants: [{ kind: 'project', hostId: null, path: '/Users/dev/app', level: 'commands' }],
+    })
+    const { sessionId: mainId } = await h.manager.sendMain({ botId: bot.id, text: 'Start' })
+    const work = await h.manager.dispatch({
+      botId: bot.id,
+      targetHostId: null,
+      projectPath: '/Users/dev/app',
+      title: 'Scheduled migration',
+      prompt: 'Run migration',
+    })
+    const workSessionId = work.sessionId!
+
+    // 1. 已上报给用户的请求：从 bot_work 会话内直接就地审批，双向结算 bot_main 并清零 needsYouCount。
+    await h.manager.onWorkPermissionRequested(
+      makePermissionSnapshot({
+        workSessionId,
+        botId: bot.id,
+        requestId: 'req-inline-1',
+        toolTitle: 'Run db:migrate',
+        reason: 'risky',
+        requiresUser: true,
+      }),
+    )
+    await h.manager.escalateWorkRequestFromBot({
+      botId: bot.id,
+      workSessionId,
+      requestId: 'req-inline-1',
+    })
+    expect((await h.manager.get(bot.id)).needsYouCount).toBe(1)
+
+    const inlineRes = await h.manager.answerWorkPermissionFromUser(workSessionId, 'req-inline-1', {
+      optionId: 'allow-once',
+    })
+    expect(inlineRes).toMatchObject({ optionId: 'allow-once', kind: 'allow_once' })
+    expect(h.forwardedAnswers).toEqual([
+      { sessionId: workSessionId, requestId: 'req-inline-1', answer: { optionId: 'allow-once' } },
+    ])
+    expect(h.settledCards).toEqual([
+      {
+        mainSessionId: mainId,
+        requestId: 'req-inline-1',
+        result: { optionId: 'allow-once', kind: 'allow_once' },
+      },
+    ])
+    const resumed = (await h.manager.workOf(bot.id)).find((r) => r.id === work.id)!
+    expect(resumed.status).toBe('running')
+    expect(resumed.escalatedEntryId).toBeNull()
+    expect(resumed.escalatedSessionId).toBeNull()
+    expect((await h.manager.get(bot.id)).needsYouCount).toBe(0)
+
+    // 2. 并发竞态幂等保护：bot_work 与 bot_main 同时提交时只执行一次转发，后到者立即收到 ALREADY_ANSWERED。
+    await h.manager.onWorkPermissionRequested(
+      makePermissionSnapshot({
+        workSessionId,
+        botId: bot.id,
+        requestId: 'req-race-1',
+        toolTitle: 'Run publish',
+        reason: 'risky',
+        requiresUser: true,
+      }),
+    )
+    await h.manager.escalateWorkRequestFromBot({
+      botId: bot.id,
+      workSessionId,
+      requestId: 'req-race-1',
+    })
+
+    let releaseForward: (() => void) | null = null
+    const origRespond = h.bridge.respondWorkPermission!
+    h.bridge.respondWorkPermission = vi.fn(async (sid, rid, ans, dev) => {
+      await new Promise<void>((resolve) => {
+        releaseForward = resolve
+      })
+      return origRespond(sid, rid, ans, dev)
+    })
+
+    const desktopDevice = { id: 'dev-mac', name: 'MacBook Pro' }
+    const phoneDevice = { id: 'dev-ios', name: 'iPhone' }
+    const first = h.manager.answerWorkPermissionFromUser(
+      workSessionId,
+      'req-race-1',
+      { optionId: 'allow-once' },
+      desktopDevice,
+    )
+    await expect(
+      h.manager.answerEscalatedWorkRequest(
+        mainId,
+        'req-race-1',
+        { optionId: 'reject-once' },
+        phoneDevice,
+      ),
+    ).rejects.toMatchObject({
+      code: 'not_found',
+      data: { reason: ALREADY_ANSWERED, device: desktopDevice },
+    })
+    await vi.waitFor(() => expect(releaseForward).not.toBeNull())
+    releaseForward!()
+    await expect(first).resolves.toMatchObject({ optionId: 'allow-once', kind: 'allow_once' })
+    expect(h.bridge.respondWorkPermission).toHaveBeenCalledTimes(1)
+    h.bridge.respondWorkPermission = origRespond
+
+    // 3. 尚未上报（Bot 正在自主处理中）时用户直接从 bot_work 响应，同样安全放行并移除追踪，防止 Bot 重复答复。
+    await h.manager.onWorkPermissionRequested(
+      makePermissionSnapshot({
+        workSessionId,
+        botId: bot.id,
+        requestId: 'req-handling-1',
+        toolTitle: 'Clarify option',
+        reason: 'question',
+        requiresUser: false,
+      }),
+    )
+    const directRes = await h.manager.answerWorkPermissionFromUser(
+      workSessionId,
+      'req-handling-1',
+      { optionId: 'allow-once' },
+    )
+    expect(directRes).toMatchObject({ optionId: 'allow-once', kind: 'allow_once' })
+    await expect(
+      h.manager.answerWorkRequestFromBot({
+        botId: bot.id,
+        workSessionId,
+        requestId: 'req-handling-1',
+        answer: { optionId: 'reject-once' },
+      }),
+    ).rejects.toMatchObject({ code: 'not_found' })
+
+    // 4. 本机未追踪的请求返回 null，交由会话层兜底处理。
+    await expect(
+      h.manager.answerWorkPermissionFromUser(workSessionId, 'req-unknown', {
+        optionId: 'allow-once',
+      }),
+    ).resolves.toBeNull()
+  })
+
+  it('protects running work records and links deletion between Bot work records and sessions (#4936)', async () => {
+    const h = createManagerHarness()
+    await h.manager.load()
+    const bot = await h.manager.create({
+      name: 'Yunxiao Reviewer',
+      handle: 'yunxiao',
+      agentId: 'claude-code',
+      grants: [{ kind: 'computer', hostId: null, level: 'commands' }],
+      roleMarkdown: '# Reviewer',
+    })
+
+    // Seed requests covering running, superseded retry chain, local ended, and remote ended work.
+    const runningReq: BotRequest = {
+      id: 'req-running',
+      botId: bot.id,
+      title: 'Running review',
+      prompt: 'Review PR #10',
+      source: { kind: 'main' },
+      targetHostId: null,
+      targetHostName: 'MacBook Pro',
+      targetPlatform: 'darwin',
+      projectPath: '/Users/dev/app',
+      projectName: 'app',
+      agentId: 'claude-code',
+      model: null,
+      scope: { level: 'commands', web: true },
+      worktree: false,
+      branch: null,
+      sessionId: 'work-running',
+      status: 'running',
+      summary: null,
+      error: null,
+      dedupKey: null,
+      createdAt: 1_765_000_000_000,
+      updatedAt: 1_765_000_000_100,
+      startedAt: 1_765_000_000_050,
+      endedAt: null,
+      archivedAt: null,
+    }
+    const attempt1: BotRequest = {
+      ...runningReq,
+      id: 'req-a1',
+      title: 'Retryable review',
+      sessionId: 'work-a1',
+      status: 'failed',
+      error: 'Timeout',
+      endedAt: 1_765_000_000_200,
+      archivedAt: 1_765_000_000_250,
+      supersededBy: 'req-a2',
+    }
+    const attempt2: BotRequest = {
+      ...runningReq,
+      id: 'req-a2',
+      title: 'Retryable review',
+      taskId: 'req-a1',
+      attempt: 2,
+      sessionId: 'work-a2',
+      status: 'delivered',
+      summary: 'Done',
+      endedAt: 1_765_000_000_400,
+      archivedAt: 1_765_000_000_450,
+    }
+    const remoteEnded: BotRequest = {
+      ...runningReq,
+      id: 'req-remote',
+      title: 'Remote check',
+      targetHostId: 'host-linux',
+      targetHostName: 'Linux Box',
+      sessionId: 'work-remote-1',
+      status: 'cancelled',
+      endedAt: 1_765_000_000_500,
+      archivedAt: 1_765_000_000_550,
+    }
+    const archivedForSessionDelete: BotRequest = {
+      ...runningReq,
+      id: 'req-from-archive',
+      title: 'Deleted from archive page',
+      sessionId: 'work-from-archive',
+      status: 'delivered',
+      endedAt: 1_765_000_000_600,
+      archivedAt: 1_765_000_000_650,
+    }
+    const remoteForEventDelete: BotRequest = {
+      ...runningReq,
+      id: 'req-remote-event',
+      title: 'Deleted on remote archive page',
+      targetHostId: 'host-linux',
+      targetHostName: 'Linux Box',
+      sessionId: 'work-remote-2',
+      status: 'expired',
+      endedAt: 1_765_000_000_700,
+      archivedAt: 1_765_000_000_750,
+    }
+
+    const reqMap = (h.manager as unknown as { requests: Map<string, BotRequest> }).requests
+    for (const r of [
+      runningReq,
+      attempt1,
+      attempt2,
+      remoteEnded,
+      archivedForSessionDelete,
+      remoteForEventDelete,
+    ]) {
+      reqMap.set(r.id, r)
+    }
+
+    // 1. Running request is strictly protected (even if mixed in a batch with ended records).
+    expect(h.manager.hasUnfinishedRequestForWorkSession('work-running')).toBe(true)
+    expect(h.manager.hasUnfinishedRequestForWorkSession('work-a2')).toBe(false)
+    await expect(h.manager.deleteRequests(['req-running'])).rejects.toMatchObject({
+      code: 'restricted',
+    })
+    await expect(h.manager.deleteRequests(['req-a2', 'req-running'])).rejects.toMatchObject({
+      code: 'restricted',
+    })
+    expect(reqMap.has('req-a2')).toBe(true)
+    expect(h.deletedWorkSessions).toEqual([])
+
+    // 2. Ended record whose local session is still active is also rejected.
+    h.activeWorkSessions.add('work-a2')
+    await expect(h.manager.deleteRequests(['req-a2'])).rejects.toMatchObject({
+      code: 'restricted',
+    })
+    h.activeWorkSessions.delete('work-a2')
+
+    // 3. Batch deleting ended local (retry chain) + remote records removes all attempts & sessions.
+    h.emittedEvents.length = 0
+    const res = await h.manager.deleteRequests(['req-a2', 'req-remote'])
+    expect(new Set(res.deletedRequestIds)).toEqual(new Set(['req-a1', 'req-a2', 'req-remote']))
+    expect(new Set(res.deletedSessionIds)).toEqual(new Set(['work-a1', 'work-a2', 'work-remote-1']))
+    expect(new Set(h.deletedWorkSessions)).toEqual(new Set(['work-a1', 'work-a2']))
+    expect(
+      h.remoteCalls.some(
+        (c) =>
+          c.kind === 'delete_session' &&
+          c.hostId === 'host-linux' &&
+          c.sessionId === 'work-remote-1',
+      ),
+    ).toBe(true)
+    expect(
+      h.emittedEvents.some(
+        (e) =>
+          e.type === 'bot.requestsRemoved' &&
+          e.botId === bot.id &&
+          e.requestIds.includes('req-a1') &&
+          e.requestIds.includes('req-a2') &&
+          e.requestIds.includes('req-remote'),
+      ),
+    ).toBe(true)
+
+    // 4. Direct deletion of an archived work session removes its linked BotRequest cleanly.
+    const removedLocal = await h.manager.removeEndedRequestsForSession(null, 'work-from-archive')
+    expect(removedLocal).toEqual(['req-from-archive'])
+    expect(reqMap.has('req-from-archive')).toBe(false)
+
+    // 5. Remote session_removed event removes the linked ended remote BotRequest.
+    await h.manager.onRemoteEvent({
+      kind: 'session_removed',
+      hostId: 'host-linux',
+      sessionId: 'work-remote-2',
+    })
+    expect(reqMap.has('req-remote-event')).toBe(false)
+
+    // 6. Unexpected removal of a running session marks it failed instead of deleting the record.
+    await h.manager.onLocalSessionRemoved('work-running')
+    const failedRunning = reqMap.get('req-running')
+    expect(failedRunning).toBeDefined()
+    expect(failedRunning?.status).toBe('failed')
+
+    // 7. Deletion persists across reload from disk.
+    const reloaded = new BotManager({
+      userDataPath: tmpDir,
+      platform: 'darwin',
+      hostName: () => 'MacBook Pro',
+      settings: () => makeSettings(),
+      projects: () => [{ path: '/Users/dev/app', name: 'app', missing: false, lastOpenedAt: 1 }],
+      agents: () => [fakeAgent('claude-code', 'Claude Code')],
+      sessions: h.bridge,
+      emit: () => {},
+      log: () => {},
+    })
+    managers.push(reloaded)
+    const persisted = await reloaded.workOf(bot.id)
+    expect(persisted.map((r) => r.id)).toEqual(['req-running'])
+  })
+
+  it('clears supersededBy when deleting only the latest attempt session while an earlier attempt still owns its own session (#4936)', async () => {
+    const h = createManagerHarness()
+    await h.manager.load()
+    const bot = await h.manager.create({
+      name: 'Attempt Keeper',
+      handle: 'keeper',
+      agentId: 'claude-code',
+      grants: [{ kind: 'computer', hostId: null, level: 'read' }],
+      roleMarkdown: '# Keeper',
+    })
+    const base: BotRequest = {
+      id: 'req-k1',
+      botId: bot.id,
+      title: 'Two-session retry',
+      prompt: 'Check logs',
+      source: { kind: 'main' },
+      targetHostId: null,
+      targetHostName: 'MacBook Pro',
+      targetPlatform: 'darwin',
+      projectPath: '/Users/dev/app',
+      projectName: 'app',
+      agentId: 'claude-code',
+      model: null,
+      scope: { level: 'read', web: true },
+      worktree: false,
+      branch: null,
+      sessionId: 'work-k1',
+      status: 'failed',
+      summary: null,
+      error: 'Err',
+      dedupKey: null,
+      createdAt: 1_765_000_000_000,
+      updatedAt: 1_765_000_000_100,
+      startedAt: 1_765_000_000_050,
+      endedAt: 1_765_000_000_100,
+      archivedAt: 1_765_000_000_120,
+      supersededBy: 'req-k2',
+    }
+    const latest: BotRequest = {
+      ...base,
+      id: 'req-k2',
+      taskId: 'req-k1',
+      attempt: 2,
+      sessionId: 'work-k2',
+      status: 'delivered',
+      error: null,
+      supersededBy: undefined,
+    }
+    const reqMap = (h.manager as unknown as { requests: Map<string, BotRequest> }).requests
+    reqMap.set(base.id, base)
+    reqMap.set(latest.id, latest)
+
+    const removed = await h.manager.removeEndedRequestsForSession(null, 'work-k2')
+    expect(removed).toEqual(['req-k2'])
+    expect(reqMap.has('req-k2')).toBe(false)
+    expect(reqMap.get('req-k1')?.supersededBy).toBeUndefined()
+  })
+})
+
+describe('BotTools work-request MCP tools and shared schema (#3901)', () => {
+  it('exposes answer_work_request and escalate_work_request only to bot_main sessions and validates arguments', async () => {
+    const bot = makeBotView({ mainSessionId: 'main-1' })
+    const answerWorkRequest = vi.fn(async () => ({ message: 'Answered' }))
+    const escalateWorkRequest = vi.fn(async () => ({ entryId: 'card-1', title: 'Approve deploy' }))
+    const deps: BotToolsDeps = {
+      list: async () => ({ bots: [bot], requests: [], channels: [] }),
+      get: async () => bot,
+      findByHandle: () => bot,
+      create: async () => bot,
+      update: async () => bot,
+      delete: async () => undefined,
+      workOf: async () => [],
+      handoff: vi.fn(),
+      countSessions: () => 0,
+      allowAgentHandoff: () => true,
+      botIdOfSession: (sid) => (sid === 'main-1' ? bot.id : null),
+      sessionAgent: () => 'claude-code',
+      agents: () => [fakeAgent('claude-code', 'Claude Code')],
+      ask: () => null,
+      settle: () => {},
+      answerWorkRequest,
+      escalateWorkRequest,
+    }
+    const tools = new BotTools(deps)
+
+    const userToolNames = botToolsForRole({ origin: 'user', isDerived: false }).map((t) => t.name)
+    const workToolNames = botToolsForRole({ origin: 'bot_work', isDerived: false }).map(
+      (t) => t.name,
+    )
+    const botToolNames = botToolsForRole({ origin: 'bot_main', isDerived: false }).map(
+      (t) => t.name,
+    )
+    expect(userToolNames).not.toContain(ANSWER_WORK_REQUEST)
+    expect(userToolNames).not.toContain(ESCALATE_WORK_REQUEST)
+    expect(workToolNames).not.toContain(ANSWER_WORK_REQUEST)
+    expect(workToolNames).not.toContain(ESCALATE_WORK_REQUEST)
+    expect(botToolNames).toContain(ANSWER_WORK_REQUEST)
+    expect(botToolNames).toContain(ESCALATE_WORK_REQUEST)
+
+    // Non-Bot callers are refused.
+    const refused = await tools.call(
+      { sessionId: 'user-1', project: '/repo' },
+      ESCALATE_WORK_REQUEST,
+      {
+        sessionId: 'work-1',
+        requestId: 'req-1',
+      },
+    )
+    expect(refused.isError).toBe(true)
+
+    // Missing answer fields are rejected.
+    const invalidAnswer = await tools.call(
+      { sessionId: 'main-1', project: '/bot' },
+      ANSWER_WORK_REQUEST,
+      { sessionId: 'work-1', requestId: 'req-1' },
+    )
+    expect(invalidAnswer.isError).toBe(true)
+
+    // Valid calls forward cleanly with caller's botId.
+    const okAnswer = await tools.call(
+      { sessionId: 'main-1', project: '/bot' },
+      ANSWER_WORK_REQUEST,
+      {
+        sessionId: 'work-1',
+        requestId: 'req-1',
+        optionId: 'reject-once',
+        note: 'Not needed',
+      },
+    )
+    expect(okAnswer.isError).toBeUndefined()
+    expect(answerWorkRequest).toHaveBeenCalledWith({
+      botId: bot.id,
+      workSessionId: 'work-1',
+      requestId: 'req-1',
+      answer: { optionId: 'reject-once', note: 'Not needed' },
+    })
+
+    const okEscalate = await tools.call(
+      { sessionId: 'main-1', project: '/bot' },
+      ESCALATE_WORK_REQUEST,
+      {
+        sessionId: 'work-1',
+        requestId: 'req-1',
+        title: 'Approve deploy',
+        reason: 'Production release',
+      },
+    )
+    expect(okEscalate.isError).toBeUndefined()
+    expect(escalateWorkRequest).toHaveBeenCalledWith({
+      botId: bot.id,
+      workSessionId: 'work-1',
+      requestId: 'req-1',
+      title: 'Approve deploy',
+      reason: 'Production release',
+    })
+  })
+
+  it('validates bot_work_request thread entries in isThreadEntry', () => {
+    const entry: BotWorkRequestEntry = {
+      kind: 'bot_work_request',
+      id: 'e-1',
+      workSessionId: 'work-1',
+      workSessionTitle: 'Fix auth',
+      workAgentId: 'claude-code',
+      workHostId: null,
+      workHostName: null,
+      toolTitle: 'Run migration',
+      toolKind: 'execute',
+      locations: [{ path: '/repo/db.sql' }],
+      rawInput: 'pnpm migrate',
+      permission: { requestId: 'req-1', options: ALLOW_AND_DENY, risky: true },
+      permissionResult: null,
+      after: null,
+    }
+    expect(isThreadEntry(entry)).toBe(true)
+    expect(isThreadEntry({ ...entry, workAgentId: 'not-real' })).toBe(false)
+  })
+
+  it('resolves bot_work inline approval display and cross-host response routing (#4603)', () => {
+    const makeReq = (overrides: Partial<BotRequest>): BotRequest =>
+      ({
+        id: 'req-1',
+        botId: 'bot-1',
+        title: 'Run task',
+        prompt: 'Do work',
+        targetHostId: null,
+        targetHostName: 'Mac',
+        targetPlatform: 'darwin',
+        projectPath: '/repo',
+        projectName: 'repo',
+        agentId: 'claude-code',
+        model: null,
+        scope: { level: 'commands' },
+        level: 'commands',
+        worktree: false,
+        sessionId: 'work-1',
+        branch: null,
+        status: 'running',
+        summary: null,
+        error: null,
+        dedupKey: null,
+        createdAt: 1,
+        updatedAt: 1,
+        startedAt: 1,
+        endedAt: null,
+        archivedAt: null,
+        source: { kind: 'routine' },
+        ...overrides,
+      }) as BotRequest
+
+    // 1. 等待审批口径：waiting_user 与带打开卡片的 approval_timeout 为 true，running/queued/已归档为 false。
+    const waitingReq = makeReq({
+      status: 'waiting_user',
+      escalatedEntryId: 'card-1',
+      escalatedSessionId: 'main-1',
+    })
+    const timeoutWithCard = makeReq({
+      status: 'approval_timeout',
+      escalatedEntryId: 'card-1',
+      escalatedSessionId: 'main-1',
+      releasedAt: 100,
+    })
+    const timeoutWithoutCard = makeReq({ status: 'approval_timeout', releasedAt: 100 })
+    const heldQueued = makeReq({
+      status: 'queued',
+      escalatedEntryId: 'card-1',
+      escalatedSessionId: 'main-1',
+      releasedAt: 100,
+    })
+    expect(isBotRequestAwaitingApproval(waitingReq)).toBe(true)
+    expect(isBotRequestAwaitingApproval(timeoutWithCard)).toBe(true)
+    expect(isBotRequestAwaitingApproval(timeoutWithoutCard)).toBe(false)
+    expect(isBotRequestAwaitingApproval(heldQueued)).toBe(false)
+    expect(isBotRequestAwaitingApproval({ ...waitingReq, archivedAt: 200 })).toBe(false)
+
+    // 2. findBotWorkRequest 在历史记录与返工待审批记录共存时优先命中最新待审批记录。
+    const oldDelivered = makeReq({ id: 'req-old', status: 'delivered', updatedAt: 500 })
+    const superseded = makeReq({
+      id: 'req-sup',
+      status: 'waiting_user',
+      supersededBy: 'req-new',
+      updatedAt: 900,
+    })
+    const activeWaiting = makeReq({
+      id: 'req-new',
+      status: 'waiting_user',
+      escalatedEntryId: 'card-2',
+      escalatedSessionId: 'main-1',
+      updatedAt: 300,
+    })
+    expect(
+      findBotWorkRequest({ old: oldDelivered, sup: superseded, active: activeWaiting }, 'work-1')
+        ?.id,
+    ).toBe('req-new')
+
+    // 3. resolveBotWorkPermissionDisplay：同机发往 workSessionId，跨机发往 escalatedSessionId，处理中与排队态只读占位。
+    expect(
+      resolveBotWorkPermissionDisplay({
+        workSessionId: 'work-1',
+        workRequest: waitingReq,
+        botsLoaded: true,
+        workHostId: null,
+        escalatedHostId: null,
+      }),
+    ).toEqual({ mode: 'inline', respondSessionId: 'work-1' })
+
+    expect(
+      resolveBotWorkPermissionDisplay({
+        workSessionId: 'work-1',
+        workRequest: waitingReq,
+        botsLoaded: true,
+        workHostId: 'host-b',
+        escalatedHostId: 'host-a',
+      }),
+    ).toEqual({ mode: 'inline', respondSessionId: 'main-1' })
+
+    expect(
+      resolveBotWorkPermissionDisplay({
+        workSessionId: 'work-1',
+        workRequest: timeoutWithCard,
+        botsLoaded: true,
+        workHostId: null,
+        escalatedHostId: null,
+      }),
+    ).toEqual({ mode: 'inline', respondSessionId: 'work-1' })
+
+    expect(
+      resolveBotWorkPermissionDisplay({
+        workSessionId: 'work-1',
+        workRequest: makeReq({ status: 'running' }),
+        botsLoaded: true,
+        workHostId: null,
+        escalatedHostId: null,
+      }),
+    ).toEqual({ mode: 'bot_handling' })
+
+    expect(
+      resolveBotWorkPermissionDisplay({
+        workSessionId: 'work-1',
+        workRequest: heldQueued,
+        botsLoaded: true,
+        workHostId: null,
+        escalatedHostId: null,
+      }),
+    ).toEqual({ mode: 'bot_handling' })
+
+    expect(
+      resolveBotWorkPermissionDisplay({
+        workSessionId: 'work-1',
+        workRequest: undefined,
+        botsLoaded: false,
+        workHostId: null,
+      }),
+    ).toEqual({ mode: 'bot_handling' })
+
+    expect(
+      resolveBotWorkPermissionDisplay({
+        workSessionId: 'work-1',
+        workRequest: undefined,
+        botsLoaded: true,
+        workHostId: 'host-b',
+      }),
+    ).toEqual({ mode: 'inline', respondSessionId: 'work-1' })
+  })
+})

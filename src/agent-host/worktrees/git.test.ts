@@ -1,0 +1,786 @@
+import { execFileSync } from 'node:child_process'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { Platform } from '@shared/platform'
+import { createExec } from '../git/exec'
+import type { WorktreeRecord } from '../storage'
+import type { WorktreeGit } from './api'
+import { createWorktreeGit } from './git'
+import { WorktreeManager } from './manager'
+
+const PLATFORM = process.platform as Platform
+const ENV = {
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@t',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@t',
+  GIT_CONFIG_NOSYSTEM: '1',
+}
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, { cwd, env: { ...process.env, ...ENV }, encoding: 'utf8' })
+}
+
+async function commit(cwd: string, file: string, text: string): Promise<void> {
+  await writeFile(path.join(cwd, file), text)
+  git(cwd, 'add', file)
+  git(cwd, 'commit', '-q', '-m', `edit ${file}`)
+}
+
+async function isThere(target: string): Promise<boolean> {
+  return stat(target).then(
+    () => true,
+    () => false,
+  )
+}
+
+describe('createWorktreeGit', () => {
+  const exec = createExec(() => ({ ...process.env, ...ENV })).exec
+  let dir: string
+  let project: string
+  let worktrees: WorktreeGit
+  const base = { root: null, base: 'main', template: 'kettu/{slug}' }
+
+  beforeAll(async () => {
+    dir = await realpath(await mkdtemp(path.join(tmpdir(), 'kettu-worktrees-')))
+    project = path.join(dir, 'project')
+    await mkdir(project)
+    git(project, 'init', '-q', '-b', 'main')
+    await commit(project, 'a.txt', 'a\n')
+    git(dir, 'init', '-q', '--bare', 'origin.git')
+    git(project, 'remote', 'add', 'origin', path.join(dir, 'origin.git'))
+    git(project, 'push', '-q', '-u', 'origin', 'main')
+    git(project, 'remote', 'set-head', 'origin', 'main')
+    git(project, 'push', '-q', 'origin', 'main:refs/heads/kettu/taken-remote')
+    git(project, 'fetch', '-q', 'origin')
+    worktrees = createWorktreeGit({
+      exec,
+      platform: PLATFORM,
+      homeDir: path.join(dir, 'home'),
+      random: () => 'abcdef0123',
+    })
+  })
+
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  const create = (text: string, extra: Partial<Parameters<WorktreeGit['create']>[0]> = {}) =>
+    worktrees.create({ projectPath: project, text, ...base, ...extra })
+
+  it('creates branches and folders, moving past taken names', async () => {
+    const first = await create('Fix the login button')
+    expect(first.branch).toBe('kettu/fix-the-login-button')
+    expect(path.dirname(first.path)).toBe(path.join(dir, 'project-worktrees'))
+    expect(first.baseOid).toBe(git(project, 'rev-parse', 'main').trim())
+    expect(git(first.path, 'branch', '--show-current').trim()).toBe(first.branch)
+
+    const second = await create('Fix the login button', {
+      takenByPullRequest: (name) => name === 'kettu/fix-the-login-button-2',
+    })
+    expect(second.branch).toBe('kettu/fix-the-login-button-3')
+    expect((await create('taken remote')).branch).toBe('kettu/taken-remote-2')
+    expect((await create('修复登录')).branch).toBe('kettu/session-abcdef')
+    expect((await create('x', { branch: 'mine/feature' })).branch).toBe('mine/feature')
+  })
+
+  it('rejects bad names and bases', async () => {
+    await expect(create('x', { base: 'nope' })).rejects.toMatchObject({ code: 'invalid_params' })
+    await expect(create('x', { base: '--all' })).rejects.toMatchObject({ code: 'invalid_params' })
+    await expect(create('x', { branch: '-f' })).rejects.toMatchObject({ code: 'invalid_params' })
+    await expect(create('x', { template: '{who}' })).rejects.toMatchObject({
+      code: 'invalid_params',
+    })
+  })
+
+  it('inspects and removes a clean worktree with its branch', async () => {
+    const record = await create('clean one')
+    const state = await worktrees.inspect(project, record)
+    expect(state).toMatchObject({ exists: true, branchExists: true, uncommitted: 0, unpushed: 0 })
+    expect(state.merged).toBe(true)
+    expect(await worktrees.remove(project, record, { branch: 'delete', expected: state })).toEqual({
+      branchDeleted: true,
+    })
+    expect(await isThere(record.path)).toBe(false)
+    expect(git(project, 'branch', '--list', record.branch)).toBe('')
+  })
+
+  it('removes changed files only as they were shown, and never a locked worktree', async () => {
+    const record = await create('dirty one')
+    const clean = await worktrees.inspect(project, record)
+    await writeFile(path.join(record.path, 'new.txt'), 'x')
+    await writeFile(path.join(record.path, 'a.txt'), 'changed')
+    await expect(
+      worktrees.remove(project, record, { branch: 'keep', expected: clean }),
+    ).rejects.toMatchObject({ code: 'conflict' })
+    expect(await isThere(path.join(record.path, 'new.txt'))).toBe(true)
+    const dirty = await worktrees.inspect(project, record)
+    expect(dirty.uncommitted).toBe(2)
+    git(project, 'worktree', 'lock', record.path)
+    await expect(
+      worktrees.remove(project, record, { branch: 'keep', expected: dirty }),
+    ).rejects.toMatchObject({ code: 'git_error' })
+    expect(await isThere(path.join(record.path, 'new.txt'))).toBe(true)
+    git(project, 'worktree', 'unlock', record.path)
+    expect(await worktrees.remove(project, record, { branch: 'keep', expected: dirty })).toEqual({
+      branchDeleted: false,
+    })
+    expect(await isThere(record.path)).toBe(false)
+    expect(git(project, 'branch', '--list', record.branch)).not.toBe('')
+  })
+
+  it('counts unpushed commits and keeps an unmerged branch', async () => {
+    const record = await create('unpushed one')
+    await commit(record.path, 'b.txt', 'b\n')
+    const state = await worktrees.inspect(project, record)
+    expect(state).toMatchObject({ unpushed: 1, merged: false, uncommitted: 0 })
+    git(record.path, 'push', '-q', 'origin', `${record.branch}:refs/heads/${record.branch}`)
+    const pushed = await worktrees.inspect(project, record)
+    expect(pushed.unpushed).toBe(0)
+    expect(await worktrees.remove(project, record, { branch: 'delete', expected: pushed })).toEqual(
+      { branchDeleted: false },
+    )
+    expect(await isThere(record.path)).toBe(false)
+    expect(git(project, 'rev-parse', `refs/heads/${record.branch}`).trim()).toBe(pushed.head)
+
+    await worktrees.recreate(project, record)
+    expect(git(record.path, 'branch', '--show-current').trim()).toBe(record.branch)
+    expect(await isThere(path.join(record.path, 'b.txt'))).toBe(true)
+  })
+
+  it('discards an unmerged branch with its worktree, only while it is where it was shown', async () => {
+    const record = await create('thrown away')
+    await commit(record.path, 'd.txt', 'd\n')
+    const state = await worktrees.inspect(project, record)
+    expect(state).toMatchObject({ merged: false, unpushed: 1 })
+    expect(await worktrees.remove(project, record, { branch: 'discard', expected: state })).toEqual(
+      { branchDeleted: true },
+    )
+    expect(await isThere(record.path)).toBe(false)
+    expect(git(project, 'branch', '--list', record.branch)).toBe('')
+  })
+
+  it('deletes a squash-merged branch', async () => {
+    const record = await create('squashed one')
+    await commit(record.path, 'c.txt', 'c\n')
+    expect((await worktrees.inspect(project, record)).merged).toBe(false)
+    git(project, 'merge', '--squash', '-q', record.branch)
+    git(project, 'commit', '-q', '-m', 'squash')
+    const state = await worktrees.inspect(project, record)
+    expect(state.merged).toBe(true)
+    // The squash made a new commit; the branch's own one is still on no remote.
+    expect(state.unpushed).toBe(1)
+    expect(await worktrees.remove(project, record, { branch: 'delete', expected: state })).toEqual({
+      branchDeleted: true,
+    })
+    expect(git(project, 'branch', '--list', record.branch)).toBe('')
+  })
+
+  it('handles a folder deleted outside Kettu and a branch that is gone', async () => {
+    const record: WorktreeRecord = await create('gone one')
+    await rm(record.path, { recursive: true, force: true })
+    const state = await worktrees.inspect(project, record)
+    expect(state).toMatchObject({ exists: false, branchExists: true, uncommitted: 0 })
+    expect(await worktrees.remove(project, record, { branch: 'keep', expected: state })).toEqual({
+      branchDeleted: false,
+    })
+    git(project, 'branch', '-q', '-D', record.branch)
+    await expect(worktrees.recreate(project, record)).rejects.toMatchObject({ code: 'not_found' })
+  })
+
+  describe('renaming a new branch', () => {
+    const rename = (
+      record: WorktreeRecord,
+      slug: string,
+      extra: Partial<Parameters<WorktreeGit['renameBranch']>[0]> = {},
+    ) =>
+      worktrees.renameBranch({
+        projectPath: project,
+        record,
+        template: 'kettu/{slug}',
+        slug,
+        ...extra,
+      })
+    const current = (record: WorktreeRecord): string =>
+      git(record.path, 'branch', '--show-current').trim()
+
+    it('renames it with its worktree, keeping the folder', async () => {
+      const record = await create('修复订阅里其他时区文章的日期')
+      expect(record.branch).toMatch(/^kettu\/session-abcdef/)
+      expect(await rename(record, 'Fix RSS feed timezones')).toBe('kettu/fix-rss-feed-timezones')
+      expect(current(record)).toBe('kettu/fix-rss-feed-timezones')
+      expect(git(project, 'branch', '--list', record.branch)).toBe('')
+      expect(await isThere(record.path)).toBe(true)
+      expect(git(project, 'worktree', 'list', '--porcelain')).toContain(
+        'branch refs/heads/kettu/fix-rss-feed-timezones',
+      )
+    })
+
+    it("fills the project's template", async () => {
+      const record = await create('template one')
+      const name = await rename(record, 'templated name', {
+        template: '{type}/{issue}-{slug}',
+        type: 'fix',
+        issue: '12',
+      })
+      expect(name).toBe('fix/12-templated-name')
+      expect(current(record)).toBe(name)
+    })
+
+    it('keeps only a slug of what the model wrote', async () => {
+      const record = await create('hostile one')
+      expect(await rename(record, '--force ../HEAD@{1} refs/heads/main')).toBe(
+        'kettu/force-head-1-refs-heads-main',
+      )
+      expect(current(record)).toBe('kettu/force-head-1-refs-heads-main')
+      const other = await create('nothing usable')
+      for (const slug of ['', '修复登录', '---']) {
+        expect(await rename(other, slug)).toBeNull()
+        expect(current(other)).toBe(other.branch)
+      }
+    })
+
+    it('moves past names taken locally, on a remote or by a pull request', async () => {
+      git(project, 'branch', 'kettu/taken-local', 'main')
+      const local = await create('local one')
+      expect(await rename(local, 'taken local')).toBe('kettu/taken-local-2')
+      git(project, 'push', '-q', 'origin', 'main:refs/heads/kettu/remote-only')
+      git(project, 'fetch', '-q', 'origin')
+      const remote = await create('remote one')
+      expect(await rename(remote, 'remote only')).toBe('kettu/remote-only-2')
+      const proposed = await create('proposed one')
+      expect(
+        await rename(proposed, 'proposed name', {
+          takenByPullRequest: (name) => name === 'kettu/proposed-name',
+        }),
+      ).toBe('kettu/proposed-name-2')
+    })
+
+    it('keeps a name the model repeats, with or without a suffix', async () => {
+      const record = await create('Repeat me')
+      expect(await rename(record, 'repeat me')).toBeNull()
+      const second = await create('Repeat me')
+      expect(second.branch).toBe('kettu/repeat-me-2')
+      expect(await rename(second, 'repeat me')).toBeNull()
+      expect(current(second)).toBe('kettu/repeat-me-2')
+    })
+
+    it('never touches a branch that moved, was pushed or is proposed', async () => {
+      const moved = await create('moved one')
+      await commit(moved.path, 'moved.txt', 'x\n')
+      expect(await rename(moved, 'new name')).toBeNull()
+      expect(current(moved)).toBe(moved.branch)
+
+      const upstream = await create('upstream one')
+      git(upstream.path, 'push', '-q', '-u', 'origin', upstream.branch)
+      git(project, 'update-ref', '-d', `refs/remotes/origin/${upstream.branch}`)
+      expect(await rename(upstream, 'new name')).toBeNull()
+      expect(current(upstream)).toBe(upstream.branch)
+
+      const pushed = await create('pushed one')
+      git(pushed.path, 'push', '-q', 'origin', pushed.branch)
+      expect(await rename(pushed, 'new name')).toBeNull()
+      expect(current(pushed)).toBe(pushed.branch)
+
+      const proposed = await create('pull request one')
+      expect(
+        await rename(proposed, 'new name', {
+          takenByPullRequest: (name) => name === proposed.branch,
+        }),
+      ).toBeNull()
+      expect(current(proposed)).toBe(proposed.branch)
+
+      expect(git(project, 'branch', '--list', 'kettu/new-name*')).toBe('')
+    })
+
+    it('never touches a branch its worktree left', async () => {
+      const record = await create('switched one')
+      git(record.path, 'switch', '-q', '-c', 'kettu/elsewhere')
+      expect(await rename(record, 'new name')).toBeNull()
+      expect(git(project, 'branch', '--list', record.branch)).not.toBe('')
+      expect(current(record)).toBe('kettu/elsewhere')
+    })
+  })
+
+  it('puts worktrees under the given root', async () => {
+    const root = path.join(dir, 'chosen', 'root')
+    const record = await create('rooted one', { root })
+    expect(path.dirname(record.path)).toBe(root)
+  })
+
+  it.skipIf(PLATFORM === 'win32' || process.getuid?.() === 0)(
+    'falls back to the home folder beside a read-only parent',
+    async () => {
+      const locked = path.join(dir, 'locked')
+      await mkdir(path.join(locked, 'inner'), { recursive: true })
+      await chmod(locked, 0o555)
+      try {
+        const root = await worktrees.rootFor(path.join(locked, 'inner'), null)
+        expect(root).toMatch(
+          new RegExp(`^${path.join(dir, 'home', '.kettu', 'worktrees', 'inner-')}[0-9a-f]{8}$`),
+        )
+      } finally {
+        await chmod(locked, 0o755)
+      }
+    },
+  )
+
+  describe('default branch resolution and WorktreeManager.createDefault (#3902)', () => {
+    it('cuts from origin/HEAD default branch instead of checked-out feature HEAD, preferring fresher remote or ahead local', async () => {
+      const repoDir = path.join(dir, 'default-branch-dev')
+      const remoteDir = path.join(dir, 'default-branch-dev-origin.git')
+      const peerDir = path.join(dir, 'default-branch-dev-peer')
+      await mkdir(repoDir, { recursive: true })
+      git(repoDir, 'init', '-q', '-b', 'dev')
+      await commit(repoDir, 'base.txt', 'v1\n')
+      const devV1 = git(repoDir, 'rev-parse', 'dev').trim()
+
+      git(dir, 'init', '-q', '--bare', remoteDir)
+      git(repoDir, 'remote', 'add', 'origin', remoteDir)
+      git(repoDir, 'push', '-q', '-u', 'origin', 'dev')
+      git(repoDir, 'remote', 'set-head', 'origin', 'dev')
+
+      // Switch checkout to a feature branch with its own commit so HEAD != dev.
+      git(repoDir, 'switch', '-q', '-c', 'feat/user-wip')
+      await commit(repoDir, 'wip.txt', 'wip\n')
+      const wipOid = git(repoDir, 'rev-parse', 'HEAD').trim()
+      expect(wipOid).not.toBe(devV1)
+
+      // 1. Local dev == origin/dev: cuts from dev (not feat/user-wip).
+      expect(await worktrees.defaultBase(repoDir)).toBe('dev')
+      const fromDev = await worktrees.create({
+        projectPath: repoDir,
+        root: null,
+        template: 'kettu/{slug}',
+        text: 'from dev equal',
+      })
+      expect(fromDev.base).toBe('dev')
+      expect(fromDev.baseOid).toBe(devV1)
+      expect(git(fromDev.path, 'rev-parse', 'HEAD').trim()).toBe(devV1)
+
+      // 2. Remote origin/dev moves ahead while local dev stays stale: cuts from origin/dev.
+      git(dir, 'clone', '-q', '-b', 'dev', remoteDir, peerDir)
+      await commit(peerDir, 'base.txt', 'v2-from-remote\n')
+      git(peerDir, 'push', '-q', 'origin', 'dev')
+      git(repoDir, 'fetch', '-q', 'origin')
+      const originDevV2 = git(repoDir, 'rev-parse', 'refs/remotes/origin/dev').trim()
+      expect(originDevV2).not.toBe(devV1)
+
+      expect(await worktrees.defaultBase(repoDir)).toBe('origin/dev')
+      const fromRemote = await worktrees.create({
+        projectPath: repoDir,
+        root: null,
+        template: 'kettu/{slug}',
+        text: 'from remote dev',
+      })
+      expect(fromRemote.base).toBe('origin/dev')
+      expect(fromRemote.baseOid).toBe(originDevV2)
+      expect(git(fromRemote.path, 'rev-parse', 'HEAD').trim()).toBe(originDevV2)
+
+      // 3. Local dev advances ahead of origin/dev (unpushed commit): cuts from local dev.
+      git(repoDir, 'switch', '-q', 'dev')
+      git(repoDir, 'merge', '-q', '--ff-only', 'origin/dev')
+      await commit(repoDir, 'local.txt', 'v3-local\n')
+      const localDevV3 = git(repoDir, 'rev-parse', 'dev').trim()
+      git(repoDir, 'switch', '-q', 'feat/user-wip')
+
+      expect(await worktrees.defaultBase(repoDir)).toBe('dev')
+      const fromAheadLocal = await worktrees.create({
+        projectPath: repoDir,
+        root: null,
+        template: 'kettu/{slug}',
+        text: 'from ahead local dev',
+      })
+      expect(fromAheadLocal.base).toBe('dev')
+      expect(fromAheadLocal.baseOid).toBe(localDevV3)
+    })
+
+    it('falls back to main, master, sole remote HEAD, or current branch, and returns null outside committed repos', async () => {
+      // Local-only repo with main while checked out to feature branch.
+      const localMain = path.join(dir, 'local-main-only')
+      await mkdir(localMain, { recursive: true })
+      git(localMain, 'init', '-q', '-b', 'main')
+      await commit(localMain, 'a.txt', 'main\n')
+      const mainOid = git(localMain, 'rev-parse', 'main').trim()
+      git(localMain, 'switch', '-q', '-c', 'feat/branch')
+      await commit(localMain, 'b.txt', 'feat\n')
+      expect(await worktrees.defaultBase(localMain)).toBe('main')
+      const mainWt = await worktrees.create({
+        projectPath: localMain,
+        root: null,
+        template: 'kettu/{slug}',
+        text: 'local main wt',
+      })
+      expect(mainWt.base).toBe('main')
+      expect(mainWt.baseOid).toBe(mainOid)
+
+      // Local-only repo with master while checked out to feature branch.
+      const localMaster = path.join(dir, 'local-master-only')
+      await mkdir(localMaster, { recursive: true })
+      git(localMaster, 'init', '-q', '-b', 'master')
+      await commit(localMaster, 'a.txt', 'master\n')
+      git(localMaster, 'switch', '-q', '-c', 'feat/branch')
+      await commit(localMaster, 'b.txt', 'feat\n')
+      expect(await worktrees.defaultBase(localMaster)).toBe('master')
+
+      // Sole non-origin remote with upstream/HEAD -> upstream/trunk.
+      const soleRemote = path.join(dir, 'sole-remote-repo')
+      const upstreamBare = path.join(dir, 'sole-remote-upstream.git')
+      await mkdir(soleRemote, { recursive: true })
+      git(soleRemote, 'init', '-q', '-b', 'trunk')
+      await commit(soleRemote, 'a.txt', 'trunk\n')
+      git(dir, 'init', '-q', '--bare', upstreamBare)
+      git(soleRemote, 'remote', 'add', 'upstream', upstreamBare)
+      git(soleRemote, 'push', '-q', '-u', 'upstream', 'trunk')
+      git(soleRemote, 'remote', 'set-head', 'upstream', 'trunk')
+      git(soleRemote, 'switch', '-q', '-c', 'feat/wip')
+      await commit(soleRemote, 'b.txt', 'wip\n')
+      expect(await worktrees.defaultBase(soleRemote)).toBe('trunk')
+
+      // Local-only repo with a custom sole branch (no main/master).
+      const customOnly = path.join(dir, 'custom-branch-only')
+      await mkdir(customOnly, { recursive: true })
+      git(customOnly, 'init', '-q', '-b', 'develop')
+      await commit(customOnly, 'a.txt', 'dev\n')
+      expect(await worktrees.defaultBase(customOnly)).toBe('develop')
+
+      // Unborn repository (no commits) and plain non-Git directory both return null.
+      const unborn = path.join(dir, 'unborn-repo')
+      await mkdir(unborn, { recursive: true })
+      git(unborn, 'init', '-q', '-b', 'main')
+      expect(await worktrees.defaultBase(unborn)).toBeNull()
+
+      const plain = path.join(dir, 'plain-dir')
+      await mkdir(plain, { recursive: true })
+      expect(await worktrees.defaultBase(plain)).toBeNull()
+    })
+
+    it('WorktreeManager.createDefault returns null for plain/unborn folders and cuts multi-repo projects from each repo default branch', async () => {
+      const plain = path.join(dir, 'mgr-plain')
+      const unborn = path.join(dir, 'mgr-unborn')
+      const ws = path.join(dir, 'mgr-multi')
+      const repoA = path.join(ws, 'api')
+      const repoB = path.join(ws, 'web')
+      await mkdir(plain, { recursive: true })
+      await mkdir(unborn, { recursive: true })
+      await mkdir(repoA, { recursive: true })
+      await mkdir(repoB, { recursive: true })
+      git(unborn, 'init', '-q', '-b', 'main')
+
+      git(repoA, 'init', '-q', '-b', 'main')
+      await commit(repoA, 'a.txt', 'main\n')
+      const oidA = git(repoA, 'rev-parse', 'main').trim()
+      git(repoA, 'switch', '-q', '-c', 'feat/a')
+      await commit(repoA, 'wip-a.txt', 'wip\n')
+
+      git(repoB, 'init', '-q', '-b', 'dev')
+      await commit(repoB, 'b.txt', 'dev\n')
+      const oidB = git(repoB, 'rev-parse', 'dev').trim()
+      const bareB = path.join(dir, 'mgr-multi-web.git')
+      git(dir, 'init', '-q', '--bare', bareB)
+      git(repoB, 'remote', 'add', 'origin', bareB)
+      git(repoB, 'push', '-q', '-u', 'origin', 'dev')
+      git(repoB, 'remote', 'set-head', 'origin', 'dev')
+      git(repoB, 'switch', '-q', '-c', 'feat/b')
+      await commit(repoB, 'wip-b.txt', 'wip\n')
+
+      const wsReal = await realpath(ws)
+      const repoAReal = await realpath(repoA)
+      const repoBReal = await realpath(repoB)
+      const manager = new WorktreeManager({
+        git: worktrees,
+        platform: PLATFORM,
+        settings: () => ({
+          branchTemplate: 'kettu/{slug}',
+          copy: [],
+          setup: null,
+          waitForSetup: false,
+        }),
+        root: () => null,
+        projectRepositories: async (target) => {
+          if (target === plain) return { projectRoot: plain, repositories: [] }
+          if (target === unborn) return { projectRoot: unborn, repositories: [unborn] }
+          if (target === wsReal) {
+            return { projectRoot: wsReal, repositories: [repoAReal, repoBReal] }
+          }
+          return null
+        },
+        env: async () => ({ ...process.env, ...ENV }),
+        log: () => {},
+      })
+
+      expect(await manager.createDefault(plain, { text: 'plain' })).toBeNull()
+      expect(await manager.createDefault(unborn, { text: 'unborn' })).toBeNull()
+
+      const multi = await manager.createDefault(wsReal, { text: 'bot multi fix' })
+      expect(multi).not.toBeNull()
+      expect(multi!.repositories).toHaveLength(2)
+      const entryA = multi!.repositories!.find((r) => r.repo === repoAReal)
+      const entryB = multi!.repositories!.find((r) => r.repo === repoBReal)
+      expect(entryA?.base).toBe('main')
+      expect(entryA?.baseOid).toBe(oidA)
+      expect(entryB?.base).toBe('dev')
+      expect(entryB?.baseOid).toBe(oidB)
+    })
+  })
+
+  it('Git 登记和分支已移除但 Kettu 托管目录仍残留时，inspect 报告存在且 remove 可安全重试清理，同时保护外部无关目录 (#4066)', async () => {
+    const record = await create('leftover recovery')
+    // 模拟 Windows EBUSY 半完成态：Git 已注销登记并删掉分支，但磁盘上工作树目录与文件仍残留。
+    const savedPath = record.path
+    git(project, 'worktree', 'remove', '--force', savedPath)
+    git(project, 'branch', '-D', record.branch)
+    await mkdir(path.join(savedPath, 'node_modules'), { recursive: true })
+    await writeFile(path.join(savedPath, 'node_modules', 'pkg.json'), '{}')
+
+    const state = await worktrees.inspect(project, record)
+    expect(state).toMatchObject({ exists: true, branchExists: false, uncommitted: 0 })
+
+    const removed = await worktrees.remove(project, record, { branch: 'delete', expected: state })
+    expect(removed).toEqual({ branchDeleted: true })
+    expect(await isThere(savedPath)).toBe(false)
+
+    // 指向非 Kettu 托管目录的外部目录仍必须拒绝删除，防止误删。
+    const outside = path.join(dir, 'unrelated-outside-folder')
+    await mkdir(outside, { recursive: true })
+    await writeFile(path.join(outside, 'keep.txt'), 'safe')
+    const forged: WorktreeRecord = { ...record, path: outside }
+    const forgedState = await worktrees.inspect(project, forged)
+    expect(forgedState.exists).toBe(false)
+    await expect(
+      worktrees.remove(project, forged, {
+        branch: 'keep',
+        expected: { ...forgedState, exists: true },
+      }),
+    ).rejects.toMatchObject({ code: 'conflict' })
+    expect(await isThere(path.join(outside, 'keep.txt'))).toBe(true)
+  })
+
+  it('git worktree remove 遇到短暂 EBUSY 后自动退避重试成功 (#4066)', async () => {
+    const record = await create('retry busy')
+    const state = await worktrees.inspect(project, record)
+    let removeAttempts = 0
+    const retryableWorktrees = createWorktreeGit({
+      exec: async (cmd, args, opts) => {
+        if (cmd === 'git' && args.includes('worktree') && args.includes('remove')) {
+          removeAttempts += 1
+          if (removeAttempts < 3) {
+            return {
+              stdout: '',
+              stderr: "error: failed to delete '" + record.path + "': Permission denied",
+              code: 128,
+              signal: null,
+              failure: null,
+              message: '',
+            }
+          }
+        }
+        return exec(cmd, args, opts)
+      },
+      platform: PLATFORM,
+      homeDir: path.join(dir, 'home'),
+      removeRetryDelaysMs: [1, 1, 1],
+    })
+
+    const result = await retryableWorktrees.remove(project, record, {
+      branch: 'delete',
+      expected: state,
+    })
+    expect(removeAttempts).toBe(3)
+    expect(result).toEqual({ branchDeleted: true })
+    expect(await isThere(record.path)).toBe(false)
+  })
+
+  describe('resolveLinkedWorktree', () => {
+    it('resolves a real linked worktree, its subdir, and detached HEAD via Git metadata', async () => {
+      const wtDir = path.join(dir, 'external-wt')
+      git(project, 'worktree', 'add', '-b', 'feat/handover', wtDir)
+      const canonicalWt = await realpath(wtDir)
+      const subDir = path.join(canonicalWt, 'nested', 'sub')
+      await mkdir(subDir, { recursive: true })
+      await writeFile(path.join(canonicalWt, 'uncommitted.txt'), 'keep me\n')
+
+      const resolved = await worktrees.resolveLinkedWorktree(wtDir)
+      expect(resolved.kind).toBe('linked_worktree')
+      if (resolved.kind !== 'linked_worktree') throw new Error('expected linked_worktree')
+      expect(resolved.mainRepoPath).toBe(project)
+      expect(resolved.worktreePath).toBe(canonicalWt)
+      expect(resolved.requestedPath).toBe(canonicalWt)
+      expect(resolved.branch).toBe('feat/handover')
+      expect(resolved.headOid).toMatch(/^[0-9a-f]{40}$/)
+      expect(resolved.baseOid).toMatch(/^[0-9a-f]{40}$/)
+      expect(resolved.bareMain).toBe(false)
+
+      const subResolved = await worktrees.resolveLinkedWorktree(subDir)
+      expect(subResolved.kind).toBe('linked_worktree')
+      if (subResolved.kind !== 'linked_worktree') throw new Error('expected linked_worktree')
+      expect(subResolved.mainRepoPath).toBe(project)
+      expect(subResolved.worktreePath).toBe(canonicalWt)
+      expect(subResolved.requestedPath).toBe(await realpath(subDir))
+      expect(subResolved.branch).toBe('feat/handover')
+
+      // Detached HEAD worktree 也应被识别为有效 linked worktree（branch 为 null，headOid/baseOid 有效）。
+      const detachedDir = path.join(dir, 'detached-wt')
+      git(project, 'worktree', 'add', '--detach', detachedDir, 'HEAD')
+      const detachedResolved = await worktrees.resolveLinkedWorktree(detachedDir)
+      expect(detachedResolved.kind).toBe('linked_worktree')
+      if (detachedResolved.kind !== 'linked_worktree') throw new Error('expected linked_worktree')
+      expect(detachedResolved.mainRepoPath).toBe(project)
+      expect(detachedResolved.worktreePath).toBe(await realpath(detachedDir))
+      expect(detachedResolved.branch).toBeNull()
+      expect(detachedResolved.headOid).toMatch(/^[0-9a-f]{40}$/)
+      expect(detachedResolved.baseOid).toMatch(/^[0-9a-f]{40}$/)
+    })
+
+    it('returns not_linked_worktree for main repos, plain folders, independent clones, and submodules', async () => {
+      // 主仓自身不是 linked worktree。
+      expect(await worktrees.resolveLinkedWorktree(project)).toEqual({
+        kind: 'not_linked_worktree',
+      })
+
+      // 即使路径命名类似 `<project>-worktrees/kettu-fake`，无真实 Git 元数据时绝不猜测改绑。
+      const lookalikeDir = path.join(dir, 'app-worktrees', 'kettu-fake')
+      await mkdir(lookalikeDir, { recursive: true })
+      expect(await worktrees.resolveLinkedWorktree(lookalikeDir)).toEqual({
+        kind: 'not_linked_worktree',
+      })
+
+      // 即使把独立 Git 仓库放在 `app-worktrees/` 下，它仍是主仓而非 linked worktree。
+      const independentClone = path.join(dir, 'app-worktrees', 'independent-repo')
+      await mkdir(independentClone, { recursive: true })
+      git(independentClone, 'init', '-q', '-b', 'main')
+      await commit(independentClone, 'file.txt', 'independent\n')
+      expect(await worktrees.resolveLinkedWorktree(independentClone)).toEqual({
+        kind: 'not_linked_worktree',
+      })
+
+      // Git submodule 的 `.git` 文件指向 `.git/modules/...`（gitDir === commonDir），绝不误判为 linked worktree。
+      const subOrigin = path.join(dir, 'sub-origin')
+      await mkdir(subOrigin, { recursive: true })
+      git(subOrigin, 'init', '-q', '-b', 'main')
+      await commit(subOrigin, 'lib.txt', 'lib\n')
+      git(project, '-c', 'protocol.file.allow=always', 'submodule', 'add', subOrigin, 'vendor')
+      expect(await worktrees.resolveLinkedWorktree(path.join(project, 'vendor'))).toEqual({
+        kind: 'not_linked_worktree',
+      })
+    })
+
+    it('returns invalid for broken .git worktree pointers and unregistered moved worktrees', async () => {
+      // 断裂的 `.git` worktree 指针文件。
+      const brokenDir = path.join(dir, 'app-worktrees', 'broken-wt')
+      await mkdir(brokenDir, { recursive: true })
+      await writeFile(
+        path.join(brokenDir, '.git'),
+        `gitdir: ${path.join(project, '.git', 'worktrees', 'does-not-exist')}\n`,
+      )
+      const broken = await worktrees.resolveLinkedWorktree(brokenDir)
+      expect(broken.kind).toBe('invalid')
+
+      // 被手动移动脱离主仓 `git worktree list` 登记的目录。
+      const origWt = path.join(dir, 'orig-wt')
+      const movedWt = path.join(dir, 'moved-wt')
+      git(project, 'worktree', 'add', '-b', 'feat/moved', origWt)
+      await mkdir(movedWt, { recursive: true })
+      await writeFile(path.join(movedWt, '.git'), await readFile(path.join(origWt, '.git'), 'utf8'))
+      const moved = await worktrees.resolveLinkedWorktree(movedWt)
+      expect(moved.kind).toBe('invalid')
+    })
+
+    it('normalizes Windows drive-letter casing, separators, and trailing slashes', async () => {
+      const headSha = '1'.repeat(40)
+      const baseSha = '2'.repeat(40)
+      const winWorktrees = createWorktreeGit({
+        platform: 'win32',
+        homeDir: 'C:\\Users\\dev',
+        realpath: async (value) => value,
+        readDotGitPointer: async () => null,
+        exec: async (_cmd, args) => {
+          if (args[0] === 'rev-parse' && args.includes('--git-common-dir')) {
+            return {
+              stdout: [
+                'D:/work/sample-worktrees/kettu-task',
+                'D:/work/sample/.git/worktrees/kettu-task',
+                'D:/work/sample/.git',
+              ].join('\n'),
+              stderr: '',
+              code: 0,
+              signal: null,
+              failure: null,
+              message: '',
+            }
+          }
+          if (args[0] === 'worktree' && args[1] === 'list') {
+            return {
+              stdout: [
+                'worktree D:/work/sample',
+                `HEAD ${baseSha}`,
+                'branch refs/heads/main',
+                '',
+                'worktree D:/work/sample-worktrees/kettu-task',
+                `HEAD ${headSha}`,
+                'branch refs/heads/kettu/task',
+                '',
+              ].join('\0'),
+              stderr: '',
+              code: 0,
+              signal: null,
+              failure: null,
+              message: '',
+            }
+          }
+          if (args[0] === 'rev-parse' && args[1] === '--is-inside-work-tree') {
+            return {
+              stdout: 'true\n',
+              stderr: '',
+              code: 0,
+              signal: null,
+              failure: null,
+              message: '',
+            }
+          }
+          if (args[0] === 'remote') {
+            return { stdout: '', stderr: '', code: 0, signal: null, failure: null, message: '' }
+          }
+          if (args[0] === 'rev-parse' && args.includes('refs/heads/main^{commit}')) {
+            return {
+              stdout: `${baseSha}\n`,
+              stderr: '',
+              code: 0,
+              signal: null,
+              failure: null,
+              message: '',
+            }
+          }
+          if (args[0] === 'merge-base') {
+            return {
+              stdout: `${baseSha}\n`,
+              stderr: '',
+              code: 0,
+              signal: null,
+              failure: null,
+              message: '',
+            }
+          }
+          return { stdout: '', stderr: '', code: 1, signal: null, failure: null, message: '' }
+        },
+      })
+
+      const resolved = await winWorktrees.resolveLinkedWorktree(
+        'd:/Work/Sample-Worktrees/Kettu-Task/',
+      )
+      expect(resolved).toEqual({
+        kind: 'linked_worktree',
+        mainRepoPath: 'D:\\work\\sample',
+        worktreePath: 'D:\\work\\sample-worktrees\\kettu-task',
+        requestedPath: 'd:\\Work\\Sample-Worktrees\\Kettu-Task',
+        branch: 'kettu/task',
+        headOid: headSha,
+        base: 'main',
+        baseOid: baseSha,
+        bareMain: false,
+      })
+    })
+  })
+})

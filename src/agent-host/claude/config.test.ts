@@ -1,0 +1,363 @@
+import { describe, expect, it } from 'vitest'
+import {
+  allowsBypassPermissions,
+  buildConfig,
+  buildModelLevels,
+  defaultModeFromSettings,
+  effortLevelsForModel,
+  fallbackClaudeEffortOption,
+  isKnownUnsupportedClaudeModel,
+  type SessionChoices,
+} from './config'
+import type { ModelInfo } from './sdk'
+
+const MODELS: ModelInfo[] = [
+  {
+    value: 'default',
+    resolvedModel: 'claude-opus-5-5',
+    displayName: 'Default (recommended)',
+    description: 'Opus 5.5 · Best for everyday, complex tasks',
+  },
+  {
+    value: 'opus',
+    resolvedModel: 'claude-opus-5-5',
+    displayName: 'Opus 5.5',
+    description: 'For complex work and everyday tasks',
+  },
+  {
+    value: 'fable',
+    resolvedModel: 'claude-fable-5-2',
+    displayName: 'Fable 5.2',
+    description: 'For your toughest challenges',
+  },
+  { value: 'claude-fable-5-1', displayName: 'Fable 5.1', description: 'Most capable' },
+]
+
+const choices = (model: string): SessionChoices => ({
+  mode: 'default',
+  model,
+  effort: 'default',
+  fast: false,
+  ultracode: 'default',
+})
+
+function modelChoices(models: readonly ModelInfo[], model: string) {
+  const option = buildConfig(models, choices(model), ['default']).find((o) => o.id === 'model')
+  return option?.choices ?? []
+}
+
+describe('the model choices of a Claude Code session', () => {
+  it('shows a full model id an alias resolves to as that alias', () => {
+    const listed = modelChoices(
+      [
+        ...MODELS,
+        {
+          value: 'claude-fable-5-2',
+          resolvedModel: 'claude-fable-5-2',
+          displayName: 'Fable 5.2',
+          description: 'For your toughest challenges',
+        },
+      ],
+      'claude-fable-5-2',
+    )
+    const rows = listed.filter((c) => !c.shownAs)
+    expect(rows.filter((c) => c.name === 'Fable 5.2').map((c) => c.value)).toEqual(['fable'])
+    expect(listed.find((c) => c.value === 'claude-fable-5-2')?.shownAs).toBe('fable')
+  })
+
+  it('shows a settings model left out of the list as the alias that resolves to it', () => {
+    const listed = modelChoices(MODELS, 'claude-fable-5-2')
+    expect(listed.find((c) => c.value === 'claude-fable-5-2')?.shownAs).toBe('fable')
+  })
+
+  it('keeps a full model id no alias resolves to as a row of its own', () => {
+    const listed = modelChoices(MODELS, 'claude-fable-5-1')
+    expect(listed.find((c) => c.value === 'claude-fable-5-1')?.shownAs).toBeUndefined()
+  })
+
+  it('still shows Default as the alias of the same model', () => {
+    const listed = modelChoices(MODELS, 'default')
+    expect(listed.find((c) => c.value === 'default')?.shownAs).toBe('opus')
+    expect(listed.find((c) => c.value === 'opus')?.shownAs).toBeUndefined()
+  })
+
+  it('attaches modelId to unlisted custom models so slash-delimited names stay intact', () => {
+    const listed = modelChoices(MODELS, 'group/pro')
+    expect(listed.find((c) => c.value === 'group/pro')).toEqual({
+      value: 'group/pro',
+      name: 'group/pro',
+      modelId: 'group/pro',
+    })
+  })
+})
+
+describe('root bypass permission detection', () => {
+  it('allows bypass for non-root users regardless of IS_SANDBOX', () => {
+    expect(allowsBypassPermissions({}, 1000)).toBe(true)
+    expect(allowsBypassPermissions({}, undefined)).toBe(true)
+    expect(allowsBypassPermissions({ IS_SANDBOX: '0' }, 501)).toBe(true)
+  })
+
+  it('allows bypass for root only when IS_SANDBOX is strictly "1"', () => {
+    expect(allowsBypassPermissions({}, 0)).toBe(false)
+    expect(allowsBypassPermissions({ IS_SANDBOX: '' }, 0)).toBe(false)
+    expect(allowsBypassPermissions({ IS_SANDBOX: '0' }, 0)).toBe(false)
+    expect(allowsBypassPermissions({ IS_SANDBOX: 'true' }, 0)).toBe(false)
+    expect(allowsBypassPermissions({ IS_SANDBOX: '1' }, 0)).toBe(true)
+  })
+
+  it('keeps bypassPermissions as default mode when allowBypass is enabled', () => {
+    const settings = { permissions: { defaultMode: 'bypassPermissions' } }
+    expect(defaultModeFromSettings(settings, allowsBypassPermissions({}, 0))).toBe('default')
+    expect(defaultModeFromSettings(settings, allowsBypassPermissions({ IS_SANDBOX: '1' }, 0))).toBe(
+      'bypassPermissions',
+    )
+  })
+})
+
+describe('Claude model effort levels and fallbacks', () => {
+  const ALL = ['low', 'medium', 'high', 'xhigh', 'max']
+  const FOUR_SIX = ['low', 'medium', 'high', 'max']
+
+  function effortOf(models: readonly ModelInfo[], model: string) {
+    return buildConfig(models, choices(model), ['default']).find((o) => o.id === 'effort')
+  }
+
+  it('prefers explicit SDK supportedEffortLevels over fallback, even when supportsEffort is omitted', () => {
+    const models: ModelInfo[] = [
+      {
+        value: 'opus',
+        resolvedModel: 'claude-opus-5-5',
+        displayName: 'Opus 5.5',
+        description: '',
+        supportsEffort: true,
+        supportedEffortLevels: ['low', 'medium'],
+      },
+      {
+        value: 'sonnet',
+        resolvedModel: 'claude-sonnet-5-5',
+        displayName: 'Sonnet 5.5',
+        description: '',
+        supportedEffortLevels: ['low', 'medium', 'high'],
+      },
+    ]
+    expect(effortLevelsForModel(models, 'opus')).toEqual(['low', 'medium'])
+    expect(effortLevelsForModel(models, 'sonnet')).toEqual(['low', 'medium', 'high'])
+    expect(effortOf(models, 'sonnet')?.choices?.map((c) => c.value)).toEqual([
+      'low',
+      'medium',
+      'high',
+    ])
+  })
+
+  it('respects explicit supportsEffort: false from SDK even for effort-capable models', () => {
+    const models: ModelInfo[] = [
+      {
+        value: 'opus',
+        resolvedModel: 'claude-opus-5-5',
+        displayName: 'Opus 5.5',
+        description: '',
+        supportsEffort: false,
+        supportedEffortLevels: ['low', 'medium'],
+      },
+    ]
+    expect(effortLevelsForModel(models, 'opus')).toEqual([])
+    expect(effortOf(models, 'opus')).toBeUndefined()
+    expect(isKnownUnsupportedClaudeModel(models[0]!)).toBe(true)
+  })
+
+  it('inherits explicit SDK metadata from a sibling model sharing the same resolvedModel', () => {
+    const models: ModelInfo[] = [
+      {
+        value: 'default',
+        resolvedModel: 'claude-opus-5-5',
+        displayName: 'Default (recommended)',
+        description: 'Opus 5.5',
+      },
+      {
+        value: 'opus',
+        resolvedModel: 'claude-opus-5-5',
+        displayName: 'Opus 5.5',
+        description: '',
+        supportsEffort: true,
+        supportedEffortLevels: ['low', 'medium'],
+      },
+    ]
+    expect(effortLevelsForModel(models, 'default')).toEqual(['low', 'medium'])
+    expect(effortLevelsForModel(models, 'claude-opus-5-5')).toEqual(['low', 'medium'])
+    expect(effortLevelsForModel(models, 'claude-opus-5-5-20261001')).toEqual(['low', 'medium'])
+  })
+
+  it('falls back to documented levels when SDK omits supportsEffort and supportedEffortLevels', () => {
+    const models: ModelInfo[] = [
+      {
+        value: 'default',
+        resolvedModel: 'claude-opus-5-5',
+        displayName: 'Default (recommended)',
+        description: 'Opus 5.5 · Best for everyday, complex tasks',
+      },
+      { value: 'opus', displayName: 'Opus', description: 'Most capable' },
+      { value: 'sonnet', displayName: 'Sonnet', description: 'Everyday work' },
+      {
+        value: 'haiku',
+        resolvedModel: 'claude-haiku-5-5',
+        displayName: 'Haiku 5.5',
+        description: 'Fastest',
+      },
+      {
+        value: 'fable',
+        resolvedModel: 'claude-fable-5-2',
+        displayName: 'Fable 5.2',
+        description: '',
+      },
+      { value: 'claude-opus-4-7', displayName: 'Opus 4.7', description: '' },
+      { value: 'claude-opus-4-6', displayName: 'Opus 4.6', description: '' },
+      { value: 'claude-sonnet-4-6', displayName: 'Sonnet 4.6', description: '' },
+      {
+        value: 'us.anthropic.claude-opus-4-6-v1:0',
+        displayName: 'Bedrock Opus 4.6',
+        description: '',
+      },
+      { value: 'auto/claude-sonnet-4-6', displayName: 'Gateway Sonnet 4.6', description: '' },
+    ]
+
+    expect(effortLevelsForModel(models, 'default')).toEqual(ALL)
+    expect(effortOf(models, 'default')?.value).toBe('medium')
+    expect(effortLevelsForModel(models, 'opus')).toEqual(ALL)
+    expect(effortLevelsForModel(models, 'opus[1m]')).toEqual(ALL)
+    expect(effortLevelsForModel(models, 'best')).toEqual(ALL)
+    expect(effortLevelsForModel(models, 'sonnet')).toEqual(ALL)
+    expect(effortLevelsForModel(models, 'sonnet[1m]')).toEqual(ALL)
+    expect(effortLevelsForModel(models, 'opusplan')).toEqual(ALL)
+    expect(effortLevelsForModel(models, 'haiku')).toEqual(ALL)
+    expect(effortOf(models, 'haiku')?.value).toBe('medium')
+    expect(effortLevelsForModel(models, 'fable')).toEqual(ALL)
+    expect(effortOf(models, 'fable')?.value).toBe('medium')
+    expect(effortLevelsForModel(models, 'claude-opus-4-7')).toEqual(ALL)
+    expect(effortOf(models, 'claude-opus-4-7')?.value).toBe('xhigh')
+    expect(effortLevelsForModel(models, 'claude-opus-4-6')).toEqual(FOUR_SIX)
+    expect(effortOf(models, 'claude-opus-4-6')?.value).toBe('high')
+    expect(effortLevelsForModel(models, 'claude-sonnet-4-6')).toEqual(FOUR_SIX)
+    expect(effortLevelsForModel(models, 'us.anthropic.claude-opus-4-6-v1:0')).toEqual(FOUR_SIX)
+    expect(effortLevelsForModel(models, 'auto/claude-sonnet-4-6')).toEqual(FOUR_SIX)
+  })
+
+  it('derives effort for Haiku 5.5 and default from displayName/description when resolvedModel is absent', () => {
+    const models: ModelInfo[] = [
+      {
+        value: 'default',
+        displayName: 'Default (recommended)',
+        description: 'Opus 5.5 · Best for everyday, complex tasks',
+      },
+      { value: 'haiku', displayName: 'Haiku 5.5', description: 'Fastest' },
+      { value: 'claude-fable-5-1', displayName: 'Fable 5.1', description: 'Upgrade to Fable 5.2' },
+    ]
+    expect(effortOf(models, 'default')).toMatchObject({ value: 'medium' })
+    expect(effortOf(models, 'default')?.choices?.map((c) => c.value)).toEqual(ALL)
+    expect(effortOf(models, 'haiku')).toMatchObject({ value: 'medium' })
+    expect(effortOf(models, 'haiku')?.choices?.map((c) => c.value)).toEqual(ALL)
+    // Versioned model id keeps its own documented default rather than matching description copy.
+    expect(effortOf(models, 'claude-fable-5-1')?.value).toBe('high')
+  })
+
+  it('derives effort for unlisted full Claude model ids and supportsEffort: true custom models', () => {
+    const models: ModelInfo[] = [
+      {
+        value: 'custom-reasoning',
+        displayName: 'Custom Reasoning',
+        description: '',
+        supportsEffort: true,
+      },
+    ]
+    expect(effortOf(models, 'claude-opus-4-7')?.choices?.map((c) => c.value)).toEqual(ALL)
+    expect(effortOf(models, 'claude-opus-4-7')?.value).toBe('xhigh')
+    expect(effortOf(models, 'claude-sonnet-4-6')?.choices?.map((c) => c.value)).toEqual(FOUR_SIX)
+    expect(effortOf(models, 'custom-reasoning')?.choices?.map((c) => c.value)).toEqual([
+      'low',
+      'medium',
+      'high',
+    ])
+  })
+
+  it('returns no effort levels for models that do not support effort or have ambiguous metadata', () => {
+    const unsupported: ModelInfo[] = [
+      { value: 'default', displayName: 'Default', description: '' },
+      {
+        value: 'haiku',
+        resolvedModel: 'claude-haiku-4-5-20251001',
+        displayName: 'Haiku 4.5',
+        description: 'Fastest',
+      },
+      { value: 'claude-haiku-4-5', displayName: 'Haiku 4.5', description: '' },
+      { value: 'claude-sonnet-4-5', displayName: 'Sonnet 4.5', description: '' },
+      { value: 'claude-opus-4-5', displayName: 'Opus 4.5', description: '' },
+      { value: 'claude-sonnet-4-20250514', displayName: 'Sonnet 4', description: '' },
+      {
+        value: 'anthropic.claude-sonnet-4-20250514-v1:0',
+        displayName: 'Bedrock Sonnet 4',
+        description: '',
+      },
+      { value: 'claude-3-5-sonnet-20241022', displayName: 'Claude 3.5 Sonnet', description: '' },
+      { value: 'claude-3-7-sonnet', displayName: 'Claude 3.7 Sonnet', description: '' },
+      { value: 'claude-3-haiku-20240307', displayName: 'Claude 3 Haiku', description: '' },
+      { value: 'group/pro', displayName: 'group/pro', description: '' },
+      { value: 'auto/deepseek-v4.1-flash', displayName: 'DeepSeek', description: '' },
+    ]
+    for (const model of unsupported) {
+      expect(effortLevelsForModel([model], model.value)).toEqual([])
+      expect(effortOf([model], model.value)).toBeUndefined()
+    }
+    expect(
+      effortLevelsForModel(
+        [{ value: 'haiku', displayName: 'Haiku', description: 'Faster than Sonnet 5.5' }],
+        'haiku',
+      ),
+    ).toEqual([])
+    expect(isKnownUnsupportedClaudeModel({ value: 'claude-haiku-4-5' })).toBe(true)
+    expect(isKnownUnsupportedClaudeModel({ value: 'claude-3-5-sonnet-20241022' })).toBe(true)
+    expect(isKnownUnsupportedClaudeModel({ value: 'group/pro' })).toBe(false)
+  })
+
+  it('builds per-model levels map for every listed Claude model and null for unsupported ones', () => {
+    const models: ModelInfo[] = [
+      {
+        value: 'default',
+        resolvedModel: 'claude-opus-5-5',
+        displayName: 'Default',
+        description: '',
+      },
+      { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: '' },
+      {
+        value: 'sonnet',
+        resolvedModel: 'claude-sonnet-4-6',
+        displayName: 'Sonnet 4.6',
+        description: '',
+      },
+      {
+        value: 'haiku',
+        resolvedModel: 'claude-haiku-4-5',
+        displayName: 'Haiku 4.5',
+        description: '',
+      },
+    ]
+    const map = buildModelLevels(models)
+    expect(map.default?.choices?.map((c) => c.value)).toEqual(ALL)
+    expect(map.opus?.choices?.map((c) => c.value)).toEqual(ALL)
+    expect(map.sonnet?.choices?.map((c) => c.value)).toEqual(FOUR_SIX)
+    expect(map.haiku).toBeNull()
+    expect(
+      fallbackClaudeEffortOption({
+        value: 'opus',
+        name: 'Opus 5.5',
+        modelId: 'claude-opus-5-5',
+      })?.choices?.map((c) => c.value),
+    ).toEqual(ALL)
+    expect(
+      fallbackClaudeEffortOption({
+        value: 'haiku',
+        name: 'Haiku 4.5',
+        modelId: 'claude-haiku-4-5',
+      }),
+    ).toBeUndefined()
+  })
+})

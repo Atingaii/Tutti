@@ -1,0 +1,169 @@
+// A Pi session's options: its Kettu-managed permission mode, its model among the models of every
+// provider pi is signed in to, and its thinking level among the levels its model takes. The ids
+// and names are the ones Kettu's stored sessions and remembered choices already hold.
+
+import type { ModelProvider } from '@shared/agent-host'
+import type { ConfigOption } from '@shared/thread'
+import { t } from '../i18n'
+import type { PiModel } from './protocol'
+
+export const CONFIG = { mode: 'mode', model: 'model', level: 'thought_level' } as const
+
+/** Kettu-managed permission modes for Pi, ordered to match Kettu's mode menu. */
+export const PI_MODES = ['default', 'accept-edits', 'auto', 'plan', 'full-access'] as const
+export type PiMode = (typeof PI_MODES)[number]
+
+/** Default permission mode for new interactive Pi sessions (matches Codex's auto-review tier). */
+export const DEFAULT_PI_MODE: PiMode = 'auto'
+
+export const PI_MODE_KEYS: Record<
+  PiMode,
+  'default' | 'acceptEdits' | 'auto' | 'plan' | 'fullAccess'
+> = {
+  default: 'default',
+  'accept-edits': 'acceptEdits',
+  auto: 'auto',
+  plan: 'plan',
+  'full-access': 'fullAccess',
+}
+
+export function isPiMode(value: string): value is PiMode {
+  return (PI_MODES as readonly string[]).includes(value)
+}
+
+// The models an extension reports are bounded, since the extension runs in the agent.
+const MAX_SCOPE = 10_000
+
+/** A model as the model option names it: its provider, then its id, which may hold slashes. */
+export function modelValue(model: Pick<PiModel, 'provider' | 'id'>): string {
+  return `${model.provider}/${model.id}`
+}
+
+/** The provider and id a model option's value names, or null when it names none. */
+export function parseModelValue(value: string): { provider: string; modelId: string } | null {
+  const at = value.indexOf('/')
+  if (at <= 0 || at === value.length - 1) return null
+  return { provider: value.slice(0, at), modelId: value.slice(at + 1) }
+}
+
+/** Whether pi has a model to run: with no provider signed in it names `unknown/unknown`. */
+export function hasModel(model: PiModel | undefined | null): model is PiModel {
+  return (
+    !!model &&
+    !!model.provider &&
+    !!model.id &&
+    !(model.provider === 'unknown' && model.id === 'unknown')
+  )
+}
+
+/**
+ * The models Kettu's extension reports pi scoped the session to, from the JSON it sends; null
+ * when it reports none, as when pi has no scope.
+ */
+export function parseScope(text: string | undefined): ReadonlySet<string> | null {
+  if (!text) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return null
+  }
+  const models =
+    typeof parsed === 'object' && parsed !== null ? (parsed as { models?: unknown }).models : null
+  if (!Array.isArray(models)) return null
+  const scope = new Set(
+    models.filter((model): model is string => typeof model === 'string').slice(0, MAX_SCOPE),
+  )
+  return scope.size > 0 ? scope : null
+}
+
+/** The providers pi lists models from, in its order, with how many models each lists. */
+export function modelProviders(models: readonly PiModel[]): ModelProvider[] {
+  const counts = new Map<string, number>()
+  for (const model of models) {
+    if (!model.provider || !model.id) continue
+    counts.set(model.provider, (counts.get(model.provider) ?? 0) + 1)
+  }
+  return [...counts].map(([id, count]) => ({ id, models: count }))
+}
+
+export interface Choices {
+  /** Active permission mode, or null when the Pi CLI is too old for Kettu's extension gate. */
+  mode?: PiMode | null
+  model: PiModel | null
+  level: string
+  models: readonly PiModel[]
+  levels: readonly string[]
+  /** The models pi scoped the session to; null for every model. */
+  scope: ReadonlySet<string> | null
+}
+
+/** Groups models by provider while preserving first-seen provider and per-provider order. */
+function groupByProvider(models: readonly PiModel[]): PiModel[] {
+  const byProvider = new Map<string, PiModel[]>()
+  for (const model of models) {
+    const group = byProvider.get(model.provider)
+    if (group) group.push(model)
+    else byProvider.set(model.provider, [model])
+  }
+  return [...byProvider.values()].flat()
+}
+
+export function configOptions(choices: Choices): ConfigOption[] {
+  const options: ConfigOption[] = []
+  if (choices.mode !== undefined && choices.mode !== null) {
+    options.push({
+      id: CONFIG.mode,
+      name: t('pi.mode.name'),
+      description: t('pi.mode.description'),
+      category: 'mode',
+      type: 'select',
+      value: choices.mode,
+      choices: PI_MODES.map((mode) => ({
+        value: mode,
+        name: t(`pi.mode.${PI_MODE_KEYS[mode]}.name`),
+        description: t(`pi.mode.${PI_MODE_KEYS[mode]}.description`),
+      })),
+    })
+  }
+  const current = choices.model ? modelValue(choices.model) : null
+  const listed = choices.models.filter((model) => model.provider && model.id)
+  if (listed.length > 0 || current) {
+    const shown = listed.filter((model) => {
+      const value = modelValue(model)
+      return !choices.scope || choices.scope.has(value) || value === current
+    })
+    // A model pi runs but no longer lists stays the session's, so the menu still names it.
+    const known = current === null || shown.some((model) => modelValue(model) === current)
+    const ordered = known || !choices.model ? shown : [choices.model, ...shown]
+    const models = groupByProvider(ordered)
+    const grouped = new Set(models.map((model) => model.provider).filter(Boolean)).size > 1
+    options.push({
+      id: CONFIG.model,
+      name: 'Model',
+      description: 'Select the model for this session',
+      category: 'model',
+      type: 'select',
+      value: current ?? modelValue(models[0]!),
+      choices: models.map((model) => ({
+        value: modelValue(model),
+        name: `${model.provider}/${model.name?.trim() || model.id}`,
+        modelId: model.id,
+        ...(grouped && model.provider ? { group: model.provider } : {}),
+      })),
+    })
+  }
+  const levels = choices.levels.includes(choices.level)
+    ? choices.levels
+    : [...choices.levels, choices.level]
+  options.push({
+    id: CONFIG.level,
+    name: 'Thinking',
+    description: 'Set the reasoning effort for this session',
+    category: 'thought_level',
+    type: 'select',
+    value: choices.level,
+    choices: levels.map((level) => ({ value: level, name: `Thinking: ${level}` })),
+  })
+  return options
+}

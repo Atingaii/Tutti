@@ -1,0 +1,78 @@
+// The envelope used on every MessagePort between a renderer and a utility process (the agent
+// host and the terminal host), and on a paired device's channel to the agent host.
+
+export type PortErrorCode =
+  | 'invalid_params'
+  | 'unknown_method'
+  | 'unsupported' // the peer does not support this feature, target, or protocol extension
+  | 'not_found'
+  | 'busy'
+  | 'restricted'
+  | 'forbidden' // a device asked for what only a window may do, or the other way round
+  | 'terminal_not_allowed' // a device asked for a terminal while the owner does not allow it
+  | 'agent_unavailable'
+  | 'auth_required'
+  | 'agent_error'
+  | 'git_error'
+  | 'conflict'
+  | 'host_restarted'
+  | 'window_revoked' // main revoked this window's IPC access until it reloads
+  | 'unavailable' // the host has no such service, as the daemon publishes nothing, or not now
+  | 'host_offline' // another host this computer connects to is not connected now
+  | 'timeout' // the window stopped waiting for an answer; never sent by a host
+  | 'internal'
+
+export interface PortError {
+  code: PortErrorCode
+  message: string
+  /** The message in English, for logs, when `message` is in the user's language. */
+  log?: string
+  data?: unknown
+}
+
+export type ToPort =
+  | { type: 'request'; id: number; method: string; params: unknown }
+  | { type: 'notify'; method: string; params: unknown }
+
+export type FromPort<Event> =
+  | { type: 'response'; id: number; result: unknown }
+  | { type: 'error'; id: number; error: PortError }
+  | { type: 'event'; event: Event }
+
+/**
+ * `reconnecting`: the host restarted, or its session is lost, so what the window shows is read
+ * again once connected. `resuming`: a remote client's connection dropped while the host keeps its
+ * session, which goes on where it was once connected. `revoked`: main revoked this window's IPC
+ * access (e.g. after an unauthorized subframe) until the window reloads.
+ */
+export type PortConnectionState = 'connected' | 'reconnecting' | 'resuming' | 'failed' | 'revoked'
+
+/** A port error as it reaches the renderer: an `Error` that keeps its code. */
+export class PortRequestError extends Error {
+  readonly code: PortErrorCode
+  readonly data?: unknown
+  constructor(error: PortError) {
+    super(error.message)
+    this.name = 'PortRequestError'
+    this.code = error.code
+    this.data = error.data
+  }
+}
+
+export function isPortError(value: unknown): value is PortError {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as PortError).code === 'string' &&
+    typeof (value as PortError).message === 'string'
+  )
+}
+
+/** The code of a host or port error, if it has one. */
+export function portErrorCode(error: unknown): string | null {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = (error as { code: unknown }).code
+    return typeof code === 'string' ? code : null
+  }
+  return null
+}

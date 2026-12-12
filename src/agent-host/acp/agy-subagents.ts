@@ -1,0 +1,968 @@
+// agy's sub-agents as Kettu's. agy 1.5.15 starts one with `invoke_subagent`, whose call ends at once
+// and says nothing of the child over ACP, even to a client that declares `subagents`; the turn that
+// started it stays open until the child reports back with `send_message`. agy keeps each child in
+// its conversation store under the parent's session id, with its run status. A `session/load` of a
+// running child on the parent's own process streams the child's updates from then on and asks a
+// question it waits on again, tied to the child's session; of a finished child, it replays it. So
+// Kettu reads the store while a session's turn starts or messages sub-agents and while its children
+// run, shows each child it finds as a sub-agent, and loads it in the parent's process.
+
+import os from 'node:os'
+import path from 'node:path'
+import type * as acp from '@agentclientprotocol/sdk/unstable'
+import {
+  inferSwarmWorkerRole,
+  normalizeSwarmWorkspaceMode,
+  type SwarmMemberInfo,
+  type SwarmSnapshot,
+  type SwarmWorkspaceMode,
+} from '@shared/swarm'
+import type { SessionTarget } from '../connection'
+import { addEntry, toLf, type MapperOutput, type SubagentState } from '../session-updates'
+import { compareVersions } from '../versions'
+import { sqliteWalStatSignature, statSqliteWithWal, withAgySqliteReadOnly } from './agy-sqlite'
+import { DEFAULT_AGY_APP_DATA_DIR, isSafeAgyAppDataDir } from './agy-store'
+import { expandSwarmAddNames } from './agy-swarm'
+
+export const AGY_SUBAGENTS_VERSION = '1.5.15'
+
+// Where a `session/load` names the session whose process runs the one it opens, as the session
+// router reads it.
+export const PARENT_SESSION_META = 'sh.kettu/parent-session'
+
+/** Whether Kettu follows agy's sub-agents: a version they were measured on. */
+export function followsSubagents(version: string | null): boolean {
+  return version !== null && compareVersions(version, AGY_SUBAGENTS_VERSION) >= 0
+}
+
+/** A child agy keeps in its store. */
+export interface AgyChild {
+  id: string
+  parentId: string
+  /** agy's run status, such as `CASCADE_RUN_STATUS_RUNNING`. */
+  status: string
+  killed: boolean
+  /** The type it was started as, such as `self` or `teamwork`. */
+  agent: string
+  title: string
+}
+
+/** The children of `parentIds` in agy's store, in the order agy started them. */
+export type AgyStore = (parentIds: readonly string[]) => Promise<AgyChild[]>
+
+// agy's tools that start, message or stop sub-agents, after which its store is read.
+const SUBAGENT_TOOLS: ReadonlySet<string> = new Set([
+  'invoke_subagent',
+  'send_message',
+  'manage_subagents',
+  'swarm',
+  'run_workflow',
+])
+const RUNNING: ReadonlySet<string> = new Set([
+  'CASCADE_RUN_STATUS_RUNNING',
+  'CASCADE_RUN_STATUS_BUSY',
+  'CASCADE_RUN_STATUS_CANCELING',
+])
+const IDLE = 'CASCADE_RUN_STATUS_IDLE'
+/** The type agy gives a child started as a copy of its parent, which names nothing. */
+const SELF = 'self'
+
+/** How soon the store is read after such a call, and how often while the work runs. */
+export const FIRST_READ_MS = 300
+export const READ_MS = 1_000
+/** 连续无子代理状态变化时的轮询退避阶梯（毫秒）：1s -> 2s -> 4s -> 6s。 */
+export const IDLE_BACKOFF_MS = [1_000, 2_000, 4_000, 6_000] as const
+/** 遭遇 SQLITE_BUSY 或读取异常时的轮询退避阶梯（毫秒，上限 8s）：1s -> 2s -> 4s -> 8s。 */
+export const ERROR_BACKOFF_MS = [1_000, 2_000, 4_000, 8_000] as const
+/** How far below a session a replay looks for children of children. */
+const REPLAY_DEPTH = 4
+const DESCRIPTION_LIMIT = 200
+const STORE_CACHE_FILE_LIMIT = 32
+const STORE_CACHE_PARENTS_LIMIT = 32
+
+interface ChildrenFileCacheEntry {
+  statSig: string
+  /** 规范化（去重排序）后的 parentIds 键 -> 上次查询结果。 */
+  byParents: Map<string, AgyChild[]>
+}
+
+const childrenFileCache = new Map<string, ChildrenFileCacheEntry>()
+
+function touchChildrenFileCache(
+  file: string,
+  entry: ChildrenFileCacheEntry,
+): ChildrenFileCacheEntry {
+  childrenFileCache.delete(file)
+  childrenFileCache.set(file, entry)
+  while (childrenFileCache.size > STORE_CACHE_FILE_LIMIT) {
+    const oldest = childrenFileCache.keys().next().value
+    if (oldest === undefined) break
+    childrenFileCache.delete(oldest)
+  }
+  return entry
+}
+
+function parentIdsCacheKey(parentIds: readonly string[]): string {
+  return [...new Set(parentIds)].sort().join('\0')
+}
+
+function cloneChildren(rows: readonly AgyChild[]): AgyChild[] {
+  return rows.map((row) => ({ ...row }))
+}
+
+/** agy's conversation store, under the home folder (1.5.15). */
+export function agyStoreFile(home = os.homedir(), appDataDir = DEFAULT_AGY_APP_DATA_DIR): string {
+  const dir = isSafeAgyAppDataDir(appDataDir) ? appDataDir : DEFAULT_AGY_APP_DATA_DIR
+  return path.join(home, '.gemini', dir, 'conversation_summaries.db')
+}
+
+async function readChildrenFromFile(
+  file: string,
+  parentIds: readonly string[],
+): Promise<AgyChild[]> {
+  const statInfo = await statSqliteWithWal(file).catch(() => null)
+  if (!statInfo) {
+    childrenFileCache.delete(file)
+    return []
+  }
+  const statSig = sqliteWalStatSignature(statInfo)
+  const parentsKey = parentIdsCacheKey(parentIds)
+  let entry = childrenFileCache.get(file)
+  if (entry && entry.statSig === statSig) {
+    touchChildrenFileCache(file, entry)
+    const cached = entry.byParents.get(parentsKey)
+    if (cached) return cloneChildren(cached)
+  } else {
+    entry = undefined
+  }
+
+  const result = await withAgySqliteReadOnly(file, (db) => {
+    const placeholders = parentIds.map(() => '?').join(', ')
+    const rows = db
+      .prepare(
+        `SELECT conversation_id, parent_conversation_id, status, killed, agent_name, title
+         FROM conversation_summaries
+         WHERE parent_conversation_id IN (${placeholders})
+         ORDER BY rowid`,
+      )
+      .all(...parentIds)
+    const byId = new Map<string, AgyChild>()
+    for (const row of rows) {
+      const id = row.conversation_id
+      const parentId = row.parent_conversation_id
+      if (typeof id !== 'string' || typeof parentId !== 'string' || id === '') continue
+      byId.set(id, {
+        id,
+        parentId,
+        status: typeof row.status === 'string' ? row.status : '',
+        killed: row.killed === 1 || row.killed === 1n,
+        agent: typeof row.agent_name === 'string' ? row.agent_name : '',
+        title: typeof row.title === 'string' ? row.title : '',
+      })
+    }
+
+    // 补充查询 conversation_parents 表（部分旁路提问或子会话的父子关系只写在该表）。
+    try {
+      const linked = db
+        .prepare(
+          `SELECT cp.conversation_id, cp.parent_id, cs.status, cs.killed, cs.agent_name, cs.title
+           FROM conversation_parents cp
+           LEFT JOIN conversation_summaries cs ON cs.conversation_id = cp.conversation_id
+           WHERE cp.parent_id IN (${placeholders})`,
+        )
+        .all(...parentIds)
+      for (const row of linked) {
+        const id = row.conversation_id
+        const parentId = row.parent_id
+        if (typeof id !== 'string' || typeof parentId !== 'string' || id === '' || byId.has(id)) {
+          continue
+        }
+        byId.set(id, {
+          id,
+          parentId,
+          status: typeof row.status === 'string' ? row.status : '',
+          killed: row.killed === 1 || row.killed === 1n,
+          agent: typeof row.agent_name === 'string' ? row.agent_name : '',
+          title: typeof row.title === 'string' ? row.title : '',
+        })
+      }
+    } catch {
+      // 旧库不含 conversation_parents 表时静默忽略。
+    }
+
+    return [...byId.values()]
+  })
+  if (result === null) return []
+  const targetEntry = entry ?? touchChildrenFileCache(file, { statSig, byParents: new Map() })
+  targetEntry.byParents.delete(parentsKey)
+  targetEntry.byParents.set(parentsKey, cloneChildren(result))
+  while (targetEntry.byParents.size > STORE_CACHE_PARENTS_LIMIT) {
+    const oldest = targetEntry.byParents.keys().next().value
+    if (oldest === undefined) break
+    targetEntry.byParents.delete(oldest)
+  }
+  return result
+}
+
+/**
+ * Reads agy's store as a read-only connection, which takes agy's write-ahead log as it is and never
+ * writes the database. A lookup in a table of one row per conversation takes about a millisecond,
+ * so it runs in the host; a store agy holds locked fails at once and is read again later.
+ */
+export function agyStore(
+  file = agyStoreFile(),
+  fileForParent?: (parentId: string) => string | undefined,
+): AgyStore {
+  return async (parentIds) => {
+    if (parentIds.length === 0) return []
+    if (!fileForParent) return readChildrenFromFile(file, parentIds)
+    const groups = new Map<string, string[]>()
+    for (const parentId of parentIds) {
+      const target = fileForParent(parentId) ?? file
+      let list = groups.get(target)
+      if (!list) {
+        list = []
+        groups.set(target, list)
+      }
+      list.push(parentId)
+    }
+    const out: AgyChild[] = []
+    for (const [storeFile, ids] of groups) {
+      out.push(...(await readChildrenFromFile(storeFile, ids)))
+    }
+    return out
+  }
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function text(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() !== '' ? value : null
+}
+
+function oneLine(value: string): string {
+  const line = [...value.replace(/\s+/g, ' ').trim()]
+  return line.length > DESCRIPTION_LIMIT
+    ? `${line.slice(0, DESCRIPTION_LIMIT).join('').trimEnd()}…`
+    : line.join('')
+}
+
+/** The name agy gives the tool beside a call, which ACP has no field for. */
+function toolName(update: acp.ToolCallUpdate): string | null {
+  const name = (update as { name?: unknown }).name
+  if (typeof name === 'string') return name
+  return update.title?.startsWith('Run ') ? update.title.slice('Run '.length) : null
+}
+
+/** An `invoke_subagent` call: what the child is to do, which names and describes it. */
+interface StartCall {
+  toolCallId: string
+  role: string | null
+  prompt: string | null
+  type: string | null
+  /** The child it started, once the store showed one. */
+  child: string | null
+}
+
+/** 一次 `swarm(action="add")` 调用展开出的单个 Worker 启动记录。 */
+interface SwarmStartCall {
+  toolCallId: string
+  memberName: string
+  brief: string | null
+  task: string | null
+  model: string | null
+  workspaceMode: SwarmWorkspaceMode
+  killed: boolean
+  /** 关联到的子会话 conversation_id。 */
+  child: string | null
+}
+
+interface Known {
+  parentId: string
+  running: boolean
+  killed: boolean
+  /** Opened in the process that runs it now. */
+  loaded: boolean
+  /** 若该子代理属于 Swarm，则保存最近一次下发的成员元数据。 */
+  swarmMember: SwarmMemberInfo | null
+}
+
+/** What the tracker needs of the connection. */
+export interface SubagentHost {
+  /** The thread of a session Kettu shows, or undefined. */
+  target(sessionId: string): SessionTarget | undefined
+  /** Whether Kettu's prompt in the session runs. */
+  prompting(sessionId: string): boolean
+  /**
+   * 查询宿主是否已记录指定历史子代理（即使该子代理已从活跃内存卸载）。
+   */
+  hasStored?(childId: string, parentId: string): boolean
+  /**
+   * 在需要把历史子代理重新接入父进程前，通知宿主先按需恢复这单个子代理到活跃内存。
+   */
+  prepareLive?(childId: string, parentId: string): Promise<void>
+  /**
+   * Opens a child in its parent's process, which replays it and streams it from then on; `quiet`
+   * leaves out the replay, of a child whose thread Kettu has.
+   */
+  load(childId: string, parentId: string, quiet: boolean): Promise<void>
+  /** The sub-agents under a session all stopped running. */
+  settled(sessionId: string): void
+  /** A child sub-agent transitioned from running to idle/cancelled. */
+  childEnded?(parentId: string, childId: string): void
+  /** 子代理运行态或移除状态发生任意变化时的通知回调（供 Swarm 快照同步刷新）。 */
+  childStateChanged?(parentId: string, childId: string): void
+  /** 当缺失 `swarm(action="add")` 工具调用（如历史重放）时，从磁盘/快照补查 Swarm 成员信息。 */
+  swarmMemberFor?(
+    childId: string,
+    parentId: string,
+    agentName: string,
+  ): Omit<SwarmMemberInfo, 'coordinatorSessionId' | 'directPromptable'> | null
+  log(level: 'info' | 'warn', message: string): void
+}
+
+/** Follows the sub-agents of one connection's agy sessions. */
+export class AgySubagents {
+  private readonly calls = new Map<string, StartCall[]>()
+  private readonly swarmCalls = new Map<string, SwarmStartCall[]>()
+  private readonly known = new Map<string, Known>()
+  /** Sessions whose running turn called one of the tools that start or message sub-agents. */
+  private readonly watching = new Set<string>()
+  private timer: ReturnType<typeof setTimeout> | null = null
+  private timerDueAt = 0
+  private reading = false
+  private failed = false
+  private stopped = false
+  /** 连续无任何子代理状态变化的轮询次数，驱动 1s -> 2s -> 4s -> 6s 退避。 */
+  private idleStreak = 0
+  /** 连续读取异常（含 SQLITE_BUSY）次数，驱动 1s -> 2s -> 4s -> 8s 退避。 */
+  private errorStreak = 0
+  /** 在途读取期间收到 noted / turnEnded / restarted 快速探测信号时置位。 */
+  private fastProbeRequested = false
+
+  constructor(
+    private readonly store: AgyStore,
+    private readonly host: SubagentHost,
+  ) {}
+
+  /**
+   * Notes a session's update: a start of a sub-agent names and describes it, and in a running turn
+   * the store is read soon; a replay's calls name the children the replay shows after it.
+   */
+  noted(sessionId: string, update: acp.SessionUpdate, replaying: boolean): void {
+    if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return
+    const name = toolName(update)
+    if (name === null || !SUBAGENT_TOOLS.has(name)) return
+    if (name === 'invoke_subagent') this.noteStart(sessionId, update)
+    else if (name === 'swarm') this.noteSwarm(sessionId, update)
+    if (replaying || !this.host.prompting(sessionId)) return
+    this.watching.add(sessionId)
+    this.requestFastProbe()
+  }
+
+  private noteStart(sessionId: string, update: acp.ToolCallUpdate): void {
+    const calls = this.calls.get(sessionId) ?? []
+    if (!this.calls.has(sessionId)) this.calls.set(sessionId, calls)
+    const input = record(update.rawInput)
+    const existing = calls.find((call) => call.toolCallId === update.toolCallId)
+    const call = existing ?? {
+      toolCallId: update.toolCallId,
+      role: null,
+      prompt: null,
+      type: null,
+      child: null,
+    }
+    if (!existing) calls.push(call)
+    call.role = text(input?.Role) ?? call.role
+    call.prompt = text(input?.Prompt) ?? call.prompt
+    call.type = text(input?.TypeName) ?? call.type
+  }
+
+  /** 解析 `swarm(action="add" | "model" | "kill")` 工具调用，提前记录成员元数据并同步移除/换模型状态。 */
+  private noteSwarm(sessionId: string, update: acp.ToolCallUpdate): void {
+    const input = record(update.rawInput) ?? record((update as { args?: unknown }).args)
+    if (!input) return
+    const action = text(input.action)?.trim().toLowerCase()
+    if (!action) return
+
+    const list = this.swarmCalls.get(sessionId) ?? []
+    if (!this.swarmCalls.has(sessionId)) this.swarmCalls.set(sessionId, list)
+
+    if (action === 'add') {
+      const expanded = expandSwarmAddNames(input)
+      if (expanded.length === 0) return
+      const brief = text(input.brief)
+      const model = text(input.model)
+      const workspaceMode = normalizeSwarmWorkspaceMode(input.workspace)
+      for (const item of expanded) {
+        const existing = list.find(
+          (entry) => entry.toolCallId === update.toolCallId && entry.memberName === item.name,
+        )
+        if (existing) {
+          existing.brief = brief ?? existing.brief
+          existing.task = item.task ?? existing.task
+          existing.model = model ?? existing.model
+          if (typeof input.workspace === 'string') existing.workspaceMode = workspaceMode
+        } else {
+          list.push({
+            toolCallId: update.toolCallId,
+            memberName: item.name,
+            brief,
+            task: item.task ?? null,
+            model,
+            workspaceMode,
+            killed: false,
+            child: null,
+          })
+        }
+      }
+      return
+    }
+
+    if (action === 'model') {
+      const targetName = text(input.name)?.trim()
+      const nextModel = text(input.model)?.trim()
+      if (!targetName || !nextModel) return
+      for (const entry of list) {
+        if (entry.memberName !== targetName) continue
+        entry.model = nextModel
+        if (entry.child) {
+          this.updateKnownSwarmMember(entry.child, (prev) => ({ ...prev, model: nextModel }))
+        }
+      }
+      return
+    }
+
+    if (action === 'kill') {
+      const targetName = text(input.name)?.trim()
+      if (!targetName) return
+      for (const entry of list) {
+        if (entry.memberName !== targetName) continue
+        entry.killed = true
+        if (entry.child) {
+          this.markChildKilled(entry.child)
+        }
+      }
+    }
+  }
+
+  /** 查询指定子会话最近观测到的运行与移除状态（供 `AgySwarm` 精准区分 working / waiting / killed）。 */
+  memberState(childId: string): { running: boolean; killed: boolean } | null {
+    const known = this.known.get(childId)
+    return known ? { running: known.running, killed: known.killed } : null
+  }
+
+  /** 查询指定子会话是否已在当前父进程中通过 `session/load` 加载。 */
+  isLoaded(childId: string): boolean {
+    return this.known.get(childId)?.loaded === true
+  }
+
+  /** 标记某子会话已被按需加载到父进程中。 */
+  markLoaded(childId: string, parentId: string): void {
+    const known = this.known.get(childId)
+    if (known) {
+      known.loaded = true
+      return
+    }
+    this.known.set(childId, {
+      parentId,
+      running: false,
+      killed: false,
+      loaded: true,
+      swarmMember: null,
+    })
+  }
+
+  /**
+   * 当 `AgySwarm` 从磁盘观测到成员 `killed` / `model` / `workspaceMode` 变更时，
+   * 同步刷新对应子代理的 `SubagentInfo.swarmMember`，确保 `directPromptable` 与磁盘一致。
+   */
+  syncSwarmSnapshot(coordinatorId: string, snapshot: SwarmSnapshot): void {
+    const coordTarget = this.host.target(coordinatorId)
+    const coordinatorSessionId = coordTarget?.context().thread.session.id ?? coordinatorId
+    for (const member of snapshot.members) {
+      if (member.role === 'coordinator' || !member.conversationId) continue
+      const known = this.known.get(member.conversationId)
+      if (!known) continue
+      const killed = member.state === 'killed' || known.killed
+      const next: SwarmMemberInfo = {
+        coordinatorSessionId: known.swarmMember?.coordinatorSessionId ?? coordinatorSessionId,
+        name: member.name,
+        role: inferSwarmWorkerRole(member.name, member.role),
+        model: member.model ?? known.swarmMember?.model ?? null,
+        workspaceMode: member.workspaceMode,
+        killed,
+        directPromptable: !killed,
+      }
+      if (killed) known.killed = true
+      if (!sameSwarmMemberInfo(known.swarmMember, next)) {
+        known.swarmMember = next
+        this.host
+          .target(known.parentId)
+          ?.apply(subagent(member.conversationId, { swarmMember: next }))
+      }
+    }
+  }
+
+  private markChildKilled(childId: string): void {
+    const known = this.known.get(childId)
+    if (!known) return
+    known.killed = true
+    if (known.swarmMember && (!known.swarmMember.killed || known.swarmMember.directPromptable)) {
+      known.swarmMember = {
+        ...known.swarmMember,
+        killed: true,
+        directPromptable: false,
+      }
+      this.host.target(known.parentId)?.apply(subagent(childId, { swarmMember: known.swarmMember }))
+    }
+  }
+
+  private updateKnownSwarmMember(
+    childId: string,
+    updater: (prev: SwarmMemberInfo) => SwarmMemberInfo,
+  ): void {
+    const known = this.known.get(childId)
+    if (!known?.swarmMember) return
+    const next = updater(known.swarmMember)
+    if (sameSwarmMemberInfo(known.swarmMember, next)) return
+    known.swarmMember = next
+    this.host.target(known.parentId)?.apply(subagent(childId, { swarmMember: next }))
+  }
+
+  /** The session's turn ended: the store is read once more for what it started late. */
+  turnEnded(sessionId: string): void {
+    if (this.watching.has(sessionId) || this.running(sessionId)) this.requestFastProbe()
+  }
+
+  /** Whether a sub-agent under the session runs. */
+  running(sessionId: string): boolean {
+    for (const [id, known] of this.known) {
+      if (known.running && this.rootOf(id) === sessionId) return true
+    }
+    return false
+  }
+
+  /**
+   * After a session's replay: its children and theirs, as agy's store has them, each replayed in
+   * the session's process. A child of an earlier process no longer runs.
+   */
+  async replay(sessionId: string): Promise<void> {
+    let level = [sessionId]
+    for (let depth = 0; depth < REPLAY_DEPTH && level.length > 0; depth++) {
+      const rows = await this.read(level)
+      if (!rows) return
+      for (const row of rows) await this.see(row, true)
+      level = rows.filter((row) => this.known.has(row.id)).map((row) => row.id)
+    }
+  }
+
+  /** The session's process started again: the sub-agents below it are opened again as they run. */
+  restarted(sessionId: string): void {
+    for (const [id, known] of this.known) if (this.rootOf(id) === sessionId) known.loaded = false
+    this.idleStreak = 0
+    this.errorStreak = 0
+    if (this.watching.has(sessionId) || this.running(sessionId) || this.parents().length > 0) {
+      this.requestFastProbe()
+    }
+  }
+
+  /** Forgets a session and what is below it, as it closes or before it is replayed again. */
+  forget(sessionId: string): void {
+    this.calls.delete(sessionId)
+    this.swarmCalls.delete(sessionId)
+    this.watching.delete(sessionId)
+    for (const [id, known] of [...this.known]) {
+      if (known.parentId === sessionId && this.known.delete(id)) this.forget(id)
+    }
+  }
+
+  stop(): void {
+    this.stopped = true
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+    this.timerDueAt = 0
+  }
+
+  private rootOf(sessionId: string): string {
+    let id = sessionId
+    for (let known = this.known.get(id); known; known = this.known.get(id)) id = known.parentId
+    return id
+  }
+
+  /** 重置退避并立刻安排（或提前重排）一次快速探测。 */
+  private requestFastProbe(): void {
+    this.idleStreak = 0
+    this.errorStreak = 0
+    if (this.reading) {
+      this.fastProbeRequested = true
+      return
+    }
+    this.schedule(FIRST_READ_MS, true)
+  }
+
+  private schedule(ms: number, urgent = false): void {
+    if (this.stopped) return
+    const dueAt = Date.now() + ms
+    if (this.timer) {
+      if (!urgent || this.timerDueAt <= dueAt) return
+      clearTimeout(this.timer)
+      this.timer = null
+    }
+    this.timerDueAt = dueAt
+    this.timer = setTimeout(() => {
+      this.timer = null
+      this.timerDueAt = 0
+      void this.tick()
+    }, ms)
+    this.timer.unref?.()
+  }
+
+  /** The sessions whose children are read: those watched, and around each child that runs. */
+  private parents(): string[] {
+    const ids = new Set<string>()
+    for (const id of this.watching) if (this.host.target(id)) ids.add(id)
+    for (const [id, known] of this.known) {
+      if (!known.running) continue
+      if (this.host.target(known.parentId)) ids.add(known.parentId)
+      if (this.host.target(id)) ids.add(id)
+    }
+    return [...ids]
+  }
+
+  private async tick(): Promise<void> {
+    if (this.stopped) return
+    if (this.reading) {
+      this.schedule(IDLE_BACKOFF_MS[0])
+      return
+    }
+    const parents = this.parents()
+    if (parents.length === 0) {
+      this.watching.clear()
+      this.idleStreak = 0
+      this.errorStreak = 0
+      return
+    }
+    // A turn that ended before this read started everything it started by now.
+    const ended = [...this.watching].filter((id) => !this.host.prompting(id))
+    this.reading = true
+    let nextDelay: number | undefined
+    try {
+      const rows = await this.read(parents)
+      if (rows === null) {
+        // 遇到 SQLITE_BUSY 或其他读取异常时指数退避（上限 8s）。
+        this.errorStreak += 1
+        this.idleStreak = 0
+        nextDelay = ERROR_BACKOFF_MS[Math.min(this.errorStreak - 1, ERROR_BACKOFF_MS.length - 1)]!
+      } else {
+        this.errorStreak = 0
+        let changed = false
+        let hasInitializing = false
+        const seen = new Set(rows.map((row) => row.id))
+        // 优先处理运行中的子代理，避免本轮刚记录的 invoke_subagent 调用被历史已结束记录误匹配。
+        const ordered = [
+          ...rows.filter((row) => !row.killed && RUNNING.has(row.status)),
+          ...rows.filter((row) => row.killed || !RUNNING.has(row.status)),
+        ]
+        for (const row of ordered) {
+          if (
+            !this.known.has(row.id) &&
+            !row.killed &&
+            !RUNNING.has(row.status) &&
+            row.status !== IDLE
+          ) {
+            hasInitializing = true
+          }
+          if (await this.see(row, false)) changed = true
+        }
+        // 若某个先前运行中的子智能体记录已从存储中消失，及时结束其运行态以免永久阻塞模式切换。
+        const queried = new Set(parents)
+        for (const [id, known] of this.known) {
+          if (!known.running || !queried.has(known.parentId) || seen.has(id)) continue
+          known.running = false
+          changed = true
+          this.host.target(known.parentId)?.apply(
+            subagent(id, {
+              state: { kind: 'idle', stopReason: 'cancelled', error: null, tokens: null },
+            }),
+          )
+          const root = this.rootOf(id)
+          this.host.childEnded?.(known.parentId, id)
+          if (!this.running(root)) this.host.settled(root)
+        }
+
+        if (changed || hasInitializing) {
+          // 观测到任何子代理状态变化（或尚在初始化的新记录）时立刻恢复最快 1s 探测，
+          // 若后续持续无变化则自然推进到 2s -> 4s -> 6s。
+          nextDelay = IDLE_BACKOFF_MS[0]
+          this.idleStreak = 1
+        } else {
+          nextDelay = IDLE_BACKOFF_MS[Math.min(this.idleStreak, IDLE_BACKOFF_MS.length - 1)]!
+          this.idleStreak = Math.min(this.idleStreak + 1, IDLE_BACKOFF_MS.length - 1)
+        }
+      }
+    } finally {
+      this.reading = false
+    }
+    for (const id of ended) if (!this.host.prompting(id)) this.watching.delete(id)
+    const fastProbe = this.fastProbeRequested
+    this.fastProbeRequested = false
+    if (this.parents().length > 0) {
+      if (fastProbe) {
+        this.idleStreak = 0
+        this.errorStreak = 0
+        this.schedule(FIRST_READ_MS, true)
+      } else {
+        this.schedule(nextDelay ?? IDLE_BACKOFF_MS[0])
+      }
+    }
+  }
+
+  private async read(parents: readonly string[]): Promise<AgyChild[] | null> {
+    try {
+      const rows = await this.store(parents)
+      this.failed = false
+      return rows
+    } catch (error) {
+      // Logged once while it keeps failing, since it is read again repeatedly.
+      if (!this.failed) {
+        this.host.log('warn', `Could not read agy's sub-agents: ${(error as Error).message}`)
+      }
+      this.failed = true
+      return null
+    }
+  }
+
+  /** The `invoke_subagent` call that started a child: the first open one of its type, or any. */
+  private startOf(row: AgyChild): StartCall | null {
+    const open = (this.calls.get(row.parentId) ?? []).filter((call) => call.child === null)
+    const call = open.find((item) => item.type === row.agent) ?? open[0] ?? null
+    if (call) call.child = row.id
+    return call
+  }
+
+  /** 按 `agent_name`（支持 `<name>` 与 `<name>-k`）匹配对应的 `swarm(action="add")` 启动记录。 */
+  private swarmStartOf(row: AgyChild): SwarmStartCall | null {
+    const agentName = row.agent.trim()
+    if (!agentName) return null
+    const list = this.swarmCalls.get(row.parentId) ?? []
+    const openMatch = list.find((item) => item.child === null && item.memberName === agentName)
+    if (openMatch) {
+      openMatch.child = row.id
+      return openMatch
+    }
+    const existingMatch = list.find((item) => item.child === row.id)
+    if (existingMatch) return existingMatch
+    return null
+  }
+
+  /** Shows a child the store has, or the change of its run since it was shown. Returns whether state changed. */
+  private async see(row: AgyChild, replay: boolean): Promise<boolean> {
+    const running = !row.killed && RUNNING.has(row.status)
+    const known = this.known.get(row.id)
+    if (known) {
+      const killedChanged = row.killed && !known.killed
+      const runningChanged = known.running !== running
+      // 已跟踪的子智能体只要不再处于运行态（无论是 IDLE、killed 还是其他非空终态），都应解除运行标记。
+      if (!running && row.status === '' && !row.killed && !killedChanged) return false
+      if ((!runningChanged && !killedChanged) || replay) return false
+      known.running = running
+      if (row.killed) known.killed = true
+      if (running) {
+        // 历史子代理被父会话重新唤醒前，先通知宿主按需从磁盘恢复到活跃内存，避免增量消息覆盖历史。
+        await this.host.prepareLive?.(row.id, known.parentId)
+      }
+      let nextSwarmMember: SwarmMemberInfo | undefined
+      if (killedChanged && known.swarmMember) {
+        known.swarmMember = {
+          ...known.swarmMember,
+          killed: true,
+          directPromptable: false,
+        }
+        nextSwarmMember = known.swarmMember
+      }
+      this.host.target(known.parentId)?.apply(
+        subagent(row.id, {
+          ...(runningChanged ? { state: running ? { kind: 'running' } : stopped(row) } : {}),
+          ...(nextSwarmMember ? { swarmMember: nextSwarmMember } : {}),
+        }),
+      )
+      if (running && !known.loaded) {
+        const kept = (this.host.target(row.id)?.context().thread.order.length ?? 0) > 0
+        await this.open(row, known, kept)
+      }
+      this.host.childStateChanged?.(known.parentId, row.id)
+      if (runningChanged && !running) {
+        this.host.childEnded?.(known.parentId, row.id)
+        if (!this.running(this.rootOf(row.id))) this.host.settled(this.rootOf(row.id))
+      }
+      return true
+    }
+    // A child agy has not given a status yet is read again.
+    if (!running && row.status !== IDLE && !row.killed) return false
+    const parent = this.host.target(row.parentId)
+    if (!parent) return false
+    const runs = running && !replay
+    const stored = this.host.hasStored?.(row.id, row.parentId) === true
+    // 非全量回放场景下，已结束且宿主已登记的历史子代理直接跳过，既不拉进活跃内存，也不向父 agy 发 session/load。
+    if (!runs && !replay && stored) {
+      this.known.set(row.id, {
+        parentId: row.parentId,
+        running: false,
+        killed: row.killed,
+        loaded: false,
+        swarmMember: null,
+      })
+      return false
+    }
+    if (runs && stored) {
+      // 已落盘卸载的历史子代理以运行态重新出现时，先恢复既有历史线程再继续流式追加。
+      await this.host.prepareLive?.(row.id, row.parentId)
+    }
+
+    const swarmCall = this.swarmStartOf(row)
+    const hostSwarm = this.host.swarmMemberFor?.(row.id, row.parentId, row.agent) ?? null
+    const call = swarmCall || hostSwarm ? null : this.startOf(row)
+
+    let swarmMember: SwarmMemberInfo | null = null
+    if (swarmCall || hostSwarm) {
+      const rootAcpId = this.rootOf(row.parentId)
+      const rootTarget = this.host.target(rootAcpId) ?? parent
+      const coordinatorSessionId = rootTarget.context().thread.session.id
+      const memberName = swarmCall?.memberName ?? hostSwarm!.name
+      const killed = row.killed || swarmCall?.killed === true || hostSwarm?.killed === true
+      swarmMember = {
+        coordinatorSessionId,
+        name: memberName,
+        role: inferSwarmWorkerRole(memberName, hostSwarm?.role ?? null),
+        model: hostSwarm?.model ?? swarmCall?.model ?? null,
+        workspaceMode: hostSwarm?.workspaceMode ?? swarmCall?.workspaceMode ?? 'inherit',
+        killed,
+        directPromptable: !killed,
+      }
+    }
+
+    const shown: Known = {
+      parentId: row.parentId,
+      running: runs,
+      killed: swarmMember?.killed ?? row.killed,
+      loaded: false,
+      swarmMember,
+    }
+    this.known.set(row.id, shown)
+
+    const agent = row.agent !== '' && row.agent !== SELF ? row.agent : null
+    const swarmDescription =
+      swarmCall?.task && swarmCall.brief
+        ? oneLine(`${swarmCall.task} — ${swarmCall.brief}`)
+        : swarmCall?.brief
+          ? oneLine(swarmCall.brief)
+          : swarmCall?.task
+            ? oneLine(swarmCall.task)
+            : null
+    const title = swarmMember ? `@${swarmMember.name}` : (call?.role ?? text(row.title) ?? agent)
+    const description = swarmMember ? swarmDescription : call?.prompt ? oneLine(call.prompt) : null
+    // What is not known is left out, so a child Kettu shows from before keeps its name.
+    parent.apply(
+      subagent(row.id, {
+        ...(title !== null ? { title } : {}),
+        ...(description !== null ? { description } : {}),
+        canCancel: false,
+        // A child that ran in an earlier process stopped with it.
+        state: runs ? { kind: 'running' } : stopped(row, replay && running),
+        ...(swarmMember ? { swarmMember } : {}),
+      }),
+    )
+    this.host.childStateChanged?.(row.parentId, row.id)
+    const child = this.host.target(row.id)
+    if (!child) return true
+    // A child whose thread Kettu kept, as after its parent was let go, is not replayed into it.
+    const kept = child.context().thread.order.length > 0
+    // 仅对运行中的子代理，或本轮刚发起但 300ms 轮询前已极速完结的全新子代理发 session/load；
+    // 其余历史已完成子代理（含 replay 全量恢复）绝不灌入父 agy 进程，改为用户点开时按需独立懒加载。
+    const shouldLoad =
+      runs || (!replay && (call !== null || swarmCall !== null) && !kept && !stored)
+    if (!shouldLoad) return true
+    const openingPrompt =
+      call?.prompt ??
+      (swarmCall?.task && swarmCall.brief
+        ? `${swarmCall.task}\n\n${swarmCall.brief}`
+        : (swarmCall?.brief ?? swarmCall?.task ?? null))
+    const openingCallId = call?.toolCallId ?? swarmCall?.toolCallId ?? null
+    if (openingPrompt && openingCallId && !kept) {
+      child.apply(instruction(child, openingCallId, row.parentId, openingPrompt))
+    }
+    await this.open(row, shown, kept)
+    return true
+  }
+
+  private async open(row: AgyChild, known: Known, quiet: boolean): Promise<void> {
+    if (!this.host.target(row.id)) return
+    try {
+      await this.host.load(row.id, row.parentId, quiet)
+      known.loaded = true
+    } catch (error) {
+      this.host.log('warn', `Could not open agy's sub-agent ${row.id}: ${(error as Error).message}`)
+    }
+  }
+}
+
+function sameSwarmMemberInfo(a: SwarmMemberInfo | null, b: SwarmMemberInfo | null): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return (
+    a.coordinatorSessionId === b.coordinatorSessionId &&
+    a.name === b.name &&
+    a.role === b.role &&
+    a.model === b.model &&
+    a.workspaceMode === b.workspaceMode &&
+    a.killed === b.killed &&
+    a.directPromptable === b.directPromptable
+  )
+}
+
+function subagent(
+  sessionId: string,
+  changes: {
+    title?: string | null
+    description?: string | null
+    canCancel?: boolean
+    state?: SubagentState
+    swarmMember?: SwarmMemberInfo | null
+  },
+): MapperOutput {
+  return { patches: [], effects: [{ kind: 'subagent', sessionId, ...changes }] }
+}
+
+function stopped(row: AgyChild, cut = false): SubagentState {
+  return {
+    kind: 'idle',
+    stopReason: row.killed || cut ? 'cancelled' : 'end_turn',
+    error: null,
+    tokens: null,
+  }
+}
+
+/** What the parent asked the child to do, at the top of the child's thread. */
+function instruction(
+  child: SessionTarget,
+  toolCallId: string,
+  parentId: string,
+  prompt: string,
+): MapperOutput {
+  const ctx = child.context()
+  const out: MapperOutput = { patches: [], effects: [] }
+  const id = `sm:${toolCallId}`
+  if (ctx.thread.byId[id]) return out
+  addEntry(ctx, out, {
+    kind: 'session_message',
+    id,
+    senderId: ctx.sessionIdFor(parentId),
+    content: [{ type: 'text', text: toLf(prompt) }],
+  })
+  return out
+}

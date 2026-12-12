@@ -1,0 +1,334 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { useShallow } from 'zustand/react/shallow'
+import {
+  mcpFingerprint,
+  type MarketConnection,
+  type MarketServer,
+  type McpSpec,
+} from '@shared/marketplace'
+import type { McpServerInsight, McpToolChanges } from '@shared/mcp-insight'
+import type { AgentId } from '@shared/thread'
+import { agentName, menuAgents, usableAgents } from '@renderer/stores/agents'
+import { useHostScope, type HostScope } from '@renderer/stores/host-scope'
+import { busyKey } from '@renderer/stores/marketplace'
+import { count } from '@renderer/lib/format'
+import { listingIdOf } from '@shared/market-community'
+import { missingSettings, pluginState } from '@shared/plugins'
+import { errorMessage } from '@renderer/lib/host'
+import {
+  catalogEntry,
+  fromCatalog,
+  fromKept,
+  matchesQuery,
+  oauthFlow,
+  updateFor,
+  type Listing,
+} from './model'
+
+/** An agent's name on the host the page shows. */
+export function useAgentName(): (agentId: AgentId) => string {
+  const { hostId } = useHostScope()
+  return (agentId) => agentName(agentId, hostId)
+}
+
+/** The agents a server or skill can be given: those the agent menu lists. */
+export function useChoosableAgents() {
+  const { useAgentsStore } = useHostScope()
+  return useAgentsStore(useShallow((s) => menuAgents(s.order, s.byId)))
+}
+
+/** Whether Kettu keeps the server with this id. */
+export function useKept(id: string): boolean {
+  const { useSettingsStore } = useHostScope()
+  return useSettingsStore((s) => s.settings.marketplace.mcp.some((server) => server.id === id))
+}
+
+/**
+ * 按 ID 或 mcpFingerprint 同源匹配已安装的 MCP 服务器（#4024）：
+ * 无论用户从目录安装、手动添加还是外部配置导入，只要目标端点指纹一致即识别为已安装。
+ */
+export function useMatchedServer(
+  id: string | null | undefined,
+  spec: McpSpec | null | undefined,
+): MarketServer | null {
+  const { useSettingsStore } = useHostScope()
+  const fp = spec ? mcpFingerprint(spec) : null
+  return useSettingsStore((s) => {
+    const list = s.settings.marketplace.mcp
+    if (id) {
+      const byId = list.find((server) => server.id === id)
+      if (byId) return byId
+    }
+    if (!fp) return null
+    return list.find((server) => mcpFingerprint(server.spec) === fp) ?? null
+  })
+}
+
+/**
+ * 聚合当前主机 Installed 空间的全部待办事项计数，用于顶栏 Installed 角标与顶部克制提醒条。
+ */
+export interface AttentionSummary {
+  total: number
+  /** Count of actionable problems shown on the Installed segment badge. */
+  needsAttention: number
+  mcpSignIn: number
+  mcpError: number
+  mcpToolChanges: number
+  mcpDiscovered: number
+  mcpDrift: number
+  skillsUpdates: number
+  skillsExternal: number
+  pluginsUpdates: number
+  pluginsNeedsSetup: number
+  pluginsError: number
+}
+
+export function useAttentionSummary(): AttentionSummary {
+  const scope = useHostScope()
+  const servers = scope.useSettingsStore((s) => s.settings.marketplace.mcp)
+  const keptSkills = scope.useSettingsStore((s) => s.settings.marketplace.skills)
+  const mcpChecks = scope.useMarketplaceStore((s) => s.mcpChecks)
+  const connections = scope.useMarketplaceStore((s) => s.connections)
+  const toolChanges = scope.useMarketplaceStore((s) => s.mcpToolChanges)
+  const discovery = scope.useMarketplaceStore((s) => s.discovery)
+  const terminal = scope.useMarketplaceStore((s) => s.terminal)
+  const skills = scope.useMarketplaceStore((s) => s.skills)
+  const skillUpdates = scope.useMarketplaceStore((s) => s.skillUpdates)
+  const plugins = scope.useMarketplaceStore((s) => s.plugins)
+
+  return useMemo(() => {
+    let mcpSignIn = 0
+    let mcpError = 0
+    for (const server of servers) {
+      if (!server.on) continue
+      const check = mcpChecks[server.id]
+      const conn = connections?.[server.id]
+      if (check?.state === 'error') {
+        mcpError++
+      } else if (
+        check?.state === 'needs-sign-in' ||
+        (oauthFlow(server.spec) && conn && conn.state !== 'connected')
+      ) {
+        mcpSignIn++
+      }
+    }
+    const mcpToolChanges = Object.keys(toolChanges).length
+    const mcpDiscovered = (discovery?.servers ?? []).filter(
+      (row) =>
+        row.existing.length === 0 ||
+        (row.differentKeys.length > 0 && row.sources.some((source) => !source.imported)),
+    ).length
+    const mcpDrift = (terminal ?? []).filter((row) => row.on && row.changed > 0).length
+    const skillsUpdates = Object.values(skillUpdates).filter((u) => u.hasUpdate).length
+    const keptSkillNames = new Set(keptSkills.map((s) => s.name))
+    // 对外部 Agent 目录中的技能按路径去重，统计尚未托管的条目数量。
+    const externalPaths = new Set(
+      (skills?.own ?? []).filter((item) => !keptSkillNames.has(item.name)).map((item) => item.path),
+    )
+    const skillsExternal = externalPaths.size
+    const pluginsUpdates = (plugins ?? []).filter((p) => p.held !== null).length
+    const pluginsNeedsSetup = (plugins ?? []).filter(
+      (p) => p.enabled && missingSettings(p).length > 0,
+    ).length
+    const pluginsError = (plugins ?? []).filter((p) => pluginState(p) === 'error').length
+    const needsAttention =
+      mcpSignIn +
+      mcpError +
+      mcpToolChanges +
+      mcpDrift +
+      pluginsNeedsSetup +
+      pluginsUpdates +
+      pluginsError
+    const total =
+      mcpSignIn +
+      mcpError +
+      mcpToolChanges +
+      mcpDiscovered +
+      mcpDrift +
+      skillsUpdates +
+      pluginsUpdates +
+      pluginsNeedsSetup +
+      pluginsError
+
+    return {
+      total,
+      needsAttention,
+      mcpSignIn,
+      mcpError,
+      mcpToolChanges,
+      mcpDiscovered,
+      mcpDrift,
+      skillsUpdates,
+      skillsExternal,
+      pluginsUpdates,
+      pluginsNeedsSetup,
+      pluginsError,
+    }
+  }, [
+    servers,
+    keptSkills,
+    mcpChecks,
+    connections,
+    toolChanges,
+    discovery,
+    terminal,
+    skills,
+    skillUpdates,
+    plugins,
+  ])
+}
+
+/** Whether Kettu keeps the skill with this id. */
+export function useKeptSkill(id: string): boolean {
+  const { useSettingsStore } = useHostScope()
+  return useSettingsStore((s) => s.settings.marketplace.skills.some((skill) => skill.id === id))
+}
+
+export function useInstalling(id: string): boolean {
+  return useBusy(busyKey('mcp', id))
+}
+
+export function useBusy(key: string): boolean {
+  const { useMarketplaceStore } = useHostScope()
+  return useMarketplaceStore((s) => s.busy.includes(key))
+}
+
+/** "12.3K installs" as the marketplace counts them. */
+export function useInstallsLabel(): (installs: number | null) => string | null {
+  const { t } = useTranslation('marketplace')
+  return (installs) =>
+    installs === null ? null : t('plugin.installs', { count: installs, value: count(installs) })
+}
+
+/** Where a kept OAuth server stands with its sign-in; null until the host said. */
+export function useConnection(serverId: string): MarketConnection | null {
+  const { useMarketplaceStore } = useHostScope()
+  return useMarketplaceStore((s) => s.connections?.[serverId] ?? null)
+}
+
+/** A Connect of the server under way or failed. */
+export function useConnectFlow(serverId: string) {
+  const { useMarketplaceStore } = useHostScope()
+  return useMarketplaceStore((s) => s.connecting[serverId] ?? null)
+}
+
+/** A connection in words, for a row's line. */
+export function useConnectionText(): (connection: MarketConnection | null) => string | null {
+  const { t } = useTranslation('marketplace')
+  return (connection) => {
+    if (!connection) return null
+    if (connection.state === 'connected') {
+      return connection.account
+        ? t('connection.connectedAs', { account: connection.account })
+        : t('connection.connected')
+    }
+    if (connection.state === 'needs-reconnect') return t('connection.needsReconnect')
+    if (connection.state === 'error') return t('connection.error', { message: connection.message })
+    return t('connection.disconnected')
+  }
+}
+
+/**
+ * For an item installed from the Kettu Marketplace, by its kept id: the newer version its listing
+ * has, or that it was taken down; null for any other item, or one that is current.
+ */
+export function useCommunityLine(id: string, installed: string | null): string | null {
+  const { t } = useTranslation('marketplace')
+  const { useMarketplaceStore } = useHostScope()
+  const listing = listingIdOf(id)
+  const standing = useMarketplaceStore((s) =>
+    listing ? s.communityInstalled?.standings[listing] : undefined,
+  )
+  if (!standing) return null
+  if (standing.state === 'taken-down') return t('community.takenDownLine')
+  const update = updateFor(standing, installed)
+  return update ? t('community.updateLine', { version: update }) : null
+}
+
+/** The agents that may get Kettu's tools, those turned off, and the switch that changes one. */
+export function useKettuSwitches() {
+  const { useAgentsStore, useSettingsStore } = useHostScope()
+  const agents = useAgentsStore(useShallow((s) => usableAgents(s.order, s.byId)))
+  const off = useSettingsStore((s) => s.settings.mcp.kettu.off)
+  const [error, setError] = useState<string | null>(null)
+  const set = (agentId: AgentId, enabled: boolean) => {
+    const next = enabled ? off.filter((id) => id !== agentId) : [...off, agentId]
+    setError(null)
+    useSettingsStore
+      .getState()
+      .update({ mcp: { kettu: { off: next } } })
+      .catch((e: unknown) => setError(errorMessage(e)))
+  }
+  return { agents, off, error, set }
+}
+
+export function useKeptServers(query: string): { server: MarketServer; listing: Listing }[] {
+  const scope = useHostScope()
+  const { useSettingsStore, useMarketplaceStore } = scope
+  const kept = useSettingsStore((s) => s.settings.marketplace.mcp)
+  // The catalog gives a kept server its mark, badge and line once it has answered.
+  useMarketplaceStore((s) => s.catalog)
+  const needle = query.trim().toLocaleLowerCase()
+  return kept
+    .map((server) => ({ server, listing: listingOf(scope, server) }))
+    .filter(({ listing, server }) => matchesQuery(listing, query) || server.name.includes(needle))
+}
+
+function listingOf(scope: HostScope, server: MarketServer): Listing {
+  const entry = server.source === 'registry' ? catalogEntry(scope, server.id) : null
+  return entry ? { ...fromCatalog(entry), title: server.title } : fromKept(server)
+}
+
+export function useMcpState(server: MarketServer) {
+  const { useMarketplaceStore } = useHostScope()
+  const check = useMarketplaceStore((s) => s.mcpChecks[server.id])
+  const connection = useConnection(server.id)
+  if (check?.state === 'checking') return check
+  if (check?.state === 'needs-sign-in' && connection?.state === 'connected') return undefined
+  if (oauthFlow(server.spec) && connection && connection.state !== 'connected') {
+    return check?.state === 'error' ? check : ({ state: 'needs-sign-in' } as const)
+  }
+  return check
+}
+
+export function useTransportName(spec: McpSpec): string {
+  const { t } = useTranslation('marketplace')
+  return spec.type === 'stdio' ? t('mcp.command') : t(`listing.transport.${spec.transport}`)
+}
+
+const INSIGHT_MS = 5_000
+
+/** The server's insight from its host, read again while the page shows it and when it changes. */
+export function useMcpInsight(server: MarketServer): McpServerInsight | null {
+  const { request, useMarketplaceStore } = useHostScope()
+  const [insight, setInsight] = useState<McpServerInsight | null>(null)
+  const toolChanges = useMarketplaceStore((s) => s.mcpToolChanges[server.id])
+  const changed = JSON.stringify([
+    server.toolsOff,
+    server.agents,
+    server.spec,
+    server.run,
+    toolChanges ?? null,
+  ])
+  useEffect(() => {
+    let live = true
+    const read = () =>
+      request('market.mcpInsight', { serverId: server.id })
+        .then((found) => live && setInsight(found[0] ?? null))
+        .catch(() => undefined)
+    void read()
+    const timer = setInterval(() => void read(), INSIGHT_MS)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [request, server.id, changed])
+  return insight
+}
+
+/** How a server's tools differ from those the user accepted, or null when they do not. */
+export function useMcpToolChanges(serverId: string): McpToolChanges | null {
+  const { useMarketplaceStore } = useHostScope()
+  return useMarketplaceStore((s) => s.mcpToolChanges[serverId] ?? null)
+}

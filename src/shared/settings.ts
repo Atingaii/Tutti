@@ -1,0 +1,1202 @@
+import type { BrowserEngineMode, BrowserIdleDetachMode } from './browser'
+import type { ComputerUseSettings } from './computer-use'
+import { DEFAULT_EXTERNAL_MCP_SETTINGS, type ExternalMcpSettings } from './external-mcp'
+import { AUTOFIX_MAX_FAILURES } from './autofix'
+import { DEFAULT_BOT_GLOBAL_SETTINGS, type BotGlobalSettings } from './bots'
+import type { IdleSessionsSettings } from './idle-release'
+import type { KettuBuiltinGroup } from './kettu-builtin'
+import type { LanguageSetting, Locale } from './locale'
+import type { MarketServer, MarketSkill } from './marketplace'
+import {
+  DEFAULT_NOTIFICATION_SOUND_TIMING,
+  DEFAULT_NOTIFICATION_SOUNDS,
+  type NotificationSoundMap,
+  type NotificationSoundTiming,
+} from './notification-sounds'
+import type { DirectAddress } from './remote/protocol'
+import type { CustomShortcutOverrides } from './shortcuts'
+import { DEFAULT_STARTED_LIMITS, type StartedSessionLimits } from './started-sessions'
+import { BUILTIN_THEME_ID } from './themes'
+import type { AgentId, HarnessId } from './thread'
+import {
+  DEFAULT_TOOLBAR_HIDDEN,
+  DEFAULT_TOOLBAR_LEFT,
+  DEFAULT_TOOLBAR_RIGHT,
+  type ToolbarHideableItem,
+  type ToolbarItem,
+} from './toolbar'
+import {
+  DEFAULT_TRAY_ICON_COLOR,
+  defaultTrayIconStyle,
+  isTrayIconColor,
+  isTrayIconStyle,
+  normalizeTrayIconColor,
+  normalizeTrayIconStyle,
+  resolveTrayIconStyle,
+  TRAY_ICON_STYLES,
+  type TrayIconStyle,
+} from './tray-icon'
+import { cloneTrayWidgets, DEFAULT_TRAY_WIDGETS, type TrayWidgetItem } from './tray-widgets'
+import type { UserFonts } from './user-fonts'
+import {
+  DEFAULT_WORKING_STEPS,
+  DEFAULT_WORKFLOW_STEP_AGENT,
+  type CustomModelTier,
+  type WorkingStepLimit,
+  type WorkflowDefaultStepAgent,
+} from './workflow'
+import {
+  DEFAULT_NEW_SESSION_WORKSPACE,
+  isNewSessionWorkspace,
+  NEW_SESSION_WORKSPACES,
+  normalizeNewSessionWorkspace,
+  type NewSessionWorkspace,
+} from './worktree-workspace'
+
+export {
+  DEFAULT_TOOLBAR_HIDDEN,
+  DEFAULT_TOOLBAR_LEFT,
+  DEFAULT_TOOLBAR_RIGHT,
+  isDefaultToolbar,
+  isToolbarHideableItem,
+  isToolbarHiddenList,
+  isToolbarItem,
+  isToolbarItemList,
+  isToolbarPartition,
+  normalizeToolbarSettings,
+  TOOLBAR_HIDEABLE_ITEMS,
+  TOOLBAR_ITEMS,
+  type ToolbarHideableItem,
+  type ToolbarItem,
+  type ToolbarLayout,
+  type ToolbarSide,
+} from './toolbar'
+export {
+  DEFAULT_TRAY_ICON_COLOR,
+  defaultTrayIconStyle,
+  isTrayIconColor,
+  isTrayIconStyle,
+  normalizeTrayIconColor,
+  normalizeTrayIconStyle,
+  resolveTrayIconStyle,
+  TRAY_ICON_STYLES,
+  type TrayIconStyle,
+}
+export { DEFAULT_WORKFLOW_STEP_AGENT, type WorkflowDefaultStepAgent }
+export {
+  DEFAULT_NEW_SESSION_WORKSPACE,
+  isNewSessionWorkspace,
+  NEW_SESSION_WORKSPACES,
+  normalizeNewSessionWorkspace,
+  type NewSessionWorkspace,
+}
+export {
+  cjkFontKey,
+  isFontFamilyName,
+  MAX_FONT_FAMILY_CHARS,
+  USER_FONT_KEYS,
+  USER_FONT_ROLES,
+  type UserCjkFontKey,
+  type UserFontKey,
+  type UserFontRole,
+  type UserFonts,
+} from './user-fonts'
+
+/** Whether a host's first start has run, so it runs once. */
+export interface InitialSetup {
+  done: boolean
+}
+
+/** The first-run onboarding's steps, in order; Sign in only follows the Kettu account choice. */
+export const ONBOARDING_STEPS = ['welcome', 'choose', 'sign-in', 'agents'] as const
+export type OnboardingStep = (typeof ONBOARDING_STEPS)[number]
+
+/** Where the first-run onboarding stands: a fresh install starts it, an upgraded one skips it. */
+export interface OnboardingState {
+  done: boolean
+  step: OnboardingStep // where an unfinished onboarding resumes
+}
+
+/** What New session lists under the input: recent sessions, the latest artifacts, or nothing. */
+export const NEW_SESSION_LISTS = ['sessions', 'artifacts', 'off'] as const
+export type NewSessionList = (typeof NEW_SESSION_LISTS)[number]
+
+/** What sending while a turn runs does by default: queue it, or steer into the turn. */
+export const RUNNING_SENDS = ['queue', 'steer'] as const
+export type RunningSend = (typeof RUNNING_SENDS)[number]
+
+/** Which tool calls and runs open by default in a session's thread. */
+export const AUTO_EXPAND_TOOLS = ['none', 'failed', 'all'] as const
+export type AutoExpandTools = (typeof AUTO_EXPAND_TOOLS)[number]
+
+/** How far auto-expanded work in a thread opens: step list, card details, or full content. */
+export const AUTO_EXPAND_DEPTHS = ['groups', 'details', 'full'] as const
+export type AutoExpandDepth = (typeof AUTO_EXPAND_DEPTHS)[number]
+
+/** 思考强度控件样式：弧形刻度盘或分段选择器。 */
+export const EFFORT_CONTROLS = ['dial', 'segments'] as const
+export type EffortControl = (typeof EFFORT_CONTROLS)[number]
+
+export function isEffortControl(value: unknown): value is EffortControl {
+  return (EFFORT_CONTROLS as readonly unknown[]).includes(value)
+}
+
+/** Whether thinking blocks in a thread start collapsed or expanded. */
+export const THOUGHT_EXPAND_MODES = ['collapsed', 'expanded'] as const
+export type ThoughtExpandMode = (typeof THOUGHT_EXPAND_MODES)[number]
+
+/**
+ * The model the requests Kettu makes itself ask: session titles, branch names, outline titles,
+ * commit messages and problem report drafts. `small`: a small model of the task's agent, else the
+ * session's; `session`: the session's agent and model; `pinned`: one agent and model for all.
+ */
+export type LightModel =
+  { mode: 'small' } | { mode: 'session' } | { mode: 'pinned'; agentId: AgentId; model: string }
+
+/**
+ * The model Kettu asks when translating thinking summaries. `follow`: use the general lightweight
+ * task model setting; `pinned`: override thinking translation with one dedicated agent and model.
+ */
+export type ThinkingTranslationModel =
+  { mode: 'follow' } | { mode: 'pinned'; agentId: AgentId; model: string }
+
+/** A pinned model's id at most, in characters. */
+export const LIGHT_MODEL_CHARS = 200
+
+/** Max characters for optional custom session title naming constraints. */
+export const MAX_SESSION_TITLE_CONSTRAINTS_CHARS = 500
+
+/**
+ * Normalizes custom session title naming constraints for storage and prompt building: converts
+ * line breaks and tabs to spaces, strips control characters, collapses repeated whitespace, trims,
+ * and caps length at `MAX_SESSION_TITLE_CONSTRAINTS_CHARS` on Unicode code-point boundaries.
+ */
+export function normalizeSessionTitleConstraints(value: string): string {
+  const singleLine = value
+    .replace(/[\r\n\t\u2028\u2029]+/g, ' ')
+    .replace(/\p{Cc}+/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (singleLine.length <= MAX_SESSION_TITLE_CONSTRAINTS_CHARS) return singleLine
+  let out = ''
+  for (const ch of singleLine) {
+    if (out.length + ch.length > MAX_SESSION_TITLE_CONSTRAINTS_CHARS) break
+    out += ch
+  }
+  return out.trim()
+}
+
+/** Whether `value` is a valid stored session title constraint string (empty or clean single line). */
+export function isSessionTitleConstraints(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length <= MAX_SESSION_TITLE_CONSTRAINTS_CHARS &&
+    value === value.trim() &&
+    !/[\p{Cc}\u2028\u2029]/u.test(value)
+  )
+}
+
+export interface SettingsFile {
+  version: 1
+  agentRegistrationVersion?: 1
+  /** Set once direct connections were turned on for a host that already had remote access on. */
+  remoteDirectVersion?: 1
+  /** Set once legacy default startedSessions limits (working: 3, reports: 10) were migrated to unlimited. */
+  startedSessionsLimitsVersion?: 1
+  initialSetup: InitialSetup
+  general: {
+    language: LanguageSetting
+    defaultAgent: AgentId | null // null: pick one on the New session screen each time
+    sendKey: 'enter' | 'mod-enter' // Shift+Enter adds a new line for 'enter'; Enter does for 'mod-enter'
+    runningSend: RunningSend // what sending while a turn runs does; the other shortcut flips it
+    restoreLastSession: boolean
+    newSessionList: NewSessionList // what New session lists under the input
+    confirmQuitWhileRunning: boolean
+    openAtLogin: boolean // start at login, so routines keep their schedule
+    background: boolean // keep running with the tray icon after the last window closes
+    trayIcon: boolean // show the icon in the menu bar, notification area or system tray
+    sessionTitles: boolean // a small model titles a session its agent leaves untitled
+    promptSuggestions: boolean // the agent guesses the next message after a turn, filled with Tab
+    continueAfterLimit: boolean // a session carries on when the window that stopped it resets
+    workspaceProjectConfig: boolean
+    /** 遇限额时自动切换至同 Harness 同模型就绪备用账号（默认关闭）。 */
+    autoSwitchAccountOnLimit: boolean
+    /** 允许智能体在完成后自动归档普通顶层会话（默认关闭；正处于打开视野内的会话永不自动归档）。 */
+    autoArchiveFinishedSessions: boolean
+    /** 允许自动归档已完成的 Bot 工作会话（默认关闭；关闭后保留在侧栏并由用户手动归档）。 */
+    autoArchiveFinishedBotWork: boolean
+    agentPasswords: boolean // agents type passwords and codes the user gave them or the project holds
+    documentProjectFiles: boolean // a document an agent makes in a project is saved there and kept in sync
+    lightModel: LightModel // replaced whole
+    localizeUpstreamTitles: boolean // localize upstream English session titles for non-English UI
+    sessionTitleConstraints: string // optional custom naming constraints appended to session title prompts
+    thinkingTranslationModel: ThinkingTranslationModel // replaced whole
+    /** 无项目（Scratch）会话自定义默认根目录；null 表示使用 Kettu 数据目录下的默认 scratch 目录。 */
+    scratchRoot: string | null
+  }
+  thread: {
+    outlineSummaries: boolean // a small model titles the outline's messages
+    promptCacheExpiryNotice: boolean // warn above the composer when starting a message on an expired prompt cache
+    promptCacheDropNotice: boolean // warn after a turn when measured prompt cache hits drop sharply
+    guidedQuestions: boolean // single-select advances questions and multi-question cards open a review step
+    autoHideFloatingBoard: boolean // temporarily collapse the floating board rail while the right side panel is open
+    restorePromptOnCancel: boolean // restore the last sent prompt into the composer when stopping a turn
+    restoreAttachmentsOnCancel: boolean // also restore the last sent attachments when restoring on cancel
+    autoExpandTools: AutoExpandTools // which tool steps and runs open by default
+    autoExpandDepth: AutoExpandDepth // how far auto-expanded steps open
+    thoughtExpand: ThoughtExpandMode // whether thinking blocks start collapsed or expanded
+    autoCollapseAfterTurn: boolean // collapse intermediate steps into one summary row once a turn finishes
+    confirmLinks: boolean // ask before opening a site that has no `alwaysOpenIn` entry
+    openLinksIn: OpenLinksIn // where a click on a link in a reply opens it
+    // By site: its registrable domain, or the whole host when that is the domain. Replaced whole.
+    alwaysOpenIn: Record<string, LinkDestination>
+    webLinkPreviews: boolean // automatically fetch Open Graph previews for public web links in replies
+  }
+  browser: {
+    defaultEngine: BrowserEngineMode // built-in by default; sessions may switch on demand
+    isolateTabs: boolean // only expose Kettu-created and user-shared external tabs to agents
+    autoTakeOverOnInteract: boolean // 历史兼容字段（外部浏览器已统一为严格锁屏 + 显式接管，不再自动穿透接管）
+    idleDetach: BrowserIdleDetachMode // when to detach external CDP after a turn goes idle
+    /** 内置浏览器独立代理配置（默认跟随全局代理，仅作用于内置浏览器会话分区）。 */
+    proxy: BrowserProxySettings
+  }
+  appearance: {
+    theme: 'system' | 'light' | 'dark' // the color mode, which picks a theme's variant
+    colorTheme: string // an installed theme's id, or BUILTIN_THEME_ID
+    appIcon: AppIcon // the app's icon in the Dock, taskbar, windows and in-app brand marks
+    trayIconStyle: TrayIconStyle | null // null resolves per platform: brand on Windows, auto on macOS/Linux
+    trayIconColor: string // #RRGGBB hex tint used when trayIconStyle is 'color'
+    textSize: 'small' | 'default' | 'large' // the composer: 14, 15 or 16 px; thread prose a pixel less
+    codeSize: CodeSize // step for code blocks, inline code, the editor and diffs (-1, 0 or +1 px)
+    conversationWidth: ConversationWidth // default column width preset for the thread and composer
+    codeBlockWrap: boolean // wrap long lines in markdown code blocks by default
+    codeBlockExpand: boolean // show long markdown code blocks expanded instead of auto-collapsing
+    reduceMotion: 'system' | 'always'
+    zoom: ZoomLevel // Chromium's page zoom of the whole window
+    alwaysOnTop: boolean // 主窗口是否始终置顶于其他应用窗口之上
+    sidebarHover: boolean // pointing at the toggle of a collapsed sidebar shows it over the page
+    sidebarAutoFollow: boolean // reveal and scroll to the active session in the sidebar on navigation
+    closeSidePanelWithLastTab: boolean // closing the last tab in the side panel collapses it instead of showing the panel list
+    sidebarOrder: SidebarPage[] // every page once, as the sidebar lists them; replaced whole
+    sidebarHidden: SidebarPage[] // pages the sidebar leaves out; replaced whole
+    toolbarLeft: ToolbarItem[] // optional title bar buttons in the left group, in order; replaced whole
+    toolbarRight: ToolbarItem[] // optional title bar buttons in the right group, in order; replaced whole
+    toolbarHidden: ToolbarHideableItem[] // toolbar entries the user turned off (history allowed); replaced whole
+    trayWidgets: TrayWidgetItem[] // menu bar panel widgets in order with sizes; replaced whole
+    fonts: UserFonts // replaced whole; a role left out keeps the theme's face
+    effortControl: EffortControl // how the model and agent menus show the effort levels
+  }
+  notifications: {
+    permission: boolean
+    turnEnded: boolean
+    error: boolean
+    routines: boolean // a routine's run ended, or its routines paused at a plan limit
+    updates: boolean // Kettu's new version downloaded, or waiting for a step of the user's
+    planLimits: boolean // a plan limit window at 90%, used up, or reset after it was used up
+    sound: boolean
+    soundTiming: NotificationSoundTiming // play only in background or always
+    sounds: NotificationSoundMap // per-scenario preset; merged by scenario on update
+    badge: boolean // the Dock icon on macOS, the taskbar button on Windows
+    // macOS: the notch island shows what needs the user, in place of the notifications of the
+    // kinds it shows, while it runs
+    island: boolean
+  }
+  // 按 Harness 存储：所选可执行文件、默认 Agent 的自定义名称/目录与可见性。
+  // name: 默认 Agent 的自定义展示名，缺省时回退为 Harness 原名。
+  // configDir: 历史遗留的默认 Agent 自定义配置目录。
+  // autoUpdate: 设为 false 时不再自动跟随 Registry 更新内置安装。
+  agents: Partial<
+    Record<
+      HarnessId,
+      {
+        name?: string
+        binaryPath?: string
+        configDir?: string
+        hidden?: true
+        enabled?: boolean
+        uninstalled?: true
+        autoUpdate?: false
+      }
+    >
+  >
+  addedAgents: AddedAgent[] // in the order they were added
+  disabledAgents: AgentId[] // turned off: never started, kept with everything they have
+  proxy: ProxySettings
+  // Per-agent proxy overrides; absent or 'follow' inherits the global proxy setting.
+  agentProxies: Partial<Record<AgentId, AgentProxySettings>>
+  terminal: {
+    shellPath?: string // picked in a native dialog; the platform default when absent
+    fontSize: 12 | 13 | 14
+    fontFamily?: string // an installed face tried before the theme's code font
+    ctrlCopyPaste: boolean // Windows and Linux: Ctrl+C copies a selection and Ctrl+V pastes
+  }
+  // worktreeRoot: where sessions' worktrees go; null puts them beside each project.
+  // newSessionWorkspace: default workspace policy for new project sessions.
+  // autoFixMaxFailures: default consecutive AutoFix failure threshold before circuit-breaking.
+  git: {
+    backgroundFetch: boolean
+    worktreeRoot: string | null
+    newSessionWorkspace: NewSessionWorkspace
+    autoFixMaxFailures: number
+  }
+  // Kettu 内置 MCP 的主机全局开关：off 按 Agent 整服关闭，disabledGroups / disabledTools 按组或单工具精细裁剪，external 控制本机对外开放。
+  mcp: {
+    kettu: {
+      off: AgentId[]
+      /** 对外开放 Kettu 内置 MCP 给本机其他 Agent 的配置（旧版主机/测试缺省时按默认关闭处理）。 */
+      external?: ExternalMcpSettings
+      disabledGroups?: KettuBuiltinGroup[]
+      disabledTools?: string[]
+    }
+  }
+  // What the Marketplace installed that Kettu keeps and hands to agents; keys live apart.
+  // disabledBuiltinSkills 记录用户主动关闭的内置 kettu-* 技能名，关闭后不注入 Agent。
+  marketplace: { mcp: MarketServer[]; skills: MarketSkill[]; disabledBuiltinSkills?: string[] }
+  // The permission mode each agent's new sessions start in; an agent with none starts as its own.
+  startModes: Partial<Record<AgentId, string>>
+  // When idle Claude Code sessions let their agent go; outOfView and inView in minutes.
+  idleSessions: IdleSessionsSettings
+  // 宿主级 Workflow 总开关、并发上限、默认选模型策略与用户自定义模型目录。
+  workflow: {
+    /** 总开关：关闭后对普通会话隐藏 Workflow 入口与工具（#2853）。 */
+    enabled: boolean
+    maxWorkingSteps: WorkingStepLimit
+    defaultStepAgent: WorkflowDefaultStepAgent // replaced whole
+    /** 用户手填并保存的各 Agent 自定义/中转模型 ID 列表。 */
+    customModels: Partial<Record<AgentId, string[]>>
+    /** 用户为自定义模型标注的能力档位（键格式：`${agentId}:${model}`），供 Auto 模式参考。 */
+    customModelTiers: Record<string, CustomModelTier>
+  }
+  // How far a session's agent may go starting sessions through Kettu's session tools.
+  startedSessions: StartedSessionLimits
+  // Host-wide Bot concurrency cap and agent handoff toggle.
+  bots: BotGlobalSettings
+  // source: where updates come from; GitHub only never reaches Kettu's download service.
+  updates: { automatic: 'download' | 'restart' | 'notify' | 'off'; source: 'auto' | 'github' }
+  privacy: { hideAccount: boolean } // kept so older files still parse; loading turns it off
+  // Detailed records are on until this time (ms since the epoch); null when off.
+  diagnostics: { verboseUntil: number | null }
+  usage: {
+    fromComputer: boolean // read the agents' own logs
+    sidebar: 'today' | 'cost' | 'limit' | 'off' // what the sidebar's Usage row shows at its end
+    limits: 'used' | 'left' // plan limits as the share used or the share left
+    tokenUnit: TokenUnit // how compact token and usage counts are abbreviated
+    indicators: UsageIndicator[] // live usage indicators shown on the session composer bar; replaced whole
+  }
+  remote: {
+    enabled: boolean // paired devices may connect to this computer; keeps Kettu in the background
+    name: string | null // the name devices show for this computer; null for the system's
+    // Held on while remote access is on and no relay can carry connections, when devices have no
+    // other way.
+    direct: DirectSettings
+    // 保留旧字段以兼容既有配置文件与旧版客户端握手，已配对设备默认始终允许使用终端
+    terminal: boolean
+    // Whether the official Kettu relay is enabled while signed in to a Kettu account.
+    relay: boolean
+    // Host-selected official relay region ids; null picks automatically by measured latency.
+    relayRegions: string[] | null
+    // Client-side preferred relay node for connecting to remote hosts ('auto', 'official:<id>', or 'own:<origin>').
+    relayPreference: string
+    // Client-side toggle: automatically update connected SSH host daemons when Kettu Desktop updates.
+    autoUpdateSshDaemons: boolean
+    // Whether the owner's own relay is enabled alongside or instead of the Kettu relay.
+    ownRelayEnabled: boolean
+    // The owner's own relay, kept while turned off; its access key is kept apart, like the host's
+    // private key, and never in this file.
+    ownRelay: OwnRelaySettings | null
+    // Devices of the same Kettu account find this computer on the official relay and ask to be added.
+    discoverable: boolean
+    // Explicit opt-in on headless daemons: lets authenticated web clients manage this host's
+    // relays, discoverability, and device pairing from Settings > Remote access. Ignored on desktop.
+    webRemoteAdmin: boolean
+    // Whether this desktop computer blocks idle system sleep while remote access is on.
+    preventSleep: RemotePreventSleep
+    // 默认开启：允许已配对设备经独立数据面转发本机回环端口与探测回环监听端口。
+    allowUserForwards: boolean
+    // 默认关闭：开启后允许已配对设备通过主机转发局域网内其他地址（如内网数据库/开发机）。
+    allowLanForwards: boolean
+    // 主机内置流式文件收件箱设置（独立于聊天附件上传大小限制）。
+    inbox: RemoteInboxSettings
+  }
+  // 本机桌面应用控制设置；本机窗口与已配对主人设备均可读写（系统级权限授权仍在本机完成）
+  computerUse: ComputerUseSettings
+  // Local/client customizable shortcut overrides and desktop global toggle-window shortcut (off by default).
+  shortcuts: { overrides: CustomShortcutOverrides; toggleWindow: string }
+  // Kettu's own services: the account, relay, push, sharing to Kettu and problem reports. Off is
+  // the self-hosted mode, in which no process of this computer reaches them.
+  cloud: { enabled: boolean }
+  onboarding: OnboardingState
+}
+
+/** Legacy single relay selector preserved for patch/file migration from older hosts or clients. */
+export type RelayChoice = 'kettu' | 'own' | 'off'
+
+export const RELAY_CHOICES: readonly RelayChoice[] = ['kettu', 'own', 'off']
+
+/** When this desktop computer prevents idle system sleep while remote access is enabled. */
+export const REMOTE_PREVENT_SLEEP_MODES = ['off', 'ac', 'always'] as const
+export type RemotePreventSleep = (typeof REMOTE_PREVENT_SLEEP_MODES)[number]
+
+export function isRemotePreventSleep(value: unknown): value is RemotePreventSleep {
+  return (REMOTE_PREVENT_SLEEP_MODES as readonly unknown[]).includes(value)
+}
+
+/** 主机收件箱默认子目录名（位于用户 Downloads 目录下）。 */
+export const DEFAULT_INBOX_DIR_NAME = 'Kettu Drop'
+
+/** 主机收件箱默认磁盘最小可用空间预留（512 MiB）。 */
+export const DEFAULT_INBOX_MIN_FREE_BYTES = 512 * 1024 * 1024
+
+/** 收件箱磁盘最小预留空间的合法区间（0 字节至 1 TiB）。 */
+export const INBOX_MIN_FREE_BYTES_MIN = 0
+export const INBOX_MIN_FREE_BYTES_MAX = 1024 * 1024 * 1024 * 1024
+
+/** 主机内置流式文件收件箱配置。 */
+export interface RemoteInboxSettings {
+  /** 自定义收件箱绝对路径；null 表示默认 `~/Downloads/Kettu Drop`。 */
+  dir: string | null
+  /** 接收远端投递前是否需要本机显式确认；默认关闭。 */
+  requireConfirm: boolean
+  /** 写入前要求目标磁盘至少保留的可用空间（字节）；默认 512 MiB。 */
+  minFreeBytes: number
+}
+
+export const DEFAULT_REMOTE_INBOX_SETTINGS: RemoteInboxSettings = {
+  dir: null,
+  requireConfirm: false,
+  minFreeBytes: DEFAULT_INBOX_MIN_FREE_BYTES,
+}
+
+/** 校验收件箱磁盘最小预留空间字节数是否在合法整数范围内。 */
+export function isValidInboxMinFreeBytes(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= INBOX_MIN_FREE_BYTES_MIN &&
+    value <= INBOX_MIN_FREE_BYTES_MAX
+  )
+}
+
+/** A relay the owner runs: its origin, and the pin of its certificate when it is at an address. */
+export interface OwnRelaySettings {
+  url: string
+  pin: string | null
+}
+
+/** Devices connecting over TCP on the same network or a VPN, without the relay. */
+export interface DirectSettings {
+  enabled: boolean
+  /** Serve the web client over cleartext HTTP on the direct port (opt-in; off by default). */
+  web: boolean
+  // Picked at random the first time direct connections turn on, then kept, so firewall rules and
+  // forwarded ports stay valid.
+  port: number | null
+  addresses: DirectAddress[] // the owner's own, such as a forwarded port, listed before the found
+}
+
+/** Where a link opens: the system's default browser, or the session's page in Kettu's browser. */
+export type LinkDestination = 'browser' | 'session'
+export type OpenLinksIn = LinkDestination | 'ask'
+
+/** The pages under New session in the sidebar, in their default order. */
+export const SIDEBAR_PAGES = ['overview', 'artifacts', 'routines', 'marketplace', 'usage'] as const
+export type SidebarPage = (typeof SIDEBAR_PAGES)[number]
+
+export function isSidebarPage(value: unknown): value is SidebarPage {
+  return (SIDEBAR_PAGES as readonly unknown[]).includes(value)
+}
+
+/** The known pages of a stored list, each once; anything else, such as a later version's, dropped. */
+export function readSidebarPages(value: unknown): SidebarPage[] {
+  return Array.isArray(value) ? [...new Set<unknown>(value)].filter(isSidebarPage) : []
+}
+
+/** A stored order, with each page it lacks put back after the page it follows by default. */
+export function readSidebarOrder(value: unknown): SidebarPage[] {
+  const order = readSidebarPages(value)
+  SIDEBAR_PAGES.forEach((page, i) => {
+    if (order.includes(page)) return
+    const before = i === 0 ? -1 : order.indexOf(SIDEBAR_PAGES[i - 1]!)
+    order.splice(before + 1, 0, page)
+  })
+  return order
+}
+
+/** The most sites the "Always open" choice remembers. */
+export const MAX_LINK_SITES = 500
+
+// Lowercase labels of letters, digits and hyphens, or an IPv6 address in brackets.
+const LINK_SITE = /^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])$/
+
+/** Whether a host can be remembered for "Always open", as the URL parser writes hosts. */
+export function isLinkSite(site: string): boolean {
+  return site.length <= 253 && LINK_SITE.test(site)
+}
+
+/** An agent added beside a harness's default one, with a configuration folder of its own. */
+export interface AddedAgent {
+  id: AgentId // `<harness>~<slug>`, see `addedAgentId`
+  name: string
+  configDir: string // Kettu's own new folder, or one picked in a native dialog
+  created: boolean // Kettu made the folder, so removing the agent offers to move it to the trash
+  color?: AgentColor // the dot on its mark; absent in files from before it, see `agentColor`
+  /**
+   * Google Antigravity only: link `<configDir>/.gemini/config` to `~/.gemini/config` so global
+   * rules, skills and MCP config stay shared while sign-in and sessions remain isolated.
+   * Defaults to false (full environment isolation).
+   */
+  sharedConfig?: boolean
+}
+
+/** The colors of the dot that sets an added agent's mark apart from its harness's default. */
+export const AGENT_COLORS = ['teal', 'violet', 'amber', 'rose', 'green', 'slate'] as const
+export type AgentColor = (typeof AGENT_COLORS)[number]
+
+export function isAgentColor(value: unknown): value is AgentColor {
+  return (AGENT_COLORS as readonly unknown[]).includes(value)
+}
+
+/** An added agent's dot: its own color, else one by its place in the list; null for a default agent. */
+export function agentColor(agents: readonly AddedAgent[], id: AgentId): AgentColor | null {
+  const index = agents.findIndex((agent) => agent.id === id)
+  if (index < 0) return null
+  return agents[index]!.color ?? AGENT_COLORS[index % AGENT_COLORS.length]!
+}
+
+/** The color a new agent gets: the first no other added agent has, else the first. */
+export function nextAgentColor(agents: readonly AddedAgent[]): AgentColor {
+  const taken = new Set(agents.map((agent) => agentColor(agents, agent.id)))
+  return AGENT_COLORS.find((color) => !taken.has(color)) ?? AGENT_COLORS[0]
+}
+
+/** The longest name an added agent may have. */
+export const AGENT_NAME_CHARS = 40
+
+/** The variable that moves each harness's configuration folder, for those that carry agents. */
+export const CONFIG_VARIABLES: Partial<Record<HarnessId, string>> = {
+  'claude-code': 'CLAUDE_CONFIG_DIR',
+  codex: 'CODEX_HOME',
+  deepseek: 'DSH_HOME',
+  codebuddy: 'CODEBUDDY_CONFIG_DIR',
+  zcode: 'ZCODE_DATA_BASE_DIR',
+}
+
+/** The six classic selectable desktop app icons, in picker order. */
+export const CLASSIC_APP_ICONS = [
+  'kettu',
+  'ink',
+  'paper',
+  'orange-flat',
+  'ink-sheets',
+  'paper-sheets',
+] as const
+
+/** The nine origami selectable desktop app icons, in picker order. */
+export const ORIGAMI_APP_ICONS = [
+  'origami-kettu',
+  'origami-warm',
+  'origami-orange',
+  'origami-ink',
+  'origami-paper',
+  'origami-night',
+  'origami-sage',
+  'origami-indigo',
+  'origami-rose',
+] as const
+
+/** All selectable desktop app icons, in picker order. */
+export const APP_ICONS = [...CLASSIC_APP_ICONS, ...ORIGAMI_APP_ICONS] as const
+export type AppIcon = (typeof APP_ICONS)[number]
+
+export function isAppIcon(value: unknown): value is AppIcon {
+  return (APP_ICONS as readonly unknown[]).includes(value)
+}
+
+/** Accepts every selectable icon id and the legacy `'default'` alias; returns null otherwise. */
+export function normalizeAppIcon(value: unknown): AppIcon | null {
+  if (value === 'default') return 'kettu'
+  return isAppIcon(value) ? value : null
+}
+
+/** The font size presets for code blocks, inline code, the editor and diffs. */
+export const CODE_SIZES = ['small', 'default', 'large'] as const
+export type CodeSize = (typeof CODE_SIZES)[number]
+
+export function isCodeSize(value: unknown): value is CodeSize {
+  return (CODE_SIZES as readonly unknown[]).includes(value)
+}
+
+/** The default width presets for the conversation column (thread and composer). */
+export const CONVERSATION_WIDTHS = ['standard', 'wide'] as const
+export type ConversationWidth = (typeof CONVERSATION_WIDTHS)[number]
+
+export function isConversationWidth(value: unknown): value is ConversationWidth {
+  return (CONVERSATION_WIDTHS as readonly unknown[]).includes(value)
+}
+
+/** How compact token and usage counts are abbreviated: follow the interface language or always K / M / B. */
+export const TOKEN_UNITS = ['locale', 'kmb'] as const
+export type TokenUnit = (typeof TOKEN_UNITS)[number]
+
+export function isTokenUnit(value: unknown): value is TokenUnit {
+  return (TOKEN_UNITS as readonly unknown[]).includes(value)
+}
+
+/** Live usage indicators that can appear on the session composer bar. */
+export const USAGE_INDICATORS = ['context', 'quota', 'reset'] as const
+export type UsageIndicator = (typeof USAGE_INDICATORS)[number]
+
+export const DEFAULT_USAGE_INDICATORS: readonly UsageIndicator[] = ['context', 'quota', 'reset']
+
+export function isUsageIndicator(value: unknown): value is UsageIndicator {
+  return (USAGE_INDICATORS as readonly unknown[]).includes(value)
+}
+
+/** Reads stored composer usage indicators leniently: preserves canonical order and drops unknown entries. */
+export function readUsageIndicators(value: unknown): UsageIndicator[] {
+  if (!Array.isArray(value)) return [...DEFAULT_USAGE_INDICATORS]
+  const kept = new Set<UsageIndicator>()
+  for (const item of value) {
+    if (isUsageIndicator(item)) kept.add(item)
+  }
+  return USAGE_INDICATORS.filter((item) => kept.has(item))
+}
+
+/** Chrome's page zoom steps from 80% to 150%. */
+export const ZOOM_LEVELS = [0.8, 0.9, 1, 1.1, 1.25, 1.5] as const
+export type ZoomLevel = (typeof ZOOM_LEVELS)[number]
+export type ZoomStep = -1 | 0 | 1
+
+export type ProxySettings =
+  | { mode: 'environment' }
+  | {
+      mode: 'custom'
+      url: string
+      noProxy: string
+      /** Opt-in: apply this custom proxy and its bypass list to Kettu's built-in browser. */
+      applyToBrowser?: boolean
+    }
+
+/** 内置浏览器独立代理模式：跟随全局（默认）、不使用代理（直连）、自定义。 */
+export const BROWSER_PROXY_MODES = ['follow', 'direct', 'custom'] as const
+export type BrowserProxyMode = (typeof BROWSER_PROXY_MODES)[number]
+
+/** 内置浏览器独立代理配置，仅作用于内置浏览器会话分区，不影响智能体、npx 与更新。 */
+export type BrowserProxySettings =
+  | { mode: 'follow' }
+  | { mode: 'direct' }
+  | {
+      mode: 'custom'
+      url: string
+      noProxy: string
+    }
+
+/** 内置浏览器默认代理配置：跟随全局设置（兼容历史行为，无需迁移）。 */
+export const DEFAULT_BROWSER_PROXY: BrowserProxySettings = { mode: 'follow' }
+
+/** Per-agent proxy mode: follow global (default), no proxy (direct), or custom proxy URL. */
+export const AGENT_PROXY_MODES = ['follow', 'direct', 'custom'] as const
+export type AgentProxyMode = (typeof AGENT_PROXY_MODES)[number]
+
+/** Per-agent proxy override applied only to that agent instance's runtime environment. */
+export type AgentProxySettings =
+  | { mode: 'follow' }
+  | { mode: 'direct' }
+  | {
+      mode: 'custom'
+      url: string
+      noProxy: string
+    }
+
+/** Default per-agent proxy setting: follow the global proxy configuration. */
+export const DEFAULT_AGENT_PROXY: AgentProxySettings = { mode: 'follow' }
+
+/** Effective proxy decision for a single agent instance after merging global and per-agent rules. */
+export type EffectiveAgentProxy =
+  | { kind: 'environment' }
+  | { kind: 'direct' }
+  | {
+      kind: 'custom'
+      /** Whether the custom proxy came from this agent's override or the global proxy setting. */
+      source: 'agent' | 'global'
+      url: string
+      noProxy: string
+    }
+
+/** 内置浏览器经三态策略合并后的最终代理决策。 */
+export type EffectiveBrowserProxy =
+  | { kind: 'system' }
+  | { kind: 'direct' }
+  | {
+      kind: 'custom'
+      /** 代理来源：浏览器独立自定义，或跟随全局自定义代理。 */
+      source: 'browser' | 'global'
+      url: string
+      noProxy: string
+    }
+
+/** 支持的自定义代理 URL 协议列表（Electron/Chromium 会话可解析的协议）。 */
+export const CUSTOM_PROXY_PROTOCOLS = ['http:', 'https:', 'socks:', 'socks4:', 'socks5:'] as const
+
+/** 包含 SOCKS 语义的代理协议（均不支持在 Chromium/Electron 中使用内联账密认证）。 */
+export const SOCKS_PROXY_PROTOCOLS = [
+  'socks:',
+  'socks4:',
+  'socks4a:',
+  'socks5:',
+  'socks5h:',
+] as const
+
+/** 自定义代理地址校验失败原因：`invalid` 表示 URL 格式无效，`socks-credentials` 表示 SOCKS 地址携带了不受支持的用户名或密码。 */
+export type CustomProxyUrlIssue = 'invalid' | 'socks-credentials'
+
+/**
+ * 校验自定义代理 URL：
+ * - 拦截带用户名或密码的 `socks://` / `socks4://` / `socks4a://` / `socks5://` / `socks5h://` 地址（Electron/Chromium 不支持 SOCKS 账密认证）；
+ * - 其余地址须满足合法的 HTTP/HTTPS/SOCKS URL 格式。
+ */
+export function checkCustomProxyUrl(raw: string): CustomProxyUrlIssue | null {
+  const trimmed = raw.trim()
+  if (!trimmed || /\s/.test(trimmed)) return 'invalid'
+  const parsed = URL.parse(trimmed)
+  if (!parsed || !parsed.hostname) return 'invalid'
+  if (
+    (SOCKS_PROXY_PROTOCOLS as readonly string[]).includes(parsed.protocol) &&
+    (parsed.username !== '' || parsed.password !== '')
+  ) {
+    return 'socks-credentials'
+  }
+  if (!(CUSTOM_PROXY_PROTOCOLS as readonly string[]).includes(parsed.protocol)) {
+    return 'invalid'
+  }
+  return null
+}
+
+/** 判断代理配置是否为带用户名或密码的自定义 SOCKS 代理。 */
+export function hasUnsupportedSocksProxyCredentials(proxy: ProxySettings): boolean {
+  return proxy.mode === 'custom' && checkCustomProxyUrl(proxy.url) === 'socks-credentials'
+}
+
+/** 判断内置浏览器独立代理配置是否为带用户名或密码的自定义 SOCKS 代理。 */
+export function hasUnsupportedSocksBrowserProxyCredentials(
+  browserProxy: BrowserProxySettings | undefined,
+): boolean {
+  return (
+    browserProxy?.mode === 'custom' && checkCustomProxyUrl(browserProxy.url) === 'socks-credentials'
+  )
+}
+
+/** Whether a per-agent custom proxy URL carries unsupported SOCKS credentials. */
+export function hasUnsupportedSocksAgentProxyCredentials(
+  agentProxy: AgentProxySettings | undefined,
+): boolean {
+  return (
+    agentProxy?.mode === 'custom' && checkCustomProxyUrl(agentProxy.url) === 'socks-credentials'
+  )
+}
+
+/**
+ * Resolves the effective proxy policy for an agent instance:
+ * - `direct`: strip all proxy variables and connect directly regardless of global/OS proxy;
+ * - `custom`: use this agent's custom proxy URL and bypass list;
+ * - `follow` (default): inherit the global proxy setting.
+ */
+export function resolveEffectiveAgentProxy(
+  globalProxy: ProxySettings,
+  agentProxy: AgentProxySettings = DEFAULT_AGENT_PROXY,
+): EffectiveAgentProxy {
+  if (agentProxy.mode === 'direct') return { kind: 'direct' }
+  if (agentProxy.mode === 'custom') {
+    return {
+      kind: 'custom',
+      source: 'agent',
+      url: agentProxy.url,
+      noProxy: agentProxy.noProxy,
+    }
+  }
+  if (globalProxy.mode === 'custom') {
+    return {
+      kind: 'custom',
+      source: 'global',
+      url: globalProxy.url,
+      noProxy: globalProxy.noProxy,
+    }
+  }
+  return { kind: 'environment' }
+}
+
+/** Whether a proxy setting routes Kettu's built-in browser through the custom proxy. */
+export function appliesCustomProxyToBrowser(
+  proxy: ProxySettings,
+): proxy is Extract<ProxySettings, { mode: 'custom' }> & { applyToBrowser: true } {
+  return proxy.mode === 'custom' && proxy.applyToBrowser === true
+}
+
+/**
+ * 解析内置浏览器当前实际生效的代理策略：
+ * - `direct`：强制直连，忽略全局代理与操作系统代理；
+ * - `custom`：使用浏览器独立自定义代理及绕过规则；
+ * - `follow`（默认）：沿用既有逻辑，仅当全局为自定义代理且开启 `applyToBrowser` 时走全局代理，否则跟随系统代理。
+ */
+export function resolveEffectiveBrowserProxy(
+  globalProxy: ProxySettings,
+  browserProxy: BrowserProxySettings = DEFAULT_BROWSER_PROXY,
+): EffectiveBrowserProxy {
+  if (browserProxy.mode === 'direct') return { kind: 'direct' }
+  if (browserProxy.mode === 'custom') {
+    return {
+      kind: 'custom',
+      source: 'browser',
+      url: browserProxy.url,
+      noProxy: browserProxy.noProxy,
+    }
+  }
+  if (appliesCustomProxyToBrowser(globalProxy)) {
+    return {
+      kind: 'custom',
+      source: 'global',
+      url: globalProxy.url,
+      noProxy: globalProxy.noProxy,
+    }
+  }
+  return { kind: 'system' }
+}
+
+export const DEFAULT_SETTINGS: SettingsFile = {
+  version: 1,
+  agentRegistrationVersion: 1,
+  remoteDirectVersion: 1,
+  startedSessionsLimitsVersion: 1,
+  initialSetup: { done: false },
+  general: {
+    language: 'system',
+    defaultAgent: null,
+    sendKey: 'enter',
+    runningSend: 'queue',
+    restoreLastSession: true,
+    newSessionList: 'sessions',
+    confirmQuitWhileRunning: true,
+    openAtLogin: false,
+    background: false,
+    trayIcon: true,
+    sessionTitles: true,
+    promptSuggestions: true,
+    continueAfterLimit: true,
+    workspaceProjectConfig: true,
+    autoSwitchAccountOnLimit: false,
+    autoArchiveFinishedSessions: false,
+    autoArchiveFinishedBotWork: false,
+    agentPasswords: false,
+    documentProjectFiles: false,
+    lightModel: { mode: 'small' },
+    localizeUpstreamTitles: true,
+    sessionTitleConstraints: '',
+    thinkingTranslationModel: { mode: 'follow' },
+    scratchRoot: null,
+  },
+  thread: {
+    outlineSummaries: true,
+    promptCacheExpiryNotice: true,
+    promptCacheDropNotice: false,
+    guidedQuestions: false,
+    autoHideFloatingBoard: true,
+    restorePromptOnCancel: false,
+    restoreAttachmentsOnCancel: false,
+    autoExpandTools: 'none',
+    autoExpandDepth: 'details',
+    thoughtExpand: 'collapsed',
+    autoCollapseAfterTurn: false,
+    confirmLinks: true,
+    openLinksIn: 'browser',
+    alwaysOpenIn: {},
+    webLinkPreviews: true,
+  },
+  browser: {
+    defaultEngine: 'builtin',
+    isolateTabs: true,
+    autoTakeOverOnInteract: false,
+    idleDetach: '60s',
+    proxy: { ...DEFAULT_BROWSER_PROXY },
+  },
+  appearance: {
+    theme: 'system',
+    colorTheme: BUILTIN_THEME_ID,
+    appIcon: 'kettu',
+    trayIconStyle: null,
+    trayIconColor: DEFAULT_TRAY_ICON_COLOR,
+    textSize: 'default',
+    codeSize: 'default',
+    conversationWidth: 'standard',
+    codeBlockWrap: false,
+    codeBlockExpand: false,
+    reduceMotion: 'system',
+    // 默认 100% 原始缩放，重置（Cmd+0 / 设置页重置）也回到 100%；已保存的自定义缩放（含旧版 110%）保持不变。
+    zoom: 1,
+    alwaysOnTop: false,
+    sidebarHover: true,
+    sidebarAutoFollow: true,
+    closeSidePanelWithLastTab: false,
+    sidebarOrder: [...SIDEBAR_PAGES],
+    sidebarHidden: [],
+    toolbarLeft: [...DEFAULT_TOOLBAR_LEFT],
+    toolbarRight: [...DEFAULT_TOOLBAR_RIGHT],
+    toolbarHidden: [...DEFAULT_TOOLBAR_HIDDEN],
+    trayWidgets: cloneTrayWidgets(DEFAULT_TRAY_WIDGETS),
+    fonts: {},
+    effortControl: 'segments',
+  },
+  notifications: {
+    permission: true,
+    turnEnded: true,
+    error: true,
+    routines: true,
+    updates: true,
+    planLimits: true,
+    sound: false,
+    soundTiming: DEFAULT_NOTIFICATION_SOUND_TIMING,
+    sounds: { ...DEFAULT_NOTIFICATION_SOUNDS },
+    badge: true,
+    island: true,
+  },
+  agents: {},
+  addedAgents: [],
+  disabledAgents: [],
+  proxy: { mode: 'environment' },
+  agentProxies: {},
+  terminal: { fontSize: 13, ctrlCopyPaste: false },
+  git: {
+    backgroundFetch: false,
+    worktreeRoot: null,
+    newSessionWorkspace: DEFAULT_NEW_SESSION_WORKSPACE,
+    autoFixMaxFailures: AUTOFIX_MAX_FAILURES,
+  },
+  mcp: { kettu: { off: [], external: { ...DEFAULT_EXTERNAL_MCP_SETTINGS } } },
+  marketplace: { mcp: [], skills: [] },
+  startModes: {},
+  idleSessions: { release: 'auto', outOfView: 5, inView: 30, limit: null },
+  workflow: {
+    enabled: true,
+    maxWorkingSteps: DEFAULT_WORKING_STEPS,
+    defaultStepAgent: DEFAULT_WORKFLOW_STEP_AGENT,
+    customModels: {},
+    customModelTiers: {},
+  },
+  startedSessions: { ...DEFAULT_STARTED_LIMITS },
+  bots: { ...DEFAULT_BOT_GLOBAL_SETTINGS },
+  updates: { automatic: 'download', source: 'auto' },
+  privacy: { hideAccount: false },
+  diagnostics: { verboseUntil: null },
+  usage: {
+    fromComputer: false,
+    sidebar: 'today',
+    limits: 'used',
+    tokenUnit: 'locale',
+    indicators: [...DEFAULT_USAGE_INDICATORS],
+  },
+  remote: {
+    enabled: false,
+    name: null,
+    direct: { enabled: true, web: false, port: null, addresses: [] },
+    terminal: true,
+    relay: true,
+    relayRegions: null,
+    relayPreference: 'auto',
+    autoUpdateSshDaemons: false,
+    ownRelayEnabled: false,
+    ownRelay: null,
+    discoverable: true,
+    webRemoteAdmin: false,
+    preventSleep: 'off',
+    allowUserForwards: true,
+    allowLanForwards: false,
+    inbox: { ...DEFAULT_REMOTE_INBOX_SETTINGS },
+  },
+  computerUse: { enabled: false, allowedApps: [], pauseOnUse: true, stopShortcut: '' },
+  shortcuts: { overrides: {}, toggleWindow: '' },
+  cloud: { enabled: true },
+  onboarding: { done: false, step: 'welcome' },
+}
+
+/** The zoom one step in (1) or out (-1), held at the ends; 0 returns to the default. */
+export function stepZoom(zoom: ZoomLevel, step: ZoomStep): ZoomLevel {
+  if (step === 0) return DEFAULT_SETTINGS.appearance.zoom
+  const at = ZOOM_LEVELS.indexOf(zoom) + step
+  return ZOOM_LEVELS[Math.min(Math.max(at, 0), ZOOM_LEVELS.length - 1)]!
+}
+
+/**
+ * Changes to a kept list, applied to the list the settings owner holds when the patch arrives:
+ * `put` adds an entry or replaces the one with its id, in place, and `remove` drops ids. Removes
+ * apply first.
+ */
+export interface ListEdit<T> {
+  put?: T[]
+  remove?: string[]
+}
+
+export function applyListEdit<T extends { id: string }>(
+  list: readonly T[],
+  edit: ListEdit<T>,
+): T[] {
+  const removed = new Set(edit.remove)
+  const next = list.filter((item) => !removed.has(item.id))
+  for (const item of edit.put ?? []) {
+    const at = next.findIndex((other) => other.id === item.id)
+    if (at < 0) next.push(item)
+    else next[at] = item
+  }
+  return next
+}
+
+/**
+ * A change from the renderer. Sections merge key by key; `proxy` is replaced whole.
+ * Executable paths and configuration folders can only be cleared here (`null`); setting one goes
+ * through a native dialog in main, so the renderer never sends a path to a program or folder.
+ */
+export interface SettingsPatch {
+  general?: Partial<SettingsFile['general']>
+  thread?: Partial<SettingsFile['thread']>
+  browser?: Partial<SettingsFile['browser']>
+  appearance?: Partial<SettingsFile['appearance']>
+  notifications?: Omit<Partial<SettingsFile['notifications']>, 'sounds'> & {
+    sounds?: Partial<NotificationSoundMap>
+  }
+  agents?: Partial<
+    Record<
+      HarnessId,
+      {
+        binaryPath?: null
+        configDir?: null
+        hidden?: boolean
+        enabled?: boolean
+        uninstalled?: boolean
+        autoUpdate?: boolean
+      }
+    >
+  >
+  proxy?: ProxySettings
+  agentProxies?: Partial<Record<AgentId, AgentProxySettings | null>> // merged by agent; null or follow clears one
+  terminal?: {
+    shellPath?: null
+    fontSize?: SettingsFile['terminal']['fontSize']
+    fontFamily?: string | null // null goes back to the theme's code font
+    ctrlCopyPaste?: boolean
+  }
+  git?: Partial<SettingsFile['git']>
+  mcp?: {
+    kettu?: {
+      off?: AgentId[]
+      external?: Partial<ExternalMcpSettings>
+      disabledGroups?: KettuBuiltinGroup[]
+      disabledTools?: string[]
+    }
+  } // off / disabledGroups / disabledTools 按需替换，external 按字段合并，未传入的字段保留现有值
+  // Each list is replaced whole, then its edit is applied; an edit is for a client that must not
+  // overwrite what another changed meanwhile.
+  marketplace?: {
+    mcp?: MarketServer[]
+    skills?: MarketSkill[]
+    mcpEdit?: ListEdit<MarketServer>
+    skillsEdit?: ListEdit<MarketSkill>
+    disabledBuiltinSkills?: string[]
+  }
+  disabledAgents?: AgentId[] // replaced whole
+  startModes?: Partial<Record<AgentId, string | null>> // merged by agent; null clears one
+  idleSessions?: Partial<SettingsFile['idleSessions']>
+  workflow?: Partial<SettingsFile['workflow']>
+  startedSessions?: Partial<SettingsFile['startedSessions']>
+  bots?: Partial<BotGlobalSettings>
+  updates?: Partial<SettingsFile['updates']>
+  privacy?: Partial<SettingsFile['privacy']>
+  diagnostics?: Partial<SettingsFile['diagnostics']>
+  computerUse?: Partial<SettingsFile['computerUse']> // allowedApps is replaced whole
+  shortcuts?: Partial<SettingsFile['shortcuts']> // overrides is replaced whole
+  cloud?: Partial<SettingsFile['cloud']>
+  onboarding?: Partial<OnboardingState>
+  usage?: Partial<SettingsFile['usage']>
+  remote?: {
+    enabled?: boolean
+    name?: string | null
+    // `port` from 1024: below it a port may need privileges; the list is replaced whole.
+    direct?: { enabled?: boolean; web?: boolean; port?: number; addresses?: DirectAddress[] }
+    terminal?: boolean
+    // Boolean switches the official relay independently; legacy choice strings remain accepted.
+    relay?: RelayChoice | boolean
+    // Explicit official relay region ids for the host, or null for automatic selection.
+    relayRegions?: string[] | null
+    // Client-side preferred relay node ('auto', 'official:<id>', or 'own:<origin>').
+    relayPreference?: string
+    // Client-side toggle: automatically update connected SSH host daemons with Kettu Desktop.
+    autoUpdateSshDaemons?: boolean
+    // Enables or disables the saved own relay without touching the official relay toggle.
+    ownRelayEnabled?: boolean
+    discoverable?: boolean
+    webRemoteAdmin?: boolean
+    preventSleep?: RemotePreventSleep
+    allowUserForwards?: boolean
+    allowLanForwards?: boolean
+    inbox?: Partial<RemoteInboxSettings>
+  }
+}
+
+/** Non-secret Bot webhook ingress summary pushed from main/daemon to agent-host. */
+export interface HostWebhookRouteInfo {
+  mode: 'official' | 'own-relay' | 'none'
+  baseUrl: string | null
+  unavailable?: 'own_relay_upgrade_required' | null
+}
+
+/** The part of the settings the agent host receives. */
+export interface HostSettings {
+  locale: Locale // the language of the text the host writes for the user
+  hostName?: string | null // custom name for this computer (`remote.name`); null falls back to OS hostname
+  /** Resolved Bot webhook ingress summary (official connectors vs self-hosted relay). */
+  webhookRoute?: HostWebhookRouteInfo
+  initialSetupDone: boolean // the first start has run, so the host does not offer it again
+  agents: SettingsFile['agents']
+  addedAgents: AddedAgent[]
+  disabledAgents: AgentId[]
+  proxy: ProxySettings
+  /** Per-agent proxy overrides; absent from older hosts or test fixtures, which follow global. */
+  agentProxies?: SettingsFile['agentProxies']
+  git: SettingsFile['git']
+  mcp: SettingsFile['mcp']
+  marketplace: SettingsFile['marketplace']
+  startModes: SettingsFile['startModes']
+  idleSessions: SettingsFile['idleSessions']
+  workflow: SettingsFile['workflow']
+  startedSessions: SettingsFile['startedSessions']
+  bots?: BotGlobalSettings
+  usage: { fromComputer: boolean; limits?: SettingsFile['usage']['limits'] }
+  sessionTitles: boolean // write a title for a session its agent leaves untitled
+  promptSuggestions: boolean // ask the agent for a guess at the next message after each turn
+  continueAfterLimit: boolean // carry a session on when the window that stopped it resets
+  /** The workspace daemon alone sets this for interactive project sessions. */
+  workspaceProjectConfig?: boolean
+  /** 遇限额时自动切换至同 Harness 同模型就绪备用账号；缺省或 false 表示不自动切换。 */
+  autoSwitchAccountOnLimit?: boolean
+  /** 允许智能体在完成后自动归档普通顶层会话；缺省或 false 表示关闭。 */
+  autoArchiveFinishedSessions?: boolean
+  /** 允许自动归档已完成的 Bot 工作会话；缺省或 false 表示关闭。 */
+  autoArchiveFinishedBotWork?: boolean
+  agentPasswords: boolean // agents may type passwords and codes, at a terminal's password prompt too
+  documentProjectFiles?: boolean // a new document of an agent's is saved into its project and synced
+  lightModel: LightModel // which model Kettu's own requests ask
+  localizeUpstreamTitles?: boolean // localize upstream English session titles for non-English UI
+  sessionTitleConstraints?: string // optional custom naming constraints appended to session title prompts
+  thinkingTranslationModel?: ThinkingTranslationModel // optional dedicated model override for thinking translations
+  /** 无项目（Scratch）会话自定义默认根目录；缺省或 null 表示使用默认 scratch 目录。 */
+  scratchRoot?: string | null
+  defaultAgent: AgentId | null // the agent new sessions start with, which answers artifacts' questions
+  computerUse: ComputerUseSettings
+  // Kettu's download service may be asked, as for the harness compatibility manifest: off in
+  // Local mode and with GitHub only as the download source.
+  downloadService: boolean
+}
+
+/** The part of the settings the terminal host receives. */
+export interface TerminalSettings {
+  shellPath: string | null
+  fontSize: SettingsFile['terminal']['fontSize']
+  allowDevices: boolean // `remote.terminal`: paired devices' ports may use the terminals
+}

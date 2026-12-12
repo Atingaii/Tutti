@@ -1,0 +1,849 @@
+// The `kettu` command line: one command, `--help` and `--version`, anything else a usage error.
+
+import { parseArgs } from 'node:util'
+import {
+  CONFIG_SYNC_CORE_DOMAINS,
+  CONFIG_SYNC_OPTIONAL_KEYS,
+  type ConfigSyncDomainKey,
+} from '@shared/config-sync'
+import type { LogLevel } from '@shared/log/process-log'
+import {
+  EXTERNAL_MCP_PORT_MAX,
+  EXTERNAL_MCP_PORT_MIN,
+  type ExternalMcpSettings,
+} from '@shared/external-mcp'
+import { parseAddress, parsePort } from '@shared/remote/address'
+import {
+  parseIdentityFile,
+  parseSshPort,
+  parseSshTarget,
+  type SshAddress,
+} from '@shared/remote/hosts'
+import { normalizeShortPairingCode, parsePairingLink } from '@shared/remote/pairing'
+import type { DirectAddress } from '@shared/remote/protocol'
+import { isRelayHostId } from '@shared/remote/relay'
+import type { ReportExtra, ReportRangeName } from '@shared/report'
+import { ADDRESS_PROBLEM, PORT_PROBLEM } from './control'
+import { LOG_LEVELS } from './logs'
+
+export type Command =
+  | { kind: 'help' }
+  | { kind: 'version' }
+  /** `debug`: this run opens the daemon's and its hosts' inspectors on 127.0.0.1. */
+  | { kind: 'run'; debug: boolean }
+  /** Restarts the service; `debug` makes the next run a debug run, `force` skips busy-work confirmation. */
+  | { kind: 'restart'; debug: boolean; force: boolean }
+  | { kind: 'status' }
+  | { kind: 'devices' }
+  | { kind: 'devices-remove'; id: string }
+  /** 本 daemon 已配对出向主机管理（列出、同账号发现、链接添加、发现配对、SSH 添加与移除）。 */
+  | { kind: 'hosts' }
+  | { kind: 'hosts-discover' }
+  | { kind: 'hosts-add'; link: string }
+  | { kind: 'hosts-add-code'; code: string }
+  | { kind: 'hosts-pair'; relayId: string; reverse: boolean }
+  | { kind: 'hosts-ssh'; address: SshAddress }
+  | { kind: 'hosts-remove'; id: string }
+  /** A device of the account that asks to be added: shown, watched live, added, or turned down. */
+  | { kind: 'requests'; watch: boolean }
+  | { kind: 'requests-add'; name: string | null }
+  | { kind: 'requests-reject' }
+  /**
+   * `noQr`：省略终端二维码，仅输出短码与配对链接（`--link` / `--no-qr`）；
+   * `yes`：跳过本次配对确认与命名提示，自动使用设备默认名称确认添加（`-y` / `--yes`）。
+   */
+  | { kind: 'pair'; noQr: boolean; yes: boolean }
+  | { kind: 'direct' }
+  /** `yes`: change it without asking. */
+  | { kind: 'direct-port'; port: number; yes: boolean }
+  | { kind: 'direct-add'; address: DirectAddress }
+  | { kind: 'direct-remove'; address: DirectAddress }
+  | { kind: 'direct-web'; enabled: boolean }
+  | { kind: 'web-admin' }
+  | { kind: 'web-admin-set'; enabled: boolean }
+  | { kind: 'terminal' }
+  | { kind: 'terminal-set'; allowed: boolean }
+  | { kind: 'relay' }
+  | { kind: 'relay-use'; link: string }
+  | { kind: 'relay-set'; official?: boolean; own?: boolean }
+  | { kind: 'service-install' }
+  | { kind: 'service-uninstall' }
+  /** Updates to the latest release; `force` skips active-terminal/background-process confirmation. */
+  | { kind: 'update'; force: boolean }
+  /** `noQr`: omit the terminal QR code and print the URL and user code only (`--no-qr`). */
+  | { kind: 'login'; noQr: boolean }
+  | { kind: 'logout' }
+  | { kind: 'marketplace-login' }
+  | { kind: 'marketplace-logout' }
+  | { kind: 'workspace-enroll'; origin: string }
+  /** `request`: the JSON the desktop app sends, or null for none. */
+  | { kind: 'ssh-setup'; request: string | null }
+  /**
+   * `description`: null to ask for it; `output`: null for a file in the current folder; `submit`:
+   * submit it too without asking.
+   */
+  | {
+      kind: 'report'
+      description: string | null
+      range: ReportRangeName
+      extras: ReportExtra[]
+      output: string | null
+      submit: boolean
+    }
+  /** The times as given, a span ago or a date, read against the clock when the logs are. */
+  | {
+      kind: 'logs'
+      process: string | null
+      level: LogLevel | null
+      op: string | null
+      since: string | null
+      until: string | null
+      follow: boolean
+    }
+  | { kind: 'verbose'; on: boolean }
+  /** `mcp connect`: the bridge's own command line, which `bin/kettu` hands it without Node.js. */
+  | { kind: 'mcp'; args: string[] }
+  /** `mcp` / `mcp status`: 查看对外开放的 Kettu 内置 MCP 状态与接入信息。 */
+  | { kind: 'mcp-status' }
+  /** `mcp on|off|http on|http off|port <n|auto>`: 变更对外开放 Kettu 内置 MCP 配置。 */
+  | { kind: 'mcp-set'; patch: Partial<ExternalMcpSettings> }
+  /** `mcp rotate-token`: 轮换本地 HTTP 端点的独立 Bearer Token。 */
+  | { kind: 'mcp-rotate-token' }
+  /** `sync` 子命令族：管理本 daemon 的 E2EE 配置云同步。 */
+  | { kind: 'sync-status' }
+  | { kind: 'sync-init' }
+  | { kind: 'sync-restore'; recoveryCode: string }
+  | { kind: 'sync-handoff'; targetHostId: string | null }
+  | { kind: 'sync-now' }
+  | { kind: 'sync-set-enabled'; enabled: boolean }
+  | { kind: 'sync-set-domain'; domain: ConfigSyncDomainKey; enabled: boolean }
+  | { kind: 'sync-set-backend'; backendId: string }
+  | { kind: 'sync-set-auto-trust'; enabled: boolean }
+  | { kind: 'sync-set-gate'; enabled: boolean }
+  | { kind: 'sync-reset'; yes: boolean }
+  /** What was wrong with the command line, in a short sentence. */
+  | { kind: 'usage'; message: string }
+
+export const HELP = `Usage: kettu <command>
+
+Runs Kettu's hosts on this computer, for Kettu's clients to connect to.
+
+Commands:
+  run                          Run the daemon in the foreground
+  restart [--force|-y]         Restart the service, confirming if built-in terminals or cgroup
+                               background processes (nohup/setsid on Linux) are active
+  status                       Say whether the daemon is running, with its details
+  devices                      List the devices paired with this computer
+  devices remove <id>          Remove a paired device and close its sessions
+  hosts                        List the remote hosts this computer connects to
+  hosts discover               List online hosts of your Kettu account you can pair with
+  hosts add <link|code>        Pair with a remote host using a pairing link or 8-character code
+  hosts pair <relay-id>        Pair with a discovered host of your Kettu account
+  hosts ssh <user@host[:port]> Add a remote machine over SSH
+  hosts remove <id>            Remove a paired remote host and disconnect it
+  pair [--link] [--yes]        Add a device: QR code, 8-character code, link, or live account approval
+  requests [--watch]           Show or interactively watch account pairing requests
+  requests add [<name>]        Add it, under another name if given, once the codes match
+  requests reject              Turn it down
+  direct                       Show the port and the addresses devices connect to directly
+  direct port <port>           Listen on another port, from 1024 to 65535
+  direct add <host>:<port>     Add an address of your own, such as a forwarded port
+  direct remove <host>:<port>  Remove an address of your own
+  direct web on|off            Serve the web client over cleartext HTTP on the direct port
+                               (off by default; trusted private network or VPN only)
+  web-admin [status]           Say whether paired web clients may manage relays and pairing
+  web-admin on|off             Allow or disallow paired web clients to manage this host's
+                               relays, discovery and device pairing (off by default)
+  terminal                     Say whether devices may use this computer's terminal
+  terminal on                  Let devices use the terminal, which runs any command
+  terminal off                 Stop it; devices' terminals close but keep running here
+  relay status                 Say which relays devices reach this computer through
+  relay use <link>             Check your own relay from the link it printed, then enable it
+  relay kettu [on|off]         Enable or disable the official Kettu relay
+  relay own [on|off]           Enable or disable your own saved relay
+  relay off                    Turn off both the Kettu relay and your own relay
+  service install              Run the daemon as a service that starts with the computer
+  service uninstall            Stop the service and remove it
+  update [--force|-y]          Update to the latest release, and restart the service with it
+  login [--no-qr]              Sign in to a Kettu account, confirmed in a browser on any device
+  marketplace-login            Sign in to the public Marketplace on a workspace daemon
+  marketplace-logout           End the public Marketplace sign-in on a workspace daemon
+  logout                       Sign out of the Kettu account
+  report                       Save a problem report: the logs and settings, in a zip, and
+                               submit it to Kettu when signed in, for an id to put in an issue
+  logs                         Show the logs, filtered by the options below
+  verbose on                   Turn on detailed records for 24 hours; they hold prompts and code
+  verbose off                  Turn detailed records off
+  ssh-setup [<request>]        Run by Kettu's desktop app when it adds this computer over SSH
+  mcp connect <server>         Connect an MCP client that speaks stdio to a server Kettu runs
+                               (pass "kettu" to connect to Kettu's own built-in MCP server)
+  mcp [status]                 Show external Kettu MCP status, stdio command, HTTP URL and token
+  mcp on|off                   Enable or disable Kettu's built-in MCP for external local agents
+  mcp http on|off              Enable or disable the local Streamable HTTP MCP endpoint
+  mcp port <port|auto>         Set the local HTTP MCP port (1024-65535, or auto for random)
+  mcp rotate-token             Rotate the bearer token for the local HTTP MCP endpoint
+  sync [status]                Show E2EE cloud sync status, backend, quota and domains
+  sync init                    Create a new 256-bit E2EE master key and run initial sync
+  sync restore <code>          Restore an existing E2EE master key from a recovery code
+  sync handoff [<host-id>]     Pull the E2EE master key from an online paired computer
+  sync now                     Run a bidirectional E2EE sync immediately
+  sync on|off                  Enable or pause E2EE cloud sync
+  sync domain <name> on|off    Enable or disable a specific sync domain
+  sync backend <id>            Switch sync backend (kettu-cloud, own-relay, or plugin id)
+  sync auto-trust on|off       Auto-approve paired device key handoff over Noise
+  sync gate on|off             Require explicit approval for synced executable assets
+  sync reset --yes             Reset the encrypted remote sync vault and increment generation
+
+Options:
+  --debug                      With run or restart: open the daemon's and its hosts' Node.js
+                               inspectors on 127.0.0.1 for that run only. They have no password,
+                               so any program on this computer can run code in the daemon
+  -y, --yes                    kettu pair: approve the device for this one-time code without asking;
+                               kettu direct port: change the port without asking;
+                               kettu restart / update: skip active terminal and background process confirmation;
+                               kettu sync reset: confirm wiping the remote encrypted sync vault
+  --force                      kettu restart / update: restart without prompting even when built-in
+                               terminals or Linux kettu.service cgroup background processes run
+  --link                       kettu pair: omit the terminal QR code (print short code and link only)
+  --no-qr                      kettu pair / kettu login: omit the terminal QR code
+  -w, --watch                  kettu requests: stay open and approve incoming requests interactively
+  --reverse                    kettu hosts pair: also let the remote host connect back here
+  -p, --port <port>            kettu hosts ssh: SSH server port
+  -i, --identity <file>        kettu hosts ssh: absolute path to an SSH private key file
+  -m, --message <text>         kettu report: what happened; asked for when left out
+  --range <range>              kettu report: the time the logs cover: hour (the default),
+                               today or 2d
+  --with <items>               kettu report: also add any of titles, messages, verbose and
+                               dumps, comma-separated; messages, verbose and dumps may hold
+                               prompts, code and keys
+  -o, --output <file>          kettu report: where to save the zip
+  --submit                     kettu report: submit it to Kettu too, without asking
+  --process <name>             kettu logs: one process's records, such as daemon or agent-host
+  --level <level>              kettu logs: this level and above: debug, info, warn or error
+  --op <id>                    kettu logs: one action's records
+  --since <time>               kettu logs: from a time, or a span ago such as 30m, 2h or 1d
+  --until <time>               kettu logs: up to a time, or a span ago
+  -f, --follow                 kettu logs: keep showing new records
+  -h, --help                   Show this help
+  --version                    Show the version
+
+Environment:
+  KETTU_DAEMON_DATA            The data folder to use instead of the default
+  KETTU_ACCOUNT_URL            The account service to sign in to instead of https://www.kettu.sh
+  KETTU_DIRECT_PORT            The port for direct connections, applied at every start; without
+                               it the first start picks one at random and keeps it
+  KETTU_RELAY_LINK             The link your own relay printed, checked and used at every start
+  KETTU_WEB_REMOTE_ADMIN       Allow paired web clients to manage relays, discovery and device
+                               pairing (on/off or 1/0, applied at every start)
+
+Write an IPv6 address in brackets, as [fd00::1]:4567.
+kettu status and the devices, hosts, requests, pair, direct, web-admin, terminal, relay and verbose commands exit
+with 3 when the daemon is not running. kettu direct exits with 1 when direct connections cannot
+listen. kettu report without a running daemon saves the logs and settings alone. On Linux,
+kettu.service keeps KillMode=mixed to prevent orphan leaks, so restarting terminates active built-in
+terminals and any background processes left in its cgroup (including nohup/setsid jobs).
+`
+
+const OPTIONS = {
+  help: { type: 'boolean', short: 'h' },
+  version: { type: 'boolean' },
+  yes: { type: 'boolean', short: 'y' },
+  force: { type: 'boolean' },
+  link: { type: 'boolean' },
+  'no-qr': { type: 'boolean' },
+  watch: { type: 'boolean', short: 'w' },
+  reverse: { type: 'boolean' },
+  port: { type: 'string', short: 'p' },
+  identity: { type: 'string', short: 'i' },
+  debug: { type: 'boolean' },
+  message: { type: 'string', short: 'm' },
+  range: { type: 'string' },
+  with: { type: 'string' },
+  output: { type: 'string', short: 'o' },
+  submit: { type: 'boolean' },
+  process: { type: 'string' },
+  level: { type: 'string' },
+  op: { type: 'string' },
+  since: { type: 'string' },
+  until: { type: 'string' },
+  follow: { type: 'boolean', short: 'f' },
+} as const
+
+type OptionName = keyof typeof OPTIONS
+
+/** The command each option is for; help and version go with any. */
+const OPTION_COMMAND: Partial<Record<OptionName, Command['kind']>> = {
+  link: 'pair',
+  watch: 'requests',
+  reverse: 'hosts-pair',
+  port: 'hosts-ssh',
+  identity: 'hosts-ssh',
+  message: 'report',
+  range: 'report',
+  with: 'report',
+  output: 'report',
+  submit: 'report',
+  process: 'logs',
+  level: 'logs',
+  op: 'logs',
+  since: 'logs',
+  until: 'logs',
+  follow: 'logs',
+}
+
+const RANGES: Record<string, ReportRangeName> = { hour: 'hour', today: 'today', '2d': 'twoDays' }
+const CLI_EXTRAS: readonly ReportExtra[] = ['titles', 'messages', 'verbose', 'dumps']
+
+const quote = (value: string): string => `'${value}'`
+
+type Given = Map<OptionName, { raw: string; value: string | undefined }>
+
+export function parseCommand(argv: readonly string[]): Command {
+  // 仅 `kettu mcp connect ...` 原样透传给轻量原生桥接二进制，其余 `kettu mcp ...` 子命令交由守护进程管理。
+  if (argv[0] === 'mcp' && argv[1] === 'connect') return { kind: 'mcp', args: [...argv] }
+  const { tokens } = parseArgs({
+    args: [...argv],
+    options: OPTIONS,
+    allowPositionals: true,
+    strict: false,
+    tokens: true,
+  })
+  const given: Given = new Map()
+  const words: string[] = []
+  for (const token of tokens) {
+    if (token.kind === 'positional') {
+      words.push(token.value)
+    } else if (token.kind === 'option') {
+      if (!Object.hasOwn(OPTIONS, token.name)) {
+        return { kind: 'usage', message: `Unknown option ${quote(token.rawName)}` }
+      }
+      const name = token.name as OptionName
+      if (OPTIONS[name].type === 'boolean' && token.value !== undefined) {
+        return { kind: 'usage', message: `${quote(token.rawName)} takes no value` }
+      }
+      if (OPTIONS[name].type === 'string' && token.value === undefined) {
+        return { kind: 'usage', message: `${quote(token.rawName)} takes a value` }
+      }
+      if (given.has(name)) {
+        return { kind: 'usage', message: `${quote(token.rawName)} is given twice` }
+      }
+      given.set(name, { raw: token.rawName, value: token.value })
+    }
+  }
+  if (given.has('help')) return { kind: 'help' }
+  if (given.has('version')) return { kind: 'version' }
+
+  const yesOption = given.get('yes')
+  const yes = yesOption !== undefined
+  const forceOption = given.get('force')
+  const force = forceOption !== undefined
+  const command = parseWords(words, yes)
+  if (command.kind === 'usage') return command
+  for (const [name, { raw }] of given) {
+    const kind = OPTION_COMMAND[name]
+    if (kind && kind !== command.kind) {
+      return { kind: 'usage', message: `${quote(raw)} is only for kettu ${commandName(kind)}` }
+    }
+  }
+  if (
+    yes &&
+    command.kind !== 'pair' &&
+    command.kind !== 'direct-port' &&
+    command.kind !== 'restart' &&
+    command.kind !== 'update' &&
+    command.kind !== 'sync-reset'
+  ) {
+    return {
+      kind: 'usage',
+      message: `${quote(yesOption.raw)} is only for kettu pair, kettu direct port, kettu restart, kettu update and kettu sync reset`,
+    }
+  }
+  if (force && command.kind !== 'restart' && command.kind !== 'update') {
+    return {
+      kind: 'usage',
+      message: `${quote(forceOption.raw)} is only for kettu restart and kettu update`,
+    }
+  }
+  const debug = given.has('debug')
+  if (command.kind === 'run') return { ...command, debug }
+  if (command.kind === 'restart') return { ...command, debug, force: force || yes }
+  if (debug) return { kind: 'usage', message: "'--debug' is only for kettu run and kettu restart" }
+  if (command.kind === 'update') return { ...command, force: force || yes }
+  const noQr = given.has('no-qr')
+  if (command.kind === 'pair') return { ...command, noQr: noQr || given.has('link'), yes }
+  if (command.kind === 'login') return { ...command, noQr }
+  if (noQr) return { kind: 'usage', message: "'--no-qr' is only for kettu pair and kettu login" }
+  if (command.kind === 'requests') return { ...command, watch: given.has('watch') }
+  if (command.kind === 'hosts-pair') return { ...command, reverse: given.has('reverse') }
+  if (command.kind === 'hosts-ssh') return hostsSshCommand(command.address, given)
+  if (command.kind === 'report') return reportCommand(given)
+  if (command.kind === 'logs') return logsCommand(given)
+  return command
+}
+
+function commandName(kind: Command['kind']): string {
+  if (kind === 'direct-port') return 'direct port'
+  if (kind === 'hosts-pair') return 'hosts pair'
+  if (kind === 'hosts-ssh') return 'hosts ssh'
+  return kind
+}
+
+/** 合并 `kettu hosts ssh` 的可选 --port 与 --identity 参数并校验合法性。 */
+function hostsSshCommand(base: SshAddress, given: Given): Command {
+  const portText = given.get('port')?.value
+  let sshPort = base.sshPort
+  if (portText !== undefined) {
+    if (sshPort !== undefined) {
+      return {
+        kind: 'usage',
+        message: 'Specify the SSH port once, either in target:port or --port',
+      }
+    }
+    const parsed = /^\d+$/.test(portText) ? parseSshPort(Number(portText)) : null
+    if (parsed === null) {
+      return { kind: 'usage', message: 'SSH port must be a number from 1 to 65535' }
+    }
+    sshPort = parsed
+  }
+  const identityText = given.get('identity')?.value
+  let identityFile = base.identityFile
+  if (identityText !== undefined) {
+    const parsed = parseIdentityFile(identityText)
+    if (parsed === null) {
+      return { kind: 'usage', message: '--identity must be an absolute path to a key file' }
+    }
+    identityFile = parsed
+  }
+  return {
+    kind: 'hosts-ssh',
+    address: {
+      target: base.target,
+      ...(sshPort !== undefined ? { sshPort } : {}),
+      ...(identityFile !== undefined ? { identityFile } : {}),
+    },
+  }
+}
+
+function reportCommand(given: Given): Command {
+  const value = (name: OptionName): string | null => given.get(name)?.value ?? null
+  const range = value('range') ?? 'hour'
+  if (!Object.hasOwn(RANGES, range)) {
+    return { kind: 'usage', message: `The range is hour, today or 2d, not ${quote(range)}` }
+  }
+  const extras: ReportExtra[] = []
+  for (const item of (value('with') ?? '').split(',').map((part) => part.trim())) {
+    if (item === '') continue
+    if (!CLI_EXTRAS.includes(item as ReportExtra)) {
+      return {
+        kind: 'usage',
+        message: `--with takes titles, messages, verbose and dumps, not ${quote(item)}`,
+      }
+    }
+    if (!extras.includes(item as ReportExtra)) extras.push(item as ReportExtra)
+  }
+  const description = value('message')
+  if (description !== null && description.trim() === '') {
+    return { kind: 'usage', message: 'Say what happened in --message' }
+  }
+  return {
+    kind: 'report',
+    description,
+    range: RANGES[range]!,
+    extras,
+    output: value('output'),
+    submit: given.has('submit'),
+  }
+}
+
+function logsCommand(given: Given): Command {
+  const value = (name: OptionName): string | null => given.get(name)?.value ?? null
+  const level = value('level')
+  if (level !== null && !LOG_LEVELS.includes(level as LogLevel)) {
+    return {
+      kind: 'usage',
+      message: `The level is debug, info, warn or error, not ${quote(level)}`,
+    }
+  }
+  const follow = given.has('follow')
+  if (follow && given.has('until')) {
+    return { kind: 'usage', message: "'--until' does not go with '--follow'" }
+  }
+  return {
+    kind: 'logs',
+    process: value('process'),
+    level: level as LogLevel | null,
+    op: value('op'),
+    since: value('since'),
+    until: value('until'),
+    follow,
+  }
+}
+
+function parseWords(words: string[], yes: boolean): Command {
+  const [name, ...rest] = words
+  const extra = (at: number): Command | null =>
+    rest.length > at ? { kind: 'usage', message: `Unexpected argument ${quote(rest[at]!)}` } : null
+  switch (name) {
+    case undefined:
+    case 'help':
+      return extra(0) ?? { kind: 'help' }
+    case 'run':
+      return extra(0) ?? { kind: 'run', debug: false }
+    case 'restart':
+      return extra(0) ?? { kind: 'restart', debug: false, force: false }
+    case 'status':
+      return extra(0) ?? { kind: 'status' }
+    case 'update':
+      return extra(0) ?? { kind: 'update', force: false }
+    case 'login':
+      return extra(0) ?? { kind: 'login', noQr: false }
+    case 'logout':
+      return extra(0) ?? { kind: 'logout' }
+    case 'marketplace-login':
+    case 'marketplace-logout':
+      return extra(0) ?? { kind: name }
+    case 'workspace-enroll':
+      if (!rest[0]) return { kind: 'usage', message: 'Name the workspace origin' }
+      return extra(1) ?? { kind: 'workspace-enroll', origin: rest[0] }
+    case 'pair':
+      return extra(0) ?? { kind: 'pair', noQr: false, yes }
+    case 'ssh-setup':
+      return extra(1) ?? { kind: 'ssh-setup', request: rest[0] ?? null }
+    // Their options are read once the command is known.
+    case 'report':
+      return (
+        extra(0) ?? {
+          kind: 'report',
+          description: null,
+          range: 'hour',
+          extras: [],
+          output: null,
+          submit: false,
+        }
+      )
+    case 'logs':
+      return (
+        extra(0) ?? {
+          kind: 'logs',
+          process: null,
+          level: null,
+          op: null,
+          since: null,
+          until: null,
+          follow: false,
+        }
+      )
+    case 'verbose':
+      if (rest[0] !== 'on' && rest[0] !== 'off') {
+        return {
+          kind: 'usage',
+          message:
+            rest[0] === undefined ? 'Name on or off' : `Unknown verbose command ${quote(rest[0])}`,
+        }
+      }
+      return extra(1) ?? { kind: 'verbose', on: rest[0] === 'on' }
+    case 'devices':
+      if (rest.length === 0) return { kind: 'devices' }
+      if (rest[0] !== 'remove') {
+        return { kind: 'usage', message: `Unknown devices command ${quote(rest[0]!)}` }
+      }
+      if (rest.length < 2) return { kind: 'usage', message: "Name the device's id to remove" }
+      return extra(2) ?? { kind: 'devices-remove', id: rest[1]! }
+    case 'hosts':
+      return parseHosts(rest)
+    case 'requests':
+      if (rest.length === 0) return { kind: 'requests', watch: false }
+      if (rest[0] === 'reject') return extra(1) ?? { kind: 'requests-reject' }
+      if (rest[0] !== 'add') {
+        return { kind: 'usage', message: `Unknown requests command ${quote(rest[0]!)}` }
+      }
+      return extra(2) ?? { kind: 'requests-add', name: rest[1] ?? null }
+    case 'direct':
+      return parseDirect(rest, yes)
+    case 'web-admin':
+      if (rest[0] === undefined || rest[0] === 'status') {
+        return extra(rest[0] ? 1 : 0) ?? { kind: 'web-admin' }
+      }
+      if (rest[0] === 'on' || rest[0] === 'off') {
+        return extra(1) ?? { kind: 'web-admin-set', enabled: rest[0] === 'on' }
+      }
+      return { kind: 'usage', message: `Unknown web-admin command ${quote(rest[0])}` }
+    case 'terminal':
+      if (rest[0] === undefined) return { kind: 'terminal' }
+      if (rest[0] !== 'on' && rest[0] !== 'off') {
+        return { kind: 'usage', message: `Unknown terminal command ${quote(rest[0])}` }
+      }
+      return extra(1) ?? { kind: 'terminal-set', allowed: rest[0] === 'on' }
+    case 'relay':
+      if (rest[0] === undefined) return { kind: 'relay' }
+      if (rest[0] === 'status') return extra(1) ?? { kind: 'relay' }
+      if (rest[0] === 'use') {
+        if (rest[1] === undefined)
+          return { kind: 'usage', message: 'Name the link the relay printed' }
+        return extra(2) ?? { kind: 'relay-use', link: rest[1] }
+      }
+      if (rest[0] === 'kettu') {
+        if (rest[1] === undefined || rest[1] === 'on') {
+          return extra(rest[1] ? 2 : 1) ?? { kind: 'relay-set', official: true }
+        }
+        if (rest[1] === 'off') return extra(2) ?? { kind: 'relay-set', official: false }
+        return { kind: 'usage', message: `Unknown relay command ${quote(rest[1])}` }
+      }
+      if (rest[0] === 'own') {
+        if (rest[1] === undefined || rest[1] === 'on') {
+          return extra(rest[1] ? 2 : 1) ?? { kind: 'relay-set', own: true }
+        }
+        if (rest[1] === 'off') return extra(2) ?? { kind: 'relay-set', own: false }
+        return { kind: 'usage', message: `Unknown relay command ${quote(rest[1])}` }
+      }
+      if (rest[0] === 'off') {
+        return extra(1) ?? { kind: 'relay-set', official: false, own: false }
+      }
+      return { kind: 'usage', message: `Unknown relay command ${quote(rest[0])}` }
+    case 'service':
+      if (rest[0] === 'install') return extra(1) ?? { kind: 'service-install' }
+      if (rest[0] === 'uninstall') return extra(1) ?? { kind: 'service-uninstall' }
+      if (rest[0] === undefined) return { kind: 'usage', message: 'Name install or uninstall' }
+      return { kind: 'usage', message: `Unknown service command ${quote(rest[0])}` }
+    case 'mcp':
+      return parseMcp(rest)
+    case 'sync':
+      return parseSync(rest, yes)
+    default:
+      return { kind: 'usage', message: `Unknown command ${quote(name)}` }
+  }
+}
+
+function parseMcp(rest: string[]): Command {
+  const [action, value, extra] = rest
+  if (action === undefined || action === 'status') {
+    return value !== undefined
+      ? { kind: 'usage', message: `Unexpected argument ${quote(value)}` }
+      : { kind: 'mcp-status' }
+  }
+  if (action === 'on' || action === 'off') {
+    return value !== undefined
+      ? { kind: 'usage', message: `Unexpected argument ${quote(value)}` }
+      : { kind: 'mcp-set', patch: { enabled: action === 'on' } }
+  }
+  if (action === 'rotate-token') {
+    return value !== undefined
+      ? { kind: 'usage', message: `Unexpected argument ${quote(value)}` }
+      : { kind: 'mcp-rotate-token' }
+  }
+  if (action === 'http') {
+    if (value === undefined) return { kind: 'usage', message: 'Name on or off' }
+    if (extra !== undefined)
+      return { kind: 'usage', message: `Unexpected argument ${quote(extra)}` }
+    if (value !== 'on' && value !== 'off') {
+      return { kind: 'usage', message: `Unknown mcp http command ${quote(value)}` }
+    }
+    return { kind: 'mcp-set', patch: { httpEnabled: value === 'on' } }
+  }
+  if (action === 'port') {
+    if (value === undefined) {
+      return {
+        kind: 'usage',
+        message: `Name a port (${EXTERNAL_MCP_PORT_MIN}-${EXTERNAL_MCP_PORT_MAX}) or auto`,
+      }
+    }
+    if (extra !== undefined)
+      return { kind: 'usage', message: `Unexpected argument ${quote(extra)}` }
+    if (value === 'auto' || value === '0') {
+      return { kind: 'mcp-set', patch: { port: 0 } }
+    }
+    const port = parsePort(value)
+    if (port === null || port < EXTERNAL_MCP_PORT_MIN || port > EXTERNAL_MCP_PORT_MAX) {
+      return {
+        kind: 'usage',
+        message: `Port must be auto (0) or an integer from ${EXTERNAL_MCP_PORT_MIN} to ${EXTERNAL_MCP_PORT_MAX}`,
+      }
+    }
+    return { kind: 'mcp-set', patch: { port } }
+  }
+  return { kind: 'usage', message: `Unknown mcp command ${quote(action)}` }
+}
+
+const ALL_SYNC_DOMAINS: readonly ConfigSyncDomainKey[] = [
+  ...CONFIG_SYNC_CORE_DOMAINS,
+  ...CONFIG_SYNC_OPTIONAL_KEYS,
+]
+
+function parseSync(rest: string[], yes: boolean): Command {
+  const [action, arg1, arg2, extra] = rest
+  if (action === undefined || action === 'status') {
+    return arg1 !== undefined
+      ? { kind: 'usage', message: `Unexpected argument ${quote(arg1)}` }
+      : { kind: 'sync-status' }
+  }
+  if (action === 'init') {
+    return arg1 !== undefined
+      ? { kind: 'usage', message: `Unexpected argument ${quote(arg1)}` }
+      : { kind: 'sync-init' }
+  }
+  if (action === 'now') {
+    return arg1 !== undefined
+      ? { kind: 'usage', message: `Unexpected argument ${quote(arg1)}` }
+      : { kind: 'sync-now' }
+  }
+  if (action === 'on' || action === 'off') {
+    return arg1 !== undefined
+      ? { kind: 'usage', message: `Unexpected argument ${quote(arg1)}` }
+      : { kind: 'sync-set-enabled', enabled: action === 'on' }
+  }
+  if (action === 'restore') {
+    if (arg1 === undefined)
+      return { kind: 'usage', message: 'Provide the recovery code to restore' }
+    if (arg2 !== undefined) return { kind: 'usage', message: `Unexpected argument ${quote(arg2)}` }
+    return { kind: 'sync-restore', recoveryCode: arg1 }
+  }
+  if (action === 'handoff') {
+    if (arg2 !== undefined) return { kind: 'usage', message: `Unexpected argument ${quote(arg2)}` }
+    return { kind: 'sync-handoff', targetHostId: arg1 ?? null }
+  }
+  if (action === 'backend') {
+    if (arg1 === undefined) {
+      return { kind: 'usage', message: 'Name a backend id (kettu-cloud, own-relay, or plugin id)' }
+    }
+    if (arg2 !== undefined) return { kind: 'usage', message: `Unexpected argument ${quote(arg2)}` }
+    return { kind: 'sync-set-backend', backendId: arg1 }
+  }
+  if (action === 'domain') {
+    if (arg1 === undefined) {
+      return {
+        kind: 'usage',
+        message: `Name a sync domain (${ALL_SYNC_DOMAINS.join(', ')}) and on or off`,
+      }
+    }
+    if (!ALL_SYNC_DOMAINS.includes(arg1 as ConfigSyncDomainKey)) {
+      return {
+        kind: 'usage',
+        message: `Unknown sync domain ${quote(arg1)}; choose one of ${ALL_SYNC_DOMAINS.join(', ')}`,
+      }
+    }
+    if (arg2 !== 'on' && arg2 !== 'off') {
+      return { kind: 'usage', message: 'Name on or off after the sync domain' }
+    }
+    if (extra !== undefined)
+      return { kind: 'usage', message: `Unexpected argument ${quote(extra)}` }
+    return {
+      kind: 'sync-set-domain',
+      domain: arg1 as ConfigSyncDomainKey,
+      enabled: arg2 === 'on',
+    }
+  }
+  if (action === 'auto-trust' || action === 'gate') {
+    if (arg1 !== 'on' && arg1 !== 'off') {
+      return { kind: 'usage', message: 'Name on or off' }
+    }
+    if (arg2 !== undefined) return { kind: 'usage', message: `Unexpected argument ${quote(arg2)}` }
+    return action === 'auto-trust'
+      ? { kind: 'sync-set-auto-trust', enabled: arg1 === 'on' }
+      : { kind: 'sync-set-gate', enabled: arg1 === 'on' }
+  }
+  if (action === 'reset') {
+    if (arg1 !== undefined) return { kind: 'usage', message: `Unexpected argument ${quote(arg1)}` }
+    return { kind: 'sync-reset', yes }
+  }
+  return { kind: 'usage', message: `Unknown sync command ${quote(action)}` }
+}
+
+function parseDirect(rest: string[], yes: boolean): Command {
+  const [action, value, extra] = rest
+  if (action === undefined) return { kind: 'direct' }
+  if (action !== 'port' && action !== 'add' && action !== 'remove' && action !== 'web') {
+    return { kind: 'usage', message: `Unknown direct command ${quote(action)}` }
+  }
+  if (value === undefined) {
+    return {
+      kind: 'usage',
+      message:
+        action === 'port'
+          ? 'Name the port to listen on'
+          : action === 'web'
+            ? 'Name on or off'
+            : 'Name the address, as host:port',
+    }
+  }
+  if (extra !== undefined) return { kind: 'usage', message: `Unexpected argument ${quote(extra)}` }
+  if (action === 'web') {
+    if (value !== 'on' && value !== 'off') {
+      return { kind: 'usage', message: `Unknown direct web command ${quote(value)}` }
+    }
+    return { kind: 'direct-web', enabled: value === 'on' }
+  }
+  if (action === 'port') {
+    const port = parsePort(value)
+    return port === null
+      ? { kind: 'usage', message: PORT_PROBLEM }
+      : { kind: 'direct-port', port, yes }
+  }
+  const address = parseAddress(value)
+  if (!address) return { kind: 'usage', message: ADDRESS_PROBLEM }
+  return { kind: action === 'add' ? 'direct-add' : 'direct-remove', address }
+}
+
+/** 解析 `kettu hosts` 子命令：`discover`、`add`、`pair`、`ssh`、`remove`。 */
+function parseHosts(rest: string[]): Command {
+  const [action, value, extra] = rest
+  if (action === undefined) return { kind: 'hosts' }
+  if (action === 'discover') {
+    return value !== undefined
+      ? { kind: 'usage', message: `Unexpected argument ${quote(value)}` }
+      : { kind: 'hosts-discover' }
+  }
+  if (action === 'add') {
+    if (value === undefined) {
+      return { kind: 'usage', message: 'Name the pairing link or 8-character code to add' }
+    }
+    if (extra !== undefined)
+      return { kind: 'usage', message: `Unexpected argument ${quote(extra)}` }
+    const trimmed = value.trim()
+    if (parsePairingLink(trimmed)) {
+      return { kind: 'hosts-add', link: trimmed }
+    }
+    const shortCode = normalizeShortPairingCode(trimmed)
+    if (shortCode) {
+      return { kind: 'hosts-add-code', code: shortCode }
+    }
+    return { kind: 'usage', message: 'That is not a valid Kettu pairing link or 8-character code' }
+  }
+  if (action === 'pair') {
+    if (value === undefined) return { kind: 'usage', message: "Name the host's relay id to pair" }
+    if (extra !== undefined)
+      return { kind: 'usage', message: `Unexpected argument ${quote(extra)}` }
+    if (!isRelayHostId(value)) {
+      return { kind: 'usage', message: 'That is not a valid relay host id' }
+    }
+    return { kind: 'hosts-pair', relayId: value, reverse: false }
+  }
+  if (action === 'ssh') {
+    if (value === undefined) return { kind: 'usage', message: 'Name the SSH target, as user@host' }
+    if (extra !== undefined)
+      return { kind: 'usage', message: `Unexpected argument ${quote(extra)}` }
+    // 支持 `user@host:2222` 写法，自动拆分非 IPv6 目标尾部端口。
+    let rawTarget = value
+    let sshPort: number | undefined
+    const colon = value.lastIndexOf(':')
+    if (colon > 0 && value.indexOf(':') === colon && /^\d+$/.test(value.slice(colon + 1))) {
+      const parsedPort = parseSshPort(Number(value.slice(colon + 1)))
+      if (parsedPort === null) {
+        return { kind: 'usage', message: 'SSH port must be a number from 1 to 65535' }
+      }
+      rawTarget = value.slice(0, colon)
+      sshPort = parsedPort
+    }
+    const target = parseSshTarget(rawTarget)
+    if (!target) {
+      return { kind: 'usage', message: 'That is not a valid SSH target' }
+    }
+    return { kind: 'hosts-ssh', address: { target, ...(sshPort !== undefined ? { sshPort } : {}) } }
+  }
+  if (action === 'remove') {
+    if (value === undefined) return { kind: 'usage', message: "Name the host's id to remove" }
+    if (extra !== undefined)
+      return { kind: 'usage', message: `Unexpected argument ${quote(extra)}` }
+    return { kind: 'hosts-remove', id: value }
+  }
+  return { kind: 'usage', message: `Unknown hosts command ${quote(action)}` }
+}

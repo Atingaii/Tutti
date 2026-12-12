@@ -1,0 +1,1249 @@
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, describe, expect, it } from 'vitest'
+import { inUsageWorker } from '../testing/usage-worker'
+import { SCHEMA_VERSION, UsageDb } from './db'
+import { UsageManager } from './manager'
+import { priceFor, type LogReader, type UsageRow } from './model'
+import { keepsNewer } from './rows'
+import { UsageStore } from './store'
+
+const dirs: string[] = []
+
+function tempFile(): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-usage-'))
+  dirs.push(dir)
+  return path.join(dir, 'state', 'usage.db')
+}
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+describe("the usage database's upgrade to version 3", () => {
+  it("takes the cache out of the input of Kettu's rows for agents that held it there", () => {
+    const file = tempFile()
+    UsageDb.open(file, () => {}).close()
+    const raw = new DatabaseSync(file)
+    const insert = raw.prepare(
+      `INSERT INTO usage (key, source, agent_id, session_id, project, model, at, input, output,
+        reasoning, cache_read, cache_write, cache_write_1h, turn)
+      VALUES (?, ?, ?, 's', '/p', 'm', 0, ?, 10, NULL, ?, ?, 0, 1)`,
+    )
+    const rows: [string, string, string, number, number, number, number][] = [
+      // key, source, agent, input as stored, cache read, cache write, input after
+      ['pi', 'kettu', 'pi', 1_584_482, 1_402_752, 0, 181_730],
+      ['dsh', 'kettu', 'deepseek~work', 1500, 300, 0, 1200],
+      ['cline', 'kettu', 'cline', 100, 60, 5, 35],
+      ['gemini', 'kettu', 'gemini', 3150, 3000, 0, 150],
+      ['qoder', 'kettu', 'qoder-cn~cn', 3150, 3000, 50, 100],
+      ['pi-plain', 'kettu', 'pi', 100, 0, 0, 100],
+      // An input under its cache never held it.
+      ['pi-apart', 'kettu', 'pi', 10, 300, 0, 10],
+      ['claude', 'kettu', 'claude-code', 8, 80_289, 85_417, 8],
+      ['codex', 'log', 'codex', 100, 3000, 0, 100],
+      ['picky', 'kettu', 'pinata', 1500, 300, 0, 1500],
+    ]
+    for (const [key, source, agent, input, read, write] of rows) {
+      insert.run(key, source, agent, input, read, write)
+    }
+    raw.exec('PRAGMA user_version = 2')
+    raw.close()
+
+    const db = UsageDb.open(file, () => {})
+    expect(db.status).toBe('ok')
+    db.close()
+    const check = new DatabaseSync(file)
+    expect(check.prepare('PRAGMA user_version').get()!.user_version).toBe(SCHEMA_VERSION)
+    const input = (key: string) =>
+      (check.prepare('SELECT input FROM usage WHERE key = ?').get(key) as { input: number }).input
+    for (const [key, , , , , , after] of rows) expect(input(key), key).toBe(after)
+    const bucket = (agent: string) =>
+      check
+        .prepare("SELECT input, cache_read FROM buckets WHERE source = 'kettu' AND agent_id = ?")
+        .get(agent)
+    expect(bucket('pi')).toEqual({ input: 181_730 + 100 + 10, cache_read: 1_402_752 + 300 })
+    expect(bucket('claude-code')).toEqual({ input: 8, cache_read: 80_289 })
+    check.close()
+  })
+})
+
+describe('priceFor variant matching', () => {
+  it('strips reasoning effort and routing suffixes and falls back to -preview', () => {
+    expect(priceFor('gemini-4-argon-high')).toEqual(priceFor('gemini-4-argon'))
+    expect(priceFor('claude-opus-5-5-max')).toEqual(priceFor('claude-opus-5-5'))
+    expect(priceFor('gemini-3.8-flash-n')).toEqual(priceFor('gemini-3.8-flash'))
+    expect(priceFor('gemini-3.7-flash-tiered')).toEqual(priceFor('gemini-3.7-flash'))
+    expect(priceFor('gemini-3-flash-a')).toEqual(priceFor('gemini-3-flash'))
+    expect(priceFor('gpt-4o-search-a')).toEqual(priceFor('gpt-4o-search-preview'))
+    expect(priceFor('non-existent-model-xyz')).toBeNull()
+  })
+})
+
+describe('request pricing in usage buckets', () => {
+  it('reprices old and new buckets in place without overriding reported costs', () => {
+    const db = UsageDb.open(tempFile(), () => {})
+    const row: UsageRow = {
+      key: 'new-model',
+      source: 'log',
+      agentId: 'codex',
+      sessionId: 's',
+      project: '/repo',
+      model: 'test-new-model',
+      at: 1000,
+      input: 1000,
+      output: 0,
+      reasoning: null,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cacheWrite1h: 0,
+      turn: 0,
+    }
+    const totals = () => db.totals(0, 900000, { codex: 'log' })[0]!
+    try {
+      db.write([row, { ...row, key: 'reported', cost: 0.25 }])
+      expect(totals().unpricedTokens).toBe(1000)
+      db.setPrices({
+        asOf: '2026-12-12',
+        models: { [row.model]: { input: 0.001, output: 0, cacheRead: 0, cacheWrite: 0 } },
+      })
+      expect(totals().unpricedTokens).toBe(0)
+      expect(totals().cost).toBeCloseTo(1.25)
+      db.write([{ ...row, key: 'again' }])
+      expect(totals().cost).toBeCloseTo(2.25)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('prices each log request before aggregation and restores the same history on reopen', () => {
+    const file = tempFile()
+    let db = UsageDb.open(file, () => {})
+    const request: UsageRow = {
+      key: 'codex:short',
+      source: 'log',
+      agentId: 'codex',
+      sessionId: 's',
+      project: '/repo',
+      model: 'gpt-6.2-sol',
+      at: 1000,
+      input: 1000,
+      cacheRead: 270000,
+      cacheWrite: 1000,
+      cacheWrite1h: 0,
+      output: 1000,
+      reasoning: null,
+      turn: 0,
+    }
+    const long = { ...request, key: 'codex:long', cacheRead: 270001 }
+    const sources = { codex: 'log' } as const
+    const totals = () => db.totals(0, 900000, sources)[0]!
+    try {
+      db.write([request, long, { ...long, key: 'reported', cost: 0.07 }])
+      const expected = 0.0415 + 0.0780002 + 0.07
+      expect(totals().cost).toBeCloseTo(expected, 10)
+      expect(totals().unpricedTokens).toBe(0)
+      db.close()
+      db = UsageDb.open(file, () => {})
+      const summary = db.summary([0, 900000], 0, 900000, sources, undefined, {
+        model: request.model,
+      })
+      for (const row of [...summary.days, ...summary.models, ...summary.projects]) {
+        expect(row.cost).toBeCloseTo(expected, 10)
+      }
+      expect(totals().cacheSaved).toBeCloseTo((270000 + 270001 * 4) * 0.0000019, 10)
+      db.write([{ ...long, cost: 0.08 }])
+      expect(totals().cost).toBeCloseTo(0.0415 + 0.08 + 0.07, 10)
+      db.removeLogs('codex')
+      db.write([request])
+      expect(totals().cost).toBeCloseTo(0.0415, 10)
+    } finally {
+      db.close()
+    }
+  })
+})
+
+describe('the usage database upgrade to version 4 and reported log costs', () => {
+  it('migrates v3 tables cleanly and preserves existing bucket figures', () => {
+    const file = tempFile()
+    UsageDb.open(file, () => {}).close()
+    const raw = new DatabaseSync(file)
+    raw.exec(`
+      DROP TABLE usage;
+      DROP TABLE buckets;
+      CREATE TABLE usage (
+        key         TEXT PRIMARY KEY,
+        source      TEXT NOT NULL,
+        agent_id    TEXT NOT NULL,
+        session_id  TEXT,
+        project     TEXT,
+        model       TEXT NOT NULL,
+        at          INTEGER NOT NULL,
+        input       INTEGER NOT NULL,
+        output      INTEGER NOT NULL,
+        reasoning   INTEGER,
+        cache_read  INTEGER NOT NULL,
+        cache_write INTEGER NOT NULL,
+        cache_write_1h INTEGER NOT NULL,
+        turn        INTEGER NOT NULL
+      ) STRICT, WITHOUT ROWID;
+      CREATE TABLE buckets (
+        quarter     INTEGER NOT NULL,
+        source      TEXT NOT NULL,
+        agent_id    TEXT NOT NULL,
+        model       TEXT NOT NULL,
+        project     TEXT NOT NULL,
+        rows        INTEGER NOT NULL,
+        input       INTEGER NOT NULL,
+        output      INTEGER NOT NULL,
+        reasoning   INTEGER NOT NULL,
+        cache_read  INTEGER NOT NULL,
+        cache_write INTEGER NOT NULL,
+        cache_write_1h INTEGER NOT NULL,
+        turns       INTEGER NOT NULL,
+        PRIMARY KEY (quarter, source, agent_id, model, project)
+      ) STRICT, WITHOUT ROWID;
+      INSERT INTO usage VALUES (
+        'k1', 'log', 'claude-code', 's1', '/p', 'claude-opus-5-5', 900000,
+        1000, 200, NULL, 500, 0, 0, 0
+      );
+      INSERT INTO buckets VALUES (
+        1, 'log', 'claude-code', 'claude-opus-5-5', '/p', 1, 1000, 200, 0, 500, 0, 0, 0
+      );
+      PRAGMA user_version = 3;
+    `)
+    raw.close()
+
+    const db = UsageDb.open(file, () => {})
+    try {
+      expect(db.status).toBe('ok')
+      const [total] = db.totals(0, 1_800_000, { 'claude-code': 'log' })
+      expect(total).toMatchObject({
+        agentId: 'claude-code',
+        requests: 1,
+        input: 1000,
+        output: 200,
+        cacheRead: 500,
+      })
+      expect(total!.cost).not.toBeNull()
+    } finally {
+      db.close()
+    }
+  })
+
+  it('uses confirmed log cost when present and falls back to price list or unpriced otherwise', () => {
+    const file = tempFile()
+    const db = UsageDb.open(file, () => {})
+    try {
+      const at = Date.parse('2026-11-20T10:00:00.000Z')
+      db.write([
+        // Unlisted model with confirmed cost from Pi log.
+        {
+          key: 'pi:priced-custom',
+          source: 'log',
+          agentId: 'pi',
+          sessionId: 's1',
+          project: '/repo',
+          model: 'custom-unlisted-model',
+          at,
+          input: 1000,
+          output: 200,
+          reasoning: null,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+          turn: 0,
+          cost: 0.042,
+        },
+        // Same model and quarter without log cost should count as unpriced tokens.
+        {
+          key: 'pi:unpriced-custom',
+          source: 'log',
+          agentId: 'pi',
+          sessionId: 's1',
+          project: '/repo',
+          model: 'custom-unlisted-model',
+          at,
+          input: 500,
+          output: 100,
+          reasoning: null,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+          turn: 0,
+          cost: null,
+        },
+      ])
+
+      const [total] = db.totals(
+        Date.parse('2026-11-20T00:00:00.000Z'),
+        Date.parse('2026-11-21T00:00:00.000Z'),
+        { pi: 'log' },
+      )
+      expect(total).toMatchObject({
+        agentId: 'pi',
+        requests: 2,
+        input: 1500,
+        output: 300,
+        unpricedTokens: 600,
+      })
+      expect(total!.cost).toBeCloseTo(0.042, 10)
+    } finally {
+      db.close()
+    }
+  })
+})
+
+describe('UsageDb.sessionTurnUsage', () => {
+  it('groups Kettu rows by turnEntryId with colon-containing IDs and ignores other sessions or logs', () => {
+    const file = tempFile()
+    const db = UsageDb.open(file, () => {})
+    const at = Date.parse('2026-11-26T12:00:00.000Z')
+    try {
+      db.write([
+        {
+          key: 'ob:s1:e:4:claude-sonnet-4-6',
+          source: 'kettu',
+          agentId: 'claude-code',
+          sessionId: 'acp-1',
+          project: '/repo',
+          model: 'claude-sonnet-4-6',
+          at,
+          input: 1000,
+          output: 400,
+          reasoning: null,
+          cacheRead: 8000,
+          cacheWrite: 1000,
+          cacheWrite1h: 0,
+          turn: 1,
+        },
+        {
+          key: 'ob:s1:e:4:claude-haiku-4-5',
+          source: 'kettu',
+          agentId: 'claude-code',
+          sessionId: 'acp-1',
+          project: '/repo',
+          model: 'claude-haiku-4-5',
+          at,
+          input: 200,
+          output: 100,
+          reasoning: null,
+          cacheRead: 500,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+          turn: 0,
+        },
+        {
+          key: 'ob:s1:e:9:unknown-custom-model',
+          source: 'kettu',
+          agentId: 'claude-code',
+          sessionId: 'acp-1',
+          project: '/repo',
+          model: 'unknown-custom-model',
+          at: at + 1000,
+          input: 600,
+          output: 200,
+          reasoning: null,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+          turn: 1,
+        },
+        // Different session with shared prefix must not bleed into s1.
+        {
+          key: 'ob:s10:e:4:claude-sonnet-4-6',
+          source: 'kettu',
+          agentId: 'claude-code',
+          sessionId: 'acp-10',
+          project: '/repo',
+          model: 'claude-sonnet-4-6',
+          at,
+          input: 9999,
+          output: 9999,
+          reasoning: null,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+          turn: 1,
+        },
+        // Imported log rows must not be matched even if a key starts similarly.
+        {
+          key: 'claude:msg-1',
+          source: 'log',
+          agentId: 'claude-code',
+          sessionId: 'acp-1',
+          project: '/repo',
+          model: 'claude-sonnet-4-6',
+          at,
+          input: 500,
+          output: 100,
+          reasoning: null,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+          turn: 0,
+        },
+      ])
+
+      const byTurn = db.sessionTurnUsage('s1')
+      expect(Object.keys(byTurn).sort()).toEqual(['e:4', 'e:9'])
+      expect(byTurn['e:4']!.models).toHaveLength(2)
+      expect(byTurn['e:4']!.models.map((m) => m.model)).toContain('claude-sonnet-4-6')
+      expect(byTurn['e:4']!.models.map((m) => m.model)).toContain('claude-haiku-4-5')
+      expect(byTurn['e:4']!.costUsd).toBeGreaterThan(0)
+      expect(byTurn['e:9']!.costUsd).toBeNull()
+      expect(byTurn['e:9']!.models).toEqual([
+        {
+          model: 'unknown-custom-model',
+          input: 600,
+          output: 200,
+          cacheRead: 0,
+          cacheWrite: 0,
+          costUsd: null,
+        },
+      ])
+    } finally {
+      db.close()
+    }
+  })
+
+  it('pushes optional turnEntryIds filtering into SQL primary-key range lookup without false prefix matches or double counting', async () => {
+    const file = tempFile()
+    const db = UsageDb.open(file, () => {})
+    const at = Date.parse('2026-11-26T12:00:00.000Z')
+    try {
+      db.write([
+        {
+          key: 'ob:s1:e:4:claude-sonnet-4-6',
+          source: 'kettu',
+          agentId: 'claude-code',
+          sessionId: 'acp-1',
+          project: '/repo',
+          model: 'claude-sonnet-4-6',
+          at,
+          input: 1000,
+          output: 300,
+          reasoning: null,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+          turn: 1,
+        },
+        {
+          key: 'ob:s1:e:40:claude-sonnet-4-6',
+          source: 'kettu',
+          agentId: 'claude-code',
+          sessionId: 'acp-1',
+          project: '/repo',
+          model: 'claude-sonnet-4-6',
+          at: at + 1000,
+          input: 2000,
+          output: 500,
+          reasoning: null,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+          turn: 1,
+        },
+        // 含更长冒号后缀的 turnEntryId，用于验证不会误匹配 e:4。
+        {
+          key: 'ob:s1:e:4:sub:claude-sonnet-4-6',
+          source: 'kettu',
+          agentId: 'claude-code',
+          sessionId: 'acp-1',
+          project: '/repo',
+          model: 'claude-sonnet-4-6',
+          at: at + 2000,
+          input: 3000,
+          output: 600,
+          reasoning: null,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+          turn: 1,
+        },
+        // 含冒号模型名与空模型名边界测试。
+        {
+          key: 'ob:s1:e:9:ollama:llama3',
+          source: 'kettu',
+          agentId: 'claude-code',
+          sessionId: 'acp-1',
+          project: '/repo',
+          model: 'ollama:llama3',
+          at: at + 3000,
+          input: 400,
+          output: 100,
+          reasoning: null,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+          turn: 1,
+        },
+        {
+          key: 'ob:s1:e:10:',
+          source: 'kettu',
+          agentId: 'claude-code',
+          sessionId: 'acp-1',
+          project: '/repo',
+          model: '',
+          at: at + 4000,
+          input: 50,
+          output: 25,
+          reasoning: null,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+          turn: 1,
+        },
+      ])
+
+      // 传重复 ID 不得重复叠加 token，且只命中精准匹配的 turn。
+      const subset = db.sessionTurnUsage('s1', ['e:4', 'e:4', 'e:9', 'e:10'])
+      expect(Object.keys(subset).sort()).toEqual(['e:10', 'e:4', 'e:9'])
+      expect(subset['e:4']!.models[0]!.input).toBe(1000)
+      expect(subset['e:9']!.models[0]!.model).toBe('ollama:llama3')
+      expect(subset['e:10']!.models[0]!.model).toBe('')
+      expect(db.sessionTurnUsage('s1', [])).toEqual({})
+      expect(db.sessionTurnUsage('s1', ['not-exist'])).toEqual({})
+      expect(Object.keys(db.sessionTurnUsage('s1')).sort()).toEqual([
+        'e:10',
+        'e:4',
+        'e:40',
+        'e:4:sub',
+        'e:9',
+      ])
+    } finally {
+      db.close()
+    }
+
+    // 验证 SQL 查询计划走 WITHOUT ROWID 主键范围索引（SEARCH u USING PRIMARY KEY），不被 usage_by_agent 干扰。
+    const raw = new DatabaseSync(file)
+    try {
+      const plan = raw
+        .prepare(
+          `EXPLAIN QUERY PLAN
+           SELECT u.key, u.model, u.input
+           FROM json_each(?) AS t
+           CROSS JOIN usage AS u
+           WHERE u.key >= ? || t.value || ':'
+             AND u.key < ? || t.value || ';'
+             AND +u.source = 'kettu'`,
+        )
+        .all('["e:4"]', 'ob:s1:', 'ob:s1:')
+        .map((row) => String(row.detail))
+      expect(plan.some((line) => line.includes('SEARCH u USING PRIMARY KEY'))).toBe(true)
+    } finally {
+      raw.close()
+    }
+
+    // 验证 UsageStore 经由 worker 协议端到端透传 turnEntryIds。
+    const store = new UsageStore({
+      file,
+      createWorker: (f) => inUsageWorker(f),
+      log: () => {},
+      onChanged: () => {},
+      onProgress: () => {},
+      onStatus: () => {},
+    })
+    try {
+      await store.ready
+      const viaStore = await store.sessionTurnUsage('s1', ['e:4', 'e:9'])
+      expect(Object.keys(viaStore).sort()).toEqual(['e:4', 'e:9'])
+      expect(viaStore['e:4']!.models[0]!.input).toBe(1000)
+      expect(await store.sessionTurnUsage('s1', [])).toEqual({})
+    } finally {
+      await store.close()
+    }
+  })
+})
+
+describe('placeholder model overwrite and usage.db v5 migration', () => {
+  const baseRow = (overrides: Partial<UsageRow> = {}): UsageRow => ({
+    key: 'antigravity:sess-1:10',
+    source: 'log',
+    agentId: 'antigravity',
+    sessionId: 'sess-1',
+    project: '/repo',
+    model: 'model_placeholder_m532',
+    at: Date.parse('2026-11-28T10:00:00.000Z'),
+    input: 1000,
+    output: 500,
+    reasoning: null,
+    cacheRead: 4000,
+    cacheWrite: 0,
+    cacheWrite1h: 0,
+    turn: 0,
+    cost: null,
+    ...overrides,
+  })
+
+  it('keepsNewer allows resolved models to replace stale model_placeholder_* rows without downgrading', () => {
+    const placeholder = baseRow({ model: 'model_placeholder_m532' })
+    const resolved = baseRow({ model: 'gemini-4-neon' })
+    const empty = baseRow({ model: '' })
+
+    expect(keepsNewer(placeholder, resolved)).toBe(true)
+    expect(keepsNewer(resolved, placeholder)).toBe(false)
+    expect(keepsNewer(placeholder, empty)).toBe(false)
+    expect(keepsNewer(placeholder, baseRow({ model: 'model_placeholder_m532' }))).toBe(false)
+    expect(keepsNewer(empty, placeholder)).toBe(false)
+    expect(keepsNewer(empty, resolved)).toBe(true)
+  })
+
+  it('replaces a stored model_placeholder_* row in UsageDb.write and drops its stale bucket', () => {
+    const file = tempFile()
+    const db = UsageDb.open(file, () => {})
+    const at = Date.parse('2026-11-28T10:00:00.000Z')
+    try {
+      expect(db.write([baseRow({ model: 'model_placeholder_m532', at })])).toBe(1)
+      expect(db.write([baseRow({ model: 'gemini-4-neon', at })])).toBe(1)
+
+      const summary = db.summary(
+        [Date.parse('2026-11-28T00:00:00.000Z'), Date.parse('2026-11-29T00:00:00.000Z')],
+        Date.parse('2026-11-28T00:00:00.000Z'),
+        Date.parse('2026-11-29T00:00:00.000Z'),
+        { antigravity: 'log' },
+      )
+      expect(summary.models.map((m) => m.model)).toEqual(['gemini-4-neon'])
+      expect(summary.models[0]).toMatchObject({
+        input: 1000,
+        output: 500,
+        cacheRead: 4000,
+        requests: 1,
+      })
+    } finally {
+      db.close()
+    }
+  })
+
+  it('migrates v4 historical model_placeholder_* rows, rebuilds buckets, and resets antigravity cursors', () => {
+    const file = tempFile()
+    UsageDb.open(file, () => {}).close()
+    const at = Date.parse('2026-11-28T10:00:00.000Z')
+    const quarter = Math.floor(at / 900_000)
+
+    const raw = new DatabaseSync(file)
+    try {
+      raw.exec(`
+        DELETE FROM usage;
+        DELETE FROM buckets;
+        DELETE FROM cursors;
+        PRAGMA user_version = 4;
+      `)
+      const insUsage = raw.prepare(`
+        INSERT INTO usage (key, source, agent_id, session_id, project, model, at, input, output,
+          reasoning, cache_read, cache_write, cache_write_1h, turn, cost)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, 0, 0, NULL)
+      `)
+      const insBucket = raw.prepare(`
+        INSERT INTO buckets (quarter, source, agent_id, model, project, reported, rows, input,
+          output, reasoning, cache_read, cache_write, cache_write_1h, turns, cost)
+        VALUES (?, ?, ?, ?, ?, 0, 1, ?, ?, 0, ?, 0, 0, 0, 0)
+      `)
+
+      // Known static placeholder M532 -> gemini-4-neon
+      insUsage.run(
+        'antigravity:s1:1',
+        'log',
+        'antigravity',
+        's1',
+        '/repo',
+        'model_placeholder_m532',
+        at,
+        1000,
+        300,
+        2000,
+      )
+      insBucket.run(
+        quarter,
+        'log',
+        'antigravity',
+        'model_placeholder_m532',
+        '/repo',
+        1000,
+        300,
+        2000,
+      )
+      // Known static placeholder M525 -> gemini-4-hydrogen
+      insUsage.run(
+        'antigravity:s2:1',
+        'log',
+        'antigravity',
+        's2',
+        '/repo',
+        'model_placeholder_m525',
+        at,
+        600,
+        150,
+        1000,
+      )
+      insBucket.run(
+        quarter,
+        'log',
+        'antigravity',
+        'model_placeholder_m525',
+        '/repo',
+        600,
+        150,
+        1000,
+      )
+      // Unknown placeholder M999 in session s3 with an already-resolved neighbor gemini-5-krypton
+      insUsage.run(
+        'antigravity:s3:1',
+        'log',
+        'antigravity',
+        's3',
+        '/repo',
+        'gemini-5-krypton',
+        at,
+        900,
+        200,
+        3000,
+      )
+      insBucket.run(quarter, 'log', 'antigravity', 'gemini-5-krypton', '/repo', 900, 200, 3000)
+      insUsage.run(
+        'antigravity:s3:2',
+        'log',
+        'antigravity',
+        's3',
+        '/repo',
+        'model_placeholder_m999',
+        at + 1000,
+        400,
+        100,
+        500,
+      )
+      insBucket.run(quarter, 'log', 'antigravity', 'model_placeholder_m999', '/repo', 400, 100, 500)
+      // Unknown placeholder M998 in session s1 inherits from s1:1 after pass 1 resolves M532 -> gemini-4-neon
+      insUsage.run(
+        'antigravity:s1:2',
+        'log',
+        'antigravity',
+        's1',
+        '/repo',
+        'model_placeholder_m998',
+        at + 2000,
+        200,
+        50,
+        400,
+      )
+      insBucket.run(quarter, 'log', 'antigravity', 'model_placeholder_m998', '/repo', 200, 50, 400)
+
+      const insCursor = raw.prepare(`
+        INSERT INTO cursors (id, agent_id, size, mtime_ns, offset, tail, state, seen_at)
+        VALUES (?, ?, 100, 1000, 100, NULL, NULL, 1000)
+      `)
+      insCursor.run('/path/to/s1.db', 'antigravity')
+      insCursor.run('/path/to/claude.jsonl', 'claude-code')
+    } finally {
+      raw.close()
+    }
+
+    const db = UsageDb.open(file, () => {})
+    try {
+      expect(db.status).toBe('ok')
+      expect(db.cursor('/path/to/s1.db')).toBeNull()
+      expect(db.cursor('/path/to/claude.jsonl')).not.toBeNull()
+
+      const summary = db.summary(
+        [Date.parse('2026-11-28T00:00:00.000Z'), Date.parse('2026-11-29T00:00:00.000Z')],
+        Date.parse('2026-11-28T00:00:00.000Z'),
+        Date.parse('2026-11-29T00:00:00.000Z'),
+        { antigravity: 'log' },
+      )
+      const byModel = new Map(summary.models.map((m) => [m.model, m]))
+      expect([...byModel.keys()].sort()).toEqual([
+        'gemini-4-hydrogen',
+        'gemini-4-neon',
+        'gemini-5-krypton',
+      ])
+      expect(byModel.get('gemini-4-neon')).toMatchObject({
+        input: 1200,
+        output: 350,
+        cacheRead: 2400,
+        requests: 2,
+      })
+      expect(byModel.get('gemini-4-hydrogen')).toMatchObject({
+        input: 600,
+        output: 150,
+        requests: 1,
+      })
+      expect(byModel.get('gemini-5-krypton')).toMatchObject({
+        input: 1300,
+        output: 300,
+        cacheRead: 3500,
+        requests: 2,
+      })
+    } finally {
+      db.close()
+    }
+  })
+})
+
+describe('UsageDb.summary drill-down filters', () => {
+  it('filters days, clock, models and projects by model, project list, and empty values', () => {
+    const file = tempFile()
+    const db = UsageDb.open(file, () => {})
+    const day0 = Date.parse('2026-12-01T00:00:00.000Z')
+    const day1 = Date.parse('2026-12-02T00:00:00.000Z')
+    const day2 = Date.parse('2026-12-03T00:00:00.000Z')
+    try {
+      db.write([
+        {
+          key: 'r1',
+          source: 'kettu',
+          agentId: 'claude-code',
+          sessionId: 's1',
+          project: '/work/alpha',
+          model: 'claude-opus-4-6',
+          at: day0 + 2 * 3_600_000,
+          input: 1000,
+          output: 200,
+          reasoning: null,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+          turn: 1,
+        },
+        {
+          key: 'r2',
+          source: 'kettu',
+          agentId: 'codex',
+          sessionId: 's2',
+          project: '/work/alpha-wt',
+          model: 'gpt-5.4',
+          at: day1 + 5 * 3_600_000,
+          input: 400,
+          output: 100,
+          reasoning: null,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+          turn: 1,
+        },
+        {
+          key: 'r3',
+          source: 'kettu',
+          agentId: 'claude-code',
+          sessionId: 's3',
+          project: null,
+          model: '',
+          at: day1 + 9 * 3_600_000,
+          input: 300,
+          output: 50,
+          reasoning: null,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+          turn: 1,
+        },
+      ])
+
+      expect(db.projects().sort()).toEqual(['', '/work/alpha', '/work/alpha-wt'])
+
+      const sources = { 'claude-code': 'kettu', codex: 'kettu' } as const
+      const clock = { from: day0, to: day2, zones: [{ from: day0, offset: 0 }] }
+
+      const byModel = db.summary([day0, day1, day2], day0, day2, sources, clock, {
+        model: 'claude-opus-4-6',
+      })
+      expect(byModel.days).toHaveLength(1)
+      expect(byModel.days[0]).toMatchObject({ day: 0, agentId: 'claude-code', input: 1000 })
+      expect(byModel.clock).toHaveLength(1)
+      expect(byModel.clock[0]).toMatchObject({ hour: 2, agentId: 'claude-code', input: 1000 })
+      expect(byModel.models.map((m) => m.model)).toEqual(['claude-opus-4-6'])
+      expect(byModel.projects.map((p) => p.project)).toEqual(['/work/alpha'])
+
+      const byProjects = db.summary([day0, day1, day2], day0, day2, sources, clock, {
+        projects: ['/work/alpha', '/work/alpha-wt'],
+      })
+      expect(byProjects.days).toHaveLength(2)
+      expect(byProjects.models.map((m) => m.model).sort()).toEqual(['claude-opus-4-6', 'gpt-5.4'])
+
+      const byUnknownAndNoProject = db.summary([day0, day1, day2], day0, day2, sources, clock, {
+        model: '',
+        projects: [''],
+      })
+      expect(byUnknownAndNoProject.days).toHaveLength(1)
+      expect(byUnknownAndNoProject.days[0]).toMatchObject({ day: 1, input: 300 })
+      expect(byUnknownAndNoProject.clock[0]).toMatchObject({ hour: 9, input: 300 })
+      expect(byUnknownAndNoProject.projects).toHaveLength(1)
+      expect(byUnknownAndNoProject.projects[0]?.project).toBeNull()
+
+      const empty = db.summary([day0, day1, day2], day0, day2, sources, clock, {
+        projects: [],
+      })
+      expect(empty.days).toEqual([])
+      expect(empty.clock).toEqual([])
+      expect(empty.models).toEqual([])
+      expect(empty.projects).toEqual([])
+    } finally {
+      db.close()
+    }
+  })
+})
+
+describe('Antigravity 多账号用量去重与 v6 迁移 (#4228)', () => {
+  it('v5 升级到 v6 时原地纠正错归主账号的附加账号 log 行并重建 buckets，且重置游标', () => {
+    const file = tempFile()
+    UsageDb.open(file, () => {}).close()
+    const raw = new DatabaseSync(file)
+    try {
+      const at = Date.UTC(2026, 11, 6, 2, 0, 0)
+      const quarter = Math.floor(at / 900_000)
+      const insertUsage = raw.prepare(
+        `INSERT INTO usage (key, source, agent_id, session_id, project, model, at, input, output,
+          reasoning, cache_read, cache_write, cache_write_1h, turn, cost)
+        VALUES (?, ?, ?, ?, '/repo', 'gemini-4-neon', ?, ?, 100, NULL, 500, 0, 0, ?, NULL)`,
+      )
+      const insertBucket = raw.prepare(
+        `INSERT INTO buckets (quarter, source, agent_id, model, project, reported, rows, input, output,
+          reasoning, cache_read, cache_write, cache_write_1h, turns, cost)
+        VALUES (?, ?, ?, 'gemini-4-neon', '/repo', 0, 1, ?, 100, 0, 500, 0, 0, ?, 0)`,
+      )
+      // 1. 附加账号会话：旧版同时写入主账号 log 与附加账号 kettu。
+      insertUsage.run('antigravity:sess-extra:1', 'log', 'antigravity', 'sess-extra', at, 2_000, 0)
+      insertUsage.run(
+        'ob:k1:e1:gemini-4-neon',
+        'kettu',
+        'antigravity~work',
+        'sess-extra',
+        at,
+        2_000,
+        1,
+      )
+      // 2. 主账号自有会话：仅在主账号 log 中存在，迁移后应完整保留在主账号下。
+      insertUsage.run('antigravity:sess-main:1', 'log', 'antigravity', 'sess-main', at, 1_000, 0)
+      insertBucket.run(quarter, 'log', 'antigravity', 3_000, 0)
+      insertBucket.run(quarter, 'kettu', 'antigravity~work', 2_000, 1)
+      raw
+        .prepare(
+          'INSERT INTO cursors (id, agent_id, size, mtime_ns, offset, tail, state, seen_at) VALUES (?, ?, 10, 10, 10, NULL, NULL, 10)',
+        )
+        .run('/tmp/sess-extra.db', 'antigravity')
+      raw.exec('PRAGMA user_version = 5')
+    } finally {
+      raw.close()
+    }
+
+    const db = UsageDb.open(file, () => {})
+    try {
+      expect(db.status).toBe('ok')
+      const totals = db.totals(0, Date.UTC(2026, 11, 7), {
+        antigravity: 'log',
+        'antigravity~work': 'log',
+      })
+      const byAgent = Object.fromEntries(totals.map((t) => [t.agentId, t]))
+      expect(byAgent.antigravity?.input).toBe(1_000)
+      expect(byAgent['antigravity~work']?.input).toBe(2_000)
+      expect(db.cursor('/tmp/sess-extra.db')).toBeNull()
+    } finally {
+      db.close()
+    }
+  })
+
+  it('UsageDb.write 在 log 行 agentId 变更时搬迁 buckets，且 UsageManager 对附加账号选用 log 源杜绝双倍统计', async () => {
+    const file = tempFile()
+    const at = Date.UTC(2026, 11, 6, 4, 0, 0)
+    const fakeReader: LogReader = {
+      agentId: 'antigravity',
+      locations: () => [],
+      async scan(context) {
+        context.commit(
+          [
+            {
+              key: 'antigravity:extra-1:1',
+              source: 'log',
+              agentId: 'antigravity~work',
+              sessionId: 'extra-1',
+              project: '/repo',
+              model: 'gemini-4-neon',
+              at,
+              input: 4_000,
+              output: 300,
+              reasoning: null,
+              cacheRead: 1_000,
+              cacheWrite: 0,
+              cacheWrite1h: 0,
+              turn: 0,
+            },
+          ],
+          {
+            id: '/extra/extra-1.db',
+            agentId: 'antigravity~work',
+            size: 100,
+            mtimeNs: 100n,
+            offset: 100,
+            tail: null,
+            state: null,
+          },
+        )
+        return true
+      },
+    }
+
+    // 验证 write() 纠正旧 agentId 时同步迁移 buckets。
+    const directDb = UsageDb.open(file, () => {})
+    try {
+      directDb.write([
+        {
+          key: 'antigravity:extra-1:1',
+          source: 'log',
+          agentId: 'antigravity',
+          sessionId: 'extra-1',
+          project: '/repo',
+          model: 'gemini-4-neon',
+          at,
+          input: 4_000,
+          output: 300,
+          reasoning: null,
+          cacheRead: 1_000,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+          turn: 0,
+        },
+        {
+          key: 'ob:s1:e1:gemini-4-neon',
+          source: 'kettu',
+          agentId: 'antigravity~work',
+          sessionId: 'extra-1',
+          project: '/repo',
+          model: 'gemini-4-neon',
+          at,
+          input: 4_000,
+          output: 300,
+          reasoning: null,
+          cacheRead: 1_000,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+          turn: 1,
+        },
+      ])
+    } finally {
+      directDb.close()
+    }
+
+    const store = new UsageStore({
+      file,
+      createWorker: (dbFile) => inUsageWorker(dbFile, [fakeReader]),
+      log: () => {},
+      onChanged: () => {},
+      onProgress: () => {},
+      onStatus: () => {},
+    })
+    const manager = new UsageManager({
+      store,
+      readers: [fakeReader],
+      fromComputer: true,
+      platform: 'darwin',
+      home: '/home/u',
+      env: async () => ({}),
+      isScratch: () => false,
+      log: () => {},
+      changed: () => {},
+      status: () => {},
+    })
+    try {
+      await store.ready
+      await manager.sync()
+      expect(manager.sources('computer')).toMatchObject({
+        antigravity: 'log',
+        'antigravity~work': 'log',
+      })
+      const dayStart = Date.UTC(2026, 11, 6, 0, 0, 0)
+      const dayEnd = Date.UTC(2026, 11, 7, 0, 0, 0)
+      const summary = await manager.summary([dayStart, dayEnd], dayStart, dayEnd, 'computer')
+      // 仅统计附加账号 1 次（4000 input），主账号不重复计入。
+      expect(summary.days).toHaveLength(1)
+      expect(summary.days[0]).toMatchObject({
+        agentId: 'antigravity~work',
+        input: 4_000,
+        output: 300,
+        cacheRead: 1_000,
+      })
+
+      // reimport 主账号应一并清除 antigravity~* 的 log 记录后重扫。
+      await manager.reimport('antigravity')
+      expect(manager.sources('computer')['antigravity~work']).toBe('log')
+    } finally {
+      await manager.close()
+    }
+  })
+
+  it('upgrades a v7 (v0.1.57) gateway schema cleanly to v8 while restoring deduped log/kettu buckets', () => {
+    const file = tempFile()
+    mkdirSync(path.dirname(file), { recursive: true })
+    const at = Date.UTC(2026, 11, 7, 10, 0, 0)
+    const quarter = Math.floor(at / 900_000)
+
+    const raw = new DatabaseSync(file)
+    try {
+      raw.exec(`
+        CREATE TABLE usage (
+          key             TEXT PRIMARY KEY,
+          source          TEXT NOT NULL,
+          agent_id        TEXT NOT NULL,
+          provider        TEXT NOT NULL DEFAULT '',
+          response_id     TEXT,
+          matched_gateway TEXT,
+          session_id      TEXT,
+          project         TEXT,
+          model           TEXT NOT NULL,
+          at              INTEGER NOT NULL,
+          input           INTEGER NOT NULL,
+          output          INTEGER NOT NULL,
+          reasoning       INTEGER,
+          cache_read      INTEGER NOT NULL,
+          cache_write     INTEGER NOT NULL,
+          cache_write_1h  INTEGER NOT NULL,
+          turn            INTEGER NOT NULL,
+          cost            REAL
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX usage_by_agent ON usage (source, agent_id);
+        CREATE INDEX usage_by_response_id ON usage (response_id) WHERE response_id IS NOT NULL;
+        CREATE INDEX usage_by_dedup ON usage (source, agent_id, at) WHERE matched_gateway IS NULL;
+        CREATE TABLE buckets (
+          quarter        INTEGER NOT NULL,
+          source         TEXT NOT NULL,
+          agent_id       TEXT NOT NULL,
+          provider       TEXT NOT NULL DEFAULT '',
+          model          TEXT NOT NULL,
+          project        TEXT NOT NULL,
+          reported       INTEGER NOT NULL DEFAULT 0,
+          rows           INTEGER NOT NULL,
+          input          INTEGER NOT NULL,
+          output         INTEGER NOT NULL,
+          reasoning      INTEGER NOT NULL,
+          cache_read     INTEGER NOT NULL,
+          cache_write    INTEGER NOT NULL,
+          cache_write_1h INTEGER NOT NULL,
+          turns          INTEGER NOT NULL,
+          cost           REAL NOT NULL DEFAULT 0,
+          PRIMARY KEY (quarter, source, agent_id, provider, model, project, reported)
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE cursors (
+          id        TEXT PRIMARY KEY,
+          agent_id  TEXT NOT NULL,
+          size      INTEGER NOT NULL,
+          mtime_ns  INTEGER NOT NULL,
+          offset    INTEGER NOT NULL,
+          tail      INTEGER,
+          state     TEXT,
+          seen_at   INTEGER NOT NULL
+        ) STRICT;
+        CREATE INDEX cursors_by_agent ON cursors (agent_id);
+        CREATE TABLE gateway_requests (
+          id TEXT PRIMARY KEY,
+          start INTEGER NOT NULL
+        ) STRICT, WITHOUT ROWID;
+      `)
+      raw
+        .prepare(
+          `INSERT INTO usage (key, source, agent_id, provider, response_id, matched_gateway, session_id, project, model, at, input, output, reasoning, cache_read, cache_write, cache_write_1h, turn, cost)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          'claude:msg_1',
+          'log',
+          'claude-code',
+          'openrouter',
+          'msg_1',
+          'gw_1',
+          's1',
+          '/repo',
+          'claude-sonnet-4-6',
+          at,
+          1_200,
+          300,
+          null,
+          400,
+          0,
+          0,
+          1,
+          null,
+        )
+      raw
+        .prepare(
+          `INSERT INTO usage (key, source, agent_id, provider, response_id, matched_gateway, session_id, project, model, at, input, output, reasoning, cache_read, cache_write, cache_write_1h, turn, cost)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          'gw:gw_1',
+          'gateway',
+          'claude-code',
+          'openrouter',
+          'msg_1',
+          null,
+          's1',
+          '/repo',
+          'claude-sonnet-4-6',
+          at,
+          1_200,
+          300,
+          null,
+          400,
+          0,
+          0,
+          1,
+          null,
+        )
+      // Simulate v7 state where the gateway bucket replaced the deduped log bucket.
+      raw
+        .prepare(
+          `INSERT INTO buckets (quarter, source, agent_id, provider, model, project, reported, rows, input, output, reasoning, cache_read, cache_write, cache_write_1h, turns, cost)
+           VALUES (?, 'gateway', 'claude-code', 'openrouter', 'claude-sonnet-4-6', '/repo', 0, 1, 1200, 300, 0, 400, 0, 0, 1, 0)`,
+        )
+        .run(quarter)
+      raw.prepare('INSERT INTO gateway_requests (id, start) VALUES (?, ?)').run('gw_1', at)
+      raw
+        .prepare(
+          'INSERT INTO cursors (id, agent_id, size, mtime_ns, offset, tail, state, seen_at) VALUES (?, ?, 10, 10, 10, NULL, NULL, 10)',
+        )
+        .run('gateway:2026-12-07.jsonl', 'gateway')
+      raw.exec('PRAGMA user_version = 7')
+    } finally {
+      raw.close()
+    }
+
+    const db = UsageDb.open(file, () => {})
+    try {
+      expect(db.status).toBe('ok')
+      const totals = db.totals(0, Date.UTC(2026, 11, 8), { 'claude-code': 'log' })
+      expect(totals).toHaveLength(1)
+      expect(totals[0]).toMatchObject({
+        agentId: 'claude-code',
+        input: 1_200,
+        output: 300,
+        cacheRead: 400,
+      })
+      expect(db.cursor('gateway:2026-12-07.jsonl')).toBeNull()
+    } finally {
+      db.close()
+    }
+
+    const check = new DatabaseSync(file)
+    try {
+      expect(check.prepare('PRAGMA user_version').get()!.user_version).toBe(SCHEMA_VERSION)
+      expect(
+        check
+          .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'gateway_requests'")
+          .get(),
+      ).toBeUndefined()
+      const bucketCols = check
+        .prepare('PRAGMA table_info(buckets)')
+        .all()
+        .map((c) => c.name)
+      expect(bucketCols).not.toContain('provider')
+      const usageCols = check
+        .prepare('PRAGMA table_info(usage)')
+        .all()
+        .map((c) => c.name)
+      expect(usageCols).not.toContain('provider')
+      expect(usageCols).not.toContain('matched_gateway')
+    } finally {
+      check.close()
+    }
+  })
+})

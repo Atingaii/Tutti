@@ -1,0 +1,908 @@
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { Add01Icon, ComputerIcon, Copy01Icon, Logout01Icon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
+import { useTranslation } from 'react-i18next'
+import { Input } from '@renderer/components/ui/input'
+import { Badge } from '@renderer/components/ui/badge'
+import { Button, buttonVariants } from '@renderer/components/ui/button'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@renderer/components/ui/alert-dialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@renderer/components/ui/dialog'
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@renderer/components/ui/empty'
+import { Skeleton } from '@renderer/components/ui/skeleton'
+import { Spinner } from '@renderer/components/ui/spinner'
+import { useSeconds } from '@renderer/lib/use-now'
+import { readJson } from '@renderer/lib/storage'
+import { closeSettings as closePreferences, useViewStore } from '@renderer/stores/view'
+import { useWorkspaceStore } from '@renderer/stores/workspace'
+import {
+  computerLabels,
+  requestEmailCode,
+  validUsername,
+  workspaceWrite,
+  WorkspaceError,
+  type WorkspaceMachine,
+  type WorkspaceSnapshot,
+} from './api'
+import { WorkspaceWarning } from './warning'
+import { WorkspaceWelcome } from './welcome'
+import {
+  computerPage,
+  expiredSession,
+  watchWorkspace,
+  workspaceHome,
+  type WorkspaceSession,
+} from './session'
+
+const AccountLoad = lazy(async () => ({
+  default: (await import('@renderer/features/settings/workspace-load')).AccountLoad,
+}))
+
+type Presence = { kind: 'loading' | 'unknown' } | { kind: 'known'; online: ReadonlySet<string> }
+
+type DialogState =
+  | { kind: 'enroll'; existing: ReadonlySet<string> }
+  | { kind: 'password' }
+  | { kind: 'username' }
+  | { kind: 'revoke'; machine: WorkspaceMachine }
+type DeviceState = 'registering' | 'ready' | 'conflict' | 'failed'
+
+export function WorkspaceWorkbench({
+  initial,
+  session,
+  target,
+  preferredKey,
+  unavailable,
+  connect,
+}: {
+  initial: WorkspaceSnapshot
+  session: WorkspaceSession
+  target: string | null
+  preferredKey: string
+  unavailable: boolean
+  connect(root: HTMLElement, snapshot: WorkspaceSnapshot, machine: WorkspaceMachine): Promise<void>
+}) {
+  const { t } = useTranslation('web')
+  const { t: common } = useTranslation('common')
+  const [snapshot, setSnapshot] = useState(initial)
+  const [presence, setPresence] = useState<Presence>({ kind: 'loading' })
+  const [device, setDevice] = useState<DeviceState>('registering')
+  const [listError, setListError] = useState(false)
+  const [dialog, setDialog] = useState<DialogState | null>(null)
+  const [signingOut, setSigningOut] = useState(false)
+  const [signOutFailed, setSignOutFailed] = useState(false)
+  const listRevision = useRef(0)
+  const root = useRef<HTMLDivElement>(null)
+  const launching = useRef(false)
+  const [launchFailed, setLaunchFailed] = useState(false)
+  const [joined, setJoined] = useState<string | null>(null)
+  const [active, setActive] = useState<string | null>(null)
+  const preferencesOpen = useViewStore((s) => s.settings.open)
+  const settingsOpen = useWorkspaceStore((s) => s.settingsOpen)
+  const computersOpen = useWorkspaceStore((s) => s.computersOpen)
+  const [preferred] = useState(() => readJson<string | null>(preferredKey, null))
+  const closeSettings = () => useWorkspaceStore.setState({ settingsOpen: false })
+  const empty = snapshot.machines.length === 0
+  const polling = !active || settingsOpen || computersOpen || dialog !== null
+
+  const updatePresence = useEffectEvent((next: WorkspaceSnapshot, online: ReadonlySet<string>) => {
+    setSnapshot(next)
+    setPresence({ kind: 'known', online })
+    if (dialog?.kind !== 'enroll') return
+    const added = next.machines.find(({ id }) => online.has(id) && !dialog.existing.has(id))
+    if (!added) return
+    setDialog(null)
+    if (!active) {
+      setJoined(added.id)
+      closePreferences()
+      closeSettings()
+    }
+  })
+  const enroll = useCallback(() => {
+    setDialog({ kind: 'enroll', existing: new Set(snapshot.machines.map((m) => m.id)) })
+  }, [snapshot.machines])
+
+  const computers = useMemo(() => {
+    const labels = computerLabels(snapshot.machines)
+    return snapshot.machines.map((machine) => {
+      const { id } = machine
+      const label = labels.get(id)!
+      const status =
+        presence.kind === 'known' ? (presence.online.has(id) ? 'online' : 'offline') : 'unknown'
+      return { machine, label, status } as const
+    })
+  }, [snapshot.machines, presence])
+
+  // The connected renderer has its own root. Share display data only while Settings needs it.
+  useEffect(() => {
+    if (!computersOpen) return
+    useWorkspaceStore.setState({
+      computers: {
+        current: computers.find(({ machine }) => machine.id === active)?.label ?? '',
+        others: computers
+          .filter(({ machine }) => machine.id !== active)
+          .map(({ machine, label, status }) => ({
+            id: machine.id,
+            name: label,
+            status,
+            href: computerPage(machine.id),
+          })),
+        add: enroll,
+      },
+    })
+  }, [active, computersOpen, computers, enroll])
+
+  useEffect(() => {
+    if (!polling) return
+    let mounted = true
+    let first = !active
+    const stop = watchWorkspace(async () => {
+      const revision = listRevision.current
+      const current = () => mounted && listRevision.current === revision
+      let next: WorkspaceSnapshot
+      try {
+        next = first ? initial : await session.snapshot()
+        first = false
+        if (!current()) return
+        setListError(false)
+      } catch (error) {
+        if (!mounted) return
+        if (expiredSession(error)) session.returnToLogin()
+        else if (current()) {
+          setListError(true)
+          setPresence({ kind: 'unknown' })
+        }
+        return
+      }
+      try {
+        const online = await session.onlineMachines(next.machines)
+        if (current()) updatePresence(next, online)
+      } catch (error) {
+        if (!mounted) return
+        if (expiredSession(error)) session.returnToLogin()
+        else if (current()) {
+          setSnapshot(next)
+          setPresence({ kind: 'unknown' })
+        }
+      }
+    })
+    return () => {
+      mounted = false
+      stop()
+    }
+  }, [session, initial, active, polling])
+
+  useEffect(() => {
+    if (device !== 'registering') return
+    let mounted = true
+    void session.deviceKey().then(
+      () => {
+        if (mounted) setDevice('ready')
+      },
+      (error: unknown) => {
+        if (!mounted) return
+        if (expiredSession(error)) session.returnToLogin()
+        else
+          setDevice(error instanceof WorkspaceError && error.status === 409 ? 'conflict' : 'failed')
+      },
+    )
+    return () => {
+      mounted = false
+    }
+  }, [session, device])
+
+  // A manual switch never silently sends the user to a different computer. For a normal
+  // visit, only a host verified against this session's roster may be resumed.
+  const online =
+    presence.kind === 'known' ? snapshot.machines.filter((m) => presence.online.has(m.id)) : []
+  const requested = joined ?? target
+  const candidate =
+    requested !== null
+      ? online.find((m) => m.id === requested)
+      : (online.find((m) => m.id === preferred) ?? online[0])
+  const canLaunch =
+    !!candidate &&
+    !active &&
+    !dialog &&
+    !settingsOpen &&
+    !preferencesOpen &&
+    !signingOut &&
+    (!unavailable || !!joined) &&
+    device === 'ready'
+  useEffect(() => {
+    if (!canLaunch || !candidate || !root.current || launching.current) return
+    // The renderer owns its own React root and host link for the rest of this document.
+    launching.current = true
+    void connect(root.current, snapshot, candidate).then(
+      () => setActive(candidate.id),
+      (error: unknown) => {
+        if (expiredSession(error)) session.returnToLogin()
+        else setLaunchFailed(true)
+      },
+    )
+  }, [candidate, canLaunch, connect, session, snapshot])
+
+  const busy = !launchFailed && (canLaunch || (!empty && presence.kind === 'loading'))
+  const welcomeMessage = (): string => {
+    if (launchFailed) return t('workspace.errors.load')
+    if (device === 'conflict') return t('workspace.errors.deviceKeyConflict')
+    if (device === 'failed') return t('workspace.errors.deviceKey')
+    if (listError || presence.kind === 'unknown') return t('workspace.errors.refresh')
+    if (busy) return t('workspace.computers.connecting')
+    if (unavailable || (target && !candidate)) return t('workspace.errors.computerUnavailable')
+    if (empty) return t('workspace.computers.draftHint')
+    return t(candidate ? 'workspace.computers.select' : 'workspace.computers.offlineHint')
+  }
+
+  const signOut = async (): Promise<void> => {
+    setSigningOut(true)
+    setSignOutFailed(false)
+    try {
+      await session.signOut()
+      location.replace('/login')
+    } catch {
+      setSignOutFailed(true)
+      setSigningOut(false)
+    }
+  }
+
+  const revoke = async (machine: WorkspaceMachine): Promise<void> => {
+    await session.revokeMachine(machine.id)
+    if (active === machine.id) {
+      location.replace(workspaceHome('computer-unavailable'))
+      return
+    }
+    listRevision.current += 1
+    setSnapshot((current) => ({
+      ...current,
+      machines: current.machines.filter(({ id }) => id !== machine.id),
+    }))
+    setDialog(null)
+  }
+
+  return (
+    <>
+      <div className="h-full" ref={root} hidden={!active} />
+      {!active && (
+        <WorkspaceWelcome
+          email={snapshot.account.email}
+          empty={empty && device !== 'conflict'}
+          busy={busy}
+          message={welcomeMessage()}
+          enroll={enroll}
+          retry={launchFailed || device === 'failed' ? () => location.reload() : undefined}
+        />
+      )}
+      <Dialog
+        open={settingsOpen && !dialog}
+        onOpenChange={(open) => {
+          if (!open && !signingOut) closeSettings()
+        }}
+      >
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{t('workspace.account.title')}</DialogTitle>
+            <DialogDescription className="wrap-anywhere">
+              {snapshot.account.username && (
+                <span className="font-medium text-foreground">{snapshot.account.username} · </span>
+              )}
+              {snapshot.account.email}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-wrap gap-2">
+            {!snapshot.account.username && (
+              <Button
+                disabled={signingOut}
+                variant="outline"
+                onClick={() => setDialog({ kind: 'username' })}
+              >
+                {t('workspace.account.setUsername')}
+              </Button>
+            )}
+            <Button
+              disabled={signingOut}
+              variant="outline"
+              onClick={() => setDialog({ kind: 'password' })}
+            >
+              {t('workspace.account.changePassword')}
+            </Button>
+            <Button disabled={signingOut} variant="outline" onClick={() => void signOut()}>
+              {signingOut ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <HugeiconsIcon
+                  icon={Logout01Icon}
+                  strokeWidth={1.9}
+                  data-icon="inline-start"
+                  aria-hidden
+                />
+              )}
+              {t('workspace.account.logout')}
+            </Button>
+          </div>
+          {snapshot.needsEmailVerification ? (
+            <VerifyMailbox session={session} sessionId={snapshot.sessionId} />
+          ) : (
+            <p role="status" className="text-sm text-muted-foreground">
+              {t('workspace.account.verifyDone')}
+            </p>
+          )}
+          {signOutFailed && <WorkspaceWarning>{t('workspace.errors.logout')}</WorkspaceWarning>}
+
+          <section aria-labelledby="workspace-computers" className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 id="workspace-computers" className="font-heading text-subheading font-semibold">
+                {t('workspace.computers.title')}
+              </h2>
+              <Button disabled={signingOut} onClick={enroll}>
+                <HugeiconsIcon
+                  icon={Add01Icon}
+                  strokeWidth={1.9}
+                  data-icon="inline-start"
+                  aria-hidden
+                />
+                {t('workspace.computers.add')}
+              </Button>
+            </div>
+            {unavailable && !active && (
+              <WorkspaceWarning>{t('workspace.errors.computerUnavailable')}</WorkspaceWarning>
+            )}
+            {listError && <WorkspaceWarning>{t('workspace.errors.refresh')}</WorkspaceWarning>}
+            {(device === 'conflict' || device === 'failed') && (
+              <WorkspaceWarning>
+                <p>
+                  {t(
+                    device === 'conflict'
+                      ? 'workspace.errors.deviceKeyConflict'
+                      : 'workspace.errors.deviceKey',
+                  )}
+                </p>
+                {device === 'failed' && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="mt-2"
+                    onClick={() => setDevice('registering')}
+                  >
+                    {common('actions.retry')}
+                  </Button>
+                )}
+              </WorkspaceWarning>
+            )}
+            {snapshot.machines.length === 0 ? (
+              <Empty className="min-h-44 border border-border bg-card shadow-card">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <HugeiconsIcon icon={ComputerIcon} strokeWidth={1.9} aria-hidden />
+                  </EmptyMedia>
+                  <EmptyTitle>{t('workspace.computers.empty')}</EmptyTitle>
+                  <EmptyDescription>{t('workspace.computers.emptyDescription')}</EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            ) : (
+              <ul className="divide-y divide-border rounded-xl bg-card shadow-card">
+                {computers.map(({ machine, label, status }) => {
+                  return (
+                    <li
+                      key={machine.id}
+                      className="flex flex-wrap items-center gap-3 px-4 py-3.5 sm:px-5"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <div className="grid size-9 shrink-0 place-items-center rounded-tile bg-subtle text-secondary">
+                          <HugeiconsIcon
+                            icon={ComputerIcon}
+                            strokeWidth={1.9}
+                            size={18}
+                            aria-hidden
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-row font-medium wrap-anywhere">{label}</p>
+                          {presence.kind === 'loading' ? (
+                            <Skeleton className="mt-1 h-4 w-14" />
+                          ) : (
+                            <Badge
+                              variant="secondary"
+                              className={status === 'online' ? 'text-success' : 'text-secondary'}
+                            >
+                              {t(`workspace.computers.${status}`)}
+                            </Badge>
+                          )}
+                        </div>
+                      </div>
+                      {active && (
+                        <Suspense fallback={null}>
+                          <AccountLoad machine={active === machine.id ? null : machine.id} />
+                        </Suspense>
+                      )}
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={signingOut}
+                          onClick={() =>
+                            setDialog({ kind: 'revoke', machine: { ...machine, name: label } })
+                          }
+                        >
+                          {t('workspace.computers.revoke')}
+                        </Button>
+                        {active === machine.id ? (
+                          <Badge variant="secondary">{t('workspace.computers.current')}</Badge>
+                        ) : device === 'ready' && !signingOut && status === 'online' ? (
+                          <a
+                            href={computerPage(machine.id)}
+                            className={buttonVariants({ variant: 'outline', size: 'sm' })}
+                          >
+                            {t('workspace.computers.open')}
+                          </a>
+                        ) : (
+                          <Button size="sm" variant="outline" disabled>
+                            {t('workspace.computers.open')}
+                          </Button>
+                        )}
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
+        </DialogContent>
+      </Dialog>
+      {(dialog?.kind === 'password' || dialog?.kind === 'username') && (
+        <CredentialsDialog
+          session={session}
+          close={() => setDialog(null)}
+          onUsernameSet={
+            dialog.kind === 'username'
+              ? (username) => {
+                  listRevision.current += 1
+                  setSnapshot((current) => ({
+                    ...current,
+                    account: { ...current.account, username },
+                  }))
+                }
+              : undefined
+          }
+        />
+      )}
+      {dialog?.kind === 'enroll' && (
+        <EnrollmentDialog session={session} close={() => setDialog(null)} />
+      )}
+      {dialog?.kind === 'revoke' && (
+        <RevokeDialog
+          machine={dialog.machine}
+          session={session}
+          revoke={revoke}
+          close={() => setDialog(null)}
+        />
+      )}
+    </>
+  )
+}
+
+type EnrollmentState =
+  | { kind: 'loading' | 'failed' }
+  | ({ kind: 'ready' } & Awaited<ReturnType<WorkspaceSession['addMachine']>>)
+
+function EnrollmentDialog({ session, close }: { session: WorkspaceSession; close(): void }) {
+  const { t } = useTranslation('web')
+  const { t: common } = useTranslation('common')
+  const [state, setState] = useState<EnrollmentState>({ kind: 'loading' })
+  const [copy, setCopy] = useState<'copied' | 'failed' | null>(null)
+  const now = useSeconds()
+  const expired = state.kind === 'ready' && now >= state.expiresAt
+
+  useEffect(() => {
+    if (state.kind !== 'loading') return
+    let mounted = true
+    void session.addMachine().then(
+      (enrollment) => {
+        if (mounted) setState({ kind: 'ready', ...enrollment })
+      },
+      (error: unknown) => {
+        if (!mounted) return
+        if (expiredSession(error)) session.returnToLogin()
+        else setState({ kind: 'failed' })
+      },
+    )
+    return () => {
+      mounted = false
+    }
+  }, [session, state.kind])
+
+  const copyCommand = async (command: string): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(command)
+      setCopy('copied')
+    } catch {
+      setCopy('failed')
+    }
+  }
+
+  const regenerate = (): void => {
+    setCopy(null)
+    setState({ kind: 'loading' })
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close()
+      }}
+    >
+      <DialogContent showCloseButton={false} className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{t('workspace.computers.add')}</DialogTitle>
+          <DialogDescription>{t('workspace.enroll.instructions')}</DialogDescription>
+        </DialogHeader>
+        {state.kind === 'loading' && (
+          <div role="status">
+            <span className="sr-only">{common('loading')}</span>
+            <Skeleton className="h-10 w-full" />
+          </div>
+        )}
+        {state.kind === 'failed' && (
+          <WorkspaceWarning>{t('workspace.errors.enroll')}</WorkspaceWarning>
+        )}
+        {expired && <WorkspaceWarning>{t('workspace.enroll.expired')}</WorkspaceWarning>}
+        {state.kind === 'ready' && !expired && (
+          <div className="flex min-w-0 flex-col gap-2">
+            <pre className="overflow-x-auto rounded-lg bg-code-block p-3 text-code-sm select-all">
+              <code>{state.command}</code>
+            </pre>
+            <p className="text-hint text-secondary">
+              {t('workspace.enroll.expiresAt', {
+                time: new Intl.DateTimeFormat(document.documentElement.lang, {
+                  timeStyle: 'short',
+                }).format(state.expiresAt),
+              })}
+            </p>
+            {copy === 'failed' && <WorkspaceWarning>{t('workspace.errors.copy')}</WorkspaceWarning>}
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={close}>
+            {common('actions.close')}
+          </Button>
+          {(state.kind === 'failed' || expired) && (
+            <Button onClick={regenerate}>{t('workspace.enroll.new')}</Button>
+          )}
+          {state.kind === 'ready' && !expired && (
+            <Button onClick={() => void copyCommand(state.command)}>
+              <HugeiconsIcon
+                icon={Copy01Icon}
+                strokeWidth={1.9}
+                data-icon="inline-start"
+                aria-hidden
+              />
+              <span aria-live="polite">
+                {copy === 'copied' ? common('actions.copied') : common('actions.copyCommand')}
+              </span>
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function RevokeDialog({
+  machine,
+  session,
+  revoke,
+  close,
+}: {
+  machine: WorkspaceMachine
+  session: WorkspaceSession
+  revoke(machine: WorkspaceMachine): Promise<void>
+  close(): void
+}) {
+  const { t } = useTranslation('web')
+  const { t: common } = useTranslation('common')
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const confirm = async (): Promise<void> => {
+    setBusy(true)
+    setFailed(false)
+    try {
+      await revoke(machine)
+    } catch (error) {
+      if (expiredSession(error)) session.returnToLogin()
+      else {
+        setBusy(false)
+        setFailed(true)
+      }
+    }
+  }
+  return (
+    <AlertDialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close()
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t('workspace.revoke.title', { name: machine.name })}</AlertDialogTitle>
+          <AlertDialogDescription>{t('workspace.revoke.description')}</AlertDialogDescription>
+        </AlertDialogHeader>
+        {failed && <WorkspaceWarning>{t('workspace.errors.revoke')}</WorkspaceWarning>}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>{common('actions.cancel')}</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" disabled={busy} onClick={() => void confirm()}>
+            {busy && <Spinner data-icon="inline-start" />}
+            {t('workspace.computers.revoke')}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+function VerifyMailbox({ session, sessionId }: { session: WorkspaceSession; sessionId: string }) {
+  const { t, i18n } = useTranslation('web')
+  const [challenge, setChallenge] = useState<{ id: string; resendAt: number } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const now = useSeconds()
+  const remaining = challenge ? Math.max(0, Math.ceil((challenge.resendAt - now) / 1000)) : 0
+
+  async function verify(code?: string) {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      if (challenge && code !== undefined) {
+        await workspaceWrite(
+          '/verify-email',
+          'POST',
+          { challengeId: challenge.id, code },
+          sessionId,
+        )
+        setDone(true)
+      } else {
+        const id = await requestEmailCode({ purpose: 'verify', sessionId }, i18n.language)
+        setChallenge({ id, resendAt: Date.now() + 60000 })
+      }
+    } catch (cause) {
+      if (expiredSession(cause)) session.returnToLogin()
+      else if (cause instanceof WorkspaceError && cause.status === 429)
+        setError(t('workspace.errors.rateLimited'))
+      else if (cause instanceof WorkspaceError && cause.status === 422)
+        setError(t('workspace.errors.invalidCode'))
+      else setError(t('workspace.errors.request'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (done)
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        {t('workspace.account.verifyDone')}
+      </p>
+    )
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border p-3">
+      <p className="text-sm text-muted-foreground">
+        {challenge ? t('workspace.account.verifySent') : t('workspace.account.verifyHint')}
+      </p>
+      {challenge && (
+        <form
+          key={challenge.id}
+          className="flex gap-2"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void verify(String(new FormData(event.currentTarget).get('code') ?? '').trim())
+          }}
+        >
+          <Input
+            name="code"
+            aria-label={t('workspace.auth.code')}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            pattern="[0-9]{6}"
+            maxLength={6}
+            required
+            placeholder={t('workspace.auth.codeHint')}
+            disabled={busy}
+          />
+          <Button type="submit" disabled={busy}>
+            {t('workspace.account.confirm')}
+          </Button>
+        </form>
+      )}
+      <Button
+        type="button"
+        className="self-start"
+        variant={challenge ? 'link' : 'outline'}
+        disabled={busy || remaining > 0}
+        onClick={() => void verify()}
+      >
+        {busy
+          ? t('workspace.auth.pending')
+          : remaining
+            ? t('workspace.auth.countdown', { seconds: remaining })
+            : challenge
+              ? t('workspace.auth.requestAgain')
+              : t('workspace.account.verify')}
+      </Button>
+      {error && <WorkspaceWarning>{error}</WorkspaceWarning>}
+    </div>
+  )
+}
+
+function CredentialsDialog({
+  session,
+  close,
+  onUsernameSet,
+}: {
+  session: WorkspaceSession
+  close(): void
+  onUsernameSet?: (username: string) => void
+}) {
+  const { t } = useTranslation('web')
+  const { t: common } = useTranslation('common')
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const title = onUsernameSet
+    ? t('workspace.account.setUsername')
+    : t('workspace.account.changePassword')
+
+  const submit = async (data: FormData): Promise<void> => {
+    if (busy) return
+    setBusy(true)
+    setProblem(null)
+    try {
+      const currentPassword = String(data.get('currentPassword'))
+      if (onUsernameSet) {
+        const username = String(data.get('username')).trim()
+        if (!validUsername(username)) {
+          setProblem(t('workspace.errors.invalidUsername'))
+          return
+        }
+        await session.setUsername(currentPassword, username)
+        onUsernameSet(username)
+      } else {
+        await session.changePassword(currentPassword, String(data.get('password')))
+      }
+      setDone(true)
+    } catch (error) {
+      if (expiredSession(error)) return session.returnToLogin()
+      const status = error instanceof WorkspaceError ? error.status : null
+      if (status === 403) setProblem(t('workspace.account.incorrect'))
+      else if (status === 409 && onUsernameSet)
+        setProblem(
+          error instanceof WorkspaceError && error.code === 'username_set'
+            ? t('workspace.account.usernameSet')
+            : t('workspace.errors.usernameTaken'),
+        )
+      else if (status === 400)
+        setProblem(
+          onUsernameSet ? t('workspace.errors.invalidUsername') : t('workspace.account.invalid'),
+        )
+      else if (status === 429) setProblem(t('workspace.errors.rateLimited'))
+      else setProblem(t('workspace.errors.request'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close()
+      }}
+    >
+      <DialogContent showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>
+            {onUsernameSet
+              ? done
+                ? t('workspace.account.usernameSet')
+                : t('workspace.account.usernameInfo')
+              : done
+                ? t('workspace.account.changed')
+                : t('workspace.account.consequences')}
+          </DialogDescription>
+        </DialogHeader>
+        {done ? (
+          <Button onClick={close}>{common('actions.close')}</Button>
+        ) : (
+          <form
+            className="flex flex-col gap-4"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void submit(new FormData(event.currentTarget))
+            }}
+          >
+            {onUsernameSet && (
+              <label className="flex flex-col gap-2">
+                {t('workspace.auth.username')}
+                <Input
+                  name="username"
+                  autoComplete="username"
+                  placeholder={t('workspace.auth.usernameHint')}
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={24}
+                  required
+                  disabled={busy}
+                />
+              </label>
+            )}
+            <label className="flex flex-col gap-2">
+              {t('workspace.account.current')}
+              <Input
+                type="password"
+                name="currentPassword"
+                autoComplete="current-password"
+                required
+                disabled={busy}
+              />
+            </label>
+            {!onUsernameSet && (
+              <label className="flex flex-col gap-2">
+                {t('workspace.account.new')}
+                <Input
+                  type="password"
+                  name="password"
+                  autoComplete="new-password"
+                  placeholder={t('workspace.auth.minimum')}
+                  minLength={8}
+                  required
+                  disabled={busy}
+                />
+              </label>
+            )}
+            {problem && <WorkspaceWarning>{problem}</WorkspaceWarning>}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={close} disabled={busy}>
+                {common('actions.cancel')}
+              </Button>
+              <Button type="submit" disabled={busy}>
+                {busy && <Spinner data-icon="inline-start" />}
+                {title}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}

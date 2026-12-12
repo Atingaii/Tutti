@@ -1,0 +1,154 @@
+import { createRoot } from 'react-dom/client'
+import { deviceId } from '@shared/remote/device'
+import type { HostLink } from '@shared/remote/link'
+import { decodeRelayBytes } from '@shared/remote/relay'
+import { writeJson } from '@renderer/lib/storage'
+import { useWorkspaceStore } from '@renderer/stores/workspace'
+import { initSettings } from '@renderer/stores/settings'
+import { deviceName } from '../device-name'
+import type { RelayPageBase } from '../relay/start'
+import type { WorkspaceMachine, WorkspaceSnapshot } from './api'
+import { workspaceDial, workspacePeers } from './peers'
+import { WorkspaceWorkbench } from './workbench'
+import {
+  type WorkspaceNotice,
+  computerPage,
+  expiredSession,
+  watchWorkspace,
+  workspaceHome,
+  WorkspaceSession,
+} from './session'
+
+export async function startWorkspace(
+  base: RelayPageBase,
+  snapshot: WorkspaceSnapshot,
+): Promise<void> {
+  document.documentElement.dataset.platform = window.kettu.platform
+  document.documentElement.dataset.client = window.kettu.client
+  await initSettings()
+  const session = new WorkspaceSession(snapshot)
+  const params = new URLSearchParams(location.search)
+  useWorkspaceStore.setState({ email: snapshot.account.email, settingsOpen: params.has('manage') })
+  if (params.has('manage') || params.has('notice')) history.replaceState(null, '', workspaceHome())
+  const preferredKey = 'kettu.workspace.computer.' + snapshot.account.id
+  createRoot(base.root).render(
+    <WorkspaceWorkbench
+      initial={snapshot}
+      session={session}
+      target={params.get('computer')}
+      preferredKey={preferredKey}
+      unavailable={params.get('notice') === 'computer-unavailable'}
+      connect={async (root, current, machine) => {
+        await openMachine({ ...base, root }, current, session, machine, () => {
+          writeJson(preferredKey, machine.id)
+          // Once the explicit switch succeeds a reload may use any online computer.
+          if (params.has('computer')) history.replaceState(null, '', workspaceHome())
+        })
+      }}
+    />,
+  )
+}
+
+async function openMachine(
+  base: RelayPageBase,
+  snapshot: WorkspaceSnapshot,
+  session: WorkspaceSession,
+  machine: WorkspaceMachine,
+  connected: () => void,
+): Promise<void> {
+  const abort = new AbortController()
+  const { signal } = abort
+  let linked: HostLink | null = null
+  let welcomed = false
+  let leaving = false
+  let stopWatching: (() => void) | undefined
+  let registered = snapshot.machines
+  const close = (): void => {
+    abort.abort()
+    stopWatching?.()
+    linked?.stop()
+  }
+  const leave = (notice?: WorkspaceNotice): void => {
+    if (leaving) return
+    leaving = true
+    close()
+    if (notice === 'session-ended') {
+      session.returnToLogin()
+    } else {
+      location.replace(workspaceHome(notice))
+    }
+  }
+  const { launchApp } = await import('../launch')
+  try {
+    const key = await session.deviceKey()
+    useWorkspaceStore.setState({
+      historyScope: {
+        browser: await deviceId(key.publicKey),
+        primary: await deviceId(decodeRelayBytes(machine.hostKey)!),
+      },
+    })
+    const peers = workspacePeers(machine, session, key, base.client, snapshot.account.id, signal)
+    await peers.reconcile(snapshot)
+    await launchApp(
+      {
+        dial: workspaceDial(session, machine, signal, () => welcomed),
+        key,
+        hostKey: decodeRelayBytes(machine.hostKey)!,
+        known: { name: machine.name, deviceName: deviceName(base.browser) },
+        relayId: machine.relayId,
+        others: {
+          has: (id) => id !== machine.relayId && registered.some(({ relayId }) => relayId === id),
+          open: (relayId) => {
+            const other = registered.find((entry) => entry.relayId === relayId)
+            if (other) location.assign(computerPage(other.id))
+          },
+        },
+        paired: null,
+        client: base.client,
+        account: snapshot.account.id,
+        settings: base.settings,
+        address: null,
+        storage: null,
+        forget: async () => leave(),
+        removed: () => leave('computer-unavailable'),
+        remember: () => {},
+        virtualFrames: true,
+        overrides: (link, api) => {
+          linked = link
+          link.onState((state) => {
+            if (state.kind === 'connected' && !welcomed) {
+              welcomed = true
+              connected()
+            }
+            if (state.kind === 'stopped' && state.reason === 'other_account') {
+              leave('computer-unavailable')
+            }
+          })
+          stopWatching = watchWorkspace(async () => {
+            try {
+              const next = await session.snapshot()
+              if (signal.aborted) return
+              registered = next.machines
+              const current = registered.find(({ id }) => id === machine.id)
+              if (
+                current?.relayId !== machine.relayId ||
+                current.hostKey !== machine.hostKey ||
+                current.deviceKey !== machine.deviceKey
+              )
+                return leave('computer-unavailable')
+              await peers.reconcile(next)
+            } catch (error) {
+              if (!signal.aborted && expiredSession(error)) leave('session-ended')
+            }
+          })
+          return { hosts: peers.api(api.hosts, link) }
+        },
+      },
+      base.root,
+    )
+  } catch (error) {
+    close()
+    throw error
+  }
+  window.addEventListener('pagehide', close, { once: true })
+}

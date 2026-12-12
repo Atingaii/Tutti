@@ -1,0 +1,741 @@
+// The host's side of the thread database: a promise API over the thread worker, which owns the
+// SQLite file, so no query runs on the event loop that streams the sessions.
+
+import type { Worker } from 'node:worker_threads'
+import type { OutlineTitle } from '@shared/agent-host'
+import {
+  isThreadEntry,
+  stripLegacyBotContextFromEntry,
+  type SessionUsage,
+  type ThreadEntry,
+} from '@shared/thread'
+import type { ArtifactState } from '@shared/artifacts'
+import type { ArtifactCall, ArtifactCallName, ArtifactCalls } from '../artifacts/model'
+import type { RuntimeCall, RuntimeCallName, RuntimeCalls } from '../artifacts/runtime/calls'
+import { translate, type HostMessage } from '../i18n'
+import type { RoutineCall, RoutineCallName, RoutineCalls } from '../routines/calls'
+import type { TaskCall, TaskCallName, TaskCalls } from '../workflow/model'
+import type { AutoFixCall, AutoFixCallName, AutoFixCalls } from '../autofix/calls'
+import type { FindAnswer, SearchAnswer } from '../search/reads'
+import type { Snippet, SnippetPick } from '../search/index'
+import type { LogFn } from '../storage'
+import type {
+  ImageMode,
+  PositionedEntry,
+  StoredBlob,
+  StoredEntry,
+  StoredHistory,
+  StoredOutline,
+  StoredOutputs,
+  StoredSession,
+  StoredThread,
+  StoredWindow,
+  ThreadHead,
+  ThreadPage,
+  ThreadWrite,
+} from './model'
+import type { StoredOrigin } from './origins'
+import type {
+  EncodedThreadLoad,
+  ThreadDbStatus,
+  ThreadErrorCode,
+  ThreadReply,
+  ThreadRequest,
+  ThreadWorkerData,
+} from './protocol'
+
+/** What the store needs of a worker, so tests can run the service in their own thread. */
+export interface ThreadWorker {
+  postMessage(request: ThreadRequest): void
+  onMessage(listener: (reply: ThreadReply) => void): void
+  /** Called once when the worker stops, with the error that stopped it, if any. */
+  onExit(listener: (error: Error | null) => void): void
+  terminate(): Promise<unknown>
+}
+
+export type ThreadWorkerFactory = (data: ThreadWorkerData) => ThreadWorker
+
+export function nodeThreadWorker(worker: Worker): ThreadWorker {
+  return {
+    postMessage: (request) => worker.postMessage(request),
+    onMessage: (listener) => worker.on('message', listener),
+    onExit: (listener) => {
+      let failure: Error | null = null
+      worker.on('error', (error) => {
+        failure = error
+      })
+      worker.on('exit', (code) =>
+        listener(failure ?? (code === 0 ? null : new Error(`exited with code ${code}`))),
+      )
+    },
+    terminate: () => worker.terminate(),
+  }
+}
+
+export class ThreadStoreError extends Error {
+  /** The message in English, for agents and logs; `message` is in the user's language. */
+  readonly english: string
+
+  constructor(
+    message: string,
+    readonly code: ThreadErrorCode | null,
+    readonly data?: ArtifactState,
+    text?: HostMessage,
+  ) {
+    super(text ? translate(text) : message)
+    this.english = message
+    this.name = 'ThreadStoreError'
+  }
+}
+
+export interface ThreadStoreOptions {
+  file: string
+  /** Where artifact versions keep their HTML; without it no artifact can be written. */
+  contentDir?: string
+  createWorker: ThreadWorkerFactory
+  log: LogFn
+  /** How long closing waits for the worker to fold the WAL before stopping it. */
+  closeTimeoutMs?: number
+}
+
+type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void }
+
+type WithoutId<T> = T extends unknown ? Omit<T, 'id'> : never
+type Request = WithoutId<ThreadRequest>
+
+const utf8Decoder = new TextDecoder()
+const EMPTY_CHUNK = new Uint8Array(0)
+
+const yieldToLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
+/**
+ * Parses and checks a whole thread the worker sent as UTF-8 JSON chunks, releasing each chunk once
+ * parsed. It yields between chunks, so a long thread never holds the host's event loop at once.
+ */
+export async function decodeThreadLoad(
+  payload: EncodedThreadLoad,
+  log: LogFn,
+): Promise<StoredThread | null> {
+  const entries: PositionedEntry[] = []
+  const chunks = payload.entryChunks
+  for (let c = 0; c < chunks.length; c++) {
+    if (c > 0) await yieldToLoop()
+    const chunk = chunks[c]!
+    chunks[c] = EMPTY_CHUNK
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(utf8Decoder.decode(chunk))
+    } catch {
+      log('error', `Thread database: Entries of session ${payload.sessionId} do not parse`)
+      return null
+    }
+    if (!Array.isArray(parsed)) {
+      log('error', `Thread database: Entries of session ${payload.sessionId} do not parse`)
+      return null
+    }
+    for (let i = 0; i < parsed.length; i++) {
+      const item = parsed[i] as Partial<PositionedEntry> | null | undefined
+      if (!item || typeof item.pos !== 'number' || !isThreadEntry(item.entry)) {
+        log(
+          'error',
+          `Thread database: Entry ${String(item?.pos ?? entries.length)} of session ${payload.sessionId} does not parse`,
+        )
+        return null
+      }
+      const cleaned = stripLegacyBotContextFromEntry(item.entry)
+      entries.push(
+        cleaned !== item.entry ? { pos: item.pos, entry: cleaned } : (item as PositionedEntry),
+      )
+    }
+  }
+  if (entries.length !== payload.entryCount) {
+    log('error', `Thread database: Entries of session ${payload.sessionId} do not parse`)
+    return null
+  }
+  return {
+    ...payload.window,
+    head: payload.head,
+    session: payload.session,
+    entries,
+    setAside: payload.setAside,
+  }
+}
+
+/** 属于纯只读查询的各域操作集合，可安全路由至 reader worker（需等待对应域在途写入完成）。 */
+const ARTIFACT_READ_OPS: ReadonlySet<ArtifactCallName> = new Set([
+  'list',
+  'get',
+  'versions',
+  'threads',
+  'hiddenIds',
+  'briefs',
+])
+const RUNTIME_READ_OPS: ReadonlySet<RuntimeCallName> = new Set([
+  'declaration',
+  'dataGet',
+  'dataList',
+  'dataQuery',
+  'dataCollections',
+  'consentOf',
+  'consents',
+])
+const ROUTINE_READ_OPS: ReadonlySet<RoutineCallName> = new Set(['page', 'stats', 'active'])
+const TASK_READ_OPS: ReadonlySet<TaskCallName> = new Set(['all'])
+const AUTOFIX_READ_OPS: ReadonlySet<AutoFixCallName> = new Set(['get', 'all', 'active'])
+
+type DomainKind = 'artifact' | 'runtime' | 'routine' | 'task' | 'autofix'
+
+/** A worker that stops more often than this within a minute is not started again. */
+const MAX_RESTARTS = 3
+const RESTART_WINDOW_MS = 60_000
+
+type SlotKind = 'writer' | 'reader'
+
+/** One worker and the requests it has yet to answer. */
+interface Slot {
+  kind: SlotKind
+  worker: ThreadWorker
+  pending: Map<number, Pending>
+  /** How the database opened in it; `unavailable` when it never got that far. */
+  ready: Promise<ThreadDbStatus>
+  /** Replaced or stopped by the store, so its exit is no failure. */
+  retired: boolean
+}
+
+/**
+ * Two workers own the file: the writer, which every write and full load goes to, and a reader
+ * beside it, so a page read never waits behind them. A read of a session waits only for that
+ * session's writes in flight, so it sees them. A worker that stops is started again.
+ */
+export class ThreadStore {
+  /** How the database opened; `unavailable` when the worker never got that far. */
+  readonly ready: Promise<ThreadDbStatus>
+  private writer: Slot
+  /** The reader once it opened the file; until then, and without one, the writer reads. */
+  private reader: Slot | null = null
+  /** Counts the reader's starts, so only the latest becomes the reader. */
+  private readerStarts = 0
+  private readonly restarts: Record<SlotKind, number[]> = { writer: [], reader: [] }
+  private readonly inflight = new Set<Promise<unknown>>()
+  /** Each session's writes in flight, which a read of the session waits for. */
+  private readonly writes = new Map<string, Set<Promise<unknown>>>()
+  /** 非会话表各域的在途写集合，用于保证只读查询分流至 reader 时的写后读一致性。 */
+  private readonly domainWrites = new Map<DomainKind, Set<Promise<unknown>>>()
+  private nextId = 1
+  /** Why requests fail at once: the writer stopped for good, or the store closed. */
+  private stopped: string | null = null
+  private closing: Promise<void> | null = null
+
+  constructor(private readonly options: ThreadStoreOptions) {
+    this.writer = this.spawn('writer')
+    this.ready = this.writer.ready
+    void this.startReader()
+  }
+
+  private spawn(kind: SlotKind): Slot {
+    let settleReady: (status: ThreadDbStatus) => void = () => {}
+    const ready = new Promise<ThreadDbStatus>((resolve) => {
+      settleReady = resolve
+    })
+    const { file, contentDir } = this.options
+    const worker = this.options.createWorker(
+      kind === 'writer'
+        ? { file, contentDir: contentDir ?? null }
+        : { file, contentDir: null, reader: true },
+    )
+    const slot: Slot = { kind, worker, pending: new Map(), ready, retired: false }
+    worker.onMessage((reply) => {
+      switch (reply.type) {
+        case 'ready':
+          settleReady(reply.status)
+          break
+        case 'recovered':
+          // The reader still has the damaged file open.
+          this.restartReader()
+          break
+        case 'log':
+          this.options.log(reply.level, `Thread database: ${reply.message}`)
+          break
+        case 'result': {
+          const pending = this.settle(slot, reply.id)
+          if (reply.encoding === 'thread-load') {
+            decodeThreadLoad(reply.value as EncodedThreadLoad, this.options.log).then(
+              (thread) => pending?.resolve(thread),
+              (error: unknown) => pending?.reject(error as Error),
+            )
+          } else {
+            pending?.resolve(reply.value)
+          }
+          break
+        }
+        case 'error':
+          this.settle(slot, reply.id)?.reject(
+            new ThreadStoreError(reply.message, reply.code, reply.data, reply.text),
+          )
+          break
+      }
+    })
+    worker.onExit((error) => {
+      settleReady('unavailable')
+      if (slot.retired || this.closing) return
+      this.exited(slot, error)
+    })
+    return slot
+  }
+
+  /** Starts the reader once the writer has the file at this version, which it then opens. */
+  private async startReader(): Promise<void> {
+    const start = ++this.readerStarts
+    const writer = this.writer
+    const status = await writer.ready
+    if (status !== 'ok' && status !== 'created' && status !== 'recovered') return
+    if (this.closing || this.stopped || start !== this.readerStarts) return
+    const slot = this.spawn('reader')
+    const opened = await slot.ready
+    if (
+      opened !== 'ok' ||
+      this.closing ||
+      this.stopped ||
+      slot.retired ||
+      start !== this.readerStarts
+    ) {
+      this.retire(slot)
+      return
+    }
+    this.reader = slot
+  }
+
+  private restartReader(): void {
+    if (this.reader) this.retire(this.reader)
+    this.reader = null
+    void this.startReader()
+  }
+
+  private retire(slot: Slot): void {
+    slot.retired = true
+    this.fail(slot, new ThreadStoreError('The thread reader was replaced', 'unavailable'))
+    void slot.worker.terminate()
+  }
+
+  /** A worker stopped on its own: its requests fail, and it starts again unless it keeps stopping. */
+  private exited(slot: Slot, error: Error | null): void {
+    slot.retired = true
+    const reason = `The thread ${slot.kind} stopped${error ? `: ${error.message}` : ''}`
+    this.options.log('error', reason)
+    this.fail(slot, new ThreadStoreError(reason, 'unavailable'))
+    const now = Date.now()
+    const recent = this.restarts[slot.kind].filter((at) => now - at < RESTART_WINDOW_MS)
+    if (recent.length >= MAX_RESTARTS) {
+      this.options.log('error', `The thread ${slot.kind} keeps stopping; it is not started again`)
+      if (slot.kind === 'writer') this.stop(reason)
+      else if (this.reader === slot) this.reader = null
+      return
+    }
+    this.restarts[slot.kind] = [...recent, now]
+    this.options.log('warn', `Starting the thread ${slot.kind} again`)
+    if (slot.kind === 'writer') {
+      this.writer = this.spawn('writer')
+      if (!this.reader) void this.startReader()
+    } else {
+      this.restartReader()
+    }
+  }
+
+  private settle(slot: Slot, id: number): Pending | undefined {
+    const pending = slot.pending.get(id)
+    slot.pending.delete(id)
+    return pending
+  }
+
+  private fail(slot: Slot, error: ThreadStoreError): void {
+    for (const pending of slot.pending.values()) pending.reject(error)
+    slot.pending.clear()
+  }
+
+  private stop(reason: string): void {
+    this.stopped = reason
+    const error = new ThreadStoreError(reason, 'unavailable')
+    this.fail(this.writer, error)
+    if (this.reader) this.fail(this.reader, error)
+  }
+
+  private track<T>(promise: Promise<T>): Promise<T> {
+    const done = (): void => {
+      this.inflight.delete(promise)
+    }
+    this.inflight.add(promise)
+    promise.then(done, done)
+    return promise
+  }
+
+  private send<T>(slot: Slot, request: Request): Promise<T> {
+    if (this.stopped) return Promise.reject(new ThreadStoreError(this.stopped, 'unavailable'))
+    const id = this.nextId++
+    const promise = new Promise<T>((resolve, reject) => {
+      slot.pending.set(id, { resolve: resolve as (value: unknown) => void, reject })
+    })
+    slot.worker.postMessage({ ...request, id } as ThreadRequest)
+    return promise
+  }
+
+  /** A request of the writer, in the order of the others. */
+  private request<T>(request: Request): Promise<T> {
+    return this.track(this.send<T>(this.writer, request))
+  }
+
+  /** A write of these sessions, which their reads wait for. */
+  private sessionWrite<T>(request: Request, sessionIds: readonly string[]): Promise<T> {
+    const promise = this.request<T>(request)
+    for (const sessionId of sessionIds) {
+      let writes = this.writes.get(sessionId)
+      if (!writes) this.writes.set(sessionId, (writes = new Set()))
+      writes.add(promise)
+    }
+    const done = (): void => {
+      for (const sessionId of sessionIds) {
+        const writes = this.writes.get(sessionId)
+        writes?.delete(promise)
+        if (writes?.size === 0) this.writes.delete(sessionId)
+      }
+    }
+    promise.then(done, done)
+    return promise
+  }
+
+  /** 记录指定非会话域的在途写操作，使同域后续只读请求仅等待本域写完成而不被全库写入阻塞。 */
+  private domainWrite<T>(domain: DomainKind, request: Request): Promise<T> {
+    const promise = this.request<T>(request)
+    let writes = this.domainWrites.get(domain)
+    if (!writes) this.domainWrites.set(domain, (writes = new Set()))
+    writes.add(promise)
+    const done = (): void => {
+      const current = this.domainWrites.get(domain)
+      current?.delete(promise)
+      if (current?.size === 0) this.domainWrites.delete(domain)
+    }
+    promise.then(done, done)
+    return promise
+  }
+
+  /** 将非会话域只读查询分流至 reader，仅等待依赖域上的在途写操作完成。 */
+  private readDomain<T>(domains: readonly DomainKind[], request: Request): Promise<T> {
+    let writes: Set<Promise<unknown>> | undefined
+    for (const domain of domains) {
+      const pending = this.domainWrites.get(domain)
+      if (!pending || pending.size === 0) continue
+      writes ??= new Set()
+      for (const write of pending) writes.add(write)
+    }
+    return this.readAfter(request, writes)
+  }
+
+  /** A read of a session, by the reader after the session's writes in flight. */
+  private read<T>(request: Request, sessionId: string): Promise<T> {
+    return this.readAfter(request, this.writes.get(sessionId))
+  }
+
+  /** A read of every session, by the reader after all the writes in flight. */
+  private readAll<T>(request: Request): Promise<T> {
+    const writes = new Set<Promise<unknown>>()
+    for (const pending of this.writes.values()) for (const write of pending) writes.add(write)
+    return this.readAfter(request, writes)
+  }
+
+  private readAfter<T>(
+    request: Request,
+    writes: ReadonlySet<Promise<unknown>> | undefined,
+  ): Promise<T> {
+    const read = async (): Promise<T> => {
+      if (writes) await Promise.allSettled([...writes])
+      const reader = this.reader
+      if (!reader) return this.send<T>(this.writer, request)
+      try {
+        return await this.send<T>(reader, request)
+      } catch (error) {
+        // The writer answers what the reader could not: it recovers a damaged file.
+        const code = error instanceof ThreadStoreError ? error.code : null
+        if (code !== 'unavailable' && code !== 'corrupt') throw error
+        return this.send<T>(this.writer, request)
+      }
+    }
+    return this.track(read())
+  }
+
+  /**
+   * The page ending below `before`, or the latest page; with `from`, reaching back to the turn
+   * holding it. Null when the session has no thread. Its images are references unless `images`
+   * says `inline`.
+   */
+  page(
+    sessionId: string,
+    before: number | null = null,
+    from: number | null = null,
+    images: ImageMode = 'refs',
+    digest = false,
+  ): Promise<ThreadPage | null> {
+    return this.read(
+      { op: 'page', sessionId, before, from, images, ...(digest ? { digest: true } : {}) },
+      sessionId,
+    )
+  }
+
+  /** Everything from `from` on; null when the session has no thread. */
+  tail(
+    sessionId: string,
+    from: number,
+    images: ImageMode = 'refs',
+    digest = false,
+  ): Promise<ThreadPage | null> {
+    return this.read(
+      { op: 'tail', sessionId, from, images, ...(digest ? { digest: true } : {}) },
+      sessionId,
+    )
+  }
+
+  /** One entry by its id; null when the session has no thread, or the thread no such entry. */
+  entry(
+    sessionId: string,
+    entryId: string,
+    images: ImageMode = 'refs',
+  ): Promise<StoredEntry | null> {
+    return this.read({ op: 'entry', sessionId, entryId, images }, sessionId)
+  }
+
+  /** 仅读取单条会话头与 StoredSession（走 reader 单行查询），避免全量 load。 */
+  head(sessionId: string): Promise<(ThreadHead & { session: StoredSession }) | null> {
+    return this.read({ op: 'head', sessionId }, sessionId)
+  }
+
+  /** 仅倒序读取最新一轮非空回复（走 reader），避免全量 load。 */
+  latestTurnReply(sessionId: string): Promise<{ head: ThreadHead; reply: string | null } | null> {
+    return this.read({ op: 'latestTurnReply', sessionId }, sessionId)
+  }
+
+  /** 仅读取用于重新生成标题的首轮与最近若干轮对话条目（走 reader），跳过工具输出。 */
+  titleEntries(sessionId: string): Promise<{ head: ThreadHead; entries: ThreadEntry[] } | null> {
+    return this.read({ op: 'titleEntries', sessionId }, sessionId)
+  }
+
+  /** A session's entries of one kind, newest first, without the rest of the thread. */
+  byKind(
+    sessionId: string,
+    kind: ThreadEntry['kind'],
+  ): Promise<{ head: ThreadHead; entries: PositionedEntry[] } | null> {
+    return this.read({ op: 'byKind', sessionId, kind }, sessionId)
+  }
+
+  /** `limit` turns ending before turn `before`, read without the rest of the thread. */
+  history(
+    sessionId: string,
+    before: number | null,
+    limit: number,
+    cutAt: string | null = null,
+  ): Promise<StoredHistory | null> {
+    return this.read({ op: 'history', sessionId, before, limit, cutAt }, sessionId)
+  }
+
+  /** The whole thread; null when the session has none, or part of it does not parse. */
+  load(sessionId: string): Promise<StoredThread | null> {
+    return this.request({ op: 'load', sessionId })
+  }
+
+  /**
+   * The thread from where its recent turns start, with only the small entries before that, read
+   * by the reader; null when the session has none, or part of what is read does not parse.
+   */
+  window(sessionId: string, linkless = false): Promise<StoredWindow | null> {
+    return this.read({ op: 'window', sessionId, linkless }, sessionId)
+  }
+
+  write(sessionId: string, change: ThreadWrite): Promise<void> {
+    // 写入失败后上层会话重试逻辑会重读 `change.blobs`，故 host -> worker 方向保留结构化安全拷贝，不 detach 其缓冲区。
+    return this.sessionWrite({ op: 'write', sessionId, change }, [sessionId])
+  }
+
+  remove(sessionIds: readonly string[]): Promise<void> {
+    return this.sessionWrite({ op: 'remove', sessionIds: [...sessionIds] }, sessionIds)
+  }
+
+  /** The bytes a session keeps under this hash; null when it keeps none. */
+  blob(sessionId: string, hash: string): Promise<StoredBlob | null> {
+    return this.read({ op: 'blob', sessionId, hash }, sessionId)
+  }
+
+  /** Whether an agent or user entry of the stored thread holds `text`. */
+  mentions(sessionId: string, text: string): Promise<boolean> {
+    return this.read({ op: 'mentions', sessionId, text }, sessionId)
+  }
+
+  /** The sessions with a message that holds every word, most recently changed first. */
+  search(words: readonly string[]): Promise<SearchAnswer> {
+    return this.readAll({ op: 'search', words: [...words] })
+  }
+
+  /** The messages of one session that hold every word, oldest first, newest `limit` at most. */
+  find(sessionId: string, words: readonly string[], limit: number): Promise<FindAnswer> {
+    return this.read({ op: 'find', sessionId, words: [...words], limit }, sessionId)
+  }
+
+  /** The text around the first word in each message picked. */
+  snippets(words: readonly string[], picks: readonly SnippetPick[]): Promise<Snippet[]> {
+    return this.readAll({ op: 'snippets', words: [...words], picks: [...picks] })
+  }
+
+  /** The user messages of the stored thread, with their titles; null when it has none. */
+  outline(sessionId: string): Promise<StoredOutline | null> {
+    return this.read({ op: 'outline', sessionId }, sessionId)
+  }
+
+  /** The stored usage of each requested session, read after any writes in flight for them. */
+  usages(sessionIds: readonly string[]): Promise<Record<string, SessionUsage | null>> {
+    if (sessionIds.length === 0) return Promise.resolve({})
+    const unique = [...new Set(sessionIds)]
+    const writes = new Set<Promise<unknown>>()
+    for (const sessionId of unique) {
+      const pending = this.writes.get(sessionId)
+      if (pending) for (const write of pending) writes.add(write)
+    }
+    return this.readAfter(
+      { op: 'usages', sessionIds: unique },
+      writes.size > 0 ? writes : undefined,
+    )
+  }
+
+  /** What the stored thread made; null when there is none. */
+  outputs(sessionId: string, accountId: string | null = null): Promise<StoredOutputs | null> {
+    return this.read({ op: 'outputs', sessionId, accountId }, sessionId)
+  }
+
+  /** Stores outline titles; false when the session has no stored thread to keep them with. */
+  setOutlineTitles(sessionId: string, titles: OutlineTitle[]): Promise<boolean> {
+    return this.sessionWrite({ op: 'setOutlineTitles', sessionId, titles }, [sessionId])
+  }
+
+  /** Who sent the messages Kettu marked in a session, in the order they were added. */
+  origins(sessionId: string): Promise<StoredOrigin[]> {
+    return this.read({ op: 'origins', sessionId }, sessionId)
+  }
+
+  /** Keeps who sent a message Kettu marked, so a thread rebuilt from the agent's history has it. */
+  putOrigin(sessionId: string, origin: StoredOrigin): Promise<void> {
+    return this.sessionWrite({ op: 'putOrigin', sessionId, origin }, [sessionId])
+  }
+
+  /** A call on the artifact records, which share the database. */
+  artifact<K extends ArtifactCallName>(
+    name: K,
+    params: ArtifactCalls[K]['params'],
+  ): Promise<ArtifactCalls[K]['result']> {
+    // TypeScript cannot pair a generic name with its params inside the union.
+    const request: Request = { op: 'artifact', call: { name, params } as ArtifactCall }
+    return ARTIFACT_READ_OPS.has(name)
+      ? this.readDomain(['artifact'], request)
+      : this.domainWrite('artifact', request)
+  }
+
+  /** A call on the artifacts' declarations, data and consents, which share the database. */
+  runtime<K extends RuntimeCallName>(
+    name: K,
+    params: RuntimeCalls[K]['params'],
+  ): Promise<RuntimeCalls[K]['result']> {
+    const request: Request = { op: 'runtime', call: { name, params } as RuntimeCall }
+    // artifact 的 create/write/restore/delete/erase/purge 也会同步写入或级联删除 runtime 表，故只读需等待两域在途写。
+    return RUNTIME_READ_OPS.has(name)
+      ? this.readDomain(['runtime', 'artifact'], request)
+      : this.domainWrite('runtime', request)
+  }
+
+  /** A call on the routine runs, which share the database. */
+  routine<K extends RoutineCallName>(
+    name: K,
+    params: RoutineCalls[K]['params'],
+  ): Promise<RoutineCalls[K]['result']> {
+    const request: Request = { op: 'routine', call: { name, params } as RoutineCall }
+    return ROUTINE_READ_OPS.has(name)
+      ? this.readDomain(['routine'], request)
+      : this.domainWrite('routine', request)
+  }
+
+  /** A call on the workflow tasks, which share the database. */
+  task<K extends TaskCallName>(
+    name: K,
+    params: TaskCalls[K]['params'],
+  ): Promise<TaskCalls[K]['result']> {
+    const request: Request = { op: 'task', call: { name, params } as TaskCall }
+    return TASK_READ_OPS.has(name)
+      ? this.readDomain(['task'], request)
+      : this.domainWrite('task', request)
+  }
+
+  /** A call on the PR AutoFix watch table, which shares the database. */
+  autofix<K extends AutoFixCallName>(
+    name: K,
+    params: AutoFixCalls[K]['params'],
+  ): Promise<AutoFixCalls[K]['result']> {
+    const request: Request = { op: 'autofix', call: { name, params } as AutoFixCall }
+    return AUTOFIX_READ_OPS.has(name)
+      ? this.readDomain(['autofix'], request)
+      : this.domainWrite('autofix', request)
+  }
+
+  /** Settles once every request made so far is answered, whatever the answer. */
+  async flush(): Promise<void> {
+    await Promise.allSettled([...this.inflight])
+  }
+
+  /**
+   * Rebuilds and compacts the derived search index online without modifying threads.db.
+   * Closes the reader worker's read-only search handle first so Windows can unlink the old file.
+   */
+  async rebuildSearchIndex(): Promise<void> {
+    if (this.reader) {
+      await this.send<null>(this.reader, { op: 'closeSearchReader' }).catch(() => undefined)
+    }
+    await this.request<null>({ op: 'rebuildSearchIndex' })
+  }
+
+  /** Waits for the requests in flight, folds the WAL into the file and stops the workers. */
+  close(): Promise<void> {
+    this.closing ??= (async () => {
+      const reader = this.reader
+      this.reader = null
+      if (reader) reader.retired = true
+      this.writer.retired = true
+      const slots = reader ? [reader, this.writer] : [this.writer]
+      if (!this.stopped) {
+        // Post close to the reader first so an idle reader releases its snapshot ahead of the
+        // writer's WAL checkpoint, while bounding both workers under one timeout window.
+        const closing = slots.map((slot) => this.closeSlot(slot))
+        this.stopped = 'The thread store is closed'
+        await Promise.all(
+          slots.map(async (slot, index) => {
+            await closing[index]
+            this.fail(slot, new ThreadStoreError('The thread store is closed', 'unavailable'))
+            await slot.worker.terminate()
+          }),
+        )
+        return
+      }
+      this.stop('The thread store is closed')
+      if (reader)
+        this.fail(reader, new ThreadStoreError('The thread store is closed', 'unavailable'))
+      await Promise.all(slots.map((slot) => slot.worker.terminate()))
+    })()
+    return this.closing
+  }
+
+  private async closeSlot(slot: Slot): Promise<void> {
+    const closed = this.send<null>(slot, { op: 'close' }).catch((error: unknown) => {
+      this.options.log('warn', `Closing the thread database failed: ${(error as Error).message}`)
+    })
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), this.options.closeTimeoutMs ?? 2_000)
+    })
+    const outcome = await Promise.race([closed, timeout])
+    if (timer) clearTimeout(timer)
+    if (outcome === 'timeout') {
+      this.options.log('warn', `The thread ${slot.kind} did not close in time; stopping it`)
+    }
+  }
+}

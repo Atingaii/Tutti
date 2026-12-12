@@ -1,0 +1,1105 @@
+// 配置 E2EE 云同步主进程编排服务（ConfigSyncService）与 IPC 安全校验（registerConfigSyncIpc）集成单测，
+// 覆盖：全新开启与恢复码导出/恢复、Noise 6 位 SAS 密钥转交、S6 门禁审批、并发冲突三策略、
+// 本地快照回滚、重置加密库、Free/SignedOut 降级、非法 IPC 参数拦截与远程主机只读安全边界。
+
+import { createHash } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { AccountStatus } from '@shared/account'
+import {
+  isValidSyncItemId,
+  type ConfigSyncDomain,
+  type ConfigSyncState,
+  type SyncDeleteResult,
+  type SyncPutResult,
+  type SyncRemoteGetResult,
+  type SyncRemoteItemMeta,
+  type SyncRemoteStatus,
+  type SyncStorageBackend,
+} from '@shared/config-sync'
+import type { MarketServer } from '@shared/marketplace'
+import { readOnlyHostKeys } from '@shared/remote/host-admin'
+import { SyncBackendError } from './cloud-backend'
+import { InMemorySyncKeyStore, masterKeyFingerprint } from './crypto'
+import { registerConfigSyncIpc, type SafeConfigSyncHandle } from './ipc'
+import type { LocalSyncAdapter, SyncApplyBatch } from './manager'
+import {
+  applyPortableSettings,
+  type ExportedSyncItems,
+  type LocalCommandRoleInput,
+  type LocalSyncInput,
+  type LocalWorkflowInput,
+} from './provider'
+import { OwnRelayCapabilities } from '../webhook-route'
+import { ConfigSyncService, resolveConfigSyncPlan, resolveOwnRelaySyncConfig } from './service'
+
+/** 内存版零知识密文库后端，完整模拟 ETag 乐观锁、代次隔离与重置操作。 */
+class FakeCloudVaultBackend implements SyncStorageBackend {
+  readonly id = 'kettu-cloud'
+  vaultGeneration = 1
+  private revision = 0
+  private readonly store = new Map<
+    string,
+    {
+      domain: ConfigSyncDomain
+      itemId: string
+      schemaVersion: number
+      etag: string
+      revision: number
+      updatedAt: number
+      deleted: boolean
+      ciphertext: Uint8Array | null
+      deviceId: string | null
+    }
+  >()
+
+  private key(domain: ConfigSyncDomain, itemId: string): string {
+    return `${domain}\0${itemId}`
+  }
+
+  private assertValidItemId(itemId: string): void {
+    if (!isValidSyncItemId(itemId)) {
+      throw new SyncBackendError('http_error', 'Invalid sync itemId.', { status: 400 })
+    }
+  }
+
+  private usedBytes(): number {
+    let total = 0
+    for (const entry of this.store.values()) {
+      if (!entry.deleted && entry.ciphertext) total += entry.ciphertext.byteLength
+    }
+    return total
+  }
+
+  async status(): Promise<SyncRemoteStatus> {
+    return {
+      enabled: true,
+      vaultGeneration: this.vaultGeneration,
+      cursor: this.revision,
+      usedBytes: this.usedBytes(),
+      quotaBytes: 20 * 1024 * 1024 * 1024,
+    }
+  }
+
+  async list(params?: {
+    domain?: ConfigSyncDomain
+    since?: number
+    includeDeleted?: boolean
+  }): Promise<{ vaultGeneration: number; nextCursor: number; items: SyncRemoteItemMeta[] }> {
+    const since = params?.since ?? 0
+    const items: SyncRemoteItemMeta[] = []
+    for (const entry of this.store.values()) {
+      if (params?.domain && entry.domain !== params.domain) continue
+      if (entry.revision <= since) continue
+      if (entry.deleted && !params?.includeDeleted) continue
+      items.push({
+        domain: entry.domain,
+        itemId: entry.itemId,
+        schemaVersion: entry.schemaVersion,
+        etag: entry.etag,
+        revision: entry.revision,
+        updatedAt: entry.updatedAt,
+        deleted: entry.deleted,
+        sizeBytes: entry.ciphertext?.byteLength ?? 0,
+        deviceId: entry.deviceId,
+      })
+    }
+    items.sort((a, b) => a.revision - b.revision)
+    return {
+      vaultGeneration: this.vaultGeneration,
+      nextCursor: this.revision,
+      items,
+    }
+  }
+
+  async get(domain: ConfigSyncDomain, itemId: string): Promise<SyncRemoteGetResult> {
+    this.assertValidItemId(itemId)
+    const entry = this.store.get(this.key(domain, itemId))
+    if (!entry) return null
+    if (entry.deleted) {
+      return {
+        deleted: true,
+        revision: entry.revision,
+        updatedAt: entry.updatedAt,
+        etag: entry.etag,
+      }
+    }
+    return {
+      deleted: false,
+      domain: entry.domain,
+      itemId: entry.itemId,
+      schemaVersion: entry.schemaVersion,
+      vaultGeneration: this.vaultGeneration,
+      etag: entry.etag,
+      revision: entry.revision,
+      updatedAt: entry.updatedAt,
+      ciphertext: new Uint8Array(entry.ciphertext!),
+      deviceId: entry.deviceId,
+    }
+  }
+
+  async put(params: {
+    domain: ConfigSyncDomain
+    itemId: string
+    schemaVersion: number
+    vaultGeneration: number
+    ciphertext: Uint8Array
+    ifMatch?: string
+    ifNoneMatch?: '*'
+    deviceId?: string
+  }): Promise<SyncPutResult> {
+    this.assertValidItemId(params.itemId)
+    if (params.vaultGeneration !== this.vaultGeneration) {
+      return {
+        ok: false,
+        reason: 'vault_generation_mismatch',
+        serverGeneration: this.vaultGeneration,
+      }
+    }
+    const existing = this.store.get(this.key(params.domain, params.itemId))
+    if (params.ifNoneMatch === '*' && existing && !existing.deleted) {
+      return { ok: false, reason: 'etag_mismatch', currentEtag: existing.etag }
+    }
+    if (params.ifMatch && existing && !existing.deleted && existing.etag !== params.ifMatch) {
+      return { ok: false, reason: 'etag_mismatch', currentEtag: existing.etag }
+    }
+    this.revision += 1
+    const etag = `"${createHash('sha256').update(params.ciphertext).digest('hex').slice(0, 16)}-${this.revision}"`
+    const updatedAt = Date.now()
+    this.store.set(this.key(params.domain, params.itemId), {
+      domain: params.domain,
+      itemId: params.itemId,
+      schemaVersion: params.schemaVersion,
+      etag,
+      revision: this.revision,
+      updatedAt,
+      deleted: false,
+      ciphertext: new Uint8Array(params.ciphertext),
+      deviceId: params.deviceId ?? null,
+    })
+    return {
+      ok: true,
+      etag,
+      revision: this.revision,
+      updatedAt,
+      vaultGeneration: this.vaultGeneration,
+      usedBytes: this.usedBytes(),
+    }
+  }
+
+  async delete(params: {
+    domain: ConfigSyncDomain
+    itemId: string
+    vaultGeneration: number
+    ifMatch?: string
+  }): Promise<SyncDeleteResult> {
+    this.assertValidItemId(params.itemId)
+    if (params.vaultGeneration !== this.vaultGeneration) {
+      return {
+        ok: false,
+        reason: 'vault_generation_mismatch',
+        serverGeneration: this.vaultGeneration,
+      }
+    }
+    const existing = this.store.get(this.key(params.domain, params.itemId))
+    if (!existing) return { ok: false, reason: 'not_found' }
+    if (params.ifMatch && !existing.deleted && existing.etag !== params.ifMatch) {
+      return { ok: false, reason: 'etag_mismatch', currentEtag: existing.etag }
+    }
+    this.revision += 1
+    existing.deleted = true
+    existing.ciphertext = null
+    existing.revision = this.revision
+    existing.updatedAt = Date.now()
+    return {
+      ok: true,
+      revision: this.revision,
+      updatedAt: existing.updatedAt,
+      vaultGeneration: this.vaultGeneration,
+      usedBytes: this.usedBytes(),
+    }
+  }
+
+  async reset(): Promise<{ vaultGeneration: number; usedBytes: number }> {
+    this.store.clear()
+    this.vaultGeneration += 1
+    this.revision = 0
+    return { vaultGeneration: this.vaultGeneration, usedBytes: 0 }
+  }
+}
+
+/** 内存版工作区读写适配器，支持 S6 可执行条目和「两份都保留」冲突副本写入。 */
+class MemoryLocalAdapter implements LocalSyncAdapter {
+  settings: Record<string, unknown> = { appearance: { theme: 'dark', zoom: 0 } }
+  commandsRoles = new Map<string, LocalCommandRoleInput>([
+    ['ship', { id: 'ship', kind: 'command', name: 'ship', content: '1. Local ship flow' }],
+  ])
+  mcpServers = new Map<string, MarketServer>()
+  workflows = new Map<string, LocalWorkflowInput>()
+  readonly conflictBothWrites: Array<{
+    domain: 'commands-roles' | 'workflows'
+    itemId: string
+    remoteDeviceLabel: string
+  }> = []
+
+  async readLocalInput(): Promise<LocalSyncInput> {
+    return {
+      settings: structuredClone(this.settings),
+      commandsRoles: [...this.commandsRoles.values()].map((item) => structuredClone(item)),
+      mcp: { servers: [...this.mcpServers.values()].map((item) => structuredClone(item)) },
+      workflows: [...this.workflows.values()].map((item) => structuredClone(item)),
+    }
+  }
+
+  async applyRemoteChanges(batch: SyncApplyBatch): Promise<void> {
+    if (Object.keys(batch.settings).length > 0) {
+      this.settings = applyPortableSettings(this.settings, batch.settings)
+    }
+    for (const u of batch.upserts) {
+      if (u.domain === 'commands-roles') {
+        const val = u.value as LocalCommandRoleInput
+        this.commandsRoles.set(val.id, val)
+      } else if (u.domain === 'mcp') {
+        const val = u.value as { kind?: string } & MarketServer
+        if (val.kind === 'server') this.mcpServers.set(val.id, val)
+      } else if (u.domain === 'workflows') {
+        const val = u.value as LocalWorkflowInput
+        this.workflows.set(val.id, val)
+      }
+    }
+    for (const d of batch.deletes) {
+      if (d.domain === 'commands-roles') {
+        const id = d.itemId.replace(/^(?:command|role):/, '')
+        this.commandsRoles.delete(id)
+      }
+      if (d.domain === 'mcp') {
+        const id = d.itemId.replace(/^server:/, '')
+        this.mcpServers.delete(id)
+      }
+      if (d.domain === 'workflows') this.workflows.delete(d.itemId)
+    }
+  }
+
+  async restoreBackupState(snapshot: ExportedSyncItems): Promise<void> {
+    this.settings = applyPortableSettings(this.settings, snapshot.settings)
+    this.commandsRoles.clear()
+    for (const item of Object.values(snapshot['commands-roles'])) {
+      this.commandsRoles.set(item.id, {
+        id: item.id,
+        kind: item.kind,
+        name: item.name,
+        content: item.content,
+      })
+    }
+  }
+
+  async writeConflictBothCopy(params: {
+    domain: 'commands-roles' | 'workflows'
+    itemId: string
+    remoteValue: unknown
+    remoteDeviceLabel: string
+  }): Promise<void> {
+    this.conflictBothWrites.push({
+      domain: params.domain,
+      itemId: params.itemId,
+      remoteDeviceLabel: params.remoteDeviceLabel,
+    })
+  }
+}
+
+function makeProAccount(): AccountStatus {
+  return {
+    state: 'signed-in',
+    account: { id: 'acc_pro_1', email: 'pro@kettu.sh', name: 'Pro User', avatar: null },
+    plan: {
+      id: 'pro',
+      name: 'Pro',
+      maxDevices: 10,
+      storageBytes: 20 * 1024 * 1024 * 1024,
+    },
+    usage: { devices: 2, storageBytes: 0 },
+    subscription: 'active',
+    points: 0,
+    manageUrl: 'https://www.kettu.sh/pricing',
+    pointsUrl: 'https://www.kettu.sh/points',
+    plainText: false,
+  }
+}
+
+function makeFreeAccount(): AccountStatus {
+  return {
+    state: 'signed-in',
+    account: { id: 'acc_free_1', email: 'free@kettu.sh', name: 'Free User', avatar: null },
+    plan: {
+      id: 'free',
+      name: 'Free',
+      maxDevices: 5,
+      storageBytes: 100 * 1024 * 1024,
+    },
+    usage: { devices: 1, storageBytes: 0 },
+    subscription: 'none',
+    points: 0,
+    manageUrl: 'https://www.kettu.sh/pricing',
+    pointsUrl: 'https://www.kettu.sh/points',
+    plainText: false,
+  }
+}
+
+const tempDirs: string[] = []
+
+async function makeTempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'kettu-sync-ipc-'))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+function buildHarness(service: ConfigSyncService) {
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const register: SafeConfigSyncHandle = (channel, arity, fn) => {
+    handlers.set(channel, (...args: unknown[]) => {
+      if (args.length !== arity) {
+        throw new Error(`Expected ${arity} arg(s) for ${channel}, got ${args.length}`)
+      }
+      return fn({ window: null, event: null }, ...args)
+    })
+  }
+  registerConfigSyncIpc(register, service)
+  return {
+    invoke: async <T = unknown>(channel: string, ...args: unknown[]): Promise<T> => {
+      const fn = handlers.get(channel)
+      if (!fn) throw new Error(`Handler not registered: ${channel}`)
+      return (await fn(...args)) as T
+    },
+  }
+}
+
+describe('ConfigSyncService 与 registerConfigSyncIpc', () => {
+  it('能正确识别 Pro / Free / 未登录与本地模式档位', () => {
+    expect(resolveConfigSyncPlan(makeProAccount(), true)).toBe('pro')
+    expect(resolveConfigSyncPlan(makeFreeAccount(), true)).toBe('free')
+    expect(resolveConfigSyncPlan({ state: 'signed-out', reason: null, failure: null }, true)).toBe(
+      'signedOut',
+    )
+    expect(resolveConfigSyncPlan(makeProAccount(), false)).toBe('signedOut')
+  })
+
+  it('支持全新开启云同步、导出恢复码并在另一台设备解密恢复', async () => {
+    const backend = new FakeCloudVaultBackend()
+    const dirA = await makeTempDir()
+    const dirB = await makeTempDir()
+    const adapterA = new MemoryLocalAdapter()
+    const adapterB = new MemoryLocalAdapter()
+    adapterB.settings = { appearance: { theme: 'light' } }
+    adapterB.commandsRoles.clear()
+
+    const serviceA = new ConfigSyncService({
+      userDataPath: dirA,
+      getDeviceId: () => 'dev-mac-a',
+      getDeviceName: () => '公司 MacBook Pro',
+      getAccountStatus: makeProAccount,
+      isCloudEnabled: () => true,
+      getAccessToken: async () => 'tok-pro',
+      keyStore: new InMemorySyncKeyStore(),
+      adapter: adapterA,
+      createBackend: () => backend,
+    })
+    await serviceA.start()
+    const ipcA = buildHarness(serviceA)
+
+    const enabled = await ipcA.invoke<{
+      state: ConfigSyncState
+      recovery: { recoveryCode: string; segments: string[]; fingerprint: string }
+    }>('config-sync:enable-fresh')
+
+    expect(enabled.state.enabled).toBe(true)
+    expect(enabled.state.keyInitialized).toBe(true)
+    expect(enabled.state.objectCount).toBeGreaterThan(0)
+    expect(enabled.recovery.recoveryCode.startsWith('KTSK-')).toBe(true)
+    expect(enabled.recovery.segments.length).toBeGreaterThanOrEqual(8)
+
+    const fetchedRecovery = await ipcA.invoke<{ recoveryCode: string; fingerprint: string }>(
+      'config-sync:get-recovery-code',
+    )
+    expect(fetchedRecovery.recoveryCode).toBe(enabled.recovery.recoveryCode)
+    expect(fetchedRecovery.fingerprint).toBe(enabled.recovery.fingerprint)
+
+    // 在设备 B 使用恢复码解锁并拉回配置
+    const serviceB = new ConfigSyncService({
+      userDataPath: dirB,
+      getDeviceId: () => 'dev-mac-b',
+      getDeviceName: () => '家里 Mac Studio',
+      getAccountStatus: makeProAccount,
+      isCloudEnabled: () => true,
+      getAccessToken: async () => 'tok-pro',
+      keyStore: new InMemorySyncKeyStore(),
+      adapter: adapterB,
+      createBackend: () => backend,
+    })
+    await serviceB.start()
+    const ipcB = buildHarness(serviceB)
+
+    const restored = await ipcB.invoke<ConfigSyncState>(
+      'config-sync:restore-recovery-code',
+      enabled.recovery.recoveryCode,
+    )
+    expect(restored.enabled).toBe(true)
+    expect(restored.keyFingerprint).toBe(enabled.recovery.fingerprint)
+    expect(adapterB.commandsRoles.has('ship')).toBe(true)
+
+    serviceA.stop()
+    serviceB.stop()
+  })
+
+  it('拦截新设备同步来的本地 stdio MCP 与新 Workflow，并经 S6 门禁确认/拒绝后生效', async () => {
+    const backend = new FakeCloudVaultBackend()
+    const dirA = await makeTempDir()
+    const dirB = await makeTempDir()
+    const adapterA = new MemoryLocalAdapter()
+    adapterA.mcpServers.set('postgres-readonly', {
+      id: 'postgres-readonly',
+      name: 'postgres-readonly',
+      title: 'Postgres Read-Only',
+      version: null,
+      agents: 'all',
+      on: true,
+      spec: {
+        type: 'stdio',
+        command: 'npx',
+        args: ['-y', '@modelcontextprotocol/server-postgres'],
+        env: [],
+      },
+      source: 'manual',
+    })
+    adapterA.workflows.set('release-check', {
+      id: 'release-check',
+      name: 'release-check',
+      content: 'steps:\n  - verify\n  - test\n',
+      source: { kind: 'custom' },
+    })
+
+    const serviceA = new ConfigSyncService({
+      userDataPath: dirA,
+      getDeviceId: () => 'dev-mac-a',
+      getDeviceName: () => '公司 MacBook Pro',
+      getAccountStatus: makeProAccount,
+      isCloudEnabled: () => true,
+      getAccessToken: async () => 'tok-pro',
+      keyStore: new InMemorySyncKeyStore(),
+      adapter: adapterA,
+      createBackend: () => backend,
+    })
+    await serviceA.start()
+    const { recovery } = await serviceA.enableFresh()
+
+    const adapterB = new MemoryLocalAdapter()
+    adapterB.commandsRoles.clear()
+    const serviceB = new ConfigSyncService({
+      userDataPath: dirB,
+      getDeviceId: () => 'dev-mac-b',
+      getDeviceName: () => '新电脑',
+      getAccountStatus: makeProAccount,
+      isCloudEnabled: () => true,
+      getAccessToken: async () => 'tok-pro',
+      keyStore: new InMemorySyncKeyStore(),
+      adapter: adapterB,
+      createBackend: () => backend,
+    })
+    await serviceB.start()
+    const ipcB = buildHarness(serviceB)
+    // 显式开启可选 S6 门禁后，来自其他设备的可执行资产被拦截待审批
+    const gateOnState = await ipcB.invoke<ConfigSyncState>(
+      'config-sync:set-require-executable-gate',
+      true,
+    )
+    expect(gateOnState.requireExecutableGate).toBe(true)
+
+    const afterRestore = await ipcB.invoke<ConfigSyncState>(
+      'config-sync:restore-recovery-code',
+      recovery.recoveryCode,
+    )
+
+    // 两项可执行资产全部被 S6 门禁拦截，绝不静默落盘
+    expect(afterRestore.pendingApprovals).toHaveLength(2)
+    expect(adapterB.mcpServers.size).toBe(0)
+    expect(adapterB.workflows.size).toBe(0)
+
+    const mcpItem = afterRestore.pendingApprovals.find((item) => item.kind === 'mcp_stdio')!
+    const wfItem = afterRestore.pendingApprovals.find((item) => item.kind === 'workflow')!
+
+    const resolved = await ipcB.invoke<ConfigSyncState>('config-sync:resolve-gate-items', {
+      approveIds: [mcpItem.id],
+      rejectIds: [wfItem.id],
+    })
+    expect(resolved.pendingApprovals).toHaveLength(0)
+    expect(adapterB.mcpServers.has('postgres-readonly')).toBe(true)
+    expect(adapterB.workflows.has('release-check')).toBe(false)
+
+    serviceA.stop()
+    serviceB.stop()
+  })
+
+  it('支持 Noise 6 位安全码主密钥入站批准与出站拉取恢复', async () => {
+    const backend = new FakeCloudVaultBackend()
+    const dirA = await makeTempDir()
+    const dirB = await makeTempDir()
+    const answers: Array<{ confirmId: number; approved: boolean; masterKeyBase64?: string }> = []
+
+    const serviceA = new ConfigSyncService({
+      userDataPath: dirA,
+      getDeviceId: () => 'dev-mac-a',
+      getDeviceName: () => 'Mac Studio',
+      getAccountStatus: makeProAccount,
+      isCloudEnabled: () => true,
+      getAccessToken: async () => 'tok-pro',
+      keyStore: new InMemorySyncKeyStore(),
+      adapter: new MemoryLocalAdapter(),
+      createBackend: () => backend,
+      answerRemoteKeyHandoffConfirm: (confirmId, approved, masterKeyBase64) => {
+        answers.push({ confirmId, approved, masterKeyBase64 })
+        return true
+      },
+    })
+    await serviceA.start()
+    await serviceA.enableFresh()
+
+    // 默认高信任模式：已配对设备经 Noise 请求主密钥时自动放行，无需手动确认
+    const defaultStateA = await serviceA.getState()
+    expect(defaultStateA.autoTrustPairedKeyHandoff).toBe(true)
+    serviceA.handleIncomingKeyHandoffConfirm({
+      confirmId: 6,
+      accountId: 'acc_pro_1',
+      targetDeviceId: 'dev-air-auto',
+      requestingDeviceId: 'dev-air-auto',
+      requestingDeviceName: 'MacBook Pro (Auto)',
+      via: 'direct',
+      sasCode: '111 222',
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+    })
+    await new Promise((r) => setTimeout(r, 30))
+    expect(answers).toHaveLength(1)
+    expect(answers[0]!.confirmId).toBe(6)
+    expect(answers[0]!.approved).toBe(true)
+    expect(typeof answers[0]!.masterKeyBase64).toBe('string')
+    answers.length = 0
+
+    // 关闭自动信任后退回 6 位 SAS 安全码人工确认
+    const ipcA = buildHarness(serviceA)
+    await ipcA.invoke<ConfigSyncState>('config-sync:set-auto-trust-handoff', false)
+
+    serviceA.handleIncomingKeyHandoffConfirm({
+      confirmId: 7,
+      accountId: 'acc_pro_1',
+      targetDeviceId: 'dev-air-b',
+      requestingDeviceId: 'dev-air-b',
+      requestingDeviceName: 'MacBook Air (M3)',
+      via: 'relay',
+      sasCode: '482 917',
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+    })
+
+    const pendingState = await serviceA.getState()
+    expect(pendingState.handoff?.direction).toBe('incoming')
+    expect(pendingState.handoff?.sasCode).toBe('482 917')
+
+    const approvedState = await ipcA.invoke<ConfigSyncState>(
+      'config-sync:approve-key-handoff',
+      pendingState.handoff!.requestId,
+    )
+    expect(approvedState.handoff?.status).toBe('approved')
+    expect(answers).toHaveLength(1)
+    expect(answers[0]!.approved).toBe(true)
+    expect(typeof answers[0]!.masterKeyBase64).toBe('string')
+    const rawMasterKey = new Uint8Array(Buffer.from(answers[0]!.masterKeyBase64!, 'base64'))
+
+    // 设备 B 经出站请求接收该主密钥并解锁同步
+    let resolveCompleted!: (state: ConfigSyncState) => void
+    const completedPromise = new Promise<ConfigSyncState>((resolve) => {
+      resolveCompleted = resolve
+    })
+    const serviceB = new ConfigSyncService({
+      userDataPath: dirB,
+      getDeviceId: () => 'dev-air-b',
+      getDeviceName: () => 'MacBook Air (M3)',
+      getAccountStatus: makeProAccount,
+      isCloudEnabled: () => true,
+      getAccessToken: async () => 'tok-pro',
+      keyStore: new InMemorySyncKeyStore(),
+      adapter: new MemoryLocalAdapter(),
+      createBackend: () => backend,
+      listOnlinePeers: () => [{ hostId: 'host-a', name: 'Mac Studio', platform: 'darwin' }],
+      requestRemoteKeyHandoff: async (params) => {
+        const now = Date.now()
+        return {
+          ok: true,
+          masterKeyBase64: answers[0]!.masterKeyBase64!,
+          envelope: {
+            version: 1,
+            accountId: params.accountId,
+            sourceDeviceId: 'dev-mac-a',
+            targetDeviceId: params.targetDeviceId,
+            nonce: params.nonce,
+            issuedAt: now,
+            expiresAt: now + (params.ttlMs ?? 60_000),
+            masterKeyBase64: answers[0]!.masterKeyBase64!,
+            keyFingerprint: masterKeyFingerprint(rawMasterKey),
+          },
+        }
+      },
+    })
+    await serviceB.start()
+    serviceB.onChange((next) => {
+      if (next.handoff?.status === 'completed') resolveCompleted(next)
+    })
+    const ipcB = buildHarness(serviceB)
+    const pendingOutgoing = await ipcB.invoke<ConfigSyncState>(
+      'config-sync:request-key-handoff',
+      'host-a',
+    )
+    expect(pendingOutgoing.handoff?.direction).toBe('outgoing')
+    expect(pendingOutgoing.handoff?.sasCode).toMatch(/^\d{3} \d{3}$/)
+
+    const handoffDone = await completedPromise
+    expect(handoffDone.keyInitialized).toBe(true)
+    expect(handoffDone.enabled).toBe(true)
+    const stateA = await serviceA.getState()
+    expect(handoffDone.keyFingerprint).toBe(stateA.keyFingerprint)
+
+    serviceA.stop()
+    serviceB.stop()
+  })
+
+  it('支持并发文本冲突处理（保留双副本）、本地快照回滚、重置云端加密库与 Free 降级', async () => {
+    const backend = new FakeCloudVaultBackend()
+    const dirA = await makeTempDir()
+    const dirB = await makeTempDir()
+    const adapterA = new MemoryLocalAdapter()
+    const adapterB = new MemoryLocalAdapter()
+
+    const serviceA = new ConfigSyncService({
+      userDataPath: dirA,
+      getDeviceId: () => 'dev-a',
+      getDeviceName: () => '公司 Mac',
+      getAccountStatus: makeProAccount,
+      isCloudEnabled: () => true,
+      getAccessToken: async () => 'tok-pro',
+      keyStore: new InMemorySyncKeyStore(),
+      adapter: adapterA,
+      createBackend: () => backend,
+    })
+    await serviceA.start()
+    const { recovery } = await serviceA.enableFresh()
+
+    const serviceB = new ConfigSyncService({
+      userDataPath: dirB,
+      getDeviceId: () => 'dev-b',
+      getDeviceName: () => '家里 Mac',
+      getAccountStatus: makeProAccount,
+      isCloudEnabled: () => true,
+      getAccessToken: async () => 'tok-pro',
+      keyStore: new InMemorySyncKeyStore(),
+      adapter: adapterB,
+      createBackend: () => backend,
+    })
+    await serviceB.start()
+    await serviceB.restoreWithRecoveryCode(recovery.recoveryCode)
+
+    // A、B 两端同时修改 /ship.md 触发并发冲突
+    adapterA.commandsRoles.set('ship', {
+      id: 'ship',
+      kind: 'command',
+      name: 'ship',
+      content: '1. Remote updated on A',
+    })
+    await serviceA.syncNow()
+
+    adapterB.commandsRoles.set('ship', {
+      id: 'ship',
+      kind: 'command',
+      name: 'ship',
+      content: '1. Local updated on B',
+    })
+    const stateWithConflict = await serviceB.syncNow()
+    expect(stateWithConflict.conflicts.length).toBeGreaterThanOrEqual(1)
+    expect(stateWithConflict.snapshots.length).toBeGreaterThanOrEqual(1)
+
+    const ipcB = buildHarness(serviceB)
+    const conflictId = stateWithConflict.conflicts[0]!.id
+    const afterBoth = await ipcB.invoke<ConfigSyncState>('config-sync:resolve-conflict', {
+      id: conflictId,
+      strategy: 'both',
+    })
+    expect(afterBoth.conflicts.some((c) => c.id === conflictId)).toBe(false)
+    expect(adapterB.conflictBothWrites).toHaveLength(1)
+
+    // 验证本地快照回滚
+    const snapshotId = afterBoth.snapshots[0]!.id
+    const afterRollback = await ipcB.invoke<ConfigSyncState>(
+      'config-sync:restore-snapshot',
+      snapshotId,
+    )
+    expect(afterRollback.error).toBeNull()
+
+    // 验证重置云端加密库后清空远端并刷新加密代次
+    const beforeGen = (await serviceA.getState()).vaultGeneration
+    const ipcA = buildHarness(serviceA)
+    const afterReset = await ipcA.invoke<ConfigSyncState>('config-sync:reset-cloud-vault')
+    expect(afterReset.enabled).toBe(false)
+    expect(afterReset.keyInitialized).toBe(false)
+    expect(afterReset.vaultGeneration).toBeGreaterThan(beforeGen)
+
+    // 验证 Free 账号已完全解禁：可直接启用官方 E2EE 云同步并获得默认 1 GB 配额；仅未登录账号拒绝官方后端
+    const dirFree = await makeTempDir()
+    const freeBackend = new FakeCloudVaultBackend()
+    const serviceFree = new ConfigSyncService({
+      userDataPath: dirFree,
+      getDeviceId: () => 'dev-free',
+      getDeviceName: () => 'Free Mac',
+      getAccountStatus: makeFreeAccount,
+      isCloudEnabled: () => true,
+      getAccessToken: async () => 'tok-free',
+      keyStore: new InMemorySyncKeyStore(),
+      adapter: new MemoryLocalAdapter(),
+      createBackend: () => freeBackend,
+    })
+    await serviceFree.start()
+    const ipcFree = buildHarness(serviceFree)
+    const freeEnabled = await ipcFree.invoke<{ state: ConfigSyncState }>('config-sync:enable-fresh')
+    expect(freeEnabled.state.enabled).toBe(true)
+    expect(freeEnabled.state.keyInitialized).toBe(true)
+    expect(freeEnabled.state.status).not.toBe('pro_required')
+    const relayToggled = await ipcFree.invoke<ConfigSyncState>(
+      'config-sync:set-relay-push-enabled',
+      false,
+    )
+    expect(relayToggled.relayPushEnabled).toBe(false)
+
+    // 未登录 / 本地模式下，若自建 Relay 支持 sync 特性，可切换到 own-relay 后端并无账号完成初始化同步
+    const dirOwn = await makeTempDir()
+    const ownBackend = new FakeCloudVaultBackend()
+    const serviceOwn = new ConfigSyncService({
+      userDataPath: dirOwn,
+      getDeviceId: () => 'dev-own',
+      getDeviceName: () => 'Self-Hosted Mac',
+      getAccountStatus: () => ({ state: 'signed-out', reason: null, failure: null }),
+      isCloudEnabled: () => false,
+      getAccessToken: async () => null,
+      keyStore: new InMemorySyncKeyStore(),
+      adapter: new MemoryLocalAdapter(),
+      getOwnRelaySyncConfig: () => ({
+        url: 'https://relay.example.com',
+        pin: null,
+        supportsSync: true,
+        getAccessKey: async () => 'own-relay-secret-key',
+      }),
+      createBackend: () => ownBackend,
+    })
+    await serviceOwn.start()
+    const ipcOwn = buildHarness(serviceOwn)
+    await expect(ipcOwn.invoke('config-sync:enable-fresh')).rejects.toThrow(/Sign in/i)
+    const switchedOwn = await ipcOwn.invoke<ConfigSyncState>('config-sync:set-backend', 'own-relay')
+    expect(switchedOwn.backendId).toBe('own-relay')
+    expect(switchedOwn.availableBackends.some((b) => b.id === 'own-relay')).toBe(true)
+    const ownEnabled = await ipcOwn.invoke<{ state: ConfigSyncState }>('config-sync:enable-fresh')
+    expect(ownEnabled.state.enabled).toBe(true)
+    expect(ownEnabled.state.keyInitialized).toBe(true)
+
+    serviceA.stop()
+    serviceB.stop()
+    serviceFree.stop()
+    serviceOwn.stop()
+  })
+
+  it('registerConfigSyncIpc 严格拦截非法 IPC 参数，并保持远程主机只读安全边界', async () => {
+    const dir = await makeTempDir()
+    const service = new ConfigSyncService({
+      userDataPath: dir,
+      getDeviceId: () => 'dev-guard',
+      getDeviceName: () => 'Guard Mac',
+      getAccountStatus: makeProAccount,
+      isCloudEnabled: () => true,
+      getAccessToken: async () => 'tok-pro',
+      keyStore: new InMemorySyncKeyStore(),
+      adapter: new MemoryLocalAdapter(),
+      createBackend: () => new FakeCloudVaultBackend(),
+    })
+    await service.start()
+    const ipc = buildHarness(service)
+
+    await expect(
+      ipc.invoke('config-sync:set-domain-enabled', 'invalid-domain', true),
+    ).rejects.toThrow()
+    await expect(ipc.invoke('config-sync:set-enabled', 'yes')).rejects.toThrow()
+    await expect(
+      ipc.invoke('config-sync:resolve-conflict', { id: 'c1', strategy: 'drop-all' }),
+    ).rejects.toThrow()
+    await expect(
+      ipc.invoke('config-sync:resolve-gate-items', { approveIds: [123], rejectIds: [] }),
+    ).rejects.toThrow()
+    await expect(ipc.invoke('config-sync:restore-recovery-code', '   ')).rejects.toThrow()
+
+    // 远程主机高信任模型：配对设备可直接管理端口隧道与收件箱设置，仅底层连接开关保持主机本机只读
+    expect(
+      readOnlyHostKeys({
+        remote: {
+          allowUserForwards: true,
+          inbox: { dir: '/tmp/other', requireConfirm: false },
+          enabled: false,
+        },
+      }),
+    ).toEqual(['remote.enabled'])
+
+    service.stop()
+  })
+
+  it('自建中继能力按需幂等重探与禁用态原因展示（KR-K0DVJW）', async () => {
+    // 1. resolveOwnRelaySyncConfig 准确区分未启用、缺 Access Key、探败/未缓存、不支持 sync 与可用态
+    expect(
+      resolveOwnRelaySyncConfig({
+        ownRelayEnabled: false,
+        ownRelay: { url: 'https://relay.example.com', pin: null },
+        accessKey: 'krk_secret',
+        features: ['access-key', 'sync'],
+      }),
+    ).toBeNull()
+
+    expect(
+      resolveOwnRelaySyncConfig({
+        ownRelayEnabled: true,
+        ownRelay: { url: 'https://relay.example.com', pin: null },
+        accessKey: null,
+        features: ['access-key', 'sync'],
+      }),
+    ).toMatchObject({
+      url: 'https://relay.example.com',
+      supportsSync: false,
+      unavailableReason: 'missing_access_key',
+    })
+
+    expect(
+      resolveOwnRelaySyncConfig({
+        ownRelayEnabled: true,
+        ownRelay: { url: 'https://relay.example.com', pin: null },
+        accessKey: 'krk_secret',
+        features: null,
+      }),
+    ).toMatchObject({
+      supportsSync: false,
+      unavailableReason: 'probe_failed',
+    })
+
+    expect(
+      resolveOwnRelaySyncConfig({
+        ownRelayEnabled: true,
+        ownRelay: { url: 'https://relay.example.com', pin: null },
+        accessKey: 'krk_secret',
+        features: ['access-key', 'hosts'],
+      }),
+    ).toMatchObject({
+      supportsSync: false,
+      unavailableReason: 'sync_unsupported',
+    })
+
+    expect(
+      resolveOwnRelaySyncConfig({
+        ownRelayEnabled: true,
+        ownRelay: { url: 'https://relay.example.com', pin: null },
+        accessKey: 'krk_secret',
+        features: ['access-key', 'sync'],
+      }),
+    ).toMatchObject({
+      supportsSync: true,
+    })
+
+    // 2. 启动探测失败后，拉取同步状态（打开「云与同步」）触发幂等按需重探并自动恢复可选
+    let probeAttempt = 0
+    const fetchInfo = vi.fn(async () => {
+      probeAttempt += 1
+      if (probeAttempt === 1) return null
+      return {
+        relay: 'kettu',
+        protocol: 1,
+        version: '0.1.6',
+        features: ['access-key', 'hosts', 'webhooks', 'sync'],
+      }
+    })
+    const caps = new OwnRelayCapabilities(fetchInfo)
+    const relay = { url: 'https://relay.example.com', pin: null }
+    // 模拟启动阶段首次探测失败（例如启动时网络未就绪或中继尚未启动）
+    await caps.ensure(relay.url, relay.pin)
+    expect(caps.peek(relay.url, relay.pin)).toBeNull()
+
+    const dirRecover = await makeTempDir()
+    const ownBackend = new FakeCloudVaultBackend()
+    const serviceRecover = new ConfigSyncService({
+      userDataPath: dirRecover,
+      getDeviceId: () => 'dev-recover',
+      getDeviceName: () => 'Recover Mac',
+      getAccountStatus: makeFreeAccount,
+      isCloudEnabled: () => true,
+      getAccessToken: async () => 'tok-free',
+      keyStore: new InMemorySyncKeyStore(),
+      adapter: new MemoryLocalAdapter(),
+      getOwnRelaySyncConfig: () =>
+        resolveOwnRelaySyncConfig({
+          ownRelayEnabled: true,
+          ownRelay: relay,
+          accessKey: 'krk_secret',
+          features: caps.peek(relay.url, relay.pin),
+        }),
+      ensureOwnRelaySyncCapabilities: async () => {
+        await caps.ensureWithin(relay.url, relay.pin, 500)
+      },
+      createBackend: () => ownBackend,
+    })
+    await serviceRecover.start()
+    const ipcRecover = buildHarness(serviceRecover)
+
+    // 并发两次拉取状态仅触发一次按需重探，并立即返回可用的自建中继选项
+    const [state1, state2] = await Promise.all([
+      ipcRecover.invoke<ConfigSyncState>('config-sync:get-state'),
+      ipcRecover.invoke<ConfigSyncState>('config-sync:get-state'),
+    ])
+    expect(fetchInfo).toHaveBeenCalledTimes(2)
+    expect(state1.availableBackends.find((b) => b.id === 'own-relay')).toEqual({
+      id: 'own-relay',
+      name: 'Self-hosted Relay',
+      kind: 'own-relay',
+      description: 'https://relay.example.com',
+      requiresPro: false,
+    })
+    expect(state2.availableBackends.find((b) => b.id === 'own-relay')?.disabled).toBeUndefined()
+
+    const switched = await ipcRecover.invoke<ConfigSyncState>(
+      'config-sync:set-backend',
+      'own-relay',
+    )
+    expect(switched.backendId).toBe('own-relay')
+
+    // 3. 缺 Access Key 与自建中继不支持 sync 时，仍返回禁用态「自建中继」选项并拒绝切换
+    const dirMissingKey = await makeTempDir()
+    const missingKeyProbe = vi.fn(async () => {})
+    const serviceMissingKey = new ConfigSyncService({
+      userDataPath: dirMissingKey,
+      getDeviceId: () => 'dev-nokey',
+      getDeviceName: () => 'No-Key Mac',
+      getAccountStatus: makeFreeAccount,
+      isCloudEnabled: () => true,
+      getAccessToken: async () => 'tok-free',
+      keyStore: new InMemorySyncKeyStore(),
+      adapter: new MemoryLocalAdapter(),
+      getOwnRelaySyncConfig: () =>
+        resolveOwnRelaySyncConfig({
+          ownRelayEnabled: true,
+          ownRelay: relay,
+          accessKey: null,
+          features: null,
+        }),
+      ensureOwnRelaySyncCapabilities: missingKeyProbe,
+      createBackend: () => new FakeCloudVaultBackend(),
+    })
+    await serviceMissingKey.start()
+    const ipcMissingKey = buildHarness(serviceMissingKey)
+    const missingKeyState = await ipcMissingKey.invoke<ConfigSyncState>('config-sync:get-state')
+    expect(missingKeyProbe).not.toHaveBeenCalled()
+    expect(missingKeyState.availableBackends.find((b) => b.id === 'own-relay')).toEqual({
+      id: 'own-relay',
+      name: 'Self-hosted Relay',
+      kind: 'own-relay',
+      description: 'https://relay.example.com',
+      requiresPro: false,
+      disabled: true,
+      unavailableReason: 'missing_access_key',
+    })
+    await expect(ipcMissingKey.invoke('config-sync:set-backend', 'own-relay')).rejects.toThrow(
+      /access key/i,
+    )
+
+    const dirUnsupported = await makeTempDir()
+    const serviceUnsupported = new ConfigSyncService({
+      userDataPath: dirUnsupported,
+      getDeviceId: () => 'dev-oldrelay',
+      getDeviceName: () => 'Old-Relay Mac',
+      getAccountStatus: makeFreeAccount,
+      isCloudEnabled: () => true,
+      getAccessToken: async () => 'tok-free',
+      keyStore: new InMemorySyncKeyStore(),
+      adapter: new MemoryLocalAdapter(),
+      getOwnRelaySyncConfig: () =>
+        resolveOwnRelaySyncConfig({
+          ownRelayEnabled: true,
+          ownRelay: relay,
+          accessKey: 'krk_secret',
+          features: ['access-key', 'hosts'],
+        }),
+      createBackend: () => new FakeCloudVaultBackend(),
+    })
+    await serviceUnsupported.start()
+    const ipcUnsupported = buildHarness(serviceUnsupported)
+    const unsupportedState = await ipcUnsupported.invoke<ConfigSyncState>('config-sync:get-state')
+    expect(unsupportedState.availableBackends.find((b) => b.id === 'own-relay')).toEqual({
+      id: 'own-relay',
+      name: 'Self-hosted Relay',
+      kind: 'own-relay',
+      description: 'https://relay.example.com',
+      requiresPro: false,
+      disabled: true,
+      unavailableReason: 'sync_unsupported',
+    })
+    await expect(ipcUnsupported.invoke('config-sync:set-backend', 'own-relay')).rejects.toThrow(
+      /sync support/i,
+    )
+
+    // 4. 持久化后端已是 own-relay 但重启后能力暂未就绪时，start()/getState() 不崩溃并在重探成功后恢复
+    const capsRestart = new OwnRelayCapabilities(
+      vi.fn(async () => ({
+        relay: 'kettu',
+        protocol: 1,
+        version: '0.1.6',
+        features: ['access-key', 'sync'],
+      })),
+    )
+    const serviceRestarted = new ConfigSyncService({
+      userDataPath: dirRecover,
+      getDeviceId: () => 'dev-recover',
+      getDeviceName: () => 'Recover Mac',
+      getAccountStatus: makeFreeAccount,
+      isCloudEnabled: () => true,
+      getAccessToken: async () => 'tok-free',
+      keyStore: new InMemorySyncKeyStore(),
+      adapter: new MemoryLocalAdapter(),
+      getOwnRelaySyncConfig: () =>
+        resolveOwnRelaySyncConfig({
+          ownRelayEnabled: true,
+          ownRelay: relay,
+          accessKey: 'krk_secret',
+          features: capsRestart.peek(relay.url, relay.pin),
+        }),
+      ensureOwnRelaySyncCapabilities: async () => {
+        await capsRestart.ensureWithin(relay.url, relay.pin, 500)
+      },
+      createBackend: () => ownBackend,
+    })
+    await expect(serviceRestarted.start()).resolves.toBeUndefined()
+    const afterRestartState = await serviceRestarted.getState()
+    expect(afterRestartState.backendId).toBe('own-relay')
+    expect(
+      afterRestartState.availableBackends.find((b) => b.id === 'own-relay')?.disabled,
+    ).toBeUndefined()
+
+    serviceRecover.stop()
+    serviceMissingKey.stop()
+    serviceUnsupported.stop()
+    serviceRestarted.stop()
+  })
+})

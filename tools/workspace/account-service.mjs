@@ -1,0 +1,1123 @@
+import {
+  createHash,
+  createHmac,
+  randomInt,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  randomBytes,
+  randomUUID,
+  scrypt,
+  sign,
+  timingSafeEqual,
+  verify,
+} from 'node:crypto'
+import { closeSync, fstatSync, openSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { isIP } from 'node:net'
+import { isAbsolute, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+import { mailbox, challengeFrame, submitMail, verifyChallenge } from './registration.mjs'
+
+const MINUTE = 60_000
+const SESSION_TTL = 7 * 24 * 60 * MINUTE
+const ENROLLMENT_TTL = 5 * MINUTE
+const GRANT_TTL = 15 * MINUTE
+const RELAY_TTL = 90_000
+const RELAY_GRACE = 300_000
+const BODY_LIMIT = 8 * 1024
+const COOKIE = '__Host-kettu-workspace'
+const CLIENT = 'kettu-daemon'
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
+const MACHINE_PATH = /^DELETE \/api\/workspace\/machines\/([0-9a-f-]{36})$/
+const REVOKE_MACHINE = Symbol('revoke machine')
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/u
+const SIGNING_CONTEXT = {
+  kr1: 'kettu-relay-token/1\n',
+  kwa: 'kettu-workspace/access/1\n',
+}
+const SCRYPT_COST = { N: 2 ** 15, r: 8, p: 3, maxmem: 40 * 1024 * 1024 }
+const derivePassword = promisify(scrypt)
+
+function validPassword(value) {
+  return (
+    typeof value === 'string' &&
+    value.isWellFormed() &&
+    value.length >= 8 &&
+    Buffer.byteLength(value) <= 1024
+  )
+}
+
+class HttpError extends Error {
+  constructor(status, code, headers) {
+    super(code)
+    this.status = status
+    this.headers = headers
+  }
+}
+
+function fail(status, code, headers) {
+  throw new HttpError(status, code, headers)
+}
+
+const digest = (value) => createHash('sha256').update(value).digest()
+const randomToken = (prefix = '') => prefix + randomBytes(32).toString('base64url')
+const profile = ({ id, email, username }) => ({
+  id,
+  email,
+  ...(username ? { username } : {}),
+  name: null,
+  avatarUrl: null,
+})
+
+// Only ASCII letters and Han characters have been admitted, so SQLite NOCASE
+// provides the same case equivalence as the login form.
+const USERNAME = /^[a-zA-Z0-9\u4e00-\u9fff][a-zA-Z0-9\u4e00-\u9fff_-]{1,23}$/u
+function readUsername(value) {
+  const username = typeof value === 'string' ? value.trim() : ''
+  if (!USERNAME.test(username)) fail(400, 'invalid_username')
+  return username
+}
+const subscription = { status: 'none' }
+
+function decodeKey(value, bytes) {
+  if (typeof value !== 'string' || value.length !== Math.ceil((bytes * 8) / 6)) return null
+  const decoded = Buffer.from(value, 'base64url')
+  return decoded.length === bytes && decoded.toString('base64url') === value ? decoded : null
+}
+
+function tokenDigest(token, prefix) {
+  return typeof token === 'string' &&
+    token.startsWith(prefix) &&
+    decodeKey(token.slice(prefix.length), 32)
+    ? digest(token)
+    : null
+}
+
+function relayIdOf(key) {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567'
+  let id = ''
+  let carry = 0
+  let bits = 0
+  for (const byte of digest(key).subarray(0, 16)) {
+    carry = (carry << 8) | byte
+    bits += 8
+    while (bits >= 5) {
+      bits -= 5
+      id += alphabet[(carry >>> bits) & 31]
+    }
+  }
+  return id + alphabet[(carry << (5 - bits)) & 31]
+}
+
+function validName(name) {
+  return (
+    typeof name === 'string' &&
+    name.isWellFormed() &&
+    name.length <= 100 &&
+    name.trim().length > 0 &&
+    !CONTROL.test(name)
+  )
+}
+
+function readEnrollment({ token, relayId, relayKey, hostKey, deviceKey, name, signature }) {
+  const tokenHash = tokenDigest(token, 'kwe_')
+  const rawRelayKey = decodeKey(relayKey, 32)
+  const proof = decodeKey(signature, 64)
+  if (
+    !tokenHash ||
+    !rawRelayKey ||
+    relayId !== relayIdOf(rawRelayKey) ||
+    !decodeKey(hostKey, 32) ||
+    !decodeKey(deviceKey, 32) ||
+    !validName(name) ||
+    !proof
+  ) {
+    fail(400, 'invalid_enrollment')
+  }
+  const key = createPublicKey({ format: 'jwk', key: { kty: 'OKP', crv: 'Ed25519', x: relayKey } })
+  const message = JSON.stringify([
+    'kettu-workspace/enroll/1',
+    token,
+    relayId,
+    relayKey,
+    hostKey,
+    deviceKey,
+    name,
+  ])
+  if (!verify(null, Buffer.from(message), key, proof)) fail(401, 'invalid_proof')
+  return { tokenHash, relayId, relayKey, hostKey, deviceKey, name }
+}
+
+function header(request, name) {
+  const values = request.headersDistinct[name]
+  return values?.length === 1 ? values[0] : undefined
+}
+
+function bearer(request) {
+  return /^Bearer ([A-Za-z0-9_.-]+)$/i.exec(header(request, 'authorization') ?? '')?.[1]
+}
+
+function cookieHash(request) {
+  let token
+  for (const field of (request.headers.cookie ?? '').split(';')) {
+    const pair = field.trim()
+    if (!pair.startsWith(COOKIE + '=')) continue
+    if (token !== undefined) return null
+    token = pair.slice(COOKIE.length + 1)
+  }
+  return tokenDigest(token, '')
+}
+
+function sessionCookie(token, maxAge) {
+  return `${COOKIE}=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Strict`
+}
+
+function readBody(request, timeoutMs) {
+  if (Number(request.headers['content-length']) > BODY_LIMIT) fail(413, 'body_too_large')
+  return new Promise((resolveBody, rejectBody) => {
+    const chunks = []
+    let size = 0
+    const reject = (error) => {
+      clearTimeout(timer)
+      request.pause()
+      rejectBody(error)
+    }
+    const timer = setTimeout(() => reject(new HttpError(408, 'request_timeout')), timeoutMs)
+    request.once('error', reject)
+    request.on('data', (chunk) => {
+      size += chunk.length
+      if (size > BODY_LIMIT) return reject(new HttpError(413, 'body_too_large'))
+      chunks.push(chunk)
+    })
+    request.once('end', () => {
+      clearTimeout(timer)
+      resolveBody(Buffer.concat(chunks))
+    })
+  })
+}
+
+async function parseBody(request, format, timeoutMs) {
+  const bytes = await readBody(request, timeoutMs)
+  if (format === 'json' && bytes.length === 0) return {}
+  const mime = header(request, 'content-type')?.split(';')[0].trim().toLowerCase()
+  const expected = format === 'form' ? 'application/x-www-form-urlencoded' : 'application/json'
+  if (mime !== expected) fail(415, 'unsupported_media_type')
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    if (format === 'form') {
+      const pairs = [...new URLSearchParams(text)]
+      const fields = Object.fromEntries(pairs)
+      if (Object.keys(fields).length === pairs.length) return fields
+    } else {
+      const value = JSON.parse(text)
+      if (value && typeof value === 'object' && !Array.isArray(value)) return value
+    }
+  } catch {
+    fail(400, 'invalid_request')
+  }
+  fail(400, 'invalid_request')
+}
+
+function send(response, status, data, headers) {
+  if (response.destroyed) return
+  const body = JSON.stringify(data)
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    ...headers,
+  })
+  response.end(body)
+}
+
+function rateLimit(max, period) {
+  const buckets = new Map()
+  let windowEnd = 0
+  return (key, now) => {
+    if (now >= windowEnd) {
+      buckets.clear()
+      windowEnd = now + period
+    }
+    const count = buckets.get(key) ?? 0
+    if (count >= max || (count === 0 && buckets.size >= 8192)) {
+      fail(429, 'rate_limited', { 'Retry-After': String(Math.ceil((windowEnd - now) / 1000)) })
+    }
+    buckets.set(key, count + 1)
+  }
+}
+
+function openStore(store) {
+  if (store !== ':memory:') {
+    const fd = openSync(store, 'a', 0o600)
+    try {
+      const stats = fstatSync(fd)
+      if (!stats.isFile() || (process.platform !== 'win32' && stats.mode & 0o077)) {
+        throw new Error('The workspace store must be a private regular file (mode 0600)')
+      }
+    } finally {
+      closeSync(fd)
+    }
+  }
+  const db = new DatabaseSync(store)
+  try {
+    db.exec(`
+      PRAGMA busy_timeout = 200;
+      PRAGMA foreign_keys = ON;
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS accounts (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE,
+        salt BLOB NOT NULL,
+        password_hash BLOB NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS account_usernames (
+        account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+        username TEXT NOT NULL COLLATE NOCASE UNIQUE
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS recovery_mailboxes (
+        account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+        email TEXT NOT NULL UNIQUE
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id),
+        token_hash BLOB NOT NULL UNIQUE,
+        expires_at INTEGER NOT NULL,
+        device_key TEXT
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS sessions_account ON sessions(account_id, expires_at);
+      CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+      CREATE TABLE IF NOT EXISTS enrollments (
+        token_hash BLOB PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id),
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        expires_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS enrollments_account ON enrollments(account_id, expires_at);
+      CREATE INDEX IF NOT EXISTS enrollments_expiry ON enrollments(expires_at);
+      CREATE TABLE IF NOT EXISTS machines (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id),
+        relay_id TEXT NOT NULL UNIQUE,
+        relay_key TEXT NOT NULL,
+        host_key TEXT NOT NULL,
+        device_key TEXT NOT NULL,
+        name TEXT NOT NULL,
+        refresh_hash BLOB UNIQUE,
+        generation TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS machines_account ON machines(account_id, id)
+        WHERE refresh_hash IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS signing_key (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        private_key BLOB NOT NULL
+      ) STRICT;
+    `)
+    // Pre-migration grants have no provable issuer. They cannot pass the active-session check.
+    if (
+      !db.prepare("SELECT 1 FROM pragma_table_info('enrollments') WHERE name = 'session_id'").get()
+    ) {
+      db.exec(
+        'ALTER TABLE enrollments ADD COLUMN session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE',
+      )
+    }
+  } catch (error) {
+    db.close()
+    throw error
+  }
+  return db
+}
+
+function grantSigner(db, now) {
+  const readKey = db.prepare('SELECT private_key FROM signing_key WHERE singleton = 1')
+  let row = readKey.get()
+  if (!row) {
+    const key = generateKeyPairSync('ed25519').privateKey.export({ format: 'der', type: 'pkcs8' })
+    db.prepare('INSERT OR IGNORE INTO signing_key VALUES (1, ?)').run(key)
+    row = readKey.get()
+  }
+  const privateKey = createPrivateKey({
+    key: Buffer.from(row.private_key),
+    format: 'der',
+    type: 'pkcs8',
+  })
+  const publicKey = createPublicKey(privateKey)
+  const message = (type, payload) => Buffer.from(SIGNING_CONTEXT[type] + payload)
+  return {
+    issue(type, accountId, familyId, generation) {
+      const i = now()
+      const expiresAt = i + (type === 'kr1' ? RELAY_TTL : GRANT_TTL)
+      const claims = { k: 'workspace', a: accountId, f: familyId, i, e: expiresAt, g: generation }
+      const payload = Buffer.from(JSON.stringify(claims)).toString('base64url')
+      const signature = sign(null, message(type, payload), privateKey).toString('base64url')
+      return { token: `${type}.${payload}.${signature}`, expiresAt }
+    },
+    read(type, token) {
+      const [prefix, payload, encodedSignature, extra] = token?.split('.') ?? []
+      if (prefix !== type || !payload || payload.length > 1024 || extra !== undefined) return null
+      const signature = decodeKey(encodedSignature, 64)
+      if (!signature || !verify(null, message(type, payload), publicKey, signature)) return null
+      const { k, a, f, i, e, g } = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+      const time = now()
+      if (
+        k !== 'workspace' ||
+        !UUID.test(a) ||
+        !UUID.test(f) ||
+        (g !== undefined && !UUID.test(g)) ||
+        !Number.isSafeInteger(i) ||
+        !Number.isSafeInteger(e) ||
+        i > time ||
+        e <= time ||
+        e - i > GRANT_TTL
+      )
+        return null
+      return { accountId: a, familyId: f, expiresAt: e, generation: g }
+    },
+  }
+}
+
+export function createAccountService({
+  origin,
+  store = ':memory:',
+  verifySecret,
+  nginxSocket,
+  registration,
+  now = Date.now,
+  bodyTimeoutMs = 5000,
+} = {}) {
+  const publicOrigin = URL.parse(origin)
+  if (
+    !publicOrigin ||
+    publicOrigin.origin !== origin ||
+    (publicOrigin.protocol !== 'https:' &&
+      !(
+        publicOrigin.protocol === 'http:' &&
+        ['127.0.0.1', 'localhost', '[::1]'].includes(publicOrigin.hostname)
+      ))
+  ) {
+    throw new Error('Set KETTU_WORKSPACE_ORIGIN to the exact public origin')
+  }
+  if (typeof verifySecret !== 'string' || !/^[\x21-\x7e]{32,512}$/.test(verifySecret)) {
+    throw new Error('Set KETTU_RELAY_VERIFY_SECRET to at least 32 printable non-space characters')
+  }
+  if (nginxSocket !== undefined && !isAbsolute(nginxSocket)) {
+    throw new Error('KETTU_WORKSPACE_NGINX_SOCKET must be an absolute path')
+  }
+  if (
+    registration &&
+    (!/^[a-z0-9_-]{8,128}$/i.test(registration.sitekey ?? '') ||
+      !/^[a-z0-9_-]{8,512}$/i.test(registration.secret ?? '') ||
+      !/^[a-f0-9]{64}$/.test(registration.key ?? '') ||
+      typeof registration.send !== 'function')
+  ) {
+    throw new Error('Invalid signup verification configuration')
+  }
+  const verifySecretHash = digest(verifySecret)
+  const db = openStore(store)
+  const grants = grantSigner(db, now)
+  const stmt = (sql) => db.prepare(sql)
+  const accounts = {
+    changePassword: stmt(
+      'UPDATE accounts SET salt = ?, password_hash = ? WHERE id = ? AND password_hash = ?',
+    ),
+    insert: stmt('INSERT INTO accounts VALUES (?, ?, ?, ?) ON CONFLICT(email) DO NOTHING'),
+    byEmail: stmt(
+      'SELECT id, email, salt, password_hash, username FROM accounts LEFT JOIN account_usernames ON id = account_id WHERE email = ?',
+    ),
+    byUsername: stmt(
+      'SELECT id, email, salt, password_hash, username FROM accounts JOIN account_usernames ON id = account_id WHERE username = ?',
+    ),
+    claim: stmt(
+      'INSERT INTO account_usernames (account_id, username) VALUES (?, ?) ON CONFLICT DO NOTHING',
+    ),
+    byId: stmt('SELECT id, email FROM accounts WHERE id = ?'),
+  }
+
+  const mailboxes = {
+    enable: stmt('INSERT INTO recovery_mailboxes (account_id, email) VALUES (?, ?)'),
+    verified: stmt('SELECT account_id FROM recovery_mailboxes WHERE email = ?'),
+  }
+  // Fixed table names keep outstanding registration codes readable across upgrades.
+  function codeStore(purpose) {
+    const table = purpose + '_codes'
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS ${table} (
+        email TEXT PRIMARY KEY,
+        challenge_id TEXT NOT NULL,
+        code_mac BLOB NOT NULL,
+        issued INTEGER NOT NULL,
+        attempts INTEGER NOT NULL,
+        queued INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS ${purpose}_expiry ON ${table}(issued);
+    `)
+    return {
+      issue: stmt(`INSERT INTO ${table} VALUES (?, ?, ?, ?, 0, 0)
+        ON CONFLICT(email) DO UPDATE SET challenge_id = excluded.challenge_id,
+        code_mac = excluded.code_mac, issued = excluded.issued, attempts = 0, queued = 0
+        WHERE ${table}.issued <= ?`),
+      ready: stmt(`UPDATE ${table} SET queued = 1 WHERE email = ? AND challenge_id = ?`),
+      remove: stmt(`DELETE FROM ${table} WHERE email = ? AND challenge_id = ?`),
+      cancel: stmt(`DELETE FROM ${table} WHERE email = ?`),
+      read: stmt(
+        `SELECT code_mac FROM ${table} WHERE email = ? AND challenge_id = ? AND issued > ? AND queued = 1 AND attempts < 5`,
+      ),
+      miss: stmt(
+        `UPDATE ${table} SET attempts = attempts + 1 WHERE email = ? AND challenge_id = ?`,
+      ),
+      expire: stmt(`DELETE FROM ${table} WHERE issued <= ?`),
+    }
+  }
+  const codes = {
+    signup: codeStore('signup'),
+    reset: codeStore('reset'),
+    verify: codeStore('verify'),
+  }
+  const sessions = {
+    insert: stmt(
+      'INSERT INTO sessions (id, account_id, token_hash, expires_at) VALUES (?, ?, ?, ?)',
+    ),
+    byToken: stmt(`
+      SELECT s.id, s.account_id AS accountId, a.email, u.username
+      FROM sessions s JOIN accounts a ON a.id = s.account_id
+      LEFT JOIN account_usernames u ON u.account_id = a.id
+      WHERE s.token_hash = ? AND s.expires_at > ?
+    `),
+    expire: stmt('DELETE FROM sessions WHERE expires_at <= ?'),
+    remove: stmt('DELETE FROM sessions WHERE id = ?'),
+    removeAll: stmt('DELETE FROM sessions WHERE account_id = ?'),
+    removeOthers: stmt('DELETE FROM sessions WHERE account_id = ? AND id <> ?'),
+    rotate: stmt('UPDATE sessions SET token_hash = ?, expires_at = ? WHERE id = ?'),
+    count: stmt('SELECT count(*) AS count FROM sessions WHERE account_id = ? AND expires_at > ?'),
+    active: stmt('SELECT 1 FROM sessions WHERE id = ? AND account_id = ? AND expires_at > ?'),
+    setKey: stmt(
+      'UPDATE sessions SET device_key = ? WHERE id = ? AND (device_key IS NULL OR device_key = ?)',
+    ),
+    roster: stmt(`
+      SELECT id, device_key AS key FROM sessions
+      WHERE account_id = ? AND expires_at > ? AND device_key IS NOT NULL ORDER BY id
+    `),
+  }
+  const enrollments = {
+    insert: stmt(
+      'INSERT INTO enrollments (token_hash, account_id, session_id, expires_at) VALUES (?, ?, ?, ?)',
+    ),
+    cancel: stmt('DELETE FROM enrollments WHERE account_id = ?'),
+    expire: stmt('DELETE FROM enrollments WHERE expires_at <= ?'),
+    redeem: stmt(`
+      DELETE FROM enrollments WHERE token_hash = ? AND expires_at > ?
+      AND EXISTS (
+        SELECT 1 FROM sessions s WHERE s.id = enrollments.session_id
+          AND s.account_id = enrollments.account_id AND s.expires_at > ?
+      )
+      RETURNING account_id AS accountId
+    `),
+    count: stmt(
+      'SELECT count(*) AS count FROM enrollments WHERE account_id = ? AND expires_at > ?',
+    ),
+  }
+  const machines = {
+    duplicateKey: stmt(
+      'SELECT 1 FROM machines WHERE relay_id <> ? AND (host_key = ? OR device_key = ?)',
+    ),
+    bind: stmt(`
+      INSERT INTO machines
+      (id, account_id, relay_id, relay_key, host_key, device_key, name, refresh_hash, generation)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(relay_id) DO UPDATE SET
+        name = excluded.name, refresh_hash = excluded.refresh_hash, generation = excluded.generation
+      WHERE machines.account_id = excluded.account_id AND machines.relay_key = excluded.relay_key
+        AND machines.host_key = excluded.host_key AND machines.device_key = excluded.device_key
+      RETURNING id
+    `),
+    byRefresh: stmt(
+      'SELECT id, account_id AS accountId, generation FROM machines WHERE refresh_hash = ?',
+    ),
+    revokeRefresh: stmt('UPDATE machines SET refresh_hash = NULL WHERE refresh_hash = ?'),
+    revokeOwned: stmt('UPDATE machines SET refresh_hash = NULL WHERE id = ? AND account_id = ?'),
+    active: stmt(`
+      SELECT 1 FROM machines WHERE id = ? AND account_id = ?
+      AND generation = ? AND refresh_hash IS NOT NULL
+    `),
+    hasRoom: stmt(`
+      SELECT COUNT(*) < 100 OR EXISTS (
+        SELECT 1 FROM machines WHERE relay_id = ? AND account_id = ? AND refresh_hash IS NOT NULL
+      ) AS allowed FROM machines WHERE account_id = ? AND refresh_hash IS NOT NULL
+    `),
+    rename: stmt('UPDATE machines SET name = ? WHERE id = ? AND account_id = ?'),
+    roster: stmt(`
+      SELECT id, relay_id AS relayId, name, host_key AS hostKey, device_key AS deviceKey
+      FROM machines WHERE account_id = ? AND refresh_hash IS NOT NULL ORDER BY id
+    `),
+  }
+
+  const limitRequests = rateLimit(600, MINUTE)
+  const limitChallenge = rateLimit(20, 10 * MINUTE)
+  const limitMailIp = rateLimit(6, 10 * MINUTE)
+  const limitMailbox = rateLimit(5, 60 * MINUTE)
+  const limitMailTotal = rateLimit(60, 10 * MINUTE)
+  const limitPasswordIp = rateLimit(30, 10 * MINUTE)
+  const limitPasswordEmail = rateLimit(10, 10 * MINUTE)
+  const dummySalt = randomBytes(16)
+  const dummyHash = randomBytes(32)
+  let passwordJobs = 0
+  let nextCleanup = 0
+
+  function transaction(work, begin = 'BEGIN IMMEDIATE') {
+    db.exec(begin)
+    try {
+      const result = work()
+      db.exec('COMMIT')
+      return result
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  function browser(request) {
+    const hash = cookieHash(request)
+    const row = hash && sessions.byToken.get(hash, now())
+    const expected = header(request, 'x-kettu-session')
+    if (!row || (expected !== undefined && expected !== row.id)) fail(401, 'unauthorized')
+    return {
+      account: profile({ id: row.accountId, email: row.email, username: row.username }),
+      sessionId: row.id,
+    }
+  }
+
+  function daemon(request) {
+    const claims = grants.read('kwa', bearer(request))
+    if (
+      !claims ||
+      !claims.generation ||
+      !machines.active.get(claims.familyId, claims.accountId, claims.generation)
+    ) {
+      fail(401, 'invalid_token')
+    }
+    return claims
+  }
+
+  function daemonTokens({ id, accountId, generation }, refreshToken) {
+    return {
+      access_token: grants.issue('kwa', accountId, id, generation).token,
+      refresh_token: refreshToken,
+      expires_in: GRANT_TTL / 1000,
+    }
+  }
+
+  async function hashPassword(password, salt) {
+    if (passwordJobs >= 2) fail(503, 'server_busy', { 'Retry-After': '1' })
+    passwordJobs++
+    try {
+      return await derivePassword(password, salt, 32, SCRYPT_COST)
+    } finally {
+      passwordJobs--
+    }
+  }
+
+  const codeMac = (email, challengeId, code, purpose, binding) =>
+    createHmac('sha256', registration.key)
+      .update(
+        JSON.stringify(
+          purpose === 'signup'
+            ? [email, challengeId, code]
+            : [purpose, binding, email, challengeId, code],
+        ),
+      )
+      .digest()
+  const codeTtl = 5 * MINUTE
+  let checks = 0
+  async function requireChallenge(ip, token, purpose) {
+    limitChallenge(ip, now())
+    if (checks >= 8) fail(503, 'server_busy')
+    checks++
+    let valid
+    try {
+      valid = await verifyChallenge(registration, token, ip, publicOrigin.hostname, purpose)
+    } catch {
+      fail(503, 'challenge_unavailable')
+    } finally {
+      checks--
+    }
+    if (!valid) fail(403, 'challenge_failed')
+  }
+
+  async function sendCode({ ip, body, request, response }, purpose) {
+    if (!registration) fail(503, 'registration_unavailable')
+    const session = purpose === 'verify' ? browser(request) : null
+    const email = mailbox(session ? session.account.email : body.email)
+    if (!email) fail(400, 'invalid_email')
+    if (!session) await requireChallenge(ip, body.turnstile, purpose)
+    if (response.destroyed) return {}
+    const verified = mailboxes.verified.get(email)
+    if (session && verified) fail(409, 'already_verified')
+    const binding = session?.sessionId ?? verified?.account_id
+    const store = codes[purpose]
+    const time = now()
+    const challengeId = randomToken()
+    const code = String(randomInt(1000000)).padStart(6, '0')
+    transaction(() => {
+      if (
+        !store.issue.run(
+          email,
+          challengeId,
+          codeMac(email, challengeId, code, purpose, binding),
+          time,
+          time - MINUTE,
+        ).changes
+      )
+        fail(429, 'rate_limited', { 'Retry-After': '60' })
+      limitMailIp(ip, time)
+      limitMailbox(email, time)
+      limitMailTotal('verification', time)
+    })
+    // Return before queue submission. Unknown and unverified addresses have the
+    // same response and cooldown, including when the local mail queue is down.
+    if (purpose === 'reset') {
+      send(response, 200, { challengeId })
+      if (!verified) return
+    }
+    try {
+      await registration.send({
+        email,
+        code,
+        purpose,
+        origin,
+        language: body.language === 'zh-CN' ? 'zh-CN' : 'en',
+      })
+    } catch {
+      if (purpose === 'reset') {
+        console.error('Password reset mail could not be queued')
+        return
+      }
+      store.remove.run(email, challengeId)
+      fail(503, 'mail_unavailable')
+    }
+    if (db.isOpen) store.ready.run(email, challengeId)
+    return { challengeId }
+  }
+
+  function checkCode(email, { challengeId, code }, purpose, binding = undefined) {
+    if (!registration) fail(503, 'registration_unavailable')
+    if (!decodeKey(challengeId, 32) || typeof code !== 'string' || !/^\d{6}$/.test(code))
+      fail(422, 'invalid_code')
+    const store = codes[purpose]
+    const row = store.read.get(email, challengeId, now() - codeTtl)
+    if (!row) fail(422, 'invalid_code')
+    if (!timingSafeEqual(row.code_mac, codeMac(email, challengeId, code, purpose, binding))) {
+      store.miss.run(email, challengeId)
+      fail(422, 'invalid_code')
+    }
+  }
+
+  function consumeCode(store, email, challengeId, time) {
+    // Resends, expiry and concurrent submissions can race the password hash.
+    if (!store.read.get(email, challengeId, time - codeTtl)) fail(422, 'invalid_code')
+    store.remove.run(email, challengeId)
+  }
+
+  async function resetPassword({ body, ip, response }) {
+    const email = mailbox(body.email)
+    if (!email || !validPassword(body.password)) fail(400, 'invalid_credentials')
+    limitPasswordIp(ip, now())
+    const verified = mailboxes.verified.get(email)
+    checkCode(email, body, 'reset', verified?.account_id)
+    const account = accounts.byEmail.get(email)
+    if (!account || verified?.account_id !== account.id) fail(422, 'invalid_code')
+    const previous = await hashPassword(body.password, account.salt)
+    if (timingSafeEqual(previous, account.password_hash)) fail(400, 'invalid_credentials')
+    const salt = randomBytes(16)
+    const hash = await hashPassword(body.password, salt)
+    if (response.destroyed) return {}
+    transaction(() => {
+      consumeCode(codes.reset, email, body.challengeId, now())
+      if (!accounts.changePassword.run(salt, hash, account.id, account.password_hash).changes)
+        fail(422, 'invalid_code')
+      enrollments.cancel.run(account.id)
+      sessions.removeAll.run(account.id)
+    })
+    return {}
+  }
+
+  function claimUsername(accountId, username) {
+    if (!accounts.claim.run(accountId, username).changes) fail(409, 'username_taken')
+  }
+
+  async function authenticate({ request, response, body, ip }, registering) {
+    // Older clients submit the email field for both actions.
+    const input = registering ? body.email : (body.identifier ?? body.email)
+    const identifier = typeof input === 'string' ? input.trim() : ''
+    const byName = !registering && !identifier.includes('@')
+    const { password } = body
+    if (
+      (byName ? !USERNAME.test(identifier) : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(identifier)) ||
+      CONTROL.test(identifier) ||
+      !identifier.isWellFormed() ||
+      Buffer.byteLength(identifier.toLowerCase()) > 254 ||
+      !validPassword(password)
+    ) {
+      fail(400, 'invalid_credentials')
+    }
+    limitPasswordIp(ip, now())
+    const username =
+      registering && body.username !== undefined && body.username !== ''
+        ? readUsername(body.username)
+        : undefined
+    const existing = registering
+      ? null
+      : byName
+        ? accounts.byUsername.get(identifier)
+        : accounts.byEmail.get(identifier.toLowerCase())
+    // Both sign-in methods must share the same password attempt budget.
+    const email = existing?.email ?? identifier.toLowerCase()
+    if (registering) checkCode(email, body, 'signup')
+    else limitPasswordEmail(email, now())
+    const salt = registering ? randomBytes(16) : (existing?.salt ?? dummySalt)
+    const hash = await hashPassword(password, salt)
+    if (
+      !registering &&
+      (!timingSafeEqual(hash, existing?.password_hash ?? dummyHash) || !existing)
+    ) {
+      fail(401, 'invalid_credentials')
+    }
+    if (response.destroyed) return {}
+    const account = profile(existing ?? { id: randomUUID(), email, username })
+    const sessionId = randomUUID()
+    const token = randomToken()
+    const created = transaction(() => {
+      const time = now()
+      if (registering) {
+        consumeCode(codes.signup, email, body.challengeId, time)
+        if (!accounts.insert.run(account.id, email, salt, hash).changes) return false
+        // A name conflict rolls back the account and the code consumption together.
+        if (username) claimUsername(account.id, username)
+        mailboxes.enable.run(account.id, email)
+      }
+      // The password may have changed while scrypt was running.
+      if (
+        !registering &&
+        !timingSafeEqual(hash, accounts.byEmail.get(email)?.password_hash ?? dummyHash)
+      ) {
+        fail(401, 'invalid_credentials')
+      }
+      const oldHash = cookieHash(request)
+      const previous = oldHash && sessions.byToken.get(oldHash, time)
+      if (previous) sessions.remove.run(previous.id)
+      if (sessions.count.get(account.id, time).count >= 20) fail(409, 'device_limit')
+      sessions.insert.run(sessionId, account.id, digest(token), time + SESSION_TTL)
+      return true
+    })
+    if (!created) fail(409, 'account_exists')
+    response.setHeader('Set-Cookie', sessionCookie(token, SESSION_TTL / 1000))
+    return { account, sessionId }
+  }
+
+  const browserWrites = {
+    'POST /api/workspace/registration-code': (context) => sendCode(context, 'signup'),
+    'POST /api/workspace/reset-code': (context) => sendCode(context, 'reset'),
+    'POST /api/workspace/reset-password': resetPassword,
+    'POST /api/workspace/verify-email-code': (context) => sendCode(context, 'verify'),
+    'POST /api/workspace/verify-email'({ request, body }) {
+      const { account, sessionId } = browser(request)
+      checkCode(account.email, body, 'verify', sessionId)
+      return transaction(() => {
+        consumeCode(codes.verify, account.email, body.challengeId, now())
+        mailboxes.enable.run(account.id, account.email)
+        return {}
+      })
+    },
+    'POST /api/workspace/register': (context) => authenticate(context, true),
+    'POST /api/workspace/login': (context) => authenticate(context, false),
+    async 'POST /api/workspace/username'({ request, response, body, ip }) {
+      const { account, sessionId } = browser(request)
+      const username = readUsername(body.username)
+      if (account.username) fail(409, 'username_set')
+      if (!validPassword(body.currentPassword)) fail(403, 'invalid_credentials')
+      limitPasswordIp(ip, now())
+      limitPasswordEmail(account.email, now())
+      const existing = accounts.byEmail.get(account.email)
+      const current = await hashPassword(body.currentPassword, existing.salt)
+      if (!timingSafeEqual(current, existing.password_hash)) fail(403, 'invalid_credentials')
+      if (response.destroyed) return {}
+      transaction(() => {
+        if (
+          browser(request).sessionId !== sessionId ||
+          !timingSafeEqual(current, accounts.byEmail.get(account.email).password_hash)
+        ) {
+          fail(401, 'unauthorized')
+        }
+        claimUsername(account.id, username)
+      })
+      return { username }
+    },
+    async 'POST /api/workspace/password'({ request, response, body, ip }) {
+      const { account, sessionId } = browser(request)
+      const { currentPassword, password } = body
+      if (
+        !validPassword(currentPassword) ||
+        !validPassword(password) ||
+        password === currentPassword
+      ) {
+        fail(400, 'invalid_credentials')
+      }
+      limitPasswordIp(ip, now())
+      limitPasswordEmail(account.email, now())
+      const existing = accounts.byEmail.get(account.email)
+      const current = await hashPassword(currentPassword, existing.salt)
+      if (!timingSafeEqual(current, existing.password_hash)) fail(403, 'invalid_credentials')
+      const salt = randomBytes(16)
+      const hash = await hashPassword(password, salt)
+      const token = randomToken()
+      if (response.destroyed) return {}
+      transaction(() => {
+        if (
+          browser(request).sessionId !== sessionId ||
+          !accounts.changePassword.run(salt, hash, account.id, current).changes
+        ) {
+          fail(401, 'unauthorized')
+        }
+        enrollments.cancel.run(account.id)
+        codes.reset.cancel.run(account.email)
+        codes.verify.cancel.run(account.email)
+        sessions.removeOthers.run(account.id, sessionId)
+        sessions.rotate.run(digest(token), now() + SESSION_TTL, sessionId)
+      })
+      response.setHeader('Set-Cookie', sessionCookie(token, SESSION_TTL / 1000))
+      return {}
+    },
+    'POST /api/workspace/logout'({ request, response }) {
+      transaction(() => sessions.remove.run(browser(request).sessionId))
+      response.setHeader('Set-Cookie', sessionCookie('', 0))
+      return {}
+    },
+    'PUT /api/workspace/device-key'({ request, body: { key } }) {
+      if (!decodeKey(key, 32)) fail(400, 'invalid_key')
+      return transaction(() => {
+        if (!sessions.setKey.run(key, browser(request).sessionId, key).changes) {
+          fail(409, 'key_immutable')
+        }
+        return {}
+      })
+    },
+    'POST /api/workspace/enrollments'({ request }) {
+      return transaction(() => {
+        const { account, sessionId } = browser(request)
+        const time = now()
+        if (enrollments.count.get(account.id, time).count >= 10) fail(429, 'rate_limited')
+        const token = randomToken('kwe_')
+        const expiresAt = time + ENROLLMENT_TTL
+        enrollments.insert.run(digest(token), account.id, sessionId, expiresAt)
+        return { token, expiresAt }
+      })
+    },
+    [REVOKE_MACHINE]({ request, id }) {
+      return transaction(() => {
+        if (!machines.revokeOwned.run(id, browser(request).account.id).changes) {
+          fail(404, 'not_found')
+        }
+        return {}
+      })
+    },
+    'POST /api/workspace/relay-token'({ request }) {
+      const { account, sessionId } = browser(request)
+      return grants.issue('kr1', account.id, sessionId)
+    },
+  }
+
+  const routes = {
+    'GET /api/workspace/signup-check'({ response }) {
+      if (!registration) fail(503, 'registration_unavailable')
+      challengeFrame(response, registration.sitekey, 'signup')
+    },
+    'GET /api/workspace/reset-check'({ response }) {
+      if (!registration) fail(503, 'registration_unavailable')
+      challengeFrame(response, registration.sitekey, 'reset')
+    },
+    'GET /api/workspace'({ request }) {
+      return transaction(() => {
+        const session = browser(request)
+        return {
+          ...session,
+          machines: machines.roster.all(session.account.id),
+          ...(!mailboxes.verified.get(session.account.email)
+            ? { needsEmailVerification: true }
+            : {}),
+        }
+      }, 'BEGIN')
+    },
+    'POST /api/workspace/enroll'({ body }) {
+      const { tokenHash, relayId, relayKey, hostKey, deviceKey, name } = readEnrollment(body)
+      return transaction(() => {
+        const time = now()
+        const enrollment = enrollments.redeem.get(tokenHash, time, time)
+        if (!enrollment) fail(401, 'invalid_enrollment')
+        const { accountId } = enrollment
+        if (machines.duplicateKey.get(relayId, hostKey, deviceKey)) {
+          fail(409, 'machine_binding_conflict')
+        }
+        if (!machines.hasRoom.get(relayId, accountId, accountId).allowed) fail(409, 'device_limit')
+        const refreshToken = randomToken('kwr_')
+        const generation = randomUUID()
+        const machine = machines.bind.get(
+          randomUUID(),
+          accountId,
+          relayId,
+          relayKey,
+          hostKey,
+          deviceKey,
+          name,
+          digest(refreshToken),
+          generation,
+        )
+        if (!machine) fail(409, 'machine_binding_conflict')
+        return {
+          familyId: machine.id,
+          account: profile(accounts.byId.get(accountId)),
+          subscription,
+          ...daemonTokens({ id: machine.id, accountId, generation }, refreshToken),
+        }
+      })
+    },
+    'POST /api/oauth/token'({ body }) {
+      if (body.client_id !== CLIENT) fail(400, 'invalid_client')
+      if (body.grant_type !== 'refresh_token') fail(400, 'unsupported_grant_type')
+      const hash = tokenDigest(body.refresh_token, 'kwr_')
+      const machine = hash && machines.byRefresh.get(hash)
+      if (!machine) fail(400, 'invalid_grant')
+      // A lost refresh response can be retried with the same credential until re-enrollment.
+      return daemonTokens(machine, body.refresh_token)
+    },
+    'POST /api/oauth/revoke'({ body }) {
+      if (body.client_id !== CLIENT) fail(400, 'invalid_client')
+      const hash = tokenDigest(body.token, 'kwr_')
+      if (hash) machines.revokeRefresh.run(hash)
+      return {}
+    },
+    'GET /api/v1/me'({ request }) {
+      const { accountId, familyId } = daemon(request)
+      return { account: profile(accounts.byId.get(accountId)), subscription, clientId: familyId }
+    },
+    'PATCH /api/v1/me/clients/current'({ request, body }) {
+      return transaction(() => {
+        const { accountId, familyId } = daemon(request)
+        if (body.name !== undefined) {
+          if (!validName(body.name)) fail(400, 'invalid_name')
+          machines.rename.run(body.name, familyId, accountId)
+        }
+        return {}
+      })
+    },
+    'POST /api/v1/relay/token'({ request }) {
+      const { accountId, familyId, generation } = daemon(request)
+      return grants.issue('kr1', accountId, familyId, generation)
+    },
+    'GET /api/workspace/roster'({ request }) {
+      return transaction(() => {
+        const { accountId } = daemon(request)
+        return {
+          accountId,
+          machines: machines.roster.all(accountId),
+          browsers: sessions.roster.all(accountId, now()),
+        }
+      }, 'BEGIN')
+    },
+    'GET /internal/verify'({ request }) {
+      const secret = header(request, 'x-relay-verify-secret')
+      if (!secret || !timingSafeEqual(digest(secret), verifySecretHash)) fail(401, 'unauthorized')
+      const claims = grants.read('kr1', bearer(request))
+      if (!claims) fail(401, 'invalid_token')
+      const { accountId, familyId, expiresAt, generation } = claims
+      const active = generation
+        ? machines.active.get(familyId, accountId, generation)
+        : sessions.active.get(familyId, accountId, now())
+      if (!active) fail(401, 'invalid_token')
+      // Relay v0.1.6 adds five minutes to this value when it computes the grant deadline.
+      return { accountId, familyId, expiresAt: expiresAt - RELAY_GRACE }
+    },
+  }
+
+  const server = createServer(
+    {
+      headersTimeout: 5000,
+      requestTimeout: bodyTimeoutMs + 5000,
+      connectionsCheckingInterval: 1000,
+      maxHeaderSize: 8 * 1024,
+    },
+    async (request, response) => {
+      try {
+        const route = `${request.method} ${request.url}`
+        const id = MACHINE_PATH.exec(route)?.[1]
+        const browserWrite = browserWrites[id && UUID.test(id) ? REVOKE_MACHINE : route]
+        const run = browserWrite ?? routes[route]
+        if (!run) fail(404, 'not_found')
+        if (browserWrite && header(request, 'origin') !== origin) fail(403, 'invalid_origin')
+
+        const forwarded =
+          nginxSocket && server.address() === nginxSocket ? header(request, 'x-real-ip') : undefined
+        const ip =
+          forwarded && isIP(forwarded) ? forwarded : (request.socket.remoteAddress ?? 'local')
+        const time = now()
+        limitRequests(ip, time)
+        const readOnly = request.method === 'GET'
+        if (
+          readOnly &&
+          (Number(request.headers['content-length']) > 0 || request.headers['transfer-encoding'])
+        ) {
+          fail(400, 'unexpected_body')
+        }
+        if (time >= nextCleanup) {
+          for (const store of Object.values(codes)) store.expire.run(time - codeTtl)
+          sessions.expire.run(time)
+          enrollments.expire.run(time)
+          nextCleanup = time + MINUTE
+        }
+        const format = request.url.startsWith('/api/oauth/') ? 'form' : 'json'
+        const body = readOnly ? undefined : await parseBody(request, format, bodyTimeoutMs)
+        const result = await run({ request, response, body, ip, id })
+        if (!response.writableEnded) send(response, 200, result)
+      } catch (error) {
+        if (response.writableEnded) return
+        const handled = error instanceof HttpError ? error : new HttpError(500, 'server_error')
+        const headers = !request.complete
+          ? { ...handled.headers, Connection: 'close' }
+          : handled.headers
+        send(response, handled.status, { error: handled.message }, headers)
+      }
+    },
+  )
+  server.maxConnections = 256
+  server.once('close', () => db.close())
+  return server
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  const port = Number(process.env.KETTU_WORKSPACE_PORT ?? 8789)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('KETTU_WORKSPACE_PORT must be an integer between 1 and 65535')
+  }
+  // Only set this to a socket in a directory accessible to trusted Nginx workers.
+  // Nginx must overwrite X-Real-IP with $remote_addr.
+  const nginxSocket = process.env.KETTU_WORKSPACE_NGINX_SOCKET
+  const server = createAccountService({
+    origin: process.env.KETTU_WORKSPACE_ORIGIN,
+    store: process.env.KETTU_WORKSPACE_STORE ?? 'workspace.sqlite',
+    verifySecret: process.env.KETTU_RELAY_VERIFY_SECRET,
+    nginxSocket,
+    registration: process.env.TUTTI_MAIL_FROM
+      ? {
+          secret: process.env.TURNSTILE_SECRET,
+          sitekey: process.env.TURNSTILE_SITEKEY,
+          key: process.env.TUTTI_REGISTRATION_KEY,
+          send: (message) => submitMail(process.env.TUTTI_MAIL_FROM, message),
+        }
+      : undefined,
+  })
+  if (nginxSocket) server.listen(nginxSocket)
+  else server.listen(port, '127.0.0.1')
+}

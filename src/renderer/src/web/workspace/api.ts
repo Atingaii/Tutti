@@ -1,0 +1,219 @@
+import { isAccountId, isClientId } from '@shared/remote/protocol'
+import { decodeRelayBytes, encodeRelayBytes, RELAY_HOST_ID } from '@shared/remote/relay'
+
+const API = '/api/workspace'
+const REQUEST_TIMEOUT_MS = 12_000
+const BASE64URL_KEY = /^[A-Za-z0-9_-]{43}$/
+const ENROLLMENT_TOKEN = /^[A-Za-z0-9_-]{32,128}$/
+const RELAY_TOKEN = /^kr1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
+
+interface WorkspaceIdentity {
+  account: { id: string; email: string; username?: string }
+  sessionId: string
+}
+
+export interface WorkspaceMachine {
+  id: string
+  relayId: string
+  name: string
+  hostKey: string
+  deviceKey: string
+}
+
+export interface WorkspaceSnapshot extends WorkspaceIdentity {
+  needsEmailVerification?: boolean
+  machines: WorkspaceMachine[]
+}
+
+export function computerLabels(machines: readonly WorkspaceMachine[]): Map<string, string> {
+  const counts = new Map<string, number>()
+  for (const { name } of machines) counts.set(name, (counts.get(name) ?? 0) + 1)
+  return new Map(
+    machines.map(({ id, name }) => [
+      id,
+      counts.get(name) === 1 ? name : `${name} · ${id.slice(0, 8)}`,
+    ]),
+  )
+}
+
+interface ExpiringToken {
+  token: string
+  expiresAt: number
+}
+
+export type Credentials =
+  | { identifier: string; password: string }
+  | { email: string; username?: string; password: string; challengeId: string; code: string }
+export type AuthAction = 'login' | 'register'
+
+export function validUsername(value: string): boolean {
+  return /^[a-zA-Z0-9\u4e00-\u9fff][a-zA-Z0-9\u4e00-\u9fff_-]{1,23}$/u.test(value)
+}
+
+export class WorkspaceError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(`The workspace request returned HTTP ${status}`)
+  }
+}
+
+async function request(
+  path: string,
+  method: string,
+  body?: object,
+  sessionId?: string,
+): Promise<Response> {
+  return fetch(`${API}${path}`, {
+    method,
+    credentials: 'same-origin',
+    redirect: 'error',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    headers:
+      method === 'GET'
+        ? { Accept: 'application/json' }
+        : {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            ...(sessionId ? { 'X-Kettu-Session': sessionId } : {}),
+          },
+    ...(method === 'GET' ? {} : { body: JSON.stringify(body ?? {}) }),
+  })
+}
+
+export async function workspaceWrite(
+  path: string,
+  method: 'POST' | 'PUT' | 'DELETE',
+  body?: object,
+  sessionId?: string,
+): Promise<Response> {
+  const response = await request(path, method, body, sessionId)
+  if (!response.ok) {
+    const problem: unknown = await response.json().catch(() => null)
+    const code =
+      problem && typeof problem === 'object' && 'error' in problem ? problem.error : undefined
+    throw new WorkspaceError(response.status, typeof code === 'string' ? code : undefined)
+  }
+  return response
+}
+
+function record(value: unknown): Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Invalid workspace response')
+  }
+  return value as Record<string, unknown>
+}
+
+function parseIdentity(value: Record<string, unknown>): WorkspaceIdentity {
+  const { sessionId } = value
+  const { id, email, username } = record(value.account)
+  if (!isAccountId(id) || !isClientId(sessionId) || typeof email !== 'string' || !email) {
+    throw new Error('Invalid workspace identity')
+  }
+  if (username !== undefined && (typeof username !== 'string' || !validUsername(username))) {
+    throw new Error('Invalid workspace username')
+  }
+  return { account: { id, email, username }, sessionId }
+}
+
+function isKey(value: unknown): value is string {
+  if (typeof value !== 'string' || !BASE64URL_KEY.test(value)) return false
+  const decoded = decodeRelayBytes(value)
+  return decoded?.length === 32 && encodeRelayBytes(decoded) === value
+}
+
+function parseMachine(value: unknown): WorkspaceMachine {
+  const { id, relayId, name, hostKey, deviceKey } = record(value)
+  if (
+    !isClientId(id) ||
+    typeof relayId !== 'string' ||
+    !RELAY_HOST_ID.test(relayId) ||
+    typeof name !== 'string' ||
+    !name ||
+    !isKey(hostKey) ||
+    !isKey(deviceKey)
+  ) {
+    throw new Error('Invalid workspace computer')
+  }
+  return { id, relayId, name, hostKey, deviceKey }
+}
+
+export async function readWorkspace(): Promise<WorkspaceSnapshot | null> {
+  const response = await request('', 'GET')
+  if (response.status === 401) return null
+  if (!response.ok) throw new WorkspaceError(response.status)
+  const value = record(await response.json())
+  if (!Array.isArray(value.machines)) throw new Error('Invalid workspace computer list')
+  return {
+    ...parseIdentity(value),
+    machines: value.machines.map(parseMachine),
+    needsEmailVerification: value.needsEmailVerification === true,
+  }
+}
+
+export async function requestEmailCode(
+  proof:
+    | { purpose: 'register' | 'reset'; email: string; turnstile: string }
+    | { purpose: 'verify'; sessionId: string },
+  language: string,
+): Promise<string> {
+  const response =
+    proof.purpose === 'verify'
+      ? await workspaceWrite('/verify-email-code', 'POST', { language }, proof.sessionId)
+      : await workspaceWrite(
+          proof.purpose === 'reset' ? '/reset-code' : '/registration-code',
+          'POST',
+          { email: proof.email, turnstile: proof.turnstile, language },
+        )
+  const { challengeId } = record(await response.json())
+  if (typeof challengeId !== 'string' || !BASE64URL_KEY.test(challengeId))
+    throw new Error('Invalid challenge')
+  return challengeId
+}
+
+export async function authenticate(action: AuthAction, credentials: Credentials): Promise<void> {
+  const response = await workspaceWrite(`/${action}`, 'POST', credentials)
+  parseIdentity(record(await response.json()))
+}
+
+function parseToken(value: unknown, format: RegExp): ExpiringToken {
+  const { token, expiresAt } = record(value)
+  if (
+    typeof token !== 'string' ||
+    token.length > 4096 ||
+    !format.test(token) ||
+    typeof expiresAt !== 'number' ||
+    !Number.isSafeInteger(expiresAt) ||
+    expiresAt <= Date.now()
+  ) {
+    throw new Error('Invalid workspace token')
+  }
+  return { token, expiresAt }
+}
+
+export async function issueRelayToken(sessionId: string): Promise<ExpiringToken> {
+  const response = await workspaceWrite('/relay-token', 'POST', {}, sessionId)
+  return parseToken(await response.json(), RELAY_TOKEN)
+}
+
+export async function issueEnrollment(
+  origin: string,
+  sessionId: string,
+): Promise<{ command: string; expiresAt: number }> {
+  const url = URL.parse(origin)
+  if (
+    url?.origin !== origin ||
+    (url.protocol !== 'https:' && !(url.protocol === 'http:' && url.hostname === '127.0.0.1')) ||
+    !/^[a-z0-9.:[\]-]+$/i.test(url.host)
+  ) {
+    throw new Error('The workspace requires an HTTPS origin to add a computer')
+  }
+  const response = await workspaceWrite('/enrollments', 'POST', {}, sessionId)
+  const { token, expiresAt } = parseToken(await response.json(), ENROLLMENT_TOKEN)
+  return {
+    command: `tutti_install="$(curl -fsSL '${origin}/workspace/install.sh')" && printf '%s\\n' '${token}' | sh -c "$tutti_install"`,
+    expiresAt,
+  }
+}

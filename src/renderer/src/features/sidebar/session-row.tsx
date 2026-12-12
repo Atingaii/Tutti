@@ -1,0 +1,931 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  ArrowDown01Icon,
+  ArrowRight01Icon,
+  MoreHorizontalIcon,
+  PinIcon,
+  PinOffIcon,
+  RoboticIcon,
+} from '@hugeicons/core-free-icons'
+import { AnimatePresence, motion } from 'motion/react'
+import { useTranslation } from 'react-i18next'
+import type { SessionSummary } from '@shared/agent-host'
+import { botSessionTitle } from '@shared/bots'
+import { subagentRunning } from '@shared/session-groups'
+import { sessionPinScope, supportsProjectPin } from '@shared/session-pin'
+import { pinSession } from '@renderer/app/actions'
+import { AgentMark } from '@renderer/components/agents/agent-mark'
+import { BotAvatar } from '@renderer/features/bots/bot-avatar'
+import { openBotChat } from '@renderer/features/bots/open-bot-chat'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuTrigger,
+} from '@renderer/components/ui/context-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from '@renderer/components/ui/dropdown-menu'
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@renderer/components/ui/hover-card'
+import { Glyph } from '@renderer/features/shell/glyph'
+import { TurnDots } from '@renderer/features/session/turn-dots'
+import { SWARM_ICON } from '@renderer/features/swarm/swarm-icon'
+import '@renderer/features/swarm/swarm.css'
+import { isMac, isMod, isWorkspace } from '@renderer/lib/platform'
+import { cn } from '@renderer/lib/utils'
+import {
+  awayHosts,
+  isAway,
+  sidebarHosts,
+  useWorkspaceSelf,
+  useOtherHost,
+} from '@renderer/stores/hosts'
+import { sessionDirectoryTag } from '@renderer/stores/project-repos'
+import { findProjectForSession, useProjectsStore } from '@renderer/stores/projects'
+import {
+  clearSelection,
+  selectionFor,
+  selectRange,
+  toggleSelected,
+  useSessionSelection,
+} from '@renderer/stores/session-selection'
+import {
+  hostOfSession,
+  sessionTitle,
+  useSessionsStore,
+  visibleOrder,
+  type SessionNode,
+} from '@renderer/stores/sessions'
+import { useSessionDragSource } from '@renderer/features/split/session-drag-model'
+import { useSidebarRowSortState } from '@renderer/features/split/sidebar-reorder'
+import { allPanes, paneWithSession } from '@renderer/features/split/layout'
+import { useBotsStore } from '@renderer/stores/bots'
+import { openSession, openSplitSessionIds, useViewStore } from '@renderer/stores/view'
+import { useDraftedSelector } from '@renderer/features/session/composer/drafts'
+import { firstWaiting } from '@renderer/features/session/waiting-card'
+import { shownBotChatSessionId } from './activity-sessions'
+import { RemoteHostPill } from './host-pill'
+import { resolveRemoteHostPill } from './host-pill-model'
+import { RenameHints } from './rename-hints'
+import { useRenameHints } from './rename-scope'
+import { isReturning, rowVariants } from './row-exit'
+import { badgeInUse } from './row-badges'
+import { hasSessionIndicator, rowStatus, type RowStatus } from './row-status'
+import { cacheGone, useGoneLabel, useSessionCache } from './session-cache'
+import { SessionCard } from './session-card'
+import { RowBody, RowEnd, SessionIndicator } from './session-indicator'
+import {
+  DeleteSessionDialog,
+  MultiSessionMenuItems,
+  SessionMenuItems,
+  SessionTitleField,
+} from './session-menu'
+import { runSessionMenuAccelerator } from './session-menu-model'
+import { sessionPullRequests } from './session-prs'
+import { WorktreeRowMark } from '@renderer/features/session/worktree/worktree-tag'
+import { PrBadge } from './pr-badge'
+import { SubagentBadge } from './subagent-badge'
+import { useHoverOutputsPrefetch } from './use-hover-prefetch'
+import { useRenaming } from './use-renaming'
+
+/**
+ * A row's padding before its mark, as App Shell's chat rows: a session in a project's folder lines
+ * up with the folder's name; a sub-session's row starts past its parent's tree line.
+ */
+export const ROW_PAD = 6
+export const INDENT_PAD = 30
+export const NESTED_STEP = 22
+// Where TreeLine's tick ends past the row's base padding: it sits at base + 7 and is 9px wide.
+const TREE_TICK_END = 16
+
+// Window to swallow the synthesized click WebKit/mobile browsers emit after touch long-press opens
+// the row context menu.
+const TOUCH_LONG_PRESS_CLICK_SUPPRESS_MS = 800
+
+// Bitmask slots tracking which badge popups on a row are currently open so switching between badges
+// never drops `data-badge-open`.
+const BADGE_WORKTREE = 1
+const BADGE_PR = 2
+const BADGE_SUBAGENT = 4
+
+export const SessionRow = memo(function SessionRow({
+  node,
+  tabStopId,
+  showHost = false,
+  context,
+  contextIcon,
+  statusOverride,
+  footer,
+  onOpen,
+  indent = false,
+  branch,
+  asBot = false,
+  sortGroupKey,
+}: {
+  node: SessionNode
+  /** The id of the list's one Tab stop, which the row it names takes. */
+  tabStopId: string | null
+  /** The row ends with its host's name, as in a list across the hosts. */
+  showHost?: boolean
+  /** 标题下方的次要上下文行（如活动视图中的项目、Bot 来源与主机信息）。 */
+  context?: string
+  /** 次要上下文行前置的小图标或 12px 迷你 Bot 头像。 */
+  contextIcon?: ReactNode
+  /** 活动视图中用于覆盖默认行尾状态（如 bot_work 内部审批展示为运行中）。 */
+  statusOverride?: RowStatus
+  /** Optional sibling controls rendered below the row button inside the list item (never nested inside the button). */
+  footer?: ReactNode
+  /** Optional hook run after opening a session from this row or one of its nested sub-sessions. */
+  onOpen?: (summary: SessionSummary) => void
+  /** In a project's folder, so the row lines up with the folder's name. */
+  indent?: boolean
+  /** A sub-session's place under its parent, which the tree line follows. */
+  branch?: 'middle' | 'last'
+  /** A Bot's session shows as the Bot's, its avatar and "Dev · title", in a list across Bots. */
+  asBot?: boolean
+  /** Sortable sidebar group key when this top-level row can be reordered by dragging. */
+  sortGroupKey?: string
+}) {
+  const { t } = useTranslation('sidebar')
+  const { summary, children } = node
+  const hostId = hostOfSession(summary)
+  const otherHost = useOtherHost(hostId)
+  // What an offline host's session last said is not known to hold, so it shows no state.
+  const self = useWorkspaceSelf(hostId === null)
+  const away = isAway(otherHost?.connection ?? self?.connection ?? null)
+  const remoteHostPill = self
+    ? { name: self.name, platform: self.platform, away }
+    : resolveRemoteHostPill({
+        showHost: isWorkspace || showHost,
+        hostId,
+        remoteHost: otherHost,
+        away,
+      })
+  // A sub-agent has no row, so its parent's stands for it while it shows. Selecting a boolean
+  // directly avoids re-rendering every sidebar row whenever the active session changes.
+  const botMainId = summary.origin === 'bot_main' ? (summary.bot?.botId ?? null) : null
+  const viewingBot = useViewStore((s) => {
+    if (s.settings.open) return false
+    if (botMainId) return s.main.kind === 'bot' && s.main.botId === botMainId
+    return false
+  })
+  const shownBotSession = useBotsStore((s) =>
+    viewingBot && botMainId ? shownBotChatSessionId(s.byId[botMainId], s.chatShown) : null,
+  )
+  const currentSession = useViewStore((s) => {
+    if (s.settings.open || botMainId || s.main.kind !== 'session') return false
+    const shownId = s.main.sessionId
+    return shownId === summary.id || node.subagents.some((agent) => agent.id === shownId)
+  })
+  const current = botMainId
+    ? viewingBot && (shownBotSession === null || shownBotSession === summary.id)
+    : currentSession
+  // The rows of the other panes in view take the current row's fill as well.
+  const inSplit = useViewStore(
+    (s) =>
+      !s.settings.open &&
+      s.main.kind === 'session' &&
+      s.main.sessionId !== summary.id &&
+      !!paneWithSession(s.layout, summary.id) &&
+      allPanes(s.layout).some(
+        (pane) =>
+          s.visiblePanes.includes(pane.id) &&
+          pane.view.kind === 'session' &&
+          pane.view.sessionId === summary.id,
+      ),
+  )
+  const tabStop = tabStopId === summary.id
+  const picked = useSessionSelection((s) => selectionFor(summary.id, s.ids))
+  // A row picked alone shows it, though its menu still acts on it alone.
+  const marked = useSessionSelection((s) => s.ids.includes(summary.id))
+  const userExpanded = useViewStore((s) => s.expandedParents[summary.id])
+  const hasChildren = children.length > 0
+  const childActive = children.some((c) => c.running || c.permissionCount > 0)
+  const expanded = hasChildren && (userExpanded ?? childActive)
+
+  // A parent expands by itself the first time a sub-session needs attention, then stays as left.
+  useEffect(() => {
+    if (childActive && userExpanded === undefined) {
+      useViewStore.setState((s) => ({
+        expandedParents: { ...s.expandedParents, [summary.id]: true },
+      }))
+    }
+  }, [childActive, userExpanded, summary.id])
+
+  const setExpanded = (value: boolean) =>
+    useViewStore.setState((s) => ({
+      expandedParents: { ...s.expandedParents, [summary.id]: value },
+    }))
+
+  const [deleting, setDeleting] = useState(false)
+  const variants = useMemo(() => rowVariants(summary.id), [summary.id])
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [moreMounted, setMoreMounted] = useState(false)
+  if (moreOpen && !moreMounted) setMoreMounted(true)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [menuMounted, setMenuMounted] = useState(false)
+  if (menuOpen && !menuMounted) setMenuMounted(true)
+  const [cardOpen, setCardOpen] = useState(false)
+  const [cardMounted, setCardMounted] = useState(false)
+  if (cardOpen && !cardMounted) setCardMounted(true)
+  const [badgeMask, setBadgeMask] = useState(0)
+  const setBadgeOpen = useCallback((bit: number, open: boolean) => {
+    setBadgeMask((prev) => (open ? prev | bit : prev & ~bit))
+  }, [])
+  const outputsPrefetch = useHoverOutputsPrefetch(summary)
+  const touchingRef = useRef(false)
+  const suppressClickUntilRef = useRef(0)
+
+  // Dismiss any open row menu portal when the narrow sidebar drawer closes or main navigation
+  // changes so stale menus never linger over the active session.
+  useEffect(() => {
+    if (!menuOpen && !moreOpen) return
+    return useViewStore.subscribe((state, previous) => {
+      if ((!state.sidebarDrawer && previous.sidebarDrawer) || state.main !== previous.main) {
+        setMenuOpen(false)
+        setMoreOpen(false)
+        setCardOpen(false)
+      }
+    })
+  }, [menuOpen, moreOpen])
+
+  const handleContextOpenChange = (open: boolean, details?: { event?: Event }) => {
+    if (open) outputsPrefetch.cancel()
+    if (open && (details?.event?.type?.startsWith('touch') || touchingRef.current)) {
+      suppressClickUntilRef.current = performance.now() + TOUCH_LONG_PRESS_CLICK_SUPPRESS_MS
+    }
+    setMenuOpen(open)
+  }
+  const row = useRef<HTMLDivElement>(null)
+  const rename = useRenaming(() => row.current?.querySelector<HTMLElement>('[data-sidebar-row]'))
+  const reorderGroup = branch ? undefined : sortGroupKey
+  const drag = useSessionDragSource(summary.id, rename.renaming, reorderGroup)
+  const sortState = useSidebarRowSortState(reorderGroup, summary.id)
+  const ownHints = useRenameHints(rename.renaming)
+  const base = indent ? INDENT_PAD : ROW_PAD
+  const pad = branch ? base + NESTED_STEP : base
+  const cache = useSessionCache(summary)
+  const gone = useGoneLabel(cache)
+  const expiring = cache?.state === 'ending' ? cache.cache : null
+  // Collapsed, a parent speaks for its sub-sessions: their count and the loudest status.
+  const computedStatus = rowStatus(node, hasChildren && !expanded)
+  const childWaiting =
+    hasChildren && !expanded ? Math.max(0, node.permissionCount - node.own.permissionCount) : 0
+  // 项目侧边栏中的 bot_work 对用户只读，其自身权限由 Bot 处理或上报至主对话，行尾不展示需用户直接审批的黄点。
+  const baseStatus =
+    summary.origin === 'bot_work' && node.own.permissionCount > 0
+      ? {
+          ...computedStatus,
+          waiting: childWaiting,
+          running: computedStatus.running || node.own.permissionCount > 0,
+        }
+      : computedStatus
+  const status =
+    statusOverride && (!hasChildren || !expanded)
+      ? statusOverride
+      : summary.origin === 'bot_work' && statusOverride && statusOverride.waiting === 0
+        ? {
+            ...baseStatus,
+            waiting: 0,
+            running: baseStatus.running || baseStatus.waiting > 0,
+          }
+        : baseStatus
+  const showBotBadge = !context && !asBot && summary.origin === 'bot_work'
+  const botOwner = useBotsStore((s) =>
+    summary.bot && (asBot || showBotBadge) ? s.byId[summary.bot.botId] : undefined,
+  )
+  const owner = asBot ? botOwner : undefined
+  const botBadgeLabel = showBotBadge
+    ? botOwner?.name?.trim() || summary.bot?.botName?.trim() || t('row.botBadgeFallback')
+    : null
+  const regeneratingTitle = useSessionsStore((s) => Boolean(s.regeneratingTitles?.[summary.id]))
+  const title = asBot
+    ? botSessionTitle(summary.bot, sessionTitle(summary), owner?.name)
+    : sessionTitle(summary)
+  const ownerProject = useProjectsStore((s) =>
+    summary.scratch ? undefined : findProjectForSession(s.projects, summary),
+  )
+  const dirTag = useMemo(
+    () => (context ? null : sessionDirectoryTag(summary, ownerProject)),
+    [context, summary, ownerProject],
+  )
+  const hasWorktreeBadge = Boolean(summary.worktree)
+  const hasPrBadge = useMemo(() => sessionPullRequests(summary).length > 0, [summary])
+  const hasSubagentBadge = useViewStore(
+    (s) =>
+      !away &&
+      node.subagents.length > 0 &&
+      (s.showFinishedSubagents || node.subagents.some(subagentRunning)),
+  )
+  const swarmBadge = !away ? (summary.swarm ?? null) : null
+  const hasBadges = hasWorktreeBadge || hasPrBadge || hasSubagentBadge || Boolean(swarmBadge)
+  const activeBadgeBits =
+    (hasWorktreeBadge ? BADGE_WORKTREE : 0) |
+    (hasPrBadge ? BADGE_PR : 0) |
+    (hasSubagentBadge ? BADGE_SUBAGENT : 0)
+  const badgeOpen = (badgeMask & activeBadgeBits) !== 0
+  const pinScope = sessionPinScope(summary)
+  const pinned = pinScope !== null
+  const projectPinned = pinScope === 'project'
+  const projectPinnable = supportsProjectPin(summary)
+  const showProjectPinMark = Boolean(indent) && !context && !branch && projectPinned
+  const hasDraft = useDraftedSelector(
+    (ids) =>
+      summary.archivedAt == null &&
+      (ids.has(summary.id) ||
+        (hasChildren &&
+          !expanded &&
+          children.some((child) => child.summary.archivedAt == null && ids.has(child.summary.id)))),
+    false,
+  )
+  const hasEndContent =
+    hasDraft ||
+    Boolean(botBadgeLabel) ||
+    Boolean(dirTag) ||
+    Boolean(remoteHostPill) ||
+    showProjectPinMark ||
+    (!away && hasSessionIndicator(status, expiring))
+
+  // Mod-click and Shift-click pick rows for a menu that acts on all of them; a plain click opens
+  // the session and lets go of the picked ones.
+  const pick = (event: React.MouseEvent): boolean => {
+    const currentId = useViewStore.getState().main
+    const current = currentId.kind === 'session' ? currentId.sessionId : null
+    if (isMod(event) && !event.shiftKey && !event.altKey) {
+      toggleSelected(summary.id)
+      return true
+    }
+    if (event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      const view = useViewStore.getState()
+      const projectsState = useProjectsStore.getState()
+      const order = visibleOrder(
+        {
+          ...view,
+          openSessionIds: openSplitSessionIds(view),
+          hosts: sidebarHosts(),
+          away: awayHosts(),
+        },
+        useSessionsStore.getState().byId,
+        projectsState.projects,
+        {},
+        projectsState.noProjects,
+        projectsState.projectGroups,
+      )
+      selectRange(summary.id, current, order)
+      return true
+    }
+    clearSelection()
+    return false
+  }
+
+  // 无项目文件夹缩进的顶层行（paddingLeft 仅 6px，如置顶分组与活动视图）左伸的折角箭头会被侧栏滚动盒裁切，
+  // 因此将子会话折叠入口改为标题右侧的轻折叠标（N ⌄ / N ›），保持左侧图标槽垂直对齐且不溢出左边界。
+  const inlineChildToggle = !indent && !branch && hasChildren
+  const caret = hasChildren && !inlineChildToggle && (
+    <span
+      role="button"
+      tabIndex={-1}
+      aria-label={expanded ? t('row.collapse') : t('row.expand')}
+      onClick={(event) => {
+        event.stopPropagation()
+        setExpanded(!expanded)
+      }}
+      className="-mr-1.5 -ml-4 grid size-3.5 shrink-0 place-items-center rounded-sm text-(--faint) hover:text-(--ink)"
+    >
+      <Glyph icon={expanded ? ArrowDown01Icon : ArrowRight01Icon} size={12} />
+    </span>
+  )
+  const mark = owner ? (
+    <span className="ui-as-chat-row__logo relative">
+      <BotAvatar
+        avatar={owner.avatar}
+        name={owner.name}
+        botId={owner.id}
+        size={14}
+        surface="sidebar"
+      />
+    </span>
+  ) : (
+    <span className="ui-as-chat-row__logo relative">
+      <AgentMark
+        agent={summary.agentId}
+        size={14}
+        hostId={hostId}
+        className={cn(
+          'transition-[filter,opacity] duration-(--duration-base)',
+          cacheGone(cache) && 'opacity-40 grayscale',
+        )}
+      />
+    </span>
+  )
+
+  const rowBody = (
+    <RowBody>
+      {mark}
+      {regeneratingTitle ? (
+        <span
+          data-regenerating-title=""
+          aria-live="polite"
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-tertiary"
+        >
+          <TurnDots phase="working" className="size-3 shrink-0" />
+          <span className="min-w-0 truncate">{t('row.regeneratingTitle')}</span>
+        </span>
+      ) : (
+        <span className="ui-as-side__text" dir="auto">
+          {title}
+        </span>
+      )}
+      {summary.worktree && (
+        <WorktreeRowMark
+          worktree={summary.worktree}
+          onOpen={() => setCardOpen(false)}
+          onPopupOpenChange={(open) => setBadgeOpen(BADGE_WORKTREE, open)}
+        />
+      )}
+      {hasPrBadge && (
+        <PrBadge
+          summary={summary}
+          onOpen={() => setCardOpen(false)}
+          onPopupOpenChange={(open) => setBadgeOpen(BADGE_PR, open)}
+        />
+      )}
+      {inlineChildToggle ? (
+        <span
+          role="button"
+          tabIndex={-1}
+          aria-label={expanded ? t('row.collapse') : t('row.expand')}
+          onClick={(event) => {
+            event.stopPropagation()
+            setExpanded(!expanded)
+          }}
+          className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-[11.5px] font-normal text-(--faint) tabular-nums hover:bg-(--hover) hover:text-(--ink)"
+        >
+          <span>{children.length}</span>
+          <Glyph icon={expanded ? ArrowDown01Icon : ArrowRight01Icon} size={11} />
+        </span>
+      ) : (
+        hasChildren &&
+        !expanded && (
+          <span
+            aria-label={t('row.subSessions', { count: children.length })}
+            className="shrink-0 text-[12px] font-normal text-(--faint) tabular-nums"
+          >
+            {children.length}
+          </span>
+        )
+      )}
+      {gone && <span className="sr-only">{gone}</span>}
+      {swarmBadge && (
+        <span
+          className="ksw-sidebar-badge"
+          data-active={swarmBadge.activeCount > 0 ? 'true' : undefined}
+          title={t('row.swarmTooltip', {
+            title: swarmBadge.title || t('row.swarmUntitled'),
+            active: swarmBadge.activeCount,
+            total: swarmBadge.totalCount,
+            posts: swarmBadge.postCount,
+          })}
+        >
+          <Glyph icon={SWARM_ICON} size={11} className="shrink-0" />
+          <span className="tabular-nums">
+            {swarmBadge.activeCount > 0
+              ? t('row.swarmActive', { count: swarmBadge.activeCount })
+              : t('row.swarmLabel')}
+          </span>
+        </span>
+      )}
+      {hasSubagentBadge && (
+        <SubagentBadge
+          parent={summary}
+          subagents={node.subagents}
+          onOpen={() => setCardOpen(false)}
+          onPopupOpenChange={(open) => setBadgeOpen(BADGE_SUBAGENT, open)}
+        />
+      )}
+      <RowEnd empty={!hasEndContent}>
+        {botBadgeLabel && (
+          <span
+            data-session-bot-tag=""
+            title={t('row.botWorkTooltip', { bot: botBadgeLabel })}
+            className={cn(
+              'kettu-bot-tag inline-flex h-4.25 max-w-20 shrink-0 items-center gap-0.75 rounded px-1.25 text-caption leading-none text-tertiary',
+              current ? 'bg-surface' : 'bg-subtle',
+            )}
+          >
+            <Glyph icon={RoboticIcon} size={10} className="shrink-0 opacity-75" />
+            <span className="truncate">{botBadgeLabel}</span>
+          </span>
+        )}
+        {dirTag && (
+          <span
+            data-session-dir-tag=""
+            title={dirTag.fullPath}
+            className={cn(
+              'inline-flex h-4.25 max-w-18 shrink-0 items-center truncate rounded px-1.25 text-caption leading-none text-tertiary',
+              current ? 'bg-surface' : 'bg-subtle',
+            )}
+          >
+            <span className="truncate">{dirTag.label}</span>
+          </span>
+        )}
+        {hasDraft && (
+          <span
+            data-session-draft-tag=""
+            title={t('row.draftTooltip')}
+            className={cn(
+              'kettu-draft-tag inline-flex h-4.25 shrink-0 items-center rounded px-1.25 text-caption leading-none text-tertiary',
+              current ? 'bg-surface' : 'bg-subtle',
+            )}
+          >
+            {t('row.draft')}
+          </span>
+        )}
+        {remoteHostPill && <RemoteHostPill host={remoteHostPill} />}
+        {showProjectPinMark && (
+          <span
+            data-project-pin-mark=""
+            role="img"
+            aria-label={t('row.pinnedInProject')}
+            title={t('row.pinnedInProject')}
+            className="kettu-project-pin-mark grid size-3.5 shrink-0 place-items-center"
+          >
+            <Glyph icon={PinIcon} size={11.5} />
+          </span>
+        )}
+        {!away && (
+          <SessionIndicator
+            status={status}
+            expiring={expiring}
+            collapseEmpty={
+              hasDraft ||
+              Boolean(botBadgeLabel) ||
+              Boolean(remoteHostPill) ||
+              Boolean(dirTag) ||
+              showProjectPinMark
+            }
+          />
+        )}
+      </RowEnd>
+    </RowBody>
+  )
+
+  const button = (
+    <button
+      ref={drag.ref}
+      type="button"
+      aria-description={inSplit ? t('row.inSplitView') : undefined}
+      // The other panes' rows take the current row's fill.
+      className={cn(
+        'ui-as-side__item ui-as-chat-row__link data-multi-selected:bg-(--row-picked)!',
+        context && 'kettu-activity-row__link',
+        inSplit && 'kettu-row-in-view',
+        away && 'text-(--faint)!',
+      )}
+      data-sidebar-row=""
+      data-session-id={summary.id}
+      tabIndex={tabStop ? 0 : -1}
+      aria-current={current ? 'page' : undefined}
+      aria-expanded={hasChildren ? expanded : undefined}
+      data-multi-selected={marked ? '' : undefined}
+      onTouchStart={() => {
+        touchingRef.current = true
+        suppressClickUntilRef.current = 0
+      }}
+      onTouchEnd={() => {
+        touchingRef.current = false
+      }}
+      onTouchCancel={() => {
+        touchingRef.current = false
+      }}
+      onPointerDown={(event) => {
+        outputsPrefetch.cancel()
+        if (event.pointerType === 'mouse') suppressClickUntilRef.current = 0
+      }}
+      onClick={(event) => {
+        outputsPrefetch.cancel()
+        if (
+          suppressClickUntilRef.current > 0 &&
+          performance.now() <= suppressClickUntilRef.current
+        ) {
+          suppressClickUntilRef.current = 0
+          event.preventDefault()
+          event.stopPropagation()
+          return
+        }
+        suppressClickUntilRef.current = 0
+        if (pick(event)) return
+        setMenuOpen(false)
+        setMoreOpen(false)
+        setCardOpen(false)
+        if (summary.origin === 'bot_main' && summary.bot?.botId) {
+          openBotChat(summary.bot.botId, summary.id, firstWaiting(summary.id) ?? null)
+        } else {
+          openSession(summary.id, summary.projectPath)
+        }
+        onOpen?.(summary)
+      }}
+      onDoubleClick={
+        summary.origin === 'bot_work' || summary.origin === 'bot_main' ? undefined : rename.start
+      }
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          // Esc that lets go of picked rows stops here, before it reaches the session.
+          if (useSessionSelection.getState().ids.length > 0) event.preventDefault()
+          clearSelection()
+        }
+        // The context menu key opens the More menu, the row's menu for the keyboard.
+        if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+          event.preventDefault()
+          setMoreOpen(true)
+          return
+        }
+        if (event.key === 'F2') {
+          if (summary.origin === 'bot_work' || summary.origin === 'bot_main') return
+          event.preventDefault()
+          rename.start()
+          return
+        }
+        if (!hasChildren) return
+        if (event.key === 'ArrowRight' && !expanded) {
+          event.preventDefault()
+          setExpanded(true)
+        } else if (event.key === 'ArrowLeft' && expanded) {
+          event.preventDefault()
+          setExpanded(false)
+        }
+      }}
+      style={{ paddingLeft: pad }}
+    >
+      {context ? (
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex min-w-0 items-center gap-2">
+            {caret}
+            {rowBody}
+          </span>
+          <span
+            className={cn(
+              'kettu-activity-row__context pl-6 text-[11.5px] leading-4 text-(--faint)',
+              contextIcon ? 'kettu-activity-row__context--rich' : 'truncate',
+            )}
+            title={context}
+          >
+            {contextIcon ? (
+              <>
+                <span className="kettu-activity-row__context-icon" aria-hidden>
+                  {contextIcon}
+                </span>
+                <span className="truncate">{context}</span>
+              </>
+            ) : (
+              context
+            )}
+          </span>
+        </span>
+      ) : (
+        <>
+          {caret}
+          {rowBody}
+        </>
+      )}
+    </button>
+  )
+
+  const menuItems =
+    menuMounted || moreMounted ? (
+      picked ? (
+        <MultiSessionMenuItems ids={picked} onDelete={() => setDeleting(true)} />
+      ) : (
+        <SessionMenuItems
+          summary={summary}
+          onRename={rename.menu.onRename}
+          onNewSubSession={rename.menu.onLeave}
+          onDelete={() => setDeleting(true)}
+          subagents={away ? undefined : node.subagents}
+        />
+      )
+    ) : null
+
+  const canPin =
+    summary.parentId === null &&
+    summary.origin !== 'subagent' &&
+    summary.origin !== 'bot_work' &&
+    summary.origin !== 'bot_main' &&
+    summary.origin !== 'task'
+  const quickPinLabel = pinned
+    ? t('row.unpin')
+    : projectPinnable
+      ? t('row.pinGlobal')
+      : t('row.pin')
+  return (
+    <motion.li
+      className={cn('flex flex-col', reorderGroup && 'kettu-sort-row')}
+      data-sort-row-id={reorderGroup ? summary.id : undefined}
+      data-sort-section={reorderGroup && projectPinned ? 'project-pinned' : undefined}
+      data-indent={reorderGroup && indent ? '' : undefined}
+      data-dragging={sortState.dragging ? '' : undefined}
+      data-drop={sortState.drop ?? undefined}
+      variants={variants}
+      initial={isReturning(summary.id) ? 'hidden' : false}
+      animate="shown"
+      exit="exit"
+    >
+      <div
+        ref={row}
+        className="ui-as-chat-row"
+        data-indent={indent || undefined}
+        data-menu={menuOpen || moreOpen || undefined}
+        data-has-tools={!rename.renaming ? '' : undefined}
+        data-has-badges={hasBadges || inlineChildToggle ? '' : undefined}
+        data-badge-open={badgeOpen ? '' : undefined}
+      >
+        {branch && <TreeLine last={branch === 'last'} left={base + 7} />}
+        {rename.renaming ? (
+          <>
+            {/* A field cannot sit inside the row's button, so the row is a plain box while renaming. */}
+            <div
+              className="ui-as-chat-row__rename flex items-center gap-2"
+              style={
+                branch
+                  ? {
+                      // A sub-session's field starts where its tree line's tick ends, so the
+                      // line and the parent's indent stay uncovered; the title does not move.
+                      marginLeft: base + TREE_TICK_END,
+                      width: `calc(100% - ${base + TREE_TICK_END}px)`,
+                      paddingLeft: NESTED_STEP - TREE_TICK_END - 1,
+                    }
+                  : { paddingLeft: pad - 1 }
+              }
+            >
+              {caret}
+              {mark}
+              <SessionTitleField
+                summary={summary}
+                onDone={rename.finish}
+                className="h-full min-w-0 flex-1 bg-transparent outline-none selection:bg-edit-selection aria-invalid:text-danger"
+              />
+            </div>
+            {ownHints && <RenameHints />}
+          </>
+        ) : (
+          <>
+            <ContextMenu
+              open={menuOpen}
+              onOpenChange={handleContextOpenChange}
+              onOpenChangeComplete={(open) => {
+                if (!open) setMenuMounted(false)
+                rename.menu.onOpenChangeComplete(open)
+              }}
+            >
+              {/* A trigger's render must take its props, so the card's Root wraps the menu trigger. */}
+              <HoverCard
+                open={cardOpen && !sortState.dragging}
+                // A badge's own card stands in for the row's, so only one shows at a time.
+                onOpenChange={(open) => {
+                  if (open) outputsPrefetch.cancel()
+                  setCardOpen(open && !sortState.dragging && !badgeInUse(row.current))
+                }}
+                onOpenChangeComplete={(open) => {
+                  if (!open) setCardMounted(false)
+                }}
+              >
+                <HoverCardTrigger
+                  delay={600}
+                  closeDelay={150}
+                  onPointerEnter={outputsPrefetch.onPointerEnter}
+                  onPointerLeave={outputsPrefetch.onPointerLeave}
+                  render={<ContextMenuTrigger render={button} />}
+                />
+                {cardMounted && (
+                  <HoverCardContent
+                    side="right"
+                    align="start"
+                    sideOffset={10}
+                    alignOffset={-4}
+                    className="w-[340px] p-0"
+                  >
+                    <SessionCard
+                      summary={summary}
+                      cache={cache}
+                      status={status}
+                      onOpen={() => setCardOpen(false)}
+                    />
+                  </HoverCardContent>
+                )}
+              </HoverCard>
+              {menuMounted && (
+                <ContextMenuContent
+                  finalFocus={rename.menu.finalFocus}
+                  onKeyDown={(event) => runSessionMenuAccelerator(event, isMac)}
+                >
+                  {menuItems}
+                </ContextMenuContent>
+              )}
+            </ContextMenu>
+            {/* App Shell's row tools: the More menu and the pin, shown on hover. */}
+            <span className="ui-as-chat-row__tools">
+              <DropdownMenu
+                open={moreOpen}
+                onOpenChange={(open) => {
+                  if (open) outputsPrefetch.cancel()
+                  setMoreOpen(open)
+                }}
+                onOpenChangeComplete={(open) => {
+                  if (!open) setMoreMounted(false)
+                  rename.menu.onOpenChangeComplete(open)
+                }}
+              >
+                <DropdownMenuTrigger
+                  render={
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      aria-label={t('row.moreFor', { title })}
+                      title={t('row.more')}
+                      className="ui-as-chat-row__tool"
+                    />
+                  }
+                >
+                  <Glyph icon={MoreHorizontalIcon} size={15} />
+                </DropdownMenuTrigger>
+                {moreMounted && (
+                  <DropdownMenuContent
+                    align="start"
+                    finalFocus={rename.menu.finalFocus}
+                    onKeyDown={(event) => runSessionMenuAccelerator(event, isMac)}
+                  >
+                    {menuItems}
+                  </DropdownMenuContent>
+                )}
+              </DropdownMenu>
+              {canPin && (
+                <button
+                  type="button"
+                  // One stop per row for the keyboard: pinning is also in the More menu.
+                  tabIndex={-1}
+                  aria-label={quickPinLabel}
+                  aria-pressed={pinned}
+                  title={quickPinLabel}
+                  onClick={() =>
+                    void pinSession(
+                      summary.id,
+                      !pinned,
+                      !pinned && projectPinnable ? 'global' : undefined,
+                    ).catch(() => {})
+                  }
+                  className="ui-as-chat-row__tool ui-as-chat-row__pin"
+                >
+                  <Glyph icon={pinned ? PinOffIcon : PinIcon} size={14} />
+                </button>
+              )}
+            </span>
+          </>
+        )}
+      </div>
+      {footer}
+      {expanded && (
+        <ul className="flex flex-col">
+          <AnimatePresence initial={false}>
+            {children.map((child, i) => (
+              <SessionRow
+                key={child.summary.id}
+                node={child}
+                tabStopId={tabStopId}
+                onOpen={onOpen}
+                indent={indent}
+                branch={i === children.length - 1 ? 'last' : 'middle'}
+              />
+            ))}
+          </AnimatePresence>
+        </ul>
+      )}
+      <DeleteSessionDialog
+        sessionId={summary.id}
+        title={title}
+        ids={picked ?? undefined}
+        open={deleting}
+        onOpenChange={setDeleting}
+      />
+    </motion.li>
+  )
+})
+
+/**
+ * The line from a parent down along its sub-sessions, with a tick to each; on the last it turns
+ * with a short curve and stops.
+ */
+export function TreeLine({ last, left }: { last: boolean; left: number }) {
+  return (
+    <span
+      aria-hidden
+      style={{ left }}
+      className={cn(
+        'pointer-events-none absolute w-[9px] border-l border-(--line-strong)',
+        last
+          ? 'top-0 h-[15px] rounded-bl-[4px] border-b'
+          : 'inset-y-0 before:absolute before:top-[15px] before:-left-px before:w-[9px] before:border-t before:border-(--line-strong)',
+      )}
+    />
+  )
+}

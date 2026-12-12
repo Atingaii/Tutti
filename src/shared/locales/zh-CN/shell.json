@@ -1,0 +1,206 @@
+{
+  "headerTools": {
+    "swarm": "Swarm 协作",
+    "board": "看板",
+    "files": "文件",
+    "closePane": "关闭窗格",
+    "leaveSession": "离开会话",
+    "sideChatNews": "有新回答"
+  },
+  "hostBanner": {
+    "computerReconnecting": "正在重新连接 {{name}}…",
+    "restarting": "正在重启智能体后台进程，会话会自动恢复。",
+    "reconnecting": "正在重连电脑…",
+    "stopped": "智能体后台进程已停止，且无法重启。",
+    "windowRevoked": "当前窗口已断开连接，需要重新加载窗口。",
+    "reloadWindow": "重新加载窗口",
+    "restart": "重启",
+    "reportProblem": "报告问题"
+  },
+  "openProjectFailed": "无法打开项目：{{error}}",
+  "launch": {
+    "loadFailed": "无法加载你的项目",
+    "starting": "正在启动 {{productName}}…"
+  },
+  "shortcuts": {
+    "title": "键盘快捷键",
+    "search": "搜索快捷键",
+    "customize": "自定义快捷键…",
+    "noMatch": "没有匹配的快捷键。",
+    "newSession": "新会话",
+    "newSessionNoProject": "新建无项目会话",
+    "searchSessions": "搜索",
+    "openProject": "打开项目",
+    "settings": "设置",
+    "toggleSidebar": "显示或隐藏侧边栏",
+    "toggleAlwaysOnTop": "切换窗口置顶",
+    "toggleWindow": "呼出或隐藏 Kettu",
+    "back": "后退",
+    "forward": "前进",
+    "history": "显示所有历史记录",
+    "zoomIn": "放大",
+    "zoomOut": "缩小",
+    "resetZoom": "实际大小",
+    "showShortcuts": "本列表",
+    "close": "关闭标签或离开会话",
+    "quit": "退出 Kettu",
+    "previousSession": "上一个会话",
+    "nextSession": "下一个会话",
+    "focusPane": "切到第 1–9 个窗格",
+    "answerPermission": "回答请求",
+    "cancelTurn": "停止",
+    "findInSession": "在会话中查找",
+    "jumpToMessage": "跳转到消息",
+    "toggleSwarm": "打开或关闭 Swarm 面板",
+    "send": "发送",
+    "sendNow": "运行中立即发送",
+    "queue": "运行中加入队列",
+    "newLine": "换行",
+    "focusComposer": "聚焦输入框",
+    "addFiles": "添加文件或照片",
+    "addMenu": "打开 + 菜单",
+    "togglePromptStash": "打开或收起暂存提示词",
+    "stashPrompt": "暂存当前提示词",
+    "toggleTerminal": "显示或隐藏终端",
+    "newTerminal": "新建终端",
+    "askSelection": "询问选中的内容",
+    "groups": {
+      "general": "通用",
+      "sessions": "会话",
+      "composer": "输入框",
+      "terminal": "终端"
+    },
+    "sideChat": "打开、聚焦或收起侧聊"
+  },
+  "topBar": {
+    "showSidebar": "显示侧边栏",
+    "hideSidebar": "隐藏侧边栏",
+    "back": "后退",
+    "forward": "前进",
+    "backTo": "后退到 <title/>",
+    "forwardTo": "前进到 <title/>",
+    "pinWindow": "窗口置顶",
+    "unpinWindow": "取消窗口置顶"
+  },
+  "toolbar": {
+    "more": "更多",
+    "customize": "自定义工具栏…",
+    "moveLeft": "移到左侧",
+    "moveRight": "移到右侧",
+    "hide": "隐藏",
+    "items": {
+      "pin": "窗口置顶",
+      "search": "搜索",
+      "activity": "活动",
+      "new-session": "新建会话",
+      "overview": "总览",
+      "all-history": "历史记录",
+      "terminal": "终端",
+      "settings": "设置"
+    }
+  },
+  "history": {
+    "title": "历史记录",
+    "showAll": "显示所有历史记录",
+    "search": "搜索历史记录",
+    "noMatch": "没有与“{{query}}”匹配的位置",
+    "current": "当前",
+    "ago": {
+      "now": "刚刚",
+      "minutes": "{{count}} 分钟",
+      "hours": "{{count}} 小时"
+    },
+    "places": {
+      "newSession": "新建会话",
+      "overview": "总览",
+      "usage": "用量",
+      "routines": "定时任务",
+      "newRoutine": "新建定时任务",
+      "artifacts": "产物",
+      "recentlyDeleted": "产物 › 最近删除",
+      "artifact": "产物",
+      "task": "需求",
+      "marketplace": "市场",
+      "marketplaceItem": "市场 › {{item}}",
+      "settings": "设置 › {{section}}",
+      "settingsItem": "设置 › {{section}} › {{item}}"
+    }
+  },
+  "debugMode": {
+    "label": "调试模式",
+    "tooltip": "调试模式已打开 · 查看端口"
+  },
+  "windowHost": {
+    "thisMac": "这台 Mac",
+    "thisComputer": "这台电脑",
+    "unknown": "另一台电脑",
+    "away": "{{name}} 没有连上：{{state}}",
+    "lastRead": "这里是上次从它读到的内容，等它回来后会自动更新。",
+    "nothingRead": "还没有从它读到过内容，等它回来后会显示在这里。"
+  },
+  "surfaces": {
+    "tabs": "侧边面板的标签",
+    "add": "在侧边面板里打开",
+    "recording": "正在录屏",
+    "kinds": {
+      "terminal": "终端",
+      "browser": "网页",
+      "devices": "设备",
+      "panes": "面板"
+    },
+    "empty": {
+      "title": "在侧边面板里打开",
+      "text": "会话旁边打开的东西都排在一排标签里，智能体打开的也在这里。"
+    },
+    "unavailable": {
+      "noProjectTitle": "尚未选择项目",
+      "noProjectText": "在新建会话页选择一个项目后，即可使用此面板。",
+      "firstMessageTitle": "发出第一条消息后可用",
+      "firstMessageText": "发送消息开始会话后，即可使用此面板。"
+    },
+    "list": {
+      "terminal": "终端",
+      "browser": "网页",
+      "devices": "移动设备",
+      "files": "文件",
+      "git": "Git",
+      "gitGraph": "分支图",
+      "board": "看板",
+      "swarm": "Swarm",
+      "sideChat": "侧聊",
+      "requests": "请求",
+      "computer": "电脑",
+      "artifact": "产物",
+      "plugins": "插件",
+      "artifacts": "产物",
+      "open": "已打开",
+      "live": "正在用",
+      "off": {
+        "terminal": "这台电脑已关闭",
+        "noProject": "请先选择项目",
+        "firstMessage": "发出第一条消息后",
+        "webBrowser": "仅桌面应用",
+        "webComputer": "仅桌面应用",
+        "noDevices": "需要 Xcode 或 Android SDK",
+        "otherHost": "仅这台电脑的项目",
+        "noRequests": "此智能体不提供",
+        "computer": "智能体用电脑时"
+      }
+    },
+    "reference": "在对话中引用",
+    "keep": "保留",
+    "uncommitted": "未提交的更改",
+    "stopSharing": "收回 {{agent}} 的使用",
+    "shared": "{{agent}} 能用",
+    "news": "有新动静",
+    "swarmLive": "{{count}} 活跃中",
+    "closeOthers": "关闭其他",
+    "closeRight": "关闭右边的"
+  },
+  "turnNotice": {
+    "open": "打开",
+    "finished_other": "{{count}} 个会话已结束",
+    "waiting_other": "{{count}} 个会话需要你看一下",
+    "andMore_other": "{{names}} 等另外 {{count}} 个会话"
+  }
+}

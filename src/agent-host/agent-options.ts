@@ -1,0 +1,738 @@
+// What New session shows for each agent until its prepared session answers. ACP lists an agent's
+// config options only in answer to `session/new` and the requests that open a session, so the host
+// keeps the last list each agent gave, its own values in each folder, the reasoning levels each
+// model offered, the values the user last chose, and the models the user pinned or last used.
+
+import path from 'node:path'
+import { MAX_PINNED_MODELS, MAX_RECENT_MODELS, type AgentOptions } from '@shared/agent-host'
+import { isStartMode } from '@shared/agents'
+import { carriedLevel } from '@shared/effort'
+import { modeOptionIdFor } from '@shared/permission-modes'
+import type { HostSettings } from '@shared/settings'
+import { isAgentId, isConfigValue, type AgentId, type ConfigOption } from '@shared/thread'
+import { peerSpeedOptionId, resolveCrossSpeedOption } from './codex/config'
+import { HostError, notFound } from './errors'
+import { t } from './i18n'
+import { SYNTHETIC_MODE_ID } from './session-updates'
+import { JsonFile, type LogFn } from './storage'
+
+export interface AgentOptionsFile {
+  version: 1
+  agents: Partial<Record<AgentId, AgentOptions>>
+  /** Last observed external config fingerprint per agent (host-only, never broadcast). */
+  configFingerprints?: Partial<Record<AgentId, string>>
+}
+
+/** The categories whose values carry over to the next session. */
+export const REMEMBERED_CATEGORIES: ReadonlySet<ConfigOption['category']> = new Set([
+  'mode',
+  'model',
+  'model_config',
+  'thought_level',
+])
+
+// Categories tracked for per-folder external default changes and provisional resumed-session caches.
+// Permission mode is excluded so launching with fullAccess does not look like an external folder change
+// and provisional caches keep signaling that the agent's own mode list has not been read yet.
+const FOLDER_DEFAULT_CATEGORIES: ReadonlySet<ConfigOption['category']> = new Set([
+  'model',
+  'model_config',
+  'thought_level',
+])
+
+// Models whose levels are kept per agent; OpenCode lists dozens.
+const MAX_LEVELS = 200
+// Folders whose own values are kept per agent, the latest first to stay.
+const MAX_FOLDERS = 50
+
+/** The start mode the settings name for the agent, when it takes one. */
+export function startModeIn(
+  settings: Pick<HostSettings, 'startModes'>,
+  agentId: AgentId,
+): string | undefined {
+  const mode = settings.startModes[agentId]
+  return isStartMode(agentId, mode) ? mode : undefined
+}
+
+/** A remembered value dropped because the agent's own value changed outside Kettu since. */
+export interface ReplacedValue {
+  option: ConfigOption // as the session lists it, at the agent's own value
+  wanted: string | boolean
+}
+
+/** The order in which start values are set: a level is checked against its model's levels. */
+const START_ORDER: readonly ConfigOption['category'][] = [
+  'model',
+  'model_config',
+  'thought_level',
+  'mode',
+  'other',
+]
+
+/** The ids of `wanted` in the order they should be set, by their option's category. */
+export function startOrder(config: readonly ConfigOption[], wanted: readonly string[]): string[] {
+  const rank = (id: string) => {
+    const category =
+      config.find((o) => o.id === id)?.category ??
+      (id === 'model' || id === 'thought_level' ? id : undefined)
+    const index = category ? START_ORDER.indexOf(category) : -1
+    return index < 0 ? START_ORDER.length : index
+  }
+  return [...wanted].sort((a, b) => rank(a) - rank(b))
+}
+
+/** Whether `value` is one the option takes. */
+export const isValueOf = isConfigValue
+
+/**
+ * Resolves a requested model string against a select model option's choices:
+ * - exact `choice.value` match wins immediately;
+ * - otherwise falls back to a unique `choice.modelId` match (disambiguating `shownAs` aliases
+ *   such as Claude Code's `default` -> `opus`, while returning `null` when multiple distinct
+ *   routes/providers expose the same bare `modelId`).
+ */
+export function resolveModelChoiceValue(
+  option: Pick<ConfigOption, 'type' | 'choices'>,
+  wanted: string,
+): string | null {
+  if (option.type !== 'select' || !option.choices?.length) return null
+  if (option.choices.some((choice) => choice.value === wanted)) return wanted
+  const byModelId = option.choices.filter((choice) => choice.modelId === wanted)
+  if (byModelId.length === 1) return byModelId[0]!.value
+  if (byModelId.length > 1) {
+    const canonical = byModelId.filter((choice) => !choice.shownAs)
+    if (canonical.length === 1) return canonical[0]!.value
+  }
+  return null
+}
+
+export interface ResolvedStartOption {
+  option: ConfigOption
+  value: string | boolean
+  /** True when option id or value was resolved via cross-option/category/modelId fallback. */
+  mapped: boolean
+}
+
+/**
+ * Resolves a requested start option `(id, asked)` against the session's live `config`:
+ * - prefers exact option id;
+ * - falls back to Codex cross-speed mapping, then unique category match for logical category keys
+ *   `'model'` and `'thought_level'` (so harnesses using ids like `effort`, `reasoning_effort`, or
+ *   `thinking` apply Bot/start picks cleanly);
+ * - for `model` options, resolves legacy bare `modelId` values when uniquely matched;
+ * - for `thought_level` options, carries down to the nearest offered lower level when needed.
+ */
+export function resolveStartOption(
+  config: readonly ConfigOption[],
+  id: string,
+  asked: string | boolean,
+  { carryThoughtLevel = true }: { carryThoughtLevel?: boolean } = {},
+): ResolvedStartOption | null {
+  const direct = config.find((o) => o.id === id)
+  if (direct) {
+    if (direct.category === 'model' && typeof asked === 'string' && !isValueOf(direct, asked)) {
+      const resolvedModel = resolveModelChoiceValue(direct, asked)
+      if (resolvedModel !== null) {
+        return { option: direct, value: resolvedModel, mapped: true }
+      }
+    }
+    if (
+      carryThoughtLevel &&
+      direct.category === 'thought_level' &&
+      typeof asked === 'string' &&
+      !isValueOf(direct, asked)
+    ) {
+      return { option: direct, value: carriedLevel(direct, asked) ?? asked, mapped: false }
+    }
+    return { option: direct, value: asked, mapped: false }
+  }
+
+  const speedMapped = resolveCrossSpeedOption(config, id, asked)
+  if (speedMapped) {
+    return { option: speedMapped.option, value: speedMapped.value, mapped: true }
+  }
+
+  if (id === 'model' || id === 'thought_level') {
+    const matches = config.filter((o) => o.category === id)
+    if (matches.length === 1) {
+      const option = matches[0]!
+      let value = asked
+      if (option.category === 'model' && typeof asked === 'string' && !isValueOf(option, asked)) {
+        value = resolveModelChoiceValue(option, asked) ?? asked
+      } else if (
+        carryThoughtLevel &&
+        option.category === 'thought_level' &&
+        typeof asked === 'string' &&
+        !isValueOf(option, asked)
+      ) {
+        value = carriedLevel(option, asked) ?? asked
+      }
+      return { option, value, mapped: true }
+    }
+  }
+
+  return null
+}
+
+/** 根据最新会话配置（及可选按模型预上报的思考等级映射）同步更新每个模型的思考等级缓存与无思考等级列表。 */
+function updateModelLevels(
+  levels: Record<string, ConfigOption>,
+  noLevels: readonly string[] | undefined,
+  config: readonly ConfigOption[],
+  modelLevels?: Readonly<Record<string, ConfigOption | null>>,
+): { levels: Record<string, ConfigOption>; noLevels: string[] } {
+  const nextLevels = { ...levels }
+  let nextNoLevels = noLevels ? [...noLevels] : []
+
+  if (modelLevels) {
+    for (const [modelValue, option] of Object.entries(modelLevels)) {
+      if (option) {
+        delete nextLevels[modelValue]
+        nextLevels[modelValue] = option
+        nextNoLevels = nextNoLevels.filter((m) => m !== modelValue)
+      } else {
+        delete nextLevels[modelValue]
+        nextNoLevels = [...nextNoLevels.filter((m) => m !== modelValue), modelValue]
+      }
+    }
+  }
+
+  const model = config.find((o) => o.category === 'model' && o.type === 'select')
+  if (model && typeof model.value === 'string') {
+    const level = config.find((o) => o.category === 'thought_level' && o.type === 'select')
+    if (level) {
+      // 最近观测到的模型放至末尾，便于按最久未见顺序淘汰；同时从无思考等级列表中移除。
+      delete nextLevels[model.value]
+      nextLevels[model.value] = level
+      nextNoLevels = nextNoLevels.filter((m) => m !== model.value)
+    } else {
+      // 当前模型明确不含思考等级：清理旧缓存并记录到 noLevels，防止回退展示默认模型的思考等级。
+      delete nextLevels[model.value]
+      nextNoLevels = [...nextNoLevels.filter((m) => m !== model.value), model.value]
+    }
+  }
+
+  const keys = Object.keys(nextLevels)
+  for (const key of keys.slice(0, Math.max(0, keys.length - MAX_LEVELS))) delete nextLevels[key]
+  return {
+    levels: nextLevels,
+    noLevels: nextNoLevels.slice(Math.max(0, nextNoLevels.length - MAX_LEVELS)),
+  }
+}
+
+/** 将 `config` 的模型思考等级观测结果写入选项条目（无记录时删除 `noLevels` 字段）。 */
+function withModelLevels<T extends Pick<AgentOptions, 'levels' | 'noLevels'>>(
+  entry: T,
+  config: readonly ConfigOption[],
+  modelLevels?: Readonly<Record<string, ConfigOption | null>>,
+): T {
+  const { levels, noLevels } = updateModelLevels(entry.levels, entry.noLevels, config, modelLevels)
+  const next = { ...entry, levels }
+  if (noLevels.length > 0) next.noLevels = noLevels
+  else delete next.noLevels
+  return next
+}
+
+export class AgentOptionsStore {
+  private readonly byAgent = new Map<AgentId, AgentOptions>()
+  private readonly fingerprints = new Map<AgentId, string>()
+
+  constructor(
+    private readonly deps: {
+      file: JsonFile<AgentOptionsFile>
+      changed: (options: AgentOptions) => void
+      now?: () => number
+    },
+  ) {}
+
+  async load(): Promise<void> {
+    const file = await this.deps.file.load()
+    for (const [agentId, entry] of Object.entries(file.agents) as [AgentId, AgentOptions][]) {
+      this.byAgent.set(agentId, entry)
+    }
+    for (const [agentId, fingerprint] of Object.entries(file.configFingerprints ?? {}) as [
+      AgentId,
+      string,
+    ][]) {
+      if (typeof fingerprint === 'string' && fingerprint.length > 0) {
+        this.fingerprints.set(agentId, fingerprint)
+      }
+    }
+  }
+
+  flush(): Promise<void> {
+    return this.deps.file.flush()
+  }
+
+  list(): AgentOptions[] {
+    return [...this.byAgent.values()]
+  }
+
+  get(agentId: AgentId): AgentOptions | null {
+    return this.byAgent.get(agentId) ?? null
+  }
+
+  /** Last persisted external config fingerprint for `agentId`, or null when none was recorded. */
+  configFingerprint(agentId: AgentId): string | null {
+    return this.fingerprints.get(agentId) ?? null
+  }
+
+  /** Persists the external config fingerprint reflected in `agentId`'s cached options. */
+  setConfigFingerprint(agentId: AgentId, fingerprint: string | null): void {
+    const before = this.fingerprints.get(agentId) ?? null
+    if (before === fingerprint) return
+    if (fingerprint === null) this.fingerprints.delete(agentId)
+    else this.fingerprints.set(agentId, fingerprint)
+    this.saveFile()
+  }
+
+  /**
+   * The options of a new session in the folder `folderKey`, at the agent's own values, before any
+   * start value is set. A remembered value whose option's own value in that folder changed since
+   * it was last seen there is dropped and returned: the change outside Kettu came after the
+   * user's choice, so it wins.
+   */
+  started(
+    agentId: AgentId,
+    config: readonly ConfigOption[],
+    folderKey?: string,
+    modelLevels?: Readonly<Record<string, ConfigOption | null>>,
+  ): ReplacedValue[] {
+    if (config.length === 0) return []
+    const current = this.byAgent.get(agentId)
+    const remembered = { ...current?.remembered }
+    const replaced: ReplacedValue[] = []
+    const before = folderKey === undefined ? undefined : current?.defaults?.[folderKey]
+    if (before) {
+      for (const [id, wanted] of Object.entries(remembered)) {
+        const option = config.find((o) => o.id === id)
+        if (!option || !(id in before) || before[id] === option.value) continue
+        delete remembered[id]
+        if (wanted !== option.value) replaced.push({ option, wanted })
+      }
+    }
+    const defaults =
+      folderKey === undefined
+        ? current?.defaults
+        : withDefaults(current?.defaults ?? {}, folderKey, config)
+    this.put(
+      withModelLevels(
+        {
+          agentId,
+          config: [...config],
+          levels: current?.levels ?? {},
+          ...(current?.noLevels ? { noLevels: current.noLevels } : {}),
+          remembered,
+          ...(defaults ? { defaults } : {}),
+          ...(current?.pinned ? { pinned: current.pinned } : {}),
+          ...(current?.recent ? { recent: current.recent } : {}),
+          observedAt: this.now(),
+        },
+        config,
+        modelLevels,
+      ),
+    )
+    return replaced
+  }
+
+  /** The values last chosen for the agent, by option id. */
+  rememberedOf(agentId: AgentId): Record<string, string | boolean> {
+    return { ...this.byAgent.get(agentId)?.remembered }
+  }
+
+  /**
+   * The options of a session the agent loaded or resumed, at that session's values. With none
+   * known, its model, model options and level stand in, marked provisional, until a new session
+   * reports the agent's defaults; a mode and the other options are left out until a real new
+   * session reports the agent's own mode list. They also add the model's levels.
+   */
+  opened(
+    agentId: AgentId,
+    config: readonly ConfigOption[],
+    modelLevels?: Readonly<Record<string, ConfigOption | null>>,
+  ): void {
+    const current = this.byAgent.get(agentId)
+    if (current) {
+      // The models it lists are what the agent offers now; the values stay its own.
+      this.put(
+        withModelLevels(
+          {
+            ...current,
+            config: withModels(current.config, config),
+            observedAt: this.now(),
+          },
+          config,
+          modelLevels,
+        ),
+      )
+      return
+    }
+    const kept = config.filter((o) => FOLDER_DEFAULT_CATEGORIES.has(o.category))
+    if (kept.length === 0) return
+    this.put(
+      withModelLevels(
+        {
+          agentId,
+          config: kept,
+          levels: {},
+          remembered: {},
+          observedAt: this.now(),
+          provisional: true,
+        },
+        config,
+        modelLevels,
+      ),
+    )
+  }
+
+  /** Whether the agent's own defaults are known, from a new session. */
+  known(agentId: AgentId): boolean {
+    const entry = this.byAgent.get(agentId)
+    return !!entry && !entry.provisional
+  }
+
+  /**
+   * The user set an option to `value`, in a session or as a start value; `config` is the session's
+   * options after it, whose levels belong to the model now chosen.
+   */
+  chose(
+    agentId: AgentId,
+    option: ConfigOption,
+    value: string | boolean,
+    config: readonly ConfigOption[],
+  ): void {
+    const current = this.byAgent.get(agentId)
+    if (!current) return
+    const remembered = REMEMBERED_CATEGORIES.has(option.category)
+      ? { ...current.remembered, [option.id]: value }
+      : current.remembered
+    if (REMEMBERED_CATEGORIES.has(option.category)) {
+      const peer = peerSpeedOptionId(option.id)
+      if (peer !== null) delete remembered[peer]
+    }
+    const next = withModelLevels({ ...current, remembered }, config)
+    const model = option.category === 'model' ? modelInUse(config) : null
+    this.put(model ? withRecent(next, model) : next)
+  }
+
+  /**
+   * Clears any remembered permission mode for `agentId`, e.g. when the user explicitly changes or
+   * resets Settings > Agents > Mode for new sessions. Returns true when a remembered mode was removed.
+   */
+  forgetMode(agentId: AgentId): boolean {
+    const current = this.byAgent.get(agentId)
+    if (!current) return false
+    const modeIds = new Set<string>([SYNTHETIC_MODE_ID])
+    const canonical = modeOptionIdFor(agentId)
+    if (canonical !== null) modeIds.add(canonical)
+    for (const option of current.config) {
+      if (option.category === 'mode') modeIds.add(option.id)
+    }
+    let changed = false
+    const remembered = { ...current.remembered }
+    for (const id of modeIds) {
+      if (id in remembered) {
+        delete remembered[id]
+        changed = true
+      }
+    }
+    if (!changed) return false
+    this.put({ ...current, remembered })
+    return true
+  }
+
+  /**
+   * A value was set that is not the user's choice, as one an agent picked for a session it
+   * started: only the levels `config` shows for its model are kept.
+   */
+  seen(agentId: AgentId, config: readonly ConfigOption[]): void {
+    const current = this.byAgent.get(agentId)
+    if (current) this.put(withModelLevels(current, config))
+  }
+
+  /**
+   * Pins `model` to the top of the agent's model menu, after the ones pinned before, or unpins it.
+   * Throws when the agent has no options kept, or when it already has `MAX_PINNED_MODELS` pins.
+   */
+  pin(agentId: AgentId, model: string, pinned: boolean): void {
+    const current = this.byAgent.get(agentId)
+    if (!current) throw notFound(t('agent.noModelsKept', { agent: agentId }))
+    const before = current.pinned ?? []
+    const has = before.includes(model)
+    if (pinned && !has && before.length >= MAX_PINNED_MODELS) {
+      throw new HostError('conflict', t('agent.pinsFull', { count: MAX_PINNED_MODELS }))
+    }
+    const next = pinned ? (has ? before : [...before, model]) : before.filter((v) => v !== model)
+    this.put(withList(current, 'pinned', next))
+  }
+
+  /**
+   * Sets the agent's pins to `models`, in their order, or clears them with none. Throws when the
+   * agent has no options kept, or when they are more than `MAX_PINNED_MODELS`.
+   */
+  setPinned(agentId: AgentId, models: readonly string[]): void {
+    const current = this.byAgent.get(agentId)
+    if (!current) throw notFound(t('agent.noModelsKept', { agent: agentId }))
+    if (models.length > MAX_PINNED_MODELS) {
+      throw new HostError('conflict', t('agent.pinsFull', { count: MAX_PINNED_MODELS }))
+    }
+    this.put(withList(current, 'pinned', [...new Set(models)]))
+  }
+
+  /** A session of the agent with these options is used, so its model leads the recent ones. */
+  used(agentId: AgentId, config: readonly ConfigOption[]): void {
+    const current = this.byAgent.get(agentId)
+    const model = modelInUse(config)
+    if (current && model) this.put(withRecent(current, model))
+  }
+
+  private put(next: AgentOptions): void {
+    const before = this.byAgent.get(next.agentId)
+    this.byAgent.set(next.agentId, next)
+    if (before && contentOf(before) === contentOf(next)) return
+    this.saveFile()
+    this.deps.changed(next)
+  }
+
+  private saveFile(): void {
+    this.deps.file.save({
+      version: 1,
+      agents: Object.fromEntries(this.byAgent),
+      ...(this.fingerprints.size > 0
+        ? { configFingerprints: Object.fromEntries(this.fingerprints) }
+        : {}),
+    })
+  }
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)()
+  }
+}
+
+// Everything but the time it was seen, which alone is no reason to write or send.
+const contentOf = (o: AgentOptions): string =>
+  JSON.stringify([
+    o.config,
+    o.levels,
+    o.noLevels ?? [],
+    o.remembered,
+    o.defaults ?? {},
+    o.provisional === true,
+    o.pinned ?? [],
+    o.recent ?? [],
+  ])
+
+/**
+ * The model a session's options are on, as its model menu lists it: a choice shown as another
+ * counts as that one, as Claude Code's Default does as the model it stands for.
+ */
+export function modelInUse(config: readonly ConfigOption[]): string | null {
+  const option = config.find((o) => o.category === 'model' && o.type === 'select')
+  if (!option || typeof option.value !== 'string') return null
+  return option.choices?.find((c) => c.value === option.value)?.shownAs ?? option.value
+}
+
+/** The entry with `model` first among its recent models. */
+function withRecent(entry: AgentOptions, model: string): AgentOptions {
+  if (entry.recent?.[0] === model) return entry
+  const recent = [model, ...(entry.recent ?? []).filter((value) => value !== model)]
+  return withList(entry, 'recent', recent.slice(0, MAX_RECENT_MODELS))
+}
+
+/** The entry with `list` set to `values`, or without it when they are none. */
+function withList(entry: AgentOptions, list: 'pinned' | 'recent', values: string[]): AgentOptions {
+  const next = { ...entry }
+  if (values.length > 0) next[list] = values
+  else delete next[list]
+  return next
+}
+
+function withDefaults(
+  defaults: Record<string, Record<string, string | boolean>>,
+  folderKey: string,
+  config: readonly ConfigOption[],
+): Record<string, Record<string, string | boolean>> {
+  const next = { ...defaults }
+  // The folder seen last goes to the end, so the oldest are dropped first.
+  delete next[folderKey]
+  next[folderKey] = Object.fromEntries(
+    config.filter((o) => FOLDER_DEFAULT_CATEGORIES.has(o.category)).map((o) => [o.id, o.value]),
+  )
+  const keys = Object.keys(next)
+  for (const key of keys.slice(0, Math.max(0, keys.length - MAX_FOLDERS))) delete next[key]
+  return next
+}
+
+/** The cached options with the model lists of `seen`, keeping each cached value it still offers. */
+function withModels(
+  cached: readonly ConfigOption[],
+  seen: readonly ConfigOption[],
+): ConfigOption[] {
+  return cached.map((option) => {
+    if (option.category !== 'model') return option
+    const fresh = seen.find((o) => o.id === option.id && o.type === option.type)
+    if (!fresh) return option
+    return { ...fresh, value: isValueOf(fresh, option.value) ? option.value : fresh.value }
+  })
+}
+
+/**
+ * `own` with the model lists `fresh` gives, each option keeping its value even when the agent no
+ * longer lists it, and the models it newly lists. Null when no list changed.
+ */
+export function withFreshModels(
+  own: readonly ConfigOption[],
+  fresh: readonly ConfigOption[],
+): { config: ConfigOption[]; added: string[] } | null {
+  const added: string[] = []
+  let changed = false
+  const config = own.map((option) => {
+    if (option.category !== 'model' || option.type !== 'select' || !option.choices) return option
+    const seen = fresh.find((o) => o.id === option.id && o.type === 'select')
+    if (!seen?.choices || seen.choices.length === 0) return option
+    const kept = seen.choices.some((c) => c.value === option.value)
+      ? []
+      : option.choices.filter((c) => c.value === option.value)
+    const choices = [...seen.choices, ...kept]
+    if (JSON.stringify(choices) === JSON.stringify(option.choices)) return option
+    const before = new Set(option.choices.map((c) => c.value))
+    added.push(...choices.filter((c) => !before.has(c.value)).map((c) => c.value))
+    changed = true
+    return { ...option, choices }
+  })
+  return changed ? { config, added } : null
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+const CATEGORIES: readonly string[] = ['mode', 'model', 'model_config', 'thought_level', 'other']
+
+function optionOf(value: unknown): ConfigOption | null {
+  if (!isRecord(value)) return null
+  const { id, name, description, category, type, choices, idleOnly, defaultValue, indicator } =
+    value
+  const v = value.value
+  if (typeof id !== 'string' || typeof name !== 'string') return null
+  if (typeof category !== 'string' || !CATEGORIES.includes(category)) return null
+  if (type !== 'select' && type !== 'boolean') return null
+  const inherits = typeof defaultValue === 'boolean' || defaultValue === null
+  if (
+    type === 'select'
+      ? typeof v !== 'string'
+      : typeof v !== 'boolean' && !(v === 'default' && inherits)
+  )
+    return null
+  const option: ConfigOption = {
+    id,
+    name,
+    category: category as ConfigOption['category'],
+    type,
+    value: v as string | boolean,
+  }
+  if (typeof description === 'string') option.description = description
+  if (idleOnly === true) option.idleOnly = true
+  if (type === 'boolean' && inherits) option.defaultValue = defaultValue
+  if (indicator === true) option.indicator = true
+  if (Array.isArray(choices)) {
+    option.choices = choices.flatMap((c) => {
+      if (!isRecord(c) || typeof c.value !== 'string' || typeof c.name !== 'string') return []
+      return [
+        {
+          value: c.value,
+          name: c.name,
+          ...(typeof c.description === 'string' ? { description: c.description } : {}),
+          ...(typeof c.group === 'string' ? { group: c.group } : {}),
+          ...(c.older === true ? { older: true as const } : {}),
+          ...(typeof c.shownAs === 'string' ? { shownAs: c.shownAs } : {}),
+          ...(typeof c.modelId === 'string' ? { modelId: c.modelId } : {}),
+        },
+      ]
+    })
+  }
+  return option
+}
+
+/** A kept list of model values: strings only, each once, at most `max` of them. */
+function modelList(value: unknown, max: number): string[] {
+  if (!Array.isArray(value)) return []
+  const values = value.filter((v): v is string => typeof v === 'string' && v.length > 0)
+  return [...new Set(values)].slice(0, max)
+}
+
+// A cache of what the agents offered: an entry that does not parse is dropped, not the file.
+export function parseAgentOptionsFile(data: Record<string, unknown>): AgentOptionsFile | string {
+  if (!isRecord(data.agents)) return 'agents is not an object'
+  const agents: AgentOptionsFile['agents'] = {}
+  for (const agentId of Object.keys(data.agents).filter(isAgentId)) {
+    const entry = data.agents[agentId]
+    if (!isRecord(entry) || !Array.isArray(entry.config)) continue
+    const config = entry.config.map(optionOf).filter((o): o is ConfigOption => o !== null)
+    if (config.length === 0) continue
+    const levels: Record<string, ConfigOption> = {}
+    if (isRecord(entry.levels)) {
+      for (const [model, option] of Object.entries(entry.levels)) {
+        const level = optionOf(option)
+        if (level) levels[model] = level
+      }
+    }
+    const remembered: Record<string, string | boolean> = {}
+    if (isRecord(entry.remembered)) {
+      for (const [id, v] of Object.entries(entry.remembered)) {
+        if (typeof v === 'string' || typeof v === 'boolean') remembered[id] = v
+      }
+    }
+    const observedAt = typeof entry.observedAt === 'number' ? entry.observedAt : 0
+    const defaults: Record<string, Record<string, string | boolean>> = {}
+    if (isRecord(entry.defaults)) {
+      for (const [folder, values] of Object.entries(entry.defaults)) {
+        if (!isRecord(values)) continue
+        const kept: Record<string, string | boolean> = {}
+        for (const [id, v] of Object.entries(values)) {
+          if (typeof v === 'string' || typeof v === 'boolean') kept[id] = v
+        }
+        defaults[folder] = kept
+      }
+    }
+    const pinned = modelList(entry.pinned, MAX_PINNED_MODELS)
+    const recent = modelList(entry.recent, MAX_RECENT_MODELS)
+    // 剔除已出现在 levels 中的模型，保持持久化数据一致。
+    const noLevels = modelList(entry.noLevels, MAX_LEVELS).filter((m) => !(m in levels))
+    agents[agentId] = {
+      agentId,
+      config,
+      levels,
+      ...(noLevels.length > 0 ? { noLevels } : {}),
+      remembered,
+      ...(Object.keys(defaults).length > 0 ? { defaults } : {}),
+      observedAt,
+      ...(entry.provisional === true ? { provisional: true } : {}),
+      ...(pinned.length > 0 ? { pinned } : {}),
+      ...(recent.length > 0 ? { recent } : {}),
+    }
+  }
+  const configFingerprints: Partial<Record<AgentId, string>> = {}
+  if (isRecord(data.configFingerprints)) {
+    for (const agentId of Object.keys(data.configFingerprints).filter(isAgentId)) {
+      const value = data.configFingerprints[agentId]
+      if (typeof value === 'string' && value.length > 0) configFingerprints[agentId] = value
+    }
+  }
+  return {
+    version: 1,
+    agents,
+    ...(Object.keys(configFingerprints).length > 0 ? { configFingerprints } : {}),
+  }
+}
+
+export function agentOptionsFile(userDataPath: string, log: LogFn): JsonFile<AgentOptionsFile> {
+  return new JsonFile<AgentOptionsFile>({
+    file: path.join(userDataPath, 'state', 'agent-options.json'),
+    version: 1,
+    migrations: {},
+    parse: parseAgentOptionsFile,
+    empty: () => ({ version: 1, agents: {} }),
+    log,
+  })
+}

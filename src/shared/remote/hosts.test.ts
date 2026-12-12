@@ -1,0 +1,429 @@
+import { describe, expect, it } from 'vitest'
+import {
+  diffHostDisplayNames,
+  foldedHost,
+  hostDisplayName,
+  MAX_HOST_ALIASES,
+  mergeHostAliases,
+  normalizeHostDisplayName,
+  parseHostPairingState,
+  parseIdentityFile,
+  parseHostStatus,
+  parseKnownHost,
+  parseSshAddress,
+  parseSshManageResult,
+  parseSshPort,
+  resolveHostDisplayLabel,
+  sameSshAddress,
+  type KnownHost,
+} from './hosts'
+
+describe('parseSshPort', () => {
+  it('takes a whole number from 1 to 65535', () => {
+    expect(parseSshPort(22)).toBe(22)
+    expect(parseSshPort(65535)).toBe(65535)
+    for (const port of [0, 65536, 22.5, -1, '22', null, Number.NaN]) {
+      expect(parseSshPort(port)).toBeNull()
+    }
+  })
+})
+
+describe('parseIdentityFile', () => {
+  it('takes an absolute path on POSIX or Windows', () => {
+    expect(parseIdentityFile('/Users/lin/.ssh/id_ed25519')).toBe('/Users/lin/.ssh/id_ed25519')
+    expect(parseIdentityFile('/home/lin/keys/my key')).toBe('/home/lin/keys/my key')
+    expect(parseIdentityFile('C:\\Users\\lin\\.ssh\\id_rsa')).toBe('C:\\Users\\lin\\.ssh\\id_rsa')
+    expect(parseIdentityFile('c:/keys/id')).toBe('c:/keys/id')
+    expect(parseIdentityFile('\\\\server\\share\\id')).toBe('\\\\server\\share\\id')
+  })
+
+  it('refuses relative paths, options, control characters and long paths', () => {
+    for (const file of [
+      '',
+      'id_rsa',
+      '~/.ssh/id_rsa',
+      '-oProxyCommand=x',
+      'C:id_rsa',
+      '/keys/id\nHost *',
+      '/keys/\u0000id',
+      `/${'a'.repeat(1024)}`,
+      42,
+      null,
+    ]) {
+      expect(parseIdentityFile(file)).toBeNull()
+    }
+    expect(parseIdentityFile(`/${'a'.repeat(1023)}`)).not.toBeNull()
+  })
+})
+
+describe('parseSshAddress', () => {
+  it('takes a target with each option absent or valid', () => {
+    expect(parseSshAddress({ target: ' lin@dev-box ' })).toEqual({ target: 'lin@dev-box' })
+    expect(
+      parseSshAddress({ target: 'lin@10.0.0.12', sshPort: 2222, identityFile: '/k/id' }),
+    ).toEqual({ target: 'lin@10.0.0.12', sshPort: 2222, identityFile: '/k/id' })
+  })
+
+  it('refuses a bad target or a bad option', () => {
+    for (const value of [
+      null,
+      'lin@dev-box',
+      { target: '-oProxyCommand=x' },
+      { target: 'dev box' },
+      { target: 'dev', sshPort: 0 },
+      { target: 'dev', sshPort: '22' },
+      { target: 'dev', sshPort: null },
+      { target: 'dev', identityFile: 'id_rsa' },
+      { target: 'dev', identityFile: null },
+    ]) {
+      expect(parseSshAddress(value)).toBeNull()
+    }
+  })
+})
+
+describe('sameSshAddress', () => {
+  it('matches the target and the port, whichever key file logs in', () => {
+    expect(sameSshAddress({ target: 'dev' }, { target: 'dev', identityFile: '/k/id' })).toBe(true)
+    expect(sameSshAddress({ target: 'dev' }, { target: 'dev', sshPort: 2222 })).toBe(false)
+    expect(sameSshAddress({ target: 'dev' }, { target: 'lab' })).toBe(false)
+  })
+})
+
+describe('parseKnownHost with an SSH route', () => {
+  const host: KnownHost = {
+    id: '0123456789abcdef0123456789abcdef',
+    publicKey: 'AAAA',
+    name: 'Dev box',
+    platform: 'linux',
+    version: '0.1.10',
+    addresses: [],
+    deviceName: 'Mac',
+    addedAt: 1,
+    lastOnlineAt: null,
+    removed: false,
+  }
+
+  it('keeps the port and the key file a machine typed by hand was added with', () => {
+    const ssh = { target: 'lin@10.0.0.12', port: 47821, sshPort: 2222, identityFile: '/k/id' }
+    expect(parseKnownHost({ ...host, ssh })).toEqual({ ...host, ssh })
+    expect(parseKnownHost({ ...host, ssh: { target: 'dev', port: 47821 } })).toEqual({
+      ...host,
+      ssh: { target: 'dev', port: 47821 },
+    })
+  })
+
+  it('refuses a route with a bad port, key file or untrimmed target', () => {
+    for (const ssh of [
+      { target: 'dev', port: 47821, sshPort: 70000 },
+      { target: 'dev', port: 47821, identityFile: 'relative' },
+      { target: ' dev', port: 47821 },
+      { target: 'dev', port: 0 },
+    ]) {
+      expect(parseKnownHost({ ...host, ssh })).toBeNull()
+    }
+  })
+
+  it('keeps valid clientId and prior-name aliases, and rejects malformed ones', () => {
+    const family = '550e8400-e29b-41d4-a716-446655440000'
+    expect(
+      parseKnownHost({
+        ...host,
+        name: 'mini',
+        clientId: family,
+        aliases: ['Miyuu-mini.local', 'mini', 'miyuu-mini.local'],
+      }),
+    ).toEqual({
+      ...host,
+      name: 'mini',
+      clientId: family,
+      aliases: ['Miyuu-mini.local'],
+    })
+    expect(parseKnownHost({ ...host, clientId: 'bad id' })).toBeNull()
+    expect(parseKnownHost({ ...host, aliases: ['ok', 'bad\u0007name'] })).toBeNull()
+    expect(
+      parseKnownHost({
+        ...host,
+        aliases: Array.from({ length: MAX_HOST_ALIASES + 1 }, (_, i) => `old-${i}`),
+      }),
+    ).toBeNull()
+  })
+
+  it('keeps a valid custom displayName and rejects malformed ones', () => {
+    expect(parseKnownHost({ ...host, displayName: 'WSL Ubuntu' })).toEqual({
+      ...host,
+      displayName: 'WSL Ubuntu',
+    })
+    for (const bad of [
+      '',
+      '   ',
+      ' leading',
+      'trailing ',
+      'bad\u0007name',
+      'bad\u007fname',
+      'a'.repeat(65),
+      123,
+      null,
+    ]) {
+      expect(parseKnownHost({ ...host, displayName: bad })).toBeNull()
+    }
+  })
+
+  it('keeps a valid per-host relayRoute and rejects unknown values while keeping omitted backward compatible', () => {
+    expect(parseKnownHost(host)).toEqual(host)
+    for (const relayRoute of ['auto', 'own', 'official'] as const) {
+      expect(parseKnownHost({ ...host, relayRoute })).toEqual({ ...host, relayRoute })
+    }
+    for (const bad of ['', 'direct', 'kettu', 'main', 123, null]) {
+      expect(parseKnownHost({ ...host, relayRoute: bad })).toBeNull()
+    }
+  })
+})
+
+describe('hostDisplayName and normalizeHostDisplayName', () => {
+  it('prefers displayName when set and falls back to hostname when absent', () => {
+    expect(hostDisplayName({ name: 'SuGerady', displayName: 'WSL Ubuntu' })).toBe('WSL Ubuntu')
+    expect(hostDisplayName({ name: 'SuGerady' })).toBe('SuGerady')
+    expect(hostDisplayName({ name: 'SuGerady', displayName: undefined })).toBe('SuGerady')
+  })
+
+  it('trims, strips control chars, caps length, and returns null for blank input', () => {
+    expect(normalizeHostDisplayName('  WSL\u0007 Ubuntu  ')).toBe('WSL Ubuntu')
+    expect(normalizeHostDisplayName('   ')).toBeNull()
+    expect(normalizeHostDisplayName('')).toBeNull()
+    expect(normalizeHostDisplayName(null)).toBeNull()
+    expect(normalizeHostDisplayName('x'.repeat(80))).toBe('x'.repeat(64))
+  })
+})
+
+describe('resolveHostDisplayLabel and diffHostDisplayNames', () => {
+  const HOST_A = 'a'.repeat(32)
+  const HOST_B = 'b'.repeat(32)
+
+  it('prefers live paired host displayName over stale fallback and updates when alias is cleared', () => {
+    const renamed = {
+      self: { name: 'MacBook' },
+      hosts: [{ id: HOST_A, name: 'mac', displayName: 'wcc-dev' }],
+      kept: [{ id: HOST_A, name: 'mac' }],
+    }
+    expect(resolveHostDisplayLabel(renamed, HOST_A, 'mac')).toBe('wcc-dev')
+
+    const cleared = {
+      self: { name: 'MacBook' },
+      hosts: [{ id: HOST_A, name: 'mac' }],
+      kept: [{ id: HOST_A, name: 'wcc-dev' }],
+    }
+    expect(resolveHostDisplayLabel(cleared, HOST_A, 'wcc-dev')).toBe('mac')
+  })
+
+  it('resolves local self name and remote-hosted Bot selfTarget via homeHostId', () => {
+    const source = {
+      self: { name: 'Studio Mac' },
+      hosts: [
+        { id: HOST_A, name: 'mac', displayName: 'wcc-dev' },
+        { id: HOST_B, name: 'gpu-1', displayName: 'GPU Box' },
+      ],
+    }
+    // Local Bot (homeHostId = null): hostId = null resolves local self.name.
+    expect(resolveHostDisplayLabel(source, null, 'Old Local')).toBe('Studio Mac')
+    // Remote-hosted Bot on HOST_A: its selfTarget (hostId = null) resolves HOST_A's live displayName.
+    expect(resolveHostDisplayLabel(source, null, 'mac', HOST_A)).toBe('wcc-dev')
+    // Remote-hosted Bot targeting another locally known paired host resolves that host's displayName.
+    expect(resolveHostDisplayLabel(source, HOST_B, 'gpu-1', HOST_A)).toBe('GPU Box')
+    // Unknown remote target falls back cleanly to the reported fallback name.
+    expect(resolveHostDisplayLabel(source, 'c'.repeat(32), 'other-box', HOST_A)).toBe('other-box')
+    // Undefined hostId (e.g. SSH endpoint or legacy ask without hostId) preserves fallback untouched.
+    expect(resolveHostDisplayLabel(source, undefined, 'deploy@prod.example.com', HOST_A)).toBe(
+      'deploy@prod.example.com',
+    )
+    expect(resolveHostDisplayLabel(source, undefined, 'deploy@prod.example.com', null)).toBe(
+      'deploy@prod.example.com',
+    )
+  })
+
+  it('uses kept cache only before live hosts load and falls back cleanly when removed or empty', () => {
+    const booting = {
+      self: null,
+      hosts: null,
+      kept: [{ id: HOST_A, name: 'wcc-dev' }],
+    }
+    expect(resolveHostDisplayLabel(booting, HOST_A, 'mac')).toBe('wcc-dev')
+    expect(resolveHostDisplayLabel(booting, null, 'This computer')).toBe('This computer')
+
+    // Once live hosts have loaded, removed hosts must not resurrect from stale kept cache.
+    const removed = {
+      self: { name: 'Studio Mac' },
+      hosts: [],
+      kept: [{ id: HOST_A, name: 'stale-kept' }],
+    }
+    expect(resolveHostDisplayLabel(removed, HOST_A, 'fallback-host')).toBe('fallback-host')
+    expect(resolveHostDisplayLabel(removed, HOST_A, '   ')).toBe('')
+  })
+
+  it('diffs host display names and reports only existing hosts whose effective name changed', () => {
+    const previous = new Map<string, string>([
+      [HOST_A, 'mac'],
+      [HOST_B, 'GPU Box'],
+    ])
+    const current = [
+      { id: HOST_A, name: 'mac', displayName: 'wcc-dev' },
+      { id: HOST_B, name: 'gpu-1', displayName: 'GPU Box' },
+      { id: 'c'.repeat(32), name: 'newly-added' },
+    ]
+    expect(diffHostDisplayNames(previous, current)).toEqual([
+      { hostId: HOST_A, hostName: 'wcc-dev' },
+    ])
+  })
+})
+
+describe('mergeHostAliases', () => {
+  it('deduplicates case-insensitively, drops the current name and caps to MAX_HOST_ALIASES', () => {
+    expect(mergeHostAliases('mini', undefined, ['mini', 'MINI', ''])).toBeUndefined()
+    expect(
+      mergeHostAliases('mini', ['old-1', 'Miyuu-mini.local'], ['Miyuu-mini.local', 'mini']),
+    ).toEqual(['Miyuu-mini.local', 'old-1'])
+    const many = Array.from({ length: MAX_HOST_ALIASES + 4 }, (_, i) => `old-${i}`)
+    expect(mergeHostAliases('current', many, ['newest'])).toEqual([
+      'newest',
+      ...many.slice(0, MAX_HOST_ALIASES - 1),
+    ])
+  })
+})
+
+describe('parseHostStatus', () => {
+  const host = {
+    id: '0123456789abcdef0123456789abcdef',
+    publicKey: 'AAAA',
+    name: 'Studio',
+    platform: 'darwin',
+    version: '0.1.20',
+    addresses: [],
+    deviceName: 'Mac',
+    addedAt: 1,
+    lastOnlineAt: null,
+    removed: false,
+  }
+  const connection = (value: unknown) => parseHostStatus({ ...host, connection: value })?.connection
+
+  it('keeps that a host is online through its owner’s relay', () => {
+    expect(connection({ state: 'online', relay: 'https://relay.example.com', own: true })).toEqual({
+      state: 'online',
+      relay: 'https://relay.example.com',
+      own: true,
+    })
+    expect(connection({ state: 'online', relay: 'https://relay.kettu.sh' })).toEqual({
+      state: 'online',
+      relay: 'https://relay.kettu.sh',
+    })
+    expect(connection({ state: 'online', relay: 'https://relay.kettu.sh', own: 'yes' })).toEqual({
+      state: 'online',
+      relay: 'https://relay.kettu.sh',
+    })
+  })
+
+  it('keeps the relay region a host is reached through', () => {
+    const relay = 'https://relay.kettu.sh'
+    expect(connection({ state: 'online', relay, region: 'Tokyo' })).toEqual({
+      state: 'online',
+      relay,
+      region: 'Tokyo',
+    })
+    for (const region of ['', 'x'.repeat(65), 'Tokyo\nHong Kong', 'Tokyo\u0085', 42]) {
+      expect(connection({ state: 'online', relay, region })).toEqual({ state: 'online', relay })
+    }
+  })
+
+  it('keeps valid welcome features on online connections and drops malformed ones', () => {
+    const relay = 'https://relay.kettu.sh'
+    expect(
+      connection({
+        state: 'online',
+        relay,
+        features: ['load', 'session-scope', 'load', '', 'bad\nfeat', 123],
+      }),
+    ).toEqual({
+      state: 'online',
+      relay,
+      features: ['load', 'session-scope'],
+    })
+    expect(connection({ state: 'online', relay, features: [] })).toEqual({
+      state: 'online',
+      relay,
+    })
+  })
+})
+
+describe('foldedHost', () => {
+  it("folds a host of another account than this computer's, and one that turned it away", () => {
+    expect(foldedHost({ account: 'acc_b' }, 'acc_a')).toBe(true)
+    expect(foldedHost({ account: 'acc_a' }, 'acc_a')).toBe(false)
+    expect(foldedHost({ account: null }, 'acc_a')).toBe(false)
+    expect(foldedHost({}, 'acc_a')).toBe(false)
+    expect(foldedHost({ account: null, otherAccount: 'acc_a' }, 'acc_a')).toBe(true)
+    expect(foldedHost({ account: null, otherAccount: 'acc_a' }, 'acc_c')).toBe(false)
+  })
+
+  it('folds nothing while this computer is signed in to no account', () => {
+    expect(foldedHost({ account: 'acc_b' }, null)).toBe(false)
+    expect(foldedHost({ account: 'acc_b', otherAccount: 'acc_a' }, null)).toBe(false)
+  })
+})
+
+describe('parseHostPairingState', () => {
+  const host = {
+    id: '0123456789abcdef0123456789abcdef',
+    publicKey: 'AAAA',
+    name: 'Studio',
+    platform: 'darwin',
+    version: '0.1.25',
+    addresses: [],
+    deviceName: 'Mac',
+    addedAt: 1,
+    lastOnlineAt: null,
+    removed: false,
+    connection: { state: 'online', relay: 'https://relay.example.com', own: true },
+  }
+
+  it('keeps updated: true on an added state and drops non-boolean values', () => {
+    expect(parseHostPairingState({ state: 'added', host, updated: true })).toMatchObject({
+      state: 'added',
+      updated: true,
+    })
+    expect(parseHostPairingState({ state: 'added', host, updated: 'yes' })).not.toHaveProperty(
+      'updated',
+    )
+  })
+
+  it('accepts other_host as a pairing failure reason', () => {
+    expect(parseHostPairingState({ state: 'failed', reason: 'other_host' })).toEqual({
+      state: 'failed',
+      reason: 'other_host',
+    })
+  })
+
+  it('accepts confirm with or without a valid 6-digit verification code and rejects malformed codes', () => {
+    expect(parseHostPairingState({ state: 'confirm' })).toEqual({ state: 'confirm' })
+    expect(parseHostPairingState({ state: 'confirm', code: '098632' })).toEqual({
+      state: 'confirm',
+      code: '098632',
+    })
+    for (const bad of ['12345', '1234567', 'abcdef', 123456, null]) {
+      expect(parseHostPairingState({ state: 'confirm', code: bad })).toBeNull()
+    }
+  })
+})
+
+describe('parseSshManageResult', () => {
+  it('accepts update_foreground and rejects unknown failure reasons', () => {
+    expect(parseSshManageResult({ ok: true })).toEqual({ ok: true })
+    expect(parseSshManageResult({ ok: false, reason: 'update_foreground' })).toEqual({
+      ok: false,
+      reason: 'update_foreground',
+    })
+    expect(parseSshManageResult({ ok: false, reason: 'ssh_install', detail: 'failed' })).toEqual({
+      ok: false,
+      reason: 'ssh_install',
+      detail: 'failed',
+    })
+    expect(parseSshManageResult({ ok: false, reason: 'not_a_reason' })).toBeNull()
+  })
+})

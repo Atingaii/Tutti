@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest'
+import { parsePortDevice } from './device'
+import { hello } from './link'
+import { parseClosing, parseHello, parseWelcome, STRUCTURED_DIFF_FEATURE } from './protocol'
+
+const HELLO = {
+  type: 'hello',
+  protocol: { min: 1, max: 4 },
+  client: { kind: 'ios', version: '1.0.0', platform: 'iOS 26.1' },
+}
+
+const WELCOME = {
+  type: 'welcome',
+  protocol: 4,
+  host: { name: 'Studio', platform: 'darwin', version: '1.0.0' },
+  features: [],
+  role: 'owner',
+  device: { id: '0123456789abcdef0123456789abcdef', name: 'Phone' },
+  terminal: false,
+  addresses: [],
+}
+
+describe("a hello's account", () => {
+  it('is kept when it is one, and absent when the device is signed in to none', () => {
+    expect(parseHello({ ...HELLO, account: 'acc_01J9' })?.account).toBe('acc_01J9')
+    expect(parseHello(HELLO)).not.toHaveProperty('account')
+  })
+
+  it('makes the hello invalid when it is not one', () => {
+    for (const account of ['', 'x'.repeat(129), 'a\nb', 'a\u0000b', 42, null, {}]) {
+      expect(parseHello({ ...HELLO, account })).toBeNull()
+    }
+    expect(parseHello({ ...HELLO, account: 'x'.repeat(128) })?.account).toHaveLength(128)
+  })
+})
+
+describe("a welcome's account", () => {
+  it("is the host's, and reads as none when it is not one", () => {
+    expect(parseWelcome({ ...WELCOME, account: 'acc_01J9' })?.account).toBe('acc_01J9')
+    expect(parseWelcome(WELCOME)).not.toHaveProperty('account')
+    expect(parseWelcome({ ...WELCOME, account: 'a\u0007b' })).not.toHaveProperty('account')
+  })
+
+  it('keeps optional clientId and host.systemName when valid, ignoring invalid ones', () => {
+    const family = '550e8400-e29b-41d4-a716-446655440000'
+    const parsed = parseWelcome({
+      ...WELCOME,
+      host: { ...WELCOME.host, systemName: 'Miyuu-mini.local' },
+      account: 'acc_01J9',
+      clientId: family,
+    })
+    expect(parsed?.clientId).toBe(family)
+    expect(parsed?.host.systemName).toBe('Miyuu-mini.local')
+
+    // clientId is ignored without an account or when malformed, without rejecting the welcome.
+    expect(parseWelcome({ ...WELCOME, clientId: family })).not.toHaveProperty('clientId')
+    expect(
+      parseWelcome({ ...WELCOME, account: 'acc_01J9', clientId: 'bad id' }),
+    ).not.toHaveProperty('clientId')
+    expect(
+      parseWelcome({ ...WELCOME, host: { ...WELCOME.host, systemName: '' } })?.host,
+    ).not.toHaveProperty('systemName')
+  })
+})
+
+describe('the closing for another account', () => {
+  it('is one a device reads', () => {
+    expect(parseClosing({ type: 'closing', reason: 'other_account' })).toEqual({
+      type: 'closing',
+      reason: 'other_account',
+    })
+  })
+})
+
+describe('structured-diff feature negotiation', () => {
+  it('preserves structured-diff in hello, welcome, web link hello, and PortDevice parsing', () => {
+    const parsedHello = parseHello({ ...HELLO, features: [STRUCTURED_DIFF_FEATURE] })
+    expect(parsedHello?.features).toEqual([STRUCTURED_DIFF_FEATURE])
+
+    const parsedWelcome = parseWelcome({ ...WELCOME, features: [STRUCTURED_DIFF_FEATURE] })
+    expect(parsedWelcome?.features).toEqual([STRUCTURED_DIFF_FEATURE])
+
+    const webHello = hello({ kind: 'web', version: '1.0.0', platform: 'macOS' })
+    expect(webHello.features).toContain(STRUCTURED_DIFF_FEATURE)
+
+    const id = '0123456789abcdef0123456789abcdef'
+    expect(parsePortDevice({ id, name: 'Web', structuredDiff: true })).toEqual({
+      id,
+      name: 'Web',
+      structuredDiff: true,
+    })
+    expect(parsePortDevice({ id, name: 'Legacy', structuredDiff: 'yes' })).toEqual({
+      id,
+      name: 'Legacy',
+    })
+  })
+})

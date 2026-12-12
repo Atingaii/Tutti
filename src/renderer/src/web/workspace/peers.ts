@@ -1,0 +1,305 @@
+import type { HostEvent } from '@shared/agent-host'
+import { isOtherHostMethod, type HostSessionChange } from '@shared/host-sessions'
+import type { KettuApi } from '@shared/ipc'
+import { deviceId } from '@shared/remote/device'
+import type { HostsStatus, HostStatus } from '@shared/remote/hosts'
+import { hello, HostLink, retryDelay, type Dial } from '@shared/remote/link'
+import type { KeyPair } from '@shared/remote/noise'
+import { BACKGROUND_PACE_MS, type Hello } from '@shared/remote/protocol'
+import { decodeRelayBytes } from '@shared/remote/relay'
+import { dialRelay } from '@shared/remote/relay-device'
+import { webSocketTransport } from '@shared/remote/websocket-transport'
+import { workspaceRelayAddress } from '@shared/remote/workspace'
+import type { TerminalEvent } from '@shared/terminal-host'
+import { computerLabels, type WorkspaceMachine, type WorkspaceSnapshot } from './api'
+import type { WorkspaceSession } from './session'
+
+const ROSTER_GRACE_MS = 12_000
+const RELAY_TIMEOUT_MS = 15_000
+
+export function workspaceDial(
+  session: WorkspaceSession,
+  machine: WorkspaceMachine,
+  signal: AbortSignal,
+  welcomed: () => boolean,
+): Dial {
+  const origin = location.origin
+  let firstJoin: number | undefined
+  return async () => {
+    // A freshly registered browser may reach a computer before its next roster refresh.
+    if (!welcomed() && firstJoin !== undefined) {
+      const wait = ROSTER_GRACE_MS - (performance.now() - firstJoin)
+      if (wait > 0) await new Promise<void>((resolve) => window.setTimeout(resolve, wait))
+    }
+    signal.throwIfAborted()
+    let socket: WebSocket | undefined
+    const joined = await dialRelay({
+      relays: [origin],
+      id: machine.relayId,
+      token: await session.relayToken(),
+      openSocket: (url) => (socket = new WebSocket(workspaceRelayAddress(origin, url))),
+      timeoutMs: RELAY_TIMEOUT_MS,
+      drained: () => socket?.close(),
+      signal,
+    })
+    if (joined.kind === 'forbidden') session.forgetRelayToken()
+    if (signal.aborted) socket?.close()
+    signal.throwIfAborted()
+    if (joined.kind !== 'joined') throw new Error(`Could not reach the computer: ${joined.kind}`)
+    firstJoin ??= performance.now()
+    return webSocketTransport(joined.socket, true)
+  }
+}
+
+type HostApi = KettuApi['hosts']
+type Peer = {
+  machine: WorkspaceMachine
+  link: HostLink
+  abort: AbortController
+  status: HostStatus
+}
+
+// Bridge the account's other computers to the same per-host requests, path mapping and
+// session store used by the desktop client. Only the account roster can introduce a link.
+export function workspacePeers(
+  primary: WorkspaceMachine,
+  session: WorkspaceSession,
+  key: KeyPair,
+  client: Hello['client'],
+  account: string,
+  signal: AbortSignal,
+) {
+  const peers = new Map<string, Peer>()
+  const changed = new Set<Parameters<HostApi['onChanged']>[0]>()
+  const sessions = new Set<Parameters<HostApi['onSession']>[0]>()
+  let self: HostsStatus['self'] = { name: primary.name, platform: 'linux', version: '', model: '' }
+  let label = primary.name
+  const status = (): HostsStatus => ({
+    self,
+    hosts: Array.from(peers.values(), (p) => p.status),
+    plainTextKey: false,
+    keyFailed: false,
+  })
+  function publish() {
+    const value = status()
+    for (const notify of changed) notify(value)
+  }
+  function send(id: string, change: HostSessionChange) {
+    for (const notify of sessions) notify(id, change)
+  }
+  function drop(id: string, peer: Peer) {
+    peers.delete(id)
+    peer.abort.abort()
+    peer.link.stop()
+    if (peer.status.connection.state === 'online') send(id, { kind: 'closed' })
+  }
+
+  function connect(id: string, machine: WorkspaceMachine, name: string) {
+    const abort = new AbortController()
+    const hostKey = decodeRelayBytes(machine.hostKey)!
+    let welcomed = false
+    const dial = workspaceDial(session, machine, abort.signal, () => welcomed)
+    const link = new HostLink({
+      dial,
+      routes: () => [{ key: 'host', relay: true, dial }],
+      hostKey,
+      key,
+      hello: hello(client, undefined, account),
+      retryDelay(failures) {
+        // HostLink stays in its initial connecting state until its first welcome.
+        if (!abort.signal.aborted && peer.status.connection.state === 'connecting') {
+          peer.status = { ...peer.status, connection: { state: 'offline' } }
+          publish()
+        }
+        return retryDelay(failures)
+      },
+      visible: () => document.visibilityState === 'visible',
+    })
+    const peer: Peer = {
+      machine,
+      link,
+      abort,
+      status: {
+        id,
+        publicKey: btoa(String.fromCharCode(...hostKey)),
+        name,
+        platform: 'linux',
+        version: '',
+        addresses: [],
+        deviceName: '',
+        addedAt: Date.now(),
+        lastOnlineAt: null,
+        removed: false,
+        account,
+        clientId: machine.id,
+        connection: { state: 'connecting' },
+      },
+    }
+    peers.set(id, peer)
+    const online = () => peers.get(id) === peer && peer.status.connection.state === 'online'
+    link.onState((state) => {
+      if (abort.signal.aborted || state.kind === 'connecting') return
+      const wasOnline = online()
+      if (state.kind === 'connected') {
+        const { welcome } = state
+        if (welcome.account !== account || welcome.clientId !== machine.id) {
+          drop(id, peer)
+          publish()
+          return
+        }
+        welcomed = true
+        peer.status = {
+          ...peer.status,
+          platform: welcome.host.platform,
+          version: welcome.host.version,
+          lastOnlineAt: Date.now(),
+          deviceName: welcome.device.name,
+          connection: {
+            state: 'online',
+            relay: location.origin,
+            own: true,
+            features: welcome.features,
+            ...(welcome.terminal ? { terminal: true } : {}),
+          },
+        }
+      } else {
+        peer.status = {
+          ...peer.status,
+          connection:
+            state.kind === 'stopped'
+              ? { state: 'stopped', reason: state.reason }
+              : { state: 'offline' },
+        }
+      }
+      publish()
+      if (online() !== wasOnline) send(id, { kind: online() ? 'open' : 'closed' })
+    })
+    link.onHostEvent((event) => {
+      if (online()) send(id, { kind: 'event', event: event as HostEvent })
+    })
+    link.onTerminalEvent((event) => {
+      if (online()) send(id, { kind: 'event', event: event as TerminalEvent })
+    })
+    link.onMessage((message) => {
+      if (!online()) return
+      if (message.type === 'resync') send(id, { kind: 'resync' })
+      if (message.type === 'terminals.restarted' && Array.isArray(message.ids)) {
+        send(id, { kind: 'terminals-restarted', ids: message.ids })
+      }
+      const connection = peer.status.connection
+      if (message.type === 'terminal' && connection.state === 'online') {
+        const rest = { ...connection }
+        delete rest.terminal
+        peer.status = {
+          ...peer.status,
+          connection: message.allowed ? { ...rest, terminal: true } : rest,
+        }
+        publish()
+      }
+    })
+    link.setPace(document.hidden ? BACKGROUND_PACE_MS : 0)
+    link.start()
+  }
+
+  async function reconcile(snapshot: WorkspaceSnapshot) {
+    if (signal.aborted || snapshot.account.id !== account) return
+    const machines = new Map(snapshot.machines.map((m) => [m.id, m]))
+    const labels = computerLabels(snapshot.machines)
+    let dirty = false
+    for (const [id, peer] of peers) {
+      const machine = machines.get(peer.machine.id)
+      if (
+        !machine ||
+        peer.machine.hostKey !== machine.hostKey ||
+        peer.machine.relayId !== machine.relayId ||
+        peer.machine.deviceKey !== machine.deviceKey
+      ) {
+        drop(id, peer)
+        dirty = true
+      } else {
+        const name = labels.get(machine.id)!
+        if (name !== peer.status.name) {
+          peer.status = { ...peer.status, name }
+          dirty = true
+        }
+        machines.delete(machine.id)
+      }
+    }
+    machines.delete(primary.id)
+    label = labels.get(primary.id) ?? primary.name
+    if (self.name !== label) {
+      self = { ...self, name: label }
+      dirty = true
+    }
+    for (const machine of machines.values()) {
+      const id = await deviceId(decodeRelayBytes(machine.hostKey)!)
+      if (signal.aborted) return
+      connect(id, machine, labels.get(machine.id)!)
+      dirty = true
+    }
+    if (dirty) publish()
+  }
+
+  const wake = () => {
+    for (const { link } of peers.values()) {
+      link.setPace(document.hidden ? BACKGROUND_PACE_MS : 0)
+      if (!document.hidden) link.wake()
+    }
+  }
+  window.addEventListener('online', wake, { signal })
+  document.addEventListener('visibilitychange', wake, { signal })
+  signal.addEventListener(
+    'abort',
+    () => {
+      for (const [id, peer] of peers) drop(id, peer)
+      changed.clear()
+      sessions.clear()
+    },
+    { once: true },
+  )
+
+  function api(base: HostApi, main: HostLink): HostApi {
+    main.onState((state) => {
+      if (state.kind !== 'connected') return
+      self = { ...self, ...state.welcome.host, name: label }
+      publish()
+    })
+    return {
+      ...base,
+      status: async () => status(),
+      onChanged(listener) {
+        changed.add(listener)
+        listener(status())
+        return () => changed.delete(listener)
+      },
+      onSession(listener) {
+        sessions.add(listener)
+        for (const [id, peer] of peers) {
+          if (peer.status.connection.state === 'online') listener(id, { kind: 'open' })
+        }
+        return () => sessions.delete(listener)
+      },
+      async request(id, method, params) {
+        const peer = peers.get(id)
+        if (!peer || peer.status.connection.state !== 'online' || !isOtherHostMethod(method)) {
+          throw new Error('The selected computer is unavailable')
+        }
+        const request = new AbortController()
+        const cancel = () => request.abort()
+        peer.abort.signal.addEventListener('abort', cancel, { once: true })
+        try {
+          return await peer.link.request(method, params, request.signal)
+        } finally {
+          peer.abort.signal.removeEventListener('abort', cancel)
+        }
+      },
+      async retry() {
+        if (main.state.kind === 'reconnecting') main.wake()
+        for (const peer of peers.values()) {
+          if (peer.status.connection.state === 'offline') peer.link.wake()
+        }
+      },
+    }
+  }
+  return { reconcile, api }
+}

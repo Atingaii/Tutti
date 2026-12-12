@@ -499,6 +499,14 @@ function WorkspaceSignIn() {
 }
 
 export function AccountPage({ state }: { state: 'loading' | 'login' | 'error' }) {
+  // A signed-in visit should not fetch the sign-in artwork or brand font.
+  if (state === 'loading') {
+    return (
+      <main className="workspace-entry">
+        <p role="status">{auth.loading}</p>
+      </main>
+    )
+  }
   return (
     <main className="workspace-entry">
       <Ribbon />
@@ -509,8 +517,6 @@ export function AccountPage({ state }: { state: 'loading' | 'login' | 'error' })
         </div>
         {state === 'login' ? (
           <WorkspaceSignIn />
-        ) : state === 'loading' ? (
-          <p role="status">{auth.loading}</p>
         ) : (
           <>
             <p role="alert">{errors.load}</p>

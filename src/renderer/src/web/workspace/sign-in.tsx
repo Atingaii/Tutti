@@ -21,7 +21,7 @@ import {
   WorkspaceError,
   type AuthAction,
 } from './api'
-import { signIn, workspaceHome } from './session'
+import { signIn, workspaceHome } from './access'
 
 const language = matchLocale(navigator.languages)
 const phone = /iPhone|iPod|Android.*Mobile|Windows Phone/i.test(navigator.userAgent)

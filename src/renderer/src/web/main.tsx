@@ -4,55 +4,22 @@
 // any of them is imported.
 
 import './web.css'
-
-import type { TuttiApi } from '@shared/ipc'
-import { matchLocale } from '@shared/locale'
+import { webBase, storage } from './base'
 import { generateKeyPair } from '@shared/remote/noise'
 import type { PairingPayload } from '@shared/remote/pairing'
 import { loadPlatformPrimitives } from '@shared/remote/primitives'
-import type { WorkspaceSnapshot } from './workspace/api'
-import { devicePlatform, isWorkspacePair, pageAddress } from './browser-env'
-import { installStaleChunkReload, stripRefreshQueryParam } from './cache-refresh'
-import { browserDevice, deviceName } from './device-name'
+import { isWorkspacePair, pageAddress } from './browser-env'
+import { deviceName } from './device-name'
 import { channelUrl, dialWebSocket } from '@shared/remote/link'
 import type { Paired, PairProgress } from '@shared/remote/pair'
 import type { PairingNotice } from './pairing-page'
 import { readPairingLink } from './pairing-controller'
-import { WebSettings } from './settings'
 import { keepStorage, loadDevice, saveDevice, type WebDevice } from './storage'
 
 /** Why the page went back to pairing, for the page it reloads into. */
 const NOTICE_KEY = 'kettu.notice'
 
-function storage(kind: 'localStorage' | 'sessionStorage'): Storage | null {
-  try {
-    return window[kind]
-  } catch {
-    return null
-  }
-}
-
-stripRefreshQueryParam()
-installStaleChunkReload()
-
-const settings = new WebSettings(storage('localStorage'))
-const browser = browserDevice(navigator.userAgent)
-const client = { kind: 'web', version: __KETTU_VERSION__, platform: browser.platform }
-const root = document.getElementById('root')!
-
-window.tutti = window.kettu = {
-  platform: devicePlatform(navigator),
-  client: 'web',
-  ...(__KETTU_HOSTED__ ? { hosted: true } : {}),
-  ...(__KETTU_RELAY_BUILD__ || isWorkspacePair ? { relayPage: true } : {}),
-  clientVersion: __KETTU_VERSION__,
-  systemLocale: matchLocale(navigator.languages),
-  settings: {
-    get: async () => settings.get(),
-    update: async (patch) => settings.update(patch),
-    onChanged: (listener) => settings.onChanged(listener),
-  },
-} as TuttiApi
+const { settings, browser, client, root } = webBase
 
 const dial = dialWebSocket(channelUrl(location))
 
@@ -151,13 +118,8 @@ async function showApp(device: WebDevice, paired: Paired | null): Promise<void> 
   )
 }
 
-export async function start(snapshot?: WorkspaceSnapshot): Promise<void> {
+export async function start(): Promise<void> {
   await loadPlatformPrimitives()
-  if (__KETTU_WORKSPACE__ && !isWorkspacePair) {
-    if (!snapshot) throw new Error('Missing workspace session')
-    const { startWorkspace } = await import('./workspace/start')
-    return startWorkspace({ settings, browser, client, root }, snapshot)
-  }
   // Build constants keep these entry points out of the direct page.
   if (__KETTU_HOSTED__) {
     const { startHosted } = await import('./hosted/start')

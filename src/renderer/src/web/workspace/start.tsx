@@ -1,3 +1,5 @@
+import '../web.css'
+import { loadPlatformPrimitives } from '@shared/remote/primitives'
 import { createRoot } from 'react-dom/client'
 import { deviceId } from '@shared/remote/device'
 import type { HostLink } from '@shared/remote/link'
@@ -25,7 +27,7 @@ export async function startWorkspace(
 ): Promise<void> {
   document.documentElement.dataset.platform = window.tutti.platform
   document.documentElement.dataset.client = window.tutti.client
-  await initSettings()
+  await Promise.all([initSettings(), loadPlatformPrimitives()])
   const session = new WorkspaceSession(snapshot, base.client)
   const params = new URLSearchParams(location.search)
   useWorkspaceStore.setState({ email: snapshot.account.email, settingsOpen: params.has('manage') })
@@ -78,15 +80,19 @@ async function openMachine(
       location.replace(workspaceHome(notice))
     }
   }
-  const { launchApp } = await import('../launch')
   try {
-    const key = await session.deviceKey()
-    useWorkspaceStore.setState({
-      historyScope: {
-        browser: await deviceId(key.publicKey),
-        primary: await deviceId(decodeRelayBytes(machine.hostKey)!),
-      },
-    })
+    // All workspace connections need virtual frames. Fetch the module during
+    // key lookup so launchApp does not add a separate network round trip.
+    const [{ launchApp }, key] = await Promise.all([
+      import('../launch'),
+      session.deviceKey(),
+      import('../virtual-frames'),
+    ])
+    const [browser, primary] = await Promise.all([
+      deviceId(key.publicKey),
+      deviceId(decodeRelayBytes(machine.hostKey)!),
+    ])
+    useWorkspaceStore.setState({ historyScope: { browser, primary } })
     const peers = workspacePeers(machine, session, key, base.client, snapshot.account.id, signal)
     await peers.reconcile(snapshot)
     await launchApp(

@@ -1,0 +1,145 @@
+import { useState } from 'react'
+import { ComputerIcon } from '@hugeicons/core-free-icons'
+import { useTranslation } from 'react-i18next'
+import { Button } from '@renderer/components/ui/button'
+import {
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverTitle,
+  PopoverTrigger,
+} from '@renderer/components/ui/popover'
+import { Spinner } from '@renderer/components/ui/spinner'
+import { Glyph } from '@renderer/features/shell/glyph'
+import { NoticeCard } from '@renderer/features/updates/update-notice'
+import { useWorkspaceStore } from '@renderer/stores/workspace'
+import type { ComputerUpdate } from './api'
+
+export function ComputerUpdateNotice() {
+  const notice = useWorkspaceStore((s) => s.updateNotice)
+  return (
+    notice && (
+      <ComputerUpdateControl
+        key={notice.id + ':' + notice.info.target}
+        {...notice}
+        compact={notice}
+      />
+    )
+  )
+}
+
+export function ComputerUpdateControl({
+  info,
+  request,
+  online,
+  compact,
+}: {
+  info?: ComputerUpdate
+  request: () => Promise<void>
+  online: boolean
+  compact?: { name: string; dismiss: () => void }
+}) {
+  const { t } = useTranslation('web')
+  const [progress, setProgress] = useState<'sending' | 'error' | null>(null)
+  if (!info) return null
+  const { state, target, migration, revision } = info
+  const waiting = progress === 'sending' || state === 'pending'
+  const run = async () => {
+    if (waiting || !online) return
+    setProgress('sending')
+    try {
+      await request()
+      setProgress(null)
+    } catch {
+      setProgress('error')
+    }
+  }
+  const label = waiting
+    ? 'pending'
+    : progress === 'error'
+      ? revision
+        ? 'error'
+        : 'legacyError'
+      : state !== 'available'
+        ? state
+        : migration
+          ? 'migration'
+          : !revision
+            ? 'legacy'
+            : 'available'
+  const status = t(`workspace.update.${label}`)
+  const hint = t(revision ? 'workspace.update.hint' : 'workspace.update.bootstrap')
+  const failed = label === 'failed' || label === 'error' || label === 'legacyError'
+  const versions =
+    revision && !waiting ? (
+      <span className="font-mono text-muted-foreground">
+        {revision}
+        {revision < target && ` → ${target}`}
+      </span>
+    ) : null
+  const action = state !== 'current' && !waiting && (
+    <Button
+      size={compact ? 'xs' : 'sm'}
+      variant="secondary"
+      disabled={!online}
+      onClick={() => void run()}
+      aria-label={t('workspace.update.now')}
+      title={hint}
+    >
+      {t(compact ? 'workspace.update.short' : 'workspace.update.now')}
+    </Button>
+  )
+  if (compact) {
+    const title = t('workspace.update.title', { name: compact.name })
+    return (
+      <Popover>
+        <NoticeCard
+          icon={waiting ? <Spinner className="size-4" /> : <Glyph icon={ComputerIcon} size={16} />}
+          label={title}
+          text={<span className="block truncate">{compact.name}</span>}
+          below={
+            <span
+              role="status"
+              className={`truncate text-small ${failed ? 'text-destructive' : 'text-(--shell-muted)'}`}
+            >
+              {status}
+            </span>
+          }
+          action={action}
+          onDismiss={compact.dismiss}
+          opener={<PopoverTrigger />}
+        />
+        <PopoverContent
+          side="right"
+          align="end"
+          sideOffset={16}
+          className="max-w-[calc(100vw-2rem)] gap-1.5 p-3"
+        >
+          <PopoverTitle className="wrap-anywhere">{title}</PopoverTitle>
+          <span className="text-xs">
+            {status} {versions}
+          </span>
+          <PopoverDescription>{hint}</PopoverDescription>
+        </PopoverContent>
+      </Popover>
+    )
+  }
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs" role="status">
+      <span
+        className={
+          failed
+            ? 'text-destructive'
+            : state === 'current'
+              ? 'text-muted-foreground'
+              : 'text-primary'
+        }
+      >
+        {waiting && <Spinner className="mr-1 inline size-3" />}
+        {status}
+      </span>
+      {versions}
+      {action}
+    </div>
+  )
+}

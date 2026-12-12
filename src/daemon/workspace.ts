@@ -55,6 +55,31 @@ export async function readWorkspaceBinding(data: string): Promise<WorkspaceBindi
   return { origin, accountId, familyId, relayId }
 }
 
+// A migration gets one trial boot. A crash before the installer confirms the new
+// relay leaves the durable binding untouched and the next boot uses the original.
+export async function startupWorkspaceBinding(data: string): Promise<WorkspaceBinding | null> {
+  const binding = await readWorkspaceBinding(data)
+  if (!binding) return null
+  const trial = bindingFile(data) + '.trial'
+  let text: string
+  try {
+    text = await readFile(trial, 'utf8')
+    await rm(trial)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return binding
+    throw error
+  }
+  const { from, to, expires, familyId } = JSON.parse(text)
+  if (
+    from !== binding.origin ||
+    familyId !== binding.familyId ||
+    !(expires > Date.now()) ||
+    !workspaceOrigin(to)?.startsWith('https://')
+  )
+    return binding
+  return { ...binding, origin: to }
+}
+
 async function enrollmentToken(input: NodeJS.ReadableStream): Promise<string> {
   let text = ''
   for await (const chunk of input) {

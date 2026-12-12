@@ -73,7 +73,7 @@ import { SettingsStore } from '../main/settings'
 import { answerSettingsCall } from '../main/settings-call'
 import { SettingsError } from '../main/settings-schema'
 import { createDaemonAccountAttacher } from './account'
-import { readWorkspaceBinding, workspaceAccountFile } from './workspace'
+import { startupWorkspaceBinding, workspaceAccountFile } from './workspace'
 import { startDaemonAdmin } from './admin'
 import {
   callControl,
@@ -240,7 +240,7 @@ async function clearDaemonVerboseRecords(folder: string): Promise<void> {
 export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon> {
   const startedAt = Date.now()
   await prepareDataFolder(options.dataPath)
-  const workspace = await readWorkspaceBinding(options.dataPath)
+  const workspace = await startupWorkspaceBinding(options.dataPath)
   if (workspace && (process.platform !== 'linux' || process.getuid?.() === 0)) {
     throw new Error('The workspace daemon must run as its Linux user')
   }

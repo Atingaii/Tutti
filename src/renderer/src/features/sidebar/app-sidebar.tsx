@@ -1,3 +1,5 @@
+import { ComputerUpdateNotice } from '@renderer/web/workspace/computer-update'
+import { useWorkspaceStore } from '@renderer/stores/workspace'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
   Add01Icon,
@@ -1999,7 +2001,8 @@ export function SidebarNotices() {
   const insecure = useInsecureState() === 'shown'
   const offer = useRemoteOffer()
   const idleBots = useIdleBots()
-  const hasUpdateCard = Boolean(fleet || card)
+  const hasComputerUpdate = useWorkspaceStore((state) => !!state.updateNotice)
+  const hasUpdateCard = Boolean(fleet || card || hasComputerUpdate)
   return (
     <>
       {insecure && <InsecureCard />}
@@ -2007,7 +2010,9 @@ export function SidebarNotices() {
       {signInEnd && <SignInEndCard card={signInEnd} />}
       {offer && <RemoteOfferCard offer={offer} />}
       {idleBots.length > 0 && <IdleBotsCard bots={idleBots} />}
-      {fleet ? (
+      {hasComputerUpdate ? (
+        <ComputerUpdateNotice />
+      ) : fleet ? (
         <FleetSidebarCard fleet={fleet} />
       ) : (
         card && <UpdateCardView card={card} items={items} batch={batch} />

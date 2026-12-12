@@ -13,6 +13,7 @@ import {
   verify,
 } from 'node:crypto'
 import { closeSync, fstatSync, openSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { isIP } from 'node:net'
 import { isAbsolute, resolve } from 'node:path'
@@ -394,6 +395,8 @@ export function createAccountService({
   verifySecret,
   nginxSocket,
   registration,
+  release = async () => null,
+  releaseKey = async () => null,
   now = Date.now,
   bodyTimeoutMs = 5000,
 } = {}) {
@@ -576,6 +579,9 @@ export function createAccountService({
 
   const limitRequests = rateLimit(600, MINUTE)
   const limitChallenge = rateLimit(20, 10 * MINUTE)
+  const mobileTickets = new Map()
+  const limitMobileIp = rateLimit(3, 10 * MINUTE)
+  const limitMobileTotal = rateLimit(20, 10 * MINUTE)
   const limitMailIp = rateLimit(6, 10 * MINUTE)
   const limitMailbox = rateLimit(5, 60 * MINUTE)
   const limitMailTotal = rateLimit(60, 10 * MINUTE)
@@ -669,12 +675,64 @@ export function createAccountService({
     if (!valid) fail(403, 'challenge_failed')
   }
 
+  // Device hints select the UI only. Keep the mobile mail budget separate and
+  // require a single-use same-origin ticket even for clients claiming to be phones.
+  function requirePhone(request) {
+    const site = header(request, 'sec-fetch-site')
+    if (
+      (site && site !== 'same-origin') ||
+      !/iPhone|iPod|Android.*Mobile|Windows Phone/i.test(header(request, 'user-agent') ?? '')
+    ) {
+      fail(403, 'challenge_failed')
+    }
+  }
+
+  function mobileTicket({ request, body, hostname, ip }) {
+    if (!registration) fail(503, 'registration_unavailable')
+    requirePhone(request)
+    const email = mailbox(body.email)
+    if (!email) fail(400, 'invalid_email')
+    const purpose = body.purpose
+    if (purpose !== 'signup' && purpose !== 'reset') fail(400, 'invalid_purpose')
+    const time = now()
+    limitChallenge(ip, time)
+    for (const [id, entry] of mobileTickets) {
+      if (entry.expires <= time) mobileTickets.delete(id)
+    }
+    if (mobileTickets.size >= 256) fail(429, 'rate_limited')
+    const ticket = randomToken()
+    mobileTickets.set(ticket, { email, purpose, ip, hostname, expires: time + 30_000 })
+    return { ticket }
+  }
+
+  function consumeMobileTicket(request, ticket, email, purpose, hostname, ip) {
+    requirePhone(request)
+    const entry = mobileTickets.get(ticket)
+    const time = now()
+    if (
+      !entry ||
+      entry.expires <= time ||
+      entry.email !== email ||
+      entry.purpose !== purpose ||
+      entry.ip !== ip ||
+      entry.hostname !== hostname
+    )
+      fail(403, 'challenge_failed')
+    mobileTickets.delete(ticket)
+    limitMobileIp(ip, time)
+    limitMobileTotal('mobile', time)
+  }
+
   async function sendCode({ ip, body, request, response, hostname }, purpose) {
     if (!registration) fail(503, 'registration_unavailable')
     const session = purpose === 'verify' ? browser(request) : null
     const email = mailbox(session ? session.account.email : body.email)
     if (!email) fail(400, 'invalid_email')
-    if (!session) await requireChallenge(ip, body.turnstile, purpose, hostname)
+    if (!session) {
+      if (body.mobileTicket !== undefined) {
+        consumeMobileTicket(request, body.mobileTicket, email, purpose, hostname, ip)
+      } else await requireChallenge(ip, body.turnstile, purpose, hostname)
+    }
     if (response.destroyed) return {}
     const verified = mailboxes.verified.get(email)
     if (session && verified) fail(409, 'already_verified')
@@ -839,7 +897,91 @@ export function createAccountService({
     return { account, sessionId }
   }
 
+  // Update requests only ask an enrolled daemon to run its own signed updater. No URLs,
+  // arguments or install commands are accepted from browsers or passed to the daemon.
+  const reports = new Map()
+  const updateWindow = 15 * MINUTE
+  const limitUpdates = rateLimit(3, MINUTE)
+  const currentRelease = async () => {
+    try {
+      const revision = await release()
+      return Number.isSafeInteger(revision) && revision > 0 ? revision : null
+    } catch {
+      return null
+    }
+  }
+
+  function updateInfo(id, target) {
+    const report = reports.get(id)
+    if (!report || !target) return
+    const { revision, migration, job, seen } = report
+    const live = now() - seen < 20_000
+    const running = job && now() - job.start < updateWindow && !job.result
+    if (!live && !running) return
+    const state =
+      !migration && revision >= target
+        ? 'current'
+        : running
+          ? 'pending'
+          : job && job.target === target && now() - job.start < updateWindow
+            ? job.result
+            : 'available'
+    return { revision, migration, target, state }
+  }
+
+  function reportUpdate(request, hostname, { familyId, generation }) {
+    const value = header(request, 'x-tutti-revision')
+    const revision = /^\d{1,15}$/.test(value ?? '') ? Number(value) : null
+    const migration = hostname === previous?.hostname
+    const last = reports.get(familyId)
+    let job = last?.generation === generation ? last.job : null
+    if (job && (now() - job.start >= updateWindow || (revision >= job.target && !migration)))
+      job = null
+    if (job && !job.result) {
+      const result = header(request, 'x-tutti-result')
+      if (result === job.id + ':deferred') job.result = 'deferred'
+      if (result === job.id + ':failed') job.result = 'failed'
+    }
+    reports.set(familyId, { seen: now(), generation, revision, migration, job })
+    return job && !job.legacy && !job.result && revision ? { updateRequest: job.id } : {}
+  }
+
   const browserWrites = {
+    async 'POST /api/workspace/update-computer'({ request, body }) {
+      const { account, sessionId } = browser(request)
+      const { id } = body
+      if (typeof id !== 'string' || !machines.roster.all(account.id).some((row) => row.id === id)) {
+        fail(404, 'not_found')
+      }
+      const target = await currentRelease()
+      const key = body.legacy === 'terminal' ? await releaseKey() : null
+      const report = reports.get(id)
+      const info = updateInfo(id, target)
+      if (
+        !info ||
+        info.state === 'current' ||
+        !machines.active.get(id, account.id, report.generation)
+      )
+        fail(409, 'update_unavailable')
+      if (body.failed !== undefined) {
+        const job = report.job
+        if (!job?.legacy || job.id !== body.failed || job.sessionId !== sessionId)
+          fail(409, 'update_unavailable')
+        job.result = 'failed'
+        return {}
+      }
+      if (info.state === 'pending') return {}
+      const legacy = info.revision === null
+      if (legacy && (!key || body.legacy !== 'terminal')) fail(409, 'update_unavailable')
+      limitUpdates(id, now())
+      report.job = { id: randomUUID(), start: now(), target, legacy, sessionId }
+      // Only the initiating browser gets a one-shot bootstrap claim. Never send terminal input
+      // in a roster, a notification or an account response.
+      return legacy
+        ? { job: report.job.id, origin: info.migration ? previous.origin : origin, key }
+        : {}
+    },
+    'POST /api/workspace/mobile-ticket': mobileTicket,
     'POST /api/workspace/registration-code': (context) => sendCode(context, 'signup'),
     'POST /api/workspace/reset-code': (context) => sendCode(context, 'reset'),
     'POST /api/workspace/reset-password': resetPassword,
@@ -960,12 +1102,17 @@ export function createAccountService({
       if (!registration) fail(503, 'registration_unavailable')
       challengeFrame(response, registration.sitekey, 'reset')
     },
-    'GET /api/workspace'({ request }) {
+    async 'GET /api/workspace'({ request }) {
+      browser(request)
+      const target = await currentRelease()
       return transaction(() => {
         const session = browser(request)
+        const rows = machines.roster.all(session.account.id)
+        const updates = Object.fromEntries(rows.map(({ id }) => [id, updateInfo(id, target)]))
         return {
           ...session,
-          machines: machines.roster.all(session.account.id),
+          machines: rows,
+          ...(target && { updates }),
           ...(!mailboxes.verified.get(session.account.email)
             ? { needsEmailVerification: true }
             : {}),
@@ -1038,10 +1185,12 @@ export function createAccountService({
       const { accountId, familyId, generation } = daemon(request)
       return grants.issue('kr1', accountId, familyId, generation)
     },
-    'GET /api/workspace/roster'({ request }) {
+    'GET /api/workspace/roster'({ request, hostname }) {
       return transaction(() => {
-        const { accountId } = daemon(request)
+        const claims = daemon(request)
+        const { accountId } = claims
         return {
+          ...reportUpdate(request, hostname, claims),
           accountId,
           machines: machines.roster.all(accountId),
           browsers: sessions.roster.all(accountId, now()),
@@ -1104,6 +1253,8 @@ export function createAccountService({
           for (const store of Object.values(codes)) store.expire.run(time - codeTtl)
           sessions.expire.run(time)
           enrollments.expire.run(time)
+          for (const [id, report] of reports)
+            if (time - report.seen > updateWindow) reports.delete(id)
           nextCleanup = time + MINUTE
         }
         const format = request.url.startsWith('/api/oauth/') ? 'form' : 'json'
@@ -1137,6 +1288,17 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   const server = createAccountService({
     origin: process.env.TUTTI_WORKSPACE_ORIGIN ?? process.env.KETTU_WORKSPACE_ORIGIN,
     previousOrigin: process.env.TUTTI_PREVIOUS_ORIGIN,
+    releaseKey: async () => {
+      const file = process.env.TUTTI_WORKSPACE_INSTALLER
+      if (!file) return null
+      return /^update_key='([A-Za-z0-9+/]{59}=)'$/m.exec(await readFile(file, 'utf8'))?.[1]
+    },
+    release: async () => {
+      const file = process.env.TUTTI_WORKSPACE_INSTALLER
+      if (!file) return null
+      const script = await readFile(file, 'utf8')
+      return Number(/^revision='(\d+)'$/m.exec(script)?.[1])
+    },
     store:
       process.env.TUTTI_WORKSPACE_STORE ?? process.env.KETTU_WORKSPACE_STORE ?? 'workspace.sqlite',
     verifySecret: process.env.TUTTI_RELAY_VERIFY_SECRET ?? process.env.KETTU_RELAY_VERIFY_SECRET,

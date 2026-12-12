@@ -26,7 +26,7 @@ export async function startWorkspace(
   document.documentElement.dataset.platform = window.tutti.platform
   document.documentElement.dataset.client = window.tutti.client
   await initSettings()
-  const session = new WorkspaceSession(snapshot)
+  const session = new WorkspaceSession(snapshot, base.client)
   const params = new URLSearchParams(location.search)
   useWorkspaceStore.setState({ email: snapshot.account.email, settingsOpen: params.has('manage') })
   if (params.has('manage') || params.has('notice')) history.replaceState(null, '', workspaceHome())

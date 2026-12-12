@@ -7,7 +7,8 @@ import { promisify } from 'node:util'
 import { callControl } from './control'
 import { controlSocketPath, DATA_ENV } from './paths'
 import { readWorkspaceBinding } from './workspace'
-import { workspaceRelease } from './workspace-release'
+import { writeFileAtomic } from '../main/json-file'
+import { verifyMigrationRelease, workspaceRelease } from './workspace-release'
 
 const exec = promisify(execFile)
 const base = path.join(os.homedir(), '.local', 'share', 'tutti')
@@ -57,8 +58,50 @@ async function download(url: string): Promise<Buffer> {
   return stdout
 }
 
+async function prepareMigration(
+  directory: string,
+  from: string,
+  to: string,
+  revision: number,
+  key: string,
+  staged: string,
+) {
+  const binding = await readWorkspaceBinding(directory)
+  if (!binding || binding.origin !== from) throw new Error('Workspace binding changed')
+  const url = `${to}/workspace/install.sh`
+  const [installer, signature] = await Promise.all([download(url), download(url + '.sig')])
+  verifyMigrationRelease(installer, signature, key, from, to, revision)
+  await writeFileAtomic(staged, JSON.stringify({ ...binding, origin: to }), 0o600)
+  await writeFileAtomic(
+    path.join(directory, 'remote', 'workspace.json.trial'),
+    JSON.stringify({ from, to, familyId: binding.familyId, expires: Date.now() + 120_000 }),
+    0o600,
+  )
+}
+
 async function main(): Promise<void> {
   if (process.getuid?.() === 0) throw new Error('Run as the workspace user')
+  if (process.argv[2] === '--prepare-migration') {
+    const [, , , from, to, revision, key, staged] = process.argv
+    await prepareMigration(process.env[DATA_ENV] ?? data, from, to, Number(revision), key, staged)
+    return
+  }
+  if (process.argv[2] === '--connected') {
+    const socket = controlSocketPath(process.env[DATA_ENV] ?? data)
+    if (!socket) throw new Error('Invalid workspace control socket')
+    const status = await callControl(socket, 'status', undefined, 3000)
+    if (
+      !status.service ||
+      status.stopping ||
+      status.relay?.state !== 'on' ||
+      !status.relay.relays.some(
+        (r) => r.url === process.argv[3] && r.connection.state === 'connected',
+      )
+    ) {
+      process.exitCode = 75
+    }
+    return
+  }
   if (process.argv[2] === '--idle') {
     // The installer checks the running service before moving the old workspace directory.
     if (!(await idle(process.env[DATA_ENV]))) process.exitCode = 75

@@ -103,7 +103,7 @@ withdraw its access. The owner binding remains reserved even after revocation.
 1. Back up the database using SQLite's backup API. Keep its grant keys, registration key, mail sender, release signing key and relay credentials. Configure DNS, TLS and both Turnstile hostnames before switching the site.
 2. Set `TUTTI_WORKSPACE_ORIGIN` on the account service and `KETTU_RELAY_URL` on the relay to the new origin. Set `TUTTI_PREVIOUS_ORIGIN` to the previous HTTPS origin on both services. Use the [dual-origin relay source](https://tutti.sparkon.cn/workspace/relay-source.tar.gz) with its build instructions and license. Both sites must reach the same service instances.
 3. In each TLS server block, overwrite the proxied Host header with that site's literal hostname for the accounts and relay routes. Forward the browser Origin unchanged. Verify that a mismatched Origin is rejected. The mail template always uses the canonical site for the logo and verification instructions.
-4. Run `pack.sh` separately for each origin. Preserve old hashed assets and archives. Redirect only browser entry pages after validating login, pairing, and signed downloads. Computers authenticate against the origin they enrolled with, so their relay, token and update endpoints must remain available. A browser needs to sign in once at the new site because its cookies are host-only.
+4. Export a common `TUTTI_WORKSPACE_REVISION=$(date +%s)` for both packages. Run `pack.sh` for the new origin without a migration target. For the previous origin only, set `TUTTI_WORKSPACE_MIGRATE_TO` to the exact new HTTPS origin when running `pack.sh`. Sign both installers with the original release key. Publish the destination first. The old installer verifies the signed destination and its revision before the daemon attempts a single trial connection. Only a successful connection to the destination commits the new binding. Preserve old hashed assets and archives. Redirect only browser entry pages after validating login, pairing, and signed downloads. Computers authenticate against the origin they enrolled with, so their relay, token and update endpoints must remain available. A browser needs to sign in once at the new site because its cookies are host-only.
 5. Retire the previous origin only after all computers using it have migrated.
 
 ## Move an existing daemon's data
@@ -166,9 +166,24 @@ but the computer stays offline, check `~/.local/bin/tutti-workspace relay` and
 
 ## Upgrade an enrolled Linux computer
 
-New installations from a signed site set up automatic updates. Computers enrolled before this
-feature need one manual upgrade. When the computer is idle, run this as the Linux user who
-enrolled it. Replace `https://tutti.example.com` with the HTTPS origin of your workspace.
+Set `TUTTI_WORKSPACE_INSTALLER` in the account service to the absolute path of the current
+signed installer, such as `/srv/tutti/current/workspace/install.sh`. Keep this file read-only
+for the service. The computer list compares its revision with the revision reported by each
+computer. Only the account owner can request an update for a recently online computer.
+The request expires after 15 minutes. Computers with the update control start their own
+signed systemd service. The release revision is independent of the upstream runtime version.
+
+On older computers, clicking **Update now** starts the local updater through the existing
+encrypted terminal connection. This requires terminal access and an existing session folder
+or project. The client opens a separate terminal and schedules the updater outside the
+service being restarted. Before timers were available, the client verifies the installer
+against the workspace signing key to bootstrap the first update. The installer keeps the
+binding, checks for running work and installs the hourly timer. No terminal action runs
+in response to the notification alone.
+
+New installations from a signed site set up automatic updates. For recovery on computers
+without an authorized terminal or updater, run the following as the enrolled Linux user
+while the machine is idle. Replace `https://tutti.example.com` with the HTTPS origin of your workspace.
 
 ```sh
 installer="$(curl -fsSL https://tutti.example.com/workspace/install.sh)" && sh -c "$installer" sh --upgrade
@@ -184,7 +199,7 @@ directories already exist, the installer stops without merging them. The user se
 launcher keep their original names so there is only one running instance.
 
 The initial HTTPS installer pins the release public key. A key change needs a trusted manual
-upgrade. A systemd user timer checks after ten minutes and then hourly, with up to five minutes
+upgrade. A systemd user timer checks after two minutes and then hourly, with up to three minutes
 of jitter. Only a newer installer signed for the enrolled origin is accepted. The installer
 verifies the archive checksum. It checks for running sessions and busy terminals again before
 restarting the service. Busy computers wait until the next check. If the new service fails to
@@ -242,7 +257,10 @@ The account service uses the [registration.conf](./registration.conf) systemd dr
 loads are owned by root with mode 0600. Set `TURNSTILE_SITEKEY` and `TURNSTILE_SECRET` in
 `turnstile.env`. Restrict the managed widget to the workspace hostname. Only the registration and password recovery frames load
 the Cloudflare script. Siteverify must confirm the hostname from `TUTTI_WORKSPACE_ORIGIN` and
-the corresponding `signup` or `reset` action before accepting a public mail request.
+the corresponding `signup` or `reset` action for desktop browsers.
+Phones can request a single-use mobile ticket without a challenge. The ticket expires
+after 30 seconds and is bound to the email, action, site and IP. A mobile user agent is
+self-reported. The separate IP and global limits and email verification still apply.
 
 In `registration.env`, set `TUTTI_MAIL_FROM` to a sending address on the verified domain and
 `TUTTI_REGISTRATION_KEY` to an independent 32-byte random key encoded as 64 lowercase hexadecimal

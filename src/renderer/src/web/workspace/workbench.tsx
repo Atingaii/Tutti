@@ -54,6 +54,7 @@ import {
   type WorkspaceMachine,
   type WorkspaceSnapshot,
 } from './api'
+import { ComputerUpdateControl } from './computer-update'
 import { WorkspaceWarning } from './warning'
 import { WorkspaceWelcome } from './welcome'
 import {
@@ -113,7 +114,29 @@ export function WorkspaceWorkbench({
   const [preferred] = useState(() => readJson<string | null>(preferredKey, null))
   const closeSettings = () => useWorkspaceStore.setState({ settingsOpen: false })
   const empty = snapshot.machines.length === 0
-  const polling = !active || settingsOpen || computersOpen || dialog !== null
+  const pending = snapshot.machines.some((m) => m.update?.state === 'pending')
+  const polling = !active || settingsOpen || computersOpen || dialog !== null || pending
+  const [dismissed, setDismissed] = useState<string[]>([])
+  const updateComputer = useCallback(
+    async (id: string) => {
+      try {
+        await session.updateComputer(id)
+        listRevision.current += 1
+        setSnapshot((current) => ({
+          ...current,
+          machines: current.machines.map((m) =>
+            m.id === id && m.update
+              ? { ...m, update: { ...m.update, state: 'pending' as const } }
+              : m,
+          ),
+        }))
+      } catch (error) {
+        if (expiredSession(error)) session.returnToLogin()
+        throw error
+      }
+    },
+    [session],
+  )
 
   const updatePresence = useEffectEvent((next: WorkspaceSnapshot, online: ReadonlySet<string>) => {
     setSnapshot(next)
@@ -148,6 +171,9 @@ export function WorkspaceWorkbench({
     if (!computersOpen) return
     useWorkspaceStore.setState({
       computers: {
+        currentId: active,
+        updates: Object.fromEntries(computers.map(({ machine }) => [machine.id, machine.update])),
+        update: updateComputer,
         current: computers.find(({ machine }) => machine.id === active)?.label ?? '',
         others: computers
           .filter(({ machine }) => machine.id !== active)
@@ -160,42 +186,44 @@ export function WorkspaceWorkbench({
         add: enroll,
       },
     })
-  }, [active, computersOpen, computers, enroll])
+  }, [active, computersOpen, computers, enroll, updateComputer])
 
   useEffect(() => {
-    if (!polling) return
     let mounted = true
     let first = !active
-    const stop = watchWorkspace(async () => {
-      const revision = listRevision.current
-      const current = () => mounted && listRevision.current === revision
-      let next: WorkspaceSnapshot
-      try {
-        next = first ? initial : await session.snapshot()
-        first = false
-        if (!current()) return
-        setListError(false)
-      } catch (error) {
-        if (!mounted) return
-        if (expiredSession(error)) session.returnToLogin()
-        else if (current()) {
-          setListError(true)
-          setPresence({ kind: 'unknown' })
+    const stop = watchWorkspace(
+      async () => {
+        const revision = listRevision.current
+        const current = () => mounted && listRevision.current === revision
+        let next: WorkspaceSnapshot
+        try {
+          next = first ? initial : await session.snapshot()
+          first = false
+          if (!current()) return
+          setListError(false)
+        } catch (error) {
+          if (!mounted) return
+          if (expiredSession(error)) session.returnToLogin()
+          else if (current()) {
+            setListError(true)
+            setPresence({ kind: 'unknown' })
+          }
+          return
         }
-        return
-      }
-      try {
-        const online = await session.onlineMachines(next.machines)
-        if (current()) updatePresence(next, online)
-      } catch (error) {
-        if (!mounted) return
-        if (expiredSession(error)) session.returnToLogin()
-        else if (current()) {
-          setSnapshot(next)
-          setPresence({ kind: 'unknown' })
+        try {
+          const online = await session.onlineMachines(next.machines)
+          if (current()) updatePresence(next, online)
+        } catch (error) {
+          if (!mounted) return
+          if (expiredSession(error)) session.returnToLogin()
+          else if (current()) {
+            setSnapshot(next)
+            setPresence({ kind: 'unknown' })
+          }
         }
-      }
-    })
+      },
+      polling ? undefined : 60_000,
+    )
     return () => {
       mounted = false
       stop()
@@ -251,6 +279,34 @@ export function WorkspaceWorkbench({
       },
     )
   }, [candidate, canLaunch, connect, session, snapshot])
+
+  const notice = computers.find(
+    ({ machine: { id, update }, status }) =>
+      update &&
+      update.state !== 'current' &&
+      (status === 'online' || update.state === 'pending') &&
+      !dismissed.includes(id + ':' + update.target),
+  )
+  // The welcome and connected shells have separate roots but share the same footer slot.
+  useEffect(() => {
+    const info = notice?.machine.update
+    if (!notice || !info || settingsOpen || preferencesOpen || dialog) {
+      useWorkspaceStore.setState({ updateNotice: null })
+      return
+    }
+    const id = notice.machine.id
+    useWorkspaceStore.setState({
+      updateNotice: {
+        id,
+        name: notice.label,
+        info,
+        online: notice.status === 'online',
+        request: () => updateComputer(id),
+        dismiss: () => setDismissed((previous) => [...previous, id + ':' + info.target]),
+      },
+    })
+    return () => useWorkspaceStore.setState({ updateNotice: null })
+  }, [notice, settingsOpen, preferencesOpen, dialog, updateComputer])
 
   const busy = !launchFailed && (canLaunch || (!empty && presence.kind === 'loading'))
   const welcomeMessage = (): string => {
@@ -438,6 +494,11 @@ export function WorkspaceWorkbench({
                               {t(`workspace.computers.${status}`)}
                             </Badge>
                           )}
+                          <ComputerUpdateControl
+                            info={machine.update}
+                            request={() => updateComputer(machine.id)}
+                            online={status === 'online'}
+                          />
                         </div>
                       </div>
                       {active && (

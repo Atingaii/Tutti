@@ -1,3 +1,4 @@
+import { ComputerUpdateNotice } from './computer-update'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
   Add01Icon,
@@ -100,6 +101,7 @@ export function WorkspaceWelcome({
         workspacePlacement="none"
         header={false}
         sideCards={false}
+        footCards={<ComputerUpdateNotice />}
         nav={[
           { label: start, icon: PencilEdit02Icon },
           { label: sidebar('nav.overview'), icon: PAGE_ICON.overview },

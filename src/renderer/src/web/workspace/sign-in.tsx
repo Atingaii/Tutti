@@ -24,6 +24,7 @@ import {
 import { signIn, workspaceHome } from './session'
 
 const language = matchLocale(navigator.languages)
+const phone = /iPhone|iPod|Android.*Mobile|Windows Phone/i.test(navigator.userAgent)
 const { auth, errors, account } = (language === 'zh-CN' ? zh : en).workspace
 
 type FormAction = AuthAction | 'reset'
@@ -129,6 +130,40 @@ function SecurityCheck({ reset, onToken }: { reset: boolean; onToken: (token: st
   )
 }
 
+function AndroidDownload() {
+  const [path, setPath] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    void fetch('/workspace/android/latest.json', {
+      signal: controller.signal,
+      credentials: 'omit',
+      redirect: 'error',
+    })
+      .then(async (response) => {
+        if (!response.ok) return
+        const { url } = (await response.json()) as { url?: unknown }
+        if (typeof url !== 'string') return
+        const link = URL.parse(url)
+        if (
+          link?.origin === location.origin &&
+          /^\/workspace\/android\/Tutti-[0-9.]+\.apk$/.test(link.pathname)
+        )
+          setPath(link.pathname)
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [])
+  return path ? (
+    <a
+      className="mt-3 block text-center text-xs text-muted-foreground hover:text-foreground hover:underline"
+      download
+      href={path}
+    >
+      {auth.android}
+    </a>
+  ) : null
+}
+
 function WorkspaceSignIn() {
   const [identifier, setIdentifier] = useState('')
   const [username, setUsername] = useState('')
@@ -154,6 +189,7 @@ function WorkspaceSignIn() {
   const [retryAt, setRetryAt] = useState(0)
   const [remaining, setRemaining] = useState(0)
   const requesting = !login && !challenge
+  const showCheck = requesting && !phone
   useEffect(() => {
     if (!retryAt) return
     const tick = () => {
@@ -186,7 +222,7 @@ function WorkspaceSignIn() {
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (pending || (requesting && !token)) return
+    if (pending || (showCheck && !token)) return
     const data = new FormData(event.currentTarget)
     const chosen = username.trim()
     if (action === 'register' && chosen && !validUsername(chosen)) {
@@ -204,7 +240,10 @@ function WorkspaceSignIn() {
       }
       if (!challenge) {
         const email = String(data.get('email') ?? '').trim()
-        const id = await requestEmailCode({ purpose: action, email, turnstile: token }, language)
+        const id = await requestEmailCode(
+          { purpose: action, email, turnstile: phone ? null : token },
+          language,
+        )
         setRetryAt(Date.now() + 60000)
         setChallenge({ email, id })
         setToken('')
@@ -322,7 +361,7 @@ function WorkspaceSignIn() {
             </div>
           </div>
         )}
-        {requesting && <SecurityCheck key={check} reset={resetting} onToken={setToken} />}
+        {showCheck && <SecurityCheck key={check} reset={resetting} onToken={setToken} />}
         {challenge && (
           <div>
             <label htmlFor="workspace-code">{auth.code}</label>
@@ -430,7 +469,7 @@ function WorkspaceSignIn() {
         <Button
           type="submit"
           className="account-submit"
-          disabled={pending || (requesting && !token)}
+          disabled={pending || (showCheck && !token)}
         >
           {pending
             ? auth.pending
@@ -454,6 +493,7 @@ function WorkspaceSignIn() {
           {login ? auth.register : resetting ? auth.backToLogin : auth.login}
         </Button>
       </div>
+      {login && <AndroidDownload />}
     </>
   )
 }

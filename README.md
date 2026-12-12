@@ -5,7 +5,7 @@
 <h1 align="center">Tutti</h1>
 
 <p align="center">
-  Run coding agents on your Linux machines from one browser workspace.
+  Run Claude Code, Codex, OpenCode, Pi, and 40+ other coding agents side by side across your Linux machines, all in one window.
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@ Each machine keeps its own files, agent credentials and conversation history. **
 
 ## Get started
 
-This release supports a **web client and a Linux background service**. Tutti has no desktop or mobile app release.
+Use **Tutti Web** or [download Tutti for Android 8.0+](https://tutti.sparkon.cn/workspace/android/Tutti-1.0.0.apk). Sign in with the same account to see the same Linux computers without pairing them again. [Android source](https://tutti.sparkon.cn/workspace/android/Tutti-1.0.0-source.tar.gz) · [SHA-256 checksums](https://tutti.sparkon.cn/workspace/android/SHA256SUMS)
 
 1. [Create an account](https://tutti.sparkon.cn/register) with your email, the code sent to your inbox and a password. A username is optional. Sign in with either your email or username and the same password.
 2. Open **Settings → Hosts** and generate a one-time command under **Add computer**. Run it as your regular user on the Linux machine that will run your agents. Keep the command private.

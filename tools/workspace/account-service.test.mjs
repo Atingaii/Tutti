@@ -1084,3 +1084,116 @@ test('Tutti rotates legacy cookies and checks both generations of tab identity',
   assert.match(cookies[1], /^__Host-kettu-workspace=; Path=\/; Max-Age=0;/)
   assert.equal((await api.call(API, { cookie: legacy })).status, 401)
 })
+
+test('mobile mail tickets are single-use, short-lived and tied to the address, site and action', async (t) => {
+  let time = Date.now()
+  let checks = 0
+  const api = await start(t, {
+    now: () => time,
+    registration: {
+      verify: async () => {
+        checks++
+        return Response.json({ success: false })
+      },
+    },
+  })
+  const headers = {
+    'user-agent': 'Mozilla/5.0 (iPhone) Mobile/15E148',
+    'sec-fetch-site': 'same-origin',
+  }
+  const email = 'mobile@example.test'
+  const issue = (purpose = 'signup', options = {}) =>
+    api.browserWrite('/mobile-ticket', { headers, body: { email, purpose }, ...options })
+  const submit = (ticket, address = email, route = '/registration-code', client = headers) =>
+    api.browserWrite(route, { headers: client, body: { email: address, mobileTicket: ticket } })
+  assert.equal((await issue('signup', { headers: {} })).status, 403)
+  assert.equal((await issue('signup', { origin: 'https://foreign.example' })).status, 403)
+  assert.equal(
+    (await issue('signup', { headers: { ...headers, 'sec-fetch-site': 'cross-site' } })).status,
+    403,
+  )
+  assert.equal((await submit('bogus')).status, 403)
+  const { ticket } = (await issue()).body
+  assert.ok(ticket)
+  assert.equal((await submit(ticket, 'other@example.test')).status, 403)
+  assert.equal((await submit(ticket, email, '/reset-code')).status, 403)
+  assert.equal((await submit(ticket, email, '/registration-code', {})).status, 403)
+  assert.equal((await submit(ticket)).status, 200)
+  assert.equal((await submit(ticket)).status, 403)
+  const expired = (await issue('reset')).body.ticket
+  time += 61_000
+  assert.equal((await submit(expired, email, '/reset-code')).status, 403)
+  assert.equal((await submit((await issue('reset')).body.ticket, email, '/reset-code')).status, 200)
+  assert.equal(checks, 0)
+  assert.equal(api.sent.length, 1)
+  assert.equal((await api.issue('desktop@example.test', 'invalid')).status, 403)
+  assert.equal(checks, 1)
+})
+
+test('update requests are owner-only, expire and target exactly one reporting daemon', async (t) => {
+  let time = Date.now()
+  const api = await start(t, { now: () => time, release: async () => 100 })
+  const alice = await api.register('alice@example.test')
+  const bob = await api.register('bob@example.test')
+  const add = async (name) =>
+    (await api.enroll(identity(name)((await api.enrollment(alice.cookie)).token))).body
+  const a = await add('First')
+  const b = await add('Second')
+  const poll = (host, revision = 90, result) =>
+    api.call(API + '/roster', {
+      token: host.access_token,
+      headers: {
+        'x-tutti-revision': String(revision),
+        ...(result && { 'x-tutti-result': result }),
+      },
+    })
+  const request = (user) =>
+    api.browserWrite('/update-computer', { cookie: user.cookie, body: { id: a.familyId } })
+  const list = async () => (await api.call(API, { cookie: alice.cookie })).body.updates
+  assert.equal((await request(alice)).status, 409)
+  await poll(a)
+  await poll(b)
+  assert.equal((await request(bob)).status, 404)
+  assert.equal((await request(alice)).status, 200)
+  assert.equal((await poll(b)).body.updateRequest, undefined)
+  const id = (await poll(a)).body.updateRequest
+  assert.match(id, /^[0-9a-f-]{36}$/)
+  assert.equal((await poll(a)).body.updateRequest, id)
+  assert.equal((await poll(a, 90, id + ':deferred')).body.updateRequest, undefined)
+  assert.equal((await list())[a.familyId].state, 'deferred')
+  time += 31_000
+  assert.equal((await request(alice)).status, 409)
+  await poll(a)
+  assert.equal((await request(alice)).status, 200)
+  await poll(a, 100)
+  assert.equal((await list())[a.familyId].state, 'current')
+  assert.equal((await request(alice)).status, 409)
+})
+
+test('only the owning session can claim a legacy update once and report its own failure', async (t) => {
+  const api = await start(t, {
+    release: async () => 100,
+    releaseKey: async () => 'a'.repeat(59) + '=',
+  })
+  const owner = await api.register('alice@example.test')
+  const other = await api.register('bob@example.test')
+  const host = (await api.enroll(identity('Old')((await api.enrollment(owner.cookie)).token))).body
+  const request = (user, extra = {}) =>
+    api.browserWrite('/update-computer', {
+      cookie: user.cookie,
+      body: { id: host.familyId, ...extra },
+    })
+  await api.roster(host.access_token)
+  assert.equal((await request(other, { legacy: 'terminal' })).status, 404)
+  assert.equal((await request(owner)).status, 409)
+  const result = await request(owner, { legacy: 'terminal' })
+  assert.equal(result.status, 200)
+  assert.equal(result.body.origin, ORIGIN)
+  assert.match(result.body.job, UUID)
+  assert.equal((await request(owner, { legacy: 'terminal' })).body.job, undefined)
+  assert.equal((await api.roster(host.access_token)).body.updateRequest, undefined)
+  assert.equal((await request(owner, { failed: 'another job' })).status, 409)
+  assert.equal((await request(owner, { failed: result.body.job })).status, 200)
+  const updates = (await api.call(API, { cookie: owner.cookie })).body.updates
+  assert.equal(updates[host.familyId].state, 'failed')
+})

@@ -259,6 +259,15 @@ export function workspacePeers(
   )
 
   function api(base: HostApi, main: HostLink): HostApi {
+    session.updateLink = (target) => {
+      const matches = (m: WorkspaceMachine) =>
+        m.id === target.id &&
+        m.hostKey === target.hostKey &&
+        m.relayId === target.relayId &&
+        m.deviceKey === target.deviceKey
+      if (matches(primary)) return main
+      return Array.from(peers.values()).find((peer) => matches(peer.machine))?.link
+    }
     main.onState((state) => {
       if (state.kind !== 'connected') return
       self = { ...self, ...state.welcome.host, name: label }

@@ -1,3 +1,7 @@
+import { execFile } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { normalizeDeviceName, type NewDevice } from '@shared/remote/device'
 import { isClientId } from '@shared/remote/protocol'
 import { decodeRelayBytes, encodeRelayBytes, RELAY_HOST_ID } from '@shared/remote/relay'
@@ -81,7 +85,52 @@ function roster(value: unknown, binding: WorkspaceBinding, key: string): Roster 
   return { computers: computers.filter((computer) => computer !== own), browsers }
 }
 
+// Only the managed Linux installation may start the preinstalled oneshot service.
+// The account server can signal a check but cannot supply a command or a download URL.
+export function workspaceUpdater(data: string) {
+  const home = path.join(os.homedir(), '.local', 'share', 'tutti')
+  if (process.platform !== 'linux' || data !== path.join(home, 'data')) return
+  let current = ''
+  let result = ''
+  let last = 0
+  let busy = false
+  return {
+    async headers(): Promise<Record<string, string>> {
+      const trust = await readFile(path.join(home, 'update-trust'), 'utf8').catch(() => '')
+      const revision = trust.trim().split('\n')[1]
+      if (!revision || !/^\d{1,15}$/.test(revision)) return {}
+      return { 'x-tutti-revision': revision, ...(result && { 'x-tutti-result': result }) }
+    },
+    check(id: unknown) {
+      if (
+        busy ||
+        typeof id !== 'string' ||
+        !/^[0-9a-f-]{36}$/.test(id) ||
+        current === id ||
+        Date.now() - last < 10_000
+      )
+        return
+      current = id
+      last = Date.now()
+      result = ''
+      busy = true
+      execFile(
+        '/usr/bin/systemctl',
+        ['--user', 'start', 'kettu-workspace-update.service'],
+        { timeout: 15 * 60_000 },
+        (error) => {
+          busy = false
+          // Successful installs replace this process. If it survives, the installer
+          // deferred the upgrade or failed and rolled back.
+          result = id + (error ? ':failed' : ':deferred')
+        },
+      )
+    },
+  }
+}
+
 interface WorkspaceTrustOptions {
+  updater?: ReturnType<typeof workspaceUpdater>
   binding: WorkspaceBinding
   key: string
   token(): string | null
@@ -146,8 +195,10 @@ export class WorkspaceTrust {
     const { binding, key, token } = this.options
     const credential = token()
     if (!credential) return this.withdraw()
+    const extra = await this.options.updater?.headers()
+    if (this.stopped || credential !== token()) return
     const response = await this.options.fetch(`${binding.origin}/api/workspace/roster`, {
-      headers: { authorization: `Bearer ${credential}` },
+      headers: { ...extra, authorization: `Bearer ${credential}` },
       redirect: 'error',
       signal: AbortSignal.timeout(REQUEST_MS),
     })
@@ -158,7 +209,8 @@ export class WorkspaceTrust {
       return
     }
     if (!response.ok) return
-    const next = roster(await response.json(), binding, key)
+    const responseBody: unknown = await response.json()
+    const next = roster(responseBody, binding, key)
     if (this.stopped || credential !== token()) return
     if (!next) return this.withdraw()
 
@@ -168,6 +220,8 @@ export class WorkspaceTrust {
     this.expiry = setTimeout(() => void this.withdraw().catch(() => {}), LEASE_MS)
     this.expiry.unref()
     await this.reconcile(next)
+    if (extra?.['x-tutti-revision'] && this.active)
+      this.options.updater?.check(record(responseBody)?.updateRequest)
     if (!wasActive) this.options.changed()
   }
 

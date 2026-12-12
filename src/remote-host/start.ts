@@ -84,7 +84,7 @@ import { ActivityLog } from './activity'
 import { HostClient } from './client'
 import { DataLaneRouter, type OpenDataStreamOptions } from './data-lane'
 import { DeviceStore } from './devices'
-import { WorkspaceTrust } from './workspace'
+import { WorkspaceTrust, workspaceUpdater } from './workspace'
 import { workspaceRelayAddress } from '@shared/remote/workspace'
 import { DiscoveryRequests } from './discovery'
 import { DirectListener } from './direct'
@@ -963,6 +963,7 @@ export function startRemoteHost(
     }
     if (workspace) {
       trust = new WorkspaceTrust({
+        updater: workspaceUpdater(userDataPath),
         binding: workspace,
         key: encodeRelayBytes(staticKey.publicKey),
         token: () => (account === workspace.accountId ? relayToken : null),

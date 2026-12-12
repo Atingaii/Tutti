@@ -1,3 +1,5 @@
+import type { HostLink } from '@shared/remote/link'
+import type { Hello } from '@shared/remote/protocol'
 import { generateKeyPair, type KeyPair } from '@shared/remote/noise'
 import { currentPrimitives } from '@shared/remote/primitives'
 import { encodeRelayBytes, hostsPath, parseRelayHosts } from '@shared/remote/relay'
@@ -106,7 +108,12 @@ export class WorkspaceSession {
   private token: Awaited<ReturnType<typeof issueRelayToken>> | null = null
   private issuing: Promise<string> | null = null
 
-  constructor(private readonly identity: WorkspaceSnapshot) {}
+  updateLink?: (machine: WorkspaceMachine) => HostLink | undefined
+
+  constructor(
+    private readonly identity: WorkspaceSnapshot,
+    private readonly client: Hello['client'],
+  ) {}
 
   async snapshot(): Promise<WorkspaceSnapshot> {
     const snapshot = await readWorkspace()
@@ -221,6 +228,30 @@ export class WorkspaceSession {
     })
   }
 
+  async updateComputer(id: string): Promise<void> {
+    const machine = (await this.snapshot()).machines.find((item) => item.id === id)
+    if (!machine?.update || machine.update.state === 'current') throw new WorkspaceError(409)
+    const legacy = machine.update.revision === null
+    const post = (body: object) =>
+      workspaceWrite('/update-computer', 'POST', body, this.identity.sessionId)
+    const response = await post(legacy ? { id, legacy: 'terminal' } : { id })
+    if (legacy) {
+      const { job, origin, key } = await response.json()
+      if (typeof job === 'string') {
+        try {
+          const { withUpdateLink, startLegacyUpdate } = await import('./legacy-update')
+          await withUpdateLink(this, this.client, machine, this.identity.account.id, (link) =>
+            startLegacyUpdate(link, origin, key),
+          )
+        } catch (error) {
+          await post({ id, failed: job }).catch(() => {})
+          throw error
+        }
+      }
+    }
+    changed()
+  }
+
   revokeMachine(id: string): Promise<void> {
     return locked(async () => {
       const snapshot = await this.snapshot()
@@ -288,7 +319,7 @@ export class WorkspaceSession {
 export const expiredSession = (error: unknown): boolean =>
   error instanceof WorkspaceError && error.status === 401
 
-export function watchWorkspace(refresh: () => Promise<void>): () => void {
+export function watchWorkspace(refresh: () => Promise<void>, interval = REFRESH_MS): () => void {
   let running = false
   const check = (): void => {
     if (running) return
@@ -297,7 +328,7 @@ export function watchWorkspace(refresh: () => Promise<void>): () => void {
       running = false
     })
   }
-  const timer = window.setInterval(check, REFRESH_MS)
+  const timer = window.setInterval(check, interval)
   const channel =
     typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(WORKSPACE_CHANNEL)
   channel?.addEventListener('message', check)

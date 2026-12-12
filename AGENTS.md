@@ -4,7 +4,7 @@ Guidance for coding agents working in this repository. `CLAUDE.md` imports this 
 
 ## Project
 
-Tutti is a web workspace for terminal coding agents running on Linux computers. [README.md](./README.md) covers the supported product, [tools/workspace](./tools/workspace/README.md) describes deployment and [ROADMAP.md](./ROADMAP.md) lists priorities. The repository also contains shared Electron code.
+Tutti is a web workspace for terminal coding agents running on Linux computers. [README.md](./README.md) covers the supported product, [tools/workspace](./tools/workspace/README.md) describes deployment and [ROADMAP.md](./ROADMAP.md) lists priorities. The repository also contains shared Electron code. Extend the original desktop and mobile clients for their respective platforms. Preserve their platform UI and connect them to Tutti services directly. Do not wrap the web workspace in a WebView.
 
 Tutti is only a GUI: it implements no agent. It drives Claude Code through the Claude Agent SDK, Codex through `codex app-server`, DeepSeek Harness through its SDK interface, Pi through its RPC mode, OpenCode through its own server and Cline through Cline's SDK, the last two with the Agent Client Protocol (ACP) as their fallback, and every other agent over ACP.
 

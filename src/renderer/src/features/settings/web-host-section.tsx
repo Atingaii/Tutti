@@ -17,6 +17,7 @@ import { errorMessage } from '@renderer/lib/host'
 import { isRelayPage } from '@renderer/lib/platform'
 import { useLiveLoad, useLoadWatch } from '@renderer/stores/host-load'
 import { useWebHostStore, type WebHost } from '@renderer/stores/web-host'
+import { ComputerUpdateControl } from '@renderer/web/workspace/computer-update'
 import { useWorkspaceStore } from '@renderer/stores/workspace'
 import { CONFIRM, ControlError, DangerButton, LoadingDots, SetButton, SetInput } from './controls'
 import { LoadColumns } from './host-load'
@@ -72,6 +73,8 @@ function WorkspaceComputerRow({
   const { t } = useTranslation(['settings', 'web'])
   const { host, route } = useWorkspaceHost(machine)
   const connected = host?.connection.state === 'online'
+  const list = useWorkspaceStore((s) => s.computers)
+  const id = machine ?? list?.currentId
   const state = connected ? 'online' : status
   return (
     <div className="ui-sg-row flex-wrap">
@@ -99,6 +102,16 @@ function WorkspaceComputerRow({
           )}
         </span>
       </span>
+      {list && id && list.updates[id] && (
+        <div className="basis-full pl-10">
+          <ComputerUpdateControl
+            key={id}
+            info={list.updates[id]}
+            request={() => list.update(id)}
+            online={state === 'online'}
+          />
+        </div>
+      )}
     </div>
   )
 }

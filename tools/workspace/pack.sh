@@ -8,7 +8,8 @@ fi
 
 origin=$1
 target=$2
-node --input-type=module - "$origin" <<'JS'
+destination=${TUTTI_WORKSPACE_MIGRATE_TO:-}
+node --input-type=module - "$origin" "$destination" <<'JS'
 const text = process.argv[2]
 const url = URL.parse(text)
 if (
@@ -17,6 +18,12 @@ if (
   (url.protocol !== 'https:' && url.hostname !== '127.0.0.1')
 ) {
   throw new Error('Specify an HTTPS origin or an HTTP loopback origin')
+}
+const destination = process.argv[3]
+if (destination && (url.protocol !== 'https:' || destination === text ||
+  !/^https:\/\/[a-z0-9.-]+(?::[0-9]{1,5})?$/.test(destination) ||
+  URL.parse(destination)?.origin !== destination)) {
+  throw new Error('Migration requires two distinct HTTPS origins')
 }
 JS
 
@@ -36,6 +43,10 @@ tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "$work/daemo
 hash=$(sha256sum "$work/daemon.tar.gz" | cut -d ' ' -f1)
 install -m 644 "$work/daemon.tar.gz" "$target/workspace/daemon-$hash.tar.gz"
 key=${TUTTI_WORKSPACE_SIGNING_KEY:-${KETTU_WORKSPACE_SIGNING_KEY:-}}
+if [ -n "$destination" ] && [ -z "$key" ]; then
+  echo 'Migration requires a signed release' >&2
+  exit 1
+fi
 public=
 signing_openssl() {
   if [ "${TUTTI_WORKSPACE_SIGN_AS_ROOT:-${KETTU_WORKSPACE_SIGN_AS_ROOT:-}}" = 1 ]; then
@@ -50,8 +61,10 @@ if [ -n "$key" ]; then
   public=$(openssl base64 -A -in "$work/public.der")
   case "$public" in MCowBQYDK2VwAyEA*) ;; *) echo 'Use an Ed25519 signing key' >&2; exit 1 ;; esac
 fi
-sed -e "s|@WORKSPACE_ORIGIN@|$origin|" -e "s|@WORKSPACE_DAEMON_SHA256@|$hash|" \
-  -e "s|@WORKSPACE_UPDATE_KEY@|$public|" -e "s|@WORKSPACE_REVISION@|$(date +%s)|" \
+revision=${TUTTI_WORKSPACE_REVISION:-$(date +%s)}
+case "$revision" in ''|*[!0-9]*) exit 2 ;; esac
+sed -e "s|@WORKSPACE_ORIGIN@|$origin|" -e "s|@WORKSPACE_MIGRATE_TO@|$destination|" -e "s|@WORKSPACE_DAEMON_SHA256@|$hash|" \
+  -e "s|@WORKSPACE_UPDATE_KEY@|$public|" -e "s|@WORKSPACE_REVISION@|$revision|" \
   tools/workspace/install.sh >"$work/install.sh"
 if [ -n "$key" ]; then
   signing_openssl pkeyutl -sign -rawin -inkey "$key" -in "$work/install.sh" >"$work/signature"

@@ -3,6 +3,7 @@ set -eu
 umask 077
 
 origin='@WORKSPACE_ORIGIN@'
+destination='@WORKSPACE_MIGRATE_TO@'
 overlay_hash='@WORKSPACE_DAEMON_SHA256@'
 update_key='@WORKSPACE_UPDATE_KEY@'
 revision='@WORKSPACE_REVISION@'
@@ -55,6 +56,12 @@ if [ -e "$base" ] && [ ! -f "$base/install.lock" ]; then
 fi
 upgrade=false
 automatic=false
+bootstrap=false
+if [ "$#" -eq 1 ] && [ "$1" = --bootstrap-upgrade ]; then
+  bootstrap=true
+  [ -n "$update_key" ] && [ ! -e "$base/update-trust" ] || fail 'Use the enrolled update service.'
+  set -- --upgrade
+fi
 if [ "$#" -eq 1 ] && [ "$1" = --auto-upgrade ]; then
   automatic=true
   set -- --upgrade
@@ -89,7 +96,9 @@ fi
 if "$automatic"; then
   [ -n "$update_key" ] && [ "$(head -n 1 "$base/update-trust")" = "$update_key" ] ||
     fail 'This update uses a different signing key.'
-  [ "$revision" -gt "$(tail -n 1 "$base/update-trust")" ] || exit 0
+  installed=$(tail -n 1 "$base/update-trust")
+  [ "$revision" -gt "$installed" ] ||
+    { [ -n "$destination" ] && [ "$revision" = "$installed" ]; } || exit 0
 fi
 if "$upgrade"; then
   "$base/current/node/bin/node" -e '
@@ -97,8 +106,30 @@ if "$upgrade"; then
     if (binding.origin !== process.argv[2]) process.exit(1)
   ' "$base/data/remote/workspace.json" "$origin" || fail 'This installation belongs to a different workspace.'
 fi
+migrate=false
+if ! "$upgrade"; then destination=; fi
+if [ -n "$destination" ]; then
+  [ -n "$update_key" ] || fail 'The migration requires a signed installer.'
+  if [ -f "$base/update-trust" ]; then
+    [ "$(head -n 1 "$base/update-trust")" = "$update_key" ] &&
+      [ "$revision" -ge "$(tail -n 1 "$base/update-trust")" ] ||
+      fail 'Migration requires the enrolled key and a current release.'
+  fi
+  migrate=true
+fi
 work=$(mktemp -d "$base/.install.XXXXXXXX")
-trap 'rm -rf "$work"' EXIT
+rollback=false
+cleanup() {
+  if "$rollback"; then
+    printf '%s\n' 'Restoring the previous workspace service.' >&2
+    rm -f "$base/data/remote/workspace.json.trial"
+    ln -s "$previous" "$work/restore"
+    mv -Tf "$work/restore" "$base/current"
+    "$previous/bin/kettu" service install
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -178,9 +209,9 @@ else
 fi
 step 5 'Starting the background service...'
 previous=$(readlink "$base/current" 2>/dev/null || true)
-if [ "$base" = "$legacy" ] || [ "$previous" != "$package" ] ||
+if "$migrate" || [ "$base" = "$legacy" ] || [ "$previous" != "$package" ] ||
   ! "$package/bin/kettu" status | grep -q ' is running as a service '; then
-  if "$automatic"; then
+  if "$automatic" || "$bootstrap"; then
     "$package/node/bin/node" "$package/daemon/workspace-update.cjs" --idle || {
       status=$?
       if [ "$status" -eq 75 ]; then exit 0; fi
@@ -202,13 +233,17 @@ if [ "$base" = "$legacy" ] || [ "$previous" != "$package" ] ||
     package=$base/releases/$overlay_hash
     export KETTU_DAEMON_DATA="$base/data"
   fi
-  if ! "$package/bin/kettu" service install; then
-    if "$upgrade" && [ -x "$base/current/bin/kettu" ]; then
-      printf 'Restoring the previous service...\n' >&2
-      "$base/current/bin/kettu" service install
+  if "$migrate"; then
+    printf 'Checking the signed release at %s...\n' "$destination" >&2
+    "$package/node/bin/node" "$package/daemon/workspace-update.cjs" --prepare-migration \
+      "$origin" "$destination" "$revision" "$update_key" "$work/new-binding"
+    if "$automatic" && ! "$package/node/bin/node" "$package/daemon/workspace-update.cjs" --idle; then
+      rm -f "$base/data/remote/workspace.json.trial"
+      exit 0
     fi
-    fail 'Could not start the new service.'
   fi
+  if "$upgrade" && [ -x "$previous/bin/kettu" ]; then rollback=true; fi
+  "$package/bin/kettu" service install || fail 'Could not start the new service.'
 fi
 
 install -d "$HOME/.local/bin"
@@ -231,7 +266,6 @@ install_updater() {
   units=${XDG_CONFIG_HOME:-"$HOME/.config"}/systemd/user
   mkdir -p "$units"
   printf '%s\n%s\n' "$update_key" "$revision" >"$work/update-trust"
-  mv -f "$work/update-trust" "$base/update-trust"
   cat >"$work/update.service" <<'UNIT'
 [Unit]
 Description=Check for signed Tutti workspace releases
@@ -249,9 +283,9 @@ UNIT
 Description=Automatically update Tutti when idle
 
 [Timer]
-OnActiveSec=10min
+OnActiveSec=2min
 OnUnitActiveSec=1h
-RandomizedDelaySec=5min
+RandomizedDelaySec=3min
 
 [Install]
 WantedBy=timers.target
@@ -260,24 +294,24 @@ UNIT
   install -m 600 "$work/update.timer" "$units/kettu-workspace-update.timer"
   systemctl --user daemon-reload
   systemctl --user enable --now kettu-workspace-update.timer
+  mv -f "$work/update-trust" "$base/update-trust"
 }
 
 step 6 'Waiting for the computer to come online...'
-for delay in 0 1 2 3 4 5; do
+for delay in 0 1 2 3 4 5 5 5 5; do
   sleep "$delay"
-  if "$package/bin/kettu" relay 2>/dev/null | grep -Eq '^The (Tutti|Kettu) relay: connected\.$'; then
+  if "$package/node/bin/node" "$package/daemon/workspace-update.cjs" --connected "${destination:-$origin}" 2>/dev/null; then
+    if "$migrate"; then
+      mv -f "$work/new-binding" "$base/data/remote/workspace.json"
+      printf 'Workspace moved to %s.\n' "$destination"
+    fi
+    rollback=false
     install_updater
     printf '%s\n' 'Computer online. Return to your Tutti workspace.'
     exit 0
   fi
 done
-if "$automatic" && [ "$previous" != "$package" ] && [ -x "$previous/bin/kettu" ]; then
-  printf '%s\n' 'Update failed its connection check. Restoring the previous release.' >&2
-  "$previous/bin/kettu" service install
-  ln -s "$previous" "$work/restore"
-  mv -Tf "$work/restore" "$base/current"
-  exit 1
-fi
+if "$rollback"; then fail 'The updated workspace did not connect.'; fi
 install_updater
 printf '%s\n' 'Registered but still offline. The service will keep retrying.' \
   'Check your network and service proxy settings, then run ~/.local/bin/tutti-workspace relay.' >&2

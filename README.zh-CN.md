@@ -5,7 +5,7 @@
 <h1 align="center">Tutti</h1>
 
 <p align="center">
-  在一个网页工作台里，使用多台 Linux 电脑上的编程智能体。
+  在一个窗口里并排使用多台 Linux 电脑上的 Claude Code、Codex、OpenCode、Pi 和另外 40 多种编程智能体。
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@ _图中为 Tutti 网页工作台的示例会话。点击左侧的「支付回调
 
 ## 开始使用
 
-当前版本支持 **Web 客户端和 Linux 后台服务**。Tutti 暂未发布桌面客户端或手机应用。
+使用 **Tutti 网页版**，或[下载安卓版（Android 8.0 及以上）](https://tutti.sparkon.cn/workspace/android/Tutti-1.0.0.apk)。使用同一个账号登录，两端会显示相同的 Linux 电脑，无需重新配对。[安卓源码](https://tutti.sparkon.cn/workspace/android/Tutti-1.0.0-source.tar.gz) · [SHA-256 校验值](https://tutti.sparkon.cn/workspace/android/SHA256SUMS)
 
 1. [注册账号](https://tutti.sparkon.cn/register)，填写邮箱、邮箱验证码和密码，用户名选填。登录时可以用邮箱或用户名，密码相同。
 2. 打开 **设置 → 电脑**，在 **添加电脑** 一栏生成一次性命令。用普通用户在运行智能体的 Linux 电脑上执行这条命令。请勿将命令发给他人。

@@ -2,6 +2,7 @@
   "workspace": {
     "title": "Tutti Workbench",
     "auth": {
+      "android": "Download Tutti for Android",
       "login": "Sign in",
       "register": "Create an account",
       "useLogin": "Already have an account?",
@@ -63,6 +64,22 @@
       "setUsername": "Set username",
       "usernameSet": "Your username is set. You can now sign in with your username or email.",
       "usernameInfo": "Use your username or email to sign in. Usernames are case-insensitive and cannot be changed once set."
+    },
+    "update": {
+      "title": "Tutti update · {{name}}",
+      "now": "Update now",
+      "available": "Update available",
+      "migration": "Old domain · Migration available",
+      "legacy": "Older service",
+      "pending": "Updating… Waiting for reconnection",
+      "current": "Up to date",
+      "deferred": "Computer busy · Will retry when idle",
+      "failed": "Update failed · Retry",
+      "error": "Request failed. Please retry.",
+      "hint": "Tutti restarts when idle. Sessions and pairing are preserved.",
+      "bootstrap": "Starts the signed update through the authorized terminal on this computer. Sessions and pairing are preserved.",
+      "short": "Update",
+      "legacyError": "Could not start. Check terminal access and the workspace folder."
     },
     "computers": {
       "title": "My computers",

@@ -2,6 +2,7 @@
   "workspace": {
     "title": "Tutti 工作台",
     "auth": {
+      "android": "下载 Tutti 安卓版",
       "login": "登录",
       "register": "注册",
       "useLogin": "已有账号？",
@@ -63,6 +64,22 @@
       "setUsername": "设置用户名",
       "usernameSet": "已设置用户名。现在可以用用户名或邮箱登录。",
       "usernameInfo": "设置后可用用户名或邮箱登录。用户名不区分英文大小写，设置后无法修改。"
+    },
+    "update": {
+      "title": "Tutti 更新 · {{name}}",
+      "now": "立即更新",
+      "available": "发现新版",
+      "migration": "旧域名 · 可迁移",
+      "legacy": "旧版服务",
+      "pending": "正在更新，等待重新连接…",
+      "current": "已是最新",
+      "deferred": "电脑忙碌，空闲后自动重试",
+      "failed": "更新失败，请重试",
+      "error": "请求失败，请重试",
+      "hint": "电脑空闲时重启 Tutti 服务，保留会话和绑定。",
+      "bootstrap": "通过这台电脑已授权的终端启动更新。电脑空闲后自动安装已签名的版本，保留会话和绑定。",
+      "short": "更新",
+      "legacyError": "启动失败，请检查终端权限和可用的工作目录"
     },
     "computers": {
       "title": "我的电脑",

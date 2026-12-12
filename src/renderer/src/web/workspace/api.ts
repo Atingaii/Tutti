@@ -12,7 +12,33 @@ interface WorkspaceIdentity {
   sessionId: string
 }
 
+export interface ComputerUpdate {
+  revision: number | null
+  target: number
+  migration: boolean
+  state: 'available' | 'pending' | 'current' | 'deferred' | 'failed'
+}
+
+function parseUpdate(value: unknown): ComputerUpdate | undefined {
+  if (!value || typeof value !== 'object') return
+  const { revision, target, migration, state } = record(value)
+  if (
+    (revision !== null && (typeof revision !== 'number' || !Number.isSafeInteger(revision))) ||
+    typeof target !== 'number' ||
+    !Number.isSafeInteger(target) ||
+    typeof migration !== 'boolean' ||
+    (state !== 'available' &&
+      state !== 'pending' &&
+      state !== 'current' &&
+      state !== 'deferred' &&
+      state !== 'failed')
+  )
+    return
+  return { revision, target, migration, state }
+}
+
 export interface WorkspaceMachine {
+  update?: ComputerUpdate
   id: string
   relayId: string
   name: string
@@ -148,24 +174,38 @@ export async function readWorkspace(): Promise<WorkspaceSnapshot | null> {
   if (!Array.isArray(value.machines)) throw new Error('Invalid workspace computer list')
   return {
     ...parseIdentity(value),
-    machines: value.machines.map(parseMachine),
+    machines: value.machines.map((row) => {
+      const machine = parseMachine(row)
+      if (value.updates) machine.update = parseUpdate(record(value.updates)[machine.id])
+      return machine
+    }),
     needsEmailVerification: value.needsEmailVerification === true,
   }
 }
 
 export async function requestEmailCode(
   proof:
-    | { purpose: 'register' | 'reset'; email: string; turnstile: string }
+    | { purpose: 'register' | 'reset'; email: string; turnstile: string | null }
     | { purpose: 'verify'; sessionId: string },
   language: string,
 ): Promise<string> {
+  let mobileTicket: string | undefined
+  if (proof.purpose !== 'verify' && proof.turnstile === null) {
+    const result = await workspaceWrite('/mobile-ticket', 'POST', {
+      email: proof.email,
+      purpose: proof.purpose === 'register' ? 'signup' : 'reset',
+    })
+    const { ticket } = record(await result.json())
+    if (typeof ticket !== 'string' || !BASE64URL_KEY.test(ticket)) throw new Error('Invalid ticket')
+    mobileTicket = ticket
+  }
   const response =
     proof.purpose === 'verify'
       ? await workspaceWrite('/verify-email-code', 'POST', { language }, proof.sessionId)
       : await workspaceWrite(
           proof.purpose === 'reset' ? '/reset-code' : '/registration-code',
           'POST',
-          { email: proof.email, turnstile: proof.turnstile, language },
+          { email: proof.email, turnstile: proof.turnstile ?? undefined, mobileTicket, language },
         )
   const { challengeId } = record(await response.json())
   if (typeof challengeId !== 'string' || !BASE64URL_KEY.test(challengeId))

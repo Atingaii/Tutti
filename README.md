@@ -56,12 +56,6 @@ You can draft a task and adjust browser preferences before connecting a computer
 - **External logs** can be imported per computer in **Settings → Usage**. Expand the list to see Claude Code, Codex, OpenCode, Pi, Google Antigravity, Grok, ZCode, CodeBuddy Code, Qoder CLI, MiniMax Code and DeepSeek Harness. Tutti imports usage metadata and skips entries that report only credits. Conversation text stays out of the usage database.
 - **Project settings** can load hooks and MCP servers that run commands as your Linux user. Review project configuration permissions before opening an unfamiliar repository.
 
-## Browser in a session
-
-Open **Browser** from the session side pane after the first message. You can type an address, watch an agent work, take over to sign in and hand control back. Allow access to a site for the session or the project. Revoke project access in **Settings → Browser**.
-
-Web sessions run on the selected Linux computer and require Chrome or Chromium with its sandbox enabled. Each session gets a separate temporary browser context. Its tabs share sign-ins until you close the last tab, the host stops, or the unattended session expires after ten minutes of inactivity. macOS and Windows use the built-in Chromium engine and retain their desktop profile settings.
-
 ## Client updates
 
 In the next native builds, choose **Settings → About** to check now or turn off background checks on that device. While running, macOS and Windows check at startup and hourly, and Android checks every six hours. Checks only look for a newer version. You choose whether to download it, then when to install it. The macOS preview opens the disk image for you to complete installation in Finder.

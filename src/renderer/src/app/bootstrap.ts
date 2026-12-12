@@ -33,7 +33,6 @@ import { initAccount, useAccountStore } from '@renderer/stores/account'
 import { initConfigSync } from '@renderer/stores/config-sync'
 import { loadAgentOptions, receiveAgentOptions } from '@renderer/stores/agent-options'
 import { initDevices } from '@renderer/stores/devices'
-import { workspaceTabsChanged } from '@renderer/web/browser'
 import { initBrowser } from '@renderer/stores/browser'
 import { clearPlaceOutlineCache } from '@renderer/features/artifacts/place-outline'
 import { saveBackSyncStopped } from '@renderer/features/artifacts/save-back'
@@ -164,7 +163,6 @@ import {
   forgetSessionBrowserTabs,
   hostBrowserTabsOpened,
   receiveSessionBrowserTabs,
-  useSessionBrowserTabsStore,
 } from '@renderer/stores/session-browser-tabs'
 import { forgetViewers, receiveViewers } from '@renderer/stores/viewers'
 import { initUpdates } from '@renderer/stores/updates'
@@ -270,13 +268,6 @@ export function onHostEvent(event: HostEvent, hostId: string | null = null): voi
       receiveViewers(event.sessionId, event.viewers)
       return
     case 'browser.tabs':
-      if (isWeb && sessionHost(event.sessionId) === hostId) {
-        const previous = useSessionBrowserTabsStore.getState().bySession[event.sessionId]
-        workspaceTabsChanged(
-          event.sessionId,
-          event.tabs.some((t) => t.by === 'agent' && !previous?.some((p) => p.id === t.id)),
-        )
-      }
       receiveSessionBrowserTabs(event.sessionId, event.tabs)
       return
     case 'projects.changed':
@@ -858,8 +849,8 @@ export function bootstrap(): Promise<unknown> {
       }
     })
   }
-  initBrowser()
   if (!isWeb) {
+    initBrowser()
     initDevices()
     void initAccount()
     void initRemoteDataServices()

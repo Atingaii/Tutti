@@ -1,4 +1,3 @@
-import { validBrowserAction } from './browser-workspace'
 import { describe, expect, it } from 'vitest'
 import enArtifacts from './locales/en/artifacts.json'
 import zhArtifacts from './locales/zh-CN/artifacts.json'
@@ -814,37 +813,5 @@ describe('classifyExternalChromeError (#4212)', () => {
       }
       expect(locale.browser.engine.errors.unknown).toContain('{{detail}}')
     }
-  })
-})
-
-describe('paired browser command boundary', () => {
-  it('allows typed input tied to a tab and rejects arbitrary commands and unbounded data', () => {
-    expect(validBrowserAction({ kind: 'text', tab: 'one', text: '中文' })).toBe(true)
-    for (const value of [
-      null,
-      [],
-      {},
-      { kind: 'Runtime.evaluate' },
-      { kind: 'key', tab: 'one', key: 'Enter', modifiers: 64 },
-      { kind: 'text', text: 'lost' },
-      { kind: 'text', tab: 'one', text: 'a'.repeat(65537) },
-      { kind: 'move', tab: 'one', x: 1.2, y: 0 },
-      { kind: 'resize', width: 500, height: 200000 },
-      { kind: 'origin', id: 2, decision: 'always' },
-    ])
-      expect(validBrowserAction(value)).toBe(false)
-  })
-  it('only navigates to web pages without embedded credentials', () => {
-    for (const url of [
-      'file:///etc/passwd',
-      'javascript:void(0)',
-      'chrome://settings',
-      'https://u:p@site.test/',
-      'data:text/html,test',
-      'http://169.254.169.254/',
-      'http://[fd00:ec2::254]/',
-    ])
-      expect(validBrowserAction({ kind: 'navigate', url })).toBe(false)
-    expect(validBrowserAction({ kind: 'navigate', url: 'http://localhost:3000' })).toBe(true)
   })
 })

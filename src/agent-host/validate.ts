@@ -1,4 +1,3 @@
-import { validBrowserAction } from '@shared/browser-workspace'
 import type { McpImportChoice } from '@shared/mcp-discovery'
 // Hand-written guards for every request on the agent host port. A validator returns a fresh
 // params object with only the known fields, or throws `invalid_params` before anything runs.
@@ -6094,22 +6093,6 @@ export function createValidators(platform: Platform): Validators {
         throw invalidParams('durationMs must be a whole number of milliseconds')
       }
       return { sessionId: sessionId(o), durationMs }
-    },
-    'browser.workspaceSites': (params) => {
-      const { remove } = fields(params)
-      if (remove === undefined) return {}
-      const site = fields(remove)
-      return {
-        remove: {
-          projectPath: string(site, 'projectPath', 16384),
-          origin: string(site, 'origin', 2048),
-        },
-      }
-    },
-    'browser.workspace': (params) => {
-      const o = fields(params)
-      if (!validBrowserAction(o.action)) throw invalidParams('Unsupported browser action')
-      return { sessionId: sessionId(o), action: o.action }
     },
     'browser.tabs': (params) => ({ sessionId: sessionId(fields(params)) }),
     'browser.reportTabs': (params) => {

@@ -2,9 +2,6 @@
 // to every page for its dialogs. The page's snapshot is its accessibility tree; every action is a
 // real input event, so a framework that listens for one behaves as it would for the user.
 
-import { ACTION_POINT } from './ego/action-target'
-import { pressKeyInPage } from './ego/keyboard'
-import { dispatchMouse } from './ego/pointer'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import path from 'node:path'
 import {
@@ -490,10 +487,7 @@ function mergeCollected(items: readonly CollectedItem[]): OutlineItem[] {
 }
 
 /** The outline of a page's accessibility tree, with a ref on every element an agent can act on. */
-export function buildOutline(
-  nodes: readonly AXNode[],
-  refFor?: (backend: number) => string,
-): Outline {
+export function buildOutline(nodes: readonly AXNode[]): Outline {
   const byId = new Map<string, AXNode>()
   for (const node of nodes) byId.set(node.nodeId, node)
   const roots = nodes.filter((node) => node.parentId === undefined || !byId.has(node.parentId))
@@ -588,7 +582,7 @@ export function buildOutline(
       if (item.label !== '') line += ` ${quoted(truncate(item.label))}`
       line += item.suffix
       if (ACTIONABLE.has(item.role) && item.backendDOMNodeId !== undefined) {
-        const ref = refFor?.(item.backendDOMNodeId) ?? `e${refs.size + 1}`
+        const ref = `e${refs.size + 1}`
         refs.set(ref, item.backendDOMNodeId)
         line += ` [ref=${ref}]`
       }
@@ -796,7 +790,6 @@ export class BrowserCdp {
   private readonly context = new AsyncLocalStorage<CallContext>()
 
   /** Unsubscribes CDP event listeners for watched tabs when forgotten. */
-  private nextRef = 0
   private readonly unwatch = new Map<string, () => void>()
 
   constructor(private readonly deps: BrowserCdpDeps) {}
@@ -1520,7 +1513,6 @@ export class BrowserCdp {
     sessionId: string,
     page: PageState,
   ): Promise<{ outline: string; refs: Map<string, number>; nav: number }> {
-    const navigation = page.nav
     // Each frame has a tree of its own; the same-origin ones sit under their iframe's node.
     const nodes: AXNode[] = []
     for (const frameId of await this.frameIds(sessionId)) {
@@ -1532,13 +1524,7 @@ export class BrowserCdp {
       else nodes.push(...tree.nodes.filter((node) => node.role?.value !== 'RootWebArea'))
     }
     const contents = this.contentsOf(sessionId)
-    if (navigation !== page.nav)
-      throw new ToolFailure('stale_ref', 'The page changed. Take a new snapshot.')
-    // Never recycle a ref for a different element, including after navigation or switching tabs.
-    const known = new Map<number, string>()
-    if (page.snapshot?.nav === page.nav)
-      for (const [ref, backend] of page.snapshot.refs) known.set(backend, ref)
-    const built = buildOutline(nodes, (backend) => known.get(backend) ?? `e${++this.nextRef}`)
+    const built = buildOutline(nodes)
     const url = contents.getURL()
     const title = contents.getTitle() || null
     const text = outlineText({ title, url }, built)
@@ -1721,28 +1707,22 @@ export class BrowserCdp {
         'That element is no longer on the page. Take a new snapshot.',
       )
     }
-    try {
-      const result = await this.send<{
-        result?: { value?: T; objectId?: string }
-        exceptionDetails?: { exception?: { description?: string } }
-      }>(sessionId, 'Runtime.callFunctionOn', {
-        objectId: object.objectId,
-        functionDeclaration: source,
-        arguments: args.map((value) => ({ value })),
-        returnByValue: true,
-      })
-      if (result.exceptionDetails) {
-        throw new ToolFailure(
-          'invalid',
-          result.exceptionDetails.exception?.description ?? 'The page refused the call.',
-        )
-      }
-      return result.result?.value as T
-    } finally {
-      await this.send(sessionId, 'Runtime.releaseObject', { objectId: object.objectId }).catch(
-        () => {},
+    const result = await this.send<{
+      result?: { value?: T; objectId?: string }
+      exceptionDetails?: { exception?: { description?: string } }
+    }>(sessionId, 'Runtime.callFunctionOn', {
+      objectId: object.objectId,
+      functionDeclaration: source,
+      arguments: args.map((value) => ({ value })),
+      returnByValue: true,
+    })
+    if (result.exceptionDetails) {
+      throw new ToolFailure(
+        'invalid',
+        result.exceptionDetails.exception?.description ?? 'The page refused the call.',
       )
     }
+    return result.result?.value as T
   }
 
   private async click(
@@ -1766,10 +1746,10 @@ export class BrowserCdp {
       sessionId,
       backend,
       `function () {
-        ${ACTION_POINT}
-        const point = actionPointForElement(this)
-        if (!point) return { x: 0, y: 0, covered: null, inside: false }
-        const {x:cx,y:cy} = point
+        const rect = this.getBoundingClientRect()
+        if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0, covered: null, inside: false }
+        const cx = rect.x + rect.width / 2
+        const cy = rect.y + rect.height / 2
         let x = cx
         let y = cy
         let view = window
@@ -1778,8 +1758,8 @@ export class BrowserCdp {
           const frame = view.frameElement
           if (!frame) break
           const box = frame.getBoundingClientRect()
-          x += box.x + frame.clientLeft
-          y += box.y + frame.clientTop
+          x += box.x
+          y += box.y
           view = frame.ownerDocument.defaultView
           if (!view) break
           if (inside) {
@@ -1858,16 +1838,25 @@ export class BrowserCdp {
     }
     const { x, y } = spot
     this.deps.acted?.(sessionId, { x, y }, true)
-    const mouse = (method: string, params: Record<string, unknown>) =>
-      this.send(sessionId, method, params)
-    await dispatchMouse(mouse, spot, 'mouseMoved')
-    for (let count = 1; count <= (double ? 2 : 1); count++) {
-      await dispatchMouse(mouse, spot, 'mousePressed', {
+    await this.send(sessionId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+    const clicks = double ? 2 : 1
+    for (let count = 1; count <= clicks; count++) {
+      await this.send(sessionId, 'Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        x,
+        y,
         button,
         buttons: buttonMask(button),
         clickCount: count,
       })
-      await dispatchMouse(mouse, spot, 'mouseReleased', { button, buttons: 0, clickCount: count })
+      await this.send(sessionId, 'Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x,
+        y,
+        button,
+        buttons: 0,
+        clickCount: count,
+      })
     }
     return this.afterAction(
       sessionId,
@@ -1958,10 +1947,20 @@ export class BrowserCdp {
   }
 
   private async pressKey(sessionId: string, input: string): Promise<void> {
-    await pressKeyInPage(
-      (params) => this.send(sessionId, 'Input.dispatchKeyEvent', params),
-      parseKey(input),
-    )
+    const stroke = parseKey(input)
+    const base = {
+      key: stroke.key,
+      code: stroke.code,
+      windowsVirtualKeyCode: stroke.windowsVirtualKeyCode,
+      nativeVirtualKeyCode: stroke.windowsVirtualKeyCode,
+      modifiers: stroke.modifiers,
+    }
+    await this.send(sessionId, 'Input.dispatchKeyEvent', {
+      type: stroke.text === undefined ? 'rawKeyDown' : 'keyDown',
+      ...base,
+      ...(stroke.text === undefined ? {} : { text: stroke.text, unmodifiedText: stroke.text }),
+    })
+    await this.send(sessionId, 'Input.dispatchKeyEvent', { type: 'keyUp', ...base })
   }
 
   private async scroll(

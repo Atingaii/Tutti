@@ -328,7 +328,7 @@ Use it without being asked when it fits: after you change a page or a component,
 
 Tutti's browser tools (\`browser_*\`) drive whichever browser engine the session uses:
 
-- **Tutti built-in browser** (default) opens alongside the conversation. In the Web workspace, open **Browser** in a session's side pane after the first message. Linux runs sandboxed Chrome or Chromium on the session's computer without a desktop client. Tabs in a session share temporary sign-ins. Closing the last tab, stopping the host, or leaving the browser unattended and idle for ten minutes clears that session's browsing data. Use *browser_targets* to check the active target and *browser_navigate* to open a page. A desktop host can also run the browser in a hidden window.
+- **Tutti built-in browser** (default): runs inside the Tutti desktop app beside the conversation. When the desktop host runs in the background with no visible window (including mobile, web, cross-host, Bot, and Routine turns) or when a remote desktop client disconnects, the desktop host uses a hidden host window automatically. Only headless daemon sessions without a connected Tutti desktop client have no built-in browser and return \`unavailable\`.
 - **User's desktop browser** (Chrome, Edge, Brave, Arc, Vivaldi, Chromium): when the user selects **Desktop extension** (Tutti Browser Connector over Native Messaging) or **Chrome direct** (Chrome 144+ remote debugging) in Settings › Browser or in the Browser side panel, the exact same \`browser_*\` tools operate their real desktop browser directly (reusing their existing profiles and sign-ins). By default only Tutti's tabs and tabs the user explicitly shares are visible to you—private tabs stay hidden—and clicking or typing in the browser hands control back to the user automatically.
 - **Bot sessions**: a **Bot main chat** inherits the global browser engine setting just like a regular session (so it uses the configured external browser target when Desktop extension or Chrome direct is active, and can inspect or switch connected targets). By contrast, an **isolated Bot work session** is always locked to Tutti's built-in browser (\`isolated: true\`) and cannot inspect or switch to external desktop browser profiles.
 
@@ -552,7 +552,7 @@ Every create, change, delete and run waits for the user's answer in a card in th
 
 A Routine is not a wake-up of this session: its runs start fresh, without this conversation. To come back to this same session later, use your own scheduling if you have one. A Routine's own run can call these tools too; its card makes the run wait for the user like any request beyond its permissions.
 
-Routines can use the built-in browser on desktop hosts and Linux hosts with Chrome or Chromium installed. Allow the sites a routine needs for its project before running it unattended. Linux sessions start with a temporary profile. If the host reports that the browser is unavailable, check the installed browser and host version before suggesting command-line tools.`
+On a desktop host, Routines can use Tutti's built-in \`browser_*\` tools even while no desktop window is open (through a hidden host window); on a headless daemon without a connected desktop client, \`browser_*\` returns \`unavailable\`, so use \`web\` scope or command-line tools there.`
 
 const mcp = () => `# Tutti's MCP servers
 

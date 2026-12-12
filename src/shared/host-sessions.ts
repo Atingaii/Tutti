@@ -20,7 +20,6 @@ export function isOtherHostMethod(method: unknown): method is string {
   if (
     method.startsWith('browser.') &&
     method !== 'browser.answerOrigin' &&
-    method !== 'browser.workspace' &&
     method !== 'browser.tabs'
   ) {
     return false

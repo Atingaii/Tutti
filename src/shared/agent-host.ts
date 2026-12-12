@@ -3665,15 +3665,7 @@ export interface HostContract {
   }
   // The desktop app's user handed its page back after taking it over in the session's turn.
   'browser.handedBack': { params: { sessionId: string; durationMs: number }; result: void }
-  'browser.workspaceSites': {
-    params: { remove?: { projectPath: string; origin: string } }
-    result: { projectPath: string; origins: string[] }[]
-  }
-  'browser.workspace': {
-    params: { sessionId: string; action: import('./browser-workspace').BrowserAction }
-    result: import('./browser-workspace').BrowserUpdate
-  }
-  // The session's current tabs on the computer driving the browser.
+  // The session's browser tabs reported by a desktop app, for any client to list and reference.
   'browser.tabs': { params: { sessionId: string }; result: { tabs: SessionBrowserTab[] } }
   // A paired desktop app reports its current browser tabs for one session; empty clears them.
   'browser.reportTabs': { params: { sessionId: string; tabs: SessionBrowserTab[] }; result: void }
@@ -4546,8 +4538,6 @@ export const HOST_METHODS = [
   'browser.origin',
   'browser.originSettled',
   'browser.handedBack',
-  'browser.workspace',
-  'browser.workspaceSites',
   'browser.tabs',
   'browser.reportTabs',
   'control.answerAsk',

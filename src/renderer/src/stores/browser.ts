@@ -1,4 +1,3 @@
-import { isWeb } from '@renderer/lib/platform'
 import { create } from 'zustand'
 import type { SessionSummary } from '@shared/agent-host'
 import {
@@ -506,7 +505,7 @@ export function initBrowser(): void {
     }
     const prev = useBrowserStore.getState().bySession[state.sessionId]
     useBrowserStore.getState().receive(state)
-    if (!isWeb) rememberPages(state)
+    rememberPages(state)
     const origin = sessions.byId[state.sessionId]?.origin
     const ext = useBrowserStore.getState().externalBySession[state.sessionId]
     if (

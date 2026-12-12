@@ -1,4 +1,5 @@
 import { hostOfPath } from '@renderer/lib/host-paths'
+import { isWeb } from '@renderer/lib/platform'
 import { openBotBrowser } from '@renderer/stores/bot-panel'
 import { useBrowserStore } from '@renderer/stores/browser'
 import { devicesOf, selectDevice, useDevicesStore } from '@renderer/stores/devices'
@@ -59,6 +60,7 @@ export function reopenSidePanel(panel: string, projectPath: string | null): bool
       terminalsOf(useTerminalsStore.getState().byId, panel).length > 0,
     // The row keeps the place of pages a restart is about to open again.
     browser:
+      !isWeb &&
       !!browserSessionId &&
       (!!useBrowserStore.getState().bySession[browserSessionId]?.tabs.length ||
         order.includes('browser')),
@@ -134,7 +136,7 @@ export function revealSurface(
     toggleTerminal(panel, true)
     showTerminal(panel, id)
   } else if (kind === 'page') {
-    if (!browserSessionId) return
+    if (!browserSessionId || isWeb) return
     const hasLocal = useBrowserStore
       .getState()
       .bySession[browserSessionId]?.tabs.some((tab) => tab.id === id)
@@ -161,6 +163,7 @@ function liveFallbackExcluding(panel: string, exclude: 'terminal' | 'board'): Si
     view.terminalPlacement === 'side' &&
     terminalsOf(useTerminalsStore.getState().byId, panel).length > 0
   const hasBrowser =
+    !isWeb &&
     !!browserSessionId &&
     (useBrowserStore.getState().bySession[browserSessionId]?.tabs.length ?? 0) > 0
   const hasDevices =

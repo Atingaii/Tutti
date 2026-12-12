@@ -63,10 +63,7 @@ import { PaneBody, PaneEmpty, PaneIcon, PanelButton } from '@renderer/features/s
 import { isShellResizing, observeShellResize } from '@renderer/features/shell/shell-resize'
 import { isInGlidingSidePanel } from '@renderer/features/shell/side-panel-glide'
 import { hostOfPath } from '@renderer/lib/host-paths'
-import { Button } from '@renderer/components/ui/button'
-import { useBrowserProblems } from '@renderer/web/browser'
-import { WorkspacePage } from './workspace-page'
-import { isMac, isWeb } from '@renderer/lib/platform'
+import { isMac } from '@renderer/lib/platform'
 import { layoutStorage } from '@renderer/lib/storage'
 import { agentName } from '@renderer/stores/agents'
 import { useSessionsStore } from '@renderer/stores/sessions'
@@ -94,7 +91,6 @@ const DEVTOOLS_PANEL = 'browser-devtools'
 export function BrowserPane({ panel, maximized }: { panel: string; maximized: boolean }) {
   const { t } = useTranslation(['browser', 'common'])
   const persistedSessionId = panelSession(panel)
-  const problem = useBrowserProblems((s) => s[persistedSessionId ?? ''])
   const sessionId = panelBrowserSession(panel)
   const draftHostId = persistedSessionId === null ? newSessionPanelHost(panel) : null
   const state = useBrowserStore((s) => (sessionId ? s.bySession[sessionId] : undefined))
@@ -416,12 +412,6 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
       void window.tutti.browser.hide(sessionId)
       return
     }
-    if (isWeb) {
-      void window.tutti.browser.show(sessionId, agent, readOnly)
-      return () => {
-        void window.tutti.browser.hide(sessionId)
-      }
-    }
     const controller = attachBrowserGlideController({
       element: body.current,
       reportBounds: onReportBounds,
@@ -594,70 +584,6 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
   return (
     <PaneBody data-browser-panel="" onKeyDown={onPaneKeyDown}>
       <div ref={body} className="kp-body">
-        {isWeb && problem && sessionId && (
-          <div
-            role="alert"
-            className="flex items-center gap-2 border-b bg-muted/50 px-3 py-2 text-ui"
-          >
-            <span className="min-w-0 flex-1 break-words">{problem}</span>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => void window.tutti.browser.show(sessionId, agent)}
-            >
-              {t('workspace.retry')}
-            </Button>
-          </div>
-        )}
-        {isWeb && sessionId && state && state.control.kind !== 'idle' && (
-          <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-ui">
-            <span className="min-w-0 flex-1 truncate text-muted-foreground">
-              {state.control.kind === 'agent'
-                ? t('workspace.acting', { name })
-                : state.control.kind === 'asks'
-                  ? state.control.ask.reason
-                  : t('workspace.you')}
-            </span>
-            {state.agentTab && state.selected !== state.agentTab && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void window.tutti.browser.selectTab(sessionId, state.agentTab!)}
-              >
-                {t('workspace.follow')}
-              </Button>
-            )}
-            {state.control.kind === 'agent' ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void window.tutti.browser.takeOver(sessionId)}
-              >
-                {t('workspace.take')}
-              </Button>
-            ) : state.control.kind === 'you' ? (
-              <Button size="sm" onClick={() => void window.tutti.browser.handBack(sessionId)}>
-                {t('workspace.hand')}
-              </Button>
-            ) : (
-              <>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => void window.tutti.browser.answerAsk(sessionId, 'skipped')}
-                >
-                  {t('workspace.skip')}
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={() => void window.tutti.browser.answerAsk(sessionId, 'done')}
-                >
-                  {t('workspace.done')}
-                </Button>
-              </>
-            )}
-          </div>
-        )}
         {externalMode && sessionId && externalState ? (
           <ExternalBrowserPanel
             sessionId={sessionId}
@@ -668,7 +594,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
         ) : state && (url || state.page) ? (
           <>
             <div className="kp-ctx kp-addr-row">
-              {!isWeb && !readOnly && sessionId && (
+              {!readOnly && sessionId && (
                 <BrowserEngineSwitcher
                   engine="builtin"
                   connected={externalState?.connected ?? false}
@@ -681,7 +607,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
                   <PanelButton
                     label={t('actions.back')}
                     shortcut={isMac ? '⌘[' : 'Ctrl+['}
-                    disabled={!state.canGoBack || (isWeb && agentOwnsSelected)}
+                    disabled={!state.canGoBack}
                     onClick={() => sessionId && void window.tutti.browser.back(sessionId)}
                   >
                     <PaneIcon icon={ArrowLeft01Icon} />
@@ -689,7 +615,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
                   <PanelButton
                     label={t('actions.forward')}
                     shortcut={isMac ? '⌘]' : 'Ctrl+]'}
-                    disabled={!state.canGoForward || (isWeb && agentOwnsSelected)}
+                    disabled={!state.canGoForward}
                     onClick={() => sessionId && void window.tutti.browser.forward(sessionId)}
                   >
                     <PaneIcon icon={ArrowRight01Icon} />
@@ -697,7 +623,6 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
                   {state.loading ? (
                     <PanelButton
                       label={t('actions.stop')}
-                      disabled={isWeb && agentOwnsSelected}
                       onClick={() => sessionId && void window.tutti.browser.stop(sessionId)}
                     >
                       <PaneIcon icon={Cancel01Icon} />
@@ -705,7 +630,6 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
                   ) : (
                     <PanelButton
                       label={t('actions.reload')}
-                      disabled={isWeb && agentOwnsSelected}
                       shortcut={isMac ? '⌘R' : 'Ctrl+R'}
                       onClick={() => sessionId && void window.tutti.browser.reload(sessionId)}
                     >
@@ -718,25 +642,23 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
                 key={state.selected}
                 ref={address}
                 url={url}
-                readOnly={readOnly || (isWeb && agentOwnsSelected)}
+                readOnly={readOnly}
                 onNavigate={navigate}
                 trailing={
-                  readOnly || isWeb ? undefined : (
+                  readOnly ? undefined : (
                     <SignInChip url={url} sessionId={sessionId} hidden={agentOwnsSelected} />
                   )
                 }
               />
               {!readOnly && (
                 <>
-                  {!isWeb && (
-                    <AnnotateToggleButton
-                      label={annotateLabel}
-                      tooltip={annotateHint}
-                      active={annotating}
-                      disabled={!annotating && !canAnnotate}
-                      onToggle={toggleAnnotate}
-                    />
-                  )}
+                  <AnnotateToggleButton
+                    label={annotateLabel}
+                    tooltip={annotateHint}
+                    active={annotating}
+                    disabled={!annotating && !canAnnotate}
+                    onToggle={toggleAnnotate}
+                  />
                   {sessionId && (
                     <PageSizeMenu
                       sessionId={sessionId}
@@ -750,37 +672,33 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
                   )}
                 </>
               )}
-              {!isWeb && (
-                <>
-                  <BrowserToggleButton
-                    label={t('find.toggle')}
-                    tooltip={t('find.toggle')}
-                    shortcut={isMac ? '⌘F' : 'Ctrl+F'}
-                    active={findOpen}
-                    onToggle={toggleFind}
-                    dataAttr="data-browser-find-toggle"
-                  >
-                    <PaneIcon icon={Search01Icon} />
-                  </BrowserToggleButton>
-                  <BrowserToggleButton
-                    label={t('devtools.toggle')}
-                    tooltip={
-                      devtoolsMode === 'detached'
-                        ? t('devtools.detachedTooltip')
-                        : devtoolsMode === 'docked'
-                          ? t('devtools.close')
-                          : t('devtools.open')
-                    }
-                    shortcut={isMac ? '⌥⌘I' : 'Ctrl+Shift+I'}
-                    active={devtoolsActive}
-                    badge={consoleErrorCount > 0}
-                    onToggle={toggleDevTools}
-                    dataAttr="data-browser-devtools-toggle"
-                  >
-                    <PaneIcon icon={CodeSquareIcon} />
-                  </BrowserToggleButton>
-                </>
-              )}
+              <BrowserToggleButton
+                label={t('find.toggle')}
+                tooltip={t('find.toggle')}
+                shortcut={isMac ? '⌘F' : 'Ctrl+F'}
+                active={findOpen}
+                onToggle={toggleFind}
+                dataAttr="data-browser-find-toggle"
+              >
+                <PaneIcon icon={Search01Icon} />
+              </BrowserToggleButton>
+              <BrowserToggleButton
+                label={t('devtools.toggle')}
+                tooltip={
+                  devtoolsMode === 'detached'
+                    ? t('devtools.detachedTooltip')
+                    : devtoolsMode === 'docked'
+                      ? t('devtools.close')
+                      : t('devtools.open')
+                }
+                shortcut={isMac ? '⌥⌘I' : 'Ctrl+Shift+I'}
+                active={devtoolsActive}
+                badge={consoleErrorCount > 0}
+                onToggle={toggleDevTools}
+                dataAttr="data-browser-devtools-toggle"
+              >
+                <PaneIcon icon={CodeSquareIcon} />
+              </BrowserToggleButton>
               <PanelButton
                 label={t('actions.openExternal')}
                 disabled={!url}
@@ -861,15 +779,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
                   data-fitted={hasLetterbox ? '' : undefined}
                   data-devtools-docked={devtoolsDocked ? '' : undefined}
                 >
-                  {isWeb && sessionId && state.selected ? (
-                    <WorkspacePage
-                      key={sessionId + state.selected}
-                      sessionId={sessionId}
-                      tab={state.selected}
-                      locked={readOnly || agentOwnsSelected}
-                      fit={!state.viewport}
-                    />
-                  ) : hasLetterbox && fitted && state.viewport ? (
+                  {hasLetterbox && fitted && state.viewport ? (
                     <FittedPage
                       bounds={fitted.bounds}
                       viewport={state.viewport}
@@ -914,13 +824,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
             <PaneEmpty
               icon={<PaneIcon icon={Globe02Icon} size={20} />}
               title={sessionId ? t('empty.title') : t('empty.noSession')}
-              text={
-                sessionId
-                  ? isWeb
-                    ? t('workspace.hint', { name })
-                    : t('empty.hint', { agent: name })
-                  : t('empty.noSessionHint')
-              }
+              text={sessionId ? t('empty.hint', { agent: name }) : t('empty.noSessionHint')}
             >
               {sessionId && !readOnly && (
                 <div className="kp-addr-row kp-addr-row--empty">
@@ -932,8 +836,8 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
                   />
                 </div>
               )}
-              {!isWeb && sessionId && !readOnly && <BringSignInsOffer />}
-              {!isWeb && sessionId && !readOnly && (
+              {sessionId && !readOnly && <BringSignInsOffer />}
+              {sessionId && !readOnly && (
                 <div className="mt-3 flex justify-center">
                   <BrowserEngineSwitcher
                     engine="builtin"

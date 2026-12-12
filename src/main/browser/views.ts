@@ -1,5 +1,3 @@
-import { NoBrowserWindowError } from './targets'
-export { NoBrowserWindowError } from './targets'
 // The tabs of each session's browser in the side panel. Main owns every page, since only it holds
 // web contents; the renderer draws the pane's frame and tab strip and tells main where the page
 // sits.
@@ -131,6 +129,14 @@ const BROWSER_WEB_PREFERENCES: Electron.WebPreferences = {
   nodeIntegration: false,
   webSecurity: true,
   focusOnNavigation: false,
+}
+
+/** Thrown when an operation requires a live desktop window to host browser views, but none exists. */
+export class NoBrowserWindowError extends Error {
+  constructor(message = BROWSER_NO_WINDOW) {
+    super(message)
+    this.name = 'NoBrowserWindowError'
+  }
 }
 
 /** A navigation that ended, or the Chromium error that stopped it. */

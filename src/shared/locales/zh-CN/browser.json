@@ -1,20 +1,4 @@
 {
-  "workspace": {
-    "hint": "网页在此会话的电脑上打开。你可以观看 {{name}} 操作，也可以随时接管。关闭所有标签页会清除本次登录。",
-    "acting": "{{name}} 正在操作浏览器",
-    "you": "你正在操作浏览器",
-    "take": "接管",
-    "hand": "交还智能体",
-    "follow": "查看操作",
-    "done": "完成",
-    "skip": "跳过",
-    "reconnecting": "正在重新连接浏览器…",
-    "preview": "网页画面",
-    "input": "向网页输入文字",
-    "retry": "重试",
-    "update": "请先在「设置 → 电脑」中更新这台电脑上的 Tutti。",
-    "install": "这台电脑还没有可用的 Chromium 或 Chrome。请安装后重试。"
-  },
   "address": {
     "label": "地址",
     "placeholder": "输入网址",

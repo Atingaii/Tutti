@@ -115,10 +115,14 @@ export const DEFAULT_USAGE_UI: UsageUiState = {
   scrollTop: 0,
 }
 
-interface UsageStore {
+export interface UsageStatusState {
+  status: UsageStatus | null
+  statusFailed: boolean
+}
+
+interface UsageStore extends UsageStatusState {
   /** Each session's last context breakdown. */
   context: Record<string, ContextReport>
-  status: UsageStatus | null
   /** Today's tokens on the window's hosts, for the sidebar; null until read. */
   today: number | null
   /** Today's estimated cost in dollars; null until read, or while no model had a price. */
@@ -147,6 +151,7 @@ export const DEFAULT_FILTERS: UsageFilters = {
 export const useUsageStore = create<UsageStore>()(() => ({
   context: {},
   status: null,
+  statusFailed: false,
   today: null,
   todayCost: null,
   filters: DEFAULT_FILTERS,
@@ -692,13 +697,34 @@ export function usageDayTurned(day: number): void {
   if (pageOpen && page && page.today !== day) readPage()
 }
 
-export async function loadUsageStatus(): Promise<void> {
-  try {
-    useUsageStore.setState({ status: await host('usage.status', undefined) })
-  } catch {
-    // The host is not connected; its status arrives with the next event.
+/** Settings and connection setup can ask at the same time. Share reads only within one host. */
+export function createUsageStatusLoader(
+  hostId: string | null,
+  store: { getState(): UsageStatusState; setState(patch: Partial<UsageStatusState>): void },
+): () => Promise<void> {
+  let pending: Promise<void> | null = null
+  return () => {
+    if (pending) return pending
+    const before = store.getState().status
+    if (store.getState().statusFailed) store.setState({ statusFailed: false })
+    pending = hostAt(hostId, 'usage.status', undefined)
+      .then(
+        (status) => {
+          // A scan may already have pushed a newer snapshot while the request was in flight.
+          if (store.getState().status === before) store.setState({ status })
+        },
+        () => {
+          if (store.getState().status === before) store.setState({ statusFailed: true })
+        },
+      )
+      .finally(() => {
+        pending = null
+      })
+    return pending
   }
 }
+
+export const loadUsageStatus = createUsageStatusLoader(null, useUsageStore)
 
 /** Each host's figures for the sidebar as last read, by the host's id, '' for this computer. */
 const keptToday = new Map<string, { day: number; total: UsageTotal }>()
@@ -873,7 +899,7 @@ export function followUsageHosts(): () => void {
 }
 
 export function receiveUsageStatus(status: UsageStatus): void {
-  useUsageStore.setState({ status })
+  useUsageStore.setState({ status, statusFailed: false })
 }
 
 /** Reads a host's logs again, null being this computer. */

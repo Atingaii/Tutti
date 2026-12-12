@@ -224,6 +224,7 @@ import {
   ClearRecord,
   FromComputer,
   LogRow,
+  LogStatus,
   SidebarEnd,
   UsageLogs,
   TokenUnitChoice,
@@ -978,7 +979,15 @@ export function useUsageSection(): SectionDef {
       render: () => <FromComputer />,
     },
   ]
-  if (fromComputer) {
+  if (fromComputer && !logIds.length) {
+    rows.push({
+      id: 'logs',
+      setting: 'usage.logs',
+      group: group('logs', t('settings.groups.logs'), { plain: true }),
+      layout: 'custom',
+      render: () => <LogStatus />,
+    })
+  } else if (fromComputer) {
     const logGroup = group('logs', t('settings.groups.logs'), {
       count: logIds.length,
       unlabeled: true,

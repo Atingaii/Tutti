@@ -39,7 +39,6 @@ import {
   type SettingsPatch,
 } from '@shared/settings'
 import { sortAgentIds, type AgentId, type HarnessId } from '@shared/thread'
-import type { UsageStatus } from '@shared/usage'
 import { isWorkspace } from '@renderer/lib/platform'
 import { copyPath } from '@renderer/lib/copy-path'
 import { host, hostAt, type HostRequest } from '@renderer/lib/host'
@@ -66,7 +65,12 @@ import { createSharing, localSharing, type Sharing } from './sharing'
 import { receiveSshForwards, receiveSshLeases, receiveSshVault } from './ssh-vault'
 import { receiveProvidersChanged } from './providers'
 import { notifyProjectConfigConsentsChanged } from './project-config-events'
-import { useUsageStore } from './usage'
+import {
+  createUsageStatusLoader,
+  loadUsageStatus,
+  useUsageStore,
+  type UsageStatusState,
+} from './usage'
 import { useWebHostStore } from './web-host'
 
 /** What the host sections ask of their host beyond its agent host. */
@@ -118,7 +122,8 @@ export interface HostScope {
   useAgentsStore: AgentsStoreHook
   useRemoteStore: ReadStore<RemoteStore>
   sharing: Sharing
-  useUsageStore: ReadStore<{ status: UsageStatus | null }>
+  useUsageStore: ReadStore<UsageStatusState>
+  loadUsageStatus(): Promise<void>
   useGitStore: ReadStore<{ tools: GitTools | null; toolsError: string | null }>
   loadGitTools(): Promise<void>
   /** What the host offers beyond its sessions, as it said; null until it has. */
@@ -209,6 +214,7 @@ export const LOCAL_SCOPE: HostScope = {
   useRemoteStore,
   sharing: localSharing,
   useUsageStore,
+  loadUsageStatus,
   useGitStore: gitToolsStore(null),
   loadGitTools: () => loadGitTools(null),
   useInfoStore: useWebHostStore,
@@ -229,7 +235,7 @@ interface OtherScope {
   part: UseBoundStore<StoreApi<{ part: HostSettingsPart | null }>>
   remote: UseBoundStore<StoreApi<RemoteStore>>
   remoteSync: { rev: number }
-  usage: UseBoundStore<StoreApi<{ status: UsageStatus | null }>>
+  usage: UseBoundStore<StoreApi<UsageStatusState>>
   info: UseBoundStore<StoreApi<{ info: HostInfo | null }>>
   diagnostics: UseBoundStore<StoreApi<DiagnosticsStore>>
   adminListeners: Set<(event: HostAdminEvent) => void>
@@ -355,7 +361,7 @@ export function hostScopeEvent(hostId: string, event: HostEvent | HostAdminEvent
       receiveGitTools(hostId, event.tools)
       break
     case 'usage.status':
-      other.usage.setState({ status: event.status })
+      other.usage.setState({ status: event.status, statusFailed: false })
       break
     case 'market.discoveryChanged':
       if (other.scope.useMarketplaceStore.getState().discovery)
@@ -467,7 +473,7 @@ async function load(other: OtherScope): Promise<void> {
         if (other.remoteSync.rev === remoteAt) other.remote.setState({ status })
       })
     })(),
-    scope.request('usage.status', undefined).then((status) => other.usage.setState({ status })),
+    scope.loadUsageStatus(),
     scope.loadGitTools(),
   ]
   marketPluginsChanged(scope.useMarketplaceStore)
@@ -537,7 +543,7 @@ function createScope(hostId: string): OtherScope {
   const part = create<{ part: HostSettingsPart | null }>()(() => ({ part: null }))
   const remote = create<RemoteStore>()(() => ({ status: null }))
   const remoteSync = { rev: 0 }
-  const usage = create<{ status: UsageStatus | null }>()(() => ({ status: null }))
+  const usage = create<UsageStatusState>()(() => ({ status: null, statusFailed: false }))
   const info = create<{ info: HostInfo | null }>()(() => ({ info: null }))
   const diagnostics = create<DiagnosticsStore>()(() => ({ status: null }))
   const adminListeners = new Set<(event: HostAdminEvent) => void>()
@@ -843,6 +849,7 @@ function createScope(hostId: string): OtherScope {
     useRemoteStore: remote,
     sharing: createSharing(() => sharingApi),
     useUsageStore: usage,
+    loadUsageStatus: createUsageStatusLoader(hostId, usage),
     useGitStore: gitToolsStore(hostId),
     loadGitTools: () => loadGitTools(hostId),
     useInfoStore: info,

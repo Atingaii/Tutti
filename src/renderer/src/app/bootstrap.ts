@@ -879,6 +879,7 @@ export function bootstrap(): Promise<unknown> {
   refreshLocalArtifacts()
   const sessionState = loadSessionState()
   void loadAgents()
+  void loadUsageStatus()
   void loadGitTools()
   void loadAutoFixSnapshot(null)
   void loadGitHubStar()

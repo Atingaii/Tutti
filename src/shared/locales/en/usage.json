@@ -404,6 +404,8 @@
       "description_web": "Tutti automatically counts usage reported by agents in its sessions. Turn this on to also import usage from the logs listed below on {{host}}, without conversation content.",
       "keywords": "logs history import tokens statistics Claude Code Codex OpenCode Pi Google Antigravity Grok"
     },
+    "logsFailed": "Couldn’t refresh the log sources on this computer.",
+    "logsEmpty": "This computer reported no external log sources.",
     "notFound": "No logs found",
     "notRead": "Not read yet",
     "sharedWith": "Shares logs with {{agent}}",

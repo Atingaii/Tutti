@@ -377,6 +377,8 @@
       "description_web": "智能体在 Tutti 会话中上报的用量会自动统计。开启后，还会导入 {{host}} 上的外部用量。支持的日志见下方，不导入对话内容。",
       "keywords": "日志 历史 导入 token 统计 Claude Code Codex OpenCode Pi Google Antigravity Grok"
     },
+    "logsFailed": "无法刷新这台电脑的外部日志来源。",
+    "logsEmpty": "这台电脑暂未返回外部日志来源。",
     "notFound": "没有找到日志",
     "notRead": "尚未读取",
     "sharedWith": "与 {{agent}} 共用日志目录",

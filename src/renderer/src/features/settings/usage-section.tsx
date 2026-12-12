@@ -1,4 +1,4 @@
-import { useContext, useId, useState } from 'react'
+import { useContext, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import {
@@ -27,6 +27,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@renderer/components/ui/alert-dialog'
+import { Skeleton } from '@renderer/components/ui/skeleton'
 import { toast } from '@renderer/components/ui/toast'
 import { bytes, mediumAgo } from '@renderer/lib/format'
 import { errorMessage } from '@renderer/lib/host'
@@ -50,11 +51,15 @@ import { ItemLine, Thing, RowGroup, RowShell } from './rows'
 import { useApply } from './use-apply'
 
 export function FromComputer() {
-  const { useSettingsStore } = useHostScope()
+  const { useSettingsStore, loadUsageStatus } = useHostScope()
   const { t } = useTranslation('usage')
   const onHost = useHostContext()
   const checked = useSettingsStore((s) => s.settings.usage.fromComputer)
   const [apply, error] = useApply()
+  // A host can have finished its scan before the window subscribed to its events.
+  useEffect(() => {
+    void loadUsageStatus()
+  }, [loadUsageStatus])
   return (
     <>
       <ControlError error={error} />
@@ -67,8 +72,26 @@ export function FromComputer() {
   )
 }
 
+export function LogStatus() {
+  const { t } = useTranslation('usage')
+  const { useUsageStore, loadUsageStatus } = useHostScope()
+  const failed = useUsageStore((s) => s.statusFailed)
+  const loaded = useUsageStore((s) => s.status !== null)
+  if (!failed && !loaded) return <Skeleton className="h-9 w-full" />
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span role="status" className="k-muted">
+        {failed ? t('settings.logsFailed') : t('settings.logsEmpty')}
+      </span>
+      <SetButton onClick={() => void loadUsageStatus()}>{t('error.retry')}</SetButton>
+    </div>
+  )
+}
+
 export function UsageLogs({ rows }: { rows: RowDef[] }) {
   const { t } = useTranslation('usage')
+  const { useUsageStore } = useHostScope()
+  const failed = useUsageStore((s) => s.statusFailed)
   const id = useId()
   const target = useContext(FlashContext)
   const [open, setOpen] = useState(false)
@@ -97,6 +120,7 @@ export function UsageLogs({ rows }: { rows: RowDef[] }) {
           <SyncLogs />
         </span>
       </header>
+      {failed && <LogStatus />}
       <div id={id} hidden={!open}>
         {open && (
           <RowGroup>

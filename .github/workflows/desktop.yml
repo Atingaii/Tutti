@@ -7,6 +7,10 @@ on:
         description: Client version (X.Y.Z)
         required: true
         type: string
+      verify_only:
+        description: Only run the Linux checks and tests, skipping all client builds
+        type: boolean
+        default: false
       compile_only:
         description: Verify and compile on macOS and Windows without packaging
         type: boolean
@@ -28,7 +32,7 @@ env:
 
 jobs:
   android:
-    if: ${{ inputs.android_only || (inputs.android_commit != '' && !inputs.compile_only) }}
+    if: ${{ !inputs.verify_only && (inputs.android_only || (inputs.android_commit != '' && !inputs.compile_only)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -75,7 +79,7 @@ jobs:
       - name: Run Android lint
         run: ./gradlew :app:lintDebug
   verify:
-    if: ${{ !inputs.android_only }}
+    if: ${{ inputs.verify_only || !inputs.android_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -91,7 +95,7 @@ jobs:
       - run: pnpm build
       - run: pnpm test
   compile:
-    if: inputs.compile_only && !inputs.android_only
+    if: inputs.compile_only && !inputs.android_only && !inputs.verify_only
     strategy:
       fail-fast: false
       matrix:
@@ -110,7 +114,7 @@ jobs:
         env:
           MAIN_VITE_UPDATE_MODE: ${{ runner.os == 'macOS' && 'link' || 'install' }}
   package:
-    if: ${{ !inputs.compile_only && !inputs.android_only }}
+    if: ${{ !inputs.compile_only && !inputs.android_only && !inputs.verify_only }}
     strategy:
       fail-fast: false
       matrix:

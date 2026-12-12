@@ -401,14 +401,17 @@ describe("the web client's link moving between relay regions", () => {
       // The fast region comes up and the network changed: the link moves there.
       fastUp = true
       link.wake()
-      await expect.poll(() => dials.fast, { timeout: 15_000 }).toBe(1)
+      // A dial can still be negotiating while events arrive over the old route.
+      await expect.poll(() => link.currentRoute?.key, { timeout: 15_000 }).toBe('relay fast')
+      expect(dials.fast).toBe(1)
       const moved = sent
       await expect.poll(() => events.length, { timeout: 15_000 }).toBeGreaterThan(moved + 5)
 
       // It drains: the link moves back to the slow one instead of leaving and reconnecting.
       let left = false
       link.drained('relay fast', () => (left = true))
-      await expect.poll(() => dials.slow, { timeout: 15_000 }).toBe(2)
+      await expect.poll(() => link.currentRoute?.key, { timeout: 15_000 }).toBe('relay slow')
+      expect(dials.slow).toBe(2)
       const back = sent
       await expect.poll(() => events.length, { timeout: 15_000 }).toBeGreaterThan(back + 5)
 

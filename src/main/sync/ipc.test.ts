@@ -585,8 +585,7 @@ describe('ConfigSyncService 与 registerConfigSyncIpc', () => {
       createdAt: Date.now(),
       expiresAt: Date.now() + 60_000,
     })
-    await new Promise((r) => setTimeout(r, 30))
-    expect(answers).toHaveLength(1)
+    await expect.poll(() => answers.length).toBe(1)
     expect(answers[0]!.confirmId).toBe(6)
     expect(answers[0]!.approved).toBe(true)
     expect(typeof answers[0]!.masterKeyBase64).toBe('string')
@@ -659,7 +658,8 @@ describe('ConfigSyncService 与 registerConfigSyncIpc', () => {
     })
     await serviceB.start()
     serviceB.onChange((next) => {
-      if (next.handoff?.status === 'completed') resolveCompleted(next)
+      // The key is available before the initial sync finishes writing its backups.
+      if (next.handoff?.status === 'completed' && next.status !== 'syncing') resolveCompleted(next)
     })
     const ipcB = buildHarness(serviceB)
     const pendingOutgoing = await ipcB.invoke<ConfigSyncState>(
@@ -670,6 +670,7 @@ describe('ConfigSyncService 与 registerConfigSyncIpc', () => {
     expect(pendingOutgoing.handoff?.sasCode).toMatch(/^\d{3} \d{3}$/)
 
     const handoffDone = await completedPromise
+    expect(handoffDone.lastSyncAt).not.toBeNull()
     expect(handoffDone.keyInitialized).toBe(true)
     expect(handoffDone.enabled).toBe(true)
     const stateA = await serviceA.getState()

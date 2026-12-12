@@ -14,6 +14,8 @@ import { Icon } from '@renderer/components/affect/app-shell'
 import { Dialog, DialogClose } from '@renderer/components/ui/dialog'
 import { TurnDots } from '@renderer/features/session/turn-dots'
 import { errorMessage } from '@renderer/lib/host'
+import { isAccountHost } from '@renderer/lib/host-connections'
+import { openWorkspaceSettings, useWorkspaceStore } from '@renderer/stores/workspace'
 import { useNow } from '@renderer/lib/use-now'
 import { useLiveLoad, useLoadWatch } from '@renderer/stores/host-load'
 import { HostScopeContext, LOCAL_SCOPE } from '@renderer/stores/host-scope'
@@ -321,12 +323,19 @@ export function ConnectPhoneButton() {
 
 /** Add computer, at the end of the list's heading. */
 export function AddHostButton() {
+  const { t: web } = useTranslation('web')
+  const signedIn = useWorkspaceStore((s) => !!s.email)
   const { t } = useTranslation('settings')
   const keyFailed = useHostsStore((s) => s.status?.keyFailed === true)
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   return (
     <>
+      {window.tutti.workspaceRequest && (
+        <SetButton onClick={openWorkspaceSettings}>
+          {web(signedIn ? 'workspace.computers.title' : 'workspace.auth.login')}
+        </SetButton>
+      )}
       <SetButton
         ref={trigger}
         variant="primary"
@@ -506,23 +515,29 @@ export function HostRow({ host }: { host: HostStatus }) {
     <ItemRow
       item={host.id}
       label={displayName}
-      onOpen={() => openSettingsItem('hosts', host.id)}
+      onOpen={() =>
+        isAccountHost(host.id) ? openWorkspaceSettings() : openSettingsItem('hosts', host.id)
+      }
       tile={<DeviceTile icon={<HostIcon platform={host.platform} />} />}
       name={
-        <InlineHostName
-          value={displayName}
-          placeholder={host.name}
-          label={t('hosts.rename.host', { name: displayName })}
-          className="k-host-title"
-          compact
-          after={
-            <>
-              <HostRoutePill host={host} />
-              <HostFleetUpdatePill hostId={host.id} />
-            </>
-          }
-          onSave={saveDisplayName}
-        />
+        isAccountHost(host.id) ? (
+          displayName
+        ) : (
+          <InlineHostName
+            value={displayName}
+            placeholder={host.name}
+            label={t('hosts.rename.host', { name: displayName })}
+            className="k-host-title"
+            compact
+            after={
+              <>
+                <HostRoutePill host={host} />
+                <HostFleetUpdatePill hostId={host.id} />
+              </>
+            }
+            onSave={saveDisplayName}
+          />
+        )
       }
       right={<HostEnd host={host} />}
     >

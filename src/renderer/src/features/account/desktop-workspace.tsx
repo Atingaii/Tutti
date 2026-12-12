@@ -19,7 +19,12 @@ import { closeSettings } from '@renderer/stores/view'
 import { useWorkspaceStore } from '@renderer/stores/workspace'
 import { WorkspaceError, type WorkspaceSnapshot } from '@renderer/web/workspace/api'
 import { workspacePeers } from '@renderer/web/workspace/peers'
-import { loadWorkspace, signIn, WorkspaceSession } from '@renderer/web/workspace/session'
+import {
+  loadWorkspace,
+  signIn,
+  watchAccountLogin,
+  WorkspaceSession,
+} from '@renderer/web/workspace/session'
 import { WorkspaceWorkbench } from '@renderer/web/workspace/workbench'
 
 function Connected({ initial, version }: { initial: WorkspaceSnapshot; version: string }) {
@@ -47,18 +52,20 @@ function Connected({ initial, version }: { initial: WorkspaceSnapshot; version: 
       })
     return () => abort.abort()
   }, [client, initial, session, attempt])
+  const online = useHostsStore(
+    (state) =>
+      state.status?.hosts
+        ?.filter(
+          (host) => host.account === initial.account.id && host.connection.state === 'online',
+        )
+        .map((host) => host.clientId)
+        .join(',') ?? '',
+  )
   const desktop = useMemo(
     () => ({
       async refresh(snapshot: WorkspaceSnapshot) {
         await peers?.reconcile(snapshot)
-        const hosts = useHostsStore.getState().status?.hosts ?? []
-        return new Set(
-          hosts.flatMap((h) =>
-            h.clientId && h.account === initial.account.id && h.connection.state === 'online'
-              ? [h.clientId]
-              : [],
-          ),
-        )
+        return new Set(online.split(',').filter(Boolean))
       },
       open(id: string) {
         const host = useHostsStore
@@ -75,7 +82,7 @@ function Connected({ initial, version }: { initial: WorkspaceSnapshot; version: 
         newSession(null, true, host.id)
       },
     }),
-    [peers, initial],
+    [peers, initial, online],
   )
   if (failed)
     return (
@@ -168,24 +175,27 @@ export function DesktopWorkspace() {
   const [failed, setFailed] = useState(false)
   const [problem, setProblem] = useState('')
   const [pending, setPending] = useState(false)
-  const load = useCallback(async () => {
-    try {
-      const initial = await loadWorkspace()
-      setFailed(false)
-      if (!initial) {
-        setIdentity(null)
-        return
-      }
-      const [info] = await Promise.all([window.tutti.app.getInfo(), loadPlatformPrimitives()])
-      useWorkspaceStore.setState({ email: initial.account.email })
-      setIdentity({ initial, version: info.version })
-    } catch {
-      setFailed(true)
-    }
-  }, [])
+  const load = useCallback(
+    () =>
+      loadWorkspace()
+        .then(async (initial) => {
+          setFailed(false)
+          if (!initial) {
+            setIdentity(null)
+            return
+          }
+          const [info] = await Promise.all([window.tutti.app.getInfo(), loadPlatformPrimitives()])
+          useWorkspaceStore.setState({ email: initial.account.email })
+          setIdentity({ initial, version: info.version })
+        })
+        .catch(() => setFailed(true)),
+    [],
+  )
+  const signedIn = !!identity
   useEffect(() => {
-    void load()
-  }, [load])
+    if (!signedIn) return watchAccountLogin(load)
+    return undefined
+  }, [load, signedIn])
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (pending) return

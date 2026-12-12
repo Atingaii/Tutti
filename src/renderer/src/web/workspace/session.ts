@@ -45,7 +45,13 @@ const locked = <T>(work: () => Promise<T>): Promise<T> =>
     ? navigator.locks.request(SESSION_LOCK, { signal: AbortSignal.timeout(15_000) }, work)
     : work()
 
+let loginChannel: BroadcastChannel | undefined
+
 function changed(): void {
+  if (loginChannel) {
+    loginChannel.postMessage(null)
+    return
+  }
   if (typeof BroadcastChannel === 'undefined') return
   const channel = new BroadcastChannel(WORKSPACE_CHANNEL)
   channel.postMessage(null)
@@ -329,6 +335,20 @@ export class WorkspaceSession {
 
 export const expiredSession = (error: unknown): boolean =>
   error instanceof WorkspaceError && error.status === 401
+
+// Other desktop windows share the cookie jar. A successful login wakes signed-out windows.
+export function watchAccountLogin(refresh: () => Promise<void>): () => void {
+  const channel = new BroadcastChannel(WORKSPACE_CHANNEL)
+  loginChannel = channel
+  channel.addEventListener('message', refresh)
+  window.addEventListener('online', refresh)
+  void refresh()
+  return () => {
+    if (loginChannel === channel) loginChannel = undefined
+    channel.close()
+    window.removeEventListener('online', refresh)
+  }
+}
 
 export function watchWorkspace(refresh: () => Promise<void>, interval = REFRESH_MS): () => void {
   let running = false

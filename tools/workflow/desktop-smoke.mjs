@@ -54,7 +54,13 @@ try {
     assert(!result.exceptionDetails, result.exceptionDetails?.exception?.description)
     return result.result.value
   }
+  await mkdir('screens', { recursive: true })
+  async function capture(name) {
+    const { data } = await send('Page.captureScreenshot')
+    await writeFile('screens/' + name + '.png', Buffer.from(data, 'base64'))
+  }
   await waitFor(() => evaluate("!!document.querySelector('button.ui-as-user')"), 'sidebar')
+  await capture('sidebar')
   assert.equal(await evaluate('window.tutti.client'), 'desktop')
   assert.equal(await evaluate('typeof window.require'), 'undefined')
   assert.equal(
@@ -72,7 +78,6 @@ try {
     'Tutti sign-in',
   )
   assert(await evaluate("!!document.querySelector('input[autocomplete=current-password]')"))
-  await mkdir('screens', { recursive: true })
   for (const [theme, width, height] of [
     ['light', 1280, 800],
     ['dark', 800, 600],
@@ -85,8 +90,7 @@ try {
     })
     await evaluate(`document.documentElement.dataset.theme = '${theme}'`)
     await delay(500)
-    const { data } = await send('Page.captureScreenshot')
-    await writeFile('screens/' + theme + '.png', Buffer.from(data, 'base64'))
+    await capture(theme)
   }
   socket.close()
 } finally {

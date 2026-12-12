@@ -7,6 +7,7 @@ import { codexReader } from './codex'
 import { grokReader } from './grok'
 import { opencodeReader } from './opencode'
 import { piReader } from './pi'
+import { sessionReader } from './sessions'
 
 export const LOG_READERS: readonly LogReader[] = [
   claudeReader,
@@ -15,4 +16,9 @@ export const LOG_READERS: readonly LogReader[] = [
   piReader,
   antigravityReader,
   grokReader,
+  sessionReader('zcode'),
+  sessionReader('codebuddy'),
+  sessionReader('qoder'),
+  sessionReader('minimax'),
+  sessionReader('deepseek'),
 ]

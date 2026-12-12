@@ -1,12 +1,14 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { zstdCompressSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
 import { inUsageWorker } from '../testing/usage-worker'
 import { SCHEMA_VERSION, UsageDb } from './db'
 import { UsageManager } from './manager'
 import { priceFor, type LogReader, type UsageRow } from './model'
+import { LOG_READERS } from './readers'
 import { keepsNewer } from './rows'
 import { UsageStore } from './store'
 
@@ -859,6 +861,39 @@ describe('UsageDb.summary drill-down filters', () => {
       const byProjects = db.summary([day0, day1, day2], day0, day2, sources, clock, {
         projects: ['/work/alpha', '/work/alpha-wt'],
       })
+      expect(byProjects.sessions).toBeUndefined()
+      const drill = db.summary([], day0, day2, sources, undefined, {
+        projects: ['/work/alpha', '/work/alpha-wt'],
+        sessions: { offset: 0, agentId: 'codex' },
+      })
+      expect(drill.sessions).toMatchObject({
+        more: false,
+        rows: [
+          {
+            agentId: 'codex',
+            acpSessionId: 's2',
+            requests: 1,
+            turns: 1,
+            project: '/work/alpha-wt',
+            input: 400,
+            output: 100,
+            reasoning: null,
+          },
+        ],
+      })
+      expect(
+        db.summary([], day0, day1, sources, undefined, {
+          model: 'gpt-5.4',
+          sessions: { offset: 0 },
+        }).sessions?.rows,
+      ).toEqual([])
+      expect(
+        db.summary([], day0, day2, { 'claude-code': 'log' }, undefined, { sessions: { offset: 0 } })
+          .sessions?.rows,
+      ).toEqual([])
+      expect(
+        db.summary([], day0, day2, sources, undefined, { sessions: { offset: 2 } }).sessions?.rows,
+      ).toHaveLength(1)
       expect(byProjects.days).toHaveLength(2)
       expect(byProjects.models.map((m) => m.model).sort()).toEqual(['claude-opus-4-6', 'gpt-5.4'])
 
@@ -1244,6 +1279,321 @@ describe('Antigravity 多账号用量去重与 v6 迁移 (#4228)', () => {
       expect(usageCols).not.toContain('matched_gateway')
     } finally {
       check.close()
+    }
+  })
+})
+
+describe('external usage persisted by the log readers', () => {
+  const at = 1786669406484
+  const line = (value: unknown) => JSON.stringify(value) + '\n'
+  function setup() {
+    const file = tempFile()
+    const home = path.dirname(file)
+    const db = UsageDb.open(file, () => {})
+    function put(relative: string, data: string | Buffer) {
+      const dest = path.join(home, relative)
+      mkdirSync(path.dirname(dest), { recursive: true })
+      writeFileSync(dest, data)
+      return dest
+    }
+    async function scan(agentId: string, env: Record<string, string> = {}) {
+      const reader = LOG_READERS.find((r) => r.agentId === agentId)
+      expect(reader, agentId).toBeDefined()
+      return reader!.scan({
+        home,
+        env,
+        platform: process.platform,
+        signal: new AbortController().signal,
+        cursor: (id) => db.cursor(id),
+        commit: (rows, cursor) => {
+          db.write(rows, cursor)
+        },
+        plan: () => {},
+        done: () => {},
+        log: () => {},
+      })
+    }
+    function rows() {
+      const sql = new DatabaseSync(file, { readOnly: true })
+      try {
+        return sql
+          .prepare(
+            "SELECT agent_id,session_id,model,input,output,cache_read,cache_write,reasoning FROM usage WHERE source='log' ORDER BY agent_id,at",
+          )
+          .all()
+      } finally {
+        sql.close()
+      }
+    }
+    return { db, put, scan, rows }
+  }
+
+  it('credits one request across CodeBuddy calls, Qoder fragments and MiniMax snapshots', async () => {
+    const { db, put, scan, rows } = setup()
+    try {
+      const providerData = {
+        model: 'Model-A',
+        messageId: 'c1',
+        usage: { inputTokens: 13, outputTokens: 4, cacheReadInputTokens: 5, totalTokens: 17 },
+      }
+      const code = {
+        timestamp: at,
+        sessionId: 'buddy',
+        type: 'message',
+        role: 'assistant',
+        providerData,
+      }
+      const file = put(
+        'custom/projects/demo/buddy.jsonl',
+        line(code) +
+          line({ ...code, type: 'function_call' }) +
+          line({ ...code, role: 'user', providerData: { ...providerData, messageId: 'ignored' } }),
+      )
+      const message = {
+        role: 'assistant',
+        id: 'q1',
+        model: 'Model-Q',
+        usage: { input_tokens: 11, output_tokens: 3, cache_read_input_tokens: 8 },
+      }
+      const qoder = { timestamp: at, type: 'assistant', sessionId: 'q', message }
+      put(
+        '.qoder/projects/demo/q.jsonl',
+        line(qoder) +
+          line({ ...qoder, uuid: 'another-fragment' }) +
+          line({ ...qoder, message: { ...message, id: 'hidden', usage: { credits: 7 } } }),
+      )
+      put(
+        '.qoder/logs/sessions/demo/unpersisted/segments/run.jsonl',
+        line({
+          ts: at + 1,
+          type: 'model.response.completed',
+          ids: { session_id: 'unpersisted', request_id: 'r1' },
+          data: { model: 'Model-Q', input_tokens: 4, output_tokens: 2 },
+        }),
+      )
+      const dir = '.minimax/v2/sessions/2026/08/13/xyz/'
+      const mini = line({
+        message_id: 'msg',
+        message: {
+          role: 'assistant',
+          timestamp: at,
+          model: 'Model-M',
+          usage: { input: 4, output: 5, cacheRead: 6, cacheWrite: 1 },
+        },
+      })
+      put(dir + 'messages.jsonl', mini)
+      put(dir + 'snapshots/one.jsonl', mini)
+      put(dir + 'manifest.json', JSON.stringify({ sessionId: 'mini' }))
+      const env = { CODEBUDDY_CONFIG_DIR: 'custom' }
+      for (let i = 0; i < 2; i++) {
+        await scan('codebuddy', env)
+        await scan('minimax')
+        await scan('qoder')
+      }
+      expect(rows()).toMatchObject([
+        { agent_id: 'codebuddy', model: 'model-a', input: 8, output: 4, cache_read: 5 },
+        {
+          agent_id: 'minimax',
+          session_id: 'mini',
+          input: 4,
+          output: 5,
+          cache_read: 6,
+          cache_write: 1,
+        },
+        { agent_id: 'qoder', input: 11, output: 3, cache_read: 8 },
+        { agent_id: 'qoder', session_id: 'unpersisted', input: 4, output: 2 },
+      ])
+      const next = line({ ...code, id: 'new', providerData: { ...providerData, messageId: 'c2' } })
+      appendFileSync(file, 'broken\n' + next.slice(0, -1))
+      await scan('codebuddy', env)
+      expect(rows()).toHaveLength(4)
+      appendFileSync(file, '\n')
+      await scan('codebuddy', env)
+      expect(rows()).toHaveLength(5)
+      db.removeLogs('codebuddy')
+      await scan('codebuddy', env)
+      expect(rows()).toHaveLength(5)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('excludes DSH fork seeds and repeated usage samples in plain and compressed sessions', async () => {
+    const { db, put, scan, rows } = setup()
+    try {
+      const data = {
+        message: {
+          source: { model: 'alias', replayState: { response: { responseModel: 'real' } } },
+        },
+        usage: { inputTokens: 8, outputTokens: 7, cacheReadTokens: 6, reasoningTokens: 2 },
+      }
+      const head =
+        line({ type: 'session', id: 'child', seedLength: 3 }) +
+        line({ type: 'assistant/message', seq: 2, time: at, data })
+      const src = put(
+        '.dsh/sessions/p/child/session.jsonl.zstd',
+        zstdCompressSync(Buffer.from(head)),
+      )
+      await scan('deepseek')
+      expect(rows()).toEqual([])
+      appendFileSync(
+        src,
+        zstdCompressSync(Buffer.from(line({ type: 'assistant/message', seq: 3, time: at, data }))),
+      )
+      const chunk = (n: number) => ({
+        type: 'chunk',
+        chunk: { type: 'usage', usage: { inputTokens: n } },
+      })
+      const plain = put(
+        '.dsh/sessions/p/other/session.jsonl',
+        line({ type: 'session', id: 'other' }) +
+          line({ type: 'request/header', data: { header: { config: { model: 'fallback' } } } }),
+      )
+      await scan('deepseek')
+      appendFileSync(
+        plain,
+        line({
+          type: 'assistant/attempt',
+          seq: 0,
+          time: at + 1,
+          data: { stream: [chunk(2), chunk(5)] },
+        }),
+      )
+      await scan('deepseek')
+      expect(rows()).toMatchObject([
+        { session_id: 'child', model: 'real', input: 8, output: 7, cache_read: 6, reasoning: null },
+        { session_id: 'other', model: 'fallback', input: 5 },
+      ])
+    } finally {
+      db.close()
+    }
+  })
+
+  it('reads ZCode model calls in a live WAL without counting turn totals or cache hits twice', async () => {
+    const { db, put, scan, rows } = setup()
+    const source = new DatabaseSync(put('.zcode/cli/db/db.sqlite', ''))
+    try {
+      source.exec(
+        'PRAGMA journal_mode=WAL; CREATE TABLE model_usage(id TEXT, session_id TEXT, model_id TEXT, completed_at INTEGER, input_tokens INTEGER, output_tokens INTEGER, cache_read_input_tokens INTEGER, cache_creation_input_tokens INTEGER, reasoning_tokens INTEGER, computed_total_tokens INTEGER)',
+      )
+      const add = source.prepare('INSERT INTO model_usage VALUES (?, ?, ?, ?, 12, 5, 4, 1, 3, ?)')
+      add.run('a', 'z', 'glm', at, 17)
+      await scan('zcode')
+      add.run('b', 'z', 'glm', at + 1, 25)
+      await scan('zcode')
+      await scan('zcode')
+      expect(rows()).toMatchObject([
+        { model: 'glm', input: 7, output: 5, cache_read: 4, cache_write: 1, reasoning: null },
+        { model: 'glm', input: 12, output: 5, reasoning: 3 },
+      ])
+    } finally {
+      source.close()
+      db.close()
+    }
+  })
+
+  it('keeps Tutti usage when Qoder only exposes credits, then counts the measured log once', async () => {
+    const file = tempFile()
+    const home = path.dirname(file)
+    const root = path.join(home, '.qoder', 'projects', 'demo')
+    mkdirSync(root, { recursive: true })
+    const transcript = path.join(root, 'q.jsonl')
+    const entry = (usage: unknown) =>
+      line({ type: 'assistant', timestamp: at, message: { id: 'response', model: 'test', usage } })
+    writeFileSync(transcript, entry({ credits: 5 }))
+    const readers = LOG_READERS.filter((r) => r.agentId === 'qoder')
+    const store = new UsageStore({
+      file,
+      createWorker: (dbFile) => inUsageWorker(dbFile, readers),
+      log: () => {},
+      onChanged: () => {},
+      onProgress: () => {},
+      onStatus: () => {},
+    })
+    const manager = new UsageManager({
+      store,
+      readers,
+      fromComputer: true,
+      home,
+      platform: process.platform,
+      env: async () => ({}),
+      isScratch: () => false,
+      log: () => {},
+      changed: () => {},
+      status: () => {},
+    })
+    try {
+      await store.ready
+      await store.write([
+        {
+          key: 'ob:q:turn',
+          source: 'kettu',
+          agentId: 'qoder',
+          sessionId: 'q',
+          project: null,
+          model: 'test',
+          at,
+          input: 12,
+          output: 5,
+          reasoning: null,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+          turn: 1,
+        },
+      ])
+      await manager.sync()
+      expect(manager.sources('computer').qoder).toBe('kettu')
+      appendFileSync(transcript, entry({ input_tokens: 12, output_tokens: 5 }))
+      await manager.sync()
+      expect(manager.sources('computer').qoder).toBe('log')
+      const start = Math.floor(at / 86400000) * 86400000
+      const end = start + 86400000
+      const summary = await manager.summary([start, end], start, end, 'computer')
+      expect(summary.days).toMatchObject([{ input: 12, output: 5 }])
+    } finally {
+      await manager.close()
+    }
+  })
+
+  it('distinguishes uncached CodeBuddy usage and older ZCode project records', async () => {
+    const { db, put, scan, rows } = setup()
+    try {
+      put(
+        '.codebuddy/projects/a/b.jsonl',
+        line({
+          type: 'message',
+          role: 'assistant',
+          timestamp: at,
+          providerData: {
+            model: 'test',
+            messageId: 'r1',
+            rawUsage: {
+              cachedMissTokens: 12,
+              cacheTokens: 9,
+              cachedWriteTokens: 2,
+              completion_tokens: 5,
+            },
+          },
+        }),
+      )
+      put(
+        '.zcode/projects/a/z.jsonl',
+        line({
+          role: 'assistant',
+          model: 'glm',
+          timestamp: new Date(at).toISOString(),
+          token_usage: { input: 20, output: 9, cache_read: 10, reasoning: 2 },
+        }),
+      )
+      await scan('codebuddy')
+      await scan('zcode')
+      expect(rows()).toMatchObject([
+        { agent_id: 'codebuddy', input: 12, cache_read: 9, cache_write: 2, output: 5 },
+        { agent_id: 'zcode', input: 20, cache_read: 10, output: 9, reasoning: 2 },
+      ])
+    } finally {
+      db.close()
     }
   })
 })

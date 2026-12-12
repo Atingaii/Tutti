@@ -1,0 +1,245 @@
+import { describe, expect, it } from 'vitest'
+import { checkHarnessProviderCompatibility as choose } from '@shared/agent-providers'
+import { ProviderBridge } from './bridge'
+import { decode, translateRequest, WireReply } from './wire'
+import { inferProviderEndpoints } from '@shared/providers'
+
+describe('session provider protocols', () => {
+  it('prefers direct endpoints and only converts for supported agents', () => {
+    expect(choose('claude-code', { chat: 'a', anthropic: 'b' })).toMatchObject({
+      protocol: 'anthropic',
+    })
+    expect(choose('codex', { chat: 'a', responses: 'b' })).toMatchObject({ protocol: 'responses' })
+    expect(choose('claude-code', { chat: 'a' })).toMatchObject({ protocol: 'chat' })
+    expect(choose('codex', { anthropic: 'a' })).toMatchObject({ protocol: 'anthropic' })
+    expect(choose('claude-code', {})).toMatchObject({ compatible: false })
+  })
+
+  it('authenticates locally and translates Claude tool turns and split Chat streams', async () => {
+    const server = new ProviderBridge()
+    const requests: unknown[] = []
+    try {
+      const route = await server.route({
+        agentId: 'claude-code',
+        providerId: 'test',
+        from: 'anthropic',
+        to: 'chat',
+        url: 'https://gateway.test/v1/chat/completions',
+        headers: { Authorization: 'Bearer upstream' },
+        fetch: async (url, init) => {
+          requests.push({
+            url,
+            auth: new Headers(init?.headers).get('Authorization'),
+            body: JSON.parse(String(init?.body)),
+          })
+          const events = [
+            { choices: [{ delta: { content: '你好' } }] },
+            {
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      { index: 0, id: 'b', function: { name: 'run', arguments: '{"q":' } },
+                    ],
+                  },
+                },
+              ],
+            },
+            {
+              choices: [
+                {
+                  delta: { tool_calls: [{ index: 0, function: { arguments: '1}' } }] },
+                  finish_reason: 'tool_calls',
+                },
+              ],
+            },
+            { choices: [], usage: { prompt_tokens: 12, completion_tokens: 8 } },
+          ]
+          const bytes = new TextEncoder().encode(
+            events.map((e) => 'data: ' + JSON.stringify(e) + '\r\n\r\n').join('') +
+              'data: [DONE]\n\n',
+          )
+          return new Response(
+            new ReadableStream({
+              start(c) {
+                for (const b of bytes) c.enqueue(Uint8Array.of(b))
+                c.close()
+              },
+            }),
+            { headers: { 'content-type': 'text/event-stream' } },
+          )
+        },
+      })
+      const body = JSON.stringify({
+        model: 'm',
+        stream: true,
+        system: 'sys',
+        messages: [
+          {
+            role: 'assistant',
+            content: [{ type: 'tool_use', name: 'run', id: 'a', input: { q: 2 } }],
+          },
+          { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a', content: 'ok' }] },
+        ],
+        tools: [{ name: 'run', input_schema: { type: 'object' } }],
+      })
+      const url = route.baseUrl + '/v1/messages'
+      const headers = { Authorization: 'Bearer ' + route.apiKey }
+      expect((await fetch(url, { method: 'POST', body })).status).toBe(403)
+      expect(
+        (
+          await fetch(url, {
+            method: 'POST',
+            body,
+            headers: { ...headers, Origin: 'https://example.org' },
+          })
+        ).status,
+      ).toBe(403)
+      expect((await fetch(url + '/other', { method: 'POST', body, headers })).status).toBe(404)
+      const res = await fetch(url, { method: 'POST', body, headers })
+      expect(res.status).toBe(200)
+      const raw = await res.text()
+      expect(raw).not.toContain('upstream')
+      expect(raw).toContain('你好')
+      expect(raw).toContain('input_json_delta')
+      expect(raw).toContain('"stop_reason":"tool_use"')
+      expect(raw).toContain('"output_tokens":8')
+      expect(raw).toContain('event: message_stop')
+      expect(requests).toMatchObject([
+        {
+          url: 'https://gateway.test/v1/chat/completions',
+          auth: 'Bearer upstream',
+          body: {
+            messages: [
+              { role: 'system', content: 'sys' },
+              { role: 'assistant', tool_calls: [{ id: 'a' }] },
+              { role: 'tool', tool_call_id: 'a', content: 'ok' },
+            ],
+            tools: [{ function: { name: 'run', parameters: { type: 'object' } } }],
+          },
+        },
+      ])
+    } finally {
+      server.dispose()
+    }
+  })
+})
+
+describe('inference endpoints', () => {
+  it('accepts base URLs and complete inference URLs without appending paths twice', () => {
+    expect(inferProviderEndpoints('https://gateway.test/v1/chat/completions')).toEqual({
+      chat: 'https://gateway.test/v1',
+    })
+    expect(inferProviderEndpoints('https://gateway.test/v1/responses/')).toEqual({
+      responses: 'https://gateway.test/v1',
+    })
+    expect(inferProviderEndpoints('https://gateway.test/team/v1/messages')).toEqual({
+      anthropic: 'https://gateway.test/team',
+    })
+    expect(inferProviderEndpoints('https://api.anthropic.com/v1')).toEqual({
+      anthropic: 'https://api.anthropic.com',
+    })
+    expect(inferProviderEndpoints('http://localhost:11434')).toEqual({
+      chat: 'http://localhost:11434/v1',
+    })
+    expect(inferProviderEndpoints('https://gateway.test/v1')).toEqual({
+      chat: 'https://gateway.test/v1',
+    })
+    expect(inferProviderEndpoints('https://api.openai.com/v1')).toEqual({
+      chat: 'https://api.openai.com/v1',
+      responses: 'https://api.openai.com/v1',
+    })
+  })
+
+  it('converts Codex calls and outputs to Messages, then streams back Responses', () => {
+    const input = translateRequest(
+      {
+        model: 'test',
+        instructions: 'sys',
+        stream: true,
+        input: [
+          { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Hello' }] },
+          { type: 'function_call', name: 'echo', call_id: 'a', arguments: '{"s":1}' },
+          { type: 'function_call_output', call_id: 'a', output: 'ok' },
+        ],
+        tools: [{ type: 'function', name: 'echo', parameters: { type: 'object' } }],
+      },
+      'responses',
+      'anthropic',
+    )
+    expect(input.body).toMatchObject({
+      system: 'sys',
+      messages: [
+        { role: 'user', content: [{ text: 'Hello' }] },
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'a', input: { s: 1 } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a', content: 'ok' }] },
+      ],
+      tools: [{ name: 'echo', input_schema: { type: 'object' } }],
+    })
+    const frames: string[] = []
+    const reply = new WireReply('responses', input, 'fixture', (f) => frames.push(f))
+    for (const item of [
+      {
+        type: 'message_start',
+        message: { usage: { input_tokens: 10, cache_read_input_tokens: 3 } },
+      },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'hello' } },
+      {
+        type: 'content_block_start',
+        index: 1,
+        content_block: { type: 'tool_use', id: 'c', name: 'echo' },
+      },
+      {
+        type: 'content_block_delta',
+        index: 1,
+        delta: { type: 'input_json_delta', partial_json: '{"s":2}' },
+      },
+      { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 5 } },
+      { type: 'message_stop' },
+    ])
+      for (const p of decode(item, 'anthropic', true)) reply.add(p)
+    expect(frames.join('')).toContain('response.output_text.delta')
+    expect(reply.finish()).toMatchObject({
+      status: 'completed',
+      usage: { input_tokens: 13, output_tokens: 5, total_tokens: 18 },
+      output: [
+        { type: 'message' },
+        { type: 'function_call', arguments: '{"s":2}', call_id: 'c', name: 'echo' },
+      ],
+    })
+    expect(frames.at(-1)).toContain('response.completed')
+  })
+  it('maps Responses tools to Claude and refuses truncated streams', () => {
+    const input = translateRequest(
+      { model: 'test', messages: [{ role: 'user', content: 'hello' }] },
+      'anthropic',
+      'responses',
+    )
+    expect(input.body).toMatchObject({
+      input: [{ role: 'user', content: [{ type: 'input_text', text: 'hello' }] }],
+      store: false,
+    })
+    const reply = new WireReply('anthropic', input, 'fixture', () => {})
+    for (const item of [
+      {
+        type: 'response.output_item.added',
+        output_index: 0,
+        item: { type: 'function_call', call_id: 'abc', name: 'sum', arguments: '' },
+      },
+      { type: 'response.function_call_arguments.delta', output_index: 0, delta: '{"x":1}' },
+    ])
+      for (const p of decode(item, 'responses', true)) reply.add(p)
+    expect(() => reply.finish()).toThrow()
+    for (const p of decode(
+      { type: 'response.completed', response: { usage: { input_tokens: 4, output_tokens: 2 } } },
+      'responses',
+      true,
+    ))
+      reply.add(p)
+    expect(reply.finish()).toMatchObject({
+      type: 'message',
+      stop_reason: 'tool_use',
+      content: [{ type: 'tool_use', name: 'sum', input: { x: 1 } }],
+    })
+  })
+})

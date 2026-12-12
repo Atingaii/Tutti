@@ -5530,7 +5530,19 @@ export function createValidators(platform: Platform): Validators {
       }
       const model = optionalUsageFilterValue(o, 'model', 512)
       const project = optionalUsageFilterValue(o, 'project', PATH_CHARS)
+      const sessions = o.sessions === undefined ? undefined : fields(o.sessions)
+      const offset = sessions?.offset
+      if (sessions && (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0))
+        throw invalidParams('Invalid session offset')
       return {
+        ...(sessions && typeof offset === 'number'
+          ? {
+              sessions: {
+                offset,
+                ...(sessions.agentId === undefined ? {} : { agentId: agentId(sessions) }),
+              },
+            }
+          : {}),
         dayStarts: dayStarts(o),
         ...range(o),
         scope: o.scope,

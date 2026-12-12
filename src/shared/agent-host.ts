@@ -311,7 +311,14 @@ import type {
   TaskSummary,
   TaskView,
 } from './workflow'
-import type { ClockRequest, UsageScope, UsageStatus, UsageSummary, UsageTotal } from './usage'
+import type {
+  ClockRequest,
+  UsageScope,
+  UsageStatus,
+  UsageSummary,
+  UsageSummaryFilter,
+  UsageTotal,
+} from './usage'
 import type {
   AgentId,
   BotSshAccessDecision,
@@ -3444,14 +3451,12 @@ export interface HostContract {
   // `clock`: a range to sum by hour of the day as well.
   // `model` / `project`: optional drill-down filters ('' stands for unknown model / no project).
   'usage.summary': {
-    params: {
+    params: UsageSummaryFilter & {
       dayStarts: number[]
       from: number
       to: number
       scope: UsageScope
       clock?: ClockRequest
-      model?: string
-      project?: string
     }
     result: UsageSummary
   }

@@ -6378,6 +6378,36 @@ button.tutti-host-sub__btn:hover {
   color: var(--text-secondary);
 }
 
+.tutti-settings .k-head-actions:has(> .tutti-settings__scope[data-workspace]) {
+  max-width: 100%;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tutti-settings .k-head-actions .tutti-settings__scope[data-workspace] {
+  margin: 0;
+  min-width: 0;
+}
+.tutti-settings .k-head-actions .tutti-settings__scope[data-workspace] .ui-as-anchor {
+  width: 11rem;
+}
+.tutti-settings .ui-ss-head:has(.tutti-settings__scope[data-workspace]) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+@container ui-as-main (max-width: 600px) {
+  .tutti-settings .k-head-actions:has(> .tutti-settings__scope[data-workspace]) {
+    width: 100%;
+  }
+  .tutti-settings .k-head-actions .tutti-settings__scope[data-workspace],
+  .tutti-settings .k-head-actions .tutti-settings__scope[data-workspace] .ui-as-anchor,
+  .tutti-settings .k-head-actions:has(> .tutti-settings__scope[data-workspace]) > .ui-as-anchor {
+    width: 100%;
+  }
+  .tutti-settings .k-head-actions:has(> .tutti-settings__scope[data-workspace]) .k-select {
+    width: 100%;
+  }
+}
+
 /* The page */
 .tutti-settings .tutti-settings__page {
   position: relative;

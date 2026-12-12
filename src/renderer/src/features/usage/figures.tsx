@@ -5,6 +5,7 @@ import { useMemo, useState, type PointerEvent, type ReactNode } from 'react'
 import {
   Activity01Icon,
   ArrowUpRight01Icon,
+  ArrowRight01Icon,
   Coins01Icon,
   DatabaseIcon,
 } from '@hugeicons/core-free-icons'
@@ -16,6 +17,7 @@ import { useTokenUnit } from '@renderer/hooks/use-token-unit'
 import { clockTime, percent, tokens, usd } from '@renderer/lib/format'
 import type { UsagePage as PageData } from '@renderer/stores/usage'
 import { ChartTip, TipRow } from './chart'
+import { RequestDetails } from './request-details'
 import { Count } from './count'
 import {
   addDays,
@@ -65,6 +67,7 @@ export function FigureCards({
   scope: UsageScope
 }) {
   const { t } = useTranslation('usage')
+  const [detail, setDetail] = useState(false)
   const tokenUnit = useTokenUnit()
   const formatCount = (value: number) => tokens(value, tokenUnit)
   const rangeText = useRangeText()
@@ -185,9 +188,21 @@ export function FigureCards({
           )
         }
       />
+      {detail && <RequestDetails page={page} agent={agent} close={() => setDetail(false)} />}
       <Figure
         icon={ArrowUpRight01Icon}
-        label={t(`metrics.${requestKind}`)}
+        label={
+          <button
+            className="k-u-requests-link"
+            type="button"
+            onClick={() => setDetail(true)}
+            aria-haspopup="dialog"
+            aria-label={t('detail.title')}
+          >
+            {t(`metrics.${requestKind}`)}
+            <Icon icon={ArrowRight01Icon} size={13} />
+          </button>
+        }
         caption={caption}
         value={used ? <Count value={requests} /> : null}
         side={
@@ -308,7 +323,7 @@ function Figure({
   second,
 }: {
   icon: Parameters<typeof Icon>[0]['icon']
-  label: string
+  label: ReactNode
   caption: string
   value: ReactNode
   side: ReactNode

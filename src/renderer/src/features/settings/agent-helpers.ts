@@ -17,7 +17,7 @@ import {
   useAgentOptionsStore,
 } from '@renderer/stores/agent-options'
 import { isInstalled, type AgentsStoreHook } from '@renderer/stores/agents'
-import { useHostScope } from '@renderer/stores/host-scope'
+import { useHostScope, type HostScope } from '@renderer/stores/host-scope'
 
 export const VENDORS: Partial<Record<HarnessId, string>> = {
   'claude-code': 'Anthropic',
@@ -69,6 +69,34 @@ export function signInFolder(input: {
   return scratch?.projectPath ?? null
 }
 
+// An unchanged OpenCode snapshot emits no event, including on a forced refresh.
+// Read it back from the same host if its event never reached this window.
+export async function refreshAgentAccount(
+  { request, useAgentsStore }: Pick<HostScope, 'request' | 'useAgentsStore'>,
+  status: AgentStatus,
+  force: boolean,
+): Promise<void> {
+  const empty = status.providers?.length === 0
+  try {
+    await request('agents.refreshAccount', {
+      agentId: status.id,
+      ...(force || empty ? { force: true } : {}),
+    })
+  } finally {
+    const current = useAgentsStore.getState().byId[status.id]
+    if (
+      current?.providers !== undefined &&
+      (current.providers.length === 0 || (force && current === status))
+    ) {
+      const fresh = (await request('agents.list', undefined)).find(
+        (agent) => agent.id === status.id,
+      )
+      if (fresh && useAgentsStore.getState().byId[status.id] === current)
+        useAgentsStore.getState().setOne(fresh)
+    }
+  }
+}
+
 /**
  * Reads what an agent's row and page show: its account and plan limits, starting an agent that
  * reports them, and its details. True while the account and limits are being read.
@@ -80,7 +108,7 @@ export function useAgentReads(status: AgentStatus, options?: { force?: boolean }
   // Capture `force` only when opening or switching agent/host so sign-in transitions emitted by
   // `refreshAccount` itself cannot flip `force` and restart a refresh loop.
   const readAccount = useEffectEvent(() =>
-    request('agents.refreshAccount', { agentId: status.id, ...(force ? { force: true } : {}) }),
+    refreshAgentAccount({ request, useAgentsStore }, status, force),
   )
   useEffect(() => {
     let current = true

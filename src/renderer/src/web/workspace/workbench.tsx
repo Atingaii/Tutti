@@ -44,6 +44,7 @@ import { Spinner } from '@renderer/components/ui/spinner'
 import { useSeconds } from '@renderer/lib/use-now'
 import { readJson } from '@renderer/lib/storage'
 import { closeSettings as closePreferences, useViewStore } from '@renderer/stores/view'
+import { receiveProfile, useProfile } from '@renderer/stores/account-preferences'
 import { useWorkspaceStore } from '@renderer/stores/workspace'
 import {
   computerLabels,
@@ -115,6 +116,25 @@ export function WorkspaceWorkbench({
   const computersOpen = useWorkspaceStore((s) => s.computersOpen)
   const [preferred] = useState(() => readJson<string | null>(preferredKey, null))
   const closeSettings = () => useWorkspaceStore.setState({ settingsOpen: false })
+  useEffect(() => {
+    receiveProfile(snapshot, active)
+  }, [snapshot, active])
+  useEffect(() => {
+    const controller = new AbortController()
+    if (active || desktop) {
+      void import('./account-sync').then(({ startAccountSync }) => {
+        if (!controller.signal.aborted) startAccountSync(controller.signal)
+      })
+    }
+    return () => controller.abort()
+  }, [active, desktop])
+  useEffect(
+    () => () => {
+      if (useProfile.getState().profile?.session === initial.sessionId)
+        useProfile.setState({ profile: null, incomplete: false })
+    },
+    [initial.sessionId],
+  )
   const empty = snapshot.machines.length === 0
   const pending = snapshot.machines.some((m) => m.update?.state === 'pending')
   const polling =

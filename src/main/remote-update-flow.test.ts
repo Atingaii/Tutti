@@ -360,6 +360,7 @@ function createHarness(options: HarnessOptions = {}) {
 
   return {
     updater,
+    settings,
     quit,
     admin,
     events,
@@ -406,6 +407,43 @@ describe('Remote update lifecycle & authorization flow (#2786)', () => {
     mockState.currentWindow = null
     mockState.allWindows = []
     mockState.appWindows = []
+  })
+
+  it('does not turn a scheduled or remote check into download or restart consent', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = createHarness({ platform: 'win32' })
+      const engine = mockState.autoUpdater!
+      const updateInfo = { version: '0.1.29', files: [] }
+      engine.checkForUpdates.mockImplementation(async () => {
+        engine.emit('update-available', updateInfo)
+        return { isUpdateAvailable: true, updateInfo }
+      })
+      h.updater.start()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(engine.checkForUpdates).toHaveBeenCalledTimes(1)
+      expect(h.updater.getStatus().state.kind).toBe('available')
+      h.settings.updates.automatic = 'off'
+      await vi.advanceTimersByTimeAsync(3_600_000)
+      expect(engine.checkForUpdates).toHaveBeenCalledTimes(1)
+      await h.admin.answer(DEVICE_A, 'updates.check', undefined)
+      expect(engine.checkForUpdates).toHaveBeenCalledTimes(2)
+      expect(engine.autoDownload).toBe(false)
+      expect(engine.downloadUpdate).not.toHaveBeenCalled()
+      engine.downloadUpdate.mockImplementationOnce(async () => {
+        engine.emit('update-downloaded', updateInfo)
+        return []
+      })
+      await h.updater.download()
+      await flushMicrotasks()
+      expect(h.updater.getStatus().state.kind).toBe('ready')
+      expect(engine.autoInstallOnAppQuit).toBe(false)
+      expect(engine.quitAndInstall).not.toHaveBeenCalled()
+      expect(h.shutDown).not.toHaveBeenCalled()
+      expect(h.captureUpdateResume).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('returns immediate accepted/downloading status from updates.download without racing updateWaiters, then syncs progress and confirmation', async () => {

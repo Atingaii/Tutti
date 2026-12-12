@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, renameSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync, type SQLOutputValue, type StatementSync } from 'node:sqlite'
 import type { AgentId, TurnUsage } from '@shared/thread'
+import { SESSION_PAGE_SIZE } from '@shared/usage'
 import type {
   ClockRequest,
   DayUsage,
@@ -12,6 +13,7 @@ import type {
   TokenParts,
   UsageSource,
   UsageSummary,
+  UsageSummaryFilter,
 } from '@shared/usage'
 import { isAgyPlaceholderModel, resolveAgyModelName } from '../acp/agy-proto'
 import { transaction } from '../sqlite'
@@ -568,6 +570,7 @@ export type DbSummary = Omit<UsageSummary, 'sources' | 'first' | 'agents' | 'pro
 
 /** Optional drill-down filters applied by `UsageDb.summary`. */
 export interface DbSummaryFilter {
+  sessions?: UsageSummaryFilter['sessions']
   /** Exact model id, or '' for rows without a model. */
   model?: string
   /** Raw `buckets.project` values to include ('' stands for no project). */
@@ -723,6 +726,17 @@ function prepareAll(db: DatabaseSync) {
       SELECT b.agent_id, b.source, b.model, ${SUMS} FROM buckets b ${PRICE_JOIN}
       ${FILTER_WHERE}
       GROUP BY b.agent_id, b.source, b.model`),
+    // Read the underlying records only on demand. The chart buckets omit session IDs.
+    sessionGroups: sql(`
+      SELECT u.agent_id, u.session_id, u.source, u.project, MAX(u.at) AS last,
+             COUNT(*) AS requests, SUM(u.turn) AS turns, SUM(u.input) AS input,
+             SUM(u.output) AS output, SUM(u.reasoning) AS reasoning,
+             SUM(u.cache_read) AS cache_read, SUM(u.cache_write) AS cache_write
+      FROM json_each(?) s CROSS JOIN usage u ON u.agent_id = s.key AND u.source = s.value
+      WHERE u.at >= ? AND u.at < ? AND (? IS NULL OR u.model = ?)
+        AND (? IS NULL OR COALESCE(u.project,'') IN (SELECT value FROM json_each(?)))
+      GROUP BY u.agent_id, u.source, u.session_id, u.project
+      ORDER BY last DESC, u.agent_id, u.session_id, u.project LIMIT ? OFFSET ?`),
     projectBuckets: sql(`
       SELECT b.agent_id, b.source, b.project, b.model, ${SUMS} FROM buckets b ${PRICE_JOIN}
       WHERE b.quarter >= ? AND b.quarter < ?
@@ -1048,6 +1062,7 @@ export class UsageDb {
       (sql) => {
         if (filter?.projects !== undefined && filter.projects.length === 0) {
           return {
+            ...(filter.sessions ? { sessions: { rows: [], more: false } } : {}),
             days: [],
             clock: [],
             models: [],
@@ -1060,6 +1075,40 @@ export class UsageDb {
         const modelParam = filter?.model ?? null
         const projectsFlag = filter?.projects !== undefined ? 1 : null
         const projectsJson = filter?.projects !== undefined ? JSON.stringify(filter.projects) : null
+        let sessions: UsageSummary['sessions']
+        if (filter?.sessions) {
+          const { offset, agentId } = filter.sessions
+          const selected = agentId ? { [agentId]: sources[agentId] } : sources
+          const pageSize = SESSION_PAGE_SIZE
+          const items = sql.sessionGroups.all(
+            JSON.stringify(selected),
+            quarterOf(from) * QUARTER_MS,
+            quarterOf(to) * QUARTER_MS,
+            modelParam,
+            modelParam,
+            projectsFlag,
+            projectsJson,
+            pageSize + 1,
+            offset,
+          )
+          sessions = {
+            more: items.length > pageSize,
+            rows: items.slice(0, pageSize).map((row) => ({
+              agentId: String(row.agent_id) as AgentId,
+              source: String(row.source) as UsageSource,
+              acpSessionId: row.session_id ? String(row.session_id) : null,
+              project: row.project ? String(row.project) : null,
+              last: num(row.last),
+              requests: num(row.requests),
+              turns: num(row.turns),
+              input: num(row.input),
+              output: num(row.output),
+              reasoning: row.reasoning === null ? null : num(row.reasoning),
+              cacheRead: num(row.cache_read),
+              cacheWrite: num(row.cache_write),
+            })),
+          }
+        }
         const queryDays = (a: number, b: number) =>
           filtered
             ? sql.filteredDayBuckets.all(a, b, modelParam, modelParam, projectsFlag, projectsJson)
@@ -1148,6 +1197,7 @@ export class UsageDb {
           })
         }
         return {
+          ...(sessions ? { sessions } : {}),
           days: [...days.values()],
           clock: [...hours.values()],
           models,

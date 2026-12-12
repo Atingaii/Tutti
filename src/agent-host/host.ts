@@ -9589,14 +9589,16 @@ export class AgentHost {
         await this.assertOpenFolder(root)
         return this.media.authorize(root, path, sessionId ?? null)
       },
-      'usage.summary': ({ dayStarts, from, to, scope, clock, model, project }) =>
+      'usage.summary': ({ dayStarts, from, to, scope, clock, model, project, sessions: detail }) =>
         this.usage.summary(
           dayStarts,
           from,
           to,
           scope,
           clock,
-          model === undefined && project === undefined ? undefined : { model, project },
+          model === undefined && project === undefined && !detail
+            ? undefined
+            : { model, project, sessions: detail },
         ),
       'usage.total': ({ from, to }) => this.usage.total(from, to),
       'usage.status': () => this.usage.status(),

@@ -707,7 +707,7 @@ const SECTION_FIELDS = {
     autoFixMaxFailures: isAutoFixMaxFailures,
   },
   updates: {
-    automatic: oneOf('download', 'restart', 'notify', 'off'),
+    automatic: oneOf('notify', 'off'),
     source: oneOf('auto', 'github'),
   },
   privacy: { hideAccount: isBoolean },
@@ -2588,6 +2588,13 @@ export function parseSettingsFile(raw: unknown): LoadedSettings {
     const target = settings[section] as Record<string, unknown>
     for (const [key, check] of Object.entries(fields)) {
       if (!(key in value)) continue
+      // Old download policies retain background checks, never permission to install.
+      if (
+        section === 'updates' &&
+        key === 'automatic' &&
+        (value[key] === 'download' || value[key] === 'restart')
+      )
+        continue
       if (section === 'appearance' && TOOLBAR_APPEARANCE_KEYS.has(key)) continue
       if (section === 'shortcuts' && key === 'overrides') {
         target[key] = readShortcutOverrides(value[key], problems)

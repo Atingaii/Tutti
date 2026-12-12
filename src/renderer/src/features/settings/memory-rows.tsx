@@ -11,6 +11,7 @@ import { MEMORY_GLYPH } from '@renderer/features/session/entries/tool-call-model
 import { mediumAgo } from '@renderer/lib/format'
 import { memoryErrorText } from '@renderer/lib/memory-errors'
 import { useNow } from '@renderer/lib/use-now'
+import { savePreferences } from '@renderer/stores/account-preferences'
 import { useHostScope } from '@renderer/stores/host-scope'
 import { chooseMemoryProject } from '@renderer/stores/memory'
 import { openSettingsItem } from '@renderer/stores/view'
@@ -44,6 +45,7 @@ export function MemorySwitch({ enabled }: { enabled: boolean }) {
     setBusy(true)
     setError(null)
     try {
+      await savePreferences({ memoryEnabled: next })
       await request('memory.setEnabled', { enabled: next })
     } catch (failure) {
       setWanted(null)

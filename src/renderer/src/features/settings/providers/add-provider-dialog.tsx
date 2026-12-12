@@ -9,17 +9,14 @@ import {
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import {
-  PROVIDER_PROTOCOLS,
   isLocalEndpoints,
   type ModelProvider,
   type ProviderAuthKind,
   type ProviderCreateInput,
   type ProviderDiscoveredModel,
-  type ProviderEndpoints,
   type ProviderModel,
   type ProviderPreset,
   type ProviderPresetModel,
-  type ProviderProtocol,
   type ProviderTestInput,
   type ProviderTestResult,
 } from '@shared/providers'
@@ -40,45 +37,18 @@ import {
 import {
   CONTEXT_WINDOW_PRESETS,
   endpointsProtocols,
+  endpointsForUrls,
   formatContextWindow,
   headersToRecord,
   keyUrlHost,
   presetDisplayName,
 } from './helpers'
+import { EndpointFields } from './endpoint-fields'
 import { ProviderMark } from './provider-mark'
 import './providers.css'
 
 export type AddProviderStart =
   { kind: 'pick' } | { kind: 'preset'; preset: ProviderPreset } | { kind: 'custom' }
-
-interface EndpointRowDraft {
-  uid: number
-  protocol: ProviderProtocol
-  url: string
-}
-
-let nextUid = 1
-
-function endpointRowsFromPreset(endpoints: ProviderEndpoints): EndpointRowDraft[] {
-  const protos = endpointsProtocols(endpoints)
-  if (protos.length === 0) {
-    return [{ uid: nextUid++, protocol: 'chat', url: '' }]
-  }
-  return protos.map((protocol) => ({
-    uid: nextUid++,
-    protocol,
-    url: endpoints[protocol] ?? '',
-  }))
-}
-
-function endpointsFromRows(rows: readonly EndpointRowDraft[]): ProviderEndpoints {
-  const out: ProviderEndpoints = {}
-  for (const row of rows) {
-    const trimmed = row.url.trim()
-    if (trimmed) out[row.protocol] = trimmed
-  }
-  return out
-}
 
 function presetModelsToModels(models: readonly ProviderPresetModel[]): ProviderModel[] {
   return models.map((m) => ({
@@ -162,11 +132,7 @@ export function AddProviderDialog({
   const [search, setSearch] = useState('')
   const [name, setName] = useState(start.kind === 'preset' ? start.preset.name : '')
   const [apiKey, setApiKey] = useState('')
-  const [endpointRows, setEndpointRows] = useState<EndpointRowDraft[]>(() =>
-    start.kind === 'preset'
-      ? endpointRowsFromPreset(start.preset.endpoints)
-      : [{ uid: nextUid++, protocol: 'chat', url: '' }],
-  )
+  const [urls, setUrls] = useState([''])
   const [authKind, setAuthKind] = useState<ProviderAuthKind>(
     start.kind === 'preset' ? start.preset.authKind : 'bearer',
   )
@@ -194,11 +160,7 @@ export function AddProviderDialog({
       setSearch('')
       setName(start.kind === 'preset' ? start.preset.name : '')
       setApiKey('')
-      setEndpointRows(
-        start.kind === 'preset'
-          ? endpointRowsFromPreset(start.preset.endpoints)
-          : [{ uid: nextUid++, protocol: 'chat', url: '' }],
-      )
+      setUrls([''])
       setAuthKind(start.kind === 'preset' ? start.preset.authKind : 'bearer')
       setAuthTouched(false)
       setHeaders([])
@@ -214,11 +176,9 @@ export function AddProviderDialog({
   }
 
   const isCustom = preset === null
-  const currentEndpoints = useMemo(
-    () => (preset ? preset.endpoints : endpointsFromRows(endpointRows)),
-    [preset, endpointRows],
-  )
-  const isLocal = useMemo(() => isLocalEndpoints(currentEndpoints), [currentEndpoints])
+  const inferred = useMemo(() => preset?.endpoints ?? endpointsForUrls(urls), [preset, urls])
+  const currentEndpoints = inferred ?? {}
+  const isLocal = isLocalEndpoints(currentEndpoints)
 
   const effectiveAuthKind: ProviderAuthKind = (() => {
     if (preset) return preset.authKind
@@ -257,7 +217,7 @@ export function AddProviderDialog({
     setPreset(picked)
     setName(labelOfPreset(picked))
     setApiKey('')
-    setEndpointRows(endpointRowsFromPreset(picked.endpoints))
+    setUrls([''])
     setAuthKind(picked.authKind)
     setAuthTouched(false)
     setHeaders([])
@@ -272,7 +232,7 @@ export function AddProviderDialog({
     setPreset(null)
     setName('')
     setApiKey('')
-    setEndpointRows([{ uid: nextUid++, protocol: 'chat', url: '' }])
+    setUrls([''])
     setAuthKind('bearer')
     setAuthTouched(false)
     setHeaders([])
@@ -334,18 +294,6 @@ export function AddProviderDialog({
       setProbing(false)
     }
   }
-
-  const protocolOptions = useMemo(
-    () => [
-      { value: 'anthropic' as const, label: t('providers.protocols.anthropic') },
-      { value: 'chat' as const, label: t('providers.protocols.chat') },
-      { value: 'responses' as const, label: t('providers.protocols.responses') },
-    ],
-    [t],
-  )
-
-  const usedProtocols = new Set(endpointRows.map((row) => row.protocol))
-  const nextUnusedProtocol = PROVIDER_PROTOCOLS.find((p) => !usedProtocols.has(p))
 
   const canProceedStep2 = (() => {
     if (testing || probing) return false
@@ -662,78 +610,16 @@ export function AddProviderDialog({
                 />
               </SettingsField>
 
-              <SettingsField
-                label={t('providers.add.endpointsLabel')}
-                hint={t(
-                  isLocal ? 'providers.add.endpointsLocalHint' : 'providers.add.endpointsHint',
-                )}
-              >
-                <div className="kmp-protos">
-                  {endpointRows.map((row) => (
-                    <div key={row.uid} className="kmp-proto">
-                      <SettingSelect
-                        label={t('providers.add.protocolLabel')}
-                        value={row.protocol}
-                        options={protocolOptions.map((opt) => ({
-                          ...opt,
-                          disabled: opt.value !== row.protocol && usedProtocols.has(opt.value),
-                        }))}
-                        fullWidth
-                        onChange={(next) => {
-                          setEndpointRows((prev) =>
-                            prev.map((item) =>
-                              item.uid === row.uid ? { ...item, protocol: next } : item,
-                            ),
-                          )
-                          setTestResult(null)
-                        }}
-                      />
-                      <input
-                        className={DIALOG_MONO_FIELD}
-                        value={row.url}
-                        spellCheck={false}
-                        placeholder={t('providers.add.endpointPlaceholder')}
-                        onChange={(e) => {
-                          const nextUrl = e.target.value
-                          setEndpointRows((prev) =>
-                            prev.map((item) =>
-                              item.uid === row.uid ? { ...item, url: nextUrl } : item,
-                            ),
-                          )
-                          setTestResult(null)
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="ui-as-icon-btn"
-                        aria-label={t('providers.add.removeEndpoint')}
-                        disabled={endpointRows.length <= 1}
-                        onClick={() => {
-                          setEndpointRows((prev) => prev.filter((item) => item.uid !== row.uid))
-                          setTestResult(null)
-                        }}
-                      >
-                        <Icon icon={Cancel01Icon} size={14} />
-                      </button>
-                    </div>
-                  ))}
-                  {nextUnusedProtocol && (
-                    <button
-                      type="button"
-                      className="kmp-add"
-                      onClick={() =>
-                        setEndpointRows((prev) => [
-                          ...prev,
-                          { uid: nextUid++, protocol: nextUnusedProtocol, url: '' },
-                        ])
-                      }
-                    >
-                      <Icon icon={Add01Icon} size={14} />
-                      {t('providers.add.addEndpoint')}
-                    </button>
-                  )}
-                </div>
-              </SettingsField>
+              <EndpointFields
+                urls={urls}
+                local={isLocal}
+                invalid={!inferred}
+                onChange={(next) => {
+                  setUrls(next)
+                  setTestResult(null)
+                  setProbeOk(false)
+                }}
+              />
 
               <SettingsField label={t('providers.add.apiKeyLabel')} htmlFor={keyInputId}>
                 <div className="kmp-key-input-wrap">

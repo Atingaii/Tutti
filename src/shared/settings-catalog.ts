@@ -3395,7 +3395,7 @@ const ENTRIES = {
       'updates',
       'automatic',
       (file) => file.updates.automatic,
-      choices(['download', 'restart', 'notify', 'off'], (mode) => `about.automatic.${mode}`),
+      choices(['notify', 'off'], (mode) => `about.automatic.${mode}`),
     ),
   },
   'about.source': {

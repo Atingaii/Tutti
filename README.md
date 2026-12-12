@@ -48,8 +48,19 @@ You can draft a task and adjust browser preferences before connecting a computer
 
 - **Hosts** shows connection status and available CPU and memory readings for each machine.
 - **Agents** and **Harnesses** let you choose which computer to configure. Check the selected computer before installing or updating a tool.
-- **Usage** shows tokens, requests and estimated API costs for models with pricing data. A subscription bill can differ from the estimate.
+- **Account settings** carry terminal font and clipboard choices, document saving and usage display preferences across sign-ins. Each computer keeps its shell, log imports and files. Usage totals combine the computers you can access.
+- **Memory** and cross-computer sync are on by default. Global entries, edits and deletions sync between online computers on the same account. You can turn off either option in Settings. Turning off sync keeps existing copies. Project and Bot memories stay on their original computer.
+- **Providers**, **SSH servers**, **Archived** and **Sharing** group items by computer. You can copy eligible configurations without credentials. Restoring an archived session returns it to its original computer.
+- **Custom providers** accept an endpoint URL. Generic base URLs default to OpenAI Chat. Paste the full request URL for gateways that only serve Anthropic Messages or OpenAI Responses. The computer running Claude Code or Codex translates requests locally when needed.
+- **Usage** shows tokens, requests and estimated API costs for models with pricing data. A subscription bill can differ from the estimate. Select **Requests** or **Turns** for session totals under the current filters. Select a linked session to inspect its full request history.
+- **External logs** can be imported per computer in **Settings → Usage**. Expand the list to see Claude Code, Codex, OpenCode, Pi, Google Antigravity, Grok, ZCode, CodeBuddy Code, Qoder CLI, MiniMax Code and DeepSeek Harness. Tutti imports usage metadata and skips entries that report only credits. Conversation text stays out of the usage database.
 - **Project settings** can load hooks and MCP servers that run commands as your Linux user. Review project configuration permissions before opening an unfamiliar repository.
+
+## Client updates
+
+In the next native builds, choose **Settings → About** to check now or turn off background checks on that device. While running, macOS and Windows check at startup and hourly, and Android checks every six hours. Checks only look for a newer version. You choose whether to download it, then when to install it. The macOS preview opens the disk image for you to complete installation in Finder.
+
+This choice is separate from Linux workspace service updates and agent updates.
 
 ## Linux requirements
 

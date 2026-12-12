@@ -112,14 +112,9 @@
 
 .kmp-proto {
   display: grid;
-  grid-template-columns: 168px minmax(0, 1fr) 24px;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px;
   align-items: center;
-}
-
-.kmp-proto .ui-as-anchor,
-.kmp-proto .k-select {
-  width: 100%;
 }
 
 .kmp-headers {

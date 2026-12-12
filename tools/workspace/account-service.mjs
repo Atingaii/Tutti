@@ -282,6 +282,15 @@ function openStore(store) {
         salt BLOB NOT NULL,
         password_hash BLOB NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS retired_memories (
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        fingerprint TEXT NOT NULL,
+        PRIMARY KEY(account_id, fingerprint)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS preferences (
+        account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+        value TEXT NOT NULL
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS account_usernames (
         account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
         username TEXT NOT NULL COLLATE NOCASE UNIQUE
@@ -442,6 +451,21 @@ export function createAccountService({
   const db = openStore(store)
   const grants = grantSigner(db, now)
   const stmt = (sql) => db.prepare(sql)
+  const preferences = {
+    load: stmt('SELECT value FROM preferences WHERE account_id = ?'),
+    save: stmt(
+      'INSERT INTO preferences VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET value = excluded.value',
+    ),
+  }
+  // Keep defaults out of storage so unrelated edits never pin an implicit choice.
+  const preferenceDefaults = { memoryEnabled: true, syncMemory: true }
+  function preferenceOverrides(id) {
+    const row = preferences.load.get(id)
+    return row ? JSON.parse(row.value) : {}
+  }
+  function readPreferences(id) {
+    return { ...preferenceDefaults, ...preferenceOverrides(id) }
+  }
   const accounts = {
     changePassword: stmt(
       'UPDATE accounts SET salt = ?, password_hash = ? WHERE id = ? AND password_hash = ?',
@@ -829,6 +853,8 @@ export function createAccountService({
   }
 
   async function authenticate({ request, response, body, ip }, registering) {
+    const { deviceKey } = body
+    if (deviceKey !== undefined && !decodeKey(deviceKey, 32)) fail(400, 'invalid_key')
     // Older clients submit the email field for both actions.
     const input = registering ? body.email : (body.identifier ?? body.email)
     const identifier = typeof input === 'string' ? input.trim() : ''
@@ -890,10 +916,12 @@ export function createAccountService({
       if (previous) sessions.remove.run(previous.id)
       if (sessions.count.get(account.id, time).count >= 20) fail(409, 'device_limit')
       sessions.insert.run(sessionId, account.id, digest(token), time + SESSION_TTL)
+      if (deviceKey) sessions.setKey.run(deviceKey, sessionId, deviceKey)
       return true
     })
     if (!created) fail(409, 'account_exists')
     response.setHeader('Set-Cookie', sessionCookies(token, SESSION_TTL / 1000))
+    if (deviceKey) return directory({ account, sessionId }, await currentRelease())
     return { account, sessionId }
   }
 
@@ -946,7 +974,77 @@ export function createAccountService({
     return job && !job.legacy && !job.result && revision ? { updateRequest: job.id } : {}
   }
 
+  function directory(session, target) {
+    const rows = machines.roster.all(session.account.id)
+    const updates = Object.fromEntries(rows.map(({ id }) => [id, updateInfo(id, target)]))
+    return {
+      ...session,
+      preferences: readPreferences(session.account.id),
+      machines: rows,
+      ...(target && { updates }),
+      ...(!mailboxes.verified.get(session.account.email) ? { needsEmailVerification: true } : {}),
+    }
+  }
+
+  const personalFields = new Map([
+    ['fontSize', (v) => [12, 13, 14].includes(v)],
+    [
+      'fontFamily',
+      (v) => v === null || (typeof v === 'string' && v.length <= 128 && !CONTROL.test(v)),
+    ],
+    ['ctrlCopyPaste', (v) => typeof v === 'boolean'],
+    ['sidebar', (v) => ['today', 'cost', 'limit', 'off'].includes(v)],
+    ['tokenUnit', (v) => ['locale', 'kmb'].includes(v)],
+    ['limits', (v) => ['used', 'left'].includes(v)],
+    [
+      'indicators',
+      (v) =>
+        Array.isArray(v) &&
+        v.length <= 3 &&
+        new Set(v).size === v.length &&
+        v.every((item) => ['context', 'quota', 'reset'].includes(item)),
+    ],
+    ['documentProjectFiles', (v) => typeof v === 'boolean'],
+    ['syncMemory', (v) => typeof v === 'boolean'],
+    ['memoryEnabled', (v) => typeof v === 'boolean'],
+  ])
+
+  const retired = {
+    all: stmt('SELECT fingerprint FROM retired_memories WHERE account_id = ?'),
+    drop: stmt('DELETE FROM retired_memories WHERE account_id = ? AND fingerprint = ?'),
+    mark: stmt('INSERT OR IGNORE INTO retired_memories VALUES (?, ?)'),
+  }
   const browserWrites = {
+    'POST /api/workspace/memory-index'({ request, body }) {
+      const { account, sessionId } = browser(request)
+      if (header(request, 'x-tutti-session') !== sessionId) fail(401, 'unauthorized')
+      if (!readPreferences(account.id).syncMemory) fail(409, 'sync_disabled')
+      const { removed, restored } = body
+      if (Object.keys(body).length) {
+        if (
+          Object.keys(body).length !== 2 ||
+          ![removed, restored].every(
+            (v) => typeof v === 'string' && (v === '' || /^[a-f0-9]{64}$/.test(v)),
+          )
+        )
+          fail(400, 'invalid_fingerprint')
+        if (removed) retired.mark.run(account.id, removed)
+        if (restored) retired.drop.run(account.id, restored)
+      }
+      return { retired: retired.all.all(account.id).map((row) => row.fingerprint) }
+    },
+    'PUT /api/workspace/preferences'({ request, body }) {
+      const { account, sessionId } = browser(request)
+      if (header(request, 'x-tutti-session') !== sessionId) fail(401, 'unauthorized')
+      if (
+        !Object.keys(body).length ||
+        !Object.entries(body).every(([key, value]) => personalFields.get(key)?.(value))
+      )
+        fail(400, 'invalid_preferences')
+      const next = { ...preferenceOverrides(account.id), ...body }
+      preferences.save.run(account.id, JSON.stringify(next))
+      return { ...preferenceDefaults, ...next }
+    },
     async 'POST /api/workspace/update-computer'({ request, body }) {
       const { account, sessionId } = browser(request)
       const { id } = body
@@ -1107,16 +1205,7 @@ export function createAccountService({
       const target = await currentRelease()
       return transaction(() => {
         const session = browser(request)
-        const rows = machines.roster.all(session.account.id)
-        const updates = Object.fromEntries(rows.map(({ id }) => [id, updateInfo(id, target)]))
-        return {
-          ...session,
-          machines: rows,
-          ...(target && { updates }),
-          ...(!mailboxes.verified.get(session.account.email)
-            ? { needsEmailVerification: true }
-            : {}),
-        }
+        return directory(session, target)
       }, 'BEGIN')
     },
     'POST /api/workspace/enroll'({ body }) {

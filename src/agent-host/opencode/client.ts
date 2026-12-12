@@ -224,8 +224,10 @@ export class OpenCodeClient {
     return answer.kind === 'ok' ? record(record(answer.value)?.data) : null
   }
 
-  async providers(): Promise<AgentProvider[]> {
+  async providers(onAccounts?: (providers: AgentProvider[]) => void): Promise<AgentProvider[]> {
     const integrations = await this.listIntegrations()
+    // The local sign-in is available even if the quota service is slow or offline.
+    onAccounts?.(integrations.map((integration) => providerOf(integration, null, null)))
     const now = this.now()
     const { usage, credentials } = await this.readUsage(integrations, now)
     return integrations.map((integration) =>

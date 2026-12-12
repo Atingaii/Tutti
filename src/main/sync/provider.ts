@@ -158,7 +158,6 @@ export const PORTABLE_SETTINGS_KEYS = [
   'usage.limits',
   'usage.tokenUnit',
   'usage.indicators',
-  'updates.automatic',
   'updates.source',
 ] as const
 

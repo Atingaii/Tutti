@@ -14,6 +14,7 @@ const ORIGIN = 'https://workspace.example.test'
 const VERIFY_SECRET = 'synthetic-workspace-verify-secret-for-tests'
 const PASSWORD = 'correct horse battery staple'
 const API = '/api/workspace'
+const DEFAULT_PREFERENCES = { memoryEnabled: true, syncMemory: true }
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 
 async function start(t, options = {}) {
@@ -225,7 +226,11 @@ test('browser writes require the exact Origin and login replaces its cookie and 
     (await api.call(API, { cookie: `__Host-tutti-workspace=${signedIn.body.sessionId}` })).status,
     401,
   )
-  assert.deepEqual((await api.call(API, { cookie })).body, { ...signedIn.body, machines: [] })
+  assert.deepEqual((await api.call(API, { cookie })).body, {
+    ...signedIn.body,
+    preferences: DEFAULT_PREFERENCES,
+    machines: [],
+  })
 
   const relay = await api.browserWrite('/relay-token', { cookie })
   assert.equal(relay.status, 200)
@@ -302,6 +307,7 @@ test('machine and browser rosters are tenant-scoped and browser keys are immutab
     assert.deepEqual((await api.call(API, { cookie: tenant.cookie })).body, {
       account: tenant.account,
       sessionId: tenant.sessionId,
+      preferences: DEFAULT_PREFERENCES,
       machines: [machine],
     })
     assert.deepEqual((await api.roster(token)).body, {
@@ -1196,4 +1202,129 @@ test('only the owning session can claim a legacy update once and report its own 
   assert.equal((await request(owner, { failed: result.body.job })).status, 200)
   const updates = (await api.call(API, { cookie: owner.cookie })).body.updates
   assert.equal(updates[host.familyId].state, 'failed')
+})
+
+test('a native sign-in binds only the new session and returns that account’s directory', async (t) => {
+  const api = await start(t)
+  const email = 'mobile@example.test'
+  const me = await api.register(email)
+  const machine = await api.enroll(identity('North')((await api.enrollment(me.cookie)).token))
+  const deviceKey = randomBytes(32).toString('base64url')
+  const login = (key) =>
+    api.browserWrite('/login', { body: { identifier: email, password: PASSWORD, deviceKey: key } })
+  assert.equal((await login('malformed')).status, 400)
+  const result = await login(deviceKey)
+  assert.equal(result.status, 200)
+  assert.deepEqual(result.body.preferences, DEFAULT_PREFERENCES)
+  assert.deepEqual(
+    result.body.machines.map((row) => row.name),
+    ['North'],
+  )
+  assert.equal((await api.roster(machine.body.access_token)).body.browsers.length, 1)
+  const cookie = result.headers.get('set-cookie').split(';')[0]
+  const rebind = await api.browserWrite('/device-key', {
+    method: 'PUT',
+    cookie,
+    body: { key: randomBytes(32).toString('base64url') },
+  })
+  assert.equal(rebind.status, 409)
+})
+
+test('account preferences persist between logins, merge fields and reject local paths and secrets', async (t) => {
+  const api = await start(t)
+  const me = await api.register('prefs@example.test')
+  const other = await api.register('other@example.test')
+  const save = (body, id = me.sessionId) =>
+    api.browserWrite('/preferences', {
+      method: 'PUT',
+      cookie: me.cookie,
+      headers: { 'X-Tutti-Session': id },
+      body,
+    })
+  assert.equal((await save({ fontSize: 12 }, other.sessionId)).status, 401)
+  for (const bad of [
+    { shellPath: '/bin/x' },
+    { fontSize: 999 },
+    { apiKey: 'no' },
+    { indicators: ['anything'] },
+    { fromComputer: true },
+  ]) {
+    assert.equal((await save(bad)).status, 400)
+  }
+  assert.equal((await save({ fontSize: 12, ctrlCopyPaste: true })).status, 200)
+  assert.equal((await save({ tokenUnit: 'kmb' })).status, 200)
+  const again = await api.browserWrite('/login', {
+    body: { identifier: me.account.email, password: PASSWORD },
+  })
+  const read = async (cookie) => (await api.call(API, { cookie })).body.preferences
+  assert.deepEqual(await read(again.headers.get('set-cookie').split(';')[0]), {
+    ...DEFAULT_PREFERENCES,
+    fontSize: 12,
+    ctrlCopyPaste: true,
+    tokenUnit: 'kmb',
+  })
+  assert.deepEqual(await read(other.cookie), DEFAULT_PREFERENCES)
+})
+
+test('memory defaults apply to existing accounts without overriding either switch', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'tutti-memory-defaults-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const store = join(dir, 'accounts.sqlite')
+  const api = await start(t, { store })
+  const me = await api.register('memory@example.test')
+  const db = new DatabaseSync(store)
+  t.after(() => db.close())
+  const read = async (cookie) => (await api.call(API, { cookie })).body.preferences
+  assert.deepEqual(await read(me.cookie), DEFAULT_PREFERENCES)
+  for (const overrides of [{ fontSize: 13 }, { memoryEnabled: false }, { syncMemory: false }]) {
+    db.prepare('INSERT OR REPLACE INTO preferences VALUES (?, ?)').run(
+      me.account.id,
+      JSON.stringify(overrides),
+    )
+    assert.deepEqual(await read(me.cookie), { ...DEFAULT_PREFERENCES, ...overrides })
+  }
+  const updated = await api.browserWrite('/preferences', {
+    cookie: me.cookie,
+    method: 'PUT',
+    headers: { 'X-Tutti-Session': me.sessionId },
+    body: { memoryEnabled: false },
+  })
+  const disabled = { memoryEnabled: false, syncMemory: false }
+  assert.deepEqual(updated.body, disabled)
+  const login = await api.browserWrite('/login', {
+    body: { identifier: me.account.email, password: PASSWORD },
+  })
+  assert.deepEqual(await read(login.headers.get('set-cookie').split(';')[0]), disabled)
+})
+
+test('memory sync isolates accounts by default and respects an explicit opt-out', async (t) => {
+  const api = await start(t)
+  const a = await api.register('memory-a@example.test')
+  const b = await api.register('memory-b@example.test')
+  const write = (user, body, id = user.sessionId) =>
+    api.browserWrite('/memory-index', {
+      cookie: user.cookie,
+      headers: { 'X-Tutti-Session': id },
+      body,
+    })
+  const change = { removed: 'a'.repeat(64), restored: '' }
+  const toggle = (syncMemory) =>
+    api.browserWrite('/preferences', {
+      cookie: a.cookie,
+      method: 'PUT',
+      headers: { 'X-Tutti-Session': a.sessionId },
+      body: { syncMemory },
+    })
+  assert.equal((await write(a, {})).status, 200)
+  assert.deepEqual((await toggle(false)).body, { memoryEnabled: true, syncMemory: false })
+  assert.equal((await write(a, change)).status, 409)
+  assert.equal((await write(b, {})).status, 200)
+  assert.deepEqual((await toggle(true)).body, DEFAULT_PREFERENCES)
+  assert.equal((await write(a, change, b.sessionId)).status, 401)
+  assert.equal((await write(a, { ...change, body: 'secret' })).status, 400)
+  assert.equal((await write(a, { ...change, removed: 'secret' })).status, 400)
+  assert.equal((await write(a, change)).status, 200)
+  assert.deepEqual((await write(a, {})).body.retired, [change.removed])
+  assert.deepEqual((await write(b, {})).body.retired, [])
+  assert.deepEqual((await write(a, { removed: '', restored: change.removed })).body.retired, [])
 })

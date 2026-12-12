@@ -8809,7 +8809,8 @@ export class AgentManager {
 
   private async refreshProviders(slot: Slot, force: boolean): Promise<void> {
     await this.detectAll()
-    if (slot.h.detection?.state !== 'available' || !slot.h.detection.spec) return
+    const detection = slot.h.detection
+    if (detection?.state !== 'available' || (!detection.spec && !detection.cli?.path)) return
     if (slot.providersRun) return slot.providersRun
     if (!force && Date.now() - slot.providersReadAt < this.timings.limitsMs) {
       if (await this.hasStaleConfigOptions(slot.id)) await this.readOptions(slot.id)
@@ -8826,7 +8827,30 @@ export class AgentManager {
     const before = accountSnapshot(slot)
     try {
       const display = this.display(slot)
-      const providers = (await this.openCodeClient(slot).providers()).map((provider) => {
+      const withLogin = (provider: AgentProvider): AgentProvider => ({
+        ...provider,
+        loginCommand: formatCommand(
+          {
+            command: display.command,
+            args: ['auth', 'login', provider.id],
+            env: display.env,
+          },
+          this.deps.platform,
+        ),
+      })
+      const initial = slot.providers.length === 0
+      const providers = (
+        await this.openCodeClient(slot).providers(
+          initial
+            ? (snapshot) => {
+                if (!snapshot.some((provider) => provider.accounts.length)) return
+                slot.providers = snapshot.map(withLogin)
+                slot.providersError = null
+                this.emit(slot)
+              }
+            : undefined,
+        )
+      ).map((provider) => {
         const previous = slot.providers.find((p) => p.id === provider.id)
         const sameAccounts = previous
           ? sameOpenCodeAccounts(previous.accounts, provider.accounts)
@@ -8854,17 +8878,7 @@ export class AgentManager {
         }
         return accounts === provider.accounts ? provider : { ...provider, accounts }
       })
-      slot.providers = providers.map((provider) => ({
-        ...provider,
-        loginCommand: formatCommand(
-          {
-            command: display.command,
-            args: ['auth', 'login', provider.id],
-            env: display.env,
-          },
-          this.deps.platform,
-        ),
-      }))
+      slot.providers = providers.map(withLogin)
       slot.providersError = null
       slot.providersReadAt = Date.now()
       slot.limits.clear()

@@ -11,6 +11,7 @@ import {
   formatProviderBalance,
   isProviderUnreachable,
   supportsModelProviders,
+  supportedProtocolsForHarness,
   type AgentDefaultProviderChoice,
   type AgentProviderBinding,
   type AgentProviderSelectionInput,
@@ -820,7 +821,9 @@ function ProviderBindingDialog({
     ]
   }, [binding.contextWindow, t])
 
-  const configFile = terminalConfigFileLabel(status.harnessId)
+  const native =
+    compat.compatible && supportedProtocolsForHarness(status.harnessId).includes(compat.protocol)
+  const configFile = native ? terminalConfigFileLabel(status.harnessId) : null
 
   const handleSave = async (): Promise<void> => {
     setError(null)
@@ -842,7 +845,7 @@ function ProviderBindingDialog({
           ...(configFile
             ? {
                 terminal: {
-                  enabled: terminalEnabled,
+                  enabled: native && terminalEnabled,
                 },
               }
             : {}),

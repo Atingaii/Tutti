@@ -2,6 +2,9 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { MemoryEntry, MemoryScope } from '@shared/memory'
 import { MEMORY_GLYPH } from '@renderer/features/session/entries/tool-call-model'
+import { useProfile } from '@renderer/stores/account-preferences'
+import { isWorkspace } from '@renderer/lib/platform'
+import { HostPicker } from './host-picker'
 import { useHostContext } from '@renderer/lib/host-features'
 import { useHostScope } from '@renderer/stores/host-scope'
 import { useMemoryProject } from '@renderer/stores/memory'
@@ -42,6 +45,7 @@ function group(id: string, label: string, extra?: Omit<GroupDef, 'id' | 'label'>
 export function useMemorySection(): SectionDef {
   const { t } = useTranslation('settings')
   const onHost = useHostContext()
+  const sync = useProfile((s) => s.profile?.preferences.syncMemory === true) && isWorkspace
   const { hostId } = useHostScope()
   // 仅在激活记忆设置页时发 memory.overview / memory.list，避免打开通用设置即全盘扫描项目记忆目录。
   const active = useViewStore((s) => s.settings.open && s.settings.section === 'memory')
@@ -153,9 +157,10 @@ export function useMemorySection(): SectionDef {
   const entries = list.value
   const projectGroup = group('project', t('memory.project.group'), {
     count: entries && entries.length > 0 ? entries.length : undefined,
-    actions: project && (
+    actions: (sync || project) && (
       <>
-        <ProjectPicker projects={projects} value={project.path} />
+        {sync && <HostPicker hostId={hostId} />}
+        {project && <ProjectPicker projects={projects} value={project.path} />}
         {projectScope && entries && entries.length > 0 && <AddButton scope={projectScope} />}
       </>
     ),

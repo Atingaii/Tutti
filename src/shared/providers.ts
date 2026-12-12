@@ -430,3 +430,31 @@ export function maskKeyLast4(secret: string | null | undefined): string | null {
   if (!secret || secret.length < PROVIDER_MIN_MASKED_KEY_LEN) return null
   return secret.slice(-4)
 }
+
+/** Normalize pasted inference URLs before the native SDK adds its own path. */
+export function inferProviderEndpoints(raw: string): ProviderEndpoints {
+  const base = raw.trim().replace(/\/+$/, '')
+  let url: URL
+  try {
+    url = new URL(base)
+  } catch {
+    return {}
+  }
+  if (
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  )
+    return {}
+  if (url.pathname.endsWith('/chat/completions'))
+    return { chat: base.slice(0, -'/chat/completions'.length) }
+  if (url.pathname.endsWith('/responses')) return { responses: base.slice(0, -'/responses'.length) }
+  if (url.pathname.endsWith('/v1/messages'))
+    return { anthropic: base.slice(0, -'/v1/messages'.length) }
+  if (url.hostname === 'api.anthropic.com' || /\/anthropic(?:\/v1)?$/i.test(url.pathname))
+    return { anthropic: base.replace(/\/v1$/, '') }
+  const chat = url.pathname === '/' ? base + '/v1' : base
+  return url.hostname === 'api.openai.com' ? { chat, responses: chat } : { chat }
+}

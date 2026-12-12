@@ -1,6 +1,8 @@
+import { isAccountPreferences, type AccountPreferences } from '@shared/remote/workspace'
 import { isAccountId, isClientId } from '@shared/remote/protocol'
 import { decodeRelayBytes, encodeRelayBytes, RELAY_HOST_ID } from '@shared/remote/relay'
 
+import { preferenceGeneration } from '@renderer/stores/account-preferences'
 const API = '/api/workspace'
 const REQUEST_TIMEOUT_MS = 12_000
 const BASE64URL_KEY = /^[A-Za-z0-9_-]{43}$/
@@ -47,6 +49,8 @@ export interface WorkspaceMachine {
 }
 
 export interface WorkspaceSnapshot extends WorkspaceIdentity {
+  preferenceGeneration?: number
+  preferences?: AccountPreferences
   needsEmailVerification?: boolean
   machines: WorkspaceMachine[]
 }
@@ -171,6 +175,7 @@ function parseMachine(value: unknown): WorkspaceMachine {
 }
 
 export async function readWorkspace(): Promise<WorkspaceSnapshot | null> {
+  const epoch = preferenceGeneration()
   const response = await request('', 'GET')
   if (response.status === 401) return null
   if (!response.ok) throw new WorkspaceError(response.status)
@@ -178,6 +183,8 @@ export async function readWorkspace(): Promise<WorkspaceSnapshot | null> {
   if (!Array.isArray(value.machines)) throw new Error('Invalid workspace computer list')
   return {
     ...parseIdentity(value),
+    preferenceGeneration: epoch,
+    preferences: isAccountPreferences(value.preferences) ? value.preferences : undefined,
     machines: value.machines.map((row) => {
       const machine = parseMachine(row)
       if (value.updates) machine.update = parseUpdate(record(value.updates)[machine.id])

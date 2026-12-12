@@ -9,6 +9,20 @@
     "limitLeft": "{{agent}}, {{limit}}: {{percent}} left",
     "limitShortLeft": "{{limit}} {{percent}} left"
   },
+  "detail": {
+    "title": "Requests by session",
+    "back": "Back to sessions",
+    "hint": "Filtered totals. Select a session for its full history.",
+    "full": "Full session",
+    "external": "External log without a linked session",
+    "unlinked": "Unlinked session",
+    "failed": "Could not load requests",
+    "retry": "Retry",
+    "update": "Update Tutti on this computer to view requests",
+    "empty": "No records match these filters",
+    "previous": "Previous",
+    "next": "Next"
+  },
   "page": {
     "title": "Usage",
     "synced": "Synced {{ago}}",

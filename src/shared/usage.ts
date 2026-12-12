@@ -9,6 +9,7 @@ export type UsageScope = 'computer' | 'kettu'
 
 /** Optional breakdown drill-down filters applied when computing a usage summary. */
 export interface UsageSummaryFilter {
+  sessions?: { offset: number; agentId?: AgentId }
   /** Exact model id, or '' for rows without a recorded model. */
   model?: string
   /** Canonical project path, or '' for no-project and scratch folders. */
@@ -80,7 +81,26 @@ export interface HourUsage extends TokenParts {
   agentId: AgentId
 }
 
+export const SESSION_PAGE_SIZE = 20
+
+export interface SessionUsageFigures {
+  agentId: AgentId
+  acpSessionId: string | null
+  project: string | null
+  source: UsageSource
+  last: number
+  requests: number
+  turns: number
+  input: number
+  cacheRead: number
+  cacheWrite: number
+  output: number
+  reasoning: number | null
+}
+
 export interface UsageSummary {
+  /** Only requested while the session drill-down is open. */
+  sessions?: { rows: SessionUsageFigures[]; more: boolean }
   days: DayUsage[]
   /** The clock request's range by hour of the day; empty when none was asked. */
   clock: HourUsage[]

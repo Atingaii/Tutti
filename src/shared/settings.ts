@@ -372,7 +372,7 @@ export interface SettingsFile {
   // Host-wide Bot concurrency cap and agent handoff toggle.
   bots: BotGlobalSettings
   // source: where updates come from; GitHub only never reaches Tutti's download service.
-  updates: { automatic: 'download' | 'restart' | 'notify' | 'off'; source: 'auto' | 'github' }
+  updates: { automatic: 'notify' | 'off'; source: 'auto' | 'github' }
   privacy: { hideAccount: boolean } // kept so older files still parse; loading turns it off
   // Detailed records are on until this time (ms since the epoch); null when off.
   diagnostics: { verboseUntil: number | null }
@@ -983,7 +983,7 @@ export const DEFAULT_SETTINGS: SettingsFile = {
   },
   startedSessions: { ...DEFAULT_STARTED_LIMITS },
   bots: { ...DEFAULT_BOT_GLOBAL_SETTINGS },
-  updates: { automatic: 'download', source: 'auto' },
+  updates: { automatic: 'notify', source: 'auto' },
   privacy: { hideAccount: false },
   diagnostics: { verboseUntil: null },
   usage: {

@@ -558,11 +558,11 @@ export class UsageManager {
 
     const state = this.logs.get(agentId)
     if (state) {
-      // Before this run's first scan, logs imported earlier still count.
-      if (state.found === null) {
-        return this.stats.some((s) => s.agentId === agentId && s.source === 'log')
-      }
-      return state.found
+      // A transcript that contains only credits must not replace measured Tutti usage.
+      // Shared readers may attribute all their rows to added instances.
+      if (state.found === false) return false
+      if (state.found && !this.readerById.get(agentId)?.forAgent) return true
+      return this.stats.some((s) => s.agentId === agentId && s.source === 'log')
     }
     const base = harnessOf(agentId)
     if (base === agentId) return false
@@ -593,6 +593,7 @@ export class UsageManager {
       .reduce<number | null>((min, s) => (min === null || s.first < min ? s.first : min), null)
     const agents = this.agentsWithUsage()
     const empty: UsageSummary = {
+      ...(filter?.sessions ? { sessions: { rows: [], more: false } } : {}),
       days: [],
       clock: [],
       models: [],
@@ -606,8 +607,8 @@ export class UsageManager {
       return empty
     }
     let dbFilter: DbSummaryFilter | undefined
-    if (filter && (filter.model !== undefined || filter.project !== undefined)) {
-      dbFilter = {}
+    if (filter) {
+      dbFilter = { sessions: filter.sessions }
       if (filter.model !== undefined) dbFilter.model = filter.model
       if (filter.project !== undefined) {
         const stored = await store.projects()
@@ -632,6 +633,14 @@ export class UsageManager {
         scratch: p.project !== null && this.deps.isScratch(p.project),
       })),
     )
+    if (summary.sessions) {
+      for (const row of summary.sessions.rows) {
+        if (row.project)
+          row.project = this.deps.isScratch(row.project)
+            ? null
+            : this.deps.worktreeProject?.(row.project) || row.project
+      }
+    }
     return { ...summary, projects, sources, first, agents }
   }
 

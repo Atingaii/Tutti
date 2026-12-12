@@ -38,6 +38,7 @@ import { memoryErrorText } from '@renderer/lib/memory-errors'
 import { modLabel } from '@renderer/lib/platform'
 import { useNow } from '@renderer/lib/use-now'
 import { useBotsStore } from '@renderer/stores/bots'
+import { recordGlobalEdit } from '@renderer/web/workspace/account-sync'
 import { useHostScope } from '@renderer/stores/host-scope'
 import { chooseMemoryProject } from '@renderer/stores/memory'
 import { sessionTitle, useSessionsStore } from '@renderer/stores/sessions'
@@ -303,7 +304,7 @@ function RemoveDialog({
   onOpenChange: (open: boolean) => void
 }) {
   const { t } = useTranslation(['settings', 'common'])
-  const { request } = useHostScope()
+  const { hostId, request } = useHostScope()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const remove = async (): Promise<void> => {
@@ -311,6 +312,7 @@ function RemoveDialog({
     setError(null)
     try {
       await request('memory.remove', { scope, id: entry.id })
+      await recordGlobalEdit(hostId, scope, entry, null)
       onOpenChange(false)
       toast(t('memory.entry.remove.done'))
       back()
@@ -360,7 +362,7 @@ function Editor({
   onDone: () => void
 }) {
   const { t } = useTranslation(['settings', 'common'])
-  const { request } = useHostScope()
+  const { hostId, request } = useHostScope()
   const [title, setTitle] = useState(entry?.title ?? '')
   const [description, setDescription] = useState(entry?.description ?? '')
   const [body, setBody] = useState(entry?.body ?? '')
@@ -382,6 +384,7 @@ function Editor({
         id: entry?.id ?? null,
         draft: { title, description, body },
       })
+      await recordGlobalEdit(hostId, scope, entry, saved)
       if (entry === null) openSettingsItem('memory', memoryItemKey(scope, saved.id))
       else onDone()
     } catch (failure) {

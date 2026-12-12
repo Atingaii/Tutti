@@ -1,26 +1,8 @@
-// Pure parts of the updater: which mode a build uses, whether it can update, when a download
-// installs on quit, and how events from electron-updater move the state every surface reads.
-
 import type { Locale } from '@shared/locale'
 import type { Platform } from '@shared/platform'
-import type { SettingsFile } from '@shared/settings'
 import { compareReleaseVersions, type UpdateState, type UpdateStatus } from '@shared/updates'
 
 export type UpdateMode = 'install' | 'link'
-
-/** Who started a download: the updater, as the choice says, or the user with Update. */
-export type StartedBy = 'auto' | 'user'
-
-/** Whether a downloaded update installs when the app quits without a restart for it. */
-export function installOnQuit({
-  choice,
-  startedBy,
-}: {
-  choice: SettingsFile['updates']['automatic']
-  startedBy: StartedBy
-}): boolean {
-  return !(choice === 'restart' && startedBy === 'auto')
-}
 
 /**
  * Install replaces the app; Link downloads the release's disk image and opens it. The release
@@ -92,9 +74,8 @@ export type UpdaterEvent =
 
 export interface TransitionContext {
   mode: UpdateMode
-  autoDownload: boolean // electron-updater starts the download itself after a check
   lastCheckedAt: number | null
-  /** The version found last, to fall back to after a failed automatic download. */
+  /** The version found last, to fall back to after a failed background check. */
   lastAvailable: string | null
 }
 
@@ -125,10 +106,6 @@ export function nextState(
       // A check compares with the running version, so it finds the downloaded update again.
       if (state.kind === 'ready' && !(compareVersions(event.version, state.version) > 0)) {
         return state
-      }
-      const replaces = state.kind === 'ready' ? state.version : undefined
-      if (context.mode === 'install' && context.autoDownload) {
-        return downloading(event.version, false, replaces)
       }
       return available(event.version, context)
     }

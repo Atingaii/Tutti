@@ -46,6 +46,9 @@ import {
   type SettingsSection,
 } from '@renderer/stores/view'
 import { SetButton, Skel } from './controls'
+import { useProfile } from '@renderer/stores/account-preferences'
+import { accountCategory } from './account-categories'
+import { AccountMemorySwitch, AccountSections } from './account-sections'
 import { HostPicker } from './host-picker'
 import { HOST_SECTIONS } from './host-sections'
 import {
@@ -163,7 +166,8 @@ function useShownHost(): string | null {
   const chosen = useSettingsHostStore((s) => s.hostId)
   const host = useOtherHost(chosen)
   // A workspace target remains pinned on disconnect. Never apply a pending edit to another computer.
-  const shown = isWorkspace ? chosen : host && !isAway(host.connection) ? host.id : null
+  const signedIn = useProfile((s) => s.profile !== null)
+  const shown = isWorkspace || signedIn ? chosen : host && !isAway(host.connection) ? host.id : null
   useEffect(() => {
     if (chosen !== null && shown === null) useSettingsHostStore.setState({ hostId: null })
   }, [chosen, shown])
@@ -354,11 +358,19 @@ function SettingsLayout({
 
   const hostPage = HOST_SECTIONS.has(page.id)
   // Another host's values show once it sent them, never the defaults in their place.
-  const workspacePage = isWorkspace && hostPage && !searching
+  const signedIn = useProfile((s) => s.profile !== null)
+  const grouped = signedIn && !searching && !item && accountCategory(page.id) ? page.id : null
+  const syncMemory = useProfile((s) => s.profile?.preferences.syncMemory === true)
+  const memory = signedIn && page.id === 'memory' && !item && !searching
+  const workspacePage = isWorkspace && hostPage && !searching && !grouped
   const peer = useOtherHost(scope.hostId)
   const primaryOnline = useWebHostStore((s) => s.host?.connection.state === 'online')
   const unavailable =
-    workspacePage && (scope.hostId === null ? !primaryOnline : peer?.connection?.state !== 'online')
+    !searching &&
+    hostPage &&
+    !grouped &&
+    (workspacePage || signedIn) &&
+    (scope.hostId === null ? isWorkspace && !primaryOnline : peer?.connection?.state !== 'online')
   const failed = scope.useSettingsStore((s) => s.readFailed)
   const waiting = scope.useSettingsStore((s) => !s.loaded) && hostPage && scope.hostId !== null
   return (
@@ -435,20 +447,34 @@ function SettingsLayout({
             </button>
           )
         )}
-        <FlashContext.Provider value={flash}>
+        <FlashContext.Provider value={jump ?? flash}>
           {/* A client's section shows this computer's own, whichever host the picker chose. */}
           <HostScopeContext.Provider value={hostPage ? scope : LOCAL_SCOPE}>
             <AgentMarkHost.Provider value={hostPage ? scope.hostId : null}>
               <div
                 key={
                   (searching ? 'results' : item ? `${page.id}/${item}` : page.id) +
-                  (hostPage ? `@${scope.hostId ?? ''}` : '')
+                  (hostPage && !grouped ? `@${scope.hostId ?? ''}` : '')
                 }
                 className="ui-as-page ui-sg ui-ss ui-sm ui-spf tutti-settings__body"
                 data-section={!searching && !item ? page.id : undefined}
               >
-                {workspacePage && <HostPicker hostId={scope.hostId} />}
-                {unavailable ? (
+                {memory && (
+                  <>
+                    <PageHeader id="settings-memory" title={page.title}>
+                      {t('accountScope.memorySummary')}
+                    </PageHeader>
+                    <RowGroup>
+                      <AccountMemorySwitch />
+                    </RowGroup>
+                  </>
+                )}
+                {workspacePage && (!memory || !syncMemory || unavailable || failed || waiting) && (
+                  <HostPicker hostId={scope.hostId} />
+                )}
+                {grouped ? (
+                  <AccountSections page={page} category={grouped} />
+                ) : unavailable ? (
                   <PageHeader title={page.title}>
                     {scope.hostId !== null && !peer
                       ? t('hostPicker.removed')
@@ -471,11 +497,12 @@ function SettingsLayout({
                   )
                 ) : (
                   <section aria-labelledby={`settings-${page.id}`}>
-                    {page.hero ?? (
-                      <PageHeader id={`settings-${page.id}`} title={page.title}>
-                        {page.description}
-                      </PageHeader>
-                    )}
+                    {!memory &&
+                      (page.hero ?? (
+                        <PageHeader id={`settings-${page.id}`} title={page.title}>
+                          {page.description}
+                        </PageHeader>
+                      ))}
                     {waiting ? <SettingsSkeleton /> : <SectionBody section={page} />}
                     {!waiting && page.footer}
                   </section>

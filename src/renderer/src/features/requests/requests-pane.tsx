@@ -109,7 +109,7 @@ export default function RequestsPane({ panel }: { panel: string }) {
   const sessionId = panelSession(panel) ?? ''
   const session = useSessionView(sessionId)
   const data = useModelRequests(sessionId)
-  const running = session?.status === 'running'
+  const { running } = data
   // An agent that does not count its requests has them all counted once every page is read.
   const count =
     data.overview?.requests ??
@@ -148,6 +148,7 @@ export default function RequestsPane({ panel }: { panel: string }) {
     body = (
       <RequestList
         sessionId={sessionId}
+        running={running}
         session={session}
         source={data.source ?? 'claude'}
         turns={data.turns}
@@ -191,6 +192,7 @@ function Loading() {
 }
 
 function RequestList({
+  running,
   sessionId,
   session,
   source,
@@ -204,6 +206,7 @@ function RequestList({
   loadingOlder,
   onOlder,
 }: {
+  running: boolean
   sessionId: string
   session: SessionView | undefined
   source: RequestsSource
@@ -255,7 +258,7 @@ function RequestList({
         <AcpBody
           sessionId={sessionId}
           turns={turns}
-          running={session?.status === 'running'}
+          running={running}
           openRequest={openRequest}
           onToggle={(id) => setOpenRequest(openRequest === id ? null : id)}
         />
@@ -289,7 +292,7 @@ function RequestList({
                   turn={turn}
                   index={turn.index ?? ordinals?.[turn.id] ?? null}
                   open={open}
-                  running={turn.id === newest && session?.status === 'running'}
+                  running={turn.id === newest && running}
                   onToggle={() => setFolded({ ...folded, [turn.id]: open })}
                 />
                 {open && (
@@ -305,8 +308,8 @@ function RequestList({
                     </div>
                     {turn.requests.map((request) => {
                       const live =
-                        request.status === 'running' && session?.status === 'running'
-                          ? (session.lastRequest ?? undefined)
+                        request.status === 'running' && running
+                          ? (session?.lastRequest ?? undefined)
                           : undefined
                       return (
                         <RequestRow

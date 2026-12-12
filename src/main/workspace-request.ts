@@ -1,7 +1,7 @@
 import type { Cookies } from 'electron'
 import type { WorkspaceRequest, WorkspaceResponse } from '@shared/ipc'
 import { isClientId } from '@shared/remote/protocol'
-import { TUTTI_ORIGIN } from '@shared/remote/workspace'
+import { isAccountPreferences, TUTTI_ORIGIN } from '@shared/remote/workspace'
 
 const COOKIE = '__Host-tutti-workspace'
 const KEY = /^[A-Za-z0-9_-]{43}$/
@@ -32,6 +32,18 @@ export function validateWorkspaceRequest(value: unknown): WorkspaceRequest {
     Array.isArray(body)
   ) {
     throw new Error('Invalid workspace request')
+  }
+  if (method === 'PUT' && path === '/preferences' && isAccountPreferences(body)) return input
+  if (method === 'POST' && path === '/memory-index') {
+    const keys = Object.keys(body)
+    if (
+      !keys.length ||
+      (keys.length === 2 &&
+        keys.includes('removed') &&
+        keys.includes('restored') &&
+        Object.values(body).every((v) => typeof v === 'string' && (!v || /^[a-f0-9]{64}$/.test(v))))
+    )
+      return input
   }
   let keys = fields.get(method + ' ' + path)
   if (method === 'DELETE' && /^\/machines\/[A-Za-z0-9_-]{1,64}$/.test(path)) keys = []

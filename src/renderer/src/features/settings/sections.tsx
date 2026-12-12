@@ -1391,7 +1391,7 @@ export function FontSize({ label }: { label: ReactNode }) {
         }}
       >
         <div>
-          <span className="k-term__path">~/code/kettu</span>{' '}
+          <span className="k-term__path">~/code/tutti</span>{' '}
           <span className="k-term__branch">main</span> $ pnpm vitest run src/usage
         </div>
         <div>

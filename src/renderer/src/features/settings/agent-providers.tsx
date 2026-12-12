@@ -23,7 +23,7 @@ import { useNow } from '@renderer/lib/use-now'
 import { usePlanReadings } from '@renderer/stores/agents'
 import { useHostScope } from '@renderer/stores/host-scope'
 import { Fact, UsageGroup } from './agent-parts'
-import { useAction } from './agent-helpers'
+import { refreshAgentAccount, useAction } from './agent-helpers'
 import {
   CommandLine,
   ControlError,
@@ -81,7 +81,7 @@ export function AgentProviders({
   /** Runs a sign-in command in the built-in terminal of this computer. */
   onSignIn: (command: string) => void
 }) {
-  const { hostId, request } = useHostScope()
+  const { hostId, request, useAgentsStore } = useHostScope()
   const { t } = useTranslation('settings')
   const [act, busy, error] = useAction()
   const refresh = useRefresh()
@@ -98,7 +98,7 @@ export function AgentProviders({
 
   const retry = (): void => {
     act(() => {
-      const asked = request('agents.refreshAccount', { agentId: status.id, force: true })
+      const asked = refreshAgentAccount({ request, useAgentsStore }, status, true)
       // The icon turns to the end of its turn; the rows and the error follow the request alone.
       refresh.run(() => asked).catch(() => {})
       return asked

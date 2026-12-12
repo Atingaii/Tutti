@@ -63,6 +63,23 @@ afterEach(async () => {
 const save = (value: unknown): Promise<void> =>
   writeFile(join(dir, 'settings.json'), typeof value === 'string' ? value : JSON.stringify(value))
 
+describe('desktop update consent on load', () => {
+  it.each(['download', 'restart', 'notify', 'off', undefined])(
+    'keeps %s checks from granting permission to download or install',
+    (automatic) => {
+      const { settings, problems } = parseSettingsFile({
+        version: 1,
+        updates: automatic ? { automatic, source: 'github' } : { source: 'github' },
+      })
+      expect(problems).toEqual([])
+      expect(settings.updates).toEqual({
+        automatic: automatic === 'off' ? 'off' : 'notify',
+        source: 'github',
+      })
+    },
+  )
+})
+
 describe('the first start record on load', () => {
   it('leaves a host without a settings file to run its first start', async () => {
     const store = await SettingsStore.load(dir)

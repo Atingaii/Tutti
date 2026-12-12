@@ -106,6 +106,27 @@ const OPENROUTER = {
 }
 
 describe('OpenCodeClient.providers', () => {
+  it('reports a local OAuth connection before requesting quota from OpenCode', async () => {
+    const cli = runner({ integrations: [OPENCODE] })
+    const client = new OpenCodeClient({
+      program: '/bin/opencode',
+      env: {},
+      platform: 'linux',
+      runProgram: cli.run,
+    })
+    const found = vi.fn()
+    await client.providers((providers) => found(providers, cli.calls.length))
+    expect(found).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          id: 'opencode',
+          accounts: [expect.objectContaining({ method: 'oauth', needsAuth: false })],
+        }),
+      ],
+      1,
+    )
+  })
+
   it('lists integrations with their methods and safe connections', async () => {
     const routes = runner({
       integrations: [

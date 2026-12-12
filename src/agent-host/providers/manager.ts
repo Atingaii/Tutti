@@ -9,7 +9,7 @@ import type {
   AgentProvidersConfig,
   DiscoveredConfigProvider,
 } from '@shared/agent-providers'
-import { supportsModelProviders } from '@shared/agent-providers'
+import { supportsModelProviders, supportedProtocolsForHarness } from '@shared/agent-providers'
 import type { Platform } from '@shared/platform'
 import type { ModelProvider } from '@shared/providers'
 import type { AgentId, HarnessId } from '@shared/thread'
@@ -27,6 +27,10 @@ import {
   type SessionProviderLaunchSpec,
   type TerminalConfigContext,
 } from './adapters'
+import { proxyFetch } from '../proxy-fetch'
+import { sanitizeCustomHeaders, validateBaseUrl, validateSecretToken } from './backup'
+import { ProviderBridge } from './bridge'
+import { buildProviderAuthHeaders, inferenceEndpointUrl } from './probe'
 import type { ProviderLibraryPort } from './port'
 
 export interface AgentContextResolver {
@@ -77,6 +81,8 @@ export class AgentProviderManager {
   /** 记录每个 OpenCode AgentId 上一次缓存的序列化摘要，用于检测真实变化。 */
   private readonly openCodeDigest = new Map<AgentId, string>()
 
+  private readonly bridge = new ProviderBridge()
+
   constructor(private readonly deps: AgentProviderManagerDeps) {
     this.port = deps.port
     this.attachPortListeners()
@@ -84,12 +90,14 @@ export class AgentProviderManager {
 
   /** 替换底层的服务商库端口并重挂变更监听。 */
   setPort(port: ProviderLibraryPort): void {
+    this.bridge.revoke()
     this.unsubProviders?.()
     this.port = port
     this.attachPortListeners()
   }
 
   dispose(): void {
+    this.bridge.dispose()
     this.unsubProviders?.()
     this.unsubProviders = null
   }
@@ -212,6 +220,7 @@ export class AgentProviderManager {
     for (const removed of current.bindings) {
       if (nextIds.has(removed.providerId)) continue
       await this.disableTerminalForBinding(ctx, removed)
+      this.bridge.revoke(removed.providerId, agentId)
     }
 
     const nextBindings: AgentProviderBinding[] = []
@@ -285,6 +294,9 @@ export class AgentProviderManager {
 
     if (input.terminal) {
       if (input.terminal.enabled) {
+        if (!supportedProtocolsForHarness(ctx.harnessId).includes(protocol)) {
+          throw new Error('Terminal configuration requires a native provider endpoint')
+        }
         // 同一智能体同一时刻仅允许一个服务商接管顶层终端配置键，避免 Claude/Codex 写入冲突。
         for (const other of current.bindings) {
           if (other.providerId !== input.providerId && other.terminal?.enabled) {
@@ -530,14 +542,32 @@ export class AgentProviderManager {
       mainModel: params.model,
     }
     const resolvedModel = params.model || binding.mainModel
+    const convert = !supportedProtocolsForHarness(harnessId).includes(protocol)
+    const from = harnessId === 'claude-code' ? 'anthropic' : 'responses'
+    const local = convert
+      ? await this.bridge.route({
+          agentId: params.agentId,
+          providerId: provider.id,
+          from,
+          to: protocol,
+          url: inferenceEndpointUrl(validateBaseUrl(endpoint), protocol),
+          headers: buildProviderAuthHeaders(
+            protocol,
+            provider.authKind,
+            apiKey ? validateSecretToken(apiKey) : null,
+            sanitizeCustomHeaders(provider.headers),
+          ),
+          fetch: proxyFetch(() => this.deps.agents.envOf(params.agentId), this.deps.platform),
+        })
+      : null
     const launch = buildSessionProviderLaunch({
       harnessId,
-      provider,
+      provider: local ? { ...provider, headers: {}, authKind: 'bearer' } : provider,
       binding,
-      protocol,
+      protocol: local ? from : protocol,
       model: resolvedModel,
-      baseUrl: endpoint,
-      apiKey,
+      baseUrl: local?.baseUrl ?? endpoint,
+      apiKey: local?.apiKey ?? apiKey,
     })
 
     // 若本次会话选择了尚未在 OpenCode 缓存中出现的绑定/模型，即时补刷缓存供后续重启使用。

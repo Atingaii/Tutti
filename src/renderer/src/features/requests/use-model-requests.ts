@@ -8,6 +8,7 @@ import type {
 } from '@shared/model-requests'
 import type { SessionView } from '@shared/thread'
 import { useSessionView } from '@renderer/features/session/use-thread'
+import { useSessionsStore } from '@renderer/stores/sessions'
 import { errorMessage, host } from '@renderer/lib/host'
 
 // The newest page is read again this long after the session's latest request changes, so a
@@ -64,6 +65,7 @@ function requestStamp(session: SessionView | undefined): string {
 }
 
 export function useModelRequests(sessionId: string): ModelRequestsState & {
+  running: boolean
   loadOlder: () => void
   retry: () => void
 } {
@@ -121,8 +123,10 @@ export function useModelRequests(sessionId: string): ModelRequestsState & {
     void readOverview()
   }, [attempt, readNewest, readOverview])
 
-  const stamp = requestStamp(session)
-  const status = session?.status
+  // Usage can inspect a background session without opening its transcript.
+  const background = useSessionsStore((s) => (session ? undefined : s.byId[sessionId]))
+  const status = session?.status ?? background?.status
+  const stamp = session ? requestStamp(session) : [status, background?.updatedAt].join('|')
 
   // An overview that failed to read, as while the host restarts, is read with the next page.
   const missing = state.available === true && state.overview === null
@@ -170,7 +174,12 @@ export function useModelRequests(sessionId: string): ModelRequestsState & {
       })
   }, [sessionId])
 
-  return { ...state, loadOlder, retry: () => setAttempt((n) => n + 1) }
+  return {
+    ...state,
+    running: status === 'running',
+    loadOlder,
+    retry: () => setAttempt((n) => n + 1),
+  }
 }
 
 /**

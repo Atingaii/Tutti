@@ -31,4 +31,24 @@ describe('desktop workspace IPC', () => {
       validateWorkspaceRequest({ ...login, body: { ...login.body, password: 12 } }),
     ).toThrow()
   })
+  it('keeps paths, secrets and unbound writes out of account preferences', () => {
+    const save = {
+      ...request,
+      path: '/preferences',
+      method: 'PUT',
+      body: { fontSize: 14, indicators: ['quota'] },
+    }
+    expect(validateWorkspaceRequest(save)).toEqual(save)
+    expect(() => validateWorkspaceRequest({ ...save, sessionId: undefined })).toThrow()
+    for (const body of [
+      {},
+      { fontSize: 20 },
+      { shellPath: '/bin/sh' },
+      { apiKey: 'secret' },
+      { indicators: ['context', 'context'] },
+      { memoryEnabled: 'false' },
+    ]) {
+      expect(() => validateWorkspaceRequest({ ...save, body })).toThrow()
+    }
+  })
 })

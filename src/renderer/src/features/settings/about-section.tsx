@@ -281,7 +281,9 @@ export function UpdateRow({ status }: { status: UpdateStatus | null }) {
             status.current !== state.version ? status.current : null,
           )}
           <SetButton variant="primary" onClick={() => run(window.tutti.updates.download)}>
-            {state.mode === 'link' ? t('about.updates.download') : t('about.updates.update')}
+            {state.mode === 'install' && status.readOnly
+              ? t('about.updates.update')
+              : t('about.updates.download')}
           </SetButton>
         </>
       )
@@ -352,24 +354,12 @@ type AutomaticChoice = SettingsFile['updates']['automatic']
 
 export function AutomaticUpdates() {
   const { t } = useTranslation('settings')
-  const mode = useUpdatesStore((s) => s.status?.mode ?? 'install')
-  const stored = useSettingsStore((s) => s.settings.updates.automatic)
-  // Link mode cannot install, so a stored choice to download counts as notify there.
-  const value: AutomaticChoice =
-    mode === 'link' && (stored === 'download' || stored === 'restart') ? 'notify' : stored
+  const value = useSettingsStore((s) => s.settings.updates.automatic)
   const [apply, error] = useApply()
-  const options: { value: AutomaticChoice; label: string }[] =
-    mode === 'link'
-      ? [
-          { value: 'notify', label: t('about.automatic.linkNotify') },
-          { value: 'off', label: t('about.automatic.linkOff') },
-        ]
-      : [
-          { value: 'download', label: t('about.automatic.download') },
-          { value: 'restart', label: t('about.automatic.restart') },
-          { value: 'notify', label: t('about.automatic.notify') },
-          { value: 'off', label: t('about.automatic.off') },
-        ]
+  const options: { value: AutomaticChoice; label: string }[] = [
+    { value: 'notify', label: t('about.automatic.notify') },
+    { value: 'off', label: t('about.automatic.off') },
+  ]
   return (
     <>
       <ControlError error={error} />

@@ -40,7 +40,7 @@ export function modelsEndpointUrl(baseUrl: string, protocol: ProviderProtocol): 
 }
 
 /** Builds the inference endpoint URL for a minimal 1-token probe. */
-function inferenceEndpointUrl(baseUrl: string, protocol: ProviderProtocol): string {
+export function inferenceEndpointUrl(baseUrl: string, protocol: ProviderProtocol): string {
   const base = stripTrailingSlash(baseUrl)
   switch (protocol) {
     case 'anthropic':

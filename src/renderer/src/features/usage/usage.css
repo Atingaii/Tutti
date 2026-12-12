@@ -1970,3 +1970,42 @@ button.k-u-legend__item:hover {
 :root[data-reduce-motion='always'] .k-u-drill__clear {
   transition: none;
 }
+
+/* Keep the sparkline and the comparison tooltip above the card's click target. */
+.k-u-fig:has(.k-u-requests-link),
+.k-u-fig:has(.k-u-requests-link) :is(.k-u-minibars, .k-u-fig__line > span) {
+  position: relative;
+}
+.k-u-requests-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.k-u-requests-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing);
+  cursor: pointer;
+}
+.k-u-requests-link:is(:hover, :focus-visible) {
+  color: var(--accent);
+}
+.k-u-session {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing);
+  padding: calc(4 * var(--spacing));
+  text-align: start;
+  border-bottom: 1px solid var(--border-subtle);
+}
+button.k-u-session {
+  cursor: pointer;
+}
+button.k-u-session:is(:hover, :focus-visible) {
+  background: var(--bg-hover);
+}
+button.k-u-session:active {
+  background: var(--bg-selected);
+}

@@ -225,7 +225,7 @@ import {
   FromComputer,
   LogRow,
   SidebarEnd,
-  SyncLogs,
+  UsageLogs,
   TokenUnitChoice,
   UsageIndicatorsChoice,
 } from './usage-section'
@@ -981,7 +981,8 @@ export function useUsageSection(): SectionDef {
   if (fromComputer) {
     const logGroup = group('logs', t('settings.groups.logs'), {
       count: logIds.length,
-      actions: <SyncLogs />,
+      unlabeled: true,
+      card: (rows) => <UsageLogs rows={rows} />,
     })
     rows.push(
       ...logIds.map((agentId, i): RowDef => ({

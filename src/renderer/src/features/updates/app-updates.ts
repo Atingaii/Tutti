@@ -90,13 +90,13 @@ export function appUpdateText(notice: AppUpdateNotice): AppUpdateText {
       )
     }
     case 'available': {
-      const note = i18n.t(notice.moves ? 'updates:app.moveNote' : 'updates:app.updateNote')
+      const note = i18n.t(notice.moves ? 'updates:app.moveNote' : 'updates:app.localDownloadNote')
       return text(
         i18n.t('updates:app.available', { version }),
         note,
         note,
         'update',
-        i18n.t('updates:app.update'),
+        i18n.t(notice.moves ? 'updates:app.update' : 'updates:app.download'),
       )
     }
     case 'link': {

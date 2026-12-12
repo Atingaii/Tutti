@@ -1,19 +1,17 @@
 // 模型服务商详情页操作弹窗：同步模型、更换密钥、模型元数据、编辑连接（含本机反代鉴权与请求头）、删除确认。
 
-import { useId, useMemo, useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { Add01Icon, Cancel01Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import {
-  PROVIDER_PROTOCOLS,
   type ModelProvider,
   type ProviderAuthKind,
-  type ProviderEndpoints,
   type ProviderModel,
-  type ProviderProtocol,
   type ProviderSyncApplyInput,
   type ProviderSyncModelsResult,
   type ProviderUpdatePatch,
 } from '@shared/providers'
+import { EndpointFields } from './endpoint-fields'
 import { Icon } from '@renderer/components/affect/app-shell'
 import {
   AlertDialog,
@@ -49,6 +47,8 @@ import {
 import {
   CONTEXT_WINDOW_PRESETS,
   endpointsProtocols,
+  endpointsForUrls,
+  endpointUrls,
   formatContextWindow,
   formatNameList,
   headersToRecord,
@@ -586,12 +586,7 @@ export function EditEndpointsDialog({
   const formId = useId()
   const nameField = useId()
   const [name, setName] = useState(provider.name)
-  const [rows, setRows] = useState<{ protocol: ProviderProtocol; url: string }[]>(() => {
-    const protos = endpointsProtocols(provider.endpoints)
-    return protos.length > 0
-      ? protos.map((protocol) => ({ protocol, url: provider.endpoints[protocol] ?? '' }))
-      : [{ protocol: 'chat', url: '' }]
-  })
+  const [urls, setUrls] = useState(() => endpointUrls(provider.endpoints))
   const [authKind, setAuthKind] = useState<ProviderAuthKind>(provider.authKind)
   const [headers, setHeaders] = useState<{ name: string; value: string }[]>(() =>
     recordToHeaders(provider.headers),
@@ -605,37 +600,17 @@ export function EditEndpointsDialog({
     setSeenKey(resetKey)
     if (open) {
       setName(provider.name)
-      const protos = endpointsProtocols(provider.endpoints)
-      setRows(
-        protos.length > 0
-          ? protos.map((protocol) => ({ protocol, url: provider.endpoints[protocol] ?? '' }))
-          : [{ protocol: 'chat', url: '' }],
-      )
+      setUrls(endpointUrls(provider.endpoints))
       setAuthKind(provider.authKind)
       setHeaders(recordToHeaders(provider.headers))
       setError(null)
     }
   }
 
-  const used = new Set(rows.map((r) => r.protocol))
-  const nextProto = PROVIDER_PROTOCOLS.find((p) => !used.has(p))
-
-  const protocolOptions = useMemo(
-    () => [
-      { value: 'anthropic' as const, label: t('providers.protocols.anthropic') },
-      { value: 'chat' as const, label: t('providers.protocols.chat') },
-      { value: 'responses' as const, label: t('providers.protocols.responses') },
-    ],
-    [t],
-  )
-
+  const endpoints = endpointsForUrls(urls, provider.endpoints)
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    const endpoints: ProviderEndpoints = {}
-    for (const row of rows) {
-      if (row.url.trim()) endpoints[row.protocol] = row.url.trim()
-    }
-    if (!name.trim() || endpointsProtocols(endpoints).length === 0) return
+    if (!name.trim() || !endpoints || endpointsProtocols(endpoints).length === 0) return
     setBusy(true)
     setError(null)
     try {
@@ -672,62 +647,7 @@ export function EditEndpointsDialog({
               />
             </SettingsField>
 
-            <SettingsField
-              label={t('providers.add.endpointsLabel')}
-              hint={t('providers.add.endpointsHint')}
-            >
-              <div className="kmp-protos">
-                {rows.map((row, idx) => (
-                  <div key={row.protocol} className="kmp-proto">
-                    <SettingSelect
-                      label={t('providers.add.protocolLabel')}
-                      value={row.protocol}
-                      fullWidth
-                      options={protocolOptions.map((opt) => ({
-                        ...opt,
-                        disabled: opt.value !== row.protocol && used.has(opt.value),
-                      }))}
-                      onChange={(next) =>
-                        setRows((prev) =>
-                          prev.map((item, i) => (i === idx ? { ...item, protocol: next } : item)),
-                        )
-                      }
-                    />
-                    <input
-                      className={DIALOG_MONO_FIELD}
-                      value={row.url}
-                      spellCheck={false}
-                      onChange={(e) =>
-                        setRows((prev) =>
-                          prev.map((item, i) =>
-                            i === idx ? { ...item, url: e.target.value } : item,
-                          ),
-                        )
-                      }
-                    />
-                    <button
-                      type="button"
-                      className="ui-as-icon-btn"
-                      aria-label={t('providers.add.removeEndpoint')}
-                      disabled={rows.length <= 1}
-                      onClick={() => setRows((prev) => prev.filter((_, i) => i !== idx))}
-                    >
-                      <Icon icon={Cancel01Icon} size={14} />
-                    </button>
-                  </div>
-                ))}
-                {nextProto && (
-                  <button
-                    type="button"
-                    className="kmp-add"
-                    onClick={() => setRows((prev) => [...prev, { protocol: nextProto, url: '' }])}
-                  >
-                    <Icon icon={Add01Icon} size={14} />
-                    {t('providers.add.addEndpoint')}
-                  </button>
-                )}
-              </div>
-            </SettingsField>
+            <EndpointFields urls={urls} onChange={setUrls} invalid={!endpoints} />
 
             {/* 远程与本机反代均支持选择鉴权方式与自定义请求头。 */}
             <div className="kmp-row2">

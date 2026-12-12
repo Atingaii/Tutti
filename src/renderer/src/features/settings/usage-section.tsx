@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useContext, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import {
@@ -8,7 +8,12 @@ import {
   type UsageIndicator,
 } from '@shared/settings'
 import { harnessOf, isDefaultAgent, type AgentId } from '@shared/thread'
-import { RefreshIcon, Tick02Icon } from '@hugeicons/core-free-icons'
+import {
+  ArrowDown01Icon,
+  ArrowRight01Icon,
+  RefreshIcon,
+  Tick02Icon,
+} from '@hugeicons/core-free-icons'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { AgentTile } from '@renderer/components/agents/agent-mark'
 import { useRefresh } from '@renderer/components/refresh'
@@ -40,7 +45,8 @@ import {
   SettingSelect,
   SettingSwitch,
 } from './controls'
-import { ItemLine, Thing } from './rows'
+import { FlashContext, type RowDef } from './model'
+import { ItemLine, Thing, RowGroup, RowShell } from './rows'
 import { useApply } from './use-apply'
 
 export function FromComputer() {
@@ -61,8 +67,53 @@ export function FromComputer() {
   )
 }
 
+export function UsageLogs({ rows }: { rows: RowDef[] }) {
+  const { t } = useTranslation('usage')
+  const id = useId()
+  const target = useContext(FlashContext)
+  const [open, setOpen] = useState(false)
+  const [lastTarget, setLastTarget] = useState<string | null>(null)
+  if (target !== lastTarget) {
+    setLastTarget(target)
+    if (rows.some((row) => row.id === target)) setOpen(true)
+  }
+  return (
+    <>
+      <header className="ui-sg-head ui-ss-head flex-wrap">
+        <h2>
+          <button
+            type="button"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
+            aria-expanded={open}
+            aria-controls={id}
+            onClick={() => setOpen(!open)}
+          >
+            <Icon icon={open ? ArrowDown01Icon : ArrowRight01Icon} size={14} />
+            {t('settings.groups.logs')}
+            <span className="k-num">· {rows.length}</span>
+          </button>
+        </h2>
+        <span className="k-head-actions flex-wrap">
+          <SyncLogs />
+        </span>
+      </header>
+      <div id={id} hidden={!open}>
+        {open && (
+          <RowGroup>
+            {rows.map((row) => (
+              <RowShell key={row.id} id={row.id}>
+                {row.render(null)}
+              </RowShell>
+            ))}
+          </RowGroup>
+        )}
+      </div>
+    </>
+  )
+}
+
 /** Sync now at the end of the Logs label, with the running scan's progress before it. */
-export function SyncLogs() {
+function SyncLogs() {
   const { useUsageStore, request } = useHostScope()
   const { t } = useTranslation('usage')
   const scanning = useUsageStore((s) => s.status?.scanning ?? null)
@@ -183,13 +234,13 @@ export function LogRow({ agentId }: { agentId: AgentId }) {
               <span className="k-danger">{shownError}</span>
             ) : (
               <>
+                {facts.join(' · ')}
+                {locations.length > 0 && ' · '}
                 {locations.length > 0 && (
                   <span title={locations.join('\n')} data-selectable="" className="k-mono">
                     {locations.join(', ')}
                   </span>
                 )}
-                {locations.length > 0 && ' · '}
-                {facts.join(' · ')}
               </>
             )}
           </ItemLine>

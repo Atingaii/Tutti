@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { access, constants } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { app, autoUpdater as squirrel, shell } from 'electron'
+import { app, shell } from 'electron'
 import type { AppUpdater, CancellationToken, ProgressInfo, UpdateFileInfo } from 'electron-updater'
 import { parse as parseYaml } from 'yaml'
 import type { Platform } from '@shared/platform'
@@ -68,13 +68,11 @@ import {
   compareVersions,
   dismissTarget,
   errorMessage,
-  installOnQuit,
   moveCancelled,
   nextState,
   offReason,
   readOnlyVolume,
   releaseHighlights,
-  type StartedBy,
   type UpdateMode,
   type UpdaterEvent,
   updatedFrom,
@@ -114,8 +112,6 @@ const WAIT_POLL_MS = 3_000
 const IDLE_POLLS = 2
 // Electron copies the app synchronously, so the window gets a few frames to show the move first.
 const MOVE_PAINT_MS = 100
-// Squirrel.Mac unpacks and verifies a downloaded update in seconds; past this, a restart goes on.
-const SQUIRREL_PREPARE_MS = 60_000
 // Fallback stall threshold when no SourceRun was recorded for the current download.
 const DEFAULT_DOWNLOAD_STALL_MS = BUILT_IN_SOURCES.stallSeconds * 1000
 // Bounded timeout after 100% progress for local verification, rename, or differential fallback.
@@ -372,7 +368,6 @@ export class Updater {
   private checking: Promise<void> | null = null
   private started = false
   private errorEvents = 0
-  private startedBy: StartedBy = 'auto'
   /** Set once electron-updater has loaded. */
   private Token: typeof CancellationToken | null = null
   /** While a download runs, its failures are reported once no source is left to move on to. */
@@ -397,11 +392,6 @@ export class Updater {
   private cancelledWhenIdleRequestId: string | null = null
   /** Looks in a row that found no session or terminal to wait for. */
   private idlePolls = 0
-  /**
-   * macOS: Squirrel.Mac preparing the update just downloaded. Until it has, a restart would install
-   * the update it prepared before, as electron-updater only knows that one was prepared.
-   */
-  private squirrelPreparing: Promise<void> | null = null
   /** Active or most recently settled request id for remote/local update tracking. */
   private activeRequestId: string | null = null
   /** Initiator of the current or most recent update operation. */
@@ -508,7 +498,7 @@ export class Updater {
     return this.status
   }
 
-  /** Update: downloads the update found, then restarts once it is ready. */
+  /** Download the selected version. A local restart needs a separate decision. */
   async download(initiator: UpdateInitiator = LOCAL_UPDATE_INITIATOR): Promise<void> {
     const { run } = this.beginDownload(initiator)
     if (run) await run
@@ -551,7 +541,7 @@ export class Updater {
       return { run: null }
     }
     this.manual = true
-    return { run: this.startDownload(version, 'user') }
+    return { run: this.startDownload(version) }
   }
 
   /**
@@ -987,7 +977,7 @@ export class Updater {
         restartWhenIdle: terminals > 0 ? { sessions, terminals } : { sessions },
       })
     }
-    const idle = sessions === 0 && terminals === 0 && kind === 'ready' && !this.squirrelPreparing
+    const idle = sessions === 0 && terminals === 0 && kind === 'ready'
     this.idlePolls = idle ? this.idlePolls + 1 : 0
     if (this.idlePolls >= IDLE_POLLS) {
       // Wait-for-idle restarts only once running work finishes, so it never schedules post-update resume.
@@ -1814,10 +1804,6 @@ export class Updater {
       app.quit()
       return
     }
-    if (this.squirrelPreparing) {
-      log.info('Waiting for Squirrel.Mac to prepare the update before restarting')
-      await this.squirrelPreparing
-    }
     await this.flush()
     try {
       // Silent, and start the new version afterwards.
@@ -1838,43 +1824,9 @@ export class Updater {
     }
   }
 
-  /** Follows Squirrel.Mac preparing the update just downloaded, which electron-updater asked for. */
-  private followSquirrel(version: string): void {
-    const preparing = new Promise<void>((done) => {
-      const finish = (message: string): void => {
-        clearTimeout(timer)
-        squirrel.off('update-downloaded', prepared)
-        squirrel.off('error', failed)
-        log.info(message)
-        if (this.squirrelPreparing === preparing) this.squirrelPreparing = null
-        done()
-      }
-      const prepared = (): void => finish(`Squirrel.Mac prepared ${version}`)
-      // electron-updater reports the error itself.
-      const failed = (): void => finish(`Squirrel.Mac could not prepare ${version}`)
-      const timer = setTimeout(
-        () => finish(`Squirrel.Mac did not prepare ${version} in ${SQUIRREL_PREPARE_MS / 1000} s`),
-        SQUIRREL_PREPARE_MS,
-      )
-      squirrel.on('update-downloaded', prepared)
-      squirrel.on('error', failed)
-    })
-    this.squirrelPreparing = preparing
-  }
-
   /** The system is shutting down, which could kill an installer halfway. */
   systemShutdown(): void {
     this.shuttingDown = true
-    if (this.loadedUpdater) {
-      this.loadedUpdater.autoInstallOnAppQuit = false
-      log.info('System shutdown: the update installs at the next quit instead')
-      return
-    }
-    if (!this.updater) return
-    void this.updater.then((updater) => {
-      updater.autoInstallOnAppQuit = false
-      log.info('System shutdown: the update installs at the next quit instead')
-    })
   }
 
   settingsChanged(settings: SettingsFile, changed: Set<SettingsSection>): void {
@@ -1882,13 +1834,6 @@ export class Updater {
     void this.updater.then((updater) => {
       if (changed.has('proxy')) void this.applyProxy(updater, settings)
       if (changed.has('updates') || changed.has('cloud')) this.sourceChanged()
-      if (!changed.has('updates')) return
-      this.applyInstallOnQuit(updater, settings)
-      const { state } = this.status
-      if (this.autoDownload(settings) && state.kind === 'available') {
-        this.manual = false
-        void this.startDownload(state.version, 'auto')
-      }
     })
   }
 
@@ -1914,30 +1859,6 @@ export class Updater {
     if (this.sourceChoice() !== 'github' || !this.run || this.run.githubOnly) return
     this.run = SourceRun.githubOnly(this.run.stallMs)
     this.leaveSource?.()
-  }
-
-  private autoDownload(settings: SettingsFile): boolean {
-    const { automatic } = settings.updates
-    // A read-only volume could not install it, and the launch after a move downloads as Update.
-    return (
-      this.mode === 'install' &&
-      !this.readOnly &&
-      this.afterMove === null &&
-      (automatic === 'download' || automatic === 'restart')
-    )
-  }
-
-  /**
-   * electron-updater adds its quit handler when a download finishes, and only while
-   * autoInstallOnAppQuit is on, so it stays on until then; a ready update follows the choice.
-   */
-  private applyInstallOnQuit(updater: AppUpdater, settings: SettingsFile): void {
-    const ready = this.status.state.kind === 'ready'
-    updater.autoInstallOnAppQuit =
-      this.mode === 'install' &&
-      !this.readOnly &&
-      !this.shuttingDown &&
-      (!ready || installOnQuit({ choice: settings.updates.automatic, startedBy: this.startedBy }))
   }
 
   /**
@@ -2025,7 +1946,7 @@ export class Updater {
         autoUpdater.autoDownload = false
         autoUpdater.disableWebInstaller = true
         this.loadedUpdater = autoUpdater
-        this.applyInstallOnQuit(autoUpdater, settings)
+        autoUpdater.autoInstallOnAppQuit = false
         // Releases carry no NSIS blockmap, so the Windows installer always downloads whole.
         autoUpdater.disableDifferentialDownload = this.platform === 'win32'
         autoUpdater.on('checking-for-update', () =>
@@ -2039,10 +1960,7 @@ export class Updater {
           }
           this.lastAvailable = info.version
           this.lastFiles = info.files
-          // An automatic download, which the check starts as it ends, is the updater's own.
-          this.startedBy = 'auto'
           this.dispatch({ type: 'available', version: info.version })
-          this.applyInstallOnQuit(autoUpdater, this.deps.settings())
         })
         autoUpdater.on('update-not-available', (info) => {
           if (info?.version) {
@@ -2057,28 +1975,19 @@ export class Updater {
         )
         autoUpdater.on('update-downloaded', (info) => {
           this.cacheUpdaterReleaseNotes(info.version, info.releaseNotes, info.releaseDate)
-          // electron-updater hands the file to Squirrel.Mac right after this event while
-          // autoInstallOnAppQuit is on, which the microtask below may turn off only afterwards.
-          if (this.platform === 'darwin' && autoUpdater.autoInstallOnAppQuit) {
-            this.followSquirrel(info.version)
-          }
           this.dispatch({
             type: 'downloaded',
             version: info.version,
             notes: releaseHighlights(info.releaseNotes),
           })
-          // electron-updater adds its quit handler right after this event, so the choice applies
-          // once it has.
-          queueMicrotask(() => this.applyInstallOnQuit(autoUpdater, this.deps.settings()))
-          if (this.startedBy === 'user') {
+          // An explicit remote update includes the restart flow. Local downloads
+          // stay ready until the user chooses when to restart.
+          if (this.activeInitiator?.kind === 'remote' && this.downloadActive) {
             const initiator = this.activeInitiator
             const requestId = this.activeRequestId ?? undefined
             this.acceptedPhase = true
             this.publish()
-            const started =
-              initiator?.kind === 'remote'
-                ? this.deps.requestRestart(false, true, { initiator, requestId })
-                : this.deps.requestRestart(false, true)
+            const started = this.deps.requestRestart(false, true, { initiator, requestId })
             if (!started) {
               this.acceptedPhase = false
               this.outcome = {
@@ -2137,8 +2046,9 @@ export class Updater {
   private async automaticCheck(): Promise<void> {
     if (this.deps.settings().updates.automatic === 'off') return
     const { kind } = this.status.state
-    // A ready update is checked past too, so a newer release replaces it before the restart.
+    // A background check must not replace a download awaiting user confirmation.
     if (
+      kind === 'ready' ||
       (kind === 'downloading' && this.downloadActive) ||
       kind === 'checking' ||
       kind === 'moving'
@@ -2158,57 +2068,36 @@ export class Updater {
     const errorsBefore = this.errorEvents
     let loaded = false
     this.checking = this.load()
-      .then((updater) => {
+      .then(async (updater) => {
         loaded = true
-        return updater.checkForUpdates()
+        await updater.checkForUpdates()
       })
-      .then(
-        (result) => {
-          if (!result?.isUpdateAvailable || !this.autoDownload(this.deps.settings())) {
-            // Recover if update-available moved into downloading before autoDownload was turned off.
-            if (this.status.state.kind === 'downloading' && !this.downloadActive) {
-              this.publish({
-                ...this.status,
-                state: {
-                  kind: 'available',
-                  version: this.status.state.version,
-                  mode: this.mode,
-                },
-              })
-            }
-            return
+      .catch((error: unknown) => {
+        const message = errorMessage(error)
+        if (!loaded) {
+          this.dispatch({ type: 'load-failed', message, manual: this.manual })
+        } else if (this.checkPastReady()) {
+          if (this.errorEvents === errorsBefore) {
+            log.warn(`Checking past the ready update failed: ${message}`)
           }
-          if (!this.newerThanReady(result.updateInfo.version)) return
-          // The download outlives the check; its failures reach the state on their own.
-          void this.startDownload(result.updateInfo.version, 'auto').catch(() => undefined)
-        },
-        (error: unknown) => {
-          const message = errorMessage(error)
-          if (!loaded) {
-            this.dispatch({ type: 'load-failed', message, manual: this.manual })
-          } else if (this.checkPastReady()) {
-            if (this.errorEvents === errorsBefore) {
-              log.warn(`Checking past the ready update failed: ${message}`)
-            }
-          } else if (this.errorEvents === errorsBefore) {
-            // electron-updater reports its own failures through 'error' as well; anything else
-            // has to reach the state here.
-            this.dispatch({
-              type: 'error',
-              message,
-              manual: this.manual,
-              githubUnreachable: githubUnreachable(error),
-            })
-          }
-        },
-      )
+        } else if (this.errorEvents === errorsBefore) {
+          // electron-updater reports its own failures through 'error' as well; anything else
+          // has to reach the state here.
+          this.dispatch({
+            type: 'error',
+            message,
+            manual: this.manual,
+            githubUnreachable: githubUnreachable(error),
+          })
+        }
+      })
       .finally(() => {
         this.checking = null
       })
     return this.checking
   }
 
-  private async startDownload(version: string, startedBy: StartedBy): Promise<void> {
+  private async startDownload(version: string): Promise<void> {
     if (this.downloadActive) return
     this.downloadActive = true
     const { state } = this.status
@@ -2219,21 +2108,17 @@ export class Updater {
         : state.kind === 'downloading'
           ? state.replaces
           : undefined
-    // Always allocate a cancellation token when available so both manual and automatic downloads
-    // can be cancelled cleanly without leaving an uncancelable downloading state behind.
     let token = this.Token ? new this.Token() : null
-    this.startedBy = startedBy
     this.cancellation = token
     if (replaces)
       log.info(`Downloading ${version} to replace ${replaces}, which waits for a restart`)
-    this.dispatch({ type: 'download-started', version, manual: startedBy === 'user', replaces })
+    this.dispatch({ type: 'download-started', version, manual: true, replaces })
     try {
       const updater = await this.load()
       if (!token && this.Token) {
         token = new this.Token()
         this.cancellation = token
       }
-      this.applyInstallOnQuit(updater, this.deps.settings())
       if (this.mode === 'link') await this.downloadDiskImage(token)
       else await this.downloadFromSources(updater, token)
     } catch (error) {
@@ -2549,7 +2434,6 @@ export class Updater {
   private dispatch(event: UpdaterEvent): void {
     const state = nextState(this.status.state, event, {
       mode: this.mode,
-      autoDownload: this.autoDownload(this.deps.settings()),
       lastCheckedAt: this.lastCheckedAt,
       lastAvailable: this.lastAvailable,
     })

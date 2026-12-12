@@ -2,6 +2,7 @@
 
 import {
   PROVIDER_PROTOCOLS,
+  inferProviderEndpoints,
   providerProtocols,
   type ProviderEndpoints,
   type ProviderModel,
@@ -129,4 +130,39 @@ export function presetDisplayName(
     return translate(`providers.presetNames.${preset.id}`)
   }
   return preset.name
+}
+
+export function endpointUrls(endpoints: ProviderEndpoints): string[] {
+  const urls = PROVIDER_PROTOCOLS.flatMap((protocol) => {
+    const url = endpoints[protocol]
+    if (!url) return []
+    const base = url.replace(/\/+$/, '')
+    if (protocol === 'anthropic')
+      return [base + (base.endsWith('/v1') ? '/messages' : '/v1/messages')]
+    return [base + (protocol === 'chat' ? '/chat/completions' : '/responses')]
+  })
+  return urls.length ? urls : ['']
+}
+
+export function endpointsForUrls(
+  urls: string[],
+  original?: ProviderEndpoints,
+): ProviderEndpoints | null {
+  const result: ProviderEndpoints = {}
+  const previous = original ? endpointUrls(original) : []
+  for (const url of urls) {
+    if (!url.trim()) continue
+    const index = previous.indexOf(url)
+    const prior =
+      index >= 0 ? PROVIDER_PROTOCOLS.filter((protocol) => original?.[protocol])[index] : undefined
+    const inferred = prior ? { [prior]: original?.[prior] } : inferProviderEndpoints(url)
+    if (!Object.keys(inferred).length) return null
+    for (const protocol of PROVIDER_PROTOCOLS) {
+      const endpoint = inferred[protocol]
+      if (!endpoint) continue
+      if (result[protocol] && result[protocol] !== endpoint) return null
+      result[protocol] = endpoint
+    }
+  }
+  return result
 }

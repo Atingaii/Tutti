@@ -126,7 +126,7 @@ export type HarnessCompatibilityResult =
       supportedProtocols: readonly ProviderProtocol[]
     }
 
-/** 为智能体与服务商端点挑选最优先的原生兼容协议。 */
+/** Select the upstream protocol, preferring a native connection over conversion. */
 export function checkHarnessProviderCompatibility(
   harnessId: HarnessId,
   endpoints: ProviderEndpoints,
@@ -140,6 +140,10 @@ export function checkHarnessProviderCompatibility(
     if (available.includes(proto)) {
       return { compatible: true, protocol: proto }
     }
+  }
+  if (harnessId === 'claude-code' || harnessId === 'codex') {
+    const protocol = available.includes('chat') ? 'chat' : available[0]
+    if (protocol) return { compatible: true, protocol }
   }
   return {
     compatible: false,

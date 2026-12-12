@@ -169,9 +169,12 @@ but the computer stays offline, check `~/.local/bin/tutti-workspace relay` and
 Set `TUTTI_WORKSPACE_INSTALLER` in the account service to the absolute path of the current
 signed installer, such as `/srv/tutti/current/workspace/install.sh`. Keep this file read-only
 for the service. The computer list compares its revision with the revision reported by each
-computer. Only the account owner can request an update for a recently online computer.
-The request expires after 15 minutes. Computers with the update control start their own
-signed systemd service. The release revision is independent of the upstream runtime version.
+computer. When an authenticated computer reports an older revision, the account service
+automatically asks its local systemd updater to check the signed release. The signal is
+an opaque request ID and carries no URL or command. No open browser is required. Requests
+expire after 15 minutes. A deferred check is reissued after 30 seconds and a failed one
+after five minutes. Only the account owner can manually retry a recently online computer.
+The release revision is independent of the upstream runtime version.
 
 On older computers, clicking **Update now** starts the local updater through the existing
 encrypted terminal connection. This requires terminal access and an existing session folder
@@ -201,9 +204,14 @@ launcher keep their original names so there is only one running instance.
 The initial HTTPS installer pins the release public key. A key change needs a trusted manual
 upgrade. A systemd user timer checks after two minutes and then hourly, with up to three minutes
 of jitter. Only a newer installer signed for the enrolled origin is accepted. The installer
-verifies the archive checksum. It checks for running sessions and busy terminals again before
-restarting the service. Busy computers wait until the next check. If the new service fails to
-connect, the installer attempts to restore the previous version.
+verifies the archive checksum and stages the package beside the running release. During
+an automatic update it checks for active turns, approvals, background work and terminal
+commands locally every 15 seconds for up to four minutes per attempt. It needs two idle
+reports from the same service, two seconds apart, and checks again just before restart.
+If work is still running, the old service stays up and the next attempt can reuse the
+package. A long-running job can delay activation indefinitely. Hosts still on an older
+updater may defer the initial download until idle. If the new service fails to connect,
+the installer attempts to restore the previous version.
 
 ```sh
 systemctl --user list-timers kettu-workspace-update.timer
@@ -219,8 +227,8 @@ and reprices estimates in memory, preserving costs reported by agents. If the fe
 or invalid, the previous snapshot or bundled rates remain in use. Prices are API estimates in USD,
 not subscription charges.
 
-To opt out of both checks, run `systemctl --user disable --now kettu-workspace-update.timer`. Reinstalling
-from a signed site enables the timer again.
+Disabling the hourly timer leaves automatic checks from the account service active.
+Reinstalling from a signed site enables the timer again.
 
 ## Project configuration in conversations
 

@@ -310,6 +310,7 @@ export function WorkspaceWorkbench({
     ({ machine: { id, update }, status }) =>
       update &&
       update.state !== 'current' &&
+      (!update.revision || update.revision >= update.target || update.state === 'failed') &&
       (status === 'online' || update.state === 'pending') &&
       !dismissed.includes(id + ':' + update.target),
   )

@@ -1158,10 +1158,10 @@ test('update requests are owner-only, expire and target exactly one reporting da
   const list = async () => (await api.call(API, { cookie: alice.cookie })).body.updates
   assert.equal((await request(alice)).status, 409)
   await poll(a)
-  await poll(b)
+  await poll(b, 100)
   assert.equal((await request(bob)).status, 404)
   assert.equal((await request(alice)).status, 200)
-  assert.equal((await poll(b)).body.updateRequest, undefined)
+  assert.equal((await poll(b, 100)).body.updateRequest, undefined)
   const id = (await poll(a)).body.updateRequest
   assert.match(id, /^[0-9a-f-]{36}$/)
   assert.equal((await poll(a)).body.updateRequest, id)
@@ -1174,6 +1174,45 @@ test('update requests are owner-only, expire and target exactly one reporting da
   await poll(a, 100)
   assert.equal((await list())[a.familyId].state, 'current')
   assert.equal((await request(alice)).status, 409)
+})
+
+test('signed hosts automatically check newer releases without a browser or a terminal claim', async (t) => {
+  let time = Date.now()
+  let target = 100
+  const api = await start(t, { now: () => time, release: async () => target })
+  const user = await api.register('account@example.test')
+  const host = (await api.enroll(identity('Linux')((await api.enrollment(user.cookie)).token))).body
+  const signal = async (revision, result) =>
+    (
+      await api.call(API + '/roster', {
+        token: host.access_token,
+        headers: {
+          'x-tutti-revision': String(revision),
+          ...(result && { 'x-tutti-result': result }),
+        },
+      })
+    ).body.updateRequest
+  for (const revision of [0, 'invalid', 101, 100]) assert.equal(await signal(revision), undefined)
+  const first = await signal(90)
+  assert.match(first, /^[0-9a-f-]{36}$/)
+  assert.equal(await signal(90), first)
+  assert.equal(await signal(90, first + ':deferred'), undefined)
+  time += 20_000
+  assert.equal(await signal(90, first + ':deferred'), undefined)
+  time += 11_000
+  const next = await signal(90, first + ':deferred')
+  assert.ok(next && next !== first)
+  assert.equal(await signal(90, next + ':failed'), undefined)
+  time += 60_000
+  assert.equal(await signal(90), undefined)
+  target = 102
+  time += 6_000
+  const latest = await signal(90)
+  assert.ok(latest && latest !== next)
+  assert.equal(await signal(102), undefined)
+  target = null
+  time += 6_000
+  assert.equal(await signal(90), undefined)
 })
 
 test('only the owning session can claim a legacy update once and report its own failure', async (t) => {

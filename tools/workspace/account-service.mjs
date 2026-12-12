@@ -939,6 +939,17 @@ export function createAccountService({
     }
   }
 
+  // Share one installer read across the machines polling in the same interval.
+  let rosterRelease
+  let refreshReleaseAt = 0
+  function releaseForRoster() {
+    if (!rosterRelease || now() >= refreshReleaseAt) {
+      refreshReleaseAt = now() + 2_000
+      rosterRelease = currentRelease()
+    }
+    return rosterRelease
+  }
+
   function updateInfo(id, target) {
     const report = reports.get(id)
     if (!report || !target) return
@@ -957,9 +968,9 @@ export function createAccountService({
     return { revision, migration, target, state }
   }
 
-  function reportUpdate(request, hostname, { familyId, generation }) {
+  function reportUpdate(request, hostname, { familyId, generation }, target) {
     const value = header(request, 'x-tutti-revision')
-    const revision = /^\d{1,15}$/.test(value ?? '') ? Number(value) : null
+    const revision = /^[1-9]\d{0,14}$/.test(value ?? '') ? Number(value) : null
     const migration = hostname === previous?.hostname
     const last = reports.get(familyId)
     let job = last?.generation === generation ? last.job : null
@@ -967,8 +978,20 @@ export function createAccountService({
       job = null
     if (job && !job.result) {
       const result = header(request, 'x-tutti-result')
-      if (result === job.id + ':deferred') job.result = 'deferred'
-      if (result === job.id + ':failed') job.result = 'failed'
+      if (result === job.id + ':deferred' || result === job.id + ':failed') {
+        job.result = result === job.id + ':deferred' ? 'deferred' : 'failed'
+        job.retryAt = now() + (job.result === 'deferred' ? 30_000 : 5 * MINUTE)
+      }
+    }
+    // Only enrolled signed updaters receive automatic checks. A legacy terminal
+    // bootstrap still requires the owner's explicit, one-shot browser request.
+    if (
+      revision &&
+      target &&
+      revision < target &&
+      (!job || (!job.legacy && (job.target !== target || (job.result && now() >= job.retryAt))))
+    ) {
+      job = { id: randomUUID(), start: now(), target, legacy: false }
     }
     reports.set(familyId, { seen: now(), generation, revision, migration, job })
     return job && !job.legacy && !job.result && revision ? { updateRequest: job.id } : {}
@@ -1274,12 +1297,13 @@ export function createAccountService({
       const { accountId, familyId, generation } = daemon(request)
       return grants.issue('kr1', accountId, familyId, generation)
     },
-    'GET /api/workspace/roster'({ request, hostname }) {
+    async 'GET /api/workspace/roster'({ request, hostname }) {
+      const target = header(request, 'x-tutti-revision') ? await releaseForRoster() : null
       return transaction(() => {
         const claims = daemon(request)
         const { accountId } = claims
         return {
-          ...reportUpdate(request, hostname, claims),
+          ...reportUpdate(request, hostname, claims, target),
           accountId,
           machines: machines.roster.all(accountId),
           browsers: sessions.roster.all(accountId, now()),

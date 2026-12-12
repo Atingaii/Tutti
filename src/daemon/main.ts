@@ -54,6 +54,7 @@ import {
 } from './host-cli'
 import { NO_SYSTEM_ENCRYPTION, prepareDataFolder, privateFolder } from './key'
 import { enrollWorkspace, readWorkspaceBinding, workspaceAccountFile } from './workspace'
+import { idleWorkspaceService } from './workspace-idle'
 import { followLogs, parseTime, readLogs, type LogFilter } from './logs'
 import { pairDevice, sshTarget } from './pair'
 import { daemonPart, logsOnlyReport, reportsFolder, submitBundle } from './problem-report'
@@ -1085,7 +1086,18 @@ async function run(command: Exclude<Command, { kind: 'help' | 'version' | 'usage
           launch.env[name] = value
         }
       }
-      const installed = await installService(service, launch, data)
+      // Loading and enabling the unit may take seconds. Check again immediately
+      // before restart, while installService can still restore the previous unit.
+      const guard =
+        process.env.TUTTI_WORKSPACE_GUARD === '1'
+          ? async () => {
+              const idle =
+                workspace && running && (await idleWorkspaceService(socket).catch(() => null))
+              if (!idle || idle !== running?.pid)
+                throw new Failure('Workspace restart deferred', 75)
+            }
+          : undefined
+      const installed = await installService(service, launch, data, guard)
       const started = await until(async () => {
         const status = await statusOf(socket)
         return status &&

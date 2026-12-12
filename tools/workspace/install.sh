@@ -212,7 +212,9 @@ previous=$(readlink "$base/current" 2>/dev/null || true)
 if "$migrate" || [ "$base" = "$legacy" ] || [ "$previous" != "$package" ] ||
   ! "$package/bin/kettu" status | grep -q ' is running as a service '; then
   if "$automatic" || "$bootstrap"; then
-    "$package/node/bin/node" "$package/daemon/workspace-update.cjs" --idle || {
+    # The package is installed side by side. Keep the old service and its
+    # children intact until the control socket confirms a safe restart.
+    "$package/node/bin/node" "$package/daemon/workspace-update.cjs" --wait-idle || {
       status=$?
       if [ "$status" -eq 75 ]; then exit 0; fi
       exit "$status"
@@ -237,13 +239,24 @@ if "$migrate" || [ "$base" = "$legacy" ] || [ "$previous" != "$package" ] ||
     printf 'Checking the signed release at %s...\n' "$destination" >&2
     "$package/node/bin/node" "$package/daemon/workspace-update.cjs" --prepare-migration \
       "$origin" "$destination" "$revision" "$update_key" "$work/new-binding"
-    if "$automatic" && ! "$package/node/bin/node" "$package/daemon/workspace-update.cjs" --idle; then
+    if { "$automatic" || "$bootstrap"; } && ! "$package/node/bin/node" "$package/daemon/workspace-update.cjs" --idle; then
       rm -f "$base/data/remote/workspace.json.trial"
       exit 0
     fi
   fi
   if "$upgrade" && [ -x "$previous/bin/kettu" ]; then rollback=true; fi
-  "$package/bin/kettu" service install || fail 'Could not start the new service.'
+  guard=0
+  if "$automatic" || "$bootstrap"; then guard=1; fi
+  TUTTI_WORKSPACE_GUARD=$guard "$package/bin/kettu" service install || {
+    status=$?
+    if [ "$guard" = 1 ] && [ "$status" -eq 75 ]; then
+      # No restart was attempted. A rollback would kill the newly arrived work.
+      rollback=false
+      if "$migrate"; then rm -f "$base/data/remote/workspace.json.trial"; fi
+      exit 0
+    fi
+    fail 'Could not start the new service.'
+  }
 fi
 
 install -d "$HOME/.local/bin"
@@ -280,7 +293,7 @@ TimeoutStartSec=15min
 UNIT
   cat >"$work/update.timer" <<'UNIT'
 [Unit]
-Description=Automatically update Tutti when idle
+Description=Periodically check for signed Tutti releases
 
 [Timer]
 OnActiveSec=2min

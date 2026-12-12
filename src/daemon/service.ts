@@ -472,6 +472,7 @@ export async function installService(
   deps: ServiceDeps,
   command: ServiceCommand,
   dataPath: string,
+  beforeRestart?: () => Promise<void>,
 ): Promise<Installed> {
   const file = serviceFile(deps)
   if (deps.platform === 'darwin') {
@@ -510,6 +511,7 @@ export async function installService(
     await systemctl.run(['daemon-reload'])
     reloaded = true
     await systemctl.run(['enable', systemdName(deps)])
+    await beforeRestart?.()
     await systemctl.run(['restart', systemdName(deps)], SERVICE_STOP_TIMEOUT_MS)
   } catch (error) {
     // Keep the unit file on disk consistent with the running daemon if systemctl failed.

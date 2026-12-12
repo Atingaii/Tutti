@@ -3,10 +3,12 @@ import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { callControl } from './control'
 import { controlSocketPath, DATA_ENV } from './paths'
 import { readWorkspaceBinding } from './workspace'
+import { idleWorkspaceService } from './workspace-idle'
 import { writeFileAtomic } from '../main/json-file'
 import { verifyMigrationRelease, workspaceRelease } from './workspace-release'
 
@@ -14,29 +16,22 @@ const exec = promisify(execFile)
 const base = path.join(os.homedir(), '.local', 'share', 'tutti')
 const data = path.join(base, 'data')
 
-async function idle(directory = data): Promise<boolean> {
+// Check only the local control socket while work drains. Bound the wait so a newer
+// release can supersede this one and systemd still has time for a failed launch and rollback.
+async function waitForIdle(directory: string, wait: boolean): Promise<boolean> {
   const socket = controlSocketPath(directory)
   if (!socket) return false
-  const status = await callControl(socket, 'status', undefined, 5000)
-  if (
-    !status.service ||
-    status.stopping ||
-    status.hosts.agent.state !== 'ready' ||
-    status.hosts.remote.state !== 'ready' ||
-    !['idle', 'ready'].includes(status.hosts.terminal.state) ||
-    status.relay?.state !== 'on' ||
-    !status.relay.relays.some((relay) => relay.connection.state === 'connected')
-  ) {
-    console.log('Workspace is not ready. Deferring update until the next check.')
-    return false
+  const deadline = performance.now() + 4 * 60_000
+  for (;;) {
+    const pid = await idleWorkspaceService(socket)
+    if (pid) {
+      // Do not restart on a momentary gap between turns or across a daemon restart.
+      await delay(2_000)
+      if ((await idleWorkspaceService(socket)) === pid) return true
+    }
+    if (!wait || performance.now() >= deadline) return false
+    await delay(15_000)
   }
-  // Older services return empty lists after two seconds without a reply.
-  const work = await callControl(socket, 'busy.get', {}, 1750)
-  if (work.incomplete || work.sessions.length || work.terminals.length) {
-    console.log('Workspace in use. Deferring update until the next check.')
-    return false
-  }
-  return true
 }
 
 async function download(url: string): Promise<Buffer> {
@@ -102,9 +97,12 @@ async function main(): Promise<void> {
     }
     return
   }
-  if (process.argv[2] === '--idle') {
-    // The installer checks the running service before moving the old workspace directory.
-    if (!(await idle(process.env[DATA_ENV]))) process.exitCode = 75
+  if (process.argv[2] === '--idle' || process.argv[2] === '--wait-idle') {
+    const directory = process.env[DATA_ENV] ?? data
+    if (!(await waitForIdle(directory, process.argv[2] === '--wait-idle'))) {
+      console.log('Workspace still in use or not ready. Keeping the running service.')
+      process.exitCode = 75
+    }
     return
   }
   const binding = await readWorkspaceBinding(data)
@@ -132,9 +130,8 @@ async function main(): Promise<void> {
   const url = `${binding.origin}/workspace/install.sh`
   const [installer, signature] = await Promise.all([download(url), download(url + '.sig')])
   if (!workspaceRelease(installer, signature, key, binding.origin, Number(installed))) return
-  if (!(await idle())) return
-  // Only the verified buffer is passed to sh. The installer checks the package hash
-  // and checks busy work again after the download, while holding the install lock.
+  // Stage the signed package even during a turn. The installer guards activation
+  // under the install lock, after downloading and verifying the archive.
   const { stdout, stderr } = await exec('/bin/sh', [
     '-c',
     installer.toString('utf8'),

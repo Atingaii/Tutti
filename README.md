@@ -80,9 +80,9 @@ Use an x86-64 or ARM64 Linux host with systemd user services. The installer uses
 | Service status                                             | `~/.local/bin/tutti-workspace status` |
 | Connection status                                          | `~/.local/bin/tutti-workspace relay`  |
 
-To update a computer from the web, choose **Update** in the sidebar or **Settings → Hosts → Update now**. If the computer still uses the old domain, the update moves it to the new one after verifying the connection. Your pairing and conversations stay intact. Older releases need terminal access and an existing project or session folder for the first update.
+Computers enrolled with signed updates check for new releases as they report in, even when the web app is closed. An hourly timer also checks for updates. Tutti downloads and verifies a new package while you work. It switches versions automatically after active sessions, terminal commands and background jobs finish. A long-running job can delay this switch. Check progress in **Settings → Hosts**. Agent CLI updates are managed separately.
 
-Signed installations check for updates hourly. Tutti waits for active work to finish before restarting its Linux service. The service keeps its original name for compatibility. Agent CLI updates are managed separately.
+Older computers without a signed updater need **Update now** once, with terminal access and an existing project or session folder. An update from the old domain verifies the new connection before moving your computer. Your pairing and conversations stay intact.
 
 ## Self-hosting
 

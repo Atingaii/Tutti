@@ -77,7 +77,8 @@ export function ComputerUpdateControl({
         {revision < target && ` → ${target}`}
       </span>
     ) : null
-  const action = state !== 'current' && !waiting && (
+  const automatic = revision && revision < target && !failed
+  const action = state !== 'current' && !waiting && !automatic && (
     <Button
       size={compact ? 'xs' : 'sm'}
       variant="secondary"

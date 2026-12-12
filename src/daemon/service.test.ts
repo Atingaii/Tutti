@@ -285,6 +285,24 @@ describeUnix('Linux systemd service operations', () => {
     ])
   })
 
+  it('restores the unit without restarting if work starts while systemd reloads', async () => {
+    const { deps, calls } = makeDeps({}, () => OK)
+    const unit = serviceFile(deps)
+    const previous = '[Unit]\nDescription=Running release\n'
+    await mkdir(path.dirname(unit), { recursive: true })
+    await writeFile(unit, previous)
+    const guard = async () => {
+      expect(calls.at(-1)?.args).toContain('enable')
+      throw new Error('Workspace in use')
+    }
+    await expect(installService(deps, COMMAND, path.join(root, 'data'), guard)).rejects.toThrow(
+      'Workspace in use',
+    )
+    expect(await readFile(unit, 'utf8')).toBe(previous)
+    expect(calls.some((call) => call.args.includes('restart'))).toBe(false)
+    expect(calls.at(-1)?.args).toContain('daemon-reload')
+  })
+
   it('installService removes the newly written unit file when a fresh install fails systemctl', async () => {
     const { deps } = makeDeps({}, ({ command }) => (command === 'systemctl' ? BUS_ERR : OK))
     const unit = serviceFile(deps)

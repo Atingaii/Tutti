@@ -1,6 +1,6 @@
 // Installed › MCP 单一控制中心（B-3），严格对标高保真 05-installed-mcp.html：
 // 三段单列平铺：
-// 1. Your servers（Kettu 内置 MCP 置顶第一行 + 所有托管 MCP 服务器）
+// 1. Your servers（Tutti 内置 MCP 置顶第一行 + 所有托管 MCP 服务器）
 // 2. Found elsewhere（外部配置发现与一键导入）
 // 3. Terminal & apps（终端 CLI 与外部应用同步）
 // 行尾槽位严格固定对齐（#4043）：[条件操作] -> [Agent 标志组] -> [开关] -> [>]
@@ -14,7 +14,7 @@ import {
   RefreshIcon,
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
-import { isBuiltinToolDisabled, type KettuBuiltinGroup } from '@shared/kettu-builtin'
+import { isBuiltinToolDisabled, type TuttiBuiltinGroup } from '@shared/tutti-builtin'
 import type { McpCheck, McpDiscoveryRow } from '@shared/mcp-discovery'
 import { tokensOf } from '@shared/mcp-insight'
 import type { MarketServer, McpSpec } from '@shared/marketplace'
@@ -164,10 +164,10 @@ export function McpSignIn({ server }: { server: MarketServer }) {
   )
 }
 
-const EMPTY_DISABLED_GROUPS: readonly KettuBuiltinGroup[] = []
+const EMPTY_DISABLED_GROUPS: readonly TuttiBuiltinGroup[] = []
 const EMPTY_DISABLED_TOOLS: readonly string[] = []
 
-/** Kettu 内置 MCP 置顶第一行（严格对齐行尾四槽位）。 */
+/** Tutti 内置 MCP 置顶第一行（严格对齐行尾四槽位）。 */
 function KettuBuiltinRow() {
   const { t } = useTranslation('marketplace')
   const tokenUnit = useTokenUnit()
@@ -451,7 +451,7 @@ export function McpLibrary({
 
   return (
     <>
-      {/* 第一段：Your servers（Kettu 内置 MCP 置顶第一行 + 所有托管服务器） */}
+      {/* 第一段：Your servers（Tutti 内置 MCP 置顶第一行 + 所有托管服务器） */}
       <section className="ui-as-int-section k-mcp-section">
         <div className="k-mcp-section-head">
           <h2 className="ui-as-int-section__title">

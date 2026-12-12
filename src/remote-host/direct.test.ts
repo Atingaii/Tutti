@@ -239,7 +239,7 @@ describe('DirectListener cleartext LAN HTTP web toggle', () => {
   }
 
   function makeWebRoot(): string {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-direct-web-'))
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-direct-web-'))
     mkdirSync(path.join(dir, 'assets'), { recursive: true })
     writeFileSync(
       path.join(dir, 'index.html'),

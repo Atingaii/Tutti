@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AgentStatus, KettuRole } from '@shared/agent-host'
+import type { AgentStatus, TuttiRole } from '@shared/agent-host'
 import { harnessOf } from '@shared/agents'
 import type { AgentId, ConfigOption } from '@shared/thread'
 import { isSelect } from '@renderer/features/session/composer/options'
@@ -73,7 +73,7 @@ const shown = (option: ConfigOption | undefined): string =>
  * the user chose another agent than the role suggests.
  */
 export function applyRole(
-  role: KettuRole,
+  role: TuttiRole,
   agentId: AgentId | null,
   agents: readonly Pick<AgentStatus, 'id'>[],
   hostId: string | null,

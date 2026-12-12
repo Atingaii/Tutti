@@ -1,4 +1,4 @@
-// 官方 Kettu 云端加密密文库后端客户端：实现 SyncStorageBackend 契约，
+// 官方 Tutti 云端加密密文库后端客户端：实现 SyncStorageBackend 契约，
 // 对接 `<accountUrl>/api/v1/sync` REST 接口并清晰处理 403/409/410/412 等业务响应。
 
 import { ACCOUNT_URL } from '@shared/account-api'
@@ -113,7 +113,7 @@ function toFetchBody(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   return copy
 }
 
-export class KettuCloudSyncBackend implements SyncStorageBackend {
+export class TuttiCloudSyncBackend implements SyncStorageBackend {
   readonly id: string
   private readonly syncBaseUrl: string
   private readonly fetchImpl: typeof fetch
@@ -141,7 +141,7 @@ export class KettuCloudSyncBackend implements SyncStorageBackend {
   ): Promise<Response> {
     const token = await this.options.getAccessToken()
     if (!token) {
-      throw new SyncBackendError('unauthorized', 'Missing Kettu account access token', {
+      throw new SyncBackendError('unauthorized', 'Missing Tutti account access token', {
         status: 401,
       })
     }

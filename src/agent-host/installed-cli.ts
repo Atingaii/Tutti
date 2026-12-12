@@ -61,7 +61,7 @@ export interface AdapterCli {
   command: string
   /**
    * The harness manifest key for this CLI when the harness's catalog id holds a separately
-   * versioned package Kettu installs (such as `claude-cli` beside `claude-code`'s SDK).
+   * versioned package Tutti installs (such as `claude-cli` beside `claude-code`'s SDK).
    */
   manifestId?: string
   /**
@@ -243,7 +243,7 @@ export const CODEX_CLI: AdapterCli = {
   resolve: async (found, platform, files) => {
     const file = await startable(found, platform, files)
     if (!file) return null
-    // npm's codex.js only finds the platform's binary and starts it, so Kettu runs that.
+    // npm's codex.js only finds the platform's binary and starts it, so Tutti runs that.
     const real = await files.realpath(file).catch(() => file)
     const p = platform === 'win32' ? path.win32 : path.posix
     if (real.split(/[\\/]/).slice(-4).join('/') === '@openai/codex/bin/codex.js') {
@@ -284,9 +284,9 @@ export const AGY_CLI: AdapterCli = {
   },
 }
 
-// OpenCode 2, which Kettu reads providers and accounts from through its native API; OpenCode 1
+// OpenCode 2, which Tutti reads providers and accounts from through its native API; OpenCode 1
 // has none of it. The oldest is the version that was checked. The program runs as found, a `.cmd`
-// shim on Windows included, since Kettu starts it through the shell as it always did.
+// shim on Windows included, since Tutti starts it through the shell as it always did.
 export const OPENCODE_CLI: AdapterCli = {
   command: 'opencode',
   pinsVersion: false,

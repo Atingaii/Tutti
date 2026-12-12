@@ -25,7 +25,7 @@ export function receivePageError(origin: string, message: PageErrorMessage): voi
 export function listenPageErrors(): void {
   if (listening || isWeb) return
   listening = true
-  window.kettu.artifacts.onPageError((event) => {
+  window.tutti.artifacts.onPageError((event) => {
     const message = parsePageError(event.message)
     if (message) receivePageError(event.origin, message)
   })

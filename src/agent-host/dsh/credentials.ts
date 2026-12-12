@@ -1,5 +1,5 @@
 // DeepSeek Harness's own credential file, `.credentials.yaml` in its home: which route the agent
-// signs in on, and the API key Kettu hands it to keep. Kettu keeps no copy; it writes only
+// signs in on, and the API key Tutti hands it to keep. Tutti keeps no copy; it writes only
 // `refs.DEEPSEEK_API_KEY` and leaves what else the file holds as it was.
 
 import { chmod, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'

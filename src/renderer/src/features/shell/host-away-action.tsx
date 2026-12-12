@@ -61,7 +61,7 @@ export function HostAwayAction({
       )
     case 'reconnect':
       return (
-        <Button {...props} onClick={() => void window.kettu.hosts.retry()}>
+        <Button {...props} onClick={() => void window.tutti.hosts.retry()}>
           {t('hosts.away.reconnect')}
         </Button>
       )

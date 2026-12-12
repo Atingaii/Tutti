@@ -21,7 +21,7 @@ import { MarketSkillsService, skillsCatalogFile } from './skills'
 let root: string
 
 beforeEach(async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), 'kettu-community-'))
+  root = await mkdtemp(path.join(os.tmpdir(), 'tutti-community-'))
 })
 
 afterEach(async () => {
@@ -715,7 +715,7 @@ steps:
       expect(await written()).toEqual([])
     })
 
-    it('installs a workflow by the name of one Kettu once shipped, under the id it had', async () => {
+    it('installs a workflow by the name of one Tutti once shipped, under the id it had', async () => {
       const lib = await workflowLibrary()
       const f = published({
         listings: { abcdefgh23: workflowListing({ handle: 'kettu-labs', official: true }) },

@@ -1,4 +1,4 @@
-// DeepSeek Harness: installed from npm as the app installs it, then Kettu's own listing reads the
+// DeepSeek Harness: installed from npm as the app installs it, then Tutti's own listing reads the
 // models dsh offers, `dsh --profile sdk` answers `initialize` on one of them and runs a local
 // command in a session without a sign-in; a prompt would need one.
 

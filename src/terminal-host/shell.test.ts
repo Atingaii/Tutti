@@ -272,7 +272,7 @@ describe('probeWindowsAppExecutionAlias', () => {
   })
 
   async function writeScript(code: string): Promise<string> {
-    const dir = await mkdtemp(join(tmpdir(), 'kettu-shell-probe-'))
+    const dir = await mkdtemp(join(tmpdir(), 'tutti-shell-probe-'))
     dirs.push(dir)
     const script = join(dir, 'fake-pwsh.mjs')
     await writeFile(script, code, 'utf8')
@@ -413,7 +413,7 @@ describe('non-Windows shell detection remains unchanged', () => {
   it.skipIf(process.platform === 'win32')(
     'requires execute permission on real POSIX files during pathLookup',
     async () => {
-      const dir = await mkdtemp(join(tmpdir(), 'kettu-shell-posix-'))
+      const dir = await mkdtemp(join(tmpdir(), 'tutti-shell-posix-'))
       dirs.push(dir)
       const nonExec = join(dir, 'mysh')
       await writeFile(nonExec, '#!/bin/sh\n', 'utf8')

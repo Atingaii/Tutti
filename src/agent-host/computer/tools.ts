@@ -1,4 +1,4 @@
-// The computer use tools of the `kettu` MCP server: what agents are told, Kettu's own schemas,
+// The computer use tools of the `kettu` MCP server: what agents are told, Tutti's own schemas,
 // and the checks that turn a call into the driver's call. Only the arguments named here reach the
 // driver, so its file paths, desktop scope, sessions, clipboard and scripts stay out of reach.
 
@@ -260,7 +260,7 @@ export const COMPUTER_TOOLS: Tool[] = [
 /** 仅列出桌面运行中应用的只读工具。 */
 export const COMPUTER_READ_TOOLS: readonly ComputerToolName[] = ['computer_list_apps']
 
-/** 仅在 Auto 模式下自动放行的桌面只读查看工具（首次访问应用仍由 Kettu 授权卡把关，点击/键入仍需授权）。 */
+/** 仅在 Auto 模式下自动放行的桌面只读查看工具（首次访问应用仍由 Tutti 授权卡把关，点击/键入仍需授权）。 */
 export const COMPUTER_AUTO_MODE_TOOLS: readonly ComputerToolName[] = [
   'computer_list_windows',
   'computer_get_window_state',

@@ -38,7 +38,7 @@ interface Layout {
   turn: number
   /** The device without the buttons that stick out past it: what the light goes around. */
   body: Body
-  /** No frame pictures: Kettu draws the body itself. */
+  /** No frame pictures: Tutti draws the body itself. */
   plain: boolean
 }
 

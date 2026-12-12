@@ -1,7 +1,7 @@
 // The MCP tool a tool call runs, read from the call's title as each agent writes it, so a client
 // names the call when it draws it, in sessions recorded before as well.
 
-/** The server name agents know Kettu's own MCP service by. */
+/** The server name agents know Tutti's own MCP service by. */
 export const KETTU_SERVER = 'kettu'
 
 export interface McpCall {
@@ -13,7 +13,7 @@ export interface McpCall {
 
 // Claude Code, dsh's own names and the ACP agents that title a call as Claude Code does.
 const CLAUDE = /^mcp__(\S+?)__(\S+)$/
-// Codex, Cline, dsh and Pi as Kettu's hosts title them, with a full-width colon in Chinese.
+// Codex, Cline, dsh and Pi as Tutti's hosts title them, with a full-width colon in Chinese.
 const COLON = /^kettu\s*[:：]\s*([a-z0-9_]+)$/
 // Other agents' spellings; a dot is OpenCode's Code Mode, whose script calls `tools.kettu.<tool>`.
 const OTHER = /^kettu([_./])([a-z0-9_]+)$/
@@ -39,7 +39,7 @@ export function mcpCallsOf(title: string): McpCall[] | null {
   return calls.every((call) => call !== null) ? calls : null
 }
 
-/** The workflow tools on Kettu's MCP server that render as dedicated cards in a thread. */
+/** The workflow tools on Tutti's MCP server that render as dedicated cards in a thread. */
 export const WORKFLOW_CARD_TOOLS = {
   start: 'suggest_workflow',
   create: 'create_workflow',
@@ -55,11 +55,11 @@ const WORKFLOW_CARD_BY_NAME = new Map<string, WorkflowCardTool>(
 
 const GATEWAY_TOOL_NAME = 'call_kettu_tool'
 const AGY_KETTU_PREFIX = `mcp_${KETTU_SERVER}_`
-// 匹配 OMP 等通过 shell 包装调用的 Kettu 工具名（如 mcp__kettu_suggest_workflow、mcp__kettu__suggest_workflow、mcp_kettu_suggest_workflow）。
+// 匹配 OMP 等通过 shell 包装调用的 Tutti 工具名（如 mcp__kettu_suggest_workflow、mcp__kettu__suggest_workflow、mcp_kettu_suggest_workflow）。
 const SHELL_KETTU_TOOL = new RegExp(`^mcp__?${KETTU_SERVER}__?([a-z0-9_]+)$`)
 const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 
-export interface KettuGatewayCall {
+export interface TuttiGatewayCall {
   tool: string
   arguments: Record<string, unknown>
 }
@@ -83,7 +83,7 @@ function asObjectRecord(value: unknown): Record<string, unknown> | null {
   return null
 }
 
-/** 判断标题是否表示通过 Kettu 内置网关 `call_kettu_tool` 发起的调用。 */
+/** 判断标题是否表示通过 Tutti 内置网关 `call_kettu_tool` 发起的调用。 */
 function isKettuGatewayTitle(title: string): boolean {
   const trimmed = title.trim()
   const single = mcpCallOf(trimmed)
@@ -95,10 +95,10 @@ function isKettuGatewayTitle(title: string): boolean {
 }
 
 /**
- * 若工具调用是经 Kettu 内置网关 `call_kettu_tool` 执行 Kettu 自有工具（而非仅查询工具说明或调用第三方 MCP），
+ * 若工具调用是经 Tutti 内置网关 `call_kettu_tool` 执行 Tutti 自有工具（而非仅查询工具说明或调用第三方 MCP），
  * 解包返回目标工具名与内层参数对象；否则返回 null。
  */
-export function kettuGatewayCallOf(title: string, rawInput?: unknown): KettuGatewayCall | null {
+export function kettuGatewayCallOf(title: string, rawInput?: unknown): TuttiGatewayCall | null {
   if (!isKettuGatewayTitle(title)) return null
   const input = asObjectRecord(rawInput)
   if (!input) return null
@@ -121,7 +121,7 @@ export function kettuGatewayCallOf(title: string, rawInput?: unknown): KettuGate
 
 /**
  * 将 shell 命令行按引号感知的方式切分为多条子命令（按非引号内的 `;`、`&&`、`||` 或换行分隔），
- * 每条子命令再拆分为参数列表，供识别 OMP 包装的 Kettu 工作流工具调用。
+ * 每条子命令再拆分为参数列表，供识别 OMP 包装的 Tutti 工作流工具调用。
  */
 function splitShellCommands(command: string): string[][] {
   const segments: string[][] = []
@@ -195,7 +195,7 @@ function splitShellCommands(command: string): string[][] {
 }
 
 /**
- * 解析以 `$ ` 开头的 shell 执行标题中的 Kettu 工作流卡片工具：
+ * 解析以 `$ ` 开头的 shell 执行标题中的 Tutti 工作流卡片工具：
  * 兼容多命令拼接（取最后一个有效卡片工具），并排除 `--help` / `-h` 探测命令。
  */
 function workflowToolOfShell(trimmed: string): WorkflowCardTool | null {
@@ -220,7 +220,7 @@ function workflowToolOfShell(trimmed: string): WorkflowCardTool | null {
 }
 
 /**
- * The Kettu workflow card tool a tool call title names, or null for any other call (including
+ * The Tutti workflow card tool a tool call title names, or null for any other call (including
  * identically named tools on third-party MCP servers).
  */
 export function workflowToolOfTitle(title: string): WorkflowCardTool | null {
@@ -231,7 +231,7 @@ export function workflowToolOfTitle(title: string): WorkflowCardTool | null {
   }
   const multi = mcpCallsOf(trimmed)
   if (multi) {
-    // A script calling several Kettu tools (e.g. list_workflows then suggest_workflow): take the last card tool.
+    // A script calling several Tutti tools (e.g. list_workflows then suggest_workflow): take the last card tool.
     for (let i = multi.length - 1; i >= 0; i--) {
       const call = multi[i]!
       if (call.server !== KETTU_SERVER) continue
@@ -245,12 +245,12 @@ export function workflowToolOfTitle(title: string): WorkflowCardTool | null {
   }
   const shellTool = workflowToolOfShell(trimmed)
   if (shellTool) return shellTool
-  // A bare tool name, as some agents title a call, is Kettu's: no other tool has these names.
+  // A bare tool name, as some agents title a call, is Tutti's: no other tool has these names.
   return WORKFLOW_CARD_BY_NAME.get(trimmed) ?? null
 }
 
 /**
- * 识别直接调用或经 `call_kettu_tool` 网关间接调用的 Kettu 工作流卡片工具；
+ * 识别直接调用或经 `call_kettu_tool` 网关间接调用的 Tutti 工作流卡片工具；
  * 仅查询工具说明或调用第三方 MCP 服务器时返回 null。
  */
 export function workflowToolOfCall(title: string, rawInput?: unknown): WorkflowCardTool | null {

@@ -7,7 +7,7 @@ import {
   isValidSyncItemId,
 } from '@shared/config-sync'
 import type { MarketServer } from '@shared/marketplace'
-import type { InstalledKettuPlugin } from '@shared/plugins'
+import type { InstalledTuttiPlugin } from '@shared/plugins'
 import type { ModelProvider } from '@shared/providers'
 import type { Routine } from '@shared/routines'
 import type { ManagedSshServer } from '@shared/ssh-vault'
@@ -22,7 +22,7 @@ import {
   type LocalSyncInput,
 } from './provider'
 
-function makeSamplePlugin(overrides: Partial<InstalledKettuPlugin> = {}): InstalledKettuPlugin {
+function makeSamplePlugin(overrides: Partial<InstalledTuttiPlugin> = {}): InstalledTuttiPlugin {
   return {
     id: 'p0123456789ab',
     source: { kind: 'kettu', id: 'publisher/demo-plugin' },
@@ -119,7 +119,7 @@ describe('sync provider whitelist & sanitization', () => {
         trayIcon: false,
         openAtLogin: true,
         sessionTitleConstraints: 'Keep under 40 chars',
-        scratchRoot: '/Users/alice/KettuScratch',
+        scratchRoot: '/Users/alice/TuttiScratch',
         lightModel: { mode: 'pinned', agentId: 'claude-code~work', model: 'fast' },
         agentPasswords: true,
       },
@@ -675,7 +675,7 @@ describe('sync provider whitelist & sanitization', () => {
           kind: 'memory',
           layer: 'project',
           id: 'arch-note',
-          projectKey: 'kettu',
+          projectKey: 'tutti',
           title: 'Architecture',
           description: 'Multi-process',
           body: 'Main + agent-host + remote-host.',
@@ -702,8 +702,8 @@ describe('sync provider whitelist & sanitization', () => {
       tasksBoard: [
         {
           kind: 'project_meta',
-          key: 'kettu',
-          name: 'Kettu',
+          key: 'tutti',
+          name: 'Tutti',
           pinnedAt: 1_700_000_000_000,
         },
       ],
@@ -711,7 +711,7 @@ describe('sync provider whitelist & sanitization', () => {
 
     expect(Object.keys(exported.memory).sort()).toEqual([
       'global:pref-style',
-      'project:kettu:arch-note',
+      'project:tutti:arch-note',
     ])
     expect(Object.keys(exported.secrets).sort()).toEqual([
       'mcp-values:srv-1',
@@ -724,9 +724,9 @@ describe('sync provider whitelist & sanitization', () => {
       ownRelayEnabled: true,
       allowUserForwards: true,
     })
-    expect(exported['tasks-board']['project:kettu']).toMatchObject({
+    expect(exported['tasks-board']['project:tutti']).toMatchObject({
       kind: 'project_meta',
-      name: 'Kettu',
+      name: 'Tutti',
     })
     expect(exported['client-prefs']['prefs:default']).toMatchObject({
       kind: 'client_prefs',
@@ -835,7 +835,7 @@ describe('sync provider whitelist & sanitization', () => {
           {
             kind: 'project_meta',
             key: 'github.com/KettuAI/Kettu',
-            name: 'Kettu',
+            name: 'Tutti',
             pinnedAt: 1_700_000_000_000,
           },
         ],
@@ -894,7 +894,7 @@ describe('sync provider whitelist & sanitization', () => {
       { folderName: 'My Project', projectName: 'My Project' },
       { folderName: '日本語プロジェクト', projectName: '日本語プロジェクト' },
       { folderName: '개인프로젝트', projectName: '개인프로젝트' },
-      { folderName: 'Kettu', projectName: 'Kettu' },
+      { folderName: 'Tutti', projectName: 'Tutti' },
     ]
 
     const exported = exportPortableWorkspace({
@@ -925,16 +925,16 @@ describe('sync provider whitelist & sanitization', () => {
     expect(Object.keys(exported['tasks-board'])).toHaveLength(projectFixtures.length)
 
     // 既有纯 ASCII 目录保持旧键兼容
-    expect(exported['tasks-board']['project:kettu']).toMatchObject({
+    expect(exported['tasks-board']['project:tutti']).toMatchObject({
       kind: 'project_meta',
-      key: 'kettu',
-      name: 'Kettu',
-      folderName: 'Kettu',
+      key: 'tutti',
+      name: 'Tutti',
+      folderName: 'Tutti',
     })
-    expect(exported.memory['project:kettu:shared-entry-id']).toMatchObject({
-      projectKey: 'kettu',
-      projectName: 'Kettu',
-      folderName: 'Kettu',
+    expect(exported.memory['project:tutti:shared-entry-id']).toMatchObject({
+      projectKey: 'tutti',
+      projectName: 'Tutti',
+      folderName: 'Tutti',
     })
 
     // 校验所有导出的逻辑键经 PR #4933 encodeSyncItemId 后全部严格合法且无损可逆解码，载荷保留原始 folderName / projectName

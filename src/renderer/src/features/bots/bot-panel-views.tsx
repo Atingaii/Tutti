@@ -995,7 +995,7 @@ export function BotSpacePreview({
     setDownloading(true)
     try {
       if (!isWeb && home === null) {
-        const saved = await window.kettu.dialogs.saveBotFile(bot.id, entry.path)
+        const saved = await window.tutti.dialogs.saveBotFile(bot.id, entry.path)
         if (saved) toast(t('space.previewSaved'))
         return
       }
@@ -1007,7 +1007,7 @@ export function BotSpacePreview({
       }
       if (workspacePath) {
         try {
-          await window.kettu.remote.downloadFile({
+          await window.tutti.remote.downloadFile({
             hostId: transferHostId,
             path: entry.path,
             projectPath: workspacePath,
@@ -1016,7 +1016,7 @@ export function BotSpacePreview({
           return
         } catch (remoteError) {
           if (media?.url) {
-            const saved = await window.kettu.media.saveAs(media.url)
+            const saved = await window.tutti.media.saveAs(media.url)
             if (saved) toast(t('space.previewSaved'))
             return
           }
@@ -1024,7 +1024,7 @@ export function BotSpacePreview({
         }
       }
       if (media?.url) {
-        const saved = await window.kettu.media.saveAs(media.url)
+        const saved = await window.tutti.media.saveAs(media.url)
         if (saved) toast(t('space.previewSaved'))
         return
       }

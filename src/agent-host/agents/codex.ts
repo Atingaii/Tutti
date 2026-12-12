@@ -2,7 +2,7 @@ import type { AgentDefinition } from '../catalog'
 import { CONFIG_VARIABLES } from '@shared/settings'
 import { CODEX_CLI } from '../installed-cli'
 
-// Only the user's own `codex` runs, as `codex app-server`; Kettu installs nothing for it.
+// Only the user's own `codex` runs, as `codex app-server`; Tutti installs nothing for it.
 export const CODEX: AgentDefinition = {
   id: 'codex',
   name: 'Codex',

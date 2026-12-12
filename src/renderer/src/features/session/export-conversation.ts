@@ -89,7 +89,7 @@ export function exportConversation(summary: SessionSummary): void {
   exportWith(
     title,
     async () =>
-      window.kettu.dialogs.exportConversation(title, await conversationOf(summary, title)),
+      window.tutti.dialogs.exportConversation(title, await conversationOf(summary, title)),
     {
       exporting: i18n.t('sidebar:export.exporting', { title }),
       exported: i18n.t('sidebar:export.exported', { title }),

@@ -1,5 +1,5 @@
-// The records of `pi --mode rpc` that Kettu reads and writes, as pi 0.81.0 to 1.5.2 send them.
-// Only the fields Kettu uses are named; everything else a record carries is left alone.
+// The records of `pi --mode rpc` that Tutti reads and writes, as pi 0.81.0 to 1.5.2 send them.
+// Only the fields Tutti uses are named; everything else a record carries is left alone.
 
 export interface PiModel {
   id: string

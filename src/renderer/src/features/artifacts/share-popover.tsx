@@ -1,5 +1,5 @@
-// The viewer's Share button and popover: publish the version on screen to Kettu or the connected
-// Cloudflare account, choose who can open a Kettu page, copy the URL, update it or take it down.
+// The viewer's Share button and popover: publish the version on screen to Tutti or the connected
+// Cloudflare account, choose who can open a Tutti page, copy the URL, update it or take it down.
 // Main holds the accounts and makes every request.
 
 import { useEffect, useRef, useState } from 'react'
@@ -63,7 +63,7 @@ function shortAddress(url: string): string {
 
 const ACCESS_ICONS = { private: SquareLock02Icon, code: Key01Icon, public: Globe02Icon } as const
 
-/** Who can open a Kettu page: the three levels, with a line on what the chosen one means. */
+/** Who can open a Tutti page: the three levels, with a line on what the chosen one means. */
 function AccessChoice({
   value,
   disabled = false,
@@ -108,7 +108,7 @@ function StorageLine() {
   )
 }
 
-/** Signing in to Kettu, which only the desktop app does for its own host, with its cloud on. */
+/** Signing in to Tutti, which only the desktop app does for its own host, with its cloud on. */
 function SignInButton() {
   const { t } = useTranslation('artifacts')
   const signingIn = useAccountStore((s) => s.status?.state === 'signing-in')
@@ -172,7 +172,7 @@ function ShareButtonBody({
   const setOpen = onOpenChange ?? setOwn
   const [chosen, setChosen] = useState<SharingTarget>('kettu')
   const cloudOff = useCloudOffHere()
-  // Without a Cloudflare account there is no choice: pages go to Kettu. Self-hosted, they go only
+  // Without a Cloudflare account there is no choice: pages go to Tutti. Self-hosted, they go only
   // to the own Cloudflare account.
   const target: SharingTarget = cloudOff ? 'cloudflare' : account ? chosen : 'kettu'
   const [access, setAccess] = useState<ShareAccess>(DEFAULT_SHARE_ACCESS)
@@ -275,7 +275,7 @@ function ShareButtonBody({
     })
   }
 
-  // Self-hosted, a page on Kettu can only be unpublished on kettu.sh.
+  // Self-hosted, a page on Tutti can only be unpublished on kettu.sh.
   const canManage =
     status !== null &&
     published !== null &&

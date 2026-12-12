@@ -60,7 +60,7 @@ async function listenSocket(socketPath: string): Promise<void> {
 }
 
 beforeEach(async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), 'kettu-svc-'))
+  root = await mkdtemp(path.join(os.tmpdir(), 'tutti-svc-'))
   servers = []
 })
 
@@ -244,7 +244,7 @@ describeUnix('Linux systemd service operations', () => {
       return OK
     })
     const unit = serviceFile(deps)
-    const oldContent = '[Unit]\nDescription=Old Kettu daemon\n'
+    const oldContent = '[Unit]\nDescription=Old Tutti daemon\n'
     await mkdir(path.dirname(unit), { recursive: true })
     await writeFile(unit, oldContent)
 
@@ -268,7 +268,7 @@ describeUnix('Linux systemd service operations', () => {
       return OK
     })
     const unit = serviceFile(deps)
-    const oldContent = '[Unit]\nDescription=Previous Kettu daemon\n'
+    const oldContent = '[Unit]\nDescription=Previous Tutti daemon\n'
     await mkdir(path.dirname(unit), { recursive: true })
     await writeFile(unit, oldContent)
 

@@ -183,7 +183,7 @@ function Page() {
   const fromComputer = useStatusStore((s) => !!s.status?.fromComputer)
   const page = useUsageStore((s) => s.page)
   const error = useUsageStore((s) => s.error)
-  // Kettu only or an active drill-down filter can be empty while overall logs are not; keep filters.
+  // Tutti only or an active drill-down filter can be empty while overall logs are not; keep filters.
   const narrowed = useUsageStore(
     (s) =>
       (s.filters.scope === 'kettu' && fromComputer) ||
@@ -548,7 +548,7 @@ function ComputerPicker() {
   )
 }
 
-/** The logs and Kettu's record, or Kettu's record alone, once the logs are counted. */
+/** The logs and Tutti's record, or Tutti's record alone, once the logs are counted. */
 function SourcePicker() {
   const { t } = useTranslation('usage')
   const { useUsageStore: useStatusStore } = useHostScope()
@@ -863,7 +863,7 @@ function DrillFilterBar({ away }: { away: boolean }) {
 }
 
 /**
- * Sync: reads the agents' logs now, the last read in its tooltip and a failure on it. Kettu's
+ * Sync: reads the agents' logs now, the last read in its tooltip and a failure on it. Tutti's
  * record alone has nothing to read, so it shows none then.
  */
 function SyncButton({ away }: { away: boolean }) {

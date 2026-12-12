@@ -1,4 +1,4 @@
-// Pure state model and policy rules for orchestrating Kettu client updates across this computer
+// Pure state model and policy rules for orchestrating Tutti client updates across this computer
 // and all paired remote hosts (desktop apps, service daemons, and SSH-managed daemons).
 
 import type { Platform } from './platform'

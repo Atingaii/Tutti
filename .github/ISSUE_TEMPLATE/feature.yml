@@ -1,15 +1,10 @@
 name: Feature request · 功能建议
-description: Something Kettu (Desktop, Web, Daemon, or cross-platform) could do, or do better. · 希望桌面端、网页端、守护进程或全端 Kettu 能做的事。
+description: Suggest an improvement to the Tutti web client or Linux daemon.
 type: Feature
 body:
   - type: markdown
     attributes:
-      value: |
-        For mobile-only feature requests, please file directly in [KettuAI/ios](https://github.com/KettuAI/ios/issues/new/choose), [KettuAI/android](https://github.com/KettuAI/android/issues/new/choose), or [KettuAI/harmonyos](https://github.com/KettuAI/harmonyos/issues/new/choose).
-        仅限移动端的功能建议，请直接前往 [KettuAI/ios](https://github.com/KettuAI/ios/issues/new/choose)、[KettuAI/android](https://github.com/KettuAI/android/issues/new/choose) 或 [KettuAI/harmonyos](https://github.com/KettuAI/harmonyos/issues/new/choose) 提交。
-
-        Link GitHub to your Kettu account on [kettu.sh](https://www.kettu.sh/account/sign-in/) and you earn points when this issue is accepted.
-        在 [kettu.sh](https://www.kettu.sh/account/sign-in/) 的账号里绑定 GitHub，这条 issue 被采纳后你会得到积分。
+      value: Please remove secrets, enrollment commands, verification codes and personal details from examples.
   - type: textarea
     id: request
     attributes:
@@ -23,10 +18,8 @@ body:
     id: platform
     attributes:
       label: Which app is it for? · 用在哪个应用
-      description: Pick "All apps" for cross-platform features that also involve mobile. For iOS / Android-only requests, use KettuAI/ios or KettuAI/android instead. · 涉及全端的跨端功能可选「所有端」；仅限 iOS / Android 端请前往对应仓库提交。
       multiple: true
       options:
-        - Desktop app · 桌面应用
         - Web client · 网页客户端
-        - Daemon or Docker · 守护进程或 Docker
+        - Daemon on Linux · Linux 守护进程
         - All apps · 所有端

@@ -18,7 +18,7 @@ afterEach(() => {
 })
 
 function tempDir(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-wf-lib-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-wf-lib-'))
   dirs.push(dir)
   return dir
 }

@@ -1,4 +1,4 @@
-// 内置 Kettu MCP 详情页中的「开放给外部智能体」配置区块：
+// 内置 Tutti MCP 详情页中的「开放给外部智能体」配置区块：
 // 提供总开关、stdio 桥接配置复制，以及可选固定/自动端口的本地 Streamable HTTP 端点与令牌轮换。
 
 import { useState } from 'react'

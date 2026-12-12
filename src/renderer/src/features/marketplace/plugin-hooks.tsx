@@ -1,9 +1,9 @@
-// The hooks of Kettu plugins in the Marketplace: reading the installed ones, starting an install,
+// The hooks of Tutti plugins in the Marketplace: reading the installed ones, starting an install,
 // and the names an item shows for where it came from.
 
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { InstalledKettuPlugin, PluginPlan, PluginSource } from '@shared/plugins'
+import type { InstalledTuttiPlugin, PluginPlan, PluginSource } from '@shared/plugins'
 import { pluginItem } from '@shared/plugins'
 import { toast } from '@renderer/components/ui/toast'
 import { errorMessage } from '@renderer/lib/host'
@@ -23,7 +23,7 @@ const tm = i18n.getFixedT(null, 'marketplace')
 interface Waiting {
   plan: PluginPlan
   meta: PluginMeta
-  onInstalled?: (plugin: InstalledKettuPlugin) => void
+  onInstalled?: (plugin: InstalledTuttiPlugin) => void
 }
 
 /**
@@ -38,7 +38,7 @@ export function usePluginInstall(): PluginInstall {
   const reading = useRef(new Set<string>())
   const start = async (
     source: PluginSource,
-    options: { meta?: PluginMeta; onInstalled?: (plugin: InstalledKettuPlugin) => void } = {},
+    options: { meta?: PluginMeta; onInstalled?: (plugin: InstalledTuttiPlugin) => void } = {},
   ): Promise<boolean> => {
     const key = sourceKey(source)
     if (reading.current.has(key)) return false
@@ -79,13 +79,13 @@ export function useSourceReading(source: PluginSource): boolean {
 }
 
 /** The plugins installed on this host; null until it has answered. */
-export function useInstalledPlugins(): InstalledKettuPlugin[] | null {
+export function useInstalledPlugins(): InstalledTuttiPlugin[] | null {
   const { useMarketplaceStore } = useHostScope()
   return useMarketplaceStore((s) => s.plugins)
 }
 
-/** The plugin installed from a listing of the Kettu Marketplace, if there is one. */
-export function usePluginOfListing(listingId: string | null): InstalledKettuPlugin | null {
+/** The plugin installed from a listing of the Tutti Marketplace, if there is one. */
+export function usePluginOfListing(listingId: string | null): InstalledTuttiPlugin | null {
   const plugins = useInstalledPlugins()
   if (!listingId) return null
   return (
@@ -95,7 +95,7 @@ export function usePluginOfListing(listingId: string | null): InstalledKettuPlug
 }
 
 /** Who a plugin comes from: its listing's publisher, a repository's owner, or its author. */
-export function usePluginPublisher(): (plugin: InstalledKettuPlugin) => string {
+export function usePluginPublisher(): (plugin: InstalledTuttiPlugin) => string {
   const { t } = useTranslation('marketplace')
   return (plugin) => {
     const { source } = plugin
@@ -114,8 +114,8 @@ export function openPlugin(id: string, tab: MarketplaceTab): void {
   openMarketplace({ item: itemKey({ kind: 'plugin', id }), tab })
 }
 
-/** The plugin an item of the skills or servers Kettu keeps came with, by the item's kept id. */
-export function usePluginOfItem(id: string): { plugin: InstalledKettuPlugin | null } | null {
+/** The plugin an item of the skills or servers Tutti keeps came with, by the item's kept id. */
+export function usePluginOfItem(id: string): { plugin: InstalledTuttiPlugin | null } | null {
   const plugins = useInstalledPlugins()
   const item = pluginItem(id)
   if (!item) return null

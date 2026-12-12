@@ -628,7 +628,7 @@ export interface ConfigSyncState {
   error: string | null
 }
 
-/** 渲染层 `window.kettu.configSync` 统一接口契约。 */
+/** 渲染层 `window.tutti.configSync` 统一接口契约。 */
 export interface ConfigSyncApi {
   getState(): Promise<ConfigSyncState>
   enableFresh(): Promise<{ state: ConfigSyncState; recovery: ConfigSyncRecoveryCodeResult }>

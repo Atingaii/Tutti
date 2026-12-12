@@ -602,7 +602,7 @@ export function deriveFleetHarnessSummary(input: FleetHarnessSummaryInput): Flee
   }
 }
 
-/** Combines Kettu client fleet summary and cross-host harness summary into unified UI policy state. */
+/** Combines Tutti client fleet summary and cross-host harness summary into unified UI policy state. */
 export function deriveFleetCombinedView(
   clients: FleetSummary,
   harnesses: FleetHarnessSummary,

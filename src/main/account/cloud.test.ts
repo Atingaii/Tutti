@@ -39,7 +39,7 @@ function service() {
   })
 }
 
-describe("the Kettu account with Kettu's services off", () => {
+describe("the Tutti account with Tutti's services off", () => {
   let dir: string
   let file: string
   let cloud: boolean
@@ -70,7 +70,7 @@ describe("the Kettu account with Kettu's services off", () => {
     })
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'kettu-account-'))
+    dir = await mkdtemp(join(tmpdir(), 'tutti-account-'))
     file = accountFile(dir)
     cloud = true
     fetch = service()

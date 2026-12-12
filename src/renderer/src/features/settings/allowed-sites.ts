@@ -44,7 +44,7 @@ export function useAllowedSites(): {
     // 仅在浏览器设置页可见时才拉取允许列表，避免打开设置其他页面时并发触发无用 IPC。
     if (isWeb || !shown) return
     let cancelled = false
-    window.kettu.browser.allowedSites().then(
+    window.tutti.browser.allowedSites().then(
       (sites) => {
         if (!cancelled) setList(sites)
       },
@@ -65,7 +65,7 @@ export function useAllowedSites(): {
     setRemoving((current) => new Set(current).add(origin))
     setError(null)
     void Promise.allSettled(
-      projects.map((project) => window.kettu.browser.removeAllowedSite(project, origin)),
+      projects.map((project) => window.tutti.browser.removeAllowedSite(project, origin)),
     )
       .then((results) => {
         setList((current) => current && afterRemoval(current, origin, projects, results))

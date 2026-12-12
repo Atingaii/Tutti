@@ -122,6 +122,6 @@ export async function signedChecksums(
     }
   }
   throw new SignedReleaseError(
-    `No place served signed checksums for the Kettu daemon ${version}: ${reasons.join('; ')}`,
+    `No place served signed checksums for the Tutti daemon ${version}: ${reasons.join('; ')}`,
   )
 }

@@ -51,7 +51,7 @@ describe('canonicalizePath', () => {
   describe('on this machine', () => {
     let root: string
     beforeAll(async () => {
-      root = await realpath(await mkdtemp(path.join(tmpdir(), 'kettu-paths-')))
+      root = await realpath(await mkdtemp(path.join(tmpdir(), 'tutti-paths-')))
       await mkdir(path.join(root, 'Real'))
       await symlink(path.join(root, 'Real'), path.join(root, 'link'), 'junction')
     })

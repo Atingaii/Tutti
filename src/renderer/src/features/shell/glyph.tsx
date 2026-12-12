@@ -1,7 +1,7 @@
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
 
 /**
- * A Hugeicons glyph at App Shell's stroke, for Kettu's own controls and menus; `className` sizes and
+ * A Hugeicons glyph at App Shell's stroke, for Tutti's own controls and menus; `className` sizes and
  * colors it where a menu or button sets them on its icons.
  */
 export function Glyph({

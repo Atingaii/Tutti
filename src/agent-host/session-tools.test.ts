@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type {
   AgentOptions,
   AgentStatus,
-  KettuRole,
+  TuttiRole,
   RunningWork,
   SessionUsageItem,
 } from '@shared/agent-host'
@@ -544,7 +544,7 @@ function starting(
     inheritanceScope?: StartedScope
     offersFullAccess?: boolean | Record<string, boolean>
     mode?: ToolMode
-    roles?: KettuRole[]
+    roles?: TuttiRole[]
     others?: { id: string; name: string }[]
     started?: ToolSession[]
     usages?: Record<string, SessionUsage | null> | (() => Promise<SessionUsageItem[]>)
@@ -1328,7 +1328,7 @@ describe('list_agents models', () => {
     })
   })
 
-  it('reads an agent asked about by name when Kettu has none of its options', async () => {
+  it('reads an agent asked about by name when Tutti has none of its options', async () => {
     const { tools: t, readOptions } = starting({ cached: null, read: CODEX_OPTIONS })
     const out = await t.call(caller, 'list_agents', { agent: 'codex' })
     expect(readOptions).toHaveBeenCalledWith('codex')
@@ -1393,7 +1393,7 @@ describe('list_agents models', () => {
   })
 })
 
-function role(ref: string, suggests: KettuRole['suggests'] = {}): KettuRole {
+function role(ref: string, suggests: TuttiRole['suggests'] = {}): TuttiRole {
   return { ref, title: `Role ${ref}`, description: '', suggests, origin: { kind: 'user' } }
 }
 
@@ -3450,7 +3450,7 @@ describe('SESSION_TOOLS outputSchema validation', () => {
           description: 'Reviews changes',
           suggests: { agent: 'codex', model: 'gpt-5.4' },
           origin: 'user',
-        } as unknown as KettuRole,
+        } as unknown as TuttiRole,
       ],
     } as unknown as SessionToolsDeps)
 

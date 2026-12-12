@@ -365,7 +365,7 @@ export default function GitPane({ panel, projectPath }: { panel: string; project
     }
     setPickingFolder(true)
     try {
-      const picked = await window.kettu.dialogs.chooseRepository(hostPath(ownerPath))
+      const picked = await window.tutti.dialogs.chooseRepository(hostPath(ownerPath))
       if (!picked) return
       await addEmptyChosenFolder(picked)
     } catch (error) {

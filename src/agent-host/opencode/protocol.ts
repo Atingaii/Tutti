@@ -1,4 +1,4 @@
-// The parts of OpenCode 2's HTTP API and event stream that Kettu uses, as OpenCode 2.3.2 sends
+// The parts of OpenCode 2's HTTP API and event stream that Tutti uses, as OpenCode 2.3.2 sends
 // them. OpenCode marks the API experimental, so every field is read as it may be missing.
 
 export interface ModelRef {
@@ -213,7 +213,7 @@ interface OfTool extends OfMessage {
   id: string
 }
 
-/** What each event Kettu reads carries, by its type. */
+/** What each event Tutti reads carries, by its type. */
 export interface EventData {
   'server.connected': Record<string, never>
   'session.created': OfSession & {

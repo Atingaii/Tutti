@@ -4,7 +4,7 @@ import { DEFAULT_EXTERNAL_MCP_SETTINGS, type ExternalMcpSettings } from './exter
 import { AUTOFIX_MAX_FAILURES } from './autofix'
 import { DEFAULT_BOT_GLOBAL_SETTINGS, type BotGlobalSettings } from './bots'
 import type { IdleSessionsSettings } from './idle-release'
-import type { KettuBuiltinGroup } from './kettu-builtin'
+import type { TuttiBuiltinGroup } from './tutti-builtin'
 import type { LanguageSetting, Locale } from './locale'
 import type { MarketServer, MarketSkill } from './marketplace'
 import {
@@ -107,7 +107,7 @@ export interface InitialSetup {
   done: boolean
 }
 
-/** The first-run onboarding's steps, in order; Sign in only follows the Kettu account choice. */
+/** The first-run onboarding's steps, in order; Sign in only follows the Tutti account choice. */
 export const ONBOARDING_STEPS = ['welcome', 'choose', 'sign-in', 'agents'] as const
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number]
 
@@ -146,7 +146,7 @@ export const THOUGHT_EXPAND_MODES = ['collapsed', 'expanded'] as const
 export type ThoughtExpandMode = (typeof THOUGHT_EXPAND_MODES)[number]
 
 /**
- * The model the requests Kettu makes itself ask: session titles, branch names, outline titles,
+ * The model the requests Tutti makes itself ask: session titles, branch names, outline titles,
  * commit messages and problem report drafts. `small`: a small model of the task's agent, else the
  * session's; `session`: the session's agent and model; `pinned`: one agent and model for all.
  */
@@ -154,7 +154,7 @@ export type LightModel =
   { mode: 'small' } | { mode: 'session' } | { mode: 'pinned'; agentId: AgentId; model: string }
 
 /**
- * The model Kettu asks when translating thinking summaries. `follow`: use the general lightweight
+ * The model Tutti asks when translating thinking summaries. `follow`: use the general lightweight
  * task model setting; `pinned`: override thinking translation with one dedicated agent and model.
  */
 export type ThinkingTranslationModel =
@@ -231,7 +231,7 @@ export interface SettingsFile {
     localizeUpstreamTitles: boolean // localize upstream English session titles for non-English UI
     sessionTitleConstraints: string // optional custom naming constraints appended to session title prompts
     thinkingTranslationModel: ThinkingTranslationModel // replaced whole
-    /** 无项目（Scratch）会话自定义默认根目录；null 表示使用 Kettu 数据目录下的默认 scratch 目录。 */
+    /** 无项目（Scratch）会话自定义默认根目录；null 表示使用 Tutti 数据目录下的默认 scratch 目录。 */
     scratchRoot: string | null
   }
   thread: {
@@ -254,7 +254,7 @@ export interface SettingsFile {
   }
   browser: {
     defaultEngine: BrowserEngineMode // built-in by default; sessions may switch on demand
-    isolateTabs: boolean // only expose Kettu-created and user-shared external tabs to agents
+    isolateTabs: boolean // only expose Tutti-created and user-shared external tabs to agents
     autoTakeOverOnInteract: boolean // 历史兼容字段（外部浏览器已统一为严格锁屏 + 显式接管，不再自动穿透接管）
     idleDetach: BrowserIdleDetachMode // when to detach external CDP after a turn goes idle
     /** 内置浏览器独立代理配置（默认跟随全局代理，仅作用于内置浏览器会话分区）。 */
@@ -291,7 +291,7 @@ export interface SettingsFile {
     turnEnded: boolean
     error: boolean
     routines: boolean // a routine's run ended, or its routines paused at a plan limit
-    updates: boolean // Kettu's new version downloaded, or waiting for a step of the user's
+    updates: boolean // Tutti's new version downloaded, or waiting for a step of the user's
     planLimits: boolean // a plan limit window at 90%, used up, or reset after it was used up
     sound: boolean
     soundTiming: NotificationSoundTiming // play only in background or always
@@ -339,17 +339,17 @@ export interface SettingsFile {
     newSessionWorkspace: NewSessionWorkspace
     autoFixMaxFailures: number
   }
-  // Kettu 内置 MCP 的主机全局开关：off 按 Agent 整服关闭，disabledGroups / disabledTools 按组或单工具精细裁剪，external 控制本机对外开放。
+  // Tutti 内置 MCP 的主机全局开关：off 按 Agent 整服关闭，disabledGroups / disabledTools 按组或单工具精细裁剪，external 控制本机对外开放。
   mcp: {
     kettu: {
       off: AgentId[]
-      /** 对外开放 Kettu 内置 MCP 给本机其他 Agent 的配置（旧版主机/测试缺省时按默认关闭处理）。 */
+      /** 对外开放 Tutti 内置 MCP 给本机其他 Agent 的配置（旧版主机/测试缺省时按默认关闭处理）。 */
       external?: ExternalMcpSettings
-      disabledGroups?: KettuBuiltinGroup[]
+      disabledGroups?: TuttiBuiltinGroup[]
       disabledTools?: string[]
     }
   }
-  // What the Marketplace installed that Kettu keeps and hands to agents; keys live apart.
+  // What the Marketplace installed that Tutti keeps and hands to agents; keys live apart.
   // disabledBuiltinSkills 记录用户主动关闭的内置 kettu-* 技能名，关闭后不注入 Agent。
   marketplace: { mcp: MarketServer[]; skills: MarketSkill[]; disabledBuiltinSkills?: string[] }
   // The permission mode each agent's new sessions start in; an agent with none starts as its own.
@@ -367,11 +367,11 @@ export interface SettingsFile {
     /** 用户为自定义模型标注的能力档位（键格式：`${agentId}:${model}`），供 Auto 模式参考。 */
     customModelTiers: Record<string, CustomModelTier>
   }
-  // How far a session's agent may go starting sessions through Kettu's session tools.
+  // How far a session's agent may go starting sessions through Tutti's session tools.
   startedSessions: StartedSessionLimits
   // Host-wide Bot concurrency cap and agent handoff toggle.
   bots: BotGlobalSettings
-  // source: where updates come from; GitHub only never reaches Kettu's download service.
+  // source: where updates come from; GitHub only never reaches Tutti's download service.
   updates: { automatic: 'download' | 'restart' | 'notify' | 'off'; source: 'auto' | 'github' }
   privacy: { hideAccount: boolean } // kept so older files still parse; loading turns it off
   // Detailed records are on until this time (ms since the epoch); null when off.
@@ -384,27 +384,27 @@ export interface SettingsFile {
     indicators: UsageIndicator[] // live usage indicators shown on the session composer bar; replaced whole
   }
   remote: {
-    enabled: boolean // paired devices may connect to this computer; keeps Kettu in the background
+    enabled: boolean // paired devices may connect to this computer; keeps Tutti in the background
     name: string | null // the name devices show for this computer; null for the system's
     // Held on while remote access is on and no relay can carry connections, when devices have no
     // other way.
     direct: DirectSettings
     // 保留旧字段以兼容既有配置文件与旧版客户端握手，已配对设备默认始终允许使用终端
     terminal: boolean
-    // Whether the official Kettu relay is enabled while signed in to a Kettu account.
+    // Whether the official Tutti relay is enabled while signed in to a Tutti account.
     relay: boolean
     // Host-selected official relay region ids; null picks automatically by measured latency.
     relayRegions: string[] | null
     // Client-side preferred relay node for connecting to remote hosts ('auto', 'official:<id>', or 'own:<origin>').
     relayPreference: string
-    // Client-side toggle: automatically update connected SSH host daemons when Kettu Desktop updates.
+    // Client-side toggle: automatically update connected SSH host daemons when Tutti Desktop updates.
     autoUpdateSshDaemons: boolean
-    // Whether the owner's own relay is enabled alongside or instead of the Kettu relay.
+    // Whether the owner's own relay is enabled alongside or instead of the Tutti relay.
     ownRelayEnabled: boolean
     // The owner's own relay, kept while turned off; its access key is kept apart, like the host's
     // private key, and never in this file.
     ownRelay: OwnRelaySettings | null
-    // Devices of the same Kettu account find this computer on the official relay and ask to be added.
+    // Devices of the same Tutti account find this computer on the official relay and ask to be added.
     discoverable: boolean
     // Explicit opt-in on headless daemons: lets authenticated web clients manage this host's
     // relays, discoverability, and device pairing from Settings > Remote access. Ignored on desktop.
@@ -422,7 +422,7 @@ export interface SettingsFile {
   computerUse: ComputerUseSettings
   // Local/client customizable shortcut overrides and desktop global toggle-window shortcut (off by default).
   shortcuts: { overrides: CustomShortcutOverrides; toggleWindow: string }
-  // Kettu's own services: the account, relay, push, sharing to Kettu and problem reports. Off is
+  // Tutti's own services: the account, relay, push, sharing to Tutti and problem reports. Off is
   // the self-hosted mode, in which no process of this computer reaches them.
   cloud: { enabled: boolean }
   onboarding: OnboardingState
@@ -494,7 +494,7 @@ export interface DirectSettings {
   addresses: DirectAddress[] // the owner's own, such as a forwarded port, listed before the found
 }
 
-/** Where a link opens: the system's default browser, or the session's page in Kettu's browser. */
+/** Where a link opens: the system's default browser, or the session's page in Tutti's browser. */
 export type LinkDestination = 'browser' | 'session'
 export type OpenLinksIn = LinkDestination | 'ask'
 
@@ -537,8 +537,8 @@ export function isLinkSite(site: string): boolean {
 export interface AddedAgent {
   id: AgentId // `<harness>~<slug>`, see `addedAgentId`
   name: string
-  configDir: string // Kettu's own new folder, or one picked in a native dialog
-  created: boolean // Kettu made the folder, so removing the agent offers to move it to the trash
+  configDir: string // Tutti's own new folder, or one picked in a native dialog
+  created: boolean // Tutti made the folder, so removing the agent offers to move it to the trash
   color?: AgentColor // the dot on its mark; absent in files from before it, see `agentColor`
   /**
    * Google Antigravity only: link `<configDir>/.gemini/config` to `~/.gemini/config` so global
@@ -673,7 +673,7 @@ export type ProxySettings =
       mode: 'custom'
       url: string
       noProxy: string
-      /** Opt-in: apply this custom proxy and its bypass list to Kettu's built-in browser. */
+      /** Opt-in: apply this custom proxy and its bypass list to Tutti's built-in browser. */
       applyToBrowser?: boolean
     }
 
@@ -825,7 +825,7 @@ export function resolveEffectiveAgentProxy(
   return { kind: 'environment' }
 }
 
-/** Whether a proxy setting routes Kettu's built-in browser through the custom proxy. */
+/** Whether a proxy setting routes Tutti's built-in browser through the custom proxy. */
 export function appliesCustomProxyToBrowser(
   proxy: ProxySettings,
 ): proxy is Extract<ProxySettings, { mode: 'custom' }> & { applyToBrowser: true } {
@@ -1087,7 +1087,7 @@ export interface SettingsPatch {
     kettu?: {
       off?: AgentId[]
       external?: Partial<ExternalMcpSettings>
-      disabledGroups?: KettuBuiltinGroup[]
+      disabledGroups?: TuttiBuiltinGroup[]
       disabledTools?: string[]
     }
   } // off / disabledGroups / disabledTools 按需替换，external 按字段合并，未传入的字段保留现有值
@@ -1126,7 +1126,7 @@ export interface SettingsPatch {
     relayRegions?: string[] | null
     // Client-side preferred relay node ('auto', 'official:<id>', or 'own:<origin>').
     relayPreference?: string
-    // Client-side toggle: automatically update connected SSH host daemons with Kettu Desktop.
+    // Client-side toggle: automatically update connected SSH host daemons with Tutti Desktop.
     autoUpdateSshDaemons?: boolean
     // Enables or disables the saved own relay without touching the official relay toggle.
     ownRelayEnabled?: boolean
@@ -1181,7 +1181,7 @@ export interface HostSettings {
   autoArchiveFinishedBotWork?: boolean
   agentPasswords: boolean // agents may type passwords and codes, at a terminal's password prompt too
   documentProjectFiles?: boolean // a new document of an agent's is saved into its project and synced
-  lightModel: LightModel // which model Kettu's own requests ask
+  lightModel: LightModel // which model Tutti's own requests ask
   localizeUpstreamTitles?: boolean // localize upstream English session titles for non-English UI
   sessionTitleConstraints?: string // optional custom naming constraints appended to session title prompts
   thinkingTranslationModel?: ThinkingTranslationModel // optional dedicated model override for thinking translations
@@ -1189,7 +1189,7 @@ export interface HostSettings {
   scratchRoot?: string | null
   defaultAgent: AgentId | null // the agent new sessions start with, which answers artifacts' questions
   computerUse: ComputerUseSettings
-  // Kettu's download service may be asked, as for the harness compatibility manifest: off in
+  // Tutti's download service may be asked, as for the harness compatibility manifest: off in
   // Local mode and with GitHub only as the download source.
   downloadService: boolean
 }

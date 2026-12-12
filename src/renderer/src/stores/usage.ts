@@ -51,7 +51,7 @@ import type { WindowHost } from './window-host'
 
 /** What the usage page shows; kept while the app runs, back to the defaults on launch. */
 export interface UsageFilters {
-  /** What the figures count: tokens, requests (turns under Kettu only), or cost. */
+  /** What the figures count: tokens, requests (turns under Tutti only), or cost. */
   metric: Metric
   agent: AgentFilter
   range: RangeChoice

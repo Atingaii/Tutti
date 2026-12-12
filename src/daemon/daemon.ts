@@ -58,7 +58,7 @@ import { MarketKeys, marketKeysFile } from '../main/market-keys'
 import { SshAuditLog, sshAuditFile } from '../main/ssh-audit'
 import { SshSecretsStore, sshSecretsFile } from '../main/ssh-secrets'
 import { SshVault, sshVaultFile } from '../main/ssh-vault'
-import { KettuCloudSyncBackend } from '../main/sync/cloud-backend'
+import { TuttiCloudSyncBackend } from '../main/sync/cloud-backend'
 import { DesktopLocalSyncAdapter } from '../main/sync/local-adapter'
 import { PluginSyncStorageBackend } from '../main/sync/plugin-backend'
 import { ConfigSyncService, resolveOwnRelaySyncConfig } from '../main/sync/service'
@@ -162,7 +162,7 @@ export class AlreadyRunning extends Error {
     super(
       pid === null
         ? 'Something already listens on the control socket'
-        : `A Kettu daemon is already running on this data folder (pid ${pid})`,
+        : `A Tutti daemon is already running on this data folder (pid ${pid})`,
     )
     this.name = 'AlreadyRunning'
   }
@@ -694,7 +694,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       bringToFront: () => {},
       avatar: async () => null,
       failureText: () => '',
-      // The daemon has no switch for Kettu's services.
+      // The daemon has no switch for Tutti's services.
       cloud: () => true,
       changed,
       log: accountLog,
@@ -1066,7 +1066,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     createBackend: (backendId) => {
       if (backendId === 'kettu-cloud') {
         if (!accountBase) throw new Error('Account service URL is not configured')
-        return new KettuCloudSyncBackend({
+        return new TuttiCloudSyncBackend({
           accountUrl: accountBase,
           ...(workspace
             ? { syncBaseUrl: `${workspace.origin}${WORKSPACE_RELAY_PATH}/v1/sync` }
@@ -1081,7 +1081,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         if (!own || !own.supportsSync) {
           throw new Error('Self-hosted relay sync backend is not available or lacks sync support')
         }
-        return new KettuCloudSyncBackend({
+        return new TuttiCloudSyncBackend({
           id: OWN_RELAY_SYNC_BACKEND_ID,
           syncBaseUrl: `${own.url.replace(/\/+$/, '')}/v1/sync`,
           getAccessToken: own.getAccessKey,
@@ -1270,7 +1270,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     else log.error(`The relay in ${RELAY_LINK_ENV} did not pass its check: ${result.problem}`)
   }
   log.info(
-    `Kettu daemon ${options.version} running (pid ${process.pid}), data in ${options.dataPath}`,
+    `Tutti daemon ${options.version} running (pid ${process.pid}), data in ${options.dataPath}`,
   )
 
   // Asked for as soon as the socket listens, before the key and the hosts exist.

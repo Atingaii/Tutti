@@ -1199,7 +1199,7 @@ describe('Windows auth terminal completion tracking and custom proxy passthrough
         noProxy: '.corp.local',
       })
 
-      // 1. 普通终端不受 Kettu 自定义代理覆盖。
+      // 1. 普通终端不受 Tutti 自定义代理覆盖。
       await manager.create('window', { projectPath: '/work/app', cols: 80, rows: 24 })
       expect(spawnedEnvs[0]?.HTTPS_PROXY).toBeUndefined()
 

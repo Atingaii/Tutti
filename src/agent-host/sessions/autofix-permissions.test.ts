@@ -43,7 +43,7 @@ describe('AutoFix permission answers', () => {
   const managers: SessionManager[] = []
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(tmpdir(), 'kettu-autofix-perm-'))
+    tmpDir = await mkdtemp(path.join(tmpdir(), 'tutti-autofix-perm-'))
     projectDir = path.join(tmpDir, 'project')
     await mkdir(projectDir, { recursive: true })
   })

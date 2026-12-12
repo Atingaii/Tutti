@@ -3325,7 +3325,7 @@ export class BrowserViews {
       if (keepHostFocus || wasTabFocused) this.restoreHostFocus(hostWindow)
       this.endNavigation(tab, { ok: false, error: 'The page closed.' })
       this.deps.closed?.(tab.id)
-      // Nothing of Kettu's closed it, so the page did: `window.close()`.
+      // Nothing of Tutti's closed it, so the page did: `window.close()`.
       this.closedItself(tab)
       this.reclaimHiddenWindowIfIdle()
     })

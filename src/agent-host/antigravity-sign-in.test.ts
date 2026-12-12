@@ -1,5 +1,5 @@
 // agy's ACP mode signs in with the method its last ACP client saved, and refuses every session once
-// that method's credentials are gone, though agy still holds a Google sign-in. Kettu then checks
+// that method's credentials are gone, though agy still holds a Google sign-in. Tutti then checks
 // for that sign-in in a scratch agy and signs the running agy in with it, never opening a browser.
 
 import { access, chmod, writeFile } from 'node:fs/promises'

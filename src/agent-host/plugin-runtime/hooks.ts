@@ -1,6 +1,6 @@
-// Kettu's own events as plugins hear of them. A plugin is woken by an event its manifest names and
+// Tutti's own events as plugins hear of them. A plugin is woken by an event its manifest names and
 // is sent it only if it holds the permission that event needs. Most events are only told. Two
-// hooks may act, and both are held to a short deadline that Kettu never waits past: what a
+// hooks may act, and both are held to a short deadline that Tutti never waits past: what a
 // plugin attaches to a message before it goes, and the denial of a permission request.
 
 import type { SessionSummary } from '@shared/agent-host'
@@ -295,7 +295,7 @@ export class PluginHooks {
 
   /**
    * Tells one plugin an event that `trigger` wakes it for, in the order it hears the others and
-   * without waiting for it; used for what is not one of Kettu's own events, such as a channel's.
+   * without waiting for it; used for what is not one of Tutti's own events, such as a channel's.
    */
   tell(pluginId: string, trigger: string, event: string, payload: unknown): void {
     this.enqueue(pluginId, event, payload, trigger)

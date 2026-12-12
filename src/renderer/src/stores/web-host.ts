@@ -6,7 +6,7 @@ import type { LinkState } from '@shared/remote/link'
 import type { DirectAddress } from '@shared/remote/protocol'
 
 // The host the web client connects to, the one that served its page, as Settings shows it. The web
-// client's entry keeps it up to date; the desktop app has none. Loaded before `window.kettu` is
+// client's entry keeps it up to date; the desktop app has none. Loaded before `window.tutti` is
 // set, so it reads nothing from it as it loads.
 
 export interface WebHost {
@@ -23,7 +23,7 @@ export interface WebHost {
   lastOnlineAt: number | null
   /** This browser on the host: its id there once welcomed, and the name the host lists it by. */
   device: { id: string | null; name: string }
-  /** 所连主机登录的 Kettu 云账号 ID；未登录为 null，首次握手完成前为 undefined。 */
+  /** 所连主机登录的 Tutti 云账号 ID；未登录为 null，首次握手完成前为 undefined。 */
   account?: string | null
 }
 

@@ -119,21 +119,21 @@
     }
   },
   "pair": {
-    "title": "Use Kettu in this browser",
-    "intro": "In Kettu on the computer, or on a device already added to it, open Settings › Remote access › Add device, choose Browser and scan its QR code with this device's camera, or paste its link here.",
-    "introHosted": "Choose a computer signed in to your Kettu account, or enter a pairing link or 8-character code from Add device or `kettu pair`.",
-    "introOwnRelay": "Enter this relay’s access key to list online computers with no Kettu account required, or pair with a link.",
+    "title": "Use Tutti in this browser",
+    "intro": "In Tutti on the computer, or on a device already added to it, open Settings › Remote access › Add device, choose Browser and scan its QR code with this device's camera, or paste its link here.",
+    "introHosted": "Choose a computer signed in to your Tutti account, or enter a pairing link or 8-character code from Add device or `kettu pair`.",
+    "introOwnRelay": "Enter this relay’s access key to list online computers with no Tutti account required, or pair with a link.",
     "linkLabel": "Pairing link or 8-character code",
     "linkPlaceholder": "http://…/pair#…",
     "linkPlaceholderHosted": "K7M9-P4X2 or https://kettu.sh/pair#…",
     "linkToggle": "Pair with a code or link instead",
-    "notLink": "Enter a valid 8-character code or Kettu pairing link from Add device or kettu pair.",
+    "notLink": "Enter a valid 8-character code or Tutti pairing link from Add device or kettu pair.",
     "submit": "Pair",
     "connecting": "Connecting to the computer…",
     "waiting": "Confirm where the code is shown",
-    "waitingHint": "Kettu asks there whether to add “{{name}}”. Choose Add.",
-    "waitingCodeHint": "Check that Kettu shows this same 6-digit code for “{{name}}”, then choose Add.",
-    "added": "Added. Opening Kettu…",
+    "waitingHint": "Tutti asks there whether to add “{{name}}”. Choose Add.",
+    "waitingCodeHint": "Check that Tutti shows this same 6-digit code for “{{name}}”, then choose Add.",
+    "added": "Added. Opening Tutti…",
     "again": "Try again",
     "back": "Back",
     "cancel": "Cancel",
@@ -145,15 +145,15 @@
       "codeLabel": "Verification code {{code}}",
       "empty": {
         "title": "No available computers",
-        "body": "Computers signed in to the same Kettu account appear here once remote access, the Kettu relay, and “Let devices on your account find this computer” are on."
+        "body": "Computers signed in to the same Tutti account appear here once remote access, the Tutti relay, and “Let devices on your account find this computer” are on."
       },
       "unavailable": {
-        "title": "Cannot reach the Kettu relay",
+        "title": "Cannot reach the Tutti relay",
         "body": "Your computers appear here once the relay answers."
       },
       "signedOut": {
         "title": "Sign-in expired",
-        "body": "Sign in again to see computers on your Kettu account."
+        "body": "Sign in again to see computers on your Tutti account."
       },
       "pair": {
         "title": "Connect to {{name}}",
@@ -168,15 +168,15 @@
       "failed": {
         "void": "The request ended before {{name}} added this browser: it expired or was closed there. Try again.",
         "rejected": "{{name}} did not add this browser.",
-        "unreachable": "Could not reach {{name}} through the Kettu relay. Check your connection and that {{name}} is on, then try again.",
-        "host_offline": "{{name}} is not available on the Kettu relay right now. Check that it is on, signed in, and lets devices on your account find it.",
+        "unreachable": "Could not reach {{name}} through the Tutti relay. Check your connection and that {{name}} is on, then try again.",
+        "host_offline": "{{name}} is not available on the Tutti relay right now. Check that it is on, signed in, and lets devices on your account find it.",
         "busy": "{{name}} is already handling a pairing request from another device. Wait a moment and try again.",
         "cooling_down": "{{name}} declined several pairing requests in a row and is paused for a few minutes. Try again later or pair with a link.",
-        "wrong_account": "{{name}} is signed in to another Kettu account. Sign in here with that account.",
-        "other_account": "{{name}} belongs to another Kettu account. Sign in with that account to use it.",
+        "wrong_account": "{{name}} is signed in to another Tutti account. Sign in here with that account.",
+        "other_account": "{{name}} belongs to another Tutti account. Sign in with that account to use it.",
         "signed_out": "Your sign-in is no longer active. Sign in again to connect.",
-        "update_client": "This page is older than Kettu on {{name}}. Reload the page.",
-        "update_host": "Kettu on {{name}} is too old for this page. Update Kettu on {{name}}."
+        "update_client": "This page is older than Tutti on {{name}}. Reload the page.",
+        "update_host": "Tutti on {{name}} is too old for this page. Update Tutti on {{name}}."
       }
     },
     "ownRelay": {
@@ -206,15 +206,15 @@
     "failed": {
       "void": "This code no longer works: it expired, was closed or was used for another device. Open Add device again for a new one.",
       "rejected": "The computer’s owner did not add this browser.",
-      "unreachable": "Could not reach the computer. Check that it is on, Kettu is running with remote access on, and this device is on the same network or VPN.",
-      "update_client": "This page is older than Kettu on the computer. Reload the page.",
-      "update_host": "Kettu on the computer is too old for this page. Update Kettu on the computer.",
+      "unreachable": "Could not reach the computer. Check that it is on, Tutti is running with remote access on, and this device is on the same network or VPN.",
+      "update_client": "This page is older than Tutti on the computer. Reload the page.",
+      "update_host": "Tutti on the computer is too old for this page. Update Tutti on the computer.",
       "failed": "Pairing did not finish. Try again.",
-      "relay_off": "This code is for the computer’s own network: it uses no relay. Choose Kettu relay under Relay in its Settings › Remote access, or open the browser link from Add device on the same network.",
-      "wrong_account": "The computer is signed in to another Kettu account. Sign in here with the account the computer uses.",
-      "other_account": "This computer belongs to another Kettu account. Sign in with that account to use it.",
-      "host_offline": "The computer is not on the Kettu relay now. Check that it is on, Kettu is running with remote access on, and it is signed in to your Kettu account.",
-      "own_relay": "This computer uses its own relay, not the Kettu relay. Open the browser link from Add device: it goes to the web client that relay serves.",
+      "relay_off": "This code is for the computer’s own network: it uses no relay. Choose Tutti relay under Relay in its Settings › Remote access, or open the browser link from Add device on the same network.",
+      "wrong_account": "The computer is signed in to another Tutti account. Sign in here with the account the computer uses.",
+      "other_account": "This computer belongs to another Tutti account. Sign in with that account to use it.",
+      "host_offline": "The computer is not on the Tutti relay now. Check that it is on, Tutti is running with remote access on, and it is signed in to your Tutti account.",
+      "own_relay": "This computer uses its own relay, not the Tutti relay. Open the browser link from Add device: it goes to the web client that relay serves.",
       "other_relay": "This code doesn’t go through this relay. Open the browser link from Add device on the computer, which goes to the relay it uses."
     },
     "removed": "This browser was removed from the computer. Pair it again to use it here."
@@ -227,7 +227,7 @@
   "connection": {
     "stillWaiting": "Still waiting for this computer. Check that it is online or choose another one.",
     "chooseComputer": "Choose another computer",
-    "updated": "Kettu on the computer was updated.",
+    "updated": "Tutti on the computer was updated.",
     "reload": "Reload"
   },
   "cache": {
@@ -291,23 +291,23 @@
   },
   "hosted": {
     "signIn": {
-      "title": "Sign in to use Kettu",
-      "intro": "Sign in with the Kettu account your computer is signed in to, and reach it from any network.",
+      "title": "Sign in to use Tutti",
+      "intro": "Sign in with the Tutti account your computer is signed in to, and reach it from any network.",
       "button": "Sign in",
       "pairing": "After you sign in, adding this browser goes on.",
       "own": "On the computer’s own network you can also open the browser link from Add device, without an account.",
       "reasons": {
         "account-page": "This browser was signed out from your account page.",
-        "admin": "Kettu’s support team ended this browser’s sign-in.",
-        "disabled": "Your Kettu account is disabled. Contact hello@kettu.sh for help.",
+        "admin": "Tutti’s support team ended this browser’s sign-in.",
+        "disabled": "Your Tutti account is disabled. Contact hello@kettu.sh for help.",
         "reused": "A sign-in token was used twice, so this browser was signed out to protect your account.",
         "expired": "The sign-in expired. Sign in again to go on.",
         "invalid": "The sign-in is no longer valid, for example because the account was deleted."
       },
       "failures": {
-        "network": "Kettu couldn’t reach the account service. Check your connection, then try again.",
+        "network": "Tutti couldn’t reach the account service. Check your connection, then try again.",
         "service": "The account service couldn’t finish the sign-in. Try again.",
-        "disabled": "This Kettu account is disabled. Contact hello@kettu.sh for help.",
+        "disabled": "This Tutti account is disabled. Contact hello@kettu.sh for help.",
         "device-limit": "This account’s devices are full. Sign one out, then sign in again.",
         "timeout": "The sign-in wasn’t finished. Try again.",
         "local": "The sign-in didn’t finish. Try again."
@@ -317,10 +317,10 @@
     "account": "Signed in as {{email}}",
     "switchAccount": "Use another account",
     "problem": {
-      "host_offline": "{{name}} is not on the Kettu relay now: it may be off or asleep, Kettu may not be running, or it is signed out or not using the relay.",
-      "wrong_account": "{{name}} is signed in to another Kettu account than this browser.",
-      "other_account": "{{name}} belongs to another Kettu account. Sign in with that account to use it.",
-      "unreachable": "Kettu can’t reach its relay. Check this device’s connection.",
+      "host_offline": "{{name}} is not on the Tutti relay now: it may be off or asleep, Tutti may not be running, or it is signed out or not using the relay.",
+      "wrong_account": "{{name}} is signed in to another Tutti account than this browser.",
+      "other_account": "{{name}} belongs to another Tutti account. Sign in with that account to use it.",
+      "unreachable": "Tutti can’t reach its relay. Check this device’s connection.",
       "retry": "Try again"
     }
   }

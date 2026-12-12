@@ -17,7 +17,7 @@ export function SidebarHeadActions() {
   const visibleRight = right.filter((item) => !foldedSet.has(item))
 
   return (
-    <div className="kettu-side-head-actions">
+    <div className="tutti-side-head-actions">
       <ToolbarMoreButton folded={folded} />
       {visibleRight.map((item) => (
         <ToolbarItemButton key={item} item={item} side="right" />

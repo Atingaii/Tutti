@@ -120,17 +120,17 @@ function hasSessionTarget(sessionId: string | null): boolean {
 
 /**
  * Opens a link in the default browser, or in the session's browser (built-in or connected external
- * browser, falling back to the system browser when external is offline). Only reveals Kettu's
+ * browser, falling back to the system browser when external is offline). Only reveals Tutti's
  * built-in browser side panel or Bot browser drawer when the link opened in the built-in browser.
  */
 export function openLinkIn(url: string, destination: LinkDestination, sessionId: string | null) {
-  // Either place makes the site one opened from Kettu, which is not asked about as new again.
-  window.kettu.browser
+  // Either place makes the site one opened from Tutti, which is not asked about as new again.
+  window.tutti.browser
     .siteOpened(url)
     .catch((e: unknown) => console.warn(`Could not record the link's site: ${errorMessage(e)}`))
   if (destination === 'session' && !isWeb && sessionId && hasSessionTarget(sessionId)) {
     if (isDraftBrowserSession(sessionId)) {
-      void window.kettu.browser
+      void window.tutti.browser
         .openLink(sessionId, url)
         .then((where) => {
           if (where === 'builtin') toggleSidePane(sessionId, 'browser', true)
@@ -142,7 +142,7 @@ export function openLinkIn(url: string, destination: LinkDestination, sessionId:
     const summary = useSessionsStore.getState().byId[sessionId]
     if (summary?.origin === 'bot_main' && summary.bot?.botId) {
       const botId = summary.bot.botId
-      void window.kettu.browser
+      void window.tutti.browser
         .openLink(sessionId, url)
         .then((where) => {
           if (where !== 'builtin') return
@@ -159,7 +159,7 @@ export function openLinkIn(url: string, destination: LinkDestination, sessionId:
       window.open(url, '_blank', 'noreferrer')
       return
     }
-    void window.kettu.browser
+    void window.tutti.browser
       .openLink(sessionId, url)
       .then((where) => {
         if (where !== 'builtin') return

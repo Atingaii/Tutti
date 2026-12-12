@@ -4,7 +4,7 @@ import { updateOffer, type AgentUpdateOffer } from '@shared/agent-update-offer'
 
 export { updateOffer, type AgentUpdateOffer }
 
-/** How an update runs: the user's program's own command, or Kettu installing its package. */
+/** How an update runs: the user's program's own command, or Tutti installing its package. */
 export type AgentUpdateRoute = 'cli' | 'package'
 
 /** Why a request did not run when no failed task says why, as the agents store keeps it. */

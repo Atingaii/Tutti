@@ -105,7 +105,7 @@ export function SessionCard({
             className="flex min-w-0 items-center gap-1.5 text-hint text-tertiary"
           >
             <span
-              className="kettu-host-pill__icon"
+              className="tutti-host-pill__icon"
               data-logo={hostLogo ?? undefined}
               aria-hidden="true"
             >

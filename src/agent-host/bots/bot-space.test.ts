@@ -21,7 +21,7 @@ describe('BotStorage space', () => {
   let root: string
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(tmpdir(), 'kettu-bot-space-'))
+    tmpDir = await mkdtemp(path.join(tmpdir(), 'tutti-bot-space-'))
     storage = new BotStorage(tmpDir, () => {})
     root = await storage.ensureWorkspace(BOT)
   })

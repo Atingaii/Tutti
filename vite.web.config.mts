@@ -1,6 +1,6 @@
 // The web client's build: the renderer for a browser, with its own entry that reaches the host over
 // the encrypted channel, into out/web/. The remote host serves it on its direct port. With
-// `--mode hosted` it is the hosted build instead, into out/web-hosted/: signed in to a Kettu
+// `--mode hosted` it is the hosted build instead, into out/web-hosted/: signed in to a Tutti
 // account, it reaches the hosts through the relay. `KETTU_ACCOUNT_URL` and `KETTU_RELAY_URL` point
 // a development build of it at other copies of the services. With `--mode relay` it is the build a
 // relay the owner runs serves, into out/web-relay/: no account, the relay is the page's own origin.
@@ -29,7 +29,7 @@ import {
 
 const source = (file: string): string => fileURLToPath(new URL(file, import.meta.url))
 
-// The page says hello with the version of Kettu it ships with, as the desktop app does.
+// The page says hello with the version of Tutti it ships with, as the desktop app does.
 const { version } = JSON.parse(readFileSync(source('package.json'), 'utf8')) as { version: string }
 
 // The page links the renderer's sources above the root as `../src/`. A build resolves them as files,
@@ -80,7 +80,9 @@ export default defineConfig(({ mode }) => {
   const hosted = mode === 'hosted'
   const workspace = mode === 'workspace'
   const relay = mode === 'relay'
-  const webVersion = workspace ? (process.env.KETTU_DAEMON_BUILD_VERSION ?? version) : version
+  const webVersion = workspace
+    ? (process.env.TUTTI_DAEMON_BUILD_VERSION ?? process.env.KETTU_DAEMON_BUILD_VERSION ?? version)
+    : version
   const virtualFrames = hosted || relay || workspace
   const sameOrigin = relay || workspace
   return {
@@ -113,7 +115,6 @@ export default defineConfig(({ mode }) => {
             const icon = '/assets/tutti-83b92370.png'
             return html
               .replace('../src/web/main.tsx', '../src/web/workspace/entry.tsx')
-              .replace('<title>Kettu</title>', '<title>Tutti</title>')
               .replace(/<link rel="icon"[^>]+>\s*/g, '')
               .replace(
                 /<link rel="apple-touch-icon"[^>]+>/,

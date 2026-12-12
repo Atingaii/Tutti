@@ -1,6 +1,6 @@
 // Main's side of bringing sign-ins: asks the worker what the user's browsers hold, writes the
-// cookies of the chosen sites into Kettu's browser, keeps the record Settings lists, and offers
-// a site's sign-in when Kettu's browser lacks one.
+// cookies of the chosen sites into Tutti's browser, keeps the record Settings lists, and offers
+// a site's sign-in when Tutti's browser lacks one.
 
 import type {
   BroughtSite,
@@ -33,7 +33,7 @@ export interface SignInsDeps {
   run(request: Exclude<WorkerRequest, { op: 'cancel' }>): Promise<unknown>
   /** Stops a read that waits for the keychain. */
   cancel(): void
-  /** The cookies of Kettu's browser. */
+  /** The cookies of Tutti's browser. */
   jar: CookieJar
   store: BroughtStore
   /** The icon of a browser's app, as a PNG data URL. */
@@ -124,7 +124,7 @@ export class SignIns {
   }
 
   /**
-   * The brought sites Kettu's browser still has cookies for; one cleared with the browsing data, or
+   * The brought sites Tutti's browser still has cookies for; one cleared with the browsing data, or
    * signed out of everywhere, is forgotten.
    */
   async brought(): Promise<BroughtSite[]> {
@@ -140,7 +140,7 @@ export class SignIns {
     return sites.filter((site) => held.has(site.site))
   }
 
-  /** Signs Kettu's browser out of a site by deleting its cookies, and forgets it was brought. */
+  /** Signs Tutti's browser out of a site by deleting its cookies, and forgets it was brought. */
   async remove(site: string): Promise<void> {
     await removeSiteCookies(this.deps.jar, site)
     this.deps.store.remove(site)
@@ -148,7 +148,7 @@ export class SignIns {
   }
 
   /**
-   * The sign-in one of the user's browsers has for the site `url` is on, when Kettu's browser has
+   * The sign-in one of the user's browsers has for the site `url` is on, when Tutti's browser has
    * none there; null otherwise, and always for Google's.
    */
   async offer(url: string): Promise<SignInOffer | null> {

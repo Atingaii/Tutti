@@ -28,7 +28,7 @@ vi.mock('node:sqlite', async (original) => {
 const dirs: string[] = []
 
 function tempDir(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-sqlite-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-sqlite-'))
   dirs.push(dir)
   return dir
 }

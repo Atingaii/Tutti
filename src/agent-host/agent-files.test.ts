@@ -74,7 +74,7 @@ describe('AgentFiles', () => {
     )
 
   beforeEach(async () => {
-    home = await realpath(await mkdtemp(path.join(tmpdir(), 'kettu-agent-files-')))
+    home = await realpath(await mkdtemp(path.join(tmpdir(), 'tutti-agent-files-')))
     brain = path.join(home, '.gemini', 'antigravity-cli', 'brain')
     mine = path.join(brain, 'agy-1')
     theirs = path.join(brain, 'agy-2')
@@ -179,7 +179,7 @@ describe('AgentFiles', () => {
     expect(await code(service().read('s1', path.join(mine, 'other', 'plan.md')))).toBe('forbidden')
   })
 
-  it('refuses a session whose agent keeps no folder, and one Kettu does not hold', async () => {
+  it('refuses a session whose agent keeps no folder, and one Tutti does not hold', async () => {
     const file = path.join(mine, 'plan.md')
     expect(await code(service().read('cc', file))).toBe('forbidden')
     expect(await code(service().read('gone', file))).toBe('not_found')

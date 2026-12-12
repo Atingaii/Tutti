@@ -1,5 +1,5 @@
 import { McpInstalledHeaderActions, McpInstalledPage } from './mcp-server-page'
-// The Kettu Marketplace in the directory: what people published, at the Community trust level,
+// The Tutti Marketplace in the directory: what people published, at the Community trust level,
 // and the account's own Only me items. Their rows, install forms and listing, which install and
 // keep each item like the other sources' and offer the listing's newer version as an update; a
 // workflow added from it has the library's page instead.
@@ -119,7 +119,7 @@ function useCommunityListing(id: string, fresh = false) {
 }
 
 /**
- * The Community section's line while Kettu's services are off, the host is signed out, or a
+ * The Community section's line while Tutti's services are off, the host is signed out, or a
  * browser sign-in is waiting, with what gets it there on this computer.
  */
 export function CommunitySignedOut() {
@@ -193,7 +193,7 @@ export function CommunitySignedOut() {
   )
 }
 
-/** A listing of the Kettu Marketplace: what it is, who published it, and Install or its controls. */
+/** A listing of the Tutti Marketplace: what it is, who published it, and Install or its controls. */
 export function CommunityListingPage({
   id,
   tab,

@@ -1,6 +1,6 @@
-// OpenCode through its own server: Kettu starts one `opencode serve` for the agent, sends what
+// OpenCode through its own server: Tutti starts one `opencode serve` for the agent, sends what
 // the user does as HTTP requests, and reads every session's output from one event stream. The
-// stream carries live events only, so after it drops Kettu reads each open session's messages and
+// stream carries live events only, so after it drops Tutti reads each open session's messages and
 // waiting requests again before it goes on listening.
 
 import { stat } from 'node:fs/promises'
@@ -84,7 +84,7 @@ import {
 } from './server'
 
 const PENDING_EVENTS = 2_000
-/** Sessions Kettu closed: their late events are dropped, not kept for a later register. */
+/** Sessions Tutti closed: their late events are dropped, not kept for a later register. */
 const CLOSED_SESSIONS = 256
 /** How long a folder's models, agents and commands are taken as read. */
 const OFFER_TTL_MS = 60_000
@@ -113,7 +113,7 @@ const MESSAGE_PAGE = 100
 const ATTACH_BYTES = 5 * 1024 * 1024
 /** JSON-RPC's code for a resource that is not there, which the host reads as a session gone. */
 const NOT_FOUND = -32002
-/** The key of the instruction entry that holds Kettu's guide and memory. */
+/** The key of the instruction entry that holds Tutti's guide and memory. */
 const INSTRUCTIONS_KEY = 'kettu'
 const COMPACT = 'compact'
 const SESSION_ID = /^ses_[A-Za-z0-9]+$/
@@ -129,7 +129,7 @@ interface Turn {
   reject(error: Error): void
   tokens: TokenTotals | null
   models: Map<string, TokenTotals>
-  /** Started by OpenCode between Kettu's turns, as when a subagent's result came back. */
+  /** Started by OpenCode between Tutti's turns, as when a subagent's result came back. */
   own: boolean
   /** How the turn's last request ended, where that names why the turn stopped. */
   finish: string | null
@@ -140,7 +140,7 @@ interface Session {
   id: string
   cwd: string
   mapper: SessionMapper
-  /** The session a subagent runs under; null for one Kettu opened. */
+  /** The session a subagent runs under; null for one Tutti opened. */
   parentId: string | null
   chosen: Chosen
   turn: Turn | null
@@ -150,13 +150,13 @@ interface Session {
   stopping: boolean
   /** A prompt is on its way to OpenCode, which has not answered for it yet. */
   sending: boolean
-  /** Opened for Kettu itself: no thread shows it. */
+  /** Opened for Tutti itself: no thread shows it. */
   hidden: boolean
   /** Never made on the server: it only lists a folder's options. */
   listed: boolean
   /** The cards that wait for the user, by OpenCode's id of the request. */
   requests: Map<string, AbortController>
-  /** The replies of a turn Kettu collects instead of showing. */
+  /** The replies of a turn Tutti collects instead of showing. */
   collected: string[] | null
   /** The model of the request that runs, which its tokens are counted for. */
   stepModel: string | null
@@ -201,7 +201,7 @@ interface PromptFile {
   source?: { type: 'inline' }
 }
 
-/** A failed turn as Kettu's error, with OpenCode's own words. */
+/** A failed turn as Tutti's error, with OpenCode's own words. */
 export function turnError(error: StructuredError | undefined): Error {
   return new AgentRequestError(
     'agent_error',
@@ -226,7 +226,7 @@ function dataUrl(mimeType: string, base64: string): string {
 }
 
 /**
- * Kettu's prompt as the text and files OpenCode takes: images and embedded text inline, and a
+ * Tutti's prompt as the text and files OpenCode takes: images and embedded text inline, and a
  * linked file or folder by its address, which OpenCode reads itself. What it cannot attach, a
  * web address or a file too large to embed, is named in the text.
  */
@@ -315,7 +315,7 @@ export function parseCommand(text: string): { name: string; text: string } | nul
 
 /**
  * The OpenCode skill ids referenced as `/id` tokens in `text`, in order of first appearance.
- * Names already claimed by `/api/command` or Kettu's `compact` stay commands, not skills.
+ * Names already claimed by `/api/command` or Tutti's `compact` stay commands, not skills.
  */
 export function mentionedSkillIds(
   text: string,
@@ -350,7 +350,7 @@ export function mcpConfig(server: McpServer): Record<string, unknown> | null {
   }
 }
 
-/** The servers' paragraphs, Kettu's memory and the role, as a session's instructions take them. */
+/** The servers' paragraphs, Tutti's memory and the role, as a session's instructions take them. */
 function instructionsFor(options: SessionOptions): string | null {
   const parts = [
     ...(options.mcpServers ?? []).flatMap((server) =>
@@ -980,7 +980,7 @@ export class OpenCodeConnection implements AgentConnection {
     }
   }
 
-  /** OpenCode's commands, Kettu's `compact`, and OpenCode's skills, each name once. */
+  /** OpenCode's commands, Tutti's `compact`, and OpenCode's skills, each name once. */
   private commands(offer: Offer): SlashCommand[] {
     const listed = new Map<string, SlashCommand>()
     for (const command of offer.commands) {
@@ -1052,7 +1052,7 @@ export class OpenCodeConnection implements AgentConnection {
     }
   }
 
-  /** Gives a session what Kettu adds to it: its MCP servers, its instructions and its commands. */
+  /** Gives a session what Tutti adds to it: its MCP servers, its instructions and its commands. */
   private async attach(
     session: Session,
     options: SessionOptions,
@@ -1106,7 +1106,7 @@ export class OpenCodeConnection implements AgentConnection {
   }
 
   /**
-   * Puts Kettu's guide and memory into the session's own instructions, where they outlast a
+   * Puts Tutti's guide and memory into the session's own instructions, where they outlast a
    * compaction and leave the user's messages as written. A session whose instructions cannot
    * take them gets them ahead of its next prompt instead.
    */
@@ -1331,7 +1331,7 @@ export class OpenCodeConnection implements AgentConnection {
     await this.call('POST', route, { messageID, files })
   }
 
-  /** The nth user message holding the prompt's first line, for one whose id Kettu lacks. */
+  /** The nth user message holding the prompt's first line, for one whose id Tutti lacks. */
   private async promptMessage(sessionId: string, point: RewindPoint): Promise<string> {
     const line = point.text.trim()
     const same = (await this.messages(sessionId)).filter(
@@ -1433,7 +1433,7 @@ export class OpenCodeConnection implements AgentConnection {
     this.closedSession(sessionId)
   }
 
-  /** Notes a session Kettu closed, whose late events are dropped rather than kept. */
+  /** Notes a session Tutti closed, whose late events are dropped rather than kept. */
   private closedSession(sessionId: string): void {
     this.unregistered.add(sessionId)
     if (this.unregistered.size > CLOSED_SESSIONS) {
@@ -2125,7 +2125,7 @@ export class OpenCodeConnection implements AgentConnection {
     if (output) target.apply(output)
   }
 
-  /** A session OpenCode made under one Kettu has: a subagent's, which shows as its own session. */
+  /** A session OpenCode made under one Tutti has: a subagent's, which shows as its own session. */
   private created(data: EventData['session.created']): void {
     const parent = data.parentID ? this.sessions.get(data.parentID) : undefined
     if (!parent || parent.hidden || this.sessions.has(data.sessionID)) return

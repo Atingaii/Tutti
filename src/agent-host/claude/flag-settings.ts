@@ -7,7 +7,7 @@ import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { FlagSettings, McpServerConfig } from './sdk'
 
-/** The folder of the files in Kettu's data, which the host empties as it starts. */
+/** The folder of the files in Tutti's data, which the host empties as it starts. */
 export function flagSettingsFolder(userDataPath: string): string {
   return path.join(userDataPath, 'claude-settings')
 }

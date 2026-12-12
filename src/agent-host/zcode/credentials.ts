@@ -49,7 +49,7 @@ export type ZCodeAuthProvider = 'zai' | 'bigmodel' | 'zai_cn' | 'api_key' | 'per
 
 export type ZCodeEncryptionSource = 'os' | 'env' | 'legacy' | 'none'
 
-/** Kettu 侧保存的 ZCode 非敏感账号元数据缓存（不含任何令牌或密文）。 */
+/** Tutti 侧保存的 ZCode 非敏感账号元数据缓存（不含任何令牌或密文）。 */
 export interface ZCodeAccountCache {
   version: 1
   provider: 'zai' | 'bigmodel'
@@ -161,7 +161,7 @@ export function zcodeProviderConfigFile(env: Env, home: string, platform: Platfo
   return p.join(zcodeDataBaseDir(env, home, platform), '.zcode', 'v2', 'provider_config.json')
 }
 
-/** 解析 Kettu 侧保存的 ZCode 账号元数据缓存路径（按凭据文件路径哈希隔离，不写入 ~/.zcode）。 */
+/** 解析 Tutti 侧保存的 ZCode 账号元数据缓存路径（按凭据文件路径哈希隔离，不写入 ~/.zcode）。 */
 export function zcodeAccountCacheFile(
   kettuDir: string,
   credentialsFile: string,
@@ -226,7 +226,7 @@ export function applyZCodeEnvCompat(env: Env, platform: Platform): Env {
 }
 
 /**
- * 为 Kettu 托管的独立 ZCode 实例目录排他初始化受管私有密钥文件 `<dir>/.zcode/v2/credential-secret`：
+ * 为 Tutti 托管的独立 ZCode 实例目录排他初始化受管私有密钥文件 `<dir>/.zcode/v2/credential-secret`：
  * - 仅对独立隔离目录生效，绝不修改用户默认 ~/.zcode/v2；
  * - 若目录已绑定 OS 钥匙串（存在 credential-source 或密文含 enc:v2:os:）或已显式配置密钥环境变量，则跳过；
  * - 若尚无 credential-secret，以 0600 权限原子排他写入 43 字节高熵随机密钥（满足 ZCode 32~4096 字节契约）。
@@ -282,7 +282,7 @@ export async function ensureZCodeIsolatedSecret(input: {
   }
 }
 
-/** 读取 Kettu 侧保存的 ZCode 非敏感账号元数据缓存。 */
+/** 读取 Tutti 侧保存的 ZCode 非敏感账号元数据缓存。 */
 export async function readZCodeAccountCache(file: string): Promise<ZCodeAccountCache | null> {
   try {
     const raw = await readFile(file, 'utf8')
@@ -304,7 +304,7 @@ export async function readZCodeAccountCache(file: string): Promise<ZCodeAccountC
   }
 }
 
-/** 原子写入 Kettu 侧保存的 ZCode 非敏感账号元数据缓存。 */
+/** 原子写入 Tutti 侧保存的 ZCode 非敏感账号元数据缓存。 */
 export async function writeZCodeAccountCache(
   file: string,
   cache: ZCodeAccountCache,
@@ -322,7 +322,7 @@ export async function writeZCodeAccountCache(
   }
 }
 
-/** 清理 Kettu 侧保存的 ZCode 账号元数据缓存。 */
+/** 清理 Tutti 侧保存的 ZCode 账号元数据缓存。 */
 export async function clearZCodeAccountCache(file: string): Promise<void> {
   await rm(file, { force: true }).catch(() => {})
 }
@@ -443,7 +443,7 @@ export function zcodeProviderLabel(
  * 零解密探测 ZCode 当前登录状态与凭据特征：
  * - 不触碰操作系统钥匙串，不解密任何密文；
  * - 通过凭据键名精准区分 Z.AI / BigModel / 桌面中国区 zai_cn / Coding Plan API Key / 个人 Provider；
- * - 通过比对 oauth:session_revision 密文摘要判断 Kettu 缓存的账号邮箱是否仍然属于当前会话。
+ * - 通过比对 oauth:session_revision 密文摘要判断 Tutti 缓存的账号邮箱是否仍然属于当前会话。
  */
 export async function inspectZCodeSignIn(input: {
   env: Env

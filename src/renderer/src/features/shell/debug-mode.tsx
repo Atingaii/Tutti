@@ -52,7 +52,7 @@ export function DebugMarker() {
 
 /**
  * The confirmation before restarting in debug mode, which says what the ports let others do; from
- * Settings, or when Kettu was started again with `--debug`.
+ * Settings, or when Tutti was started again with `--debug`.
  */
 export function DebugRestartDialog() {
   const { t } = useTranslation(['settings', 'common'])
@@ -60,7 +60,7 @@ export function DebugRestartDialog() {
   const [error, setError] = useState<string | null>(null)
   const restart = () => {
     setError(null)
-    window.kettu.debug.restart(true).then(
+    window.tutti.debug.restart(true).then(
       () => confirmDebugRestart(false),
       (e: unknown) => setError(errorMessage(e)),
     )

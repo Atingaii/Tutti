@@ -1,5 +1,5 @@
 // Root sandbox detection for Claude Code inside AgentManager: verifies that IS_SANDBOX=1
-// coming from either the login shell environment or Kettu's per-agent launchEnv unlocks
+// coming from either the login shell environment or Tutti's per-agent launchEnv unlocks
 // Full access and preserves bypassPermissions as the default mode.
 
 import { mkdir, writeFile } from 'node:fs/promises'

@@ -1,4 +1,4 @@
-// Listing the signed-in account's online computers from the Kettu relays and running one-click
+// Listing the signed-in account's online computers from the Tutti relays and running one-click
 // Noise IK discovery pairing with six-digit code confirmation in the hosted web client.
 // Imports nothing of Node.js.
 
@@ -104,7 +104,7 @@ export interface ListAccountHostsOptions {
   allowed(urls: string[]): string[]
   /** Computers already paired in this browser for the signed-in account. */
   paired: readonly HostedHost[]
-  /** Signed-in Kettu account id, used to ignore hosts folded under another account. */
+  /** Signed-in Tutti account id, used to ignore hosts folded under another account. */
   accountId: string
   /** Whether the account is still signed in when `token()` returns null (e.g. offline). */
   isSignedIn?(): boolean
@@ -205,7 +205,7 @@ async function fetchRelayJsonDefault(
 }
 
 /**
- * Fetches online computers of the signed-in account across the allowed Kettu relays, merges
+ * Fetches online computers of the signed-in account across the allowed Tutti relays, merges
  * duplicate entries by relay id, and filters out computers already paired in this browser.
  */
 export async function listAccountHosts(

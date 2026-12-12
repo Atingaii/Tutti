@@ -1,4 +1,4 @@
-# The Kettu daemon in a container, built from the package of a published release:
+# The Tutti daemon in a container, built from the package of a published release:
 #
 #   docker build --build-arg VERSION=0.1.6 -f tools/daemon/Dockerfile tools/daemon
 #

@@ -106,7 +106,7 @@ export interface IslandBridgeDeps {
   openRemotes(): string[]
   /** Brings the window forward at a session or a task, at New session, or as it is for null. */
   open(target: IslandTarget | null): void
-  /** Kettu's update now, for its notice. */
+  /** Tutti's update now, for its notice. */
   updateStatus(): UpdateStatus | null
   /** Plan limit percentage display mode; defaults to `'used'` when omitted. */
   limitView?: () => LimitView
@@ -332,7 +332,7 @@ export class IslandBridge {
 
   /**
    * What the host told main needs the user: the island pops it out unless a window in front shows
-   * that session already, so a session that ends behind another one in Kettu still says so.
+   * that session already, so a session that ends behind another one in Tutti still says so.
    */
   attention(message: HostAttention, hostKey = LOCAL): void {
     if (this.phase !== 'running' || !attentionTarget(message)) return
@@ -394,13 +394,13 @@ export class IslandBridge {
     })
   }
 
-  /** Kettu's update changed: its notice follows. */
+  /** Tutti's update changed: its notice follows. */
   updatesChanged(): void {
     this.changed()
   }
 
   /**
-   * Kettu's update, downloaded or waiting for a step of the user's, pops out once; false when the
+   * Tutti's update, downloaded or waiting for a step of the user's, pops out once; false when the
    * island is not running or its switch is off, so a notification may say it instead.
    */
   updatePopped(ready: boolean, words: { title: string; body: string }): boolean {
@@ -416,7 +416,7 @@ export class IslandBridge {
     return true
   }
 
-  /** Kettu quits: the helper is told to leave and ended if it stays. */
+  /** Tutti quits: the helper is told to leave and ended if it stays. */
   quit(): void {
     this.windowShown = false
     this.stop()
@@ -673,7 +673,7 @@ export class IslandBridge {
       this.readyTimer = null
       if (message.protocol !== ISLAND_PROTOCOL) {
         this.deps.log.error(
-          `The island speaks protocol ${message.protocol}, Kettu ${ISLAND_PROTOCOL}; it stays off`,
+          `The island speaks protocol ${message.protocol}, Tutti ${ISLAND_PROTOCOL}; it stays off`,
         )
         this.fail('protocol')
         return

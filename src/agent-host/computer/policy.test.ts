@@ -44,10 +44,10 @@ describe('appIdentity', () => {
 describe('blockedApp', () => {
   const app = (id: string, name = id) => ({ id, name })
 
-  it('blocks Kettu by its process and its identity', () => {
+  it('blocks Tutti by its process and its identity', () => {
     expect(blockedApp(app('com.github.electron', 'Electron'), 100, self)).toBe('kettu')
-    expect(blockedApp(app('sh.kettu.app', 'Kettu'), 5, self)).toBe('kettu')
-    expect(blockedApp(app('kettu.exe', 'Kettu'), 5, self)).toBe('kettu')
+    expect(blockedApp(app('sh.kettu.app', 'Tutti'), 5, self)).toBe('kettu')
+    expect(blockedApp(app('kettu.exe', 'Tutti'), 5, self)).toBe('kettu')
   })
 
   it.each([
@@ -111,7 +111,7 @@ describe('refused shortcuts', () => {
 describe('refused menu items', () => {
   it.each([
     [['TextEdit', 'Quit TextEdit']],
-    [['Apple', 'Log Out Kettu…']],
+    [['Apple', 'Log Out Tutti…']],
     [['Finder', 'Empty Trash...']],
     [['Apple', 'Force Quit…']],
     [['Apple', 'Shut Down…']],

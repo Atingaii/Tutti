@@ -1,4 +1,4 @@
-// How Kettu reads OpenCode's server: its address, its errors and its event stream.
+// How Tutti reads OpenCode's server: its address, its errors and its event stream.
 
 import { describe, expect, it } from 'vitest'
 import { ServerError, SseParser, httpApi, listeningUrl, locationQuery } from './server'

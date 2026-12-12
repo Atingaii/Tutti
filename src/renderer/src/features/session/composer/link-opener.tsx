@@ -11,7 +11,7 @@ export function useLinkOpener(sessionId: string | null | undefined): {
   dialog: ReactNode
 } {
   const session = sessionId ?? null
-  // Whether a site was opened before reads the icons Kettu's browser recorded.
+  // Whether a site was opened before reads the icons Tutti's browser recorded.
   useEffect(loadSiteIcons, [])
   const open = (url: string) => {
     openSessionLink(url, session)

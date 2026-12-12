@@ -113,7 +113,7 @@ function parseCachedEntry(raw: unknown, maxBodyBytes: number): CachedReleaseNote
 }
 
 /**
- * Bounded LRU persistent cache for per-version release notes stored in Kettu's userData directory.
+ * Bounded LRU persistent cache for per-version release notes stored in Tutti's userData directory.
  * Survives app restarts (including immediately after installing an update) and tolerates missing
  * or corrupt cache files cleanly.
  */

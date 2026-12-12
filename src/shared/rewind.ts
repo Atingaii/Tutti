@@ -7,7 +7,7 @@ type Thread = Pick<ThreadState, 'order' | 'byId'>
 
 /**
  * A message the user sent as a turn of its own: not one steered into a running turn, nor one
- * another session's agent, Kettu or a card's answer wrote.
+ * another session's agent, Tutti or a card's answer wrote.
  */
 export function isOwnPrompt(entry: ThreadEntry | undefined): entry is UserEntry {
   return (

@@ -77,7 +77,7 @@ export interface PageSelection {
   box?: PageBox
   /** True when the page runtime observed a script modifying this element's text or children. */
   scriptedText?: boolean
-  /** Newline-normalized DOM textContent summary for text-only elements, before any Kettu preview. */
+  /** Newline-normalized DOM textContent summary for text-only elements, before any Tutti preview. */
   domText?: DomTextSummary
   /** Artifact version the page was served from, when known. */
   version?: number
@@ -660,7 +660,7 @@ export function noCapability(message: { id: string; kind: string }): RuntimeAnsw
     v: RUNTIME_VERSION,
     id: message.id,
     ok: false,
-    error: { code: 'unsupported', message: 'Kettu offers no such capability here' },
+    error: { code: 'unsupported', message: 'Tutti offers no such capability here' },
   }
 }
 

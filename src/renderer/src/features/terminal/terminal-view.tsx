@@ -167,7 +167,7 @@ export function TerminalView({
     observer.observe(el)
     // The side panel marks its glide while it opens or closes, and no fit happens until it ends.
     const inSidePanel = el.closest('[data-side-panel]') !== null
-    const area = inSidePanel ? el.closest('.kettu-pane-area') : null
+    const area = inSidePanel ? el.closest('.tutti-pane-area') : null
     const glide = new MutationObserver(() => fitNow(instance))
     if (area) glide.observe(area, { attributes: true, attributeFilter: ['data-glide'] })
     return () => {

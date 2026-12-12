@@ -158,8 +158,8 @@
     },
     "openAtLogin": {
       "name": "登录时打开",
-      "description": "定时任务只在 Kettu 打开时运行。",
-      "approval": "请在“系统设置”>“通用”>“登录项”中允许 Kettu。",
+      "description": "定时任务只在 Tutti 打开时运行。",
+      "approval": "请在“系统设置”>“通用”>“登录项”中允许 Tutti。",
       "unavailable": "仅在已安装的应用中可用。",
       "keywords": "登录 启动 开机 定时任务 login startup launch routine"
     },
@@ -167,9 +167,9 @@
       "nameMac": "显示菜单栏图标",
       "nameWindows": "显示通知区域图标",
       "nameLinux": "显示系统托盘图标",
-      "descriptionMac": "在系统菜单栏中显示 Kettu 图标和快捷面板。关闭后会移除图标，仍可从程序坞打开 Kettu。",
-      "descriptionWindows": "在通知区域中显示 Kettu 图标。关闭后会移除图标；在后台运行时，再次打开 Kettu 即可恢复窗口。",
-      "descriptionLinux": "在系统托盘中显示 Kettu 图标。关闭后会移除图标；在后台运行时，再次打开 Kettu 即可恢复窗口。",
+      "descriptionMac": "在系统菜单栏中显示 Tutti 图标和快捷面板。关闭后会移除图标，仍可从程序坞打开 Tutti。",
+      "descriptionWindows": "在通知区域中显示 Tutti 图标。关闭后会移除图标；在后台运行时，再次打开 Tutti 即可恢复窗口。",
+      "descriptionLinux": "在系统托盘中显示 Tutti 图标。关闭后会移除图标；在后台运行时，再次打开 Tutti 即可恢复窗口。",
       "keywords": "菜单栏 托盘 系统托盘 通知区域 状态栏 图标 隐藏 移除 显示 menu bar tray icon"
     },
     "outlineSummaries": {
@@ -217,22 +217,22 @@
       "keywords": "网页 链接 预览 自动 卡片 封面 元数据 隐私 web link preview previews open graph og card"
     },
     "cloud": {
-      "name": "使用 Kettu 云服务",
-      "note": "Kettu 运行的服务，用一个免费的 Kettu 账号：在任何地方连回这台电脑的中继、iPhone 通知、网页版、发布到 Kettu 和问题报告。",
-      "keywords": "Kettu 云服务 账号 登录 中继 推送 通知 网页版 分享 发布 问题报告 本地 自建 kettu cloud account relay push web sharing local self-hosted",
+      "name": "使用 Tutti 云服务",
+      "note": "Tutti 运行的服务，用一个免费的 Tutti 账号：在任何地方连回这台电脑的中继、iPhone 通知、网页版、发布到 Tutti 和问题报告。",
+      "keywords": "Tutti 云服务 账号 登录 中继 推送 通知 网页版 分享 发布 问题报告 本地 自建 kettu cloud account relay push web sharing local self-hosted",
       "signedIn": "已登录 {{email}}。",
       "signedOut": "还没登录。",
-      "off": "已关闭：不连 Kettu 的服务器，设备经你自己的网络连这台电脑，产物发布到你自己的 Cloudflare。",
-      "offTitle": "关闭 Kettu 云服务？",
+      "off": "已关闭：不连 Tutti 的服务器，设备经你自己的网络连这台电脑，产物发布到你自己的 Cloudflare。",
+      "offTitle": "关闭 Tutti 云服务？",
       "offBody": "这台电脑上的功能都照常。",
       "offSignOut": "会在这台电脑上退出 {{email}}。",
       "offDevices": "设备只能经你自己的网络连这台电脑：Wi-Fi、Tailscale 或 SSH。",
-      "offSharing": "新的产物不再发布到 Kettu，已经发布的页面留在线上，到 kettu.sh 取消发布。",
+      "offSharing": "新的产物不再发布到 Tutti，已经发布的页面留在线上，到 kettu.sh 取消发布。",
       "offConfirm": "关闭"
     },
     "others": {
       "name": "其他连接",
-      "description": "不归 Kettu 云服务管，开关都照常：",
+      "description": "不归 Tutti 云服务管，开关都照常：",
       "keywords": "网络 连接 更新 主题 安装 网站图标 服务商 network connections github npm google updates themes",
       "items": {
         "updates": {
@@ -261,7 +261,7 @@
       "menuBar": "菜单栏",
       "notificationArea": "通知区域",
       "systemTray": "系统托盘",
-      "cloud": "Kettu 云服务"
+      "cloud": "Tutti 云服务"
     }
   },
   "conversation": {
@@ -344,7 +344,7 @@
       "remove": "移除…",
       "install": "安装文件…",
       "moreThemes": "更多主题",
-      "moreDescription": "来自 Kettu 主题库，或一个 .json 文件。",
+      "moreDescription": "来自 Tutti 主题库，或一个 .json 文件。",
       "lowContrast": "对比度不足",
       "contrastPair": "{{mode}}：{{fg}} 在 {{bg}} 上，{{ratio}}:1",
       "contrastMore": "另有 {{count}} 处",
@@ -357,17 +357,17 @@
       "replaceDescription": "已安装的文件会被“{{name}}”替换。",
       "replace": "替换",
       "removeTitle": "移除主题“{{name}}”？",
-      "removeDescription": "已安装的文件会被删除。如果正在使用它，将改用 Kettu 主题。",
+      "removeDescription": "已安装的文件会被删除。如果正在使用它，将改用 Tutti 主题。",
       "removeConfirm": "移除",
       "removed": "已移除主题“{{name}}”",
       "loadFailed": "主题“{{id}}”无法加载",
-      "loadFailedDescription": "已改用 Kettu 主题：{{reason}}。",
-      "useBuiltIn": "使用 Kettu",
+      "loadFailedDescription": "已改用 Tutti 主题：{{reason}}。",
+      "useBuiltIn": "使用 Tutti",
       "errors": {
         "too-large": "文件超过 256 KB",
         "not-json": "不是 JSON 文件",
-        "not-theme": "不是 Kettu 主题",
-        "newer-format": "需要更新版本的 Kettu",
+        "not-theme": "不是 Tutti 主题",
+        "newer-format": "需要更新版本的 Tutti",
         "reserved-name": "名称与内置主题相同",
         "missing-variant": "缺少 {{variant}} 变体",
         "invalid-field": "{{path}} 无效",
@@ -381,7 +381,7 @@
     "catalog": {
       "browse": "浏览",
       "title": "浏览主题",
-      "description": "来自 GitHub 上的 Kettu 主题库。安装后立即应用。",
+      "description": "来自 GitHub 上的 Tutti 主题库。安装后立即应用。",
       "search": "搜索主题",
       "byline": "{{author}} · {{license}}",
       "install": "安装",
@@ -397,7 +397,7 @@
       "errors": {
         "unreachable": "无法连接主题库。请检查网络或代理后重试。",
         "invalid": "无法读取主题库。",
-        "newer-format": "主题库需要更新版本的 Kettu。"
+        "newer-format": "主题库需要更新版本的 Tutti。"
       },
       "done": "完成"
     },
@@ -410,16 +410,16 @@
     },
     "appIcon": {
       "name": "应用图标",
-      "description": "显示在程序坞和 Kettu 应用内。",
-      "descriptionWindows": "显示在任务栏、窗口和 Kettu 应用内。",
-      "descriptionLinux": "显示在任务栏、窗口和 Kettu 应用内。",
+      "description": "显示在程序坞和 Tutti 应用内。",
+      "descriptionWindows": "显示在任务栏、窗口和 Tutti 应用内。",
+      "descriptionLinux": "显示在任务栏、窗口和 Tutti 应用内。",
       "keywords": "应用图标 图标 程序坞 任务栏 窗口 标志 app icon dock taskbar kettu 墨黑 素纸 扁平橙 叠纸黑 叠纸白 折纸 origami 暖杏 雪夜 松青 靛蓝 玫红",
       "groups": {
         "classic": "经典",
         "origami": "折纸"
       },
       "options": {
-        "kettu": "Kettu",
+        "kettu": "Tutti",
         "ink": "墨黑",
         "paper": "素纸",
         "orange-flat": "扁平橙",
@@ -561,7 +561,7 @@
     },
     "alwaysOnTop": {
       "name": "窗口置顶",
-      "description": "让 Kettu 主窗口始终悬浮在其他应用之上。按 {{shortcut}} 可随时切换。",
+      "description": "让 Tutti 主窗口始终悬浮在其他应用之上。按 {{shortcut}} 可随时切换。",
       "keywords": "窗口置顶 置顶 悬浮 固定 顶层 图钉 always on top pin float window topmost"
     },
     "sidebarHover": {
@@ -659,7 +659,7 @@
         "proseLabel": "回复",
         "prose": "The quick fox 2026 — 回复正文与 English 123 混排效果。",
         "codeLabel": "代码",
-        "code": "const font = \"Kettu\"; // 代码注释 0123 !== => {}"
+        "code": "const font = \"Tutti\"; // 代码注释 0123 !== => {}"
       },
       "ui": {
         "name": "界面字体",
@@ -785,7 +785,7 @@
       "description": "会话出错或智能体停止。"
     },
     "updates": {
-      "name": "Kettu 更新",
+      "name": "Tutti 更新",
       "description": "新版本下载好了，或者要你动手更新。每个版本只提醒一次。",
       "keywords": "更新 版本 升级 update"
     },
@@ -802,9 +802,9 @@
         "name": "提示音触发时机",
         "description": "默认仅在后台时播放，也可设为始终播放。",
         "background": "仅后台时触发",
-        "backgroundHint": "仅在没有 Kettu 窗口位于前台时播放。",
+        "backgroundHint": "仅在没有 Tutti 窗口位于前台时播放。",
         "always": "始终播放",
-        "alwaysHint": "Kettu 位于前台时也播放提示音。"
+        "alwaysHint": "Tutti 位于前台时也播放提示音。"
       },
       "scenarios": {
         "approval": "需要审批 / 弹窗确认",
@@ -857,7 +857,7 @@
       },
       "failed": {
         "crashed": "灵动岛一分钟内连续退出了三次，已经停下。系统通知照旧。",
-        "protocol": "这个版本的灵动岛和 Kettu 对不上。系统通知照旧。",
+        "protocol": "这个版本的灵动岛和 Tutti 对不上。系统通知照旧。",
         "missing": "这个版本没有带灵动岛。系统通知照旧。",
         "untrusted": "灵动岛二进制签名校验未通过，已拒绝运行。系统通知照旧。"
       }
@@ -868,7 +868,7 @@
       "none": "还没选要发的通知",
       "open": "打开 {{plugin}}，它发到 {{channel}}"
     },
-    "footer": "只在没有 Kettu 窗口位于前台时显示。窗口在前台时，你没在看的会话结束一轮或需要你时，在窗口里提示。",
+    "footer": "只在没有 Tutti 窗口位于前台时显示。窗口在前台时，你没在看的会话结束一轮或需要你时，在窗口里提示。",
     "groups": {
       "preview": "预览",
       "when": "提醒我",
@@ -884,7 +884,7 @@
     "footerWeb": "只在这个页面不在前台时显示。页面在前台时，你没在看的会话结束一轮或需要你时，在页面里提示。"
   },
   "account": {
-    "name": "Kettu 账号",
+    "name": "Tutti 账号",
     "description": "未登录。登录会打开浏览器。",
     "keywords": "账号 登录 退出登录 注销 kettu 云服务 个人资料 邮箱",
     "signIn": "登录",
@@ -902,19 +902,19 @@
     },
     "reasons": {
       "account-page": "这台电脑已在账号页面上被退出登录。",
-      "admin": "Kettu 支持团队结束了这台电脑上的登录。",
-      "disabled": "你的 Kettu 账号已被停用。如需帮助，请联系 hello@kettu.sh。",
-      "reused": "登录凭据被使用了两次，为保护你的账号，Kettu 已退出登录。",
+      "admin": "Tutti 支持团队结束了这台电脑上的登录。",
+      "disabled": "你的 Tutti 账号已被停用。如需帮助，请联系 hello@kettu.sh。",
+      "reused": "登录凭据被使用了两次，为保护你的账号，Tutti 已退出登录。",
       "expired": "登录已过期，请重新登录。",
       "invalid": "登录已失效，比如账号已被删除。"
     },
     "failures": {
       "timeout": "10 分钟内没有在浏览器中完成登录。",
-      "network": "Kettu 连不上账号服务。请检查网络或代理后重试。",
+      "network": "Tutti 连不上账号服务。请检查网络或代理后重试。",
       "service": "账号服务没能完成登录，请重试。",
-      "disabled": "这个 Kettu 账号已被停用。如需帮助，请联系 hello@kettu.sh。",
+      "disabled": "这个 Tutti 账号已被停用。如需帮助，请联系 hello@kettu.sh。",
       "device-limit": "这个账号的设备已满。请先在官网登出一台，再重新登录。",
-      "local": "Kettu 没能在浏览器中打开登录页面。"
+      "local": "Tutti 没能在浏览器中打开登录页面。"
     },
     "plainText": "此系统没有钥匙串，登录信息会以不加密的方式保存。",
     "plan": {
@@ -931,7 +931,7 @@
     },
     "storage": {
       "name": "云端存储",
-      "description": "账号放在 Kettu 上的东西，比如发布的产物。",
+      "description": "账号放在 Tutti 上的东西，比如发布的产物。",
       "keywords": "存储 空间 容量 云端 产物 artifact 发布",
       "used": "{{used}} / {{limit}}"
     },
@@ -953,11 +953,11 @@
       "paused": "已暂停",
       "canceled": "已结束"
     },
-    "note": "会话、智能体以及在你自己网络上的远程访问都无需账号。登录后可以用 Kettu 的云服务：中继、把产物发布到 Kettu、提交问题报告。",
+    "note": "会话、智能体以及在你自己网络上的远程访问都无需账号。登录后可以用 Tutti 的云服务：中继、把产物发布到 Tutti、提交问题报告。",
     "clear": {
       "button": "退出并清除…",
       "title": "退出登录并清除这个浏览器里的数据？",
-      "body": "连着的电脑会先把这个浏览器移除，然后退出登录，删掉 Kettu 存在这个浏览器里的一切：设备密钥、电脑列表、草稿和设置。以后在这里再用 Kettu 要重新配对。在不是自己的电脑上用时选这个。",
+      "body": "连着的电脑会先把这个浏览器移除，然后退出登录，删掉 Tutti 存在这个浏览器里的一切：设备密钥、电脑列表、草稿和设置。以后在这里再用 Tutti 要重新配对。在不是自己的电脑上用时选这个。",
       "confirm": "退出并清除"
     }
   },
@@ -966,18 +966,18 @@
       "defaultName": "默认浏览器",
       "defaultDescription": "新建会话默认内置浏览器，会话内可随时切至桌面浏览器。",
       "connectionName": "桌面浏览器连接",
-      "connectionDescription": "通过官方 Kettu 桌面浏览器扩展（Native Messaging）或 Chrome 144+ 免插件远程调试直连。",
+      "connectionDescription": "通过官方 Tutti 桌面浏览器扩展（Native Messaging）或 Chrome 144+ 免插件远程调试直连。",
       "keywords": "浏览器 引擎 外部 chrome edge brave arc 扩展 下载 安装 官网 直连 远程调试 cdp native messaging",
-      "warning": "允许新会话中的智能体直接操作你的桌面浏览器，而非隔离的 Kettu 内置浏览器。",
+      "warning": "允许新会话中的智能体直接操作你的桌面浏览器，而非隔离的 Tutti 内置浏览器。",
       "modes": {
-        "builtin": "Kettu 内置",
+        "builtin": "Tutti 内置",
         "extension": "桌面扩展",
         "autoconnect": "Chrome 直连"
       },
-      "extensionDownloadTitle": "Kettu 浏览器扩展",
+      "extensionDownloadTitle": "Tutti 浏览器扩展",
       "extensionDownloadHint": "前往官网下载 Chrome / Edge 官方扩展包并查看安装步骤。",
       "extensionDownloadConnectedHint": "前往官网获取最新扩展包、在其他浏览器安装或查看使用指南。",
-      "extensionDownloadAutoconnectHint": "需要橙色 Kettu 标签组或 Edge 支持？前往官网下载官方扩展包并查看安装步骤。",
+      "extensionDownloadAutoconnectHint": "需要橙色 Tutti 标签组或 Edge 支持？前往官网下载官方扩展包并查看安装步骤。",
       "downloadExtension": "下载扩展",
       "extensionSetupGuide": "安装指南",
       "defaultExternalTarget": "默认外部目标",
@@ -991,7 +991,7 @@
       "nativeHostMissing": "尚未注册 Native Messaging 宿主",
       "registerHost": "注册宿主",
       "registeringHost": "正在注册…",
-      "extensionNotConnected": "在 Chrome 或 Edge 中启用 Kettu 浏览器扩展即可自动连接。",
+      "extensionNotConnected": "在 Chrome 或 Edge 中启用 Tutti 浏览器扩展即可自动连接。",
       "unpackedHint": "开发调试：可在 chrome://extensions 或 edge://extensions 开启开发者模式并加载 browser-extension/dist 目录。",
       "notOpen": "未连接",
       "registeredWaiting": "Native Messaging 已注册 · 扩展未连接",
@@ -1018,7 +1018,7 @@
         "protocolError": "Chrome 远程调试握手失败。请确认已升级至 Chrome 144+ 并重新开启远程调试。",
         "unknown": "无法连接到 Chrome：{{detail}}"
       },
-      "extensionComingSoon": "官方 Chrome / Edge 扩展（Native Messaging + 橙色 Kettu 标签组）即将上线；现在可直接使用上方 Chrome 免插件直连。",
+      "extensionComingSoon": "官方 Chrome / Edge 扩展（Native Messaging + 橙色 Tutti 标签组）即将上线；现在可直接使用上方 Chrome 免插件直连。",
       "detectedBrowsers": "检测到的本机 Chromium 浏览器",
       "portReady": "远程调试已开启",
       "installed": "已安装",
@@ -1027,7 +1027,7 @@
     },
     "externalSafety": {
       "isolateTabs": {
-        "name": "仅访问 Kettu 标签组与我共享的标签",
+        "name": "仅访问 Tutti 标签组与我共享的标签",
         "description": "默认不向智能体列出或读取你桌面浏览器中的其他私人标签与网址。",
         "keywords": "外部浏览器 标签 隐私 隔离 共享 私人 chrome",
         "warning": "允许智能体列出你桌面 Chrome 中打开的全部标签（操作前仍会询问许可）。"
@@ -1049,14 +1049,14 @@
       "button": "带来登录…",
       "from": "来自 {{browser}} · {{profile}} · {{date}}",
       "remove": "移除",
-      "removed": "Kettu 的浏览器已退出 {{site}}",
+      "removed": "Tutti 的浏览器已退出 {{site}}",
       "removeFailed": "无法移除 {{site}}：{{reason}}",
       "showAll": "显示全部 {{count}} 个网站",
       "showFewer": "收起"
     },
     "clearData": {
       "name": "清除浏览数据",
-      "description": "Kettu 浏览器的登录、cookie、存储和缓存，包括从其他浏览器带来的。",
+      "description": "Tutti 浏览器的登录、cookie、存储和缓存，包括从其他浏览器带来的。",
       "keywords": "browser cookies cache storage site data privacy 浏览器 Cookie 缓存 数据",
       "button": "清除…",
       "dialogTitle": "清除浏览数据？",
@@ -1075,8 +1075,8 @@
     },
     "proxy": {
       "name": "代理",
-      "description": "仅作用于 Kettu 内置浏览器，不影响智能体、npx 和更新。",
-      "catalogDescription": "独立设置 Kettu 内置浏览器代理，不影响智能体、npx 与更新。可设为 \"follow\"（跟随全局）、\"direct\"（不使用代理）或自定义代理 URL（如 http://127.0.0.1:8899）。",
+      "description": "仅作用于 Tutti 内置浏览器，不影响智能体、npx 和更新。",
+      "catalogDescription": "独立设置 Tutti 内置浏览器代理，不影响智能体、npx 与更新。可设为 \"follow\"（跟随全局）、\"direct\"（不使用代理）或自定义代理 URL（如 http://127.0.0.1:8899）。",
       "keywords": "代理 网络 浏览器 内置浏览器 抓包 直连 whistle charles mitmproxy proxy http https socks5 network direct bypass",
       "follow": "跟随全局",
       "direct": "不使用代理",
@@ -1154,7 +1154,7 @@
       },
       "readOnlyHostLine": "由主机 {{host}} 本机控制，当前状态：{{state}}",
       "readOnlyGenericLine": "由对应主机本机控制，当前状态：{{state}}",
-      "readOnlyBanner": "更新该主机上的 Kettu 后，即可在此直接远程管理端口隧道与文件收件箱。",
+      "readOnlyBanner": "更新该主机上的 Tutti 后，即可在此直接远程管理端口隧道与文件收件箱。",
       "active": {
         "name": "当前活跃隧道",
         "empty": "当前无活跃端口隧道",
@@ -1218,13 +1218,13 @@
     },
     "none": {
       "title": "Computer use 需要桌面应用",
-      "body": "操作桌面应用由 Kettu 桌面应用来做，而 {{host}} 上运行的 Kettu 不带桌面应用。",
-      "bodyGeneric": "操作桌面应用由 Kettu 桌面应用来做，而这台主机上运行的 Kettu 不带桌面应用。"
+      "body": "操作桌面应用由 Tutti 桌面应用来做，而 {{host}} 上运行的 Tutti 不带桌面应用。",
+      "bodyGeneric": "操作桌面应用由 Tutti 桌面应用来做，而这台主机上运行的 Tutti 不带桌面应用。"
     },
     "older": {
       "title": "无法查看 Computer use 状态",
-      "body": "更新 {{host}} 上的 Kettu 后，就可以在这里查看它的 Computer use 状态、权限和始终允许的应用。",
-      "bodyGeneric": "更新这台主机上的 Kettu 后，就可以在这里查看它的 Computer use 状态、权限和始终允许的应用。"
+      "body": "更新 {{host}} 上的 Tutti 后，就可以在这里查看它的 Computer use 状态、权限和始终允许的应用。",
+      "bodyGeneric": "更新这台主机上的 Tutti 后，就可以在这里查看它的 Computer use 状态、权限和始终允许的应用。"
     },
     "enabled": {
       "name": "允许智能体使用这台电脑",
@@ -1240,7 +1240,7 @@
     },
     "stopShortcut": {
       "name": "在任何地方停止",
-      "description": "在任何应用里停止使用电脑，Kettu 在后台时也行，那时屏幕顶部会显示一枚标签。",
+      "description": "在任何应用里停止使用电脑，Tutti 在后台时也行，那时屏幕顶部会显示一枚标签。",
       "keywords": "快捷键 全局 停止 电脑 computer use shortcut",
       "change": "更改快捷键",
       "recording": "按下新的快捷键",
@@ -1248,15 +1248,15 @@
       "invalidMac": "用 Control、Option、Command、Shift 中的两个或更多，加一个键。",
       "invalid": "用 Ctrl、Alt、Shift 中的两个或更多，加一个键。"
     },
-    "blocked": "密码管理器、终端、系统设置、浏览器和 Kettu 自己永远不会被使用。网页请在 Kettu 的浏览器里打开。",
+    "blocked": "密码管理器、终端、系统设置、浏览器和 Tutti 自己永远不会被使用。网页请在 Tutti 的浏览器里打开。",
     "noDriver": "这个版本没有带 Cua Driver，智能体无法使用电脑。在开发目录里运行 pnpm fetch:cua-driver。",
     "accessibility": {
       "name": "辅助功能",
-      "description": "让 Kettu 读取应用的窗口，并在里面点击和输入。"
+      "description": "让 Tutti 读取应用的窗口，并在里面点击和输入。"
     },
     "screenRecording": {
       "name": "屏幕录制",
-      "description": "让 Kettu 截取应用窗口的画面。"
+      "description": "让 Tutti 截取应用窗口的画面。"
     },
     "permission": {
       "granted": "已允许",
@@ -1268,7 +1268,7 @@
       "none": "无需授权",
       "unavailable": "未能读取 {{host}} 的权限状态。",
       "unavailableGeneric": "未能读取这台主机的权限状态。",
-      "note": "这两项权限由 macOS 授予 Kettu。允许屏幕录制后如果截图仍然失败，请退出并重新打开 Kettu。"
+      "note": "这两项权限由 macOS 授予 Tutti。允许屏幕录制后如果截图仍然失败，请退出并重新打开 Tutti。"
     },
     "windows": {
       "name": "Windows",
@@ -1281,7 +1281,7 @@
       "gnome": "{{desktop}}（Wayland）：截图前会先问你，输入需要 Cua 的 GNOME 辅助程序。",
       "kde": "{{desktop}}（Wayland）：目前只能读取应用，不能操作。",
       "wayland": "{{desktop}}（Wayland）：截图前会先问你，部分输入可能无效。",
-      "none": "没有找到 Kettu 可用的图形桌面。"
+      "none": "没有找到 Tutti 可用的图形桌面。"
     },
     "allowedApps": {
       "none": "还没有应用",
@@ -1301,7 +1301,7 @@
       "noProxyFor": "不使用代理的地址",
       "applyToBrowser": {
         "name": "应用到内置浏览器",
-        "description": "让 Kettu 内置浏览器也使用此代理及绕过规则，本地开发服务器仍保持直连。如需单独配置，请前往<link>浏览器 › 代理</link>。",
+        "description": "让 Tutti 内置浏览器也使用此代理及绕过规则，本地开发服务器仍保持直连。如需单独配置，请前往<link>浏览器 › 代理</link>。",
         "overriddenDirect": "内置浏览器当前已单独设为「不使用代理」，此开关暂不生效。前往<link>浏览器 › 代理</link>调整。",
         "overriddenCustom": "内置浏览器当前已使用独立自定义代理（{{url}}），此开关暂不生效。前往<link>浏览器 › 代理</link>调整。"
       },
@@ -1328,7 +1328,7 @@
     },
     "logs": {
       "name": "日志",
-      "description": "Kettu 做过什么，保留 14 天，密钥已隐去，不含对话内容。",
+      "description": "Tutti 做过什么，保留 14 天，密钥已隐去，不含对话内容。",
       "keywords": "日志 排查 调试 log debug"
     },
     "detailedRecords": {
@@ -1341,20 +1341,20 @@
     },
     "debugMode": {
       "name": "调试模式",
-      "description": "只在一次运行里打开这台电脑上的调试端口，方便开发者查看 Kettu 运行时的情况。",
+      "description": "只在一次运行里打开这台电脑上的调试端口，方便开发者查看 Tutti 运行时的情况。",
       "descriptionOn": "下次重启前一直开着。这些端口也写在日志文件夹的 debug-ports.json 里。",
       "keywords": "调试 开发者工具 devtools inspector cdp 端口",
       "restart": "以调试模式重启…",
       "restartNormally": "正常重启",
       "restarting": "正在重启…",
       "restarted": "正在正常重启 {{host}}…",
-      "restartedGeneric": "正在正常重启 Kettu…",
+      "restartedGeneric": "正在正常重启 Tutti…",
       "off": "已关闭",
       "on": "已打开",
       "localOnly": "调试模式只能在 {{host}} 上打开。",
       "localOnlyGeneric": "调试模式只能在这台电脑本机上打开。",
-      "restartOnHost": "请在 {{host}} 上重启 Kettu 以关闭调试模式。",
-      "restartOnHostGeneric": "请在该电脑上重启 Kettu 以关闭调试模式。",
+      "restartOnHost": "请在 {{host}} 上重启 Tutti 以关闭调试模式。",
+      "restartOnHostGeneric": "请在该电脑上重启 Tutti 以关闭调试模式。",
       "cdp": "DevTools Protocol",
       "pipe": "经管道",
       "cdpFailed": "没有打开，端口可能被占用",
@@ -1362,7 +1362,7 @@
       "copy": "复制 {{name}}",
       "confirm": {
         "title": "以调试模式重启？",
-        "body": "在下次重启之前，Kettu 会在这台电脑上打开调试端口。这些端口没有任何认证：这台电脑上的任何程序，包括会话里的智能体，都能操控 Kettu、替你回答授权请求，也能连上内置浏览器里登录着的网站。",
+        "body": "在下次重启之前，Tutti 会在这台电脑上打开调试端口。这些端口没有任何认证：这台电脑上的任何程序，包括会话里的智能体，都能操控 Tutti、替你回答授权请求，也能连上内置浏览器里登录着的网站。",
         "action": "以调试模式重启"
       }
     },
@@ -1427,14 +1427,14 @@
       }
     },
     "removeSessions": {
-      "name": "从 Kettu 中移除所有会话",
+      "name": "从 Tutti 中移除所有会话",
       "description": "清空列表。智能体自己的对话记录会保留。",
       "keywords": "删除 清除 清空 delete clear",
       "button": "移除所有会话…",
-      "dialogTitle_other": "从 Kettu 中移除全部 {{count}} 个会话？",
+      "dialogTitle_other": "从 Tutti 中移除全部 {{count}} 个会话？",
       "dialogDescription": "侧边栏将变为空白。智能体会保留各自的对话记录，之后可以在侧边栏中项目的菜单里重新导入这些会话。",
       "confirm": "全部移除",
-      "removed": "已从 Kettu 中移除所有会话"
+      "removed": "已从 Tutti 中移除所有会话"
     },
     "groups": {
       "network": "网络",
@@ -1466,7 +1466,7 @@
       "pending": "正在读取你的环境…",
       "loginShell": "{{ago}}从登录 Shell（{{shell}}）读取，耗时 {{ms}} ms。",
       "loginShellPlain": "已从登录 Shell 读取。",
-      "inherited": "继承自 Kettu 的启动方式。",
+      "inherited": "继承自 Tutti 的启动方式。",
       "fallback": "正在使用备用 PATH。",
       "reload": "重新加载环境",
       "keywords": "环境 环境变量 PATH shell node npm"
@@ -1484,9 +1484,9 @@
     },
     "commandsAndRoles": {
       "commandsName": "自定义命令",
-      "commandsDescription": "来自本机 Kettu 命令文件夹的 Markdown 斜杠命令。插件提供的命令展示在对应插件的市场详情页中。",
+      "commandsDescription": "来自本机 Tutti 命令文件夹的 Markdown 斜杠命令。插件提供的命令展示在对应插件的市场详情页中。",
       "rolesName": "自定义角色",
-      "rolesDescription": "来自本机 Kettu 角色文件夹的可复用会话角色。插件提供的角色展示在对应插件的市场详情页中。",
+      "rolesDescription": "来自本机 Tutti 角色文件夹的可复用会话角色。插件提供的角色展示在对应插件的市场详情页中。",
       "keywords": "命令 角色 斜杠 提示词 markdown 文件夹 自定义 commands roles",
       "commandsCount_one": "{{count}} 条命令",
       "commandsCount_other": "{{count}} 条命令",
@@ -1509,7 +1509,7 @@
       "harness-does-not-offer": "此智能体未提供套餐用量读取方式。",
       "administrator-managed": "套餐用量由管理员管理。",
       "model-provider-managed": "套餐用量由你的模型服务商管理。",
-      "not-yet-supported": "Kettu 暂时还不能读取这个智能体的套餐用量。",
+      "not-yet-supported": "Tutti 暂时还不能读取这个智能体的套餐用量。",
       "console-managed": "用这种方式登录时，用量在 Google AI Studio 或 Google Cloud 里查看。"
     },
     "verifyAccount": {
@@ -1555,8 +1555,8 @@
     },
     "proxy": {
       "name": "代理",
-      "description": "仅作用于这个智能体，不影响 Kettu、其他智能体、npx 和更新。",
-      "catalogDescription": "单独设置这个智能体的代理，不影响 Kettu、其他智能体、npx 与更新。可设为 \"follow\"（跟随全局）、\"direct\"（不使用代理）或自定义代理 URL（如 http://proxy.example.com:8080）。",
+      "description": "仅作用于这个智能体，不影响 Tutti、其他智能体、npx 和更新。",
+      "catalogDescription": "单独设置这个智能体的代理，不影响 Tutti、其他智能体、npx 与更新。可设为 \"follow\"（跟随全局）、\"direct\"（不使用代理）或自定义代理 URL（如 http://proxy.example.com:8080）。",
       "keywords": "代理 网络 智能体 直连 绕过 proxy http https socks5 network direct bypass",
       "follow": "跟随全局",
       "direct": "不使用代理",
@@ -1642,7 +1642,7 @@
     "usageUpdated": "{{ago}}读取",
     "refreshUsage": "重新读取套餐用量",
     "versionGroup": "版本",
-    "ownInstaller": "由它自己的安装程序更新，不经过 Kettu。",
+    "ownInstaller": "由它自己的安装程序更新，不经过 Tutti。",
     "update": {
       "mark": "{{names}} 有可用更新",
       "check": "检查更新",
@@ -1689,11 +1689,11 @@
       "installing": "正在安装…",
       "cancel": "取消安装",
       "failed": "安装失败，重试",
-      "missingLineAdapter": "尚未安装。点“安装”，Kettu 会把它的适配器装进自己的数据目录。",
-      "missingLineSdk": "尚未安装。点“安装”，Kettu 会把它的 SDK 装进自己的数据目录。",
+      "missingLineAdapter": "尚未安装。点“安装”，Tutti 会把它的适配器装进自己的数据目录。",
+      "missingLineSdk": "尚未安装。点“安装”，Tutti 会把它的 SDK 装进自己的数据目录。",
       "title": "安装 {{name}}",
-      "body": "Kettu 在后台装好它，装完这一页会直接变成已安装的状态。",
-      "adapterBody": "Kettu 会把 {{package}} 装进自己的数据目录，用你的 Node.js 运行。",
+      "body": "Tutti 在后台装好它，装完这一页会直接变成已安装的状态。",
+      "adapterBody": "Tutti 会把 {{package}} 装进自己的数据目录，用你的 Node.js 运行。",
       "notFound": "未找到",
       "progressTitle": "正在安装 {{name}}",
       "failedTitle": "安装失败",
@@ -1709,13 +1709,13 @@
     "openHarness": "到 Harness 里打开 {{harness}}",
     "mcpServers": {
       "name": "MCP 服务器",
-      "description": "Kettu 自带的服务器，以及你安装的服务器。在市场中管理。",
+      "description": "Tutti 自带的服务器，以及你安装的服务器。在市场中管理。",
       "open": "打开市场"
     },
     "openHarnessButton": "打开",
     "harness": "Harness",
     "signInRow": "登录",
-    "signInRowHint": "由 Harness 自己在终端里登录，Kettu 不经手凭据。",
+    "signInRowHint": "由 Harness 自己在终端里登录，Tutti 不经手凭据。",
     "signInAgain": "在终端中重新登录",
     "antigravity": {
       "addDescription": "每个智能体拥有专属隔离目录、登录态与额度，互不串扰。",
@@ -1806,7 +1806,7 @@
       "title": "移除 {{name}}？",
       "body": "它的会话仍留在列表里，标明智能体已移除，不能再继续。",
       "trash": "把它的配置目录移到废纸篓",
-      "trashHint": "这个目录是 Kettu 新建的，里面有它的登录凭据和 Harness 的会话记录。",
+      "trashHint": "这个目录是 Tutti 新建的，里面有它的登录凭据和 Harness 的会话记录。",
       "keepsFolder": "它的配置目录是你选的，原样保留。",
       "keepsDefault": "它使用终端里 {{name}} 的配置，这不会改动；Harness 也不会被卸载。",
       "buttonEllipsis": "移除…"
@@ -1842,7 +1842,7 @@
       "folderDefault": "沿用现有的配置",
       "folderDefaultHint": "终端里的 {{name}} 也使用这个目录，账号和设置是同一份。",
       "folderNew": "新建一个",
-      "folderNewHint": "Kettu 在你的主目录下的 .kettu/agents 里新建，加好后登录。",
+      "folderNewHint": "Tutti 在你的主目录下的 .kettu/agents 里新建，加好后登录。",
       "folderExisting": "用已有的",
       "folderExistingHint": "选择一个，与它共用设置和登录。",
       "choose": "选择…",
@@ -1879,22 +1879,22 @@
       "key": "API key",
       "model": "模型",
       "modelPlaceholder": "可选，留空用 {{name}} 的默认",
-      "noteClaude": "key 交给 Claude Code，存进这个智能体配置目录里的 settings.json；Kettu 不留副本，也不读回。终端里用这个目录运行 {{command}} 也能用。",
-      "noteCodex": "key 经 Codex 自己的 codex login 保存；Kettu 不留副本。要接别的服务商，在这个目录的 config.toml 里自己配。",
-      "noteCodebuddy": "key 交给 Codebuddy Code，存进这个智能体配置目录里的 settings.json；Kettu 不留副本，也不读回。要在这个智能体用的站点上创建 key：国际站在 codebuddy.ai/profile/keys，国内站在 copilot.tencent.com/profile。",
-      "noteDeepSeek": "key 交给 DeepSeek Harness 保存在它自己的配置目录里；Kettu 不留副本，也不读回。",
-      "noteGlm": "key 交给 GLM Agent，存进它配置目录里的 credentials.json；Kettu 不留副本，也不读回。在 z.ai/manage-apikey/apikey-list 创建 Coding Plan API key；环境里的 Z_AI_API_KEY 会优先于它。",
+      "noteClaude": "key 交给 Claude Code，存进这个智能体配置目录里的 settings.json；Tutti 不留副本，也不读回。终端里用这个目录运行 {{command}} 也能用。",
+      "noteCodex": "key 经 Codex 自己的 codex login 保存；Tutti 不留副本。要接别的服务商，在这个目录的 config.toml 里自己配。",
+      "noteCodebuddy": "key 交给 Codebuddy Code，存进这个智能体配置目录里的 settings.json；Tutti 不留副本，也不读回。要在这个智能体用的站点上创建 key：国际站在 codebuddy.ai/profile/keys，国内站在 copilot.tencent.com/profile。",
+      "noteDeepSeek": "key 交给 DeepSeek Harness 保存在它自己的配置目录里；Tutti 不留副本，也不读回。",
+      "noteGlm": "key 交给 GLM Agent，存进它配置目录里的 credentials.json；Tutti 不留副本，也不读回。在 z.ai/manage-apikey/apikey-list 创建 Coding Plan API key；环境里的 Z_AI_API_KEY 会优先于它。",
       "baseUrlOptional": "Base URL（可选）",
       "modelOptional": "模型（可选）",
-      "envSet": "已设置。Kettu 保存它，只在 {{name}} 启动时交给它。"
+      "envSet": "已设置。Tutti 保存它，只在 {{name}} 启动时交给它。"
     },
     "needsSignInLine": "需要你登录",
     "needsProviderLine": "未配置模型厂商",
     "signInPill": "登录",
     "addProviderPill": "配置厂商",
     "notCreatedLine": "尚未创建。",
-    "createdByKettu": "由 Kettu 创建",
-    "chosenInKettu": "在 Kettu 中选定",
+    "createdByKettu": "由 Tutti 创建",
+    "chosenInKettu": "在 Tutti 中选定",
     "setByLine": "由 {{env}} 设定",
     "color": {
       "name": "颜色",
@@ -1943,7 +1943,7 @@
       "noMatches": "没有匹配的厂商。",
       "key": {
         "title": "{{name}} 的 API key",
-        "description": "key 由 OpenCode 保存。Kettu 仅用它向对应厂商查询用量。",
+        "description": "key 由 OpenCode 保存。Tutti 仅用它向对应厂商查询用量。",
         "label": "API key",
         "save": "保存 key"
       },
@@ -2135,7 +2135,7 @@
     "modelProviders": {
       "models_other": "{{count}} 个模型",
       "unread": "{{name}} 启动过一次后显示。",
-      "hint": "{{name}} 自己登录每个厂商：点添加厂商会在终端里打开 {{name}}，在里面用 /login 登录订阅或设好 API key。Kettu 看不到这些凭据。",
+      "hint": "{{name}} 自己登录每个厂商：点添加厂商会在终端里打开 {{name}}，在里面用 /login 登录订阅或设好 API key。Tutti 看不到这些凭据。",
       "title": "模型服务商",
       "pickButton": "选服务商",
       "emptyTitle": "还没选模型服务商",
@@ -2169,16 +2169,16 @@
       "followMain": "跟随主模型",
       "contextAuto": "跟随模型默认",
       "save": "保存",
-      "bindingDescription": "Kettu 中的会话将按 {{protocol}} 协议直连该服务商接口。",
+      "bindingDescription": "Tutti 中的会话将按 {{protocol}} 协议直连该服务商接口。",
       "bindingDescriptionGeneric": "设置这个服务商在该智能体里的模型、上下文长度与终端配置。",
       "terminalTitle": "也写进终端配置",
       "terminalDescBefore": "把配置同步写进",
       "terminalDescAfter": "，在终端里直接运行这个智能体时也生效；每次改动前都会加密备份原文件。",
-      "terminalDirectHint": "直接将服务商地址与凭据写入该配置文件，关闭 Kettu 后在终端里也能继续使用。写入前 Kettu 会自动加密备份原文件，关闭开关或断开时自动恢复。",
+      "terminalDirectHint": "直接将服务商地址与凭据写入该配置文件，关闭 Tutti 后在终端里也能继续使用。写入前 Tutti 会自动加密备份原文件，关闭开关或断开时自动恢复。",
       "disconnect": "从 {{name}} 断开",
       "factProtocol": "协议",
       "importLocalNoKey": "本机反代（免密钥）",
-      "importMatchedTitle": "已与 Kettu 里的「{{name}}」匹配",
+      "importMatchedTitle": "已与 Tutti 里的「{{name}}」匹配",
       "importMatchedHint": "导入后直接绑定到这个服务商，不会重复创建。"
     },
     "capabilities": {
@@ -2191,7 +2191,7 @@
       },
       "reason": {
         "upstream": "上游限制",
-        "kettu": "Kettu 尚未接入"
+        "kettu": "Tutti 尚未接入"
       },
       "items": {
         "steering": "运行中插入消息",
@@ -2223,10 +2223,10 @@
         "limitsAdministratorManaged": "套餐用量由管理员统一管理",
         "limitsHarnessDoesNotOffer": "上游未提供套餐用量读取接口",
         "limitsModelProviderManaged": "套餐用量由各模型服务商自行管理",
-        "limitsNotYetSupported": "Kettu 尚未接入该智能体的套餐用量读取",
+        "limitsNotYetSupported": "Tutti 尚未接入该智能体的套餐用量读取",
         "limitsVendorDisallows": "厂商不允许第三方应用读取套餐用量",
         "noSilentSessionDelete": "上游不支持静默删除临时侧边会话",
-        "piExtensionRequired": "通过 Kettu 的 Pi 扩展接入（需 Pi 1.0 及以上）",
+        "piExtensionRequired": "通过 Tutti 的 Pi 扩展接入（需 Pi 1.0 及以上）",
         "sideChatHiddenCopyOnly": "通过隐藏会话携带对话摘要副本回答"
       }
     }
@@ -2239,7 +2239,7 @@
       "hostLine": "主机 · 版本 {{version}} · {{system}}",
       "hostLineNamed": "{{host}} · 版本 {{version}} · {{system}}",
       "modes": {
-        "hosted": "Kettu 托管",
+        "hosted": "Tutti 托管",
         "relay": "自建中继",
         "direct": "直连",
         "workspace": "工作台"
@@ -2263,13 +2263,13 @@
       "downloadProgress": "下载进度",
       "ready": "{{version}} 已下载，可以安装",
       "available": "{{version}} 已发布",
-      "movesFirst": "Kettu 无法在当前位置更新，「更新」会先把它移到“应用程序”文件夹。",
-      "moving": "正在把 Kettu 移到“应用程序”…",
+      "movesFirst": "Tutti 无法在当前位置更新，「更新」会先把它移到“应用程序”文件夹。",
+      "moving": "正在把 Tutti 移到“应用程序”…",
       "failed": "无法检查更新",
       "githubUnreachable": "连不上 GitHub",
-      "githubUnreachableDetail": "现在只从 GitHub 检查更新。把下载来源改回「自动」，就能同时使用 Kettu 的下载服务。",
+      "githubUnreachableDetail": "现在只从 GitHub 检查更新。把下载来源改回「自动」，就能同时使用 Tutti 的下载服务。",
       "githubUnreachableLocal": "本地模式下只从 GitHub 检查更新。",
-      "moveFailed": "无法把 Kettu 移到“应用程序”",
+      "moveFailed": "无法把 Tutti 移到“应用程序”",
       "offDevelopment": "开发版本中不提供更新",
       "offPackageManager": "更新由你的包管理器安装",
       "check": "检查更新",
@@ -2277,12 +2277,12 @@
       "restart": "重启以更新",
       "update": "更新",
       "download": "下载",
-      "downloadDetail": "Kettu 会下载安装程序并打开它，把 Kettu 拖到“应用程序”即可更新。",
+      "downloadDetail": "Tutti 会下载安装程序并打开它，把 Tutti 拖到“应用程序”即可更新。",
       "whatsNew": "更新内容",
-      "none": "这台电脑上的 Kettu 不在这里更新",
-      "none_web": "{{host}} 上的 Kettu 不在这里更新",
-      "noneDetail": "这台电脑上的 Kettu 按安装它的方式更新。",
-      "noneDetail_web": "{{host}} 上的 Kettu 按安装它的方式更新。",
+      "none": "这台电脑上的 Tutti 不在这里更新",
+      "none_web": "{{host}} 上的 Tutti 不在这里更新",
+      "noneDetail": "这台电脑上的 Tutti 按安装它的方式更新。",
+      "noneDetail_web": "{{host}} 上的 Tutti 按安装它的方式更新。",
       "readyDetail": "重启后完成更新。你的会话会回来。",
       "readyWaiting_other": "{{count}} 个会话完成后会自己重启。",
       "readyWaitingSoon": "马上会自己重启。",
@@ -2306,8 +2306,8 @@
       "auto": "自动",
       "github": "仅 GitHub",
       "autoDetail": "按最快的线路下载，连不上时退回 GitHub。下载服务会记录版本、系统、地区和 IP，用来统计下载量。",
-      "githubDetail": "只从 GitHub 检查和下载，不连 Kettu 的下载服务。连不上 GitHub 时收不到更新。",
-      "local": "本地模式下只从 GitHub 检查和下载更新，不连 Kettu 的服务。"
+      "githubDetail": "只从 GitHub 检查和下载，不连 Tutti 的下载服务。连不上 GitHub 时收不到更新。",
+      "local": "本地模式下只从 GitHub 检查和下载更新，不连 Tutti 的服务。"
     },
     "github": {
       "name": "GitHub",
@@ -2350,20 +2350,20 @@
     "conversation": "管理对话界面布局与会话看板等相关设置。",
     "appearance": "主题、颜色模式、缩放和文字大小。改动立即生效。",
     "shortcuts": "自定义高频核心操作的快捷键。录制时自动暂停全局热键，并在内置终端与输入框内严格隔离，防止劫持常规输入。",
-    "notifications": "智能体需要你或完成时，Kettu 如何通知你。",
+    "notifications": "智能体需要你或完成时，Tutti 如何通知你。",
     "notifications_web": "{{host}} 上的智能体需要你或完成时，这个页面如何通知你。",
-    "account": "你的 Kettu 账号、云端存储配额与官方云服务。",
-    "sync": "经官方 Kettu 云、自建中继或存储插件，以端到端加密方式同步全量工作环境；主密钥仅保存在你自己的设备上。",
+    "account": "你的 Tutti 账号、云端存储配额与官方云服务。",
+    "sync": "经官方 Tutti 云、自建中继或存储插件，以端到端加密方式同步全量工作环境；主密钥仅保存在你自己的设备上。",
     "agents": "智能体用一个 Harness 和一份账号配置运行。首次启动时找到的 Harness，以及你在 {{productName}} 里安装的 Harness，{{productName}} 会各添加一个智能体；其他的，你需要哪个就添加哪个。",
     "agents_web": "{{host}} 上的智能体用那里的一个 Harness 和一份账号配置运行。{{host}} 首次启动时找到的 Harness，以及你在它上面安装的 Harness，{{productName}} 会各添加一个智能体；其他的，你需要哪个就添加哪个。",
     "terminal": "侧边面板的终端运行哪个 shell，以及它的外观。",
     "git": "顶栏的分支与更改、PR 和它的检查结果，都靠下面两个工具。",
-    "advanced": "网络代理、诊断信息，以及 Kettu 保存在这台电脑上的数据。",
-    "advanced_web": "网络代理、诊断信息，以及 Kettu 保存在 {{host}} 上的数据。",
+    "advanced": "网络代理、诊断信息，以及 Tutti 保存在这台电脑上的数据。",
+    "advanced_web": "网络代理、诊断信息，以及 Tutti 保存在 {{host}} 上的数据。",
     "about": "{{productName}} 的版本、更新和联系方式。",
     "archived": "从侧边栏移走但仍保留。恢复项目或会话即可放回原处。",
     "artifacts": "页面要读取项目文件或向你的智能体提问时会先问你。只保存自己数据的页面不会问。",
-    "sharing": "把产物发布为链接，发布到 Kettu 或你自己的 Cloudflare 账号；发布到 Kettu 的可以选择谁能打开。",
+    "sharing": "把产物发布为链接，发布到 Tutti 或你自己的 Cloudflare 账号；发布到 Tutti 的可以选择谁能打开。",
     "remote": "管理已配对设备、官方或自建中继、局域网直连、端口隧道、文件收件箱与全盘远程浏览。",
     "remote_web": "管理 {{host}} 的已配对设备、官方或自建中继、局域网直连、端口隧道、文件收件箱与全盘远程浏览。",
     "browser": "内置浏览器与桌面浏览器连接、登录状态、链接打开方式与站点权限。",
@@ -2373,15 +2373,15 @@
     "providers_web": "在 {{host}} 上接入第三方 API 或本机反代。定义一次，那台电脑上的智能体都能用；API key 加密保存在 {{host}} 上。",
     "memory": "智能体记下的关于你和各个项目的事，存在这台电脑上，交给每个智能体。",
     "memory_web": "智能体记下的关于你和各个项目的事，存在 {{host}} 上，交给那里的每个智能体。",
-    "hosts": "这台电脑连接的、运行 Kettu 的其他电脑。它们的会话会显示在侧边栏中。",
+    "hosts": "这台电脑连接的、运行 Tutti 的其他电脑。它们的会话会显示在侧边栏中。",
     "hostsWeb": "这个页面连着的电脑。会话、项目和智能体都在那台电脑上，这里只管这个浏览器怎么连它。",
     "hostsWorkspace": "查看账号下的所有电脑，打开在线电脑或添加新电脑。项目、会话和智能体保留在各自的电脑上。",
     "devices": "智能体不用先问就能使用的模拟器和手机。",
     "ssh-servers": "按本机托管远程 SSH 服务器清单，凭据隔离存储、主机指纹固定，并通过会话卡片分级授权。",
     "computer-use": "让智能体读取并操作这台电脑上的桌面应用，同一时间只用一个应用、只给一个会话。",
     "computer-use_web": "让智能体读取并操作 {{host}} 上的桌面应用，同一时间只用一个应用、只给一个会话。",
-    "system-permissions": "macOS 允许 Kettu 在这台 Mac 上使用的系统权限，Kettu 里的智能体和终端会继承这些权限。",
-    "system-permissions_web": "macOS 允许 Kettu 在 {{host}} 上使用的系统权限，Kettu 里的智能体和终端会继承这些权限。",
+    "system-permissions": "macOS 允许 Tutti 在这台 Mac 上使用的系统权限，Tutti 里的智能体和终端会继承这些权限。",
+    "system-permissions_web": "macOS 允许 Tutti 在 {{host}} 上使用的系统权限，Tutti 里的智能体和终端会继承这些权限。",
     "project-config": "各项目目录的项目级配置、技能、Hook 与 MCP 服务器授权决定，可随时切换允许或重置。",
     "project-config_web": "{{host}} 上各项目目录的项目级配置、技能、Hook 与 MCP 服务器授权决定，可随时切换允许或重置。"
   },
@@ -2517,24 +2517,24 @@
   },
   "sharing": {
     "groups": {
-      "kettu": "Kettu",
+      "kettu": "Tutti",
       "published": "已发布",
       "account": "自己的 Cloudflare 账号"
     },
     "auto": {
       "name": "默认私有发布",
-      "description": "打开后，新建的产物会以私有方式发布到 Kettu，发布到 Kettu 的每个页面都会跟着产物的最新版本更新。私有页面只有你登录自己的 Kettu 账号才能打开。",
+      "description": "打开后，新建的产物会以私有方式发布到 Tutti，发布到 Tutti 的每个页面都会跟着产物的最新版本更新。私有页面只有你登录自己的 Tutti 账号才能打开。",
       "keywords": "分享 发布 自动 私有 默认 同步 最新版本 kettu",
       "blockedFull_other": "有 {{count}} 个产物没有发布：云端存储已满。",
       "blockedLarge_other": "有 {{count}} 个产物没有发布：太大了。"
     },
     "kettu": {
-      "name": "Kettu 账号",
-      "description": "用这台电脑登录的 Kettu 账号把产物发布到 Kettu。",
-      "description_web": "用 {{host}} 登录的 Kettu 账号把产物发布到 Kettu。",
+      "name": "Tutti 账号",
+      "description": "用这台电脑登录的 Tutti 账号把产物发布到 Tutti。",
+      "description_web": "用 {{host}} 登录的 Tutti 账号把产物发布到 Tutti。",
       "keywords": "分享 发布 链接 kettu 账号 云端存储",
-      "signedOut": "登录 Kettu 账号后即可把产物发布到 Kettu。",
-      "signedOut_web": "在 {{host}} 上登录 Kettu 账号后即可把产物发布到 Kettu。",
+      "signedOut": "登录 Tutti 账号后即可把产物发布到 Tutti。",
+      "signedOut_web": "在 {{host}} 上登录 Tutti 账号后即可把产物发布到 Tutti。",
       "signIn": "登录",
       "signedIn": "已登录",
       "storage": "云端存储",
@@ -2544,7 +2544,7 @@
     },
     "account": {
       "name": "Cloudflare 账号",
-      "description": "通过你自己的 Cloudflare 账号发布产物。粘贴 API token 后，Kettu 会找到它能访问的账号。",
+      "description": "通过你自己的 Cloudflare 账号发布产物。粘贴 API token 后，Tutti 会找到它能访问的账号。",
       "keywords": "分享 发布 链接 cloudflare workers token 账号",
       "token": "API token",
       "tokenPlaceholder": "粘贴 token",
@@ -2561,7 +2561,7 @@
       "connected": "已连接",
       "remove": "移除",
       "removeTitle": "要移除 Cloudflare 账号吗？",
-      "removeBody": "Kettu 会删除保存的 token。已发布的页面仍然在线；之后要取消发布，需要重新连接这个账号。",
+      "removeBody": "Tutti 会删除保存的 token。已发布的页面仍然在线；之后要取消发布，需要重新连接这个账号。",
       "removed": "已移除 Cloudflare 账号",
       "plainText": "此系统没有钥匙串，token 会以不加密的方式保存。",
       "dashboard": "在 Cloudflare 中选择子域名",
@@ -2579,18 +2579,18 @@
       "copyLink": "复制链接",
       "copied": "链接已复制",
       "where": {
-        "kettu": "Kettu",
+        "kettu": "Tutti",
         "cloudflare": "Cloudflare"
       },
       "otherKettu": "用 {{email}} 发布。用该账号登录后才能修改。",
-      "otherKettuUnnamed": "用另一个 Kettu 账号发布。用该账号登录后才能修改。",
-      "signedOut": "用发布它的 Kettu 账号登录后才能修改。",
-      "cloudOff": "这台电脑关闭了 Kettu 云服务，到 kettu.sh 取消发布这个页面。",
+      "otherKettuUnnamed": "用另一个 Tutti 账号发布。用该账号登录后才能修改。",
+      "signedOut": "用发布它的 Tutti 账号登录后才能修改。",
+      "cloudOff": "这台电脑关闭了 Tutti 云服务，到 kettu.sh 取消发布这个页面。",
       "otherAccountBadge": "其他账号"
     },
     "none": {
       "title": "分享要用桌面应用",
-      "body": "发布产物由 Kettu 桌面应用来做，而 {{host}} 上运行的 Kettu 不带桌面应用。"
+      "body": "发布产物由 Tutti 桌面应用来做，而 {{host}} 上运行的 Tutti 不带桌面应用。"
     }
   },
   "hosts": {
@@ -2599,7 +2599,7 @@
     "connectPhone": {
       "button": "连接手机…",
       "title": "连接手机",
-      "description": "开启这台电脑的远程访问后，即可直接生成二维码供手机端 Kettu 扫码连接。",
+      "description": "开启这台电脑的远程访问后，即可直接生成二维码供手机端 Tutti 扫码连接。",
       "enableAction": "开启并显示二维码",
       "starting": "正在开启远程访问…",
       "failed": "未能启动远程访问，请前往「远程访问」设置检查或重试。",
@@ -2620,7 +2620,7 @@
     },
     "hostname": "主机名：{{hostname}}",
     "version": "{{productName}} {{version}}",
-    "versionOlder": "Kettu {{version}}（较旧）",
+    "versionOlder": "Tutti {{version}}（较旧）",
     "via": {
       "direct": "直连",
       "directAt": "直连 · {{address}}",
@@ -2629,15 +2629,15 @@
       "lanAt": "内网 · {{address}}",
       "ssh": "SSH",
       "sshAt": "SSH · {{target}}",
-      "relay": "Kettu 中继",
-      "relayAt": "Kettu 中继 · {{region}}",
+      "relay": "Tutti 中继",
+      "relayAt": "Tutti 中继 · {{region}}",
       "officialRelay": "官方中继",
       "officialAt": "官方中继 · {{region}}",
       "officialShort": "官方 · {{region}}",
       "ownRelay": "自建中继",
       "ownRelayAt": "自建中继 · {{host}}",
-      "bothRelays": "Kettu 中继与自建中继",
-      "bothRelaysAt": "Kettu 中继与 {{host}}",
+      "bothRelays": "Tutti 中继与自建中继",
+      "bothRelaysAt": "Tutti 中继与 {{host}}",
       "dualRelayBadge": "双中继",
       "noRelay": "无中继 · 仅直连"
     },
@@ -2670,8 +2670,8 @@
     "sshUpdates": {
       "group": "SSH 守护进程",
       "autoUpdate": {
-        "name": "随 Kettu 桌面版自动更新远程 SSH 守护进程",
-        "description": "Kettu 桌面版更新后自动同步已连接的 SSH 电脑。有会话或终端在运行时会等它们结束后再重启。",
+        "name": "随 Tutti 桌面版自动更新远程 SSH 守护进程",
+        "description": "Tutti 桌面版更新后自动同步已连接的 SSH 电脑。有会话或终端在运行时会等它们结束后再重启。",
         "keywords": "ssh 守护进程 自动更新 同步 远程 电脑 版本"
       }
     },
@@ -2685,11 +2685,11 @@
       "offline": "离线",
       "offlineSince": "离线 · {{ago}}",
       "removed": "已被移除",
-      "update_client": "要更新这台电脑的 Kettu",
-      "update_host": "要更新它上面的 Kettu",
+      "update_client": "要更新这台电脑的 Tutti",
+      "update_host": "要更新它上面的 Tutti",
       "other_account": "另一个账号",
       "relay": {
-        "unreachable": "离线 · 连不上 Kettu 中继",
+        "unreachable": "离线 · 连不上 Tutti 中继",
         "wrong_account": "离线 · 要用那台电脑主人的账号登录",
         "signed_out": "离线 · 登录后在哪都连得上"
       }
@@ -2698,13 +2698,13 @@
     "plainTextKey": "这台电脑连别的电脑用的密钥存在只有当前用户能读的文件里，因为系统没有钥匙串。",
     "otherAccount": {
       "title_other": "另一个账号的 {{count}} 台电脑",
-      "body_other": "它们属于另一个 Kettu 账号，不是这里登录的这个。用那个账号登录后就会回来。"
+      "body_other": "它们属于另一个 Tutti 账号，不是这里登录的这个。用那个账号登录后就会回来。"
     },
     "keyFailed": "系统没能解开这台电脑连别的电脑用的密钥，所以连不了别的电脑。",
     "add": {
       "button": "添加电脑…",
       "title": "添加电脑",
-      "hint": "在那台电脑的 Kettu 里打开 设置 › 远程访问 › 添加设备，或在 Linux 服务器上运行 <code>kettu pair</code>，把显示的 8 位配对码或链接填到这里。",
+      "hint": "在那台电脑的 Tutti 里打开 设置 › 远程访问 › 添加设备，或在 Linux 服务器上运行 <code>kettu pair</code>，把显示的 8 位配对码或链接填到这里。",
       "label": "配对链接或 8 位配对码",
       "placeholder": "K7M9-P4X2 或 https://kettu.sh/pair#…",
       "add": "添加",
@@ -2713,20 +2713,20 @@
       "confirmTitle": "在那台电脑上确认",
       "confirmBody": "已连上，正在等那台电脑上点添加。确认之后才算添加，别人拿到这个链接也连不进来。",
       "confirmBodyCode": "确认那台电脑上显示相同的 6 位验证码后再点击添加。在那之前不会完成添加。",
-      "invalid": "请输入有效的 8 位配对码（如 K7M9-P4X2）或完整的 Kettu 配对链接。",
+      "invalid": "请输入有效的 8 位配对码（如 K7M9-P4X2）或完整的 Tutti 配对链接。",
       "code_not_found": "这个配对码无效、已过期或已被使用。请在对方电脑重新打开“添加设备”或运行 kettu pair 获取新码。",
       "code_rate_limited": "配对码尝试次数过多，请稍后再试。",
       "void": "这个配对码已经失效：过期了、用过了，或者那台电脑换了新码。在那台电脑上点添加设备，换一个新码再粘贴。",
       "rejected": "那台电脑没有添加这台电脑。",
       "unreachable": "15 秒内没连上那台电脑。确认两台电脑在同一网络或同一个 VPN 里、那台电脑开着远程访问；用的是你给它加的地址时，确认端口转发还在。",
-      "wrong_account": "Kettu 中继只把登录着同一个账号的电脑接到那台电脑上。在这里登录那台电脑所用的账号后再试。",
-      "other_account": "这台电脑属于另一个 Kettu 账号，用那个账号登录后才能用。",
-      "signed_out": "这个配对码要经 Kettu 中继连那台电脑，需要 Kettu 账号。先在设置 › 账号里登录，再试一次。",
+      "wrong_account": "Tutti 中继只把登录着同一个账号的电脑接到那台电脑上。在这里登录那台电脑所用的账号后再试。",
+      "other_account": "这台电脑属于另一个 Tutti 账号，用那个账号登录后才能用。",
+      "signed_out": "这个配对码要经 Tutti 中继连那台电脑，需要 Tutti 账号。先在设置 › 账号里登录，再试一次。",
       "self": "这是本机自己的配对码。要让别的设备连这台电脑，在那台设备上扫码或粘贴。",
       "other_host": "这个配对链接属于另一台电脑，不是 {{name}}。请在 {{name}} 上打开添加设备，粘贴那里的链接。",
       "device_limit": "这个账号的设备数已达上限。请先登出一台不再使用的设备或升级套餐，然后再试。",
-      "update_client": "这台电脑的 Kettu 太旧，连不了那台电脑。更新 Kettu 后再试。",
-      "update_host": "那台电脑上的 Kettu 太旧，这台电脑连不了。在那台电脑上更新 Kettu 后再试。",
+      "update_client": "这台电脑的 Tutti 太旧，连不了那台电脑。更新 Tutti 后再试。",
+      "update_host": "那台电脑上的 Tutti 太旧，这台电脑连不了。在那台电脑上更新 Tutti 后再试。",
       "retry": "重试",
       "newLink": "粘贴新链接",
       "added": "已添加 {{name}}",
@@ -2746,13 +2746,13 @@
       "ssh": {
         "label": "SSH 地址",
         "placeholder": "lin@dev-box",
-        "note": "Kettu 使用你的 ssh 配置，从不读取或保存你的密钥。",
+        "note": "Tutti 使用你的 ssh 配置，从不读取或保存你的密钥。",
         "connect": "连接",
         "steps": {
           "label": "进度",
           "connecting": "经 SSH 登录",
-          "installing": "安装 Kettu {{version}}",
-          "updating": "把 Kettu 从 {{from}} 更新到 {{to}}",
+          "installing": "安装 Tutti {{version}}",
+          "updating": "把 Tutti 从 {{from}} 更新到 {{to}}",
           "adding": "添加这台电脑",
           "opening": "打开加密通道",
           "done": "已完成",
@@ -2763,14 +2763,14 @@
         "errors": {
           "missing": "这台电脑上没有 ssh 程序。装上 OpenSSH 客户端后再试。",
           "unreachable": "连不上 {{target}}。检查地址，并确认这台电脑能连到那台机器，比如 VPN 已经连上。",
-          "auth": "{{target}} 没有接受登录。Kettu 用你的 ssh-agent、SSH 配置里给这台主机指定的密钥或你选的密钥文件登录，不能输入密码，也不能输入密钥的口令：带口令的密钥要先用 <code>ssh-add</code> 放进 ssh-agent。在终端里确认 <code>{{command}}</code> 不用密码就能登录。",
+          "auth": "{{target}} 没有接受登录。Tutti 用你的 ssh-agent、SSH 配置里给这台主机指定的密钥或你选的密钥文件登录，不能输入密码，也不能输入密钥的口令：带口令的密钥要先用 <code>ssh-add</code> 放进 ssh-agent。在终端里确认 <code>{{command}}</code> 不用密码就能登录。",
           "host_unknown": "这台电脑还不认识 {{target}} 的主机密钥。先在终端里用 <code>{{command}}</code> 连一次，核对指纹并接受，再回来重试。",
           "host_changed": "{{target}} 的主机密钥和这台电脑记下的不一样：可能有人在截取连接，也可能那台机器重装过。先问清楚，在终端里改好 known_hosts 再试。",
-          "forwarding": "{{target}} 的 SSH 服务器不转发连接，而 Kettu 需要它。在那台机器的服务器配置里用 <code>AllowTcpForwarding</code> 允许后再试。",
-          "unsupported": "{{target}} 运行的是 {{system}}，Kettu 没有它的 daemon。daemon 支持 x64 和 arm64 的 Linux，以及 Apple 芯片的 Mac。",
-          "noShell": "{{target}} 上没有 POSIX shell，装不了 Kettu。daemon 支持 x64 和 arm64 的 Linux，以及 Apple 芯片的 Mac。",
-          "install": "在 {{target}} 上安装 Kettu 失败。",
-          "not_running": "{{target}} 上装了 Kettu，但它的 daemon 没在运行。在那台机器上运行 <code>kettu service install</code> 或 <code>kettu run</code> 后再试。",
+          "forwarding": "{{target}} 的 SSH 服务器不转发连接，而 Tutti 需要它。在那台机器的服务器配置里用 <code>AllowTcpForwarding</code> 允许后再试。",
+          "unsupported": "{{target}} 运行的是 {{system}}，Tutti 没有它的 daemon。daemon 支持 x64 和 arm64 的 Linux，以及 Apple 芯片的 Mac。",
+          "noShell": "{{target}} 上没有 POSIX shell，装不了 Tutti。daemon 支持 x64 和 arm64 的 Linux，以及 Apple 芯片的 Mac。",
+          "install": "在 {{target}} 上安装 Tutti 失败。",
+          "not_running": "{{target}} 上装了 Tutti，但它的 daemon 没在运行。在那台机器上运行 <code>kettu service install</code> 或 <code>kettu run</code> 后再试。",
           "failed": "没能添加 {{target}}。"
         },
         "config": {
@@ -2830,7 +2830,7 @@
         "official": "仅官方",
         "noteAuto": "直连优先；无直连时在官方中继与自建中继间按实测延迟自动择优并无缝热备。",
         "noteOwn": "优先使用 {{name}} 的自建中继；自建节点不可达时自动回退至官方中继（局域网直连始终优先）。",
-        "noteOfficial": "仅通过 Kettu 官方中继连接此电脑，跳过其自建中继（遵循「电脑 › 官方中继路由」的区域偏好）。"
+        "noteOfficial": "仅通过 Tutti 官方中继连接此电脑，跳过其自建中继（遵循「电脑 › 官方中继路由」的区域偏好）。"
       },
       "dualRelayNote": "若全局关闭官方中继，本机的自建中继通道仍会独立保持连接，不会被误断开。",
       "addresses": "局域网直连地址",
@@ -2840,11 +2840,11 @@
       "updateRelay": {
         "button": "更新中继…",
         "title": "更新 {{name}} 的中继",
-        "hint": "在 {{name}} 的 Kettu 里打开 设置 › 远程访问 › 添加设备，或在上面运行 <code>kettu pair</code>，把显示的链接粘贴到这里。这会更新 {{name}} 的中继和地址，不用先移除。",
+        "hint": "在 {{name}} 的 Tutti 里打开 设置 › 远程访问 › 添加设备，或在上面运行 <code>kettu pair</code>，把显示的链接粘贴到这里。这会更新 {{name}} 的中继和地址，不用先移除。",
         "submit": "更新"
       },
       "sshTarget": "SSH 地址",
-      "sshNote": "Kettu 用你自己的 SSH 配置和 agent 连 {{name}}，和在终端里运行 ssh {{target}} 一样。",
+      "sshNote": "Tutti 用你自己的 SSH 配置和 agent 连 {{name}}，和在终端里运行 ssh {{target}} 一样。",
       "self": "这台电脑在 {{name}} 上",
       "name": "名字",
       "nameDescription": "{{name}} 的设备列表里显示这个名字。",
@@ -2882,28 +2882,28 @@
         "action": "再次添加…"
       },
       "update_client": {
-        "title": "要更新这台电脑的 Kettu",
-        "body": "{{name}} 上的 Kettu 不再接受这台电脑的版本。这台电脑的 Kettu 更新后会自动重连。"
+        "title": "要更新这台电脑的 Tutti",
+        "body": "{{name}} 上的 Tutti 不再接受这台电脑的版本。这台电脑的 Tutti 更新后会自动重连。"
       },
       "update_host": {
-        "title": "要更新 {{name}} 上的 Kettu",
-        "body": "{{name}} 上的 Kettu 太旧，读不懂这台电脑说的。在它上面更新 Kettu 后会自动连上。"
+        "title": "要更新 {{name}} 上的 Tutti",
+        "body": "{{name}} 上的 Tutti 太旧，读不懂这台电脑说的。在它上面更新 Tutti 后会自动连上。"
       },
       "other_account": {
         "title": "{{name}} 属于另一个账号",
-        "body": "这台电脑属于另一个 Kettu 账号，用那个账号登录后才能用。"
+        "body": "这台电脑属于另一个 Tutti 账号，用那个账号登录后才能用。"
       },
       "kettu": {
-        "name": "Kettu",
+        "name": "Tutti",
         "older": "{{version}}，比这台电脑旧",
         "update": "更新到 {{version}}",
         "updating": "正在经 SSH 更新到 {{version}}…",
         "waitingIdle": "正在等待活跃会话与终端结束后更新到 {{version}}",
-        "failedTitle": "没能把 {{name}} 上的 Kettu 更新到 {{version}}",
-        "foreground": "{{name}} 上的 Kettu 正在前台运行且未安装服务，无法经 SSH 自动重启。请在那台机器上运行 <code>kettu update</code> 后重启 <code>kettu run</code>，或先停掉它再运行 <code>kettu service install</code>。",
-        "confirmTitle": "把 {{name}} 上的 Kettu 更新到 {{version}}？",
-        "confirmBody": "更新要重启 {{name}} 上的 Kettu，下面这些正在那里运行，会被停掉：",
-        "confirmBackgroundWarning": "重启 Kettu 会一并终止由内置终端启动的后台进程。",
+        "failedTitle": "没能把 {{name}} 上的 Tutti 更新到 {{version}}",
+        "foreground": "{{name}} 上的 Tutti 正在前台运行且未安装服务，无法经 SSH 自动重启。请在那台机器上运行 <code>kettu update</code> 后重启 <code>kettu run</code>，或先停掉它再运行 <code>kettu service install</code>。",
+        "confirmTitle": "把 {{name}} 上的 Tutti 更新到 {{version}}？",
+        "confirmBody": "更新要重启 {{name}} 上的 Tutti，下面这些正在那里运行，会被停掉：",
+        "confirmBackgroundWarning": "重启 Tutti 会一并终止由内置终端启动的后台进程。",
         "confirmCgroupWarning": "Linux 上 kettu.service 保持 KillMode=mixed，重启会立即向服务 cgroup 内残留的后台进程（含 nohup/setsid 进程）发送 SIGKILL。",
         "confirm": "更新并重启",
         "confirmTerminate": "终止进程并更新"
@@ -2913,15 +2913,15 @@
         "change": "修改…",
         "targetPort": "{{target}} · 端口 {{port}}",
         "changeTitle": "{{name}} 的 SSH 地址",
-        "changeBody": "Kettu 会先经新地址登录，确认那里是 {{name}} 上的 Kettu 才换。",
-        "pickBody": "从你的 SSH 配置里挑一台；保存时 Kettu 会确认它连到的是 {{name}}。",
+        "changeBody": "Tutti 会先经新地址登录，确认那里是 {{name}} 上的 Tutti 才换。",
+        "pickBody": "从你的 SSH 配置里挑一台；保存时 Tutti 会确认它连到的是 {{name}}。",
         "fromConfig": "从 SSH 配置里挑…",
         "backToForm": "回到地址",
         "use": "用这台",
         "useAlias": "用 {{alias}}",
         "current": "现在用的",
         "checking": "正在登录 {{target}}，确认它连到的是 {{name}}…",
-        "otherAddress": "{{target}} 连到的是另一台机器，不是 {{name}}：那里的 Kettu 是另一个身份，或者根本没装。地址没有改；要用那台机器，请从添加电脑加它。",
+        "otherAddress": "{{target}} 连到的是另一台机器，不是 {{name}}：那里的 Tutti 是另一个身份，或者根本没装。地址没有改；要用那台机器，请从添加电脑加它。",
         "otherHost": "{{target}} 现在连到的是另一台机器，不是 {{name}}，所以那里什么都没动。如果 {{name}} 换了地址，先修改它的 SSH 地址。",
         "busy": "{{name}} 上正在做别的改动，等它做完再试。",
         "terminal": "{{command}}，在 {{project}} 的终端里",
@@ -2930,27 +2930,27 @@
         "backgroundProcessPid": "{{command}}（PID {{pid}}，后台进程）",
         "backgroundProcessProject": "{{command}}（PID {{pid}}，{{project}} 后台进程）",
         "failed": {
-          "update": "没能更新 {{name}} 上的 Kettu。",
+          "update": "没能更新 {{name}} 上的 Tutti。",
           "address": "没能登录 {{target}}，地址没有改。",
           "reconnect": "连不上 {{name}}。",
-          "uninstall": "没能从 {{name}} 卸载 Kettu。"
+          "uninstall": "没能从 {{name}} 卸载 Tutti。"
         }
       },
       "uninstall": {
-        "option": "同时从 {{name}} 卸载 Kettu",
+        "option": "同时从 {{name}} 卸载 Tutti",
         "optionHint": "停掉并移除它的服务，删掉程序。智能体自己的登录（比如 ~/.claude）和你的项目都不动。",
         "data": "同时删掉它的会话和设置",
-        "dataHint": "删掉 {{name}} 上的 {{folder}} 和日志，也就是那里 Kettu 的会话、设置和身份。",
-        "body": "从 {{name}} 卸载 Kettu，这台电脑也不再记着它。和 {{name}} 配对的其他设备也连不上它了。",
+        "dataHint": "删掉 {{name}} 上的 {{folder}} 和日志，也就是那里 Tutti 的会话、设置和身份。",
+        "body": "从 {{name}} 卸载 Tutti，这台电脑也不再记着它。和 {{name}} 配对的其他设备也连不上它了。",
         "turns_one": "这一轮正在 {{name}} 上运行，会被停掉：",
         "turns_other": "这些轮次正在 {{name}} 上运行，会被停掉：",
         "activeWork": "以下正在 {{name}} 上运行的会话、内置终端或后台进程会被停掉：",
         "confirm": "卸载并移除",
         "working": "正在卸载…",
         "removeOnly": "只移除，不卸载",
-        "foreign": "{{name}} 上的 {{path}} 不是 Kettu 的安装脚本装的，所以那里的 Kettu 没有动。",
-        "running": "{{name}} 上还有一个 Kettu daemon 在服务之外运行，比如用 kettu run 起的。它的服务已经移除；在那台机器上停掉这个 daemon 后再试。",
-        "failed": "没能从 {{name}} 卸载 Kettu。"
+        "foreign": "{{name}} 上的 {{path}} 不是 Tutti 的安装脚本装的，所以那里的 Tutti 没有动。",
+        "running": "{{name}} 上还有一个 Tutti daemon 在服务之外运行，比如用 kettu run 起的。它的服务已经移除；在那台机器上停掉这个 daemon 后再试。",
+        "failed": "没能从 {{name}} 卸载 Tutti。"
       }
     },
     "web": {
@@ -2979,7 +2979,7 @@
     },
     "account": {
       "group": "同账号下的其他电脑",
-      "description": "登录同一个 Kettu 账号的其他电脑，点一下就能连接。",
+      "description": "登录同一个 Tutti 账号的其他电脑，点一下就能连接。",
       "keywords": "账号 发现 电脑 连接 配对 验证码 中继 account discover",
       "note": "点击「连接」后两台设备会显示 6 位验证码，可在目标电脑或已配对手机上批准。",
       "connect": "连接",
@@ -3000,14 +3000,14 @@
       "codeLabel": "验证码 {{code}}",
       "empty": {
         "title": "还没有其他电脑",
-        "body": "其他电脑登录同一个 Kettu 账号，并开启中继和“让账号下的设备找到这台电脑”后，会显示在这里。"
+        "body": "其他电脑登录同一个 Tutti 账号，并开启中继和“让账号下的设备找到这台电脑”后，会显示在这里。"
       },
       "signedOut": {
         "title": "未登录",
-        "body": "登录 Kettu 账号后，这里会列出你的其他电脑。"
+        "body": "登录 Tutti 账号后，这里会列出你的其他电脑。"
       },
       "unavailable": {
-        "title": "连不上 Kettu 中继",
+        "title": "连不上 Tutti 中继",
         "body": "中继恢复后，你的其他电脑会显示在这里。"
       },
       "pair": {
@@ -3024,14 +3024,14 @@
       "failed": {
         "void": "{{name}} 添加之前请求就结束了：已过期，或在那边被关掉了。再试一次。",
         "rejected": "{{name}} 没有添加这台电脑。",
-        "unreachable": "经 Kettu 中继连不上 {{name}}。确认它开着机并已登录，再试一次。"
+        "unreachable": "经 Tutti 中继连不上 {{name}}。确认它开着机并已登录，再试一次。"
       },
       "connectAll": "全部连接",
       "connectAllLabel": "连接全部 {{count}} 台电脑",
       "reverse": "也让 {{name}} 用这台电脑",
       "reverseAdded": "{{name}} 也能用这台电脑了。",
       "reverseFailed": "没能让 {{name}} 用这台电脑。还想这样的话，在设置 › 远程访问里添加它。",
-      "reverseUnsupported": "{{name}} 上的 Kettu 没有窗口，用不了别的电脑。",
+      "reverseUnsupported": "{{name}} 上的 Tutti 没有窗口，用不了别的电脑。",
       "pairAll": {
         "title": "连接 {{count}} 台电脑",
         "intro": "稍后这里和每台电脑上会显示一个验证码。",
@@ -3095,8 +3095,8 @@
       "batteryPowerCharging": "电池充电 {{watts}}",
       "batteryPowerDischarging": "电池放电 {{watts}}",
       "batteryPowerIdle": "电池功率 {{watts}}",
-      "old": "更新 {{name}} 上的 Kettu 后，这里才能显示它的负载。",
-      "note": "只读这几项总数：CPU、内存、磁盘、网络、功耗和电池，而且只在你看着时读。它们只在 {{name}} 和你自己的设备之间端到端加密地传，不留存，Kettu 的服务器也收不到。"
+      "old": "更新 {{name}} 上的 Tutti 后，这里才能显示它的负载。",
+      "note": "只读这几项总数：CPU、内存、磁盘、网络、功耗和电池，而且只在你看着时读。它们只在 {{name}} 和你自己的设备之间端到端加密地传，不留存，Tutti 的服务器也收不到。"
     }
   },
   "remote": {
@@ -3123,7 +3123,7 @@
       },
       "readOnlyHostLine": "由主机 {{host}} 本机控制，当前状态：{{state}}",
       "readOnlyGenericLine": "由对应主机本机控制，当前状态：{{state}}",
-      "readOnlyBanner": "更新该主机上的 Kettu 后，即可在此直接远程管理端口隧道与文件收件箱。",
+      "readOnlyBanner": "更新该主机上的 Tutti 后，即可在此直接远程管理端口隧道与文件收件箱。",
       "active": {
         "name": "当前活跃隧道",
         "empty": "当前无活跃端口隧道",
@@ -3228,8 +3228,8 @@
       "discoverableHostGeneric": "设备发现开关只能在该主机本机更改。",
       "cmdWebAdmin": "授权网页端管理中继、设备发现与添加设备",
       "cmdRelayUse": "配置或更换自建中继地址与密钥",
-      "cmdRelayKettuOn": "开启官方 Kettu 中继",
-      "cmdRelayKettuOff": "关闭官方 Kettu 中继",
+      "cmdRelayKettuOn": "开启官方 Tutti 中继",
+      "cmdRelayKettuOff": "关闭官方 Tutti 中继",
       "cmdRelayOwnOn": "开启已保存的自建中继",
       "cmdRelayOwnOff": "关闭已保存的自建中继",
       "cmdPair": "在主机终端生成配对二维码与链接"
@@ -3247,7 +3247,7 @@
       "cannotListenHint": {
         "port_in_use": "这个端口被别的程序占用了。换个端口，或者关掉那个程序再重试。",
         "not_permitted": "系统不让在这个端口监听。换个端口，或者再重试。",
-        "other": "这台电脑上有东西挡住了 Kettu 在这个端口监听。换个端口，或者再重试。"
+        "other": "这台电脑上有东西挡住了 Tutti 在这个端口监听。换个端口，或者再重试。"
       },
       "changePort": "换个端口",
       "retry": "重试",
@@ -3256,10 +3256,10 @@
       "serviceKey": "这台电脑的密钥存在只有当前用户能读的文件里，因为开机就启动的服务不能指望钥匙串已经解锁。",
       "serviceKey_web": "{{host}} 的密钥存在只有它的用户能读的文件里，因为开机就启动的服务不能指望钥匙串已经解锁。",
       "offLine": "已关闭",
-      "firewall": "内网里的设备会直接连到这台电脑，所以系统可能会问一次是否允许 Kettu 接受传入连接。",
+      "firewall": "内网里的设备会直接连到这台电脑，所以系统可能会问一次是否允许 Tutti 接受传入连接。",
       "relay": "在哪都连得上",
       "ownRelay": "经 {{host}}",
-      "relaysBoth": "经 Kettu 中继与 {{host}}"
+      "relaysBoth": "经 Tutti 中继与 {{host}}"
     },
     "hostName": {
       "name": "这台电脑的名字",
@@ -3269,7 +3269,7 @@
     "devices": {
       "group": "设备",
       "emptyTitle": "还没有设备",
-      "emptyHint": "用 iPhone、iPad 或 Android 手机上的 Kettu 扫码，或者在另一台电脑的 Kettu 里打开 设置 › 电脑 › 添加电脑…，粘贴链接。",
+      "emptyHint": "用 iPhone、iPad 或 Android 手机上的 Tutti 扫码，或者在另一台电脑的 Tutti 里打开 设置 › 电脑 › 添加电脑…，粘贴链接。",
       "add": "添加设备…",
       "addOff": "打开远程访问后才能添加设备。",
       "online": "在线",
@@ -3351,7 +3351,7 @@
     "pair": {
       "title": "添加设备",
       "titleFor": "为 {{host}} 添加设备",
-      "scan": "用 iPhone、iPad、Android 手机或鸿蒙设备上的 Kettu 扫这个码。",
+      "scan": "用 iPhone、iPad、Android 手机或鸿蒙设备上的 Tutti 扫这个码。",
       "otherComputer": "也可以在手机 App 或另一台电脑的 设置 › 电脑 › 添加电脑 中输入 8 位配对码或粘贴链接。",
       "shortCodeLabel": "8 位短配对码 {{code}}",
       "copyCode": "复制短码",
@@ -3360,9 +3360,9 @@
         "app": "App",
         "browser": "浏览器"
       },
-      "browserScan": "用设备的相机扫这个码，在它的浏览器里打开 Kettu。",
+      "browserScan": "用设备的相机扫这个码，在它的浏览器里打开 Tutti。",
       "browserHint": "也可以在同一网络或 VPN 里的设备上用浏览器打开这个链接。",
-      "browserHintHosted": "也可以在任何网络里用浏览器打开这个链接，登录这台电脑用的 Kettu 账号。",
+      "browserHintHosted": "也可以在任何网络里用浏览器打开这个链接，登录这台电脑用的 Tutti 账号。",
       "address": "地址",
       "copy": "复制",
       "copied": "已复制",
@@ -3423,11 +3423,11 @@
       "facts": "设备信息",
       "joined": "加入",
       "joinedScan": "{{date}}，扫码添加",
-      "joinedAccount": "{{date}}，通过 Kettu 账号添加",
+      "joinedAccount": "{{date}}，通过 Tutti 账号添加",
       "joinedLink": "{{date}}，粘贴链接添加",
       "lastConnected": "上次连接",
-      "otherAccount": "它上次连接时登录的 Kettu 账号和这台电脑的不同，所以连不上。这台电脑登录回那个账号后它照旧能用，也可以移除它。",
-      "otherAccount_web": "它上次连接时登录的 Kettu 账号和 {{host}} 的不同，所以连不上。{{host}} 登录回那个账号后它照旧能用，也可以移除它。",
+      "otherAccount": "它上次连接时登录的 Tutti 账号和这台电脑的不同，所以连不上。这台电脑登录回那个账号后它照旧能用，也可以移除它。",
+      "otherAccount_web": "它上次连接时登录的 Tutti 账号和 {{host}} 的不同，所以连不上。{{host}} 登录回那个账号后它照旧能用，也可以移除它。",
       "onlineSince": "现在在线，{{time}} 连上",
       "never": "还没连接过",
       "activity": "活动记录",
@@ -3444,8 +3444,8 @@
         "paired_web": "扫码添加，加入 {{host}}",
         "pairedLink": "粘贴链接添加，加入这台电脑",
         "pairedLink_web": "粘贴链接添加，加入 {{host}}",
-        "pairedAccount": "通过 Kettu 账号添加，加入这台电脑",
-        "pairedAccount_web": "通过 Kettu 账号添加，加入 {{host}}",
+        "pairedAccount": "通过 Tutti 账号添加，加入这台电脑",
+        "pairedAccount_web": "通过 Tutti 账号添加，加入 {{host}}",
         "connected": "连接",
         "renamed": "改名：{{from}} → {{to}}",
         "renamedOnDevice": "在设备上改名：{{from}} → {{to}}",
@@ -3491,7 +3491,7 @@
       "resetBody": "这个浏览器也在其中，所以这个页面会回到配对页。",
       "portBody": "这个页面用的是旧端口，会断开；浏览器按地址分别保存配对，所以要在新端口上重新添加这个浏览器。",
       "removeTitle": "移除这个浏览器？",
-      "removeBody": "这个页面马上断开，回到配对页。要在这个浏览器里再用 Kettu，得在“添加设备”里重新添加。"
+      "removeBody": "这个页面马上断开，回到配对页。要在这个浏览器里再用 Tutti，得在“添加设备”里重新添加。"
     },
     "other": {
       "offBody": "所有设备马上断开，这台电脑也一样。要等 {{host}} 上再打开远程访问才会重新连上。",
@@ -3530,50 +3530,50 @@
         "busy": "连接太多",
         "unreachable": "连不上"
       },
-      "connecting": "正在连接 Kettu 中继…",
-      "failed": "连不上 Kettu 中继",
+      "connecting": "正在连接 Tutti 中继…",
+      "failed": "连不上 Tutti 中继",
       "authFailed": {
-        "socks-proxy-auth": "连不上 Kettu 中继（代理配置不受支持）",
-        "proxy": "连不上 Kettu 中继（代理连接失败）"
+        "socks-proxy-auth": "连不上 Tutti 中继（代理配置不受支持）",
+        "proxy": "连不上 Tutti 中继（代理连接失败）"
       },
       "authFailedHint": {
         "socks-proxy-auth": "Electron 不支持带用户名密码的 SOCKS 代理，导致账号凭证无法刷新、官方中继断连。请前往 设置 › 高级 › 代理 改用「跟随环境与系统」、HTTP/HTTPS 代理，或本地无认证 SOCKS 桥接。",
         "proxy": "无法通过当前代理刷新账号凭证，官方中继已断连。请检查 设置 › 高级 › 代理；同一网络里的设备仍可直连。"
       },
-      "conflict": "另一份 Kettu 在用这个身份",
-      "conflictHint": "另一份 Kettu 正以这台电脑的身份登录中继，比如用复制来的数据文件夹启动的那份。退出它之后再重试。",
-      "conflictHint_web": "另一份 Kettu 正以 {{host}} 的身份登录中继，比如用复制来的数据文件夹启动的那份。退出它之后再重试。",
+      "conflict": "另一份 Tutti 在用这个身份",
+      "conflictHint": "另一份 Tutti 正以这台电脑的身份登录中继，比如用复制来的数据文件夹启动的那份。退出它之后再重试。",
+      "conflictHint_web": "另一份 Tutti 正以 {{host}} 的身份登录中继，比如用复制来的数据文件夹启动的那份。退出它之后再重试。",
       "errorHint": {
-        "unreachable": "自己网络里的设备仍可直连。Kettu 会继续重试。",
-        "refused": "中继拒绝了登录。Kettu 稍后会再试；退出账号再登录也行。",
-        "busy": "现在连接太多。Kettu 稍后会再试。"
+        "unreachable": "自己网络里的设备仍可直连。Tutti 会继续重试。",
+        "refused": "中继拒绝了登录。Tutti 稍后会再试；退出账号再登录也行。",
+        "busy": "现在连接太多。Tutti 稍后会再试。"
       },
-      "signInHint": "登录 Kettu 账号后，在哪都连得上这台电脑。直连照样能用。",
-      "signInHint_web": "在 {{host}} 上登录 Kettu 账号后，在哪都连得上它。直连照样能用。",
+      "signInHint": "登录 Tutti 账号后，在哪都连得上这台电脑。直连照样能用。",
+      "signInHint_web": "在 {{host}} 上登录 Tutti 账号后，在哪都连得上它。直连照样能用。",
       "group": "中继",
-      "groupDescription": "设备在别的网络怎么连到这台电脑：Kettu 官方中继、自建中继，或者两个同时开启自动择优。",
-      "groupDescription_web": "设备在别的网络怎么连到 {{host}}：Kettu 官方中继、自建中继，或者两个同时开启自动择优。",
-      "onlyKettu": "只在开启官方 Kettu 中继时可用。",
-      "needAnyRelay": "开启官方 Kettu 中继或自建中继后，设备才能发现这台电脑。",
+      "groupDescription": "设备在别的网络怎么连到这台电脑：Tutti 官方中继、自建中继，或者两个同时开启自动择优。",
+      "groupDescription_web": "设备在别的网络怎么连到 {{host}}：Tutti 官方中继、自建中继，或者两个同时开启自动择优。",
+      "onlyKettu": "只在开启官方 Tutti 中继时可用。",
+      "needAnyRelay": "开启官方 Tutti 中继或自建中继后，设备才能发现这台电脑。",
       "official": {
-        "name": "使用官方 Kettu 中继",
-        "description": "由 Kettu 运行，使用你的 Kettu 账号；与自建中继同时开启时会自动择优切换。",
-        "description_web": "由 Kettu 运行，使用 {{host}} 登录的 Kettu 账号；可与自建中继同时开启自动择优。",
-        "descriptionLocal": "本地模式下不可用。在“通用”里开启 Kettu 云服务后才能使用官方中继。"
+        "name": "使用官方 Tutti 中继",
+        "description": "由 Tutti 运行，使用你的 Tutti 账号；与自建中继同时开启时会自动择优切换。",
+        "description_web": "由 Tutti 运行，使用 {{host}} 登录的 Tutti 账号；可与自建中继同时开启自动择优。",
+        "descriptionLocal": "本地模式下不可用。在“通用”里开启 Tutti 云服务后才能使用官方中继。"
       },
       "choice": {
         "kettu": {
-          "name": "Kettu 中继",
-          "short": "Kettu 中继",
-          "description": "由 Kettu 运行。这台电脑和你的设备登录同一个 Kettu 账号。",
-          "description_web": "由 Kettu 运行。{{host}} 和你的设备登录同一个 Kettu 账号。"
+          "name": "Tutti 中继",
+          "short": "Tutti 中继",
+          "description": "由 Tutti 运行。这台电脑和你的设备登录同一个 Tutti 账号。",
+          "description_web": "由 Tutti 运行。{{host}} 和你的设备登录同一个 Tutti 账号。"
         },
         "own": {
           "name": "自己的中继",
           "short": "自己的中继",
-          "description": "在你自己的服务器上运行的中继，不需要 Kettu 账号。",
-          "descriptionLocal": "在你自己的服务器上运行的中继，什么都不发给 Kettu。",
-          "older": "把这台电脑上的 Kettu 更新后才能用自己的中继。"
+          "description": "在你自己的服务器上运行的中继，不需要 Tutti 账号。",
+          "descriptionLocal": "在你自己的服务器上运行的中继，什么都不发给 Tutti。",
+          "older": "把这台电脑上的 Tutti 更新后才能用自己的中继。"
         },
         "off": {
           "name": "不用中继",
@@ -3582,14 +3582,14 @@
         }
       },
       "note": {
-        "switch": "Kettu 先检查中继和密钥，过了才启用。现在在线的设备马上同步过去；不在线的设备下次在内网连到这台电脑时更新，或在设备上粘贴新的配对链接更新。",
-        "own": "自建中继可以单独使用，也可以与官方中继同时开启。你的 Kettu 账号照旧把这台电脑的通知发到 iPhone。",
+        "switch": "Tutti 先检查中继和密钥，过了才启用。现在在线的设备马上同步过去；不在线的设备下次在内网连到这台电脑时更新，或在设备上粘贴新的配对链接更新。",
+        "own": "自建中继可以单独使用，也可以与官方中继同时开启。你的 Tutti 账号照旧把这台电脑的通知发到 iPhone。",
         "dual": "双中继同时开启时，生成的二维码与配对链接会自动同时携带官方中继与自建中继信息。",
         "dual_web": "{{host}} 同时开启双中继时，生成的二维码与配对链接会自动同时携带官方中继与自建中继信息。",
-        "pinned": "电脑、iPhone、iPad 和 Android 手机上的 Kettu 应用都能连。浏览器没法按指纹认证书，要用有域名的中继。",
-        "local": "本地模式下 Kettu 不向自己的服务发送任何东西。中继是你自己的，所以照用。",
-        "switch_web": "Kettu 先检查中继和密钥，过了才启用。现在在线的设备马上同步过去；不在线的设备下次在内网连到 {{host}} 时更新，或在设备上粘贴新的配对链接更新。",
-        "own_web": "自建中继可以单独使用，也可以与官方中继同时开启。你的 Kettu 账号照旧把 {{host}} 的通知发到 iPhone。"
+        "pinned": "电脑、iPhone、iPad 和 Android 手机上的 Tutti 应用都能连。浏览器没法按指纹认证书，要用有域名的中继。",
+        "local": "本地模式下 Tutti 不向自己的服务发送任何东西。中继是你自己的，所以照用。",
+        "switch_web": "Tutti 先检查中继和密钥，过了才启用。现在在线的设备马上同步过去；不在线的设备下次在内网连到 {{host}} 时更新，或在设备上粘贴新的配对链接更新。",
+        "own_web": "自建中继可以单独使用，也可以与官方中继同时开启。你的 Tutti 账号照旧把 {{host}} 的通知发到 iPhone。"
       },
       "confirm": {
         "offTitle": "切换到不用中继？",
@@ -3614,8 +3614,8 @@
       },
       "own": {
         "toggleName": "使用自建中继",
-        "toggleDescription": "运行在你自己服务器上的中继。无需 Kettu 账号，可与官方中继同时开启。",
-        "toggleDescriptionLocal": "运行在你自己服务器上的中继，什么都不发给 Kettu。",
+        "toggleDescription": "运行在你自己服务器上的中继。无需 Tutti 账号，可与官方中继同时开启。",
+        "toggleDescriptionLocal": "运行在你自己服务器上的中继，什么都不发给 Tutti。",
         "savedAt": "已保存：{{host}}，打开开关即可启用。",
         "address": "地址",
         "addressHint": "粘贴中继启动时打印的链接，密钥会一起填上。",
@@ -3648,14 +3648,14 @@
         },
         "problem": {
           "address": "填中继的地址，比如 https://relay.example.com。",
-          "kettu": "这是 Kettu 中继。要用它请选上面的“Kettu 中继”。",
+          "kettu": "这是 Tutti 中继。要用它请选上面的“Tutti 中继”。",
           "http": "请用 https。只有就在这台电脑上的中继才能用 http。",
           "key": "填中继打印的访问密钥。",
           "unreachable": "连不上 {{host}}。看看中继是否在运行，{{port}} 端口是否对外开放。",
           "certificate": "{{host}} 的证书无效。只有 IP 地址的中继会打印带证书指纹的链接。",
           "certificatePinned": "它的证书和指纹对不上。粘贴中继现在打印的链接。",
-          "not_kettu": "这个地址不像 Kettu 的中继。",
-          "protocol": "这个中继的协议版本不同。请更新中继或 Kettu。",
+          "not_kettu": "这个地址不像 Tutti 的中继。",
+          "protocol": "这个中继的协议版本不同。请更新中继或 Tutti。",
           "no_access_key": "这个中继不收访问密钥。请在服务器上更新 kettu-relay。",
           "key_refused": "中继拒绝了这个密钥。在中继上运行",
           "key_refusedEnd": "会打印带当前密钥的链接。"
@@ -3665,8 +3665,8 @@
     },
     "discoverable": {
       "name": "让账号下的设备找到这台电脑",
-      "description": "登录同一个 Kettu 账号或使用同一自建中继链接的设备能看到这台电脑并请求连接，每一台仍要你在这里同意。",
-      "description_web": "登录同一个 Kettu 账号或使用同一自建中继链接的设备能看到 {{host}} 并请求连接，每一台仍要在 {{host}} 上同意。",
+      "description": "登录同一个 Tutti 账号或使用同一自建中继链接的设备能看到这台电脑并请求连接，每一台仍要你在这里同意。",
+      "description_web": "登录同一个 Tutti 账号或使用同一自建中继链接的设备能看到 {{host}} 并请求连接，每一台仍要在 {{host}} 上同意。",
       "ownDescription": "使用同一自建中继链接的设备可免账号发现这台电脑并请求连接，每一台仍要你在这里同意。",
       "ownDescription_web": "使用同一自建中继链接的设备可免账号发现 {{host}} 并请求连接，每一台仍要在 {{host}} 上同意。",
       "keywords": "发现 找到 账号 设备 连接 配对 discover"
@@ -3682,7 +3682,7 @@
     },
     "discovery": {
       "title": "要添加这台设备吗？",
-      "body": "{{name}} 想连接这台电脑。它登录着你的 Kettu 账号，只有是你自己在设置它时才添加。",
+      "body": "{{name}} 想连接这台电脑。它登录着你的 Tutti 账号，只有是你自己在设置它时才添加。",
       "known": "添加过",
       "check": "确认 {{name}} 上显示的是同一个验证码。",
       "reject": "不添加",
@@ -3692,14 +3692,14 @@
         "expired": "{{name}} 的连接请求已过期",
         "stopped": "远程访问已停止，{{name}} 的连接请求随之结束"
       },
-      "bodyOn": "{{name}} 想连接 {{host}}。它登录着你的 Kettu 账号，只有是你自己在设置它时才添加。",
+      "bodyOn": "{{name}} 想连接 {{host}}。它登录着你的 Tutti 账号，只有是你自己在设置它时才添加。",
       "answeredOn": {
         "added": "{{name}} 已在 {{place}} 上添加",
         "rejected": "{{name}} 已在 {{place}} 上被拒绝"
       },
       "gone": "{{name}} 的请求已在别处答复，或已结束",
       "groupTitle": "要把这台设备加到 {{count}} 台电脑吗？",
-      "groupBody": "{{name}} 想连接 {{hosts}}。它登录着你的 Kettu 账号，只有是你自己在设置它时才添加。",
+      "groupBody": "{{name}} 想连接 {{hosts}}。它登录着你的 Tutti 账号，只有是你自己在设置它时才添加。",
       "groupCheck": "确认 {{name}} 上为这几台电脑显示的是同一个验证码。"
     },
     "joined": {
@@ -3708,7 +3708,7 @@
     }
   },
   "usage": {
-    "cleared": "已清除 Kettu 的记录"
+    "cleared": "已清除 Tutti 的记录"
   },
   "harnesses": {
     "groups": {
@@ -3868,7 +3868,7 @@
     "keywords": "记忆 记住 忘掉 笔记 偏好 全局 项目 memory remember forget notes global project",
     "switch": {
       "name": "使用记忆",
-      "on": "打开时，每个智能体开会话都会拿到记忆，也能往里记。在 Kettu 的会话里，Harness 自己的记忆会关掉。",
+      "on": "打开时，每个智能体开会话都会拿到记忆，也能往里记。在 Tutti 的会话里，Harness 自己的记忆会关掉。",
       "off": "已关上：各智能体回到自己原来的记忆，由各自的 Harness 保存。",
       "keywords": "记忆 打开 关闭 自动记忆 memory auto memory"
     },
@@ -3900,10 +3900,10 @@
       "agents_other": "{{count}} 个智能体",
       "found_other": "在 {{agents}} 里找到 {{count}} 条记忆",
       "foundSome_other": "在智能体自己的记忆里找到 {{count}} 条",
-      "hint": "把它们导入 Kettu 的记忆，每个智能体都能用上。原来的记忆保持不变。",
+      "hint": "把它们导入 Tutti 的记忆，每个智能体都能用上。原来的记忆保持不变。",
       "button": "导入…",
       "title": "导入智能体的记忆",
-      "body": "这些是各智能体自己记下的、关于 Kettu 里已有项目的事。每条会放进它所属项目的记忆，原来的保持不变。",
+      "body": "这些是各智能体自己记下的、关于 Tutti 里已有项目的事。每条会放进它所属项目的记忆，原来的保持不变。",
       "sources": "按智能体和项目",
       "source": "{{agent}} · {{project}}",
       "entries_other": "{{count}} 条",
@@ -3927,7 +3927,7 @@
       "remove": {
         "button": "删除…",
         "title": "删除“{{title}}”？",
-        "body": "它会从 Kettu 的记忆里删掉，智能体之后不会再拿到它。",
+        "body": "它会从 Tutti 的记忆里删掉，智能体之后不会再拿到它。",
         "confirm": "删除",
         "done": "已删除"
       },
@@ -3987,7 +3987,7 @@
     "agent": {
       "account": "登录",
       "followAgent": "跟随智能体",
-      "kettuMcp": "Kettu 的 MCP 服务"
+      "kettuMcp": "Tutti 的 MCP 服务"
     },
     "harness": {
       "program": "程序",
@@ -3998,22 +3998,22 @@
       "memory": "记忆条目"
     },
     "warning": {
-      "cloud": "Kettu 的账号、中继、推送、分享到 Kettu 和问题报告会跟着开或关。",
+      "cloud": "Tutti 的账号、中继、推送、分享到 Tutti 和问题报告会跟着开或关。",
       "computer": "智能体将能读取并操作这台电脑上的应用。",
       "passwords": "智能体将可以在终端、网页和设备里输入密码和验证码。",
       "agentOff": "停用的智能体会停下正在运行的对话，也不再开始新会话。",
       "startMode": "这个智能体的新会话会直接以这个模式开始。",
-      "kettuMcp": "关掉后，这个智能体就没有 Kettu 的工具和随附的说明了。",
+      "kettuMcp": "关掉后，这个智能体就没有 Tutti 的工具和随附的说明了。",
       "remote": "配对的设备将能连接这台电脑、使用它的会话。",
       "direct": "同一网络、VPN 或转发的端口上的设备将能直接连到这台电脑。",
       "directWeb": "将在直连端口上通过无 HTTPS 保护的明文 HTTP 提供网页客户端。",
       "terminal": "配对的设备将能在这台电脑上运行任何命令。",
-      "discoverable": "登录同一个 Kettu 账号的设备将能找到这台电脑并请求添加。",
+      "discoverable": "登录同一个 Tutti 账号的设备将能找到这台电脑并请求添加。",
       "relay": "会改变设备从别的网络经哪个中继连到这台电脑。",
       "proxy": "智能体、npx 和更新都会经过这个代理。",
       "agentProxy": "这个智能体的网络请求会按此代理策略路由。",
-      "browserProxy": "Kettu 内置浏览器的网络请求会按此代理策略路由。",
-      "source": "会改变 Kettu 下载更新的来源。",
+      "browserProxy": "Tutti 内置浏览器的网络请求会按此代理策略路由。",
+      "source": "会改变 Tutti 下载更新的来源。",
       "startedLimits": "智能体将能开更多会话，也会多用你的套餐。"
     }
   },
@@ -4064,7 +4064,7 @@
         "custom": "自定义路径"
       },
       "agentDefaultEndpoint": "1Password 默认地址",
-      "agentHint1Password": "在负责连接服务器的主机上启用 1Password 的 SSH Agent 即可，Kettu 会自动使用当前系统（macOS / Linux / Windows）的默认地址。",
+      "agentHint1Password": "在负责连接服务器的主机上启用 1Password 的 SSH Agent 即可，Tutti 会自动使用当前系统（macOS / Linux / Windows）的默认地址。",
       "agentHintSystem": "使用负责连接服务器的主机环境变量 SSH_AUTH_SOCK（Windows 下使用 \\\\.\\pipe\\openssh-ssh-agent）。",
       "agentSocketPathLabel": "SSH Agent 套接字路径",
       "agentSocketPathPlaceholder": "~/.1password/agent.sock",
@@ -4080,7 +4080,7 @@
       "optional": "选填",
       "keepExistingPlaceholder": "留空则保留现有密钥/密码",
       "localFileWarning": "本地密钥文件仍保留在磁盘上，同用户进程可能直接读取。建议导入为托管私钥以实现完全隔离。",
-      "plainTextNote": "当前主机不可用系统钥匙串加密，凭据将以 0600 权限保存在 Kettu 数据目录中。",
+      "plainTextNote": "当前主机不可用系统钥匙串加密，凭据将以 0600 权限保存在 Tutti 数据目录中。",
       "emptyTitle": "还没有共享凭据",
       "emptyHint": "添加托管私钥、密码或 SSH Agent 凭据后，即可批量绑定到任意多台托管服务器。",
       "badgeKeychain": "钥匙串隔离",
@@ -4223,7 +4223,7 @@
     },
     "fingerprint": {
       "title": "校验 SSH 主机指纹",
-      "description": "Kettu 会将服务器公钥指纹固定在本机，阻止智能体连接到未知或被劫持的主机。",
+      "description": "Tutti 会将服务器公钥指纹固定在本机，阻止智能体连接到未知或被劫持的主机。",
       "probing": "正在握手探测并获取主机公钥…",
       "probingHint": "仅执行 SSH 握手与公钥校验，不会在目标主机上运行任何命令。",
       "mismatchTitle_other": "{{count}} 台主机指纹已变更 —— 可能存在中间人攻击或系统重装",
@@ -4305,7 +4305,7 @@
     },
     "discovered": {
       "group": "在配置文件里发现",
-      "description": "你自己或别的工具写进智能体配置的服务商。Kettu 不改这些文件；导入以后由 Kettu 保管，可以在模型菜单里和别的服务商一起用。",
+      "description": "你自己或别的工具写进智能体配置的服务商。Tutti 不改这些文件；导入以后由 Tutti 保管，可以在模型菜单里和别的服务商一起用。",
       "keywords": "导入 配置文件 settings.json config.toml env model_providers",
       "fieldInFile": "{{path}} 的 {{field}}",
       "recognized": "认出是{{preset}}",
@@ -4324,7 +4324,7 @@
         "model": "模型",
         "modelWithField": "{{model}}（{{field}}）",
         "nameLabel": "名称",
-        "readOnlyNote": "Kettu 不改这些文件；导入以后由 Kettu 保管，可以在模型菜单里和别的服务商一起用。",
+        "readOnlyNote": "Tutti 不改这些文件；导入以后由 Tutti 保管，可以在模型菜单里和别的服务商一起用。",
         "confirm": "导入"
       }
     },
@@ -4356,7 +4356,7 @@
         "noResponsesForCodex": "{{name}} 没有这种接口，Codex 接不了。",
         "notConfigured": "—",
         "followPreset": "跟随预设更新",
-        "followPresetDesc": "地址、推荐模型和价格随 Kettu 的预设清单更新；你改过的不会被盖掉。"
+        "followPresetDesc": "地址、推荐模型和价格随 Tutti 的预设清单更新；你改过的不会被盖掉。"
       },
       "balance": {
         "group": "余额",
@@ -4443,7 +4443,7 @@
       "endpointPlaceholder": "https://api.example.com/v1",
       "removeEndpoint": "去掉",
       "addEndpoint": "再加一种接口",
-      "endpointsHint": "地址写到版本号为止，比如 /v1，路径由 Kettu 按接口补。",
+      "endpointsHint": "地址写到版本号为止，比如 /v1，路径由 Tutti 按接口补。",
       "endpointsLocalHint": "127.0.0.1、localhost 这类本机地址按本机反代处理：API key 可选（若反代校验令牌请照常填写），不查余额，服务未运行时会直接提示。",
       "localKeyPlaceholder": "可选（若本机反代需要令牌请填写）",
       "authModeLabel": "认证方式",
@@ -4657,7 +4657,7 @@
       "ownRelayStorageDesc": "将端到端加密密文直接存到你自己的自建 kettu-relay，无需登录官方账号，完全本地自主。",
       "manageRelay": "中继设置",
       "pluginStorageDesc": "使用已选第三方存储后端插件保存端到端加密密文，不依赖官方云端存储。",
-      "officialOption": "Kettu Cloud（官方）",
+      "officialOption": "Tutti Cloud（官方）",
       "ownRelayOption": "自建 Relay",
       "ownRelayMissingKey": "缺少访问密钥，请在中继设置中填写",
       "ownRelayUnsupported": "当前自建中继不支持同步，请升级 kettu-relay",
@@ -4690,7 +4690,7 @@
       "syncedItem4": "MCP 定义、Workflows、插件清单、SSH 书签与模板",
       "localOnlyTitle": "永远留在本机，绝不上云",
       "localOnlyItem1": "主机 Ed25519/X25519 身份私钥与设备配对私钥",
-      "localOnlyItem2": "Kettu 账号 OAuth 会话令牌与本地备份密钥",
+      "localOnlyItem2": "Tutti 账号 OAuth 会话令牌与本地备份密钥",
       "localOnlyItem3": "本地绝对项目路径、窗口坐标与本机直连端口",
       "localOnlyItem4": "全部完整对话副本、搜索索引与本地开发插件",
       "howKeyGroup": "新设备如何拿密钥",
@@ -4704,10 +4704,10 @@
     "free": {
       "heroGroup": "登录或选择存储后端",
       "proTitle": "端到端加密云同步现已向所有账号免费开放",
-      "proDesc": "登录即可启用 Kettu Cloud 零知识加密云库（Free 1 GB / Pro 20 GB），也可直接使用下方的自建 Relay 或第三方存储后端插件。",
-      "signedOutTitle": "登录免费启用 Kettu Cloud 云同步，或选用自建存储后端",
-      "signedOutDesc": "所有 Kettu 账号均可免费使用端到端加密云同步（Free 1 GB / Pro 20 GB）；在本地模式下也可直接选用自建 Relay 或第三方存储后端插件。",
-      "signInAction": "登录 Kettu 账号",
+      "proDesc": "登录即可启用 Tutti Cloud 零知识加密云库（Free 1 GB / Pro 20 GB），也可直接使用下方的自建 Relay 或第三方存储后端插件。",
+      "signedOutTitle": "登录免费启用 Tutti Cloud 云同步，或选用自建存储后端",
+      "signedOutDesc": "所有 Tutti 账号均可免费使用端到端加密云同步（Free 1 GB / Pro 20 GB）；在本地模式下也可直接选用自建 Relay 或第三方存储后端插件。",
+      "signInAction": "登录 Tutti 账号",
       "useOwnRelay": "使用自建 Relay 同步",
       "upgradePro": "管理存储空间",
       "browsePlugins": "浏览第三方同步后端插件",
@@ -4724,7 +4724,7 @@
       "cancel": "取消",
       "gate": {
         "title": "确认来自其他电脑的可执行配置",
-        "description": "这 {{count}} 项涉及在本机运行外部命令、原生程序或自动化流程，Kettu 不会自动激活它们。勾选信任的条目后才会在这台电脑启用。",
+        "description": "这 {{count}} 项涉及在本机运行外部命令、原生程序或自动化流程，Tutti 不会自动激活它们。勾选信任的条目后才会在这台电脑启用。",
         "empty": "当前没有待本机确认的可执行配置。",
         "kindMcp": "本地 MCP 命令",
         "kindPlugin": "Tier 3 原生插件",
@@ -4746,7 +4746,7 @@
         "copyCode": "复制恢复码",
         "copied": "已复制",
         "loadingCode": "正在从本机系统钥匙串读取恢复码…",
-        "zeroKnowledgeWarn": "请保存到你的密码管理器。Kettu 服务端只保存密文，绝无法为你找回此恢复码；若所有已开启同步的设备丢失且忘记恢复码，只能重置云端加密库。",
+        "zeroKnowledgeWarn": "请保存到你的密码管理器。Tutti 服务端只保存密文，绝无法为你找回此恢复码；若所有已开启同步的设备丢失且忘记恢复码，只能重置云端加密库。",
         "restoreLabel": "输入 256-bit 同步恢复码",
         "restorePlaceholder": "例如：KTSK-7N4P-9W2K-...",
         "restoreSubmit": "验证并恢复同步",
@@ -4830,8 +4830,8 @@
     },
     "items": {
       "toggleWindow": {
-        "name": "呼出或隐藏 Kettu",
-        "description": "在任意应用中将 Kettu 主窗口呼出到最前；窗口已聚焦时再次按下可快速隐藏。",
+        "name": "呼出或隐藏 Tutti",
+        "description": "在任意应用中将 Tutti 主窗口呼出到最前；窗口已聚焦时再次按下可快速隐藏。",
         "keywords": "全局 快捷键 热键 呼出 唤起 隐藏 切换 主窗口 global shortcut toggle window"
       },
       "newSession": {
@@ -4852,7 +4852,7 @@
       },
       "settings": {
         "name": "打开设置",
-        "description": "打开 Kettu 设置窗口。"
+        "description": "打开 Tutti 设置窗口。"
       },
       "toggleSidebar": {
         "name": "显示或隐藏侧边栏",
@@ -4912,7 +4912,7 @@
       "conflictCustom": "与“{{name}}”冲突，请先修改该项或改用其他按键。",
       "conflictBuiltin": "与内置快捷键“{{name}}”冲突，请改用其他按键。",
       "conflictStopShortcut": "与 Computer use 紧急停止快捷键冲突，请改用其他按键。",
-      "conflictToggleWindow": "与全局“呼出或隐藏 Kettu”快捷键冲突，请改用其他按键。"
+      "conflictToggleWindow": "与全局“呼出或隐藏 Tutti”快捷键冲突，请改用其他按键。"
     }
   },
   "systemPermissions": {

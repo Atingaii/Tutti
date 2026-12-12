@@ -1,4 +1,4 @@
-// What Kettu reads about a Claude Code session another program had, such as a terminal: how its
+// What Tutti reads about a Claude Code session another program had, such as a terminal: how its
 // last request was made, from the end of its own transcript, who wrote its last message, and
 // whether a Claude Code process outside an SDK host still has it open. Only settings, usage and
 // that writer are read, never what was said.
@@ -171,7 +171,7 @@ const MESSAGE_NEEDLES = ['"type":"user"', '"type":"assistant"']
 
 /**
  * The last message of a transcript's main thread, read backwards from its end. `own` is the entry
- * point Kettu's own Claude Code runs under when it is not an SDK one; null when the transcript has
+ * point Tutti's own Claude Code runs under when it is not an SDK one; null when the transcript has
  * no message or its writer is not recorded.
  */
 export async function readTail(
@@ -255,7 +255,7 @@ function alive(pid: number): boolean {
 /**
  * The process outside any SDK host that has the session open, from the files Claude Code's running
  * processes keep in its `sessions` folder, each named for its process id. An SDK host's own, such
- * as Kettu's, is left out: Kettu attaches its own sessions itself.
+ * as Tutti's, is left out: Tutti attaches its own sessions itself.
  */
 export async function findHolder(
   folder: string,

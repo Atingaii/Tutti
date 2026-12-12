@@ -1,7 +1,7 @@
-// The parts of the Claude Agent SDK that Kettu uses, typed here because the package is never a
-// dependency: its license grants no right to ship it, so Kettu installs it on first use into its
-// data folder and loads it from there. Only the fields Kettu reads are named; the SDK sends more.
-// It holds types only and imports nothing of Kettu's: the harness checks compile it alone against
+// The parts of the Claude Agent SDK that Tutti uses, typed here because the package is never a
+// dependency: its license grants no right to ship it, so Tutti installs it on first use into its
+// data folder and loads it from there. Only the fields Tutti reads are named; the SDK sends more.
+// It holds types only and imports nothing of Tutti's: the harness checks compile it alone against
 // each new SDK's declarations.
 
 import type { ChildProcess } from 'node:child_process'
@@ -458,7 +458,7 @@ export interface Query extends AsyncIterable<SdkMessage> {
   getContextUsage(options?: { detail?: 'summary' | 'full' }): Promise<ContextUsageAnswer>
   accountInfo(): Promise<AccountInfo>
   stopTask(taskId: string): Promise<void>
-  /** Present in the SDK Kettu pins, though not in its published types. */
+  /** Present in the SDK Tutti pins, though not in its published types. */
   getTaskOutput?(taskId: string): Promise<{
     output: string
     total_bytes?: number
@@ -471,14 +471,14 @@ export interface Query extends AsyncIterable<SdkMessage> {
   setMcpServers(servers: Record<string, McpServerConfig>): Promise<McpSetServersResult>
   mcpServerStatus(): Promise<McpServerStatus[]>
   close(): void
-  /** Present in the SDK Kettu pins, though not in its published types. */
+  /** Present in the SDK Tutti pins, though not in its published types. */
   generateSessionTitle?(description: string, options: { persist: boolean }): Promise<string | null>
   /** Stores a title this query generated. Present beside `generateSessionTitle` in the pinned SDK. */
   renameSession?(title: string, sessionId?: string): Promise<void>
   /**
    * Claude Code's `/btw`: answers from the whole conversation, the running turn included, with no
    * tools and nothing kept in the transcript. Null when there was nothing to answer. Present in
-   * the SDK Kettu pins, though not in its published types.
+   * the SDK Tutti pins, though not in its published types.
    */
   askSideQuestion?(
     question: string,

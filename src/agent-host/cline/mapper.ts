@@ -307,7 +307,7 @@ function resultContent(name: string, text: string): ToolContent[] {
 }
 
 /**
- * A request's tokens in Kettu's totals. Cline's input holds what its cache served and took, except
+ * A request's tokens in Tutti's totals. Cline's input holds what its cache served and took, except
  * from a provider of the user's own that counts it apart, whose input can then be under it.
  */
 export function tokenTotals(usage: {
@@ -336,7 +336,7 @@ interface Call {
   printed: string
 }
 
-/** One Cline session's mapper: what Kettu shows of its events. */
+/** One Cline session's mapper: what Tutti shows of its events. */
 export class SessionMapper {
   private readonly calls = new Map<string, Call>()
   /** The `spawn_agent` calls that run, whose subagents' events are not the session's own. */
@@ -385,7 +385,7 @@ export class SessionMapper {
     return out
   }
 
-  /** A line of Kettu's own in the thread, such as what a command it ran found. */
+  /** A line of Tutti's own in the thread, such as what a command it ran found. */
   inform(ctx: MapperContext, title: string): MapperOutput {
     const out = output()
     addEntry(ctx, out, { kind: 'notice', id: ctx.nextId(), severity: 'info', title })

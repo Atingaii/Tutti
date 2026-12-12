@@ -1103,7 +1103,7 @@ function Pane({
           effortUnsupported ||
           modelSelects.length > 0 ||
           switches.length > 0) && (
-          <div className="kettu-am-settings">
+          <div className="tutti-am-settings">
             {isSelect(model) && <ComboboxSeparator />}
             {isSelect(effort) ? (
               <PaneEffort effort={effort} onPick={(v) => onOption(status.id, effort.id, v)} />
@@ -1132,7 +1132,7 @@ function Pane({
               agent={status.harnessName}
               valueOf={(o) => booleanConfigValue(o) === true}
               onFlip={(o, on) => onOption(status.id, o.id, on)}
-              className="kettu-am-switches"
+              className="tutti-am-switches"
             />
           </div>
         )}
@@ -1186,7 +1186,7 @@ function PaneEffort({ effort, onPick }: { effort: SelectOption; onPick: (value: 
         stops={stops}
         value={shown}
         onChange={onPick}
-        className="kettu-am-dial"
+        className="tutti-am-dial"
       />
     )
   return (
@@ -1274,7 +1274,7 @@ export function ModelGroup({
                 <ModelMark read={read} agentId={agent.agentId} size={14} />
                 <ChoiceName name={rest} prefix={prefix} className="flex-1 font-normal" />
                 {read.value === lists.defaultValue && (
-                  <span className="kettu-model-tag">{tc('controls.defaultTag')}</span>
+                  <span className="tutti-model-tag">{tc('controls.defaultTag')}</span>
                 )}
               </TooltipTrigger>
               {tip && <TooltipContent side="right">{tip}</TooltipContent>}
@@ -1344,7 +1344,7 @@ const NOTICE_TONE = {
  * that helps, or plain when it only says what comes next.
  */
 /**
- * The user's own program is older than Kettu needs: updating it is the fix, which this runs the
+ * The user's own program is older than Tutti needs: updating it is the fix, which this runs the
  * way the program was installed. Another host's program is updated on that host.
  */
 function UpdateNotice({
@@ -1405,7 +1405,7 @@ function UpdateNotice({
 }
 
 /**
- * The user's own program is a version Kettu's checks say does not work: its update when there is
+ * The user's own program is a version Tutti's checks say does not work: its update when there is
  * one, else the harness's page, which says what to change it to. Another host's program is
  * changed on that host.
  */

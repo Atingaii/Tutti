@@ -111,7 +111,7 @@ export const HOST_REQUEST_LIMITS: Readonly<Record<HostMethod, number | null>> = 
   'market.skillTerminal': AGENT_MS,
   'market.setSkillTerminal': AGENT_MS,
   'market.commandsAndRoles': HOST_MS,
-  // Publish on a first publish sets the publisher name on Kettu's service first.
+  // Publish on a first publish sets the publisher name on Tutti's service first.
   'market.answerPublish': AGENT_MS,
   'settings.answerChange': HOST_MS,
   // Undo writes the settings through main or the daemon.

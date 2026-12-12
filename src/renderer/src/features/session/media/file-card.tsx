@@ -147,7 +147,7 @@ export function MediaFileCard({
           )}
           <FileCardButton
             label={t('media.download')}
-            onClick={() => run(() => window.kettu.media.saveAs(grant.url))}
+            onClick={() => run(() => window.tutti.media.saveAs(grant.url))}
           >
             <HugeiconsIcon
               icon={Download01Icon}

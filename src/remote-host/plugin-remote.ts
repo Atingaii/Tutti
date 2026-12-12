@@ -53,7 +53,7 @@ export interface PluginRemoteBridgeDeps {
     config: RemoteInboxSettings
     recent: InboxRecentItem[]
   }
-  /** 判断本机回环端口是否被 Kettu 内部保留。 */
+  /** 判断本机回环端口是否被 Tutti 内部保留。 */
   isBlockedLocalPort?: (port: number) => boolean
   /** 查询目标配对主机当前传输路径（direct / relay）。 */
   viaOfHost?: (hostId: string) => 'direct' | 'relay'

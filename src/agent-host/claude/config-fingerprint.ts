@@ -41,7 +41,7 @@ function dedupePaths(files: readonly string[], platform: Platform): string[] {
   return unique
 }
 
-/** 解析 Claude Code 用户配置目录，优先级与 Claude Code 及 Kettu 一致：chosen > CLAUDE_CONFIG_DIR > ~/.claude。 */
+/** 解析 Claude Code 用户配置目录，优先级与 Claude Code 及 Tutti 一致：chosen > CLAUDE_CONFIG_DIR > ~/.claude。 */
 export function resolveClaudeConfigDir(options: {
   getEnv: (name: string) => string | undefined
   home: string

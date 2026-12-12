@@ -99,7 +99,7 @@ function StarCardView() {
       <div className="relative flex flex-col gap-2 px-2.5 pt-2 pb-2.5">
         <span className="flex items-center gap-1.5 text-small font-medium text-(--shell-muted)">
           <Glyph icon={GithubIcon} size={13} />
-          KettuAI/Kettu
+          Atingaii/Tutti
         </span>
         <span className="text-control font-medium text-pretty text-(--shell-ink)">
           {done ? (

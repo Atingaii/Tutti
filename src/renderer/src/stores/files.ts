@@ -1344,5 +1344,5 @@ useFilesStore.subscribe(() => {
   const key = JSON.stringify(files)
   if (key === reported) return
   reported = key
-  window.kettu.app?.setUnsaved(files)
+  window.tutti.app?.setUnsaved(files)
 })

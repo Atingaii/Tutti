@@ -1,6 +1,6 @@
 // What a plugin's script answers for a view or an action, checked and cut to the format's limits
 // before any window sees it. A shape that does not fit is refused with the path of the field; a
-// field this Kettu does not know is dropped, since a version of the format only ever adds fields.
+// field this Tutti does not know is dropped, since a version of the format only ever adds fields.
 
 import {
   isPluginViewIcon,

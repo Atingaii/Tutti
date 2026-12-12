@@ -1,4 +1,4 @@
-// Settings › Remote access › Relay: one row picks the Kettu relay, the owner's own relay or none.
+// Settings › Remote access › Relay: one row picks the Tutti relay, the owner's own relay or none.
 // Your own relay is filled in under it and checked by the host before it switches; once in use,
 // its address with how the host's sign-in is doing and the end of its access key are rows under it.
 
@@ -64,7 +64,7 @@ function useKeptKeyEnd(): string | null {
 }
 
 /**
- * Independent switches for the official Kettu relay and the owner's own relay, along with live
+ * Independent switches for the official Tutti relay and the owner's own relay, along with live
  * region states or own-relay status and inline setup form.
  */
 export function RelayCard() {

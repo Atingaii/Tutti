@@ -99,7 +99,7 @@ export interface KnownHost {
   /** Optional local display name (alias) shown for this host in this computer's UI. */
   displayName?: string
   platform: Platform
-  /** Kettu's version on the host. */
+  /** Tutti's version on the host. */
   version: string
   /** Where it is tried, all at once: the code's, then each welcome's and addresses message's. */
   addresses: DirectAddress[]
@@ -113,7 +113,7 @@ export interface KnownHost {
   /** Added over SSH: reached through it alone, never at `addresses`. */
   ssh?: SshRoute
   /**
-   * The host's id on the Kettu relay and its relays, from the pairing code or a welcome; absent
+   * The host's id on the Tutti relay and its relays, from the pairing code or a welcome; absent
    * for a host that never said, which is reached directly alone.
    */
   relay?: HostRelay
@@ -123,7 +123,7 @@ export interface KnownHost {
    */
   relayRoute?: HostRelayRoute
   /**
-   * The Kettu account its last welcome named, null for none; absent from a host not welcomed
+   * The Tutti account its last welcome named, null for none; absent from a host not welcomed
    * since accounts were kept.
    */
   account?: string | null
@@ -133,7 +133,7 @@ export interface KnownHost {
    */
   otherAccount?: string
   /**
-   * The host's signed-in client id (`token_family.id`) at the Kettu account service, from its
+   * The host's signed-in client id (`token_family.id`) at the Tutti account service, from its
    * latest welcome; absent for hosts not welcomed with one or signed out.
    */
   clientId?: string
@@ -162,7 +162,7 @@ export function foldedHost(
 export type HostChangeFailure = 'not_connected' | 'unknown_host'
 
 /**
- * Why a host is not tried again: removed for good, until one side's Kettu is updated, or while
+ * Why a host is not tried again: removed for good, until one side's Tutti is updated, or while
  * this computer is signed in to another account than the host's.
  */
 export type HostStop = 'removed' | 'update_client' | 'update_host' | 'other_account'
@@ -254,7 +254,7 @@ export interface HostsStatus {
   /** The system cannot decrypt the device key, so no host is connected. */
   keyFailed: boolean
   /**
-   * The known hosts of another Kettu account than the one signed in to now, which `hosts` leaves
+   * The known hosts of another Tutti account than the one signed in to now, which `hosts` leaves
    * out; absent from a main before accounts were kept.
    */
   otherAccount?: number
@@ -291,7 +291,7 @@ export type SshManageAction =
   | { kind: 'update' }
   /** Reaches it at another address, once the daemon there has its key. */
   | { kind: 'address'; address: SshAddress }
-  /** Uninstalls Kettu there, its sessions and settings too with `data`, then forgets it here. */
+  /** Uninstalls Tutti there, its sessions and settings too with `data`, then forgets it here. */
   | { kind: 'uninstall'; data: boolean }
   /** Tries it at once, not waiting for the next try; settles once the try did. */
   | { kind: 'reconnect' }
@@ -370,7 +370,7 @@ export type HostPairingFailure =
   | 'unreachable'
   /** The relay joins only devices signed in to the host's account, which this computer is not. */
   | 'wrong_account'
-  /** The code reaches its host only through the relay, which needs a Kettu sign-in. */
+  /** The code reaches its host only through the relay, which needs a Tutti sign-in. */
   | 'signed_out'
   | 'update_client'
   | 'update_host'
@@ -380,7 +380,7 @@ export type HostPairingFailure =
   | 'cooling_down'
   /** The host of the account is not on the relay, or no longer lets devices find it. */
   | 'host_offline'
-  /** The host is signed in to another Kettu account than this computer. */
+  /** The host is signed in to another Tutti account than this computer. */
   | 'other_account'
   /** The pasted pairing link belongs to a different host than the one being updated. */
   | 'other_host'

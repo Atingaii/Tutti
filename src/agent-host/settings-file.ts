@@ -23,7 +23,7 @@ export async function readSettings(file: string): Promise<Record<string, unknown
   try {
     parsed = JSON.parse(text)
   } catch {
-    // Rewriting a file Kettu cannot read would lose what the user wrote in it.
+    // Rewriting a file Tutti cannot read would lose what the user wrote in it.
     throw new Error(t('agentConfig.invalidFile', { file, format: 'JSON' }))
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {

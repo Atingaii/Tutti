@@ -1,4 +1,4 @@
-// What the host shows of the library's MCP servers as Kettu runs them: their state, their tools
+// What the host shows of the library's MCP servers as Tutti runs them: their state, their tools
 // with what each costs an agent's context, a session's servers and the record of their calls.
 // Nothing here holds a key, a tool call's arguments or what it returned.
 
@@ -48,9 +48,9 @@ export interface McpToolInfo {
 }
 
 /**
- * What Kettu does when a server's tools change: holds them back until the user accepts them, only
+ * What Tutti does when a server's tools change: holds them back until the user accepts them, only
  * notes it for a trusted source, or only notes it for a server each agent runs itself, which
- * Kettu cannot hold back.
+ * Tutti cannot hold back.
  */
 export type McpToolGuard = 'hold' | 'note' | 'by-agent'
 
@@ -153,7 +153,7 @@ export interface McpCallRecord {
   /** The answer's size as JSON, in bytes. */
   bytes: number
   result: McpCallResult
-  /** Why it failed, for `error` and `refused`: Kettu's or the protocol's message, never output. */
+  /** Why it failed, for `error` and `refused`: Tutti's or the protocol's message, never output. */
   error?: string
   /** For a call from a terminal, which has no session: the folder the agent ran in. */
   folder?: string

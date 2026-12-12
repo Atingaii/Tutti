@@ -3,7 +3,7 @@
 import { productName } from '@renderer/lib/product'
 import type { MarketPublished } from '@shared/market-publish'
 
-/** The `item` of Kettu's own MCP server's page. */
+/** The `item` of Tutti's own MCP server's page. */
 export const KETTU_ITEM = 'builtin:kettu'
 
 const PUBLISHED_PREFIX = 'published:'
@@ -39,7 +39,7 @@ export function publisherHandleOf(item: string): string | null {
 
 /**
  * A page's name for the history: one of the account's listings, a publisher handle, null while it
- * is not known, or Kettu's server; undefined for any other item.
+ * is not known, or Tutti's server; undefined for any other item.
  */
 export function publishedTitle(
   published: MarketPublished | null,

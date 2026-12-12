@@ -194,7 +194,7 @@ function AntigravityLoginDialogBody({
               <AgentTile agent={status.id} size={36} dot={dot} />
               <div className="k-agy-head__text">
                 <div className="k-agy-head__title-line">
-                  <DialogTitle className="kettu-sd__title">
+                  <DialogTitle className="tutti-sd__title">
                     {t('agents.antigravity.loginDialog.title', { name: status.name })}
                   </DialogTitle>
                   {isIsolated && (
@@ -397,7 +397,7 @@ function AntigravityLoginDialogBody({
                         </span>
                       )}
                     </div>
-                    <span className="kettu-sd__hint">
+                    <span className="tutti-sd__hint">
                       {t('agents.antigravity.loginDialog.step2Hint')}
                     </span>
                   </div>

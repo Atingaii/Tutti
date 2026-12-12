@@ -103,7 +103,7 @@ export interface RoundRecord {
   /** The step's review that its pick may share an agent and model with, as the only choice. */
   reviewShared: boolean
   /**
-   * True when this local round runs without Kettu MCP and reports via a fenced
+   * True when this local round runs without Tutti MCP and reports via a fenced
    * `kettu-step-report` block in its reply instead of calling `report_step`.
    */
   structuredReport?: boolean
@@ -134,7 +134,7 @@ export interface TaskRecord {
   text: string
   workflowId: string
   workflowName: string
-  /** `official` for a workflow that shipped with Kettu before v0.1.2; no new task gets it. */
+  /** `official` for a workflow that shipped with Tutti before v0.1.2; no new task gets it. */
   workflowSource: WorkflowSource | 'official'
   workflowHash: string
   /** Locked when the task started. */

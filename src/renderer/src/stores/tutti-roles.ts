@@ -1,21 +1,21 @@
 import { create } from 'zustand'
-import type { KettuRole } from '@shared/agent-host'
+import type { TuttiRole } from '@shared/agent-host'
 import { hostAt } from '@renderer/lib/host'
 
-interface KettuRolesStore {
+interface TuttiRolesStore {
   /** Each host's roles, by host id, '' for this computer. */
-  byHost: Record<string, KettuRole[]>
+  byHost: Record<string, TuttiRole[]>
 }
 
-const NONE: KettuRole[] = []
+const NONE: TuttiRole[] = []
 
 /** The roles that each host's plugins and its user's own folder hold. */
-export const useKettuRolesStore = create<KettuRolesStore>()(() => ({ byHost: {} }))
+export const useKettuRolesStore = create<TuttiRolesStore>()(() => ({ byHost: {} }))
 
 const keyOf = (hostId: string | null): string => hostId ?? ''
 
 /** The host's roles, null being this computer; empty until they are read. */
-export function useKettuRoles(hostId: string | null): KettuRole[] {
+export function useKettuRoles(hostId: string | null): TuttiRole[] {
   return useKettuRolesStore((s) => s.byHost[keyOf(hostId)] ?? NONE)
 }
 

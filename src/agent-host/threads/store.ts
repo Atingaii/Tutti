@@ -611,12 +611,12 @@ export class ThreadStore {
     return this.sessionWrite({ op: 'setOutlineTitles', sessionId, titles }, [sessionId])
   }
 
-  /** Who sent the messages Kettu marked in a session, in the order they were added. */
+  /** Who sent the messages Tutti marked in a session, in the order they were added. */
   origins(sessionId: string): Promise<StoredOrigin[]> {
     return this.read({ op: 'origins', sessionId }, sessionId)
   }
 
-  /** Keeps who sent a message Kettu marked, so a thread rebuilt from the agent's history has it. */
+  /** Keeps who sent a message Tutti marked, so a thread rebuilt from the agent's history has it. */
   putOrigin(sessionId: string, origin: StoredOrigin): Promise<void> {
     return this.sessionWrite({ op: 'putOrigin', sessionId, origin }, [sessionId])
   }

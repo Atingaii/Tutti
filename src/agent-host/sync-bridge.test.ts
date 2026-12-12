@@ -45,7 +45,7 @@ const log = () => {}
 let root: string
 
 beforeEach(async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), 'kettu-sync-bridge-'))
+  root = await mkdtemp(path.join(os.tmpdir(), 'tutti-sync-bridge-'))
 })
 
 afterEach(async () => {
@@ -929,7 +929,7 @@ describe('AgentHostSyncBridge', () => {
   it('optional.routines 域：新建强制暂停且自动按项目名关联、更新绝不误开启本机暂停项、支持删除', async () => {
     const h = await createTestHarness({
       projects: [
-        { path: '/Users/dev/Kettu', name: 'Kettu', missing: false, lastOpenedAt: 2000 },
+        { path: '/Users/dev/Tutti', name: 'Tutti', missing: false, lastOpenedAt: 2000 },
         {
           path: '/Users/dev/ArchivedApp',
           name: 'ArchivedApp',
@@ -946,7 +946,7 @@ describe('AgentHostSyncBridge', () => {
         name: '每日巡检',
         prompt: '旧提示词',
         agentId: 'claude-code',
-        projectPath: '/Users/dev/Kettu',
+        projectPath: '/Users/dev/Tutti',
         options: [],
         trigger: {
           kind: 'schedule',
@@ -964,7 +964,7 @@ describe('AgentHostSyncBridge', () => {
         name: '每日巡检（已同步更新）',
         prompt: '新提示词：检查安全依赖',
         agentId: 'codex',
-        projectName: 'Kettu',
+        projectName: 'Tutti',
         options: [],
         trigger: { kind: 'schedule', schedule: { kind: 'weekly', days: [1, 3, 5], time: '10:30' } },
         scope: { level: 'read', web: true },
@@ -979,7 +979,7 @@ describe('AgentHostSyncBridge', () => {
         name: '周报汇总',
         prompt: '汇总本周 PR',
         agentId: 'claude-code',
-        projectName: 'Kettu',
+        projectName: 'Tutti',
         options: [],
         trigger: { kind: 'schedule', schedule: { kind: 'weekly', days: [5], time: '18:00' } },
         scope: { level: 'read', web: false },
@@ -1016,7 +1016,7 @@ describe('AgentHostSyncBridge', () => {
 
       const matched = list.find((r) => r.id === 'r-111111111111')
       expect(matched?.enabled).toBe(false)
-      expect(matched?.projectPath).toBe('/Users/dev/Kettu')
+      expect(matched?.projectPath).toBe('/Users/dev/Tutti')
 
       const unmatched = list.find((r) => r.id === 'r-222222222222')
       expect(unmatched?.enabled).toBe(false)
@@ -1198,7 +1198,7 @@ describe('AgentHostSyncBridge', () => {
 
   it('portableProjectKeyForLabel：覆盖中文/日文/韩文/带符号/空格/NFC-NFD/超长名无碰撞，向后兼容纯 ASCII 短键且契合 #4933 编码边界', () => {
     // 1. 既有纯安全 ASCII 短键原样兼容（与历史版本完全一致）
-    expect(portableProjectKeyForLabel('Kettu')).toBe('kettu')
+    expect(portableProjectKeyForLabel('Tutti')).toBe('tutti')
     expect(portableProjectKeyForLabel('my-app')).toBe('my-app')
     expect(portableProjectKeyForLabel('My_App.v2')).toBe('my_app.v2')
     expect(portableProjectKeyForLabel('.github')).toBe('.github')
@@ -1314,8 +1314,8 @@ describe('AgentHostSyncBridge', () => {
         lastOpenedAt: 2300,
       },
       {
-        path: '/Users/alice/Kettu',
-        name: 'Kettu',
+        path: '/Users/alice/Tutti',
+        name: 'Tutti',
         missing: false,
         lastOpenedAt: 2200,
         pinnedAt: 1009,
@@ -1343,7 +1343,7 @@ describe('AgentHostSyncBridge', () => {
         lastOpenedAt: 2000,
       },
       { path: '/srv/bob/개인프로젝트', name: '개인프로젝트', missing: false, lastOpenedAt: 2000 },
-      { path: '/srv/bob/Kettu', name: 'Kettu', missing: false, lastOpenedAt: 2000 },
+      { path: '/srv/bob/Tutti', name: 'Tutti', missing: false, lastOpenedAt: 2000 },
       {
         path: '/srv/bob/已归档中文项目',
         name: '已归档中文项目',
@@ -1379,8 +1379,8 @@ describe('AgentHostSyncBridge', () => {
     // 1. 9 个项目元数据全部完整导出（零撞 Key 静默跳过），且排除已归档项目
     expect(projectMetas).toHaveLength(9)
     expect(new Set(projectMetas.map((m) => m.key)).size).toBe(9)
-    const kettuMeta = projectMetas.find((m) => m.folderName === 'Kettu')
-    expect(kettuMeta?.key).toBe('kettu')
+    const tuttiMeta = projectMetas.find((m) => m.folderName === 'Tutti')
+    expect(tuttiMeta?.key).toBe('tutti')
     const personalMeta = projectMetas.find((m) => m.folderName === '个人项目')
     expect(personalMeta?.name).toBe('我的个人笔记')
     expect(personalMeta?.key).toMatch(/^p-[0-9a-f]{12}$/)
@@ -1453,7 +1453,7 @@ describe('AgentHostSyncBridge', () => {
       kind: 'memory',
       layer: 'project',
       id: 'legacy-ascii',
-      projectKey: 'kettu',
+      projectKey: 'tutti',
       title: 'Legacy ASCII',
       description: 'from v0.1.61',
       body: 'legacy ok',
@@ -1476,7 +1476,7 @@ describe('AgentHostSyncBridge', () => {
     })
     const bobKettuMemories = await devB.memory.list({
       layer: 'project',
-      project: '/srv/bob/Kettu',
+      project: '/srv/bob/Tutti',
     })
     expect(bobKettuMemories.some((e) => e.id === 'legacy-ascii')).toBe(true)
     for (const bobProj of activeBob) {
@@ -1625,8 +1625,8 @@ describe('AgentHostSyncBridge', () => {
     const devA = await createTestHarness({
       projects: [
         {
-          path: '/Users/alice/work/Kettu',
-          name: 'Kettu',
+          path: '/Users/alice/work/Tutti',
+          name: 'Tutti',
           missing: false,
           lastOpenedAt: 2000,
           groupId: 'local-grp-ai',
@@ -1638,15 +1638,15 @@ describe('AgentHostSyncBridge', () => {
 
     const devB = await createTestHarness({
       projects: [
-        { path: '/home/bob/src/Kettu', name: 'Kettu', missing: false, lastOpenedAt: 2000 },
+        { path: '/home/bob/src/Tutti', name: 'Tutti', missing: false, lastOpenedAt: 2000 },
         { path: '/home/bob/src/Blog', name: 'Blog', missing: false, lastOpenedAt: 1000 },
       ],
     })
     try {
       const snapA = await devA.bridge.readSnapshot()
-      const kettuMeta = snapA.projectMetas?.find((m) => m.key === 'kettu')
+      const tuttiMeta = snapA.projectMetas?.find((m) => m.key === 'tutti')
       const blogMeta = snapA.projectMetas?.find((m) => m.key === 'blog')
-      expect(kettuMeta?.groupName).toBe('AI Tools')
+      expect(tuttiMeta?.groupName).toBe('AI Tools')
       expect(blogMeta?.groupName).toBeUndefined()
 
       const res = await devB.bridge.applyChanges({
@@ -1654,16 +1654,16 @@ describe('AgentHostSyncBridge', () => {
       })
       expect(res.warnings).toEqual([])
       expect(devB.projectGroups).toEqual([{ id: 'grp-1', name: 'AI Tools', order: 0 }])
-      expect(devB.projects.find((p) => p.path === '/home/bob/src/Kettu')?.groupId).toBe('grp-1')
+      expect(devB.projects.find((p) => p.path === '/home/bob/src/Tutti')?.groupId).toBe('grp-1')
       expect(devB.projects.find((p) => p.path === '/home/bob/src/Blog')?.groupId).toBeUndefined()
 
       // Explicitly clearing groupName ungroups the project on the receiving host.
       await devB.bridge.applyChanges({
         projectMetaUpserts: [
-          { kind: 'project_meta', key: 'kettu', name: 'Kettu', groupName: null },
+          { kind: 'project_meta', key: 'tutti', name: 'Tutti', groupName: null },
         ],
       })
-      expect(devB.projects.find((p) => p.path === '/home/bob/src/Kettu')?.groupId).toBeUndefined()
+      expect(devB.projects.find((p) => p.path === '/home/bob/src/Tutti')?.groupId).toBeUndefined()
     } finally {
       await devA.dispose()
       await devB.dispose()

@@ -52,7 +52,7 @@ async function code(promise: Promise<unknown>): Promise<string> {
 }
 
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(tmpdir(), 'kettu-memory-'))
+  dir = await mkdtemp(path.join(tmpdir(), 'tutti-memory-'))
   root = path.join(dir, 'memory')
   project = path.join(dir, 'work', 'shop')
   claudeDir = path.join(dir, 'claude')
@@ -199,7 +199,7 @@ describe('MemoryService store', () => {
     expect(await readdir(root).catch(() => [])).toEqual([])
   })
 
-  it('refuses a project Kettu does not list', async () => {
+  it('refuses a project Tutti does not list', async () => {
     const memory = service()
     const other = scopeOf(path.join(dir, 'elsewhere'))
     expect(await code(memory.save(other, null, draft('X'), BY))).toBe('not_found')

@@ -96,7 +96,7 @@ function ExtensionProfileRow({
 
   const runPing = (): void => {
     void pingRefresh
-      .run(() => window.kettu.browser.externalPingInstance(inst.instanceId))
+      .run(() => window.tutti.browser.externalPingInstance(inst.instanceId))
       .then((res) => {
         setPing((prev) => ({ result: res, seq: (prev?.seq ?? 0) + 1 }))
       })
@@ -240,7 +240,7 @@ export function BrowserExternalConnectionRow() {
 
   const refresh = useCallback(async () => {
     try {
-      setStatus(await window.kettu.browser.externalStatus())
+      setStatus(await window.tutti.browser.externalStatus())
     } catch {
       // Ignore transient probe failures.
     }
@@ -250,7 +250,7 @@ export function BrowserExternalConnectionRow() {
     let active = true
     const mountSeq = probeSeq.current
     void loadSources().catch(() => {})
-    void window.kettu.browser
+    void window.tutti.browser
       .externalStatus()
       .then((next) => {
         if (!active) return
@@ -260,8 +260,8 @@ export function BrowserExternalConnectionRow() {
         }
       })
       .catch(() => {})
-    const off = window.kettu.browser.onExternalState(() => {
-      void window.kettu.browser
+    const off = window.tutti.browser.onExternalState(() => {
+      void window.tutti.browser
         .externalStatus()
         .then((next) => {
           if (!active) return
@@ -280,7 +280,7 @@ export function BrowserExternalConnectionRow() {
     const seq = ++probeSeq.current
     setTestError(null)
     void testRefresh
-      .run(() => window.kettu.browser.externalTest())
+      .run(() => window.tutti.browser.externalTest())
       .then((next) => {
         setStatus(next)
         if (probeSeq.current === seq) {
@@ -297,13 +297,13 @@ export function BrowserExternalConnectionRow() {
   const disconnect = async (): Promise<void> => {
     probeSeq.current += 1
     setTestError(null)
-    await window.kettu.browser.externalDisconnect()
+    await window.tutti.browser.externalDisconnect()
     await refresh()
   }
 
   const registerHost = (): void => {
     void registerRefresh
-      .run(() => window.kettu.browser.externalRegisterHost())
+      .run(() => window.tutti.browser.externalRegisterHost())
       .then((next) => setStatus(next))
       .catch(() => {})
   }
@@ -312,13 +312,13 @@ export function BrowserExternalConnectionRow() {
     probeSeq.current += 1
     setTestError(null)
     void recheckRefresh
-      .run(() => window.kettu.browser.externalStatus())
+      .run(() => window.tutti.browser.externalStatus())
       .then((next) => setStatus(next))
       .catch(() => {})
   }
 
   const setDefaultInstance = async (instanceId: string): Promise<void> => {
-    setStatus(await window.kettu.browser.externalSetDefaultInstance(instanceId))
+    setStatus(await window.tutti.browser.externalSetDefaultInstance(instanceId))
   }
 
   const copyUrl = (): void => {

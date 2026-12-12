@@ -1,6 +1,6 @@
-// The official MCP Registry's entries as the Marketplace lists them: each read into the spec Kettu
+// The official MCP Registry's entries as the Marketplace lists them: each read into the spec Tutti
 // would install, the server's remote first, else a package started with npx, uvx or Docker. An
-// entry Kettu cannot run is left out, as is one that would need a value the user types on the
+// entry Tutti cannot run is left out, as is one that would need a value the user types on the
 // command line, where other users of the computer could read it.
 
 import { getDomain } from 'tldts'
@@ -288,7 +288,7 @@ function publisher(name: string, repository: string | null): string {
 
 /**
  * One of the registry's `servers` items as the catalog lists it, or null when it is withdrawn,
- * malformed, or Kettu cannot run it.
+ * malformed, or Tutti cannot run it.
  */
 export function catalogServer(entry: unknown, listing?: Listing): CatalogServer | null {
   if (!isRecord(entry) || !isRecord(entry.server)) return null

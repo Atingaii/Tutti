@@ -1,4 +1,4 @@
-// What computer use never touches: Kettu itself, password managers, system settings, terminals
+// What computer use never touches: Tutti itself, password managers, system settings, terminals
 // and browsers, and the shortcuts and menu items that quit apps, log out, lock or empty the trash.
 // Apps are matched by the identity and name the driver reports for a process, never by the agent's.
 
@@ -209,7 +209,7 @@ const NAMES: Record<Exclude<BlockReason, 'kettu'>, readonly string[]> = {
 
 const KINDS = Object.keys(IDS) as Exclude<BlockReason, 'kettu'>[]
 
-/** What Kettu's own processes are, for blocking them. */
+/** What Tutti's own processes are, for blocking them. */
 export interface SelfApp {
   pids: readonly number[]
   ids: readonly string[]

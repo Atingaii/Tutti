@@ -1,4 +1,4 @@
-// The ACP v1 mapper: turns ACP messages into patches against Kettu's session model.
+// The ACP v1 mapper: turns ACP messages into patches against Tutti's session model.
 // Together with connection.ts, the only code that knows ACP types. Another protocol's mapper
 // produces the same patches and effects, from session-updates.ts.
 
@@ -693,7 +693,7 @@ function mapConfigOption(option: acp.SessionConfigOption): ConfigOption | null {
 }
 
 /**
- * Config options as Kettu shows them. Legacy `modes` become a synthetic `__mode`
+ * Config options as Tutti shows them. Legacy `modes` become a synthetic `__mode`
  * select, unless a real option already covers the mode category.
  */
 export function mapConfig(
@@ -856,7 +856,7 @@ export function mapReportedAuthStatus(params: unknown): {
 }
 
 /**
- * How much of a report's input is the cache's, which Kettu's totals count apart from it. ACP
+ * How much of a report's input is the cache's, which Tutti's totals count apart from it. ACP
  * leaves open whether `inputTokens` holds the cache reads and writes, and agents differ; its
  * total, the sum of every kind, tells them apart, since a count kept apart adds to it. Without a
  * total that adds up, the input is taken as it stands.
@@ -1148,10 +1148,10 @@ export function mapSessionUpdate(
       const changes: { title?: string | null; updatedAt: number } = {
         updatedAt: parseTime(update.updatedAt, ctx.now),
       }
-      // An agent that titles a session from its prompt may quote what Kettu sent ahead of it.
+      // An agent that titles a session from its prompt may quote what Tutti sent ahead of it.
       const title =
         typeof update.title === 'string' ? titleWithoutAhead(update.title) : update.title
-      // A repeat of the first message or an LLM summary of Kettu's injected preamble is no title.
+      // A repeat of the first message or an LLM summary of Tutti's injected preamble is no title.
       const firstMessage = firstUserMessage(ctx.thread)
       if (
         title !== undefined &&
@@ -1254,7 +1254,7 @@ export function mapSessionUpdate(
       out.effects.push({
         kind: 'ignored',
         variant: (update as { sessionUpdate: string }).sessionUpdate,
-        detail: 'not shown by Kettu',
+        detail: 'not shown by Tutti',
       })
   }
   return out

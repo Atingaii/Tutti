@@ -6,8 +6,8 @@ export function useRemoteOffer(): RemoteOffer | null {
   const [offer, setOffer] = useState<RemoteOffer | null>(null)
   useEffect(() => {
     let live = true
-    const off = window.kettu.remote.onOffer(setOffer)
-    window.kettu.remote
+    const off = window.tutti.remote.onOffer(setOffer)
+    window.tutti.remote
       .offer()
       .then((current) => {
         if (live) setOffer(current)

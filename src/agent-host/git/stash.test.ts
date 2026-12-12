@@ -32,7 +32,7 @@ interface RepoFixture {
 
 async function createRepoFixture(options: { initialCommit?: boolean } = {}): Promise<RepoFixture> {
   const { initialCommit = true } = options
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'kettu-git-stash-')))
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'tutti-git-stash-')))
   const repo = path.join(root, 'repo')
 
   gitSync(root, 'init', '-q', '-b', 'main', repo)
@@ -314,7 +314,7 @@ describe('GitService stash operations against real git repositories', () => {
     const unbornFixture = await createRepoFixture({ initialCommit: false })
     cleanups.push(() => unbornFixture.cleanup())
 
-    const nonRepo = await realpath(await mkdtemp(path.join(tmpdir(), 'kettu-non-repo-')))
+    const nonRepo = await realpath(await mkdtemp(path.join(tmpdir(), 'tutti-non-repo-')))
     cleanups.push(() => rm(nonRepo, { recursive: true, force: true }))
 
     const service = createGitService({ env: ENV, log: () => {} }, { exec: unbornFixture.exec })

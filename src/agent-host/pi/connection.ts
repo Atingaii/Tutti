@@ -1,8 +1,8 @@
 // Pi through its RPC mode: one `pi --mode rpc` process per open session, the user's own pi, spoken
 // to over JSON lines on its stdio. A process holds one session, so a session that is closed loses
 // its process and the next use starts another on the session's file; a fork starts one from a copy
-// pi makes. On Pi >= 1.0.0, Kettu's extension intercepts every `tool_call` and routes it through
-// Kettu's managed permission modes (`default`, `accept-edits`, `auto`, `plan`, `full-access`) or outer
+// pi makes. On Pi >= 1.0.0, Tutti's extension intercepts every `tool_call` and routes it through
+// Tutti's managed permission modes (`default`, `accept-edits`, `auto`, `plan`, `full-access`) or outer
 // Routine/workflow/Bot scopes without restarting the Pi process.
 
 import type { ChildProcess } from 'node:child_process'
@@ -165,7 +165,7 @@ interface Turn {
   stop: 'aborted' | 'length' | null
   /** Pi started a run for it. */
   started: boolean
-  /** Started by pi itself between Kettu's turns, such as for a message left in its queue. */
+  /** Started by pi itself between Tutti's turns, such as for a message left in its queue. */
   own: boolean
   /** Reports the user prompt's timestamp reference once pi echoes it, for edit-from-here rewind. */
   sent?: (ref: string) => void
@@ -182,7 +182,7 @@ interface Proc {
   stderr: string
 }
 
-/** Outcome emitted by Kettu's Pi extension after invoking `ctx.navigateTree`. */
+/** Outcome emitted by Tutti's Pi extension after invoking `ctx.navigateTree`. */
 interface NavigationOutcome {
   ok: boolean
   cancelled?: boolean
@@ -259,9 +259,9 @@ interface Session {
   proc: Proc | null
   /** Its file in pi's sessions folder; null while pi has written none, or for one never saved. */
   file: string | null
-  /** Opened for Kettu's own use: nothing of it is saved or shown. */
+  /** Opened for Tutti's own use: nothing of it is saved or shown. */
   hidden: boolean
-  /** Active Kettu-managed permission mode, or null when Pi < 1.0.0 lacks extension gate support. */
+  /** Active Tutti-managed permission mode, or null when Pi < 1.0.0 lacks extension gate support. */
   mode: PiMode | null
   /** Last non-plan build mode before entering Plan mode, preferred on the Plan approval card. */
   prePlanMode: 'default' | 'accept-edits' | 'auto'
@@ -277,11 +277,11 @@ interface Session {
   turn: Turn | null
   /** The user stopped the turn. */
   cancelling: boolean
-  /** One of Kettu's own commands for pi runs, which a stop ends as it does a turn. */
+  /** One of Tutti's own commands for pi runs, which a stop ends as it does a turn. */
   busy: boolean
   /** A native tree branch switch is in progress for this session. */
   switching: boolean
-  /** Whether Kettu's extension registered its internal tree navigation command in this process. */
+  /** Whether Tutti's extension registered its internal tree navigation command in this process. */
   treeNavReady: boolean
   /** Pending extension-based tree navigations, keyed by request id. */
   navigations: Map<string, (outcome: NavigationOutcome) => void>
@@ -289,7 +289,7 @@ interface Session {
   queued: number
   /** Dialogs waiting for the user, by pi's id for the request. */
   dialogs: Map<string, { abort: AbortController; proc: Proc; answered: boolean }>
-  /** Per-process nonce authenticating Kettu's extension permission gate; null when gate is off. */
+  /** Per-process nonce authenticating Tutti's extension permission gate; null when gate is off. */
   permissionNonce: string | null
   /** Ephemeral status entries and text widgets published by native Pi extensions. */
   extensionUi: PiExtensionUi
@@ -297,7 +297,7 @@ interface Session {
   befores: Map<string, { file: string; text: Promise<Before> }>
   /** The session's events are handled one after another. */
   events: Promise<void>
-  /** The text of each reply, for a session Kettu prompts for itself. */
+  /** The text of each reply, for a session Tutti prompts for itself. */
   collected: string[] | null
 }
 
@@ -349,7 +349,7 @@ function fileLink(name: string | null, uri: string): string {
   return shown ? `[@${shown}](${uri})` : uri
 }
 
-/** Kettu's prompt as pi's: one text with the files it names, and its images beside it. */
+/** Tutti's prompt as pi's: one text with the files it names, and its images beside it. */
 export function promptMessage(blocks: readonly PromptBlock[]): {
   message: string
   images: PiImage[]
@@ -388,7 +388,7 @@ export function promptMessage(blocks: readonly PromptBlock[]): {
   return { message: message.replace(/\n+$/, ''), images }
 }
 
-/** A failure of pi's as Kettu's error: a sign-in its model needs, or what pi said. */
+/** A failure of pi's as Tutti's error: a sign-in its model needs, or what pi said. */
 export function commandError(error: unknown, name = 'Pi'): Error {
   if (error instanceof AgentRequestError) return error
   if (error instanceof PiClosed) return new AgentRequestError('closed', `${name} stopped`)
@@ -417,7 +417,7 @@ export class PiConnection implements AgentConnection {
   private done = false
   private readonly cli: string
   private readonly version: string | null
-  /** Kettu's extension, once `initialize` wrote it for a pi that takes MCP servers from one. */
+  /** Tutti's extension, once `initialize` wrote it for a pi that takes MCP servers from one. */
   private extension: string | null = null
   private readonly platform: Platform
   private folders: Promise<PiFolders> | null = null
@@ -447,7 +447,7 @@ export class PiConnection implements AgentConnection {
     return this.done
   }
 
-  /** A session Kettu opens for itself is never saved, so nothing of it stays in pi's history. */
+  /** A session Tutti opens for itself is never saved, so nothing of it stays in pi's history. */
   get hiddenSessions(): boolean {
     return true
   }
@@ -456,12 +456,12 @@ export class PiConnection implements AgentConnection {
     return true
   }
 
-  /** Kettu's own `autoAllow` tools run without asking once Kettu's extension is active. */
+  /** Tutti's own `autoAllow` tools run without asking once Tutti's extension is active. */
   get allowsKettuTools(): boolean {
     return this.extension !== null
   }
 
-  /** Kettu manages Pi's Full access mode via its extension gate whenever Pi >= 1.0.0. */
+  /** Tutti manages Pi's Full access mode via its extension gate whenever Pi >= 1.0.0. */
   offersFullAccess(): boolean {
     return this.extension !== null
   }
@@ -501,8 +501,8 @@ export class PiConnection implements AgentConnection {
       try {
         this.extension = await piExtension(dir)
       } catch (error) {
-        // Unwritten, pi runs by itself, only without Kettu's tools.
-        this.hooks.log('warn', `Could not write Kettu's extension: ${(error as Error).message}`)
+        // Unwritten, pi runs by itself, only without Tutti's tools.
+        this.hooks.log('warn', `Could not write Tutti's extension: ${(error as Error).message}`)
       }
     }
     const tools = this.extension !== null
@@ -523,7 +523,7 @@ export class PiConnection implements AgentConnection {
         ownTitles: null,
         logout: false,
         steering: this.since(STEERING_SINCE),
-        // Pi takes MCP servers through Kettu's extension, which registers them with its own MCP.
+        // Pi takes MCP servers through Tutti's extension, which registers them with its own MCP.
         mcpHttp: tools,
         mcpSse: false,
         mcpStdio: tools,
@@ -861,7 +861,7 @@ export class PiConnection implements AgentConnection {
 
   /**
    * Moves Pi's active native tree leaf via top-level RPC `navigate_tree` when supported, falling
-   * back to Kettu's extension command (`ctx.navigateTree`) for official Pi builds whose RPC mode
+   * back to Tutti's extension command (`ctx.navigateTree`) for official Pi builds whose RPC mode
    * exposes tree navigation only through extension command contexts.
    */
   private async navigateProc(session: Session, proc: Proc, targetId: string): Promise<void> {
@@ -1093,7 +1093,7 @@ export class PiConnection implements AgentConnection {
     this.unregistered.add(sessionId)
     this.dropPending(sessionId)
     try {
-      // Only a fork has a file: a session opened for Kettu itself is never saved.
+      // Only a fork has a file: a session opened for Tutti itself is never saved.
       if (session?.file || this.files.has(sessionId)) await this.deleteSession(sessionId)
       else await this.closeSession(sessionId)
     } catch (error) {
@@ -1185,12 +1185,12 @@ export class PiConnection implements AgentConnection {
       if (this.since(PROJECT_TRUST_SINCE)) {
         // Pi >= 1.8.0 supports `--no-approve` and `project_trust`, which blocks untrusted
         // project-local `.pi/extensions` while keeping user-global extensions (such as custom
-        // model providers) working under Kettu's permission gate.
+        // model providers) working under Tutti's permission gate.
         args.push('--no-approve', '-e', this.extension)
         extra[PROJECT_TRUST_VARIABLE] = 'no'
       } else {
         // Older Pi versions lack project-trust isolation; disable all external extensions and
-        // omit `builtin:codemode`, keeping only Kettu's gate extension and safe built-ins.
+        // omit `builtin:codemode`, keeping only Tutti's gate extension and safe built-ins.
         args.push(
           '--no-extensions',
           '-e',
@@ -1219,7 +1219,7 @@ export class PiConnection implements AgentConnection {
       }
     } else if (session.options.hidden === 'suggest') {
       session.permissionNonce = null
-      // Ephemeral suggestion forks do not invoke tools or extensions: skip Kettu's extension and
+      // Ephemeral suggestion forks do not invoke tools or extensions: skip Tutti's extension and
       // disable user/project extensions to avoid cold-loading them on every turn.
       args.push('--no-extensions')
     } else {
@@ -2100,8 +2100,8 @@ export class PiConnection implements AgentConnection {
   }
 
   /**
-   * Handles a tool permission gate request from Kettu's Pi extension (`tool_call` hook).
-   * Validates the per-process nonce, evaluates Kettu's active permission mode (`default`,
+   * Handles a tool permission gate request from Tutti's Pi extension (`tool_call` hook).
+   * Validates the per-process nonce, evaluates Tutti's active permission mode (`default`,
    * `accept-edits`, `auto`, `full-access`), resolves canonical tool locations, and routes any
    * promptable calls through `SessionTarget.requestPermission` (fail-closed on mismatch or error).
    */
@@ -2296,8 +2296,8 @@ export class PiConnection implements AgentConnection {
   }
 
   /**
-   * Handles a Plan approval request submitted by Kettu's Pi extension (`exit_plan_mode` tool).
-   * Validates the per-process nonce, presents Kettu's standard Plan approval card, and hot-switches
+   * Handles a Plan approval request submitted by Tutti's Pi extension (`exit_plan_mode` tool).
+   * Validates the per-process nonce, presents Tutti's standard Plan approval card, and hot-switches
    * the session into the chosen build mode on approval or keeps Plan mode with optional feedback.
    */
   private async handleExitPlan(session: Session, proc: Proc, request: PiUiRequest): Promise<void> {
@@ -2485,7 +2485,7 @@ export class PiConnection implements AgentConnection {
     session.navigations.clear()
   }
 
-  // Kettu's own commands for pi.
+  // Tutti's own commands for pi.
 
   private say(session: Session, markdown: string, link?: { uri: string; name: string }): void {
     this.deliver(session.id, (ctx) => ({

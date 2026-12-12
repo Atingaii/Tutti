@@ -250,14 +250,14 @@ export function AgentModelPicker({
     <AgentMarkHost.Provider value={hostId}>
       <div data-composer-own className={cn('contents', className)}>
         <ModelPicker
-          className="kettu-model-picker kettu-agent-picker"
+          className="tutti-model-picker tutti-agent-picker"
           side={side}
           align={align}
           open={open}
           onOpenChange={changeOpen}
           trigger={
             <>
-              <span className="ui-mdpc__glyph kettu-agent-picker__glyph" aria-hidden="true">
+              <span className="ui-mdpc__glyph tutti-agent-picker__glyph" aria-hidden="true">
                 <AgentMark agent={value.agentId} size={14} hostId={hostId} />
               </span>
               <span className="ui-mdpc__name" title={ownName}>
@@ -313,7 +313,7 @@ export function AgentModelPicker({
           effortSlot={
             !reading && levels && dial && effortControl === 'dial' ? (
               <EffortDial
-                className="kettu-model-picker__dial"
+                className="tutti-model-picker__dial"
                 label={levels.name || tc('controls.effort')}
                 stops={dial.stops}
                 value={dial.shown}
@@ -351,19 +351,19 @@ function RailHead({ status, tag }: { status: AgentStatus | undefined; tag: Agent
   const label = status.isDefault ? status.name : `${status.name} · ${status.harnessName}`
   return (
     <>
-      <span className="kettu-agent-picker__head">
+      <span className="tutti-agent-picker__head">
         {status.color && (
           <span
             aria-hidden
-            className="kettu-agent-picker__head-dot"
+            className="tutti-agent-picker__head-dot"
             style={{ backgroundColor: `var(--agent-${status.color})` }}
           />
         )}
-        <span className="kettu-agent-picker__head-name">{label}</span>
+        <span className="tutti-agent-picker__head-name">{label}</span>
       </span>
       {tag && (
         <span
-          className="kettu-agent-picker__tag"
+          className="tutti-agent-picker__tag"
           data-tone={tag.tone}
           title={tag.title ?? undefined}
         >
@@ -406,12 +406,12 @@ function AgentRail({
       ?.focus({ preventScroll: true })
   }
   return (
-    <div className="kettu-agent-picker__rail">
+    <div className="tutti-agent-picker__rail">
       <div
         role="tablist"
         aria-orientation="vertical"
         aria-label={t('picker.agents')}
-        className="kettu-agent-picker__agents"
+        className="tutti-agent-picker__agents"
         onKeyDown={onKeyDown}
       >
         {agents.map((status) => {
@@ -428,14 +428,14 @@ function AgentRail({
                     tabIndex={status.id === viewed ? 0 : -1}
                     aria-label={status.name}
                     data-current={status.id === current ? '' : undefined}
-                    className="kettu-agent-picker__agent"
+                    className="tutti-agent-picker__agent"
                     onClick={() => onView(status.id)}
                   />
                 }
               >
                 <AgentMark agent={status.id} size={18} hostId={hostId} />
                 {tag && tag.tone !== 'muted' && (
-                  <span aria-hidden className="kettu-agent-picker__alert" data-tone={tag.tone} />
+                  <span aria-hidden className="tutti-agent-picker__alert" data-tone={tag.tone} />
                 )}
               </TooltipTrigger>
               <TooltipContent side="left">{status.name}</TooltipContent>
@@ -451,7 +451,7 @@ function AgentRail({
               <button
                 type="button"
                 aria-label={t('picker.manage')}
-                className="kettu-agent-picker__agent kettu-agent-picker__manage"
+                className="tutti-agent-picker__agent tutti-agent-picker__manage"
                 onClick={onManage}
               />
             }

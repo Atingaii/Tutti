@@ -19,7 +19,7 @@ function windowName(
   return count === null ? t(`${table}.${kind}`) : t(`${table}.${kind}`, { count })
 }
 
-/** A window's name: Kettu's for the windows it knows, else the agent's own. */
+/** A window's name: Tutti's for the windows it knows, else the agent's own. */
 export function windowLabel(limit: Pick<PlanLimit, 'window' | 'label'>): string {
   const parts = windowParts(limit)
   if (!parts.kind) return limit.label

@@ -242,7 +242,7 @@
     "leaveConfirm": "断开",
     "afterTitle": "收到以后",
     "whichChat": "进哪个对话",
-    "whichChatHint": "私聊来的都进这一段，在对话条里带 {{channel}} 的标；和在 Kettu 里说一样，{{name}} 的人格、记忆和授权都在",
+    "whichChatHint": "私聊来的都进这一段，在对话条里带 {{channel}} 的标；和在 Tutti 里说一样，{{name}} 的人格、记忆和授权都在",
     "privateChat": "{{channel}} 私聊",
     "agentModel": "智能体和模型",
     "agentModelHint": "开这段对话时用；开出来以后在它的托盘里单独换",
@@ -277,17 +277,17 @@
     "projectNone": "{{name}} 的工作区",
     "ceiling": "级别上限",
     "ceilingHint": "此渠道允许的最高权限级别，派发到项目时不超过授权与边界里的配置",
-    "whereFoot": "每个群的对话都照这里的项目和级别上限；要更高的级别，只能在 Kettu 里批。",
+    "whereFoot": "每个群的对话都照这里的项目和级别上限；要更高的级别，只能在 Tutti 里批。",
     "replyTitle": "做完怎么回群里",
     "recommended": "推荐",
     "reviewFirst": "先给我看",
-    "reviewFirstHint": "回帖留在 Kettu，进「需要你的」，你点了才发到群里",
+    "reviewFirstHint": "回帖留在 Tutti，进「需要你的」，你点了才发到群里",
     "autoReply": "自动回帖",
     "autoReplyHint": "做完直接发到群里",
-    "kettuOnly": "只留在 Kettu",
+    "kettuOnly": "只留在 Tutti",
     "kettuOnlyHint": "群里只看到一句「收到」，结果不回去",
     "replyLength": "回帖写多少",
-    "replyLengthHint": "放不下的截断，写明在 Kettu 里看全文",
+    "replyLengthHint": "放不下的截断，写明在 Tutti 里看全文",
     "lengths": {
       "summary": "简明摘要",
       "full": "全文"
@@ -377,7 +377,7 @@
       "system_directory": "高危系统目录禁止授权给 Bot。",
       "home_directory": "不能直接授权用户主目录根，请选择具体子目录。",
       "secret_directory": "密钥与凭据目录（如 .ssh、.aws、.gnupg、Keychains）禁止授权给 Bot。",
-      "kettu_data_directory": "不能授权 Kettu 内部配置或数据目录。",
+      "kettu_data_directory": "不能授权 Tutti 内部配置或数据目录。",
       "not_found": "目标目录不存在，请检查路径是否正确。",
       "not_directory": "该路径指向的是文件而不是文件夹。",
       "host_offline": "远程电脑当前离线，暂时无法校验目录。",
@@ -615,8 +615,8 @@
     "fromOthers": "别的 Bot 交活给 {{name}}",
     "outsideFoot": "外部来的活（群聊、Webhook、别人的评论）总是拦下，不能转给任何 Bot。",
     "accept": "你在场时，别的 Bot 能交活过来",
-    "acceptHint": "你在 Kettu 里说「交给 {{name}}」，{{bots}} 就能直接交过来，只收回这件的结果。",
-    "acceptHintAny": "你在 Kettu 里说「交给 {{name}}」，别的 Bot 就能直接交过来，只收回这件的结果。",
+    "acceptHint": "你在 Tutti 里说「交给 {{name}}」，{{bots}} 就能直接交过来，只收回这件的结果。",
+    "acceptHintAny": "你在 Tutti 里说「交给 {{name}}」，别的 Bot 就能直接交过来，只收回这件的结果。",
     "private": "私密",
     "privateSwitch": "设为私密 Bot",
     "privateHint": "别的 Bot 看不到 {{name}}，也交不了活；只接你的私聊，群、评论和 Webhook 不再接。",
@@ -705,7 +705,7 @@
     "added": "已添加",
     "noProjects": "这台电脑还没有项目",
     "noMatch": "没有匹配的",
-    "noSsh": "{{home}} 上还没有 Kettu 保管的 SSH 服务器。",
+    "noSsh": "{{home}} 上还没有 Tutti 保管的 SSH 服务器。",
     "openSsh": "在设置 › SSH 服务器里添加",
     "chooseFolder": "选一个不是项目的文件夹…",
     "folderComputer": "电脑",
@@ -717,7 +717,7 @@
     "addCount_other": "添加 {{count}} 个",
     "loading": "正在读取电脑…",
     "removeNamed": "移除 {{name}}",
-    "sshFrom": "列的是 {{home}} 上 Kettu 保管的服务器，密钥和指纹都在那里。没有的话",
+    "sshFrom": "列的是 {{home}} 上 Tutti 保管的服务器，密钥和指纹都在那里。没有的话",
     "sshProduction": "。生产服务器上的高危命令，加了也每次来问你。"
   },
   "create": {
@@ -744,7 +744,7 @@
     "auto": "自动",
     "places": "项目和电脑",
     "ssh": "SSH 服务器",
-    "sshNote": "只列 Kettu 保管的服务器。",
+    "sshNote": "只列 Tutti 保管的服务器。",
     "footNote": "入口和 Webhook 建好后在它的「设置 › 入口与触发」里加",
     "cancel": "取消",
     "create": "创建",
@@ -810,7 +810,7 @@
     "roleFoot": "Bot 自己改不了职责，只能在对话里提议，你点了才写入。",
     "projectsAndComputers": "项目和电脑",
     "sshServers": "SSH 服务器",
-    "sshNote": "只列 Kettu 保管的服务器。{{name}} 用 Kettu 的 SSH 工具操作，审计日志写明是 {{name}}。",
+    "sshNote": "只列 Tutti 保管的服务器。{{name}} 用 Tutti 的 SSH 工具操作，审计日志写明是 {{name}}。",
     "noGrants": "还没有授权",
     "noGrantsHint": "加之前，{{name}} 动任何项目都会先来问你。",
     "noSshGrants": "还没有授权 SSH 服务器",
@@ -831,8 +831,8 @@
     "webhooks": "Webhook",
     "webhookWhen": "收到时：{{instruction}}",
     "webhookOpen": "打开 {{name}}",
-    "webhookSignIn": "登录 Kettu 账号或启用自建中继后即可使用 Webhook",
-    "webhookSignInHint": "Webhook 调用经 Kettu 官方中继或支持 Webhook 的自建中继（kettu-relay 0.2.0+）转到本机。",
+    "webhookSignIn": "登录 Tutti 账号或启用自建中继后即可使用 Webhook",
+    "webhookSignInHint": "Webhook 调用经 Tutti 官方中继或支持 Webhook 的自建中继（kettu-relay 0.2.0+）转到本机。",
     "webhookSelfHostedRelay": "自建中继",
     "webhookRelayUpgrade": "请升级自建中继以启用 Webhook",
     "webhookRelayUpgradeHint": "当前自建中继未开启 Webhook 能力。请将 kettu-relay 升级至 0.2.0 及以上并使用 HTTPS 域名模式（或设置 KETTU_RELAY_WEBHOOKS=on）。",
@@ -847,7 +847,7 @@
     "webhookLevel": "级别上限",
     "webhookLevelHint": "此 Webhook 允许运行的最高权限级别，派发到项目时不超过授权与边界里的配置。",
     "webhookCallback": "回调地址",
-    "webhookCallbackHint": "活做完时，Kettu 把结果用密钥签名后发到这里。",
+    "webhookCallbackHint": "活做完时，Tutti 把结果用密钥签名后发到这里。",
     "webhookSecret": "密钥",
     "webhookRotate": "换一个密钥",
     "webhookRotateTitle": "给「{{name}}」换一个密钥？",
@@ -865,7 +865,7 @@
     "webhookSigning": "用它给调用签名：X-Kettu-Timestamp 写 Unix 秒数，X-Kettu-Signature 写 sha256= 加上「时间戳.请求体」的 HMAC-SHA256；也认 GitHub 与 Gitee 加签。",
     "webhookSigningToken": "把密钥填进平台的 Secret / Token 字段即可（自动识别 X-Codeup-Token、X-Projex-Signature、X-Gitlab-Token、X-Gitee-Token、Authorization: Bearer 等），或用上方带 ?token= 的地址；同时也兼容 HMAC 签名。",
     "webhookSigningTokenCustom": "把密钥放在请求头 {{header}} 里（同时也兼容常见平台 Token 头、?token= 与 HMAC 签名）。",
-    "webhookSigningNone": "当前模式不校验来电密钥；只有配了回调地址时，Kettu 才会用这把密钥给回调结果签名。",
+    "webhookSigningNone": "当前模式不校验来电密钥；只有配了回调地址时，Tutti 才会用这把密钥给回调结果签名。",
     "webhookDone": "完成",
     "webhookCancel": "取消",
     "webhookSave": "保存",
@@ -985,7 +985,7 @@
       "none": "仅凭地址（不验签）"
     },
     "webhookAuthModeDesc": {
-      "signature": "要求 Kettu 时间戳签名、GitHub X-Hub-Signature-256 或 Gitee 加签，防重放最严格",
+      "signature": "要求 Tutti 时间戳签名、GitHub X-Hub-Signature-256 或 Gitee 加签，防重放最严格",
       "token": "兼容云效 Codeup / Projex / Flow、GitLab、Gitee、Bearer、自定义请求头及 URL ?token=，同时兼容 HMAC 签名",
       "none": "不校验签名或密钥，适合无法配置任何鉴权头的平台；任何人拿到地址都能触发，请谨慎控制级别上限"
     },
@@ -1019,7 +1019,7 @@
     "webhookDoneTitle": "做完",
     "webhookCallbackOptional": "回调地址（可选）",
     "webhookCallbackLine": "结果用同一个密钥签名后发过去",
-    "webhookCallbackNone": "没设 · 结果只留在 Kettu",
+    "webhookCallbackNone": "没设 · 结果只留在 Tutti",
     "webhookCallbackChange": "改",
     "webhookCallbackSet": "设一个",
     "webhookDoneFoot": "Webhook 不回帖。{{home}} 不在线时调用直接返回错误，不排队，由发送方重试。",
@@ -1055,7 +1055,7 @@
     "webhookDeleteButton": "删除…",
     "webhookProjectOptional": "项目（可选）",
     "webhookProjectNewHint": "不选就在 {{name}} 的工作区里做。",
-    "webhookNewNote": "调用经 Kettu 的服务器转到 {{home}}，所以要登录 Kettu 账号。"
+    "webhookNewNote": "调用经 Tutti 的服务器转到 {{home}}，所以要登录 Tutti 账号。"
   },
   "picker": {
     "label": "智能体和模型：{{agent}}，{{model}}",
@@ -1153,9 +1153,9 @@
     "groupReply": {
       "review_first": "回帖先给你看",
       "auto": "做完自动回帖",
-      "kettu_only": "结果只留在 Kettu"
+      "kettu_only": "结果只留在 Tutti"
     },
-    "placeholderChannel": "在「{{title}}」里接着说…在这里说的，回答只留在 Kettu"
+    "placeholderChannel": "在「{{title}}」里接着说…在这里说的，回答只留在 Tutti"
   },
   "panel": {
     "tasks": "任务",

@@ -16,7 +16,7 @@ export interface WindowsPersonalizeValues {
 /**
  * Which static image in `resources/tray` matches a built-in `auto` / `brand` / `white` / `black`
  * style. Dynamic styles (`color`, `app-icon`, and macOS forced `white` / `black`) are composed in
- * memory by `KettuTray`.
+ * memory by `TuttiTray`.
  */
 export function trayImageName(
   platform: NodeJS.Platform,

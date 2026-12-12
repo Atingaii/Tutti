@@ -91,8 +91,8 @@
     "mcp": "{{server}}：{{tool}}"
   },
   "kettuTool": {
-    "read_kettu_guide": "读取 Kettu 指南",
-    "call_kettu_tool": "查看 Kettu 工具",
+    "read_kettu_guide": "读取 Tutti 指南",
+    "call_kettu_tool": "查看 Tutti 工具",
     "create_artifact": "创建产物",
     "read_artifact": "读取产物",
     "update_artifact": "更新产物",
@@ -186,7 +186,7 @@
     "update_memory": "更新记忆",
     "forget_memory": "忘掉记忆",
     "marketplace_check": "发布前检查",
-    "marketplace_convert": "转换成 Kettu 插件",
+    "marketplace_convert": "转换成 Tutti 插件",
     "marketplace_publish": "发布到市场",
     "marketplace_mine": "列出已发布的",
     "marketplace_unlist": "从市场下架",
@@ -418,8 +418,8 @@
   "projectMcp": {
     "where": "来自项目的 .mcp.json；使用后它们在这台电脑上以你的权限运行。",
     "whereFiles": "来自项目的 {{files}}；使用后它们在这台电脑上以你的权限运行，在那之前这个会话照常工作，不用它们。",
-    "selfRun_one": "使用后 {{names}} 由 {{agent}} 自己运行，Kettu 看不到它的调用和工具变化。",
-    "selfRun_other": "使用后 {{names}} 由 {{agent}} 自己运行，Kettu 看不到它们的调用和工具变化。",
+    "selfRun_one": "使用后 {{names}} 由 {{agent}} 自己运行，Tutti 看不到它的调用和工具变化。",
+    "selfRun_other": "使用后 {{names}} 由 {{agent}} 自己运行，Tutti 看不到它们的调用和工具变化。",
     "everything": "这个项目会运行或改动的",
     "kind": {
       "server": "MCP 服务器",
@@ -482,14 +482,14 @@
     }
   },
   "problemReport": {
-    "action": "把问题报告发给 Kettu",
-    "send": "提交给 Kettu",
+    "action": "把问题报告发给 Tutti",
+    "send": "提交给 Tutti",
     "save": "存到本地",
     "skip": "不提交",
     "edit": "修改…",
     "attached": {
       "title": "一起带上",
-      "about": "Kettu 的版本和你的系统",
+      "about": "Tutti 的版本和你的系统",
       "logs": "最近 1 小时的日志和操作记录",
       "ids": "这个会话和智能体"
     },
@@ -574,9 +574,9 @@
     "noWindowHint": "它一读取或操作某个窗口，那个窗口就会显示在这里。",
     "starting": "正在显示窗口…",
     "hiddenHint": "它被最小化、隐藏了，或在另一个桌面上。显示它之后就能在这里看到。",
-    "failed": "Kettu 无法显示这个窗口",
-    "noPermission": "Kettu 需要屏幕录制权限才能显示窗口",
-    "noPermissionHint": "在系统设置里允许，然后退出并重新打开 Kettu。",
+    "failed": "Tutti 无法显示这个窗口",
+    "noPermission": "Tutti 需要屏幕录制权限才能显示窗口",
+    "noPermissionHint": "在系统设置里允许，然后退出并重新打开 Tutti。",
     "allow": "打开系统设置",
     "retry": "重试",
     "elsewhere": "只有在智能体使用其应用的那台电脑上才能显示窗口。"
@@ -596,12 +596,12 @@
     },
     "accessibility": {
       "title": "允许辅助功能",
-      "body": "Kettu 靠它读取窗口、点击和输入。系统设置会打开“辅助功能”，在列表里打开 Kettu 旁边的开关，再回到这里。",
+      "body": "Tutti 靠它读取窗口、点击和输入。系统设置会打开“辅助功能”，在列表里打开 Tutti 旁边的开关，再回到这里。",
       "pane": "辅助功能"
     },
     "screen-recording": {
       "title": "允许屏幕录制",
-      "body": "Kettu 靠截图看清窗口里的内容。系统设置会打开“屏幕录制”，在列表里打开 Kettu 旁边的开关，再回到这里。",
+      "body": "Tutti 靠截图看清窗口里的内容。系统设置会打开“屏幕录制”，在列表里打开 Tutti 旁边的开关，再回到这里。",
       "pane": "屏幕录制"
     },
     "open": "打开系统设置",
@@ -610,7 +610,7 @@
     "goesOn": "做完会自动继续。",
     "notNow": "不用了",
     "elsewhere": "要在{{host}}上完成设置",
-    "elsewhereBody": "开关和系统权限只能在那台电脑的 Kettu 里打开。设置好后，{{agent}} 会自动继续。",
+    "elsewhereBody": "开关和系统权限只能在那台电脑的 Tutti 里打开。设置好后，{{agent}} 会自动继续。",
     "thatComputer": "运行它的那台电脑",
     "outcome": {
       "ready": "已设置好 Computer use",
@@ -647,41 +647,41 @@
       "protected": "macOS 受保护位置"
     },
     "morePaths_other": "以及另外 {{count}} 个",
-    "whyWithMode": "这是 macOS 系统隐私保护，和 {{agent}} 的权限模式无关：<b>{{mode}}</b> 决定 Kettu 允许 {{agent}} 做什么；macOS 决定 Kettu 能打开哪些文件。",
-    "whyGeneric": "这是 macOS 系统隐私保护，和 {{agent}} 的权限模式无关：macOS 决定 Kettu 能打开哪些文件。",
+    "whyWithMode": "这是 macOS 系统隐私保护，和 {{agent}} 的权限模式无关：<b>{{mode}}</b> 决定 Tutti 允许 {{agent}} 做什么；macOS 决定 Tutti 能打开哪些文件。",
+    "whyGeneric": "这是 macOS 系统隐私保护，和 {{agent}} 的权限模式无关：macOS 决定 Tutti 能打开哪些文件。",
     "option": {
       "fdaTitle": "开启完全磁盘访问权限",
       "recommended": "推荐",
-      "fdaSummary": "在系统设置里开启一次，之后 Kettu 里的所有智能体和终端都能直接访问这类文件。",
+      "fdaSummary": "在系统设置里开启一次，之后 Tutti 里的所有智能体和终端都能直接访问这类文件。",
       "singleTitle": "仅允许这一个文件",
-      "singleSummary": "在访达中选中它。Kettu 会把它复制到本次会话供 {{agent}} 读取，修改不会写回原文件。"
+      "singleSummary": "在访达中选中它。Tutti 会把它复制到本次会话供 {{agent}} 读取，修改不会写回原文件。"
     },
     "fdaRequiredNote": "写入文件或读取文件夹需要开启“完全磁盘访问权限”。",
     "step1": {
       "pane": "完全磁盘访问权限",
       "waitingInSettings": "正在等待你在系统设置中开启",
-      "title": "在完全磁盘访问权限里打开 Kettu",
-      "body": "系统设置会打开 <b>隐私与安全性 › 完全磁盘访问权限</b>，请打开 Kettu 旁的开关。不在列表里？把下方图标拖进去。",
-      "pickLaterNote": "如果 macOS 弹窗询问是否退出并重新打开，请先选“以后”——Kettu 会自动检测。",
+      "title": "在完全磁盘访问权限里打开 Tutti",
+      "body": "系统设置会打开 <b>隐私与安全性 › 完全磁盘访问权限</b>，请打开 Tutti 旁的开关。不在列表里？把下方图标拖进去。",
+      "pickLaterNote": "如果 macOS 弹窗询问是否退出并重新打开，请先选“以后”——Tutti 会自动检测。",
       "dragIntoList": "拖进列表",
-      "dragTitle": "拖动 Kettu 图标到“完全磁盘访问权限”列表中"
+      "dragTitle": "拖动 Tutti 图标到“完全磁盘访问权限”列表中"
     },
     "step2": {
-      "title": "已打开 Kettu？重新打开 Kettu 以完成",
-      "body": "重新打开 Kettu 后，macOS 会生效完全磁盘访问权限。这个任务会接着刚才的位置继续。",
-      "bodyWithOther_other": "重新打开 Kettu 后，macOS 会生效完全磁盘访问权限。这个任务会接着刚才的位置继续，另外 {{count}} 个正在运行的会话也会恢复。"
+      "title": "已打开 Tutti？重新打开 Tutti 以完成",
+      "body": "重新打开 Tutti 后，macOS 会生效完全磁盘访问权限。这个任务会接着刚才的位置继续。",
+      "bodyWithOther_other": "重新打开 Tutti 后，macOS 会生效完全磁盘访问权限。这个任务会接着刚才的位置继续，另外 {{count}} 个正在运行的会话也会恢复。"
     },
     "actions": {
       "continue": "继续",
       "openSettings": "打开系统设置",
       "openAgain": "再打开一次",
-      "reopen": "重新打开 Kettu",
+      "reopen": "重新打开 Tutti",
       "notNow": "暂不",
       "later": "稍后"
     },
     "done": {
       "fdaOn": "已开启完全磁盘访问权限",
-      "fdaReopened": "已开启完全磁盘访问权限 · 已重新打开 Kettu",
+      "fdaReopened": "已开启完全磁盘访问权限 · 已重新打开 Tutti",
       "copied": "已复制 {{name}} · 只读副本",
       "fileFallback": "文件",
       "declined": "未允许",
@@ -790,7 +790,7 @@
   },
   "userEntry": {
     "device": "从 {{device}} 发送",
-    "kettu": "Kettu",
+    "kettu": "Tutti",
     "commandFrom": "来自 {{source}}",
     "commandFromYours": "来自你的命令",
     "showSent": "查看发出的内容",
@@ -807,7 +807,7 @@
       "timeout": "插件响应超时",
       "unavailable": "插件当时没有运行",
       "failed": "插件没能给出内容",
-      "invalid": "插件返回了 Kettu 无法使用的内容",
+      "invalid": "插件返回了 Tutti 无法使用的内容",
       "too_large": "这条消息里插件添加的内容已经达到上限"
     }
   },
@@ -826,17 +826,17 @@
       "open": "打开「{{title}}」"
     },
     "resumed": {
-      "cut": "电脑断开过，Kettu 让它从断开的地方接着做",
-      "background": "电脑断开时后台还有活，Kettu 让它检查后台的活并接着做",
-      "released": "重新发起，Kettu 让它从停下的地方接着做"
+      "cut": "电脑断开过，Tutti 让它从断开的地方接着做",
+      "background": "电脑断开时后台还有活，Tutti 让它检查后台的活并接着做",
+      "released": "重新发起，Tutti 让它从停下的地方接着做"
     },
     "resumeDivider": {
       "label": "{{prefix}} · {{suffix}}",
       "prefix": {
-        "update": "Kettu 已更新到 {{version}}",
-        "updateBare": "Kettu 更新重启过",
-        "restart": "Kettu 重启过",
-        "crash": "Kettu 异常退出过",
+        "update": "Tutti 已更新到 {{version}}",
+        "updateBare": "Tutti 更新重启过",
+        "restart": "Tutti 重启过",
+        "crash": "Tutti 异常退出过",
         "retry": "重试上一轮"
       },
       "suffix": {
@@ -844,7 +844,7 @@
         "background": "检查后台任务后继续",
         "user": "重新确认后继续"
       },
-      "sentToAgent": "Kettu 发给它的内容"
+      "sentToAgent": "Tutti 发给它的内容"
     },
     "decisionAnswer": {
       "pick": "你选了 {{label}}",
@@ -855,7 +855,7 @@
       "noneWithNote": "都没选：{{note}}"
     },
     "decisionUndo": "撤回了上一次选择",
-    "fileAccessReopened": "Kettu 已获得完全磁盘访问权限并重新打开 · 接着刚才的任务",
+    "fileAccessReopened": "Tutti 已获得完全磁盘访问权限并重新打开 · 接着刚才的任务",
     "fileAccessAllowed": "已允许读取 {{label}}，接着刚才的任务"
   },
   "sessionReport": {
@@ -1118,7 +1118,7 @@
     "attachment": "附件",
     "from": "来自 {{device}}",
     "fromSession": "来自 {{title}}",
-    "fromKettu": "来自 Kettu",
+    "fromKettu": "来自 Tutti",
     "attachments_other": "{{count}} 个附件",
     "sendNow": "立即发送",
     "steer": "立即插入当前对话",
@@ -1248,7 +1248,7 @@
       "windowResets": "{{limit}} {{value}} · {{reset}}",
       "valueUsed": "已用 {{percent}}%",
       "valueLeft": "剩余 {{percent}}%",
-      "setsUpLong": "{{agent}} 会在首次使用时自动配置：Kettu 会为它安装适配器，适配器运行你的 {{command}}。",
+      "setsUpLong": "{{agent}} 会在首次使用时自动配置：Tutti 会为它安装适配器，适配器运行你的 {{command}}。",
       "updateOnHost": "在 {{host}} 上更新 {{agent}} 后才能用。",
       "updateTo": "更新到 {{version}}",
       "updating": "正在更新…",
@@ -1268,21 +1268,21 @@
       "noMatch": "没有匹配的智能体或模型",
       "checking": "正在检查 {{agent}} 的模型…",
       "prepareFailed": "{{agent}} 无法打开会话：{{error}}",
-      "versionBroken": "Kettu 检查发现你的 {{command}} {{version}} 和它不能一起用。",
-      "versionUnsupported": "你的 {{command}} {{version}} 不在 Kettu 能用的版本里（{{supported}}）。",
-      "versionOnHost": "在 {{host}} 上把 {{agent}} 换成 Kettu 能用的版本。",
+      "versionBroken": "Tutti 检查发现你的 {{command}} {{version}} 和它不能一起用。",
+      "versionUnsupported": "你的 {{command}} {{version}} 不在 Tutti 能用的版本里（{{supported}}）。",
+      "versionOnHost": "在 {{host}} 上把 {{agent}} 换成 Tutti 能用的版本。",
       "howToChange": "更换方法…"
     },
     "startNotice": {
       "model": {
         "not_offered": "{{agent}} 已不再提供 {{wanted}}，将使用 {{actual}} 启动。",
         "refused": "{{agent}} 没有接受 {{wanted}}，将使用 {{actual}} 启动。",
-        "replaced": "{{agent}} 的默认模型已在 Kettu 之外改为 {{actual}}，将使用它启动，而不是 {{wanted}}。"
+        "replaced": "{{agent}} 的默认模型已在 Tutti 之外改为 {{actual}}，将使用它启动，而不是 {{wanted}}。"
       },
       "option": {
         "not_offered": "{{agent}} 已不再提供 {{option}} {{wanted}}，将使用 {{actual}} 启动。",
         "refused": "{{agent}} 没有接受 {{option}} {{wanted}}，将使用 {{actual}} 启动。",
-        "replaced": "{{agent}} 的默认 {{option}} 已在 Kettu 之外改为 {{actual}}，将使用它启动，而不是 {{wanted}}。"
+        "replaced": "{{agent}} 的默认 {{option}} 已在 Tutti 之外改为 {{actual}}，将使用它启动，而不是 {{wanted}}。"
       },
       "noOption": "{{agent}} 当前配置不支持 {{option}}，已忽略 {{wanted}}。",
       "noSwitch": "{{agent}} 当前配置不支持 {{option}}，无法开启。",
@@ -1372,8 +1372,8 @@
       "failed": "启动失败",
       "needsUpdate": "{{problem}} · 点击更新",
       "needsFix": "{{problem}} · 点击解决",
-      "versionBroken": "{{version}} 和 Kettu 不能一起用",
-      "versionUnsupported": "{{version}} 不在 Kettu 能用的版本里",
+      "versionBroken": "{{version}} 和 Tutti 不能一起用",
+      "versionUnsupported": "{{version}} 不在 Tutti 能用的版本里",
       "limitUsed": "已用 {{limit}}限额的 {{percent}}%",
       "limitLeft": "{{limit}}限额剩余 {{percent}}%",
       "limitReached": "已达 {{limit}}限额",
@@ -1438,7 +1438,7 @@
         "pi": "小巧、可扩展的终端智能体。"
       },
       "found": "已在这台电脑上找到",
-      "outdated": "你的 {{name}} {{current}} 比 Kettu 要的旧，更新后才能用。",
+      "outdated": "你的 {{name}} {{current}} 比 Tutti 要的旧，更新后才能用。",
       "redetect": "重新检测"
     },
     "workflow": {
@@ -1455,7 +1455,7 @@
       "findMore": "在市场里找更多工作流…",
       "addFromMarketplace": "去市场添加一个工作流",
       "worktreeHint": "需求在自己的工作树和分支上进行。",
-      "worktreeNote": "需求在自己的工作树里进行，从 <base>{{base}}</base> 切出新分支，发出时由 Kettu 起名。",
+      "worktreeNote": "需求在自己的工作树里进行，从 <base>{{base}}</base> 切出新分支，发出时由 Tutti 起名。",
       "textOnly": "需求只能是文字：去掉附件后再发出。",
       "stepAgents": "请选择一个已启用的智能体来执行工作流步骤。",
       "previewFoot": "Auto 的步骤由智能体按需求复杂度与余量自动选模型",
@@ -1532,7 +1532,7 @@
       "marketGroup": "市场工作流模板",
       "marketGroupHint": "选中即预览蓝图",
       "marketAutoAddMeta": "市场 · {{handle}} · 启动时自动添加",
-      "marketSignedOut": "登录 Kettu 账号即可直接浏览和选用市场模板。",
+      "marketSignedOut": "登录 Tutti 账号即可直接浏览和选用市场模板。",
       "marketEmpty": "暂无更多匹配的市场工作流模板。",
       "pickerSearch": "搜索我的工作流或市场模板…",
       "pickerFooter": "选中后直接在主屏预览完整执行蓝图",
@@ -1558,8 +1558,8 @@
   "signIn": {
     "title": "登录 {{agent}}",
     "providerTitle": "为 {{agent}} 配置模型厂商",
-    "description": "{{agent}} 需要先登录才能启动。Kettu 不会获取你的凭据。",
-    "providerDescription": "{{agent}} 需要至少配置一个模型厂商才能启动。Kettu 不会获取你的凭据。",
+    "description": "{{agent}} 需要先登录才能启动。Tutti 不会获取你的凭据。",
+    "providerDescription": "{{agent}} 需要至少配置一个模型厂商才能启动。Tutti 不会获取你的凭据。",
     "descriptionWithKey": "{{agent}} 需要先登录才能启动。",
     "noMethods": "{{agent}} 没有说明登录方式。请在它自己的命令行中登录，然后重试。",
     "apiKey": "API key",
@@ -1622,7 +1622,7 @@
     "interrupted": {
       "titleUpdate": "应用更新重启时已中断",
       "titleRestart": "应用重启时已中断",
-      "titleCrash": "Kettu 异常退出时已中断",
+      "titleCrash": "Tutti 异常退出时已中断",
       "note": "确认进度后再继续执行",
       "noteWaiting": "退出前在等你确认或输入",
       "continue": "继续执行",
@@ -1757,7 +1757,7 @@
     "copyMarkdown": "复制为 Markdown",
     "copyReference": "复制引用",
     "firstVisit": "首次访问",
-    "firstVisitNote": "你还没有从 Kettu 打开过这个站点。会话浏览器打开它之后才会显示它的图标。",
+    "firstVisitNote": "你还没有从 Tutti 打开过这个站点。会话浏览器打开它之后才会显示它的图标。",
     "defaultBrowser": "默认浏览器",
     "yourBrowser": "默认浏览器",
     "sessionBrowser": "会话浏览器",
@@ -1986,7 +1986,7 @@
     "sentTo": "发给 {{server}}",
     "decline": "拒绝",
     "submit": "提交",
-    "opensInBrowser": "在浏览器中打开。你在那里填的内容 Kettu 看不到。",
+    "opensInBrowser": "在浏览器中打开。你在那里填的内容 Tutti 看不到。",
     "open": "打开 {{site}}",
     "finishIn": "在浏览器中完成 {{site}} 上的操作",
     "opened": "已打开 {{site}}",
@@ -2051,7 +2051,7 @@
     "sameBranch": "同名分支",
     "plainFolderShareHint": "仓库外的顶层文件通过链接共享，修改会影响所有会话。",
     "selectAtLeastOneRepo": "请至少选择一个仓库以创建工作树。",
-    "noteMultiAuto_other": "为 {{count}} 个仓库创建任务文件夹并切出同名新分支，发出时由 Kettu 起名。",
+    "noteMultiAuto_other": "为 {{count}} 个仓库创建任务文件夹并切出同名新分支，发出时由 Tutti 起名。",
     "noteMultiNamed_other": "为 {{count}} 个仓库创建任务文件夹并切出 <branch/>。",
     "localWorks": "在项目文件夹里的 <name>{{branch}}</name> 上工作",
     "localHint": "这个项目的别的会话改的是同一批文件。选新工作树，这个会话就有自己的分支和文件夹。",
@@ -2077,13 +2077,13 @@
     "current": "当前",
     "branchesFailed": "没能列出分支：{{message}}",
     "branchName": "分支名",
-    "namedForYou": "由 Kettu 起名",
-    "nameHelp": "可以不填。不填时 Kettu 按第一条消息起英文名，比如 <code>{{example}}</code>。",
+    "namedForYou": "由 Tutti 起名",
+    "nameHelp": "可以不填。不填时 Tutti 按第一条消息起英文名，比如 <code>{{example}}</code>。",
     "branchInvalid": "Git 不接受这个分支名：不能有空格、..、~ ^ : ? * [ \\ 这些字符，也不能以 - 开头。",
     "templateReading": "正在读取项目的分支模板…",
     "templateFailed": "没能读到项目的分支模板：{{message}}",
-    "noteAuto": "从 <base/> 切出新分支，发出时由 Kettu 起名。",
-    "noteAutoAt": "从 <base/> 的 <oid/> 切出新分支，发出时由 Kettu 起名。",
+    "noteAuto": "从 <base/> 切出新分支，发出时由 Tutti 起名。",
+    "noteAutoAt": "从 <base/> 的 <oid/> 切出新分支，发出时由 Tutti 起名。",
     "noteNamed": "从 <base/> 切出新分支 <branch/>。",
     "noteNamedAt": "从 <base/> 的 <oid/> 切出新分支 <branch/>。",
     "branch": "分支",
@@ -2101,7 +2101,7 @@
     "failedWaits": "第一条消息会等工作树准备好再发给智能体。",
     "retry": "重试",
     "skip": "跳过并继续",
-    "missingTitle": "工作树的文件夹在 Kettu 之外被删掉了",
+    "missingTitle": "工作树的文件夹在 Tutti 之外被删掉了",
     "removedTitle": "工作树的文件夹已删除",
     "recreate": "下一条消息会按分支 <branch/> 重建",
     "goneTitle": "原工作树和分支已删除",
@@ -2270,7 +2270,7 @@
         "save": "存为你的工作流「{{name}}」"
       },
       "publisher": "发布者",
-      "official": "Kettu 官方",
+      "official": "Tutti 官方",
       "installs_other": "{{value}} 次添加",
       "mayLabel": "会让智能体",
       "may": {
@@ -2369,7 +2369,7 @@
         "wait_other": "{{steps}}在等其他分支。",
         "person_other": "{{steps}}在等你。"
       },
-      "showDetails": "Kettu 的回复",
+      "showDetails": "Tutti 的回复",
       "hideDetails": "收起"
     },
     "delivery": {
@@ -2401,7 +2401,7 @@
       "unlisted": "已下架"
     },
     "visibilityHint": {
-      "public": "列进市场，登录 Kettu 的人都能看到。",
+      "public": "列进市场，登录 Tutti 的人都能看到。",
       "private": "不列出，只有登录你账号的电脑能装。"
     },
     "harness": {
@@ -2448,9 +2448,9 @@
     "runsNothing": "安装时不运行任何东西",
     "withinLimits": "没有超出上限",
     "title": {
-      "new": "发布到 Kettu 市场？",
+      "new": "发布到 Tutti 市场？",
       "version": "发布 {{name}} 的 {{version}}？",
-      "unlist": "把 {{name}} 从 Kettu 市场下架？",
+      "unlist": "把 {{name}} 从 Tutti 市场下架？",
       "delete": "删除私有条目 {{name}}？"
     },
     "description": {
@@ -2493,7 +2493,7 @@
       "deleteLater": "没有删除",
       "expired": "没有及时回答",
       "ended": "这一轮先结束了",
-      "interrupted": "市场回复之前 Kettu 停止了"
+      "interrupted": "市场回复之前 Tutti 停止了"
     },
     "fromTask": {
       "label": "改了什么",
@@ -2555,16 +2555,16 @@
       "codexTools": "能读文件、跑只读命令，不改东西、不问授权",
       "claudeCost": "用这个会话的额度、和主会话共用缓存；Claude Code 不单独报侧聊的用量，用量页里没有这部分",
       "codexCost": "用这个会话的额度、和主会话共用缓存",
-      "forkHow": "{{agent}} 把这个会话复制一份来答，Kettu 答完就删掉这份副本",
+      "forkHow": "{{agent}} 把这个会话复制一份来答，Tutti 答完就删掉这份副本",
       "forkSees": "看得到到现在的全部对话；还在跑的那个工具调用不一定带上",
       "forkCost": "和主会话共用一部分缓存；复制要几秒",
-      "hiddenHow": "{{agent}} 没有自带的侧问，也不能复制会话，Kettu 开一个用完即删的临时会话来答",
+      "hiddenHow": "{{agent}} 没有自带的侧问，也不能复制会话，Tutti 开一个用完即删的临时会话来答",
       "hiddenCarried": "放得下模型的窗口就带上全部对话，放不下带第一条请求和最近的几轮，并写明带了多少",
       "hiddenCost": "和主会话不共用缓存，第一问要全价付这段对话、慢几秒，追问会便宜下来"
     },
     "pick": {
       "title": "{{agent}} 还不能侧聊",
-      "why": "它开的临时会话现在删不干净，会留在它自己的会话历史里。可以换一个智能体来答，Kettu 带上这个会话的对话。",
+      "why": "它开的临时会话现在删不干净，会留在它自己的会话历史里。可以换一个智能体来答，Tutti 带上这个会话的对话。",
       "before": "由",
       "after": "来答",
       "cost": "花的是 {{agent}} 的额度；放得下就带上全部对话，放不下带第一条请求和最近的几轮。",
@@ -2734,9 +2734,9 @@
   },
   "settingsChange": {
     "title_other": "修改 {{count}} 项设置",
-    "whoMac": "{{agent}} 想修改这台 Mac 上 Kettu 的设置",
-    "whoComputer": "{{agent}} 想修改这台电脑上 Kettu 的设置",
-    "whoOther": "{{agent}} 想修改 {{computer}} 上 Kettu 的设置",
+    "whoMac": "{{agent}} 想修改这台 Mac 上 Tutti 的设置",
+    "whoComputer": "{{agent}} 想修改这台电脑上 Tutti 的设置",
+    "whoOther": "{{agent}} 想修改 {{computer}} 上 Tutti 的设置",
     "rows": "要修改的项",
     "alwaysAsks": "这一项放宽权限，完全访问下也要你确认。",
     "view": "在设置中查看",
@@ -2815,11 +2815,11 @@
     "command": "命令",
     "address": "地址",
     "runs": "运行",
-    "runsCommand": "由 Kettu 在这台电脑上、每个会话的文件夹里启动",
+    "runsCommand": "由 Tutti 在这台电脑上、每个会话的文件夹里启动",
     "runsRemote_streamable-http": "远程，经 HTTP",
     "runsRemote_sse": "远程，经 SSE",
     "signIn": "登录",
-    "signInOAuth": "由 Kettu 用 OAuth 登录",
+    "signInOAuth": "由 Tutti 用 OAuth 登录",
     "signInHeaders": "用下面的 header",
     "signInNone": "不用登录",
     "signInUnknown": "检查后才知道",
@@ -3030,7 +3030,7 @@
     "audience": "群里的人都看得到 · 以「{{name}}」发",
     "audienceNoName": "群里的人都看得到",
     "editNote": "改的是要发出去的这一份，{{name}} 的会话里不变",
-    "keep": "只留在 Kettu",
+    "keep": "只留在 Tutti",
     "edit": "改一下",
     "send": "发出",
     "cancel": "取消",
@@ -3039,7 +3039,7 @@
     "sentGroup": "已发到 <b>{{place}}</b> · {{time}}",
     "sentOwner": "已发到 <b>{{place}}</b> · 你 {{time}} 点了发出",
     "sentEdited": "已发到 <b>{{place}}</b> · 你 {{time}} 改过后发出",
-    "kept": "回帖只留在 Kettu，没发到 <b>{{place}}</b>",
+    "kept": "回帖只留在 Tutti，没发到 <b>{{place}}</b>",
     "failed": "没发到 <b>{{place}}</b>",
     "ask": "{{sender}}：{{text}}"
   },

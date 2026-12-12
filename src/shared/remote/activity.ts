@@ -18,7 +18,7 @@ export type PairedVia = 'account' | 'ssh' | 'reverse'
 
 export type DeviceActivity =
   /**
-   * `via`, absent for a code: `account`, a request of a device signed in to the same Kettu
+   * `via`, absent for a code: `account`, a request of a device signed in to the same Tutti
    * account; `ssh`, a computer that added this host over SSH; `reverse`, a computer this host was
    * just added to, which it let use this one in turn.
    */

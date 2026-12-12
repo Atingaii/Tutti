@@ -1,6 +1,6 @@
 import type { HostEvent } from '@shared/agent-host'
 import { isOtherHostMethod, type HostSessionChange } from '@shared/host-sessions'
-import type { KettuApi } from '@shared/ipc'
+import type { TuttiApi } from '@shared/ipc'
 import { deviceId } from '@shared/remote/device'
 import type { HostsStatus, HostStatus } from '@shared/remote/hosts'
 import { hello, HostLink, retryDelay, type Dial } from '@shared/remote/link'
@@ -51,7 +51,7 @@ export function workspaceDial(
   }
 }
 
-type HostApi = KettuApi['hosts']
+type HostApi = TuttiApi['hosts']
 type Peer = {
   machine: WorkspaceMachine
   link: HostLink

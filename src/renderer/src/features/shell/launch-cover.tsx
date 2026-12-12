@@ -88,7 +88,7 @@ function useLifted(shown: boolean) {
   useEffect(() => {
     if (shown || lifted.current) return
     lifted.current = true
-    requestAnimationFrame(() => requestAnimationFrame(() => window.kettu.app.reportInteractive()))
+    requestAnimationFrame(() => requestAnimationFrame(() => window.tutti.app.reportInteractive()))
     preloadWhenIdle()
   }, [shown])
 }

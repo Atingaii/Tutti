@@ -1,4 +1,4 @@
-// The library's servers on Kettu's loopback MCP service, one path each, behind the caller's own
+// The library's servers on Tutti's loopback MCP service, one path each, behind the caller's own
 // token: the service checks `Origin`, `Host` and the token, and this only lets a caller reach the
 // servers its session was handed. Every server goes through the engine, which runs commands in the
 // caller's folder with their keys, speaks Streamable HTTP to agents whatever the server speaks,
@@ -53,7 +53,7 @@ export const BRIDGE_PREFIX = '/bridge/'
 export const BRIDGE_UPGRADE = 'kettu-mcp'
 export const BRIDGE_CWD_HEADER = 'kettu-cwd'
 export const BRIDGE_AGENT_HEADER = 'kettu-agent'
-/** Sent by a bridge started inside one of Kettu's own sessions from an entry in the agent's file. */
+/** Sent by a bridge started inside one of Tutti's own sessions from an entry in the agent's file. */
 export const BRIDGE_SESSION_HEADER = 'kettu-session'
 
 const BODY_BYTES = 16 * 1024 * 1024
@@ -383,7 +383,7 @@ export class McpRouter {
   upgrade(socket: Duplex, head: Buffer, caller: RouterCaller, name: string): void {
     const server = this.deps.servers().find((item) => item.name === name && item.on)
     if (!server && caller.terminal) return this.upgradeEmpty(socket, head, name)
-    if (!server) return refuseUpgrade(socket, 404, `Kettu has no MCP server named ${name}`)
+    if (!server) return refuseUpgrade(socket, 404, `Tutti has no MCP server named ${name}`)
     if (!caller.servers.has(server.id)) {
       if (caller.terminal) return this.upgradeEmpty(socket, head, name)
       return refuseUpgrade(socket, 403, `${name} was not given to this session`)
@@ -644,7 +644,7 @@ export class McpRouter {
   }
 
   /**
-   * A client of Kettu's own on a server for `caller`, as an agent's connection: for the tool
+   * A client of Tutti's own on a server for `caller`, as an agent's connection: for the tool
    * gateway, which calls servers on behalf of an agent that cannot declare them all.
    */
   client(server: MarketServer, caller: RouterCaller): Promise<Client> {
@@ -874,11 +874,11 @@ export class McpRouter {
 }
 
 /**
- * What an agent hears from a server whose sign-in Kettu does not hold: an error that says where to
- * fix it, rather than an HTTP 401 that would send its own client to sign in at Kettu's address.
+ * What an agent hears from a server whose sign-in Tutti does not hold: an error that says where to
+ * fix it, rather than an HTTP 401 that would send its own client to sign in at Tutti's address.
  */
 function signInNeeded(name: string): string {
-  return `${name} needs sign-in; sign in to it in Kettu's Marketplace`
+  return `${name} needs sign-in; sign in to it in Tutti's Marketplace`
 }
 
 /** Whether a caller is, or takes in, the session. */

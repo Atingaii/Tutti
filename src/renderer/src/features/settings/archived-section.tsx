@@ -1152,7 +1152,7 @@ function ArchivedRow({
   onDelete: () => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
-  const near = useNearView(ref, !eager, '.kettu-settings__page')
+  const near = useNearView(ref, !eager, '.tutti-settings__page')
   const [idle, setIdle] = useState(false)
   useEffect(() => (eager ? undefined : drawWhenIdle(() => setIdle(true))), [eager])
 

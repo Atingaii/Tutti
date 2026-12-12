@@ -23,7 +23,7 @@ type Check = Extract<
   | 'usb-debugging-unauthorized'
 >
 
-/** Where the vendor explains a step that is done outside Kettu. */
+/** Where the vendor explains a step that is done outside Tutti. */
 const LINKS = {
   'xcode-missing': 'https://apps.apple.com/app/xcode/id497799835',
   'android-sdk-missing': 'https://developer.android.com/studio',

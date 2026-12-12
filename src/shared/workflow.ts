@@ -33,7 +33,7 @@ export const WORKING_STEP_LIMITS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as co
 export type WorkingStepLimit = (typeof WORKING_STEP_LIMITS)[number]
 export const DEFAULT_WORKING_STEPS: WorkingStepLimit = 6
 
-/** Every harness Kettu supports can run workflow steps. */
+/** Every harness Tutti supports can run workflow steps. */
 export const WORKFLOW_STEP_HARNESSES: readonly HarnessId[] = HARNESS_IDS
 
 /** Whether an agent's harness can execute workflow steps. */
@@ -121,7 +121,7 @@ export interface WorkflowOutcome {
   limit: number | null
 }
 
-/** The MCP servers and Skills a step's session is handed, by the names Kettu knows them by. */
+/** The MCP servers and Skills a step's session is handed, by the names Tutti knows them by. */
 export interface StepTools {
   mcp: string[]
   skills: string[]
@@ -192,7 +192,7 @@ export type WorkflowOrigin =
   | { kind: 'github'; url: string } // the file's page or raw URL as given
   | { kind: 'file'; name: string } // the file name the user picked
   | { kind: 'agent'; sessionId: string; agentId: AgentId }
-  // A listing of the Kettu Marketplace and the version installed; `official` when Kettu's own
+  // A listing of the Tutti Marketplace and the version installed; `official` when Tutti's own
   // publisher published it.
   | {
       kind: 'community'
@@ -806,7 +806,7 @@ const REGISTRY_REF = /^[A-Za-z0-9.-]+\/[A-Za-z0-9._-]+$/
 const KETTU_REF = /^kettu:[a-z2-7]{10}$/
 
 /**
- * Whether a tool a workflow names is a Marketplace entry Start can install: a Kettu Marketplace
+ * Whether a tool a workflow names is a Marketplace entry Start can install: a Tutti Marketplace
  * listing, an MCP Registry server's name or a skills catalog id, as the Marketplace keeps them.
  */
 export function marketToolRef(kind: 'mcp' | 'skill', ref: string): boolean {
@@ -829,7 +829,7 @@ export interface SessionTaskRef {
   roundId: string
 }
 
-// The checks Kettu shows on a report's or a pick's card.
+// The checks Tutti shows on a report's or a pick's card.
 
 export type ReportCheck =
   | 'step_open'

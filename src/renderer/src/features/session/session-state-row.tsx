@@ -11,7 +11,7 @@ import { StateDetailText, StateRow, TrayButton } from './tray-state'
 const ALERT = <Glyph icon={AlertCircleIcon} size={15} />
 
 /**
- * The session stopped on an error: its title and Kettu's one line, Retry and Report a problem;
+ * The session stopped on an error: its title and Tutti's one line, Retry and Report a problem;
  * Details shows the whole error. A fix the error points at, installing the harness or its page,
  * comes first.
  */

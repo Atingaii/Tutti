@@ -25,7 +25,7 @@ export function PresenceFaces({
   pageName: (id: string | null) => string | null
   following: string | null
   onFollow: (sessionId: string | null) => void
-  /** People looking at the page published to Kettu, last of all as one face. */
+  /** People looking at the page published to Tutti, last of all as one face. */
   visitors: number | null
 }) {
   const { t } = useTranslation('artifacts')

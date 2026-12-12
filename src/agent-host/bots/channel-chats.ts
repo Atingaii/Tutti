@@ -12,7 +12,7 @@ import type { BotChannelReplyLength } from '@shared/plugin-bot-channels'
 /**
  * What started a chat's latest turn: a message from its channel, which the reply answers; a report
  * of work the chat handed out, whose reply goes back to the channel too; or the owner typing in
- * Kettu, whose reply stays in Kettu.
+ * Tutti, whose reply stays in Tutti.
  */
 export type ChatTurnOrigin =
   | { kind: 'channel'; channel: FromChannel; text: string; at: number | null }
@@ -76,7 +76,7 @@ export const CHANNEL_REPLY_LIMITS: Record<BotChannelReplyLength, number> = {
 
 /**
  * What goes back for a reply: the whole of it when it fits, else its start and `more`, the line
- * that says the rest is in Kettu.
+ * that says the rest is in Tutti.
  */
 export function channelReplyText(
   text: string,

@@ -40,7 +40,7 @@ async function setupSyncEnv(
     clientRelayOptions?: Partial<SyncRelayServiceOptions>
   } = {},
 ) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-sync-relay-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-sync-relay-'))
   const log = () => {}
   const hostDir = path.join(dir, 'host')
   const clientDir = path.join(dir, 'client')

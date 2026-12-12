@@ -22,7 +22,7 @@ interface ArtifactsStore {
   list: ArtifactSummary[] | null
   /** Recently deleted, the latest deletion first; null until the first read. */
   deleted: ArtifactSummary[] | null
-  /** Opaque ids of artifacts owned by another Kettu account and hidden from the current account. */
+  /** Opaque ids of artifacts owned by another Tutti account and hidden from the current account. */
   hidden: ReadonlySet<string>
   /**
    * The other hosts whose artifacts are in the lists. Until a host's are, nothing says an artifact
@@ -101,7 +101,7 @@ export type ArtifactDialog =
       version: number
       file: ArtifactOfficeFile
       sync: boolean
-      /** The file changed outside Kettu since it was opened or last written. */
+      /** The file changed outside Tutti since it was opened or last written. */
       changed?: boolean
     }
   | {
@@ -267,7 +267,7 @@ export function artifactsChanged(hostId: string | null = null): void {
 }
 
 /**
- * The signed-in Kettu account changed on this computer: drops stale local summaries immediately and
+ * The signed-in Tutti account changed on this computer: drops stale local summaries immediately and
  * reloads the local artifact lists and hidden ids even when no Artifacts page is mounted, so open
  * viewers, side tabs, dialogs and in-session entries update at once.
  */
@@ -416,7 +416,7 @@ export async function importArtifact(
   useArtifactsStore.setState({ importFailed: null })
   let result: ArtifactImportResult
   try {
-    result = await window.kettu.artifacts.import(project, kind)
+    result = await window.tutti.artifacts.import(project, kind)
   } catch (error) {
     console.error('Could not import an artifact', error)
     useArtifactsStore.setState({ importFailed: 'failed' })

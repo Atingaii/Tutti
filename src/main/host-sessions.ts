@@ -224,7 +224,7 @@ export class HostSessions {
     })
   }
 
-  /** Kettu quits: every port closes. */
+  /** Tutti quits: every port closes. */
   close(): void {
     for (const [hostId, port] of [...this.hosts]) this.ended(hostId, port)
     for (const hostId of [...this.held.keys()]) this.failHeld(hostId)

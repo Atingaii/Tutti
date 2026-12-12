@@ -227,7 +227,7 @@ describe('EnvironmentService per-agent proxy isolation (#3108)', () => {
       },
     })
 
-    // Global agentEnv() (used by git, npx, harness installs/updates, Kettu) stays on global proxy.
+    // Global agentEnv() (used by git, npx, harness installs/updates, Tutti) stays on global proxy.
     const globalEnv = service.agentEnv()
     expect(globalEnv.HTTPS_PROXY).toBe('http://global-proxy:7890')
     expect(globalEnv.ALL_PROXY).toBeUndefined()

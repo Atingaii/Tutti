@@ -218,7 +218,7 @@ export function ComposerPlaceholder({
 }
 
 /**
- * The first message of a session being created, as its thread will show it, with Kettu's native
+ * The first message of a session being created, as its thread will show it, with Tutti's native
  * TurnDots status line and elapsed timer under it so a send shows live progress at once.
  */
 export function FirstMessage({

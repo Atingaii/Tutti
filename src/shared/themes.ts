@@ -3,7 +3,7 @@
 
 import contrastPairs from './contrast-pairs.json'
 
-/** The format this version reads; a file with a higher number needs a newer Kettu. */
+/** The format this version reads; a file with a higher number needs a newer Tutti. */
 export const THEME_FORMAT = 1
 export const BUILTIN_THEME_ID = 'kettu'
 export const THEME_MAX_BYTES = 256 * 1024
@@ -182,7 +182,7 @@ export const PREVIEW_TOKENS = [
 ] as const satisfies readonly ThemeToken[]
 
 /**
- * The text a theme may choose a face for, and the faces Kettu ships for each; `system` is the
+ * The text a theme may choose a face for, and the faces Tutti ships for each; `system` is the
  * platform's own. Code takes only fixed-width faces.
  */
 export const THEME_FONTS = {

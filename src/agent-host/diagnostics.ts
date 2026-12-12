@@ -17,7 +17,7 @@ const STDERR_LINE_CHARS = 16 * 1024
 /** How many kinds of ignored messages are counted at once; past it the counts are written. */
 const IGNORED_KINDS = 200
 
-/** Messages of one kind an agent sent that Kettu does not use, since the turn began. */
+/** Messages of one kind an agent sent that Tutti does not use, since the turn began. */
 interface IgnoredKind {
   sessionId: string | null
   what: string
@@ -148,7 +148,7 @@ function maskedRecord(record: unknown): unknown {
  * The message without the values of the headers and environment its MCP servers carry: the
  * artifacts service's session tokens and the keys of the Marketplace's servers. Masked by where
  * they sit, ACP's `params.mcpServers` and Codex's `params.config.mcp_servers`, whatever they hold,
- * and the token of the Kettu service in `params._meta` that Kettu's extension in Pi takes.
+ * and the token of the Tutti service in `params._meta` that Tutti's extension in Pi takes.
  */
 function redacted(message: unknown): unknown {
   if (!isRecord(message) || !isRecord(message.params)) return message
@@ -334,7 +334,7 @@ export class Diagnostics {
   }
 
   /**
-   * Something the agent sent that Kettu does not use: the first of its kind in a session's turn is
+   * Something the agent sent that Tutti does not use: the first of its kind in a session's turn is
    * an event, and the rest are counted until `turnEnded`, so a stream of them, such as Claude
    * Code's thinking tokens, does not push the agent's other events out of the log and reports.
    */

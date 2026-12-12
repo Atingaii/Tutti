@@ -62,7 +62,7 @@ export function formatCommandForShell(line: CommandLine, shell: ShellKind): stri
 
 /**
  * The command as one line for the platform's default interactive shell:
- * POSIX on macOS/Linux, PowerShell on Windows (matching Kettu's built-in terminal).
+ * POSIX on macOS/Linux, PowerShell on Windows (matching Tutti's built-in terminal).
  */
 export function formatCommand(line: CommandLine, platform: Platform, shell?: ShellKind): string {
   const target: ShellKind = shell ?? (platform === 'win32' ? 'powershell' : 'posix')

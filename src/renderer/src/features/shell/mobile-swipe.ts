@@ -131,7 +131,7 @@ const EXEMPT_CLASSES = [
   'ui-as-cmd',
   'ui-as-popover',
   'ui-as-menu',
-  'kettu-settings',
+  'tutti-settings',
 ] as const
 
 const EXEMPT_ROLES = new Set(['alertdialog', 'menu', 'menubar', 'listbox', 'slider', 'separator'])

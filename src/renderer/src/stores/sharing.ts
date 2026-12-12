@@ -1,5 +1,5 @@
 import { create, type StoreApi, type UseBoundStore } from 'zustand'
-import type { KettuApi } from '@shared/ipc'
+import type { TuttiApi } from '@shared/ipc'
 import type {
   PublishedArtifact,
   ShareAccess,
@@ -21,7 +21,7 @@ export interface Sharing {
   useSharingStore: UseBoundStore<StoreApi<SharingStore>>
   connect(token: string, accountId: string | null): Promise<SharingConnectResult>
   remove(): Promise<SharingResult>
-  /** Reads the Kettu account's pages and storage again, as a view that shows them opens. */
+  /** Reads the Tutti account's pages and storage again, as a view that shows them opens. */
   refresh(): Promise<SharingResult>
   publish(
     id: string,
@@ -33,7 +33,7 @@ export interface Sharing {
   setAccess(id: string, access: ShareAccess): Promise<SharingResult>
   newCode(id: string): Promise<SharingResult>
   openLink(id: string): Promise<SharingOpenResult>
-  /** How many people look at the artifact's page on Kettu now; null when nobody can say. */
+  /** How many people look at the artifact's page on Tutti now; null when nobody can say. */
   visitors(id: string): Promise<number | null>
   unpublish(id: string): Promise<SharingResult>
   setAuto(enabled: boolean): Promise<SharingResult>
@@ -45,7 +45,7 @@ function failure(error: unknown): SharingResult {
 }
 
 /** The sharing of the host `api` reaches: this computer's main, or another host's parent. */
-export function createSharing(api: () => KettuApi['sharing']): Sharing {
+export function createSharing(api: () => TuttiApi['sharing']): Sharing {
   const useSharingStore = create<SharingStore>()(() => ({ status: null }))
   const take = (result: SharingResult): SharingResult => {
     if ('status' in result) useSharingStore.setState({ status: result.status })
@@ -97,15 +97,15 @@ export function createSharing(api: () => KettuApi['sharing']): Sharing {
 }
 
 /** This computer's sharing, or the web client's host's. */
-export const localSharing = createSharing(() => window.kettu.sharing)
+export const localSharing = createSharing(() => window.tutti.sharing)
 
 export const useSharingStore = localSharing.useSharingStore
 
 /** Reads the status and follows main's changes; called once at bootstrap. */
 export async function initSharing(): Promise<void> {
-  window.kettu.sharing.onChanged((status) => useSharingStore.setState({ status }))
+  window.tutti.sharing.onChanged((status) => useSharingStore.setState({ status }))
   try {
-    useSharingStore.setState({ status: await window.kettu.sharing.status() })
+    useSharingStore.setState({ status: await window.tutti.sharing.status() })
   } catch (error) {
     console.error('Could not read the sharing status', error)
   }

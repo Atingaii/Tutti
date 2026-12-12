@@ -11,7 +11,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import { StarLine } from '@renderer/features/github-star/star-prompts'
-import type { KettuRole, Project, SessionSummary, StartNotice } from '@shared/agent-host'
+import type { TuttiRole, Project, SessionSummary, StartNotice } from '@shared/agent-host'
 import { harnessOf } from '@shared/agents'
 import { checkHarnessProviderCompatibility, supportsModelProviders } from '@shared/agent-providers'
 import {
@@ -110,7 +110,7 @@ import {
 } from '@renderer/stores/projects'
 import { hostOfSession, sessionTitle, useSessionsStore } from '@renderer/stores/sessions'
 import { useSettingsStore } from '@renderer/stores/settings'
-import { useKettuRoles } from '@renderer/stores/kettu-roles'
+import { useKettuRoles } from '@renderer/stores/tutti-roles'
 import { useHostWorkflows, useWorkflowsStore } from '@renderer/stores/workflows'
 import { useTasksStore } from '@renderer/stores/tasks'
 import {
@@ -344,7 +344,7 @@ export function NewSessionView({
         <HeaderTools projectPath={toolsPath} panel={panel} />
       </TopBar>
       <ColumnScroller className="flex flex-col pb-(--top-bar)">
-        <section className="ui-as-start kettu-start" data-phase="start">
+        <section className="ui-as-start tutti-start" data-phase="start">
           <StartStyles />
           <WelcomeHeading />
           <DraftComposer
@@ -754,7 +754,7 @@ function DraftComposer({
     return s.firstReads[agentKey(hostId, agentId)]?.reading === true
   })
   const task = startingTask
-  // Kettu's `/btw` asks about a conversation, and there is none yet; a task's message is its
+  // Tutti's `/btw` asks about a conversation, and there is none yet; a task's message is its
   // requirement, never a command.
   const agentCommands = useMemo(
     () => (task || !reported ? NO_COMMANDS : reported.filter((c) => c.name !== 'btw')),
@@ -1075,7 +1075,7 @@ function DraftComposer({
   }
 
   // The role's suggested agent, when this computer has it, is the tray's agent; the user may change it.
-  const chooseRole = (picked: KettuRole, suggested: AgentId | null) => {
+  const chooseRole = (picked: TuttiRole, suggested: AgentId | null) => {
     toggleRole(picked.ref)
     if (useRoleChoice.getState().ref !== null && suggested && paneId) {
       choosePaneAgent(paneId, suggested)
@@ -1286,7 +1286,7 @@ function DraftComposer({
     <>
       {noAgent && guide && <AgentGuide statuses={guide} />}
       <div
-        className="ui-as-start__composer kettu-composer"
+        className="ui-as-start__composer tutti-composer"
         data-composer=""
         data-composer-session={draftKey}
         data-variant="new"
@@ -1370,13 +1370,13 @@ function DraftComposer({
           send={
             workflowMode ? (
               <Tooltip>
-                <TooltipTrigger render={<span className="kettu-send-wrap" />}>
+                <TooltipTrigger render={<span className="tutti-send-wrap" />}>
                   <button
                     type="button"
                     disabled={!canSend}
                     aria-busy={submitting || undefined}
                     onClick={() => void send()}
-                    className="kettu-workflow-send inline-flex h-7 items-center gap-1.5 rounded-full"
+                    className="tutti-workflow-send inline-flex h-7 items-center gap-1.5 rounded-full"
                   >
                     {submitting ? (
                       <TurnDots phase="working" />
@@ -1398,7 +1398,7 @@ function DraftComposer({
               </Tooltip>
             ) : (
               <Tooltip>
-                <TooltipTrigger render={<span className="kettu-send-wrap" />}>
+                <TooltipTrigger render={<span className="tutti-send-wrap" />}>
                   <SendButton
                     disabled={!canSend}
                     busy={submitting}
@@ -1423,9 +1423,9 @@ function DraftComposer({
             useRecording: tc('controls.useRecording'),
           }}
           foot={
-            <div className="ui-as-composer__tray kettu-tray">
+            <div className="ui-as-composer__tray tutti-tray">
               <TrayStyles />
-              <span className="kettu-tray__group">
+              <span className="tutti-tray__group">
                 {parent ? (
                   <>
                     <HostChip hostId={hostId} />
@@ -1505,7 +1505,7 @@ function DraftComposer({
           />
         </div>
       )}
-      <div className="kettu-start__notes">
+      <div className="tutti-start__notes">
         {submitting && (
           <div role="status" className="ks-status mt-0 px-[11px]">
             <TurnDots phase="working" />
@@ -1520,12 +1520,12 @@ function DraftComposer({
           </div>
         )}
         {(projectError || folderMissing) && (
-          <p className="kettu-start__error" title={projectError ?? undefined}>
+          <p className="tutti-start__error" title={projectError ?? undefined}>
             {projectError ?? t('newSession.missingLine')}
           </p>
         )}
         {shownError && (
-          <p className="kettu-start__error" role="alert">
+          <p className="tutti-start__error" role="alert">
             {shownError}
           </p>
         )}
@@ -1563,7 +1563,7 @@ function RoleNotices({
   agents,
   hostId,
 }: {
-  role: KettuRole
+  role: TuttiRole
   agentId: AgentId
   agents: readonly { id: AgentId }[]
   hostId: string | null
@@ -1740,11 +1740,11 @@ function ParentProject({ project, scratch }: { project: Project | null; scratch:
             folderSize={17}
           />
         )}
-        <span className="kettu-tray-link__text">
+        <span className="tutti-tray-link__text">
           {scratch ? t('newSession.noProject') : project?.name}
         </span>
         {project?.missing && !scratch && (
-          <span className="kettu-tray-link__danger">{t('newSession.missing')}</span>
+          <span className="tutti-tray-link__danger">{t('newSession.missing')}</span>
         )}
       </TooltipTrigger>
       <TooltipContent>{t('newSession.subSessionProject')}</TooltipContent>
@@ -1768,10 +1768,10 @@ function BranchLabel({ projectPath }: { projectPath: string }) {
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<span className="ui-as-tray-link kettu-tray-link--branch" data-static="" />}
+        render={<span className="ui-as-tray-link tutti-tray-link--branch" data-static="" />}
       >
         <Glyph icon={head.branch ? GitBranchIcon : GitCommitIcon} size={13} />
-        <span className={cn('kettu-tray-link__text', !head.branch && 'font-mono')}>{name}</span>
+        <span className={cn('tutti-tray-link__text', !head.branch && 'font-mono')}>{name}</span>
       </TooltipTrigger>
       <TooltipContent>
         {name} · {head.branch ? t('newSession.branchHint') : t('newSession.commitHint')}
@@ -1822,10 +1822,10 @@ function PickUp({ hidden }: { hidden: boolean }) {
     <section
       aria-labelledby="new-session-pickup"
       inert={hidden}
-      className="kettu-pickup"
+      className="tutti-pickup"
       data-hidden={hidden || undefined}
     >
-      <h2 id="new-session-pickup" className="kettu-pickup__label">
+      <h2 id="new-session-pickup" className="tutti-pickup__label">
         {t('newSession.pickup.title')}
       </h2>
       {sessions.map((session) => (
@@ -1833,7 +1833,7 @@ function PickUp({ hidden }: { hidden: boolean }) {
           key={session.id}
           type="button"
           onClick={() => openSession(session.id, session.projectPath)}
-          className="kettu-pickup__row"
+          className="tutti-pickup__row"
         >
           <AgentMark
             agent={session.agentId}
@@ -1841,10 +1841,10 @@ function PickUp({ hidden }: { hidden: boolean }) {
             className="shrink-0"
             hostId={hostOfSession(session)}
           />
-          <span className="kettu-pickup__title">{sessionTitle(session)}</span>
+          <span className="tutti-pickup__title">{sessionTitle(session)}</span>
           {isWorkspace && others.length > 0 && <PickupComputer session={session} />}
           <PickupStatus session={session} now={now} />
-          <span className="kettu-pickup__project">
+          <span className="tutti-pickup__project">
             {session.scratch
               ? t('newSession.noProject')
               : (findProjectForSession(projects, session)?.name ?? basename(session.projectPath))}
@@ -1858,7 +1858,7 @@ function PickUp({ hidden }: { hidden: boolean }) {
 function PickupComputer({ session }: { session: SessionSummary }) {
   const name = useHostLabel(hostOfSession(session))
   return (
-    <span className="kettu-pickup__project" title={name}>
+    <span className="tutti-pickup__project" title={name}>
       {name}
     </span>
   )
@@ -1870,33 +1870,33 @@ function PickupStatus({ session, now }: { session: SessionSummary; now: number }
   switch (state) {
     case 'waiting':
       return (
-        <span className="kettu-pickup__status" data-status="waiting">
-          <span aria-hidden className="kettu-pickup__dot" />
+        <span className="tutti-pickup__status" data-status="waiting">
+          <span aria-hidden className="tutti-pickup__dot" />
           {t('newSession.pickup.waiting')}
         </span>
       )
     case 'working':
       return (
-        <span className="kettu-pickup__status">
+        <span className="tutti-pickup__status">
           <TurnDots phase="working" className="size-2.75" />
           {t('newSession.pickup.working')}
         </span>
       )
     case 'failed':
       return (
-        <span className="kettu-pickup__status" data-status="failed">
+        <span className="tutti-pickup__status" data-status="failed">
           {t('newSession.pickup.failed')}
         </span>
       )
     case 'signIn':
       return (
-        <span className="kettu-pickup__status" data-status="waiting">
+        <span className="tutti-pickup__status" data-status="waiting">
           {t('newSession.pickup.signIn')}
         </span>
       )
     case 'finished':
       return (
-        <span className="kettu-pickup__status">
+        <span className="tutti-pickup__status">
           {t('newSession.pickup.finished', { ago: longAgo(session.updatedAt, now) })}
         </span>
       )

@@ -1,4 +1,4 @@
-// Kettu's own sharing service as a target: the pages of the Kettu account the host is signed in to,
+// Tutti's own sharing service as a target: the pages of the Tutti account the host is signed in to,
 // published through the sharing API with that account's access token. The service gives every
 // address; nothing here builds one.
 
@@ -12,31 +12,31 @@ const MAX_MESSAGE = 500
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>
 
 /** Who can open a page as the service says, and whether it takes no code for now. */
-export interface KettuAccess {
+export interface TuttiAccess {
   access: ShareAccess
   code: string | null
   codeLocked: boolean
 }
 
 /** A page as the service lists it. */
-export interface KettuPage extends KettuAccess {
+export interface TuttiPage extends TuttiAccess {
   id: string
   url: string
   bytes: number
 }
 
 /** The account's pages and its cloud storage, in bytes. */
-export interface KettuPages {
-  pages: KettuPage[]
+export interface TuttiPages {
+  pages: TuttiPage[]
   used: number
   limit: number
 }
 
 /** The service refused the access token: refreshing it may help, once. */
-export class KettuUnauthorized extends SharingError {
+export class TuttiUnauthorized extends SharingError {
   constructor(message: string) {
     super('signed_out', message)
-    this.name = 'KettuUnauthorized'
+    this.name = 'TuttiUnauthorized'
   }
 }
 
@@ -63,7 +63,7 @@ const isSize = (value: unknown): value is number =>
  * The level a page answer names; a service from before levels names none, and its pages are
  * public. A code comes only with the `code` level.
  */
-function accessOf(body: Record<string, unknown> | null): KettuAccess {
+function accessOf(body: Record<string, unknown> | null): TuttiAccess {
   const raw = body?.access
   if (raw !== undefined && !SHARE_ACCESS.includes(raw as ShareAccess)) {
     throw unexpected('the page’s level')
@@ -76,15 +76,15 @@ function accessOf(body: Record<string, unknown> | null): KettuAccess {
   return { access, code: code as string | null, codeLocked: body?.codeLocked === true }
 }
 
-export interface KettuShareDeps {
+export interface TuttiShareDeps {
   /** The sharing API's base, the account service's own: `<base>/api/v1/shares`. */
   base: string
   token: string
   fetch: Fetch
 }
 
-export class KettuShare implements SharingProvider {
-  constructor(private readonly deps: KettuShareDeps) {}
+export class TuttiShare implements SharingProvider {
+  constructor(private readonly deps: TuttiShareDeps) {}
 
   async publish(
     files: readonly PageFile[],
@@ -105,7 +105,7 @@ export class KettuShare implements SharingProvider {
   async setAccess(
     ref: string,
     change: { access?: ShareAccess; newCode?: true },
-  ): Promise<KettuAccess> {
+  ): Promise<TuttiAccess> {
     const body = await this.request(`/${page(ref)}`, {
       method: 'PATCH',
       body: JSON.stringify(change),
@@ -160,13 +160,13 @@ export class KettuShare implements SharingProvider {
   }
 
   /** Every page of the account, with the address the service gives it now, and the storage. */
-  async list(): Promise<KettuPages> {
+  async list(): Promise<TuttiPages> {
     const body = await this.request('', { method: 'GET' })
     const usage = record(body?.usage)
     if (!Array.isArray(body?.pages) || !usage || !isSize(usage.bytes) || !isSize(usage.limit)) {
       throw unexpected('its pages')
     }
-    const pages: KettuPage[] = []
+    const pages: TuttiPage[] = []
     for (const raw of body.pages as unknown[]) {
       const entry = record(raw)
       const url = pageUrl(entry?.url)
@@ -202,7 +202,7 @@ export class KettuShare implements SharingProvider {
         signal: AbortSignal.timeout(TIMEOUT_MS),
       })
     } catch (error) {
-      throw new SharingError('network', `Could not reach Kettu: ${(error as Error).message}`)
+      throw new SharingError('network', `Could not reach Tutti: ${(error as Error).message}`)
     }
     const text = await response.text().catch(() => '')
     let body: Record<string, unknown> | null
@@ -218,11 +218,11 @@ export class KettuShare implements SharingProvider {
     const code = typeof body?.error === 'string' ? body.error : null
     const said = typeof body?.message === 'string' ? body.message.slice(0, MAX_MESSAGE) : null
     if (response.status === 401 || code === 'unauthorized') {
-      throw new KettuUnauthorized(said ?? 'Kettu did not take the sign-in.')
+      throw new TuttiUnauthorized(said ?? 'Tutti did not take the sign-in.')
     }
     const failure =
       (code ? FAILURES[code] : undefined) ?? (response.status === 404 ? 'not_found' : 'failed')
-    throw new SharingError(failure, said ?? `Kettu answered ${response.status}`, said)
+    throw new SharingError(failure, said ?? `Tutti answered ${response.status}`, said)
   }
 }
 
@@ -236,7 +236,7 @@ function form(files: readonly PageFile[]): FormData {
 }
 
 function page(ref: string): string {
-  if (!KETTU_PAGE.test(ref)) throw new SharingError('failed', 'Not a Kettu page id.')
+  if (!KETTU_PAGE.test(ref)) throw new SharingError('failed', 'Not a Tutti page id.')
   return ref
 }
 

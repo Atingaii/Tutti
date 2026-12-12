@@ -1,4 +1,4 @@
-// Marketplace › Published of each host: whether the host's Kettu account shows the tab, and what
+// Marketplace › Published of each host: whether the host's Tutti account shows the tab, and what
 // it published, its drafts and where each came from, read again whenever the host says so.
 
 import { create, type StoreApi, type UseBoundStore } from 'zustand'
@@ -6,7 +6,7 @@ import type { MarketAccount, MarketPublished } from '@shared/market-publish'
 import { errorCode, errorMessage, type HostRequest } from '@renderer/lib/host'
 
 export interface PublishedStore {
-  /** The host's account while it is signed in with Kettu's services on; undefined until read. */
+  /** The host's account while it is signed in with Tutti's services on; undefined until read. */
   account: MarketAccount | null | undefined
   /** What the host last answered; null until it has. */
   published: MarketPublished | null

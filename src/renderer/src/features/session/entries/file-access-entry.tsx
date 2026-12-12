@@ -193,7 +193,7 @@ function DraggableKettuTile() {
   const { t } = useTranslation('session')
   const onDragStart = (event: DragEvent<HTMLSpanElement>) => {
     event.preventDefault()
-    void window.kettu.fileAccess.startAppDrag().catch(() => {})
+    void window.tutti.fileAccess.startAppDrag().catch(() => {})
   }
   return (
     <span
@@ -445,8 +445,8 @@ export const FileAccessEntry = memo(function FileAccessEntry({
     return () => window.clearInterval(timer)
   }, [activeFallbackFda, openedSettings, here, probeAndHandle])
 
-  // Step 2 ("Reopen Kettu") appears only after the user clicked Open System Settings, left Kettu,
-  // came back to Kettu's window, and the probe still fails.
+  // Step 2 ("Reopen Tutti") appears only after the user clicked Open System Settings, left Tutti,
+  // came back to Tutti's window, and the probe still fails.
   useEffect(() => {
     if (!here || !openedSettings) return
     if (!waitingTool && !activeFallbackFda) return
@@ -502,7 +502,7 @@ export const FileAccessEntry = memo(function FileAccessEntry({
     blurredSinceOpen.current = false
     setOpenedSettings(true)
     try {
-      await window.kettu.fileAccess.openSettings()
+      await window.tutti.fileAccess.openSettings()
     } catch (caught) {
       setError(errorMessage(caught))
     } finally {

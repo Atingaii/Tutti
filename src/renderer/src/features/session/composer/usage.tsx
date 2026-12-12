@@ -255,23 +255,23 @@ export function CacheButton({
                 data-phase={phase}
                 data-tone={warn ? 'warn' : undefined}
                 data-expired={expired ? '' : undefined}
-                className="ui-as-tray-link kettu-tray-link--meter kettu-tray-link--cache"
+                className="ui-as-tray-link tutti-tray-link--meter tutti-tray-link--cache"
               />
             }
           >
-            <Glyph icon={Database02Icon} size={13} className="kettu-tray-cache__db" />
-            <span className="tabular kettu-tray-cache__hit">{`${percent}%`}</span>
-            <span aria-hidden className="kettu-tray-cache__sep">
+            <Glyph icon={Database02Icon} size={13} className="tutti-tray-cache__db" />
+            <span className="tabular tutti-tray-cache__hit">{`${percent}%`}</span>
+            <span aria-hidden className="tutti-tray-cache__sep">
               ·
             </span>
-            <span className="kettu-tray-cache__ttl" data-state={ttlState}>
+            <span className="tutti-tray-cache__ttl" data-state={ttlState}>
               {!expired && (
-                <Glyph icon={Timer02Icon} size={12} className="kettu-tray-cache__icon" />
+                <Glyph icon={Timer02Icon} size={12} className="tutti-tray-cache__icon" />
               )}
-              <span className="tabular kettu-tray-cache__label">{ttlLabel}</span>
+              <span className="tabular tutti-tray-cache__label">{ttlLabel}</span>
             </span>
           </PopoverTrigger>
-          <PopoverContent side="top" align="end" sideOffset={8} className="kettu-pop w-70">
+          <PopoverContent side="top" align="end" sideOffset={8} className="tutti-pop w-70">
             <CachePart
               cache={trayTimed}
               phase={phase}
@@ -298,16 +298,16 @@ export function CacheButton({
               data-phase={phase}
               data-tone={warn ? 'warn' : undefined}
               data-expired={expired ? '' : undefined}
-              className="ui-as-tray-link kettu-tray-link--meter kettu-tray-link--cache"
+              className="ui-as-tray-link tutti-tray-link--meter tutti-tray-link--cache"
             />
           }
         >
-          <span className="kettu-tray-cache__ttl" data-state={ttlState}>
-            <Glyph icon={Timer02Icon} size={13} className="kettu-tray-cache__icon" />
-            <span className="tabular kettu-tray-cache__label">{ttlLabel}</span>
+          <span className="tutti-tray-cache__ttl" data-state={ttlState}>
+            <Glyph icon={Timer02Icon} size={13} className="tutti-tray-cache__icon" />
+            <span className="tabular tutti-tray-cache__label">{ttlLabel}</span>
           </span>
         </PopoverTrigger>
-        <PopoverContent side="top" align="end" sideOffset={8} className="kettu-pop w-70">
+        <PopoverContent side="top" align="end" sideOffset={8} className="tutti-pop w-70">
           <CachePart
             cache={trayTimed}
             phase={phase}
@@ -329,14 +329,14 @@ export function CacheButton({
           <button
             type="button"
             aria-label={t('usage.cache.hitButton', { percent })}
-            className="ui-as-tray-link kettu-tray-link--meter kettu-tray-link--cache"
+            className="ui-as-tray-link tutti-tray-link--meter tutti-tray-link--cache"
           />
         }
       >
-        <Glyph icon={Database02Icon} size={13} className="kettu-tray-cache__db" />
-        <span className="tabular kettu-tray-cache__hit kettu-tray-cache__label">{`${percent}%`}</span>
+        <Glyph icon={Database02Icon} size={13} className="tutti-tray-cache__db" />
+        <span className="tabular tutti-tray-cache__hit tutti-tray-cache__label">{`${percent}%`}</span>
       </PopoverTrigger>
-      <PopoverContent side="top" align="end" sideOffset={8} className="kettu-pop w-70">
+      <PopoverContent side="top" align="end" sideOffset={8} className="tutti-pop w-70">
         <CacheHitPart
           hit={hit}
           lastHit={singleStepHit}
@@ -351,13 +351,13 @@ export function CacheButton({
 function CacheArc({ share }: { share: number }) {
   const clamped = Math.min(1, Math.max(0, share))
   return (
-    <svg className="kettu-cache__arc" viewBox="0 0 64 36" aria-hidden>
-      <path d="M6 32a26 26 0 0 1 52 0" pathLength={100} className="kettu-cache__track" />
+    <svg className="tutti-cache__arc" viewBox="0 0 64 36" aria-hidden>
+      <path d="M6 32a26 26 0 0 1 52 0" pathLength={100} className="tutti-cache__track" />
       {clamped > 0 && (
         <path
           d="M6 32a26 26 0 0 1 52 0"
           pathLength={100}
-          className="kettu-cache__fill"
+          className="tutti-cache__fill"
           strokeDasharray={`${clamped * 100} 100`}
         />
       )}
@@ -381,7 +381,7 @@ function CacheHitRows({
   const percent = Math.round(hit.share * 100)
   const lastPercent = lastHit ? Math.round(lastHit.share * 100) : null
   return (
-    <dl className="kettu-cache__rows tabular">
+    <dl className="tutti-cache__rows tabular">
       {showPercent && (
         <>
           <dt>{t(turnRequests > 1 ? 'usage.cache.turnHit' : 'usage.cache.lastHit')}</dt>
@@ -433,10 +433,10 @@ function CachePart({
   const count = hours ? cache.ttl / HOUR : Math.round(cache.ttl / MINUTE)
   const share = Math.min(1, Math.max(0, left / cache.ttl))
   return (
-    <div className="kettu-cache">
+    <div className="tutti-cache">
       <CacheArc share={share} />
       <b>{t('usage.cache.title')}</b>
-      <span className="kettu-cache__line tabular">
+      <span className="tutti-cache__line tabular">
         {expired ? (
           t(cache.estimate ? 'usage.cache.likelyExpired' : 'usage.cache.expired')
         ) : (
@@ -449,14 +449,14 @@ function CachePart({
         )}
       </span>
       {hit && <CacheHitRows hit={hit} lastHit={lastHit} turnRequests={turnRequests} showPercent />}
-      <span className="kettu-cache__note">
+      <span className="tutti-cache__note">
         {expired
           ? t(cache.estimate ? 'usage.cache.ifExpired' : 'usage.cache.costExpired', {
               tokens: read,
             })
           : t('usage.cache.explain')}
       </span>
-      <span className="kettu-cache__foot tabular">
+      <span className="tutti-cache__foot tabular">
         <span>{t('usage.cache.lastReply', { time: clockTime(cache.lastRequestAt) })}</span>
         <span>
           {t(
@@ -498,10 +498,10 @@ function CacheHitPart({
       : Math.round(estimate.ttl / MINUTE)
     : 0
   return (
-    <div className="kettu-cache">
+    <div className="tutti-cache">
       <CacheArc share={hit.share} />
       <b>{t('usage.cache.title')}</b>
-      <span className="kettu-cache__line tabular">
+      <span className="tutti-cache__line tabular">
         <Trans
           t={t}
           i18nKey={turnRequests > 1 ? 'usage.cache.turnHitLine' : 'usage.cache.hitLine'}
@@ -515,10 +515,10 @@ function CacheHitPart({
         />
       </span>
       <CacheHitRows hit={hit} lastHit={lastHit} turnRequests={turnRequests} />
-      <span className="kettu-cache__note">
+      <span className="tutti-cache__note">
         {t(estimate ? 'usage.cache.estimateNote' : 'usage.cache.dynamicNote')}
       </span>
-      <span className="kettu-cache__foot tabular">
+      <span className="tutti-cache__foot tabular">
         <span>{t('usage.cache.lastRequest', { time: clockTime(hit.at) })}</span>
         <span>
           {estimate
@@ -684,31 +684,31 @@ export function ContextButton({
               data-pending={pending ? '' : undefined}
               aria-label={ariaLabel}
               title={!pending && read?.error ? t('usage.breakdown.refreshFailed') : undefined}
-              className="ui-as-tray-link kettu-tray-link--meter"
+              className="ui-as-tray-link tutti-tray-link--meter"
             />
           }
         >
           {(hasQuota || hasReset) && activeLimit && (
             <span
-              className="kettu-tray-quota"
+              className="tutti-tray-quota"
               data-level={quotaLevel}
               data-alert={limitLevel(activeLimit) !== 'ok' ? '' : undefined}
             >
               {hasQuota && quotaPercent !== null && (
                 <>
-                  <span className="kettu-tray-quota__bar" aria-hidden>
+                  <span className="tutti-tray-quota__bar" aria-hidden>
                     <span
-                      className="kettu-tray-quota__fill"
+                      className="tutti-tray-quota__fill"
                       style={{
                         transform: `scaleX(${Math.min(1, Math.max(0, quotaPercent / 100))})`,
                       }}
                     />
                   </span>
-                  <span className="tabular kettu-tray-quota__percent">{quotaPercent}%</span>
+                  <span className="tabular tutti-tray-quota__percent">{quotaPercent}%</span>
                 </>
               )}
               {hasReset && resetText && (
-                <span className="tabular kettu-tray-quota__reset">
+                <span className="tabular tutti-tray-quota__reset">
                   <Glyph icon={Timer02Icon} size={11} />
                   {resetText}
                 </span>
@@ -716,22 +716,22 @@ export function ContextButton({
             </span>
           )}
           {(hasQuota || hasReset) && hasContext && (
-            <span className="kettu-tray-usage__sep" aria-hidden />
+            <span className="tutti-tray-usage__sep" aria-hidden />
           )}
           {hasContext && (
-            <span className="kettu-tray-context">
+            <span className="tutti-tray-context">
               <MeterRing share={share} level={METER[tone]} />
               {pending ? (
-                <span className="tabular kettu-tray-meter__percent">—</span>
+                <span className="tabular tutti-tray-meter__percent">—</span>
               ) : (
                 <>
                   {contextTokensText && (
-                    <span className="tabular kettu-tray-meter__tokens">
+                    <span className="tabular tutti-tray-meter__tokens">
                       {read?.error && '≈'}
                       {contextTokensText}
                     </span>
                   )}
-                  <span className="tabular kettu-tray-meter__percent">
+                  <span className="tabular tutti-tray-meter__percent">
                     {read?.error && '≈'}
                     {`${percent}%`}
                   </span>
@@ -747,10 +747,10 @@ export function ContextButton({
           sideOffset={8}
           collisionPadding={menuCollisionPadding}
           collisionAvoidance={{ fallbackAxisSide: 'none' }}
-          positionerClassName="kettu-ctx__pos"
-          className="kettu-pop max-h-[calc(var(--available-height)-8px)] w-80 overflow-y-auto overscroll-contain"
+          positionerClassName="tutti-ctx__pos"
+          className="tutti-pop max-h-[calc(var(--available-height)-8px)] w-80 overflow-y-auto overscroll-contain"
         >
-          <div className="kettu-ctx">
+          <div className="tutti-ctx">
             {shown && (
               <ContextPart
                 sessionId={sessionId}
@@ -781,13 +781,13 @@ export function ContextButton({
             {readsModelRequests(agentId) && sidePanelAvailable && (
               <button
                 type="button"
-                className="kettu-ctx__link"
+                className="tutti-ctx__link"
                 onClick={() => {
                   setOpen(false)
                   toggleSidePane(sessionId, 'requests', true)
                 }}
               >
-                <span className="kettu-ctx__link-name">
+                <span className="tutti-ctx__link-name">
                   <Glyph icon={REQUESTS_ICON} size={14} />
                   {t('usage.everyRequest')}
                 </span>
@@ -921,42 +921,42 @@ function McpServersPart({
       })
   }
   return (
-    <section className="kettu-ctx__mcp">
-      <div className="kettu-ctx__mcp-head">
+    <section className="tutti-ctx__mcp">
+      <div className="tutti-ctx__mcp-head">
         {hasServers ? (
           <button
             type="button"
-            className="kettu-ctx__mcp-toggle"
+            className="tutti-ctx__mcp-toggle"
             aria-expanded={expanded}
             aria-controls={listId}
             onClick={() => setExpanded((isOpen) => !isOpen)}
           >
-            <span className="kettu-ctx__title">{t('usage.mcp.title')}</span>
-            <span className="kettu-ctx__mcp-count tabular">{servers.length}</span>
+            <span className="tutti-ctx__title">{t('usage.mcp.title')}</span>
+            <span className="tutti-ctx__mcp-count tabular">{servers.length}</span>
             {!expanded && attention && (
-              <span className="kettu-ctx__mcp-dot" data-tone={attention} aria-hidden />
+              <span className="tutti-ctx__mcp-dot" data-tone={attention} aria-hidden />
             )}
             <Glyph
               icon={ArrowDown01Icon}
               size={12}
-              className={cn('kettu-ctx__mcp-chevron', expanded && 'rotate-180')}
+              className={cn('tutti-ctx__mcp-chevron', expanded && 'rotate-180')}
             />
           </button>
         ) : (
-          <span className="kettu-ctx__title">{t('usage.mcp.title')}</span>
+          <span className="tutti-ctx__title">{t('usage.mcp.title')}</span>
         )}
         {marketplaceBrowsing && (
-          <button type="button" className="kettu-ctx__mcp-manage" onClick={() => page(null)}>
+          <button type="button" className="tutti-ctx__mcp-manage" onClick={() => page(null)}>
             <span>{t('usage.mcp.manage')}</span>
             <Glyph icon={ArrowRight01Icon} size={11} />
           </button>
         )}
       </div>
       {hasServers && (
-        <Collapsible open={expanded} className="kettu-ctx__mcp-panel">
-          <CollapsibleContent className="kettu-ctx__collapse">
-            <div className="kettu-ctx__collapse-inner">
-              <ul id={listId} className="kettu-ctx__mcp-list">
+        <Collapsible open={expanded} className="tutti-ctx__mcp-panel">
+          <CollapsibleContent className="tutti-ctx__collapse">
+            <div className="tutti-ctx__collapse-inner">
+              <ul id={listId} className="tutti-ctx__mcp-list">
                 {servers.map((server) => (
                   <McpServerRow
                     key={server.serverId}
@@ -972,13 +972,13 @@ function McpServersPart({
         </Collapsible>
       )}
       {changed.length > 0 && (
-        <div className="kettu-ctx__mcp-notice" role="status">
+        <div className="tutti-ctx__mcp-notice" role="status">
           <span>
             {t('usage.mcp.changed', { names: changed.join(', '), count: changed.length })}
           </span>
           <button
             type="button"
-            className="kettu-ctx__mcp-use"
+            className="tutti-ctx__mcp-use"
             disabled={applying || !idle}
             title={idle ? undefined : t('usage.mcp.afterTurn')}
             onClick={use}
@@ -1049,7 +1049,7 @@ function McpServerRow({
   const starting = !server.off && state.state === 'starting'
   const heavyTokens = server.tokens !== null && server.tokens >= 20_000
   return (
-    <li className="kettu-ctx__mcp-row" data-off={server.off ? '' : undefined}>
+    <li className="tutti-ctx__mcp-row" data-off={server.off ? '' : undefined}>
       <ItemTile
         size="compact"
         surface="neutral"
@@ -1061,31 +1061,31 @@ function McpServerRow({
           site: server.site,
         }}
       />
-      <span className="kettu-ctx__mcp-name">
-        <span className="kettu-ctx__mcp-title" title={server.title}>
-          <span className="kettu-ctx__mcp-title-text">{server.name}</span>
+      <span className="tutti-ctx__mcp-name">
+        <span className="tutti-ctx__mcp-title" title={server.title}>
+          <span className="tutti-ctx__mcp-title-text">{server.name}</span>
           {server.project && (
-            <span className="kettu-ctx__mcp-project">{t('usage.mcp.project')}</span>
+            <span className="tutti-ctx__mcp-project">{t('usage.mcp.project')}</span>
           )}
         </span>
         {held ? (
-          <span className="kettu-ctx__mcp-held" title={facts}>
+          <span className="tutti-ctx__mcp-held" title={facts}>
             <McpToolChangesTag changes={held} />
           </span>
         ) : (
-          <span className="kettu-ctx__mcp-facts" data-tone={tone} title={facts}>
+          <span className="tutti-ctx__mcp-facts" data-tone={tone} title={facts}>
             {starting ? (
               <TurnDots phase="working" className="size-2.5" />
             ) : (
-              <span className="kettu-ctx__mcp-state-dot" data-tone={tone} aria-hidden />
+              <span className="tutti-ctx__mcp-state-dot" data-tone={tone} aria-hidden />
             )}
-            <span className="kettu-ctx__mcp-facts-text">{facts}</span>
+            <span className="tutti-ctx__mcp-facts-text">{facts}</span>
           </span>
         )}
       </span>
       {!server.off && server.tokens !== null && (
         <span
-          className="kettu-ctx__mcp-tokens"
+          className="tutti-ctx__mcp-tokens"
           data-heavy={heavyTokens ? '' : undefined}
           title={t('usage.mcp.perTurn', { tokens: exactCount(server.tokens) })}
         >
@@ -1093,15 +1093,15 @@ function McpServerRow({
         </span>
       )}
       {server.off ? (
-        <button type="button" className="kettu-ctx__mcp-act" onClick={() => act('on')}>
+        <button type="button" className="tutti-ctx__mcp-act" onClick={() => act('on')}>
           {t('usage.mcp.turnOn')}
         </button>
       ) : held ? (
-        <button type="button" className="kettu-ctx__mcp-act" data-tone="warn" onClick={review}>
+        <button type="button" className="tutti-ctx__mcp-act" data-tone="warn" onClick={review}>
           {t('usage.mcp.review')}
         </button>
       ) : state.state === 'needs-sign-in' && !server.project ? (
-        <button type="button" className="kettu-ctx__mcp-act" onClick={open}>
+        <button type="button" className="tutti-ctx__mcp-act" onClick={open}>
           {t('usage.mcp.signIn')}
         </button>
       ) : (
@@ -1110,7 +1110,7 @@ function McpServerRow({
             render={
               <button
                 type="button"
-                className="kettu-ctx__mcp-more"
+                className="tutti-ctx__mcp-more"
                 aria-label={t('usage.mcp.more', { name: server.name })}
               />
             }
@@ -1153,13 +1153,13 @@ function MeterRing({ share, level }: { share: number; level: string }) {
   const c = 2 * Math.PI * r
   const used = Math.min(1, Math.max(0, share))
   return (
-    <svg className="kettu-meter-ring" data-level={level} viewBox="0 0 14 14" aria-hidden>
-      <circle cx="7" cy="7" r="6.5" className="kettu-meter-ring__disc" />
+    <svg className="tutti-meter-ring" data-level={level} viewBox="0 0 14 14" aria-hidden>
+      <circle cx="7" cy="7" r="6.5" className="tutti-meter-ring__disc" />
       <circle
         cx="7"
         cy="7"
         r={r / 2}
-        className="kettu-meter-ring__pie"
+        className="tutti-meter-ring__pie"
         strokeWidth={r}
         strokeDasharray={`${used * (c / 2)} ${c}`}
         transform="rotate(-90 7 7)"
@@ -1288,18 +1288,18 @@ function ContextPart({
     setExpanded((isOpen) => !isOpen)
   }
   return (
-    <div className="kettu-ctx__section" onPointerLeave={() => setHot(null)}>
+    <div className="tutti-ctx__section" onPointerLeave={() => setHot(null)}>
       <div
         aria-busy={busy}
-        className="kettu-ctx__main"
+        className="tutti-ctx__main"
         data-level={METER[tone]}
         data-busy={busy || undefined}
       >
-        <div className="kettu-ctx__head">
-          <span className="kettu-ctx__title">{t('usage.context.title')}</span>
+        <div className="tutti-ctx__head">
+          <span className="tutti-ctx__title">{t('usage.context.title')}</span>
           {model && (
-            <span className="kettu-ctx__model" title={model}>
-              <span className="kettu-ctx__model-icon">
+            <span className="tutti-ctx__model" title={model}>
+              <span className="tutti-ctx__model-icon">
                 <AgentMark agent={agentId} size={12} />
               </span>
               <span>{model}</span>
@@ -1308,7 +1308,7 @@ function ContextPart({
         </div>
 
         <div
-          className="kettu-ctx__bar"
+          className="tutti-ctx__bar"
           role="meter"
           aria-valuemin={0}
           aria-valuemax={pending ? undefined : summary.cap}
@@ -1329,7 +1329,7 @@ function ContextPart({
           {segments.map((segment) => (
             <span
               key={segment.key}
-              className="kettu-ctx__seg"
+              className="tutti-ctx__seg"
               data-kind={segment.part.kind}
               data-color={segment.part.kind === 'source' ? segment.part.color : undefined}
               data-on={hot === segment.key ? '' : undefined}
@@ -1342,45 +1342,45 @@ function ContextPart({
           ))}
         </div>
 
-        <div className="kettu-ctx__metrics tabular">
+        <div className="tutti-ctx__metrics tabular">
           {hotRow ? (
             <span
-              className="kettu-ctx__hover"
+              className="tutti-ctx__hover"
               title={`${hotRow.name} · ${t('usage.context.tokens', { tokens: exactCount(hotRow.tokens) })} (${formatPartShare(hotRow.tokens, summary.cap)})`}
             >
               <span
-                className="kettu-ctx__swatch"
+                className="tutti-ctx__swatch"
                 data-kind={hotRow.part.kind}
                 data-color={hotRow.part.kind === 'source' ? hotRow.part.color : undefined}
                 aria-hidden
               />
-              <span className="kettu-ctx__hover-name" dir="auto">
+              <span className="tutti-ctx__hover-name" dir="auto">
                 {hotRow.name}
               </span>
-              <span className="kettu-ctx__sep" aria-hidden>
+              <span className="tutti-ctx__sep" aria-hidden>
                 ·
               </span>
-              <span className="kettu-ctx__hover-value">
+              <span className="tutti-ctx__hover-value">
                 {tokens(hotRow.tokens, tokenUnit)} ({formatPartShare(hotRow.tokens, summary.cap)})
               </span>
             </span>
           ) : pending ? (
-            <span className="kettu-ctx__stat" title={statTitle}>
-              <strong className="kettu-ctx__percent">—</strong>
-              <span className="kettu-ctx__sep" aria-hidden>
+            <span className="tutti-ctx__stat" title={statTitle}>
+              <strong className="tutti-ctx__percent">—</strong>
+              <span className="tutti-ctx__sep" aria-hidden>
                 ·
               </span>
-              <span className="kettu-ctx__counts">
+              <span className="tutti-ctx__counts">
                 {t('usage.window.of', { n: tokens(summary.cap, tokenUnit) })}
               </span>
             </span>
           ) : (
-            <span className="kettu-ctx__stat" title={statTitle}>
-              <strong className="kettu-ctx__percent">{summary.percent}%</strong>
-              <span className="kettu-ctx__sep" aria-hidden>
+            <span className="tutti-ctx__stat" title={statTitle}>
+              <strong className="tutti-ctx__percent">{summary.percent}%</strong>
+              <span className="tutti-ctx__sep" aria-hidden>
                 ·
               </span>
-              <span className="kettu-ctx__counts">
+              <span className="tutti-ctx__counts">
                 {tokens(summary.used, tokenUnit)} / {tokens(summary.cap, tokenUnit)}
               </span>
             </span>
@@ -1388,7 +1388,7 @@ function ContextPart({
           {hasDetails ? (
             <button
               type="button"
-              className="kettu-ctx__details-toggle"
+              className="tutti-ctx__details-toggle"
               aria-expanded={expanded}
               aria-controls={detailsId}
               onClick={toggleDetails}
@@ -1397,27 +1397,27 @@ function ContextPart({
               <Glyph
                 icon={ArrowDown01Icon}
                 size={12}
-                className={cn('kettu-ctx__details-chevron', expanded && 'rotate-180')}
+                className={cn('tutti-ctx__details-chevron', expanded && 'rotate-180')}
               />
             </button>
           ) : pending ? null : (
-            <span className="kettu-ctx__free" data-tone={statusTone} title={freeText}>
+            <span className="tutti-ctx__free" data-tone={statusTone} title={freeText}>
               {freeText}
             </span>
           )}
         </div>
-        {pending && <p className="kettu-ctx__note">{t('usage.breakdown.pending')}</p>}
+        {pending && <p className="tutti-ctx__note">{t('usage.breakdown.pending')}</p>}
       </div>
 
       <Collapsible open={hasDetails && expanded}>
         <CollapsibleContent
           id={detailsId}
-          className="kettu-ctx__collapse kettu-ctx__details"
+          className="tutti-ctx__collapse tutti-ctx__details"
           data-busy={busy || undefined}
         >
-          <div className="kettu-ctx__collapse-inner">
+          <div className="tutti-ctx__collapse-inner">
             {hasBreakdownRows && (
-              <ul className="kettu-ctx__parts" onPointerLeave={() => setHot(null)}>
+              <ul className="tutti-ctx__parts" onPointerLeave={() => setHot(null)}>
                 {breakdownRows!.map((row) => {
                   const list = listOf(row.name)
                   const canOpen = Boolean(list)
@@ -1430,12 +1430,12 @@ function ContextPart({
                   const rowContent = (
                     <>
                       <span
-                        className="kettu-ctx__swatch"
+                        className="tutti-ctx__swatch"
                         data-kind={row.part.kind}
                         data-color={row.part.kind === 'source' ? row.part.color : undefined}
                         aria-hidden
                       />
-                      <span className="kettu-ctx__part-label" title={row.name}>
+                      <span className="tutti-ctx__part-label" title={row.name}>
                         <span className="truncate" dir="auto">
                           {row.name}
                         </span>
@@ -1443,15 +1443,15 @@ function ContextPart({
                           <Glyph
                             icon={ArrowDown01Icon}
                             size={11}
-                            className={cn('kettu-ctx__part-chevron', isOpen && 'rotate-180')}
+                            className={cn('tutti-ctx__part-chevron', isOpen && 'rotate-180')}
                           />
                         )}
                       </span>
-                      <span className="kettu-ctx__part-share tabular">
+                      <span className="tutti-ctx__part-share tabular">
                         {formatPartShare(row.tokens, summary.cap)}
                       </span>
                       <span
-                        className="kettu-ctx__part-value tabular"
+                        className="tutti-ctx__part-value tabular"
                         title={t('usage.context.tokens', { tokens: exactCount(row.tokens) })}
                       >
                         {tokens(row.tokens, tokenUnit)}
@@ -1461,7 +1461,7 @@ function ContextPart({
                   return (
                     <li
                       key={row.name}
-                      className="kettu-ctx__part"
+                      className="tutti-ctx__part"
                       data-on={isHot ? '' : undefined}
                       data-dim={hotRow && !isHot ? '' : undefined}
                       onPointerEnter={(e) => {
@@ -1471,7 +1471,7 @@ function ContextPart({
                       {canOpen ? (
                         <button
                           type="button"
-                          className="kettu-ctx__part-row"
+                          className="tutti-ctx__part-row"
                           aria-expanded={isOpen}
                           aria-controls={`${uid}-${row.name}`}
                           onClick={() => setOpened(isOpen ? null : row.name)}
@@ -1481,18 +1481,18 @@ function ContextPart({
                           {rowContent}
                         </button>
                       ) : (
-                        <div className="kettu-ctx__part-row">{rowContent}</div>
+                        <div className="tutti-ctx__part-row">{rowContent}</div>
                       )}
                       {list && (
                         <Collapsible open={isOpen}>
-                          <CollapsibleContent className="kettu-ctx__collapse">
-                            <div className="kettu-ctx__collapse-inner">
+                          <CollapsibleContent className="tutti-ctx__collapse">
+                            <div className="tutti-ctx__collapse-inner">
                               <ul
                                 id={`${uid}-${row.name}`}
-                                className="kettu-ctx__part-items tabular"
+                                className="tutti-ctx__part-items tabular"
                               >
                                 {list.items.length === 0 ? (
-                                  <li className="kettu-ctx__part-empty">
+                                  <li className="tutti-ctx__part-empty">
                                     {t('usage.window.nothing')}
                                   </li>
                                 ) : (
@@ -1539,14 +1539,14 @@ function ContextPart({
             )}
             {/* A refresh in progress adds no line: the card opens upward, so a passing line jolts it. */}
             {showStaleNote && (
-              <p className="kettu-ctx__note">
+              <p className="tutti-ctx__note">
                 {t(report?.error ? 'usage.breakdown.refreshFailed' : 'usage.breakdown.stale')}
               </p>
             )}
-            {showSubagentNote && <p className="kettu-ctx__note">{t('usage.breakdown.subagent')}</p>}
+            {showSubagentNote && <p className="tutti-ctx__note">{t('usage.breakdown.subagent')}</p>}
             {view.kind === 'loading' && <BreakdownRows label={t('usage.breakdown.loading')} />}
             {view.kind === 'error' && (
-              <div className="kettu-ctx__pad">
+              <div className="tutti-ctx__pad">
                 <BreakdownError
                   message={t('usage.breakdown.error', { error: view.error })}
                   onRetry={retry}
@@ -1554,10 +1554,10 @@ function ContextPart({
               </div>
             )}
             {view.kind === 'betweenTurns' && (
-              <p className="kettu-ctx__note">{t('usage.breakdown.betweenTurns')}</p>
+              <p className="tutti-ctx__note">{t('usage.breakdown.betweenTurns')}</p>
             )}
             {unlisted.length > 0 && (
-              <div className="kettu-ctx__pad">
+              <div className="tutti-ctx__pad">
                 {unlisted.map((list) => (
                   <ListPart key={list.name} list={list} />
                 ))}
@@ -1619,7 +1619,7 @@ function UsageLines({ sessionId, usage }: { sessionId: string; usage: SessionUsa
     />
   )
   return (
-    <div className="kettu-ctx__usage">
+    <div className="tutti-ctx__usage">
       {sessionBlock && totals ? (
         <Tooltip>
           <TooltipTrigger render={sessionBlock} />
@@ -1671,13 +1671,13 @@ function UsageBlock({
   const { t } = useTranslation('composer')
   return (
     // The rest are a tooltip trigger's props, when the block opens one.
-    <div {...trigger} className="kettu-ctx__block" title={title}>
-      <div className="kettu-ctx__block-head">
+    <div {...trigger} className="tutti-ctx__block" title={title}>
+      <div className="tutti-ctx__block-head">
         <span>{label}</span>
         <span className="tabular">{total}</span>
       </div>
       {figures && (
-        <dl className="kettu-ctx__figures tabular">
+        <dl className="tutti-ctx__figures tabular">
           <div>
             <dt>{t('usage.context.input')}</dt>
             <dd>{figures.input}</dd>
@@ -1865,16 +1865,16 @@ function PlanWaveFill({ percent, wide }: { percent: number; wide: boolean }) {
 
   return (
     <span
-      className="kettu-limit__wave"
+      className="tutti-limit__wave"
       data-state={state}
       data-settled={settled ? '' : undefined}
       aria-hidden
     >
       <span
-        className="kettu-limit__wave-level"
+        className="tutti-limit__wave-level"
         style={{ transform: `translate3d(${shift.toFixed(3)}%, 0, 0)` }}
       >
-        <span className="kettu-limit__wave-back" style={waveLayerStyle(BACK_WAVE, width)}>
+        <span className="tutti-limit__wave-back" style={waveLayerStyle(BACK_WAVE, width)}>
           <svg viewBox={`0 0 ${svgWidth} ${BACK_WAVE.rows}`} preserveAspectRatio="none">
             <defs>
               <linearGradient
@@ -1899,7 +1899,7 @@ function PlanWaveFill({ percent, wide }: { percent: number; wide: boolean }) {
             />
           </svg>
         </span>
-        <span className="kettu-limit__wave-front" style={waveLayerStyle(FRONT_WAVE, width)}>
+        <span className="tutti-limit__wave-front" style={waveLayerStyle(FRONT_WAVE, width)}>
           <svg viewBox={`0 0 ${svgWidth} ${FRONT_WAVE.rows}`} preserveAspectRatio="none">
             <defs>
               <linearGradient
@@ -1924,11 +1924,11 @@ function PlanWaveFill({ percent, wide }: { percent: number; wide: boolean }) {
               d={`M -4 0 L ${frontEdge} L -4 ${FRONT_WAVE.rows} Z`}
               fill={`url(#${frontGradId})`}
             />
-            <path d={`M ${frontEdge}`} className="kettu-limit__wave-edge" />
+            <path d={`M ${frontEdge}`} className="tutti-limit__wave-edge" />
           </svg>
         </span>
       </span>
-      <span className="kettu-limit__wave-glint" />
+      <span className="tutti-limit__wave-glint" />
     </span>
   )
 }
@@ -1993,7 +1993,7 @@ function AnimatedPercent({ value }: { value: number | null }) {
   }, [value])
 
   return (
-    <span ref={ref} className="kettu-limit__value tabular">
+    <span ref={ref} className="tutti-limit__value tabular">
       {formatLimitPercent(value)}
     </span>
   )
@@ -2031,7 +2031,7 @@ function PlanLimitGroups({
   }
 
   return (
-    <div className="kettu-plan-groups">
+    <div className="tutti-plan-groups">
       {groups.map((group) => {
         const heading = headingOf(group)
         const modelsTip = group.models.length > 0 ? group.models.join(' · ') : null
@@ -2063,31 +2063,31 @@ function PlanLimitGroups({
         return (
           <div
             key={group.id}
-            className="kettu-plan-group"
+            className="tutti-plan-group"
             data-current={group.current ? '' : undefined}
             data-solo={group.kind === 'solo' ? '' : undefined}
           >
             {heading && (
-              <div className="kettu-plan-group__head">
-                <span className="kettu-plan-group__name" title={heading}>
-                  {group.current && <span className="kettu-plan-group__dot" aria-hidden />}
+              <div className="tutti-plan-group__head">
+                <span className="tutti-plan-group__name" title={heading}>
+                  {group.current && <span className="tutti-plan-group__dot" aria-hidden />}
                   <span>{heading}</span>
                 </span>
                 {group.current ? (
                   modelsTip ? (
                     <Tooltip>
-                      <TooltipTrigger render={<span className="kettu-plan-group__badge" />}>
+                      <TooltipTrigger render={<span className="tutti-plan-group__badge" />}>
                         {t('usage.limits.current')}
                       </TooltipTrigger>
                       <TooltipContent>{modelsTip}</TooltipContent>
                     </Tooltip>
                   ) : (
-                    <span className="kettu-plan-group__badge">{t('usage.limits.current')}</span>
+                    <span className="tutti-plan-group__badge">{t('usage.limits.current')}</span>
                   )
                 ) : (
                   modelsTip && (
                     <Tooltip>
-                      <TooltipTrigger render={<span className="kettu-plan-group__models" />}>
+                      <TooltipTrigger render={<span className="tutti-plan-group__models" />}>
                         {t('usage.limits.models', { count: group.models.length })}
                       </TooltipTrigger>
                       <TooltipContent>{modelsTip}</TooltipContent>
@@ -2096,7 +2096,7 @@ function PlanLimitGroups({
                 )}
               </div>
             )}
-            <div className="kettu-plan-group__grid" data-single={single ? '' : undefined}>
+            <div className="tutti-plan-group__grid" data-single={single ? '' : undefined}>
               {prepared.map(({ item, stale, reset, amountText }, index) => {
                 const { limit } = item
                 const used =
@@ -2109,7 +2109,7 @@ function PlanLimitGroups({
                 return (
                   <div
                     key={limit.window}
-                    className="kettu-limit"
+                    className="tutti-limit"
                     role="meter"
                     aria-valuemin={0}
                     aria-valuemax={100}
@@ -2123,18 +2123,18 @@ function PlanLimitGroups({
                     data-full={fill >= 99 ? '' : undefined}
                   >
                     <PlanWaveFill percent={fill} wide={isFullWidth} />
-                    <div className="kettu-limit__row">
-                      <span className="kettu-limit__label" title={limitLabel(limit)}>
+                    <div className="tutti-limit__row">
+                      <span className="tutti-limit__label" title={limitLabel(limit)}>
                         {itemLabel(item)}
                       </span>
                       <AnimatedPercent value={shown} />
                     </div>
                     {groupHasMeta && (
-                      <div className="kettu-limit__meta">
-                        <span className="kettu-limit__reset tabular">
+                      <div className="tutti-limit__meta">
+                        <span className="tutti-limit__reset tabular">
                           {reset && limit.resetsAt !== null ? (
                             <Tooltip>
-                              <TooltipTrigger render={<span className="kettu-limit__reset" />}>
+                              <TooltipTrigger render={<span className="tutti-limit__reset" />}>
                                 <Glyph icon={RefreshIcon} size={10} />
                                 <span>{reset}</span>
                               </TooltipTrigger>
@@ -2147,7 +2147,7 @@ function PlanLimitGroups({
                           )}
                         </span>
                         {amountText && (
-                          <span className="kettu-limit__amount tabular" title={amountText}>
+                          <span className="tutti-limit__amount tabular" title={amountText}>
                             {amountText}
                           </span>
                         )}
@@ -2196,10 +2196,10 @@ function PlanViewToggle() {
     <span
       role="radiogroup"
       aria-label={t('planView.label')}
-      className="kettu-ctx__plan-view"
+      className="tutti-ctx__plan-view"
       data-view={view}
     >
-      <span className="kettu-ctx__plan-thumb" aria-hidden />
+      <span className="tutti-ctx__plan-thumb" aria-hidden />
       {PLAN_VIEWS.map((option, index) => {
         const active = view === option
         return (
@@ -2214,7 +2214,7 @@ function PlanViewToggle() {
             data-active={active ? '' : undefined}
             data-view={option}
             tabIndex={active ? 0 : -1}
-            className="kettu-ctx__plan-opt"
+            className="tutti-ctx__plan-opt"
             onClick={() => select(option)}
             onKeyDown={(event) => onKeyDown(event, index)}
           >
@@ -2243,14 +2243,14 @@ function PlanLimits({
   if (limits.length === 0) return null
   const plan = account?.label ? joinPlanTier(account.label, account.tier) : null
   return (
-    <div className="kettu-ctx__plan">
-      <div className="kettu-ctx__plan-head">
-        <span className="kettu-ctx__plan-title">
+    <div className="tutti-ctx__plan">
+      <div className="tutti-ctx__plan-head">
+        <span className="tutti-ctx__plan-title">
           {agentDot && <AgentColorDot color={agentDot} size={6} />}
           <span className="whitespace-nowrap">{t('usage.limits.title')}</span>
           <PlanViewToggle />
         </span>
-        {plan && <span className="kettu-ctx__tier">{plan}</span>}
+        {plan && <span className="tutti-ctx__tier">{plan}</span>}
       </div>
       <PlanLimitGroups limits={limits} holding={holding} />
     </div>
@@ -2260,7 +2260,7 @@ function PlanLimits({
 /** The skeleton rows while no breakdown is here, and the failure with its Retry at the end. */
 function BreakdownRows({ label }: { label: string }) {
   return (
-    <div aria-label={label} className="kettu-ctx__pad flex flex-col">
+    <div aria-label={label} className="tutti-ctx__pad flex flex-col">
       {[4 / 5, 3 / 5, 2 / 3].map((width) => (
         <div key={width} className="flex h-5 items-center">
           <Skeleton className="h-2.5" style={{ width: `${width * 100}%` }} />
@@ -2357,17 +2357,17 @@ function ContextEstimatePart({
   const disconnected = closed || (reading !== null && 'estimates' in reading && !estimates)
   const failed = !disconnected && reading !== null && !estimates?.skills && !estimates?.mcpServers
   return (
-    <section className="kettu-ctx__defs" aria-label={t('usage.estimates.title')}>
-      <div className="kettu-ctx__defs-head">
+    <section className="tutti-ctx__defs" aria-label={t('usage.estimates.title')}>
+      <div className="tutti-ctx__defs-head">
         <span>{t('usage.estimates.title')}</span>
-        <span className="kettu-ctx__tag">{t('usage.estimates.tag')}</span>
+        <span className="tutti-ctx__tag">{t('usage.estimates.tag')}</span>
       </div>
       {disconnected ? (
-        <p className="kettu-ctx__defs-note">{t('usage.estimates.disconnected')}</p>
+        <p className="tutti-ctx__defs-note">{t('usage.estimates.disconnected')}</p>
       ) : !reading ? (
         <div aria-label={t('usage.estimates.loading')}>
           {[2 / 5, 3 / 5].map((width) => (
-            <div key={width} className="kettu-ctx__def">
+            <div key={width} className="tutti-ctx__def">
               <Skeleton className="h-3" style={{ width: `${width * 100}%` }} />
             </div>
           ))}
@@ -2391,7 +2391,7 @@ function ContextEstimatePart({
             name={t('usage.estimates.mcpServers')}
             items={estimates?.mcpServers ?? null}
           />
-          <p className="kettu-ctx__defs-note">
+          <p className="tutti-ctx__defs-note">
             {t('usage.estimates.note', { agent: agentName || t('usage.estimates.agentFallback') })}
           </p>
         </>
@@ -2422,9 +2422,9 @@ function EstimateList({
   const empty = !items || items.length === 0
   return (
     <Collapsible>
-      <CollapsibleTrigger disabled={empty} className="group/def kettu-ctx__def">
-        <span className="kettu-ctx__def-swatch" aria-hidden />
-        <span className="kettu-ctx__def-name">
+      <CollapsibleTrigger disabled={empty} className="group/def tutti-ctx__def">
+        <span className="tutti-ctx__def-swatch" aria-hidden />
+        <span className="tutti-ctx__def-name">
           <span className="truncate">{name}</span>
           {!empty && (
             <Glyph
@@ -2434,11 +2434,11 @@ function EstimateList({
             />
           )}
         </span>
-        {partial && <span className="kettu-ctx__tag">{t('usage.estimates.partial')}</span>}
-        <span className="kettu-ctx__def-value tabular">{estimate(unknown ? null : total)}</span>
+        {partial && <span className="tutti-ctx__tag">{t('usage.estimates.partial')}</span>}
+        <span className="tutti-ctx__def-value tabular">{estimate(unknown ? null : total)}</span>
       </CollapsibleTrigger>
       <CollapsibleContent className={PANEL}>
-        <ul className="kettu-ctx__def-items tabular">
+        <ul className="tutti-ctx__def-items tabular">
           {(items ?? []).map((item, index) => (
             <li key={index}>
               <span className="truncate" title={item.name}>
@@ -2471,12 +2471,12 @@ export function PlanPart({
   }
   return (
     <div className="flex flex-col gap-2 text-hint">
-      <div className="kettu-ctx__plan-head">
-        <span className="kettu-ctx__plan-title">
+      <div className="tutti-ctx__plan-head">
+        <span className="tutti-ctx__plan-title">
           <span>{t('usage.limits.title')}</span>
           <PlanViewToggle />
         </span>
-        {plan && <span className="kettu-ctx__tier">{plan}</span>}
+        {plan && <span className="tutti-ctx__tier">{plan}</span>}
       </div>
       <PlanLimitGroups limits={limits} />
     </div>

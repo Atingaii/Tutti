@@ -192,9 +192,9 @@ export interface GitServiceApi {
   repositories(targets: readonly RepositoryTarget[]): Promise<RepositorySummary[]>
   tools(): Promise<GitTools>
   reloadTools(): Promise<GitTools>
-  /** Whether the user starred Kettu's own repository, through their gh. */
+  /** Whether the user starred Tutti's own repository, through their gh. */
   starred(): Promise<StarCheck>
-  /** Stars Kettu's own repository through the user's gh; false when gh could not. */
+  /** Stars Tutti's own repository through the user's gh; false when gh could not. */
   star(): Promise<boolean>
   setEnvironment(env: NodeJS.ProcessEnv): void
   setBackgroundFetch(enabled: boolean): void

@@ -1,18 +1,18 @@
 import type { Platform } from '@shared/platform'
 import { i18n } from './i18n'
 
-export const platform = window.kettu.platform
+export const platform = window.tutti.platform
 export const isMac = platform === 'darwin'
 export const isWindows = platform === 'win32'
 
 /** The web client in a browser: no main process, no window of its own to frame. */
-export const isWeb = window.kettu.client === 'web'
+export const isWeb = window.tutti.client === 'web'
 
-/** The hosted web client, which signs in to a Kettu account and reaches its hosts through the relay. */
-export const isHosted = isWeb && window.kettu.hosted === true
+/** The hosted web client, which signs in to a Tutti account and reaches its hosts through the relay. */
+export const isHosted = isWeb && window.tutti.hosted === true
 
 /** The web client a relay the owner runs serves, which reaches its hosts through that relay. */
-export const isRelayPage = isWeb && window.kettu.relayPage === true
+export const isRelayPage = isWeb && window.tutti.relayPage === true
 
 export const isWorkspace =
   typeof __KETTU_WORKSPACE__ !== 'undefined' && __KETTU_WORKSPACE__ && !isRelayPage
@@ -31,7 +31,7 @@ export const webMode: WebClientMode | null = isWeb
   : null
 
 /** The web client's own build version; null in the desktop app. */
-export const webVersion: string | null = isWeb ? (window.kettu.clientVersion ?? null) : null
+export const webVersion: string | null = isWeb ? (window.tutti.clientVersion ?? null) : null
 
 /**
  * The window's frame: macOS's traffic lights over the content, the band beside the window controls
@@ -55,7 +55,7 @@ export const menuCollisionPadding =
 
 /** The system of the host whose paths the page shows, which in the web client is another's. */
 export function hostPlatform(): Platform {
-  return window.kettu.hostPlatform()
+  return window.tutti.hostPlatform()
 }
 
 /** The label of the platform's main modifier, as shown in menus and tooltips. */

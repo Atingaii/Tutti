@@ -1,4 +1,4 @@
-// `remote/account.json`: the Kettu account a client signed in to and its refresh token, beside the
+// `remote/account.json`: the Tutti account a client signed in to and its refresh token, beside the
 // host's private key and kept the same way: encrypted by the system where it can, and in a file
 // only the user can read either way. The access token is never written down.
 
@@ -127,7 +127,7 @@ export async function readAccount(
   if (read.kind === 'ok') {
     const version = (read.value as { version?: unknown } | null)?.version
     if (typeof version === 'number' && version > VERSION) {
-      warn(`${path} is from a newer version of Kettu; signed out until signing in again`)
+      warn(`${path} is from a newer version of Tutti; signed out until signing in again`)
       return null
     }
   }

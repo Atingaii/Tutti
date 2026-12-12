@@ -38,7 +38,7 @@ export function RecordingPill() {
             variant="quiet"
             size="xs"
             className="rounded-full"
-            onClick={() => void window.kettu.report.record(false)}
+            onClick={() => void window.tutti.report.record(false)}
           >
             {t('recording.stop')}
           </Button>

@@ -45,7 +45,7 @@ export const useReportStore = create<ReportState>()(() => ({ dialog: null, recor
 export async function openReport(options: Partial<Omit<ReportDialog, 'key'>> = {}): Promise<void> {
   const hostId = options.hostId ?? null
   if (hostId === null) {
-    await window.kettu.report.capture().catch((e: unknown) => console.warn('No screenshot', e))
+    await window.tutti.report.capture().catch((e: unknown) => console.warn('No screenshot', e))
   }
   useReportStore.setState({
     dialog: {
@@ -68,8 +68,8 @@ export function closeReport(): void {
 }
 
 /**
- * 判断指向 `hostId` 的问题反馈是否只能本地保存（而不能直接提交到 Kettu 云端）：
- * - 目标主机关闭了 Kettu 云能力：仅本地保存；
+ * 判断指向 `hostId` 的问题反馈是否只能本地保存（而不能直接提交到 Tutti 云端）：
+ * - 目标主机关闭了 Tutti 云能力：仅本地保存；
  * - 桌面端本机（`hostId === null && !isWeb`）：取决于本机云账号是否已登录；
  * - Web 客户端所连主机（`hostId === null && isWeb`）：上报由所连主机凭其自身云账号发起，
  *   优先依据握手 `welcome.account` 判定，握手前则回退至本地账号状态。
@@ -93,6 +93,6 @@ export function isReportSaveOnly(params: {
 
 /** Follows the recording of steps to reproduce, which main keeps across reloads. */
 export function watchRecording(): () => void {
-  void window.kettu.report.recording().then((recording) => useReportStore.setState({ recording }))
-  return window.kettu.report.onRecording((recording) => useReportStore.setState({ recording }))
+  void window.tutti.report.recording().then((recording) => useReportStore.setState({ recording }))
+  return window.tutti.report.onRecording((recording) => useReportStore.setState({ recording }))
 }

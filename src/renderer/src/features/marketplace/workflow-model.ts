@@ -44,7 +44,7 @@ export function awaitsApproval(entry: WireWorkflowEntry): boolean {
 }
 
 /**
- * The directory's groups: the Kettu Marketplace's, with those an older host shipped with, the files
+ * The directory's groups: the Tutti Marketplace's, with those an older host shipped with, the files
  * the user added, and theirs or an agent's.
  */
 export type WorkflowGroup = 'community' | 'added' | 'yours'
@@ -55,7 +55,7 @@ export function workflowGroup(entry: WireWorkflowEntry): WorkflowGroup {
 }
 
 /**
- * The publisher named with the Kettu mark: Kettu's own on the Kettu Marketplace, or Kettu for a
+ * The publisher named with the Tutti mark: Tutti's own on the Tutti Marketplace, or Tutti for a
  * workflow an older host shipped with; null for any other.
  */
 export function kettuPublisher(entry: WireWorkflowEntry): string | null {
@@ -63,7 +63,7 @@ export function kettuPublisher(entry: WireWorkflowEntry): string | null {
   return entry.origin?.kind === 'community' && entry.origin.official ? entry.origin.handle : null
 }
 
-/** The listing of the Kettu Marketplace a workflow came from; null for any other. */
+/** The listing of the Tutti Marketplace a workflow came from; null for any other. */
 export function listingOrigin(
   entry: WireWorkflowEntry,
 ): Extract<WireWorkflowEntry['origin'], { kind: 'community' }> | null {
@@ -279,7 +279,7 @@ export function isWorkflowFileUrl(text: string): boolean {
 
 export const WORKFLOW_FILE_KB = WORKFLOW_FILE_BYTES / 1024
 
-// Every harness Kettu supports can run workflow steps.
+// Every harness Tutti supports can run workflow steps.
 export function runsSteps(agentId: AgentId): boolean {
   return canRunWorkflowSteps(agentId)
 }

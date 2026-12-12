@@ -167,7 +167,7 @@ export function parseWebMeta(html: string, pageUrl: string): WebPageMeta | null 
     if (!isIcon) continue
     const resolved = resolveHttpUrl(href, pageUrl)
     if (!resolved) continue
-    // Prefer PNG/WebP/JPEG icons since Kettu's image proxy rejects ICO/SVG.
+    // Prefer PNG/WebP/JPEG icons since Tutti's image proxy rejects ICO/SVG.
     if (/\.(?:png|webp|jpe?g)(?:[?#]|$)/i.test(resolved)) {
       favicon = resolved
       break
@@ -344,7 +344,7 @@ export class WebPreviewService {
         response = await this.deps.transport({
           url: current,
           headers: {
-            'user-agent': 'Mozilla/5.0 (compatible; Kettu/1.0; +https://kettu.sh)',
+            'user-agent': 'Mozilla/5.0 (compatible; Tutti/1.0; +https://tutti.sparkon.cn)',
             accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
             'accept-encoding': 'gzip, deflate, identity',
             'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',

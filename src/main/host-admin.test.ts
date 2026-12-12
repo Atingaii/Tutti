@@ -20,7 +20,7 @@ describe('host-admin-cloud', () => {
   let dir: string
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'kettu-host-admin-cloud-'))
+    dir = await mkdtemp(join(tmpdir(), 'tutti-host-admin-cloud-'))
   })
 
   afterEach(async () => {
@@ -186,7 +186,7 @@ describe('host-admin-computer', () => {
   let dir: string
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'kettu-host-admin-computer-'))
+    dir = await mkdtemp(join(tmpdir(), 'tutti-host-admin-computer-'))
   })
 
   afterEach(async () => {
@@ -400,7 +400,7 @@ describe('host-admin-remote', () => {
   let dir: string
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'kettu-host-admin-remote-'))
+    dir = await mkdtemp(join(tmpdir(), 'tutti-host-admin-remote-'))
     setLocale('en')
   })
 

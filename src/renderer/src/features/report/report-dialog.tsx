@@ -139,7 +139,7 @@ function ReportForm({ dialog }: { dialog: Opened }) {
   const signedIn = useAccountStore((s) => s.status?.state === 'signed-in')
   const signingIn = useAccountStore((s) => s.status?.state === 'signing-in')
   const webHostAccount = useWebHostStore((s) => s.host?.account)
-  // When the target host turned Kettu cloud off, reports are only saved: nothing goes to Kettu.
+  // When the target host turned Tutti cloud off, reports are only saved: nothing goes to Tutti.
   const cloudOff = useHostCloudOff(dialog.hostId)
   const mustSignIn = local && !signedIn && !cloudOff
   const webSaveOnly =
@@ -156,7 +156,7 @@ function ReportForm({ dialog }: { dialog: Opened }) {
     latest.current = prepared?.report ?? null
   }, [prepared])
   // Dropped when the dialog closes; a new one replaces it when the choices change.
-  useEffect(() => () => void (latest.current && window.kettu.report.discard(latest.current.id)), [])
+  useEffect(() => () => void (latest.current && window.tutti.report.discard(latest.current.id)), [])
 
   // A screenshot is of this window, and only main can take it.
   const offered = REPORT_EXTRAS.filter(
@@ -178,7 +178,7 @@ function ReportForm({ dialog }: { dialog: Opened }) {
 
   const bundle = async (): Promise<Prepared | null> => {
     if (prepared?.key === key) return prepared
-    if (prepared) void window.kettu.report.discard(prepared.report.id)
+    if (prepared) void window.tutti.report.discard(prepared.report.id)
     setPrepared(null)
     const { result, ref } = await prepare(dialog.hostId, request)
     if (!result.ok) {
@@ -213,7 +213,7 @@ function ReportForm({ dialog }: { dialog: Opened }) {
         return
       }
       recordAction('report.save', { files: report.files.length })
-      const path = await window.kettu.report.save(report.id)
+      const path = await window.tutti.report.save(report.id)
       if (path === null) return
       if (dialog.entry) answerReportEntry(dialog.entry, { kind: 'saved' })
       closeReport()
@@ -223,7 +223,7 @@ function ReportForm({ dialog }: { dialog: Opened }) {
           ? undefined
           : {
               label: t('showFile'),
-              onClick: () => void window.kettu.shell.showItem(path).catch(() => {}),
+              onClick: () => void window.tutti.shell.showItem(path).catch(() => {}),
             },
         { tone: 'success' },
       )
@@ -482,7 +482,7 @@ function Contents({ report, onBack }: { report: PreparedReport; onBack: () => vo
   useEffect(() => {
     if (shown === null) return
     let live = true
-    window.kettu.report.view(report.id, shown).then(
+    window.tutti.report.view(report.id, shown).then(
       (next) => live && setOpened({ path: shown, view: next }),
       (e: unknown) => live && setOpened({ path: shown, view: { error: errorMessage(e) } }),
     )

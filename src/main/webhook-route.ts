@@ -1,7 +1,7 @@
-// Resolves the active Bot webhook ingress route between Official Kettu Connectors
+// Resolves the active Bot webhook ingress route between Official Tutti Connectors
 // (`https://connectors.kettu.sh`) and an enabled Self-Hosted Relay (`kettu-relay >= 0.2.0`
 // advertising `features: ["webhooks"]`). Guarantees strict credential isolation:
-// Kettu OAuth tokens only ever go to official connectors, and own-relay access keys only
+// Tutti OAuth tokens only ever go to official connectors, and own-relay access keys only
 // ever go to the configured own-relay origin.
 
 import type { BotWebhookRoute } from '@shared/bots'

@@ -80,7 +80,7 @@ export async function initSettings(): Promise<void> {
     followingSettings = true
     followSettings()
   }
-  const settings = await window.kettu.settings.get()
+  const settings = await window.tutti.settings.get()
   useSettingsStore.setState({ settings, loaded: true })
   applyAppearance(settings)
   applyLanguage(settings.general.language)
@@ -110,7 +110,7 @@ function followSettings(): void {
       applyLanguage(state.settings.general.language)
     }
   })
-  window.kettu.settings.onChanged((settings) => useSettingsStore.setState({ settings }))
+  window.tutti.settings.onChanged((settings) => useSettingsStore.setState({ settings }))
 }
 
 /** 当前是否启用了减少动态效果（应用设置或操作系统偏好）。 */

@@ -26,7 +26,7 @@ afterEach(async () => {
 })
 
 async function startControl(overrides: Partial<ControlHandlers>): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-web-admin-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-web-admin-'))
   const socketPath = path.join(dir, 'control.sock')
   const stub = async () => {
     throw new Error('unexpected call')

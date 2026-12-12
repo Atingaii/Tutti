@@ -38,7 +38,7 @@ export function useActionLog(): void {
 export function useAppCommands(): void {
   useEffect(
     () =>
-      window.kettu.app.onCommand((command) => {
+      window.tutti.app.onCommand((command) => {
         recordAction(`command.${command.kind}`)
         switch (command.kind) {
           case 'open-project':
@@ -113,7 +113,7 @@ export function useAppCommands(): void {
             toggleHistory(layerOpen())
             break
           case 'close':
-            if (!closeCurrent(command.browser)) window.kettu.app.closeWindow()
+            if (!closeCurrent(command.browser)) window.tutti.app.closeWindow()
             break
           case 'quit-hint':
             showQuitHint(command.countdown)

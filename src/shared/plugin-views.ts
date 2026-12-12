@@ -1,10 +1,10 @@
 // Plugin views, format 1. A plugin declares its views in its manifest, and its script answers with
-// the data of one when it is opened; Kettu draws that data with its own components and never runs
+// the data of one when it is opened; Tutti draws that data with its own components and never runs
 // the plugin's code in a window. A view has one of four kinds, and each draws one shape of data.
 // A view may also be a pane, which opens as a tab of the side panel, and a plugin may declare
 // actions that Search lists and that run its script.
 
-/** The version of the view format. A version only ever adds fields, so Kettu passes over ones it does not know. */
+/** The version of the view format. A version only ever adds fields, so Tutti passes over ones it does not know. */
 export const PLUGIN_VIEW_FORMAT = 1
 
 export const PLUGIN_VIEW_KINDS = ['list', 'detail', 'form', 'actions'] as const

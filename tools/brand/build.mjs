@@ -1,5 +1,5 @@
 // Builds the app icons, the tray's images, the renderer's icon, fox and glyphs, the README's lockups
-// and the macOS disk image's backgrounds from the icon's drawing in tools/brand/fox.mjs, Kettu's
+// and the macOS disk image's backgrounds from the icon's drawing in tools/brand/fox.mjs, Tutti's
 // daytime snowfield illustration in tools/brand/snowfield-day.jpg and the wordmark in
 // src/shared/brand.ts, with `pnpm exec electron tools/brand/build.mjs`. No dependencies but the
 // Inter font the backgrounds' text is set in.
@@ -173,7 +173,7 @@ function interFaceRule() {
   return `@font-face{font-family:'Inter Variable';font-weight:100 900;src:url(data:font/woff2;base64,${data}) format('woff2')}`
 }
 
-/** Kettu's daytime snowfield illustration, embedded as a data URI for offscreen rendering. */
+/** Tutti's daytime snowfield illustration, embedded as a data URI for offscreen rendering. */
 function snowfieldDataUri() {
   const data = readFileSync(join(import.meta.dirname, 'snowfield-day.jpg')).toString('base64')
   return `data:image/jpeg;base64,${data}`
@@ -192,7 +192,7 @@ function firstLaunchCard() {
 
 /**
  * The disk image's background at `scale` pixels to the point, drawn for the Finder window in
- * DMG_LAYOUT: Kettu's daytime snowfield illustration, a warm light and white veil behind the icon
+ * DMG_LAYOUT: Tutti's daytime snowfield illustration, a warm light and white veil behind the icon
  * row, and five fox paw prints between the icons. `firstLaunch` adds the frosted card that tells
  * how to open a build macOS does not trust yet.
  */

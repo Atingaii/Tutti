@@ -52,8 +52,8 @@
     "noForkPoint": "无法从这条回复另开会话",
     "forkTitle": "{{title}}（副本）",
     "forkTitleNumbered": "{{title}}（副本 {{n}}）",
-    "alreadyInSession": "这个会话已经属于 Kettu 里的一个会话",
-    "heldOutside": "这个会话还开在终端里。先在那边输入 /exit 再试，或者复制一份在 Kettu 里接着做。",
+    "alreadyInSession": "这个会话已经属于 Tutti 里的一个会话",
+    "heldOutside": "这个会话还开在终端里。先在那边输入 /exit 再试，或者复制一份在 Tutti 里接着做。",
     "cannotList": "{{agent}} 无法列出它的会话",
     "notInAgent": "{{agent}} 在这个文件夹里没有这个会话，它可能已被删除。",
     "configBetweenTurns": "{{option}} 只能在两轮对话之间更改",
@@ -63,8 +63,8 @@
     "promptTooLarge": "这条消息连同附件超过 20 MB，请移除一些再发送。",
     "attachmentGone": "{{name}} 已不可用，请移除后重新添加。",
     "attachmentMissing": "有一个附件已不可用，请移除后重新添加。",
-    "attachmentUnreadable": "Kettu 无法读取 {{name}}。",
-    "attachmentDenied": "Kettu 没有读取 {{name}} 的权限。",
+    "attachmentUnreadable": "Tutti 无法读取 {{name}}。",
+    "attachmentDenied": "Tutti 没有读取 {{name}} 的权限。",
     "otherConfigFolder": "这个会话是在配置目录 {{path}} 下开始的，它的智能体已不再使用这个目录，所以无法在这里继续。",
     "topLevelOnly": "只有顶层会话可以置顶",
     "cannotArchive": "这个会话不能单独归档",
@@ -110,7 +110,7 @@
     "noWorktreeToRemove": "这个会话没有可以删除的工作树",
     "noAttachments": "这台电脑不接收附件",
     "noEntry": "这一项已不在这个会话里",
-    "earlierUnreadable": "Kettu 暂时没能读取这个会话更早的消息，请稍后再试。",
+    "earlierUnreadable": "Tutti 暂时没能读取这个会话更早的消息，请稍后再试。",
     "noRequestRecord": "这个会话没有可读的请求记录",
     "noAttachment": "这个会话里没有这个附件",
     "noQueued": "这条消息已不在队列里",
@@ -214,7 +214,7 @@
       "permission": {
         "gone": "这个授权请求已不再等待回答",
         "answered": "这个授权请求已经回答过了",
-        "notRelayable": "这个授权请求只能在 Kettu 里回答"
+        "notRelayable": "这个授权请求只能在 Tutti 里回答"
       }
     }
   },
@@ -273,8 +273,8 @@
       "description": "自你上一条消息以来，工作回报已连续自动唤醒这个 Bot {{count}} 次。发一条消息即可恢复自动回报。"
     },
     "diskFull": {
-      "title": "磁盘已满，Kettu 无法保存这个会话",
-      "description": "请在这台电脑上腾出空间。在此之前对话保留在内存中，有空间后 Kettu 会自动保存。"
+      "title": "磁盘已满，Tutti 无法保存这个会话",
+      "description": "请在这台电脑上腾出空间。在此之前对话保留在内存中，有空间后 Tutti 会自动保存。"
     },
     "stopped": {
       "title": "{{agent}} 在本轮对话完成前退出了",
@@ -289,7 +289,7 @@
     },
     "cancelUnconfirmed": {
       "title": "{{agent}} 没有确认取消",
-      "description": "Kettu 已在 {{seconds}} 秒后结束本轮对话，智能体可能仍在后台完成工作。"
+      "description": "Tutti 已在 {{seconds}} 秒后结束本轮对话，智能体可能仍在后台完成工作。"
     },
     "botReportStalled": {
       "title": "{{agent}} 未响应工作汇报",
@@ -327,11 +327,11 @@
     },
     "fullAccessNotCarried": {
       "title": "没有带上完全访问",
-      "description": "这个会话在 Kettu 外面是完全访问。Kettu 不以完全访问接上会话，这里改成了「{{mode}}」。"
+      "description": "这个会话在 Tutti 外面是完全访问。Tutti 不以完全访问接上会话，这里改成了「{{mode}}」。"
     },
     "updateResumed": {
       "title": "更新重启后已自动继续",
-      "description": "此会话因 Kettu 更新重启而被中断，重启后已自动继续执行。"
+      "description": "此会话因 Tutti 更新重启而被中断，重启后已自动继续执行。"
     },
     "updateResumeBlocked": {
       "title": "更新重启后未能自动继续",
@@ -382,8 +382,8 @@
     "asks": "在问：{{question}}",
     "done": "{{title}} · 已完成",
     "withChanges_other": "{{text}}改动了 {{count}} 个文件。",
-    "marketPublish": "想把 {{name}} 发布到 Kettu 市场",
-    "marketUnlist": "想把 {{name}} 从 Kettu 市场下架",
+    "marketPublish": "想把 {{name}} 发布到 Tutti 市场",
+    "marketUnlist": "想把 {{name}} 从 Tutti 市场下架",
     "settingsChange_other": "想修改 {{count}} 项设置",
     "sshAccess_other": "请求 SSH 访问 {{count}} 台服务器",
     "sshExec_other": "请求在 {{count}} 台服务器执行 SSH 命令",
@@ -407,7 +407,7 @@
   },
   "routines": {
     "busy": "此定时任务已经有一个运行正在工作",
-    "stopping": "Kettu 正在退出",
+    "stopping": "Tutti 正在退出",
     "noRun": "没有这个运行",
     "notFound": "没有这个定时任务",
     "unnamed": "定时任务",
@@ -475,14 +475,14 @@
     "failedToStart": "{{agent}} 启动失败",
     "notAvailable": "{{agent}} 不可用",
     "cliGone": "{{path}} 不见了，可能是 {{agent}} 正在更新。{{reason}}",
-    "cliRestart": "{{agent}} 现在在 {{path}}，重启 Kettu 后才能使用。",
+    "cliRestart": "{{agent}} 现在在 {{path}}，重启 Tutti 后才能使用。",
     "cannotInstall": "无法安装 {{agent}}",
     "notInstalled": "{{agent}} 未安装。",
     "busyInstalling": "{{agent}} 正在安装或启动",
     "closeSessionsFirst": "请先关闭使用 {{agent}} 的会话",
     "stillRunning": "{{agent}} 未能停止，仍在运行，请等它退出后再试",
     "noLogout": "{{agent}} 不支持退出登录",
-    "noClearCredentials": "{{agent}} 不支持通过 Kettu 清除本地凭据",
+    "noClearCredentials": "{{agent}} 不支持通过 Tutti 清除本地凭据",
     "credentialsNotExpired": "{{agent}} 当前未处于凭据失效状态，无法执行清理",
     "agyIsolationTooOld": "当前 Google Antigravity 版本（{{version}}）不支持多账号隔离登录（需要 agy {{minVersion}} 或更高版本）。请先升级 agy，避免串号写入系统钥匙串。",
     "agyOnly": "{{agent}} 不是 Google Antigravity 智能体",
@@ -491,20 +491,20 @@
     "signInCancelled": "{{agent}} 的登录已取消。",
     "geminiAccountMoved": "Gemini CLI 不再支持个人 Google 账号：Google 已把它们转到 Google Antigravity。这个账号请在 Google Antigravity 里使用；Gemini CLI 仍可用于 Gemini Code Assist Standard 或 Enterprise，以及付费的 Gemini API 或 Vertex AI key。",
     "noOptions": "{{agent}} 在 {{seconds}} 秒内没有给出模型",
-    "noModelsKept": "Kettu 还没见过 {{agent}} 的模型",
+    "noModelsKept": "Tutti 还没见过 {{agent}} 的模型",
     "pinsFull": "最多置顶 {{count}} 个模型，请先取消置顶一个",
-    "keychainRefused": "没有授权 Kettu 从钥匙串读取 {{agent}} 的登录，所以暂时读不到用量，10 分钟后会再问一次。",
+    "keychainRefused": "没有授权 Tutti 从钥匙串读取 {{agent}} 的登录，所以暂时读不到用量，10 分钟后会再问一次。",
     "noLimits": "{{agent}} 在 {{seconds}} 秒内没有给出套餐限额",
     "noResets": "{{agent}} 的这个登录没有可用的重置卡",
     "resetSignInExpired": "{{agent}} 的登录已过期，没有使用重置卡。请先运行一次让它续期，再重试。",
-    "unreadableLimits": "Kettu 没能从 {{agent}} 的 {{command}} 回复里读出套餐限额",
+    "unreadableLimits": "Tutti 没能从 {{agent}} 的 {{command}} 回复里读出套餐限额",
     "antigravitySignedOut": "{{agent}} 已登出。请重新登录后再读取套餐限额。",
     "antigravityTokenRefreshFailed": "{{agent}} 的刷新令牌被 Google 拒绝（{{detail}}）。该 refresh_token 可能与本地 agy 使用的 OAuth Client ID 不一致或已被撤销，请改用应用内 Google 登录重新获取凭据。",
     "antigravityLimitsFailed": "{{agent}} 没能读出套餐限额：{{error}}",
     "antigravityNoPlan": "{{agent}} 没有报出 Google 套餐，所以没有可读的套餐限额。如果你用的是 Google 账号，请重新登录。",
     "initializeTimeout": "{{agent}} 没有在 {{seconds}} 秒内响应 initialize。",
     "initializeFailed": "{{agent}} 初始化失败：{{reason}}",
-    "hostStopping": "{{agent}} 没有启动：Kettu 正在停止。",
+    "hostStopping": "{{agent}} 没有启动：Tutti 正在停止。",
     "noNpm": "在 PATH 中找不到 npm。",
     "incompleteInstall": "{{name}} 的安装不完整。",
     "exit": {
@@ -515,7 +515,7 @@
     },
     "exited": "{{exit}}。",
     "exitedBeforeReady": "{{exit}}，未能就绪。",
-    "stoppedTooOften_other": "{{detail}} 它在五分钟内停止了 {{count}} 次，在你重试之前 Kettu 不会再启动它。",
+    "stoppedTooOften_other": "{{detail}} 它在五分钟内停止了 {{count}} 次，在你重试之前 Tutti 不会再启动它。",
     "installFailed": "无法安装 {{agent}}。{{message}}",
     "sdkInstallFailed": "已找到你的 {{command}}，但没能安装驱动 {{agent}} 的 SDK。{{message}}",
     "runningFallback": "正在使用 {{fallback}}：{{version}} 安装失败。{{message}}",
@@ -556,7 +556,7 @@
       "noArchive": "{{agent}} 没有可下载的压缩包"
     },
     "reportTimeout": "{{command}} 没有在 {{seconds}} 秒内完成",
-    "unreadableReport": "{{agent}} 的 {{command}} 没有返回 Kettu 能读取的报告",
+    "unreadableReport": "{{agent}} 的 {{command}} 没有返回 Tutti 能读取的报告",
     "removed": "这个智能体已删除，这个会话无法继续。",
     "providerBusy": "有一个厂商账号正在更改",
     "noProviders": "这个智能体没有厂商账号",
@@ -565,7 +565,7 @@
       "busy": "{{agent}} 正在安装或更新，等它完成后才能卸载。"
     },
     "unknown": "未知的智能体 {{agent}}",
-    "notInstalledStopping": "{{agent}} 没有安装：Kettu 正在停止。",
+    "notInstalledStopping": "{{agent}} 没有安装：Tutti 正在停止。",
     "noAdapter": "{{agent}} 没有可安装的适配器。",
     "program": {
       "timedOutMinutes": "{{name}} 没有在 {{minutes}} 分钟内完成。",
@@ -586,10 +586,10 @@
     "providersFailed": "无法读取 OpenCode 的厂商。请检查已安装的 OpenCode 版本，然后重试。",
     "noSignInMethod": "{{agent}} 没有登录方式 {{method}}",
     "signInInTerminal": "{{method}} 要在终端里运行，请改用它的命令",
-    "noApiKey": "{{agent}} 不通过 Kettu 设置 API key",
-    "noSettings": "Kettu 不编辑 {{agent}} 的设置",
-    "noAutoCompact": "Kettu 不编辑 {{agent}} 的自动压缩设置",
-    "noSite": "Kettu 不编辑 {{agent}} 的站点设置",
+    "noApiKey": "{{agent}} 不通过 Tutti 设置 API key",
+    "noSettings": "Tutti 不编辑 {{agent}} 的设置",
+    "noAutoCompact": "Tutti 不编辑 {{agent}} 的自动压缩设置",
+    "noSite": "Tutti 不编辑 {{agent}} 的站点设置",
     "noConfigFolder": "{{agent}} 没有配置文件夹",
     "noSettingsFile": "{{agent}} 没有设置文件",
     "noProgram": "{{name}} 已安装，但没有可运行的程序。",
@@ -614,19 +614,19 @@
     "nodeMissing": "{{agent}} 需要 Node.js，但在 PATH 中找不到 node。",
     "nodeUnreadable": "{{agent}} 需要 Node.js，但 `{{path}} --version` 出错：{{reason}}",
     "printedNothing": "没有任何输出。",
-    "nodeToInstall": "Kettu 用 npm 安装 {{agent}}，这需要 Node.js，但在 PATH 中找不到 node。",
+    "nodeToInstall": "Tutti 用 npm 安装 {{agent}}，这需要 Node.js，但在 PATH 中找不到 node。",
     "nodeOutdated": "{{agent}} 需要 Node.js {{required}} 或更高版本，当前安装的是 {{installed}}。",
     "uvOutdated": "{{agent}} 需要 uv {{required}} 或更高版本，当前安装的是 {{installed}}。请用 `uv self update` 更新，或用安装它的工具更新。",
     "uvxNotInstalled": "{{agent}} 尚未安装。请在「设置 › Harness」中安装。",
-    "npmMissing": "Kettu 用 npm 安装 {{agent}}，但在 PATH 中找不到 npm。{{hint}}",
+    "npmMissing": "Tutti 用 npm 安装 {{agent}}，但在 PATH 中找不到 npm。{{hint}}",
     "programUnusable": "为 {{agent}} 选择的程序（{{path}}）无法运行。",
     "programDesktopApp": "为 {{agent}} 选择的程序（{{path}}）是桌面应用，不是命令行程序。",
     "programDesktopAppCommand": "为 {{agent}} 选择的程序（{{path}}）是桌面应用，请改选 {{command}} 命令行程序。",
     "commandMissing": "在 PATH 中找不到 {{command}}。{{hint}}",
     "scriptMissing": "{{script}} 不存在。",
-    "noRouter": "{{agent}} 要经 Kettu 的会话路由运行，但这个版本的 Kettu 缺少它。请重新安装 Kettu。",
+    "noRouter": "{{agent}} 要经 Tutti 的会话路由运行，但这个版本的 Tutti 缺少它。请重新安装 Tutti。",
     "antigravityInstallNotice": "官方安装程序会把 agy 装到 ~/.local/bin，并在你的 Shell 配置文件里把它加入 PATH。",
-    "opencodeInstallNotice": "Kettu 运行的是 OpenCode 2。OpenCode 1 用同一个命令，所以安装前请先卸载用 Homebrew 或 npm 装的 OpenCode 1；用安装脚本装会直接替换它。",
+    "opencodeInstallNotice": "Tutti 运行的是 OpenCode 2。OpenCode 1 用同一个命令，所以安装前请先卸载用 Homebrew 或 npm 装的 OpenCode 1；用安装脚本装会直接替换它。",
     "geminiAudience": "Gemini CLI 供 Gemini Code Assist Standard 和 Enterprise、Code Assist for GitHub 以及付费的 Gemini API 或 Vertex AI key 使用。自 2026 年 6 月 18 日起，Google 把个人 Google 账号（免费版和 Google AI Pro、Ultra）转到了 Google Antigravity。",
     "hermesInstallNotice": "官方安装程序会修改你的 Shell 配置文件，将 ~/.local/bin 加入 PATH。安装包含 ACP，会跳过浏览器和 computer-use 组件。",
     "hint": {
@@ -662,7 +662,7 @@
     "cliWindowsShimScript": "{{agent}} 找到的 {{path}} 是 Windows 脚本垫片，无法直接运行。Windows 下需要原生版 `{{exe}}`，请通过官方 PowerShell 安装脚本（`{{script}}`）安装，或在「设置 › Harness」中手动指定 `{{exe}}`。",
     "cliFailed": "{{agent}} 无法读取它的程序的版本：{{reason}}",
     "cliOutdated": "{{agent}} 需要 {{command}} {{required}} 或更高版本，当前安装的是 {{installed}}。请在「设置 › Harness」中更新。",
-    "notInstalledByKettu": "{{agent}} 不由 Kettu 安装。",
+    "notInstalledByKettu": "{{agent}} 不由 Tutti 安装。",
     "why": {
       "chosenUnusable": "{{path}} 不存在或不可执行",
       "desktopApp": "{{path}} 是桌面应用，不是命令行程序",
@@ -670,13 +670,13 @@
       "needsShell": "{{path}} 只能经 Shell 运行",
       "windowsShim": "{{path}} 是 Windows 脚本垫片，Windows 下需要原生版 {{exe}}",
       "versionUnread": "{{command}} --version 出错：{{reason}}",
-      "noRouter": "这个版本的 Kettu 缺少会话路由"
+      "noRouter": "这个版本的 Tutti 缺少会话路由"
     }
   },
   "environment": {
-    "inherited": "Kettu 启动后对 PATH 的修改，点「重新加载环境」后生效。",
-    "registryFailed": "无法从 Windows 读取 PATH（{{error}}），智能体将使用 Kettu 启动时的环境。",
-    "fallback": "无法读取 {{shell}} 的环境（{{error}}），智能体将使用 Kettu 启动时的环境。",
+    "inherited": "Tutti 启动后对 PATH 的修改，点「重新加载环境」后生效。",
+    "registryFailed": "无法从 Windows 读取 PATH（{{error}}），智能体将使用 Tutti 启动时的环境。",
+    "fallback": "无法读取 {{shell}} 的环境（{{error}}），智能体将使用 Tutti 启动时的环境。",
     "shellTimeout": "登录 Shell 在 {{seconds}} 秒内没有响应",
     "signal": "信号 {{signal}}",
     "exitCode": "退出码 {{code}}",
@@ -1354,7 +1354,7 @@
       "bigmodelDescription": "在浏览器中登录智谱 BigModel 订阅账号（`zcode login bigmodel`）。",
       "terminalZai": "在终端中登录 Z.AI",
       "terminalBigmodel": "在终端中登录 BigModel",
-      "terminalDescription": "直接在终端运行 `zcode login`。默认 ZCode 实例与 ZCode 桌面端共用 `~/.zcode` 凭据目录，如需独立多账号请在 Kettu 中新增 ZCode 实例。"
+      "terminalDescription": "直接在终端运行 `zcode login`。默认 ZCode 实例与 ZCode 桌面端共用 `~/.zcode` 凭据目录，如需独立多账号请在 Tutti 中新增 ZCode 实例。"
     },
     "mode": {
       "name": "模式",
@@ -1375,7 +1375,7 @@
     "loginFailed": "ZCode 登录失败。",
     "loginCancelled": "ZCode 登录已取消。",
     "loginTimedOut": "ZCode 授权超时，请重试登录。",
-    "secureStorageUnavailable": "ZCode 无法访问系统凭据存储（CREDENTIAL_SECURE_STORAGE_UNAVAILABLE）。请先解锁系统钥匙串后重试，或配置 ZCODE_CREDENTIAL_SECRET_FILE，或在 Kettu 中新增隔离的 ZCode 实例。"
+    "secureStorageUnavailable": "ZCode 无法访问系统凭据存储（CREDENTIAL_SECURE_STORAGE_UNAVAILABLE）。请先解锁系统钥匙串后重试，或配置 ZCODE_CREDENTIAL_SECRET_FILE，或在 Tutti 中新增隔离的 ZCode 实例。"
   },
   "opencode": {
     "option": {
@@ -1433,7 +1433,7 @@
       },
       "fullAccess": {
         "name": "完全访问",
-        "description": "本会话内 Kettu 不再拦截工具授权"
+        "description": "本会话内 Tutti 不再拦截工具授权"
       }
     },
     "plan": {
@@ -1462,7 +1462,7 @@
       },
       "fullAccess": {
         "name": "完全访问",
-        "description": "Kettu 不再拦截工具调用（你自装的 Pi 扩展仍正常运行）"
+        "description": "Tutti 不再拦截工具调用（你自装的 Pi 扩展仍正常运行）"
       }
     },
     "plan": {
@@ -1565,7 +1565,7 @@
       "missing": "找不到更新日志：无法定位 pi 的安装包。"
     },
     "permissions": {
-      "requiresExtension": "需要 Pi {{version}} 或更高版本，Kettu 才能强制执行工具权限。"
+      "requiresExtension": "需要 Pi {{version}} 或更高版本，Tutti 才能强制执行工具权限。"
     },
     "noAnswer": "pi 没有在 {{seconds}} 秒内响应 {{command}}",
     "refused": "pi 拒绝了这个请求"
@@ -1732,23 +1732,23 @@
     "publisherFailed": "没能设置发布者名：{{reason}}",
     "notReady": "没有上传：先改好检查发现的问题。",
     "failure": {
-      "signed_out": "登录 Kettu 账号并打开 Kettu 云服务后才能发布。",
-      "unauthorized": "请重新登录 Kettu 账号后再发布。",
-      "network": "连不上 Kettu 市场。检查网络后再试一次。",
+      "signed_out": "登录 Tutti 账号并打开 Tutti 云服务后才能发布。",
+      "unauthorized": "请重新登录 Tutti 账号后再发布。",
+      "network": "连不上 Tutti 市场。检查网络后再试一次。",
       "unreadable": "读不到你发布的内容。",
       "storage_full": "云端存储已满，只有你能看到的条目算在里面。",
       "too_many_listings": "这个账号的条目数已经到上限了。",
       "rate_limited": "最近一小时发布的版本太多了，稍后再试。",
       "last_version": "这是剩下的唯一一个版本。先发一个新版本再撤回它，或者删掉这一项。",
       "handle_taken": "这个发布者名已经有人用了，换一个。",
-      "taken_down": "它已被 Kettu 下架，不能再发新版本。",
+      "taken_down": "它已被 Tutti 下架，不能再发新版本。",
       "version_exists": "这个版本已经发布过了。提高版本号后再试。",
       "no_publisher": "先定一个发布者名。",
-      "not_found": "它已经不在 Kettu 市场里了。",
-      "check_failed": "没有通过 Kettu 市场的检查。",
+      "not_found": "它已经不在 Tutti 市场里了。",
+      "check_failed": "没有通过 Tutti 市场的检查。",
       "conflict": "同时有别的改动，再试一次。",
-      "script_not_allowed": "带脚本的插件暂时只有 Kettu 自己的发布者能发布。",
-      "kind_closed": "Harness 插件不再接收新版本，请转换成 Kettu 插件再发布。"
+      "script_not_allowed": "带脚本的插件暂时只有 Tutti 自己的发布者能发布。",
+      "kind_closed": "Harness 插件不再接收新版本，请转换成 Tutti 插件再发布。"
     },
     "check": {
       "link": "这是一个链接，请换成文件本身，或者删掉它。",
@@ -1772,8 +1772,8 @@
       "workflowName": "名字“{{name}}”里没有可用来给条目取名的拉丁字母或数字。请用英文命名，其他语言写在 locales 下。",
       "readmeTooLong": "它超过了 {{count}} 个字符，这是条目介绍文字的上限。",
       "badVersion": "“{{version}}”不是 1.0.0 这样的版本号。",
-      "serverNotRunnable": "它没有给出 Kettu 能运行的包或 https 远程地址。",
-      "notBundle": "它不是 Kettu 能读的 MCP 包。",
+      "serverNotRunnable": "它没有给出 Tutti 能运行的包或 https 远程地址。",
+      "notBundle": "它不是 Tutti 能读的 MCP 包。",
       "bundleNoManifest": "它没有 manifest.json。",
       "secret": {
         "found": "第 {{line}} 行看起来像 {{what}}。请删掉它；如果是真的，还要把它作废。",
@@ -1795,51 +1795,51 @@
       "pathIsLink": "这个路径是链接，请改为提供它指向的文件夹。",
       "folderOrBundle": "请发布一个文件夹，或一个 MCP 包（.mcpb）文件。",
       "bundleTooLarge": "这个包超过了 {{mb}} MB，这是一个版本的上限。",
-      "harnessPlugin": "这是 {{harness}} 的插件，Kettu 市场收的是 Kettu 插件，请先把它转换成 Kettu 插件。原来的文件夹不会被改动。",
+      "harnessPlugin": "这是 {{harness}} 的插件，Tutti 市场收的是 Tutti 插件，请先把它转换成 Tutti 插件。原来的文件夹不会被改动。",
       "manyBundles": "文件夹里有不止一个 MCP 包，只留一个。",
       "fileTooLarge": "它超过了 {{mb}} MB，这是一个版本的上限。",
-      "unknownFolder": "Kettu 认不出这个文件夹是什么。技能要有 SKILL.md，工作流要有 workflow.yaml，MCP 服务器要有 server.json，插件要有 plugin.json。",
+      "unknownFolder": "Tutti 认不出这个文件夹是什么。技能要有 SKILL.md，工作流要有 workflow.yaml，MCP 服务器要有 server.json，插件要有 plugin.json。",
       "manifestTooLarge": "它太大了，不像是清单文件。",
       "aboutTooLong": "描述超过了 {{count}} 个字符。",
       "manifestName": "最上层的文件不能叫 manifest，请改名。",
       "otherKind": "{{listing}} 已经是你发布过的条目，而且类型不同，请给这个换个名字。",
-      "takenDown": "{{listing}} 已被 Kettu 下架：{{reason}}",
+      "takenDown": "{{listing}} 已被 Tutti 下架：{{reason}}",
       "versionInManifest": "版本号是 {{version}}，以清单里写的为准；要改请改清单，不要另外指定 {{wanted}}。",
       "versionTakenNumbered": "{{listing}} 的 {{version}} 版已经发布过了，请换更高的版本号。",
       "versionTaken": "{{listing}} 的 {{version}} 版已经发布过了，请在 {{manifest}} 里调高版本号。",
       "pluginSkill": "{{folder}} 里的技能读不出来，安装时会被略过。它的 SKILL.md 的 front matter 里要有 name 和 description，也不能和包里别的技能重名。",
       "pluginServer": "MCP 服务器 {{name}} 读不出来，安装时会被略过。请写明 type（stdio、streamable-http 或 sse）：stdio 要给一个程序或包里的文件，远程的要给 https 地址。",
-      "scriptNotAllowed": "带脚本的插件暂时只有 Kettu 自己的发布者能发布。",
+      "scriptNotAllowed": "带脚本的插件暂时只有 Tutti 自己的发布者能发布。",
       "pluginRead": "这个包按现在的样子装不了：{{reason}}",
       "pluginTitle": "显示名称超过了 {{count}} 个字符。",
       "closedPlugin": "{{listing}} 是你发布过的 Harness 插件，不再接收新版本。请给这个插件换个名字，作为新条目发布。"
     }
   },
   "marketCommunity": {
-    "signedOut": "登录 Kettu 账号并开着 Kettu 的服务，才能从 Kettu 市场安装。",
-    "takenDown": "它已从 Kettu 市场下架。",
-    "gone": "Kettu 市场里已经没有它了。",
+    "signedOut": "登录 Tutti 账号并开着 Tutti 的服务，才能从 Tutti 市场安装。",
+    "takenDown": "它已从 Tutti 市场下架。",
+    "gone": "Tutti 市场里已经没有它了。",
     "withdrawn": "发布者撤回了这个版本。再试一次会拿到当前版本。",
-    "failed": "连不上 Kettu 市场：{{reason}}",
-    "mismatch": "{{path}} 和 Kettu 市场给的校验值对不上，所以什么都没装。",
-    "badPath": "Kettu 市场给了一个 Kettu 不会写入的文件 {{path}}，所以什么都没装。",
+    "failed": "连不上 Tutti 市场：{{reason}}",
+    "mismatch": "{{path}} 和 Tutti 市场给的校验值对不上，所以什么都没装。",
+    "badPath": "Tutti 市场给了一个 Tutti 不会写入的文件 {{path}}，所以什么都没装。",
     "tooLarge": "这个版本超过了一个版本的大小上限，所以什么都没装。",
     "otherKind": "这一项是另一种东西。",
     "noWorkflow": "这一项没有 UTF-8 文本的 workflow.yaml，所以什么都没装。",
-    "notListing": "这不是 Kettu 市场里的条目"
+    "notListing": "这不是 Tutti 市场里的条目"
   },
   "plugins": {
     "invalid": "这个插件装不了：{{reason}}",
     "noManifest": "它的顶层没有 plugin.json。",
-    "notJson": "它的 plugin.json 不是 Kettu 能读的 JSON 对象。",
-    "schema": "它的 plugin.json 用的插件格式版本 Kettu 读不了（{{schema}}）。",
+    "notJson": "它的 plugin.json 不是 Tutti 能读的 JSON 对象。",
+    "schema": "它的 plugin.json 用的插件格式版本 Tutti 读不了（{{schema}}）。",
     "field": "它的 plugin.json 里 {{field}} 不合规。",
-    "format": "它是按 Kettu 插件内容的第 {{version}} 版写的，这个 Kettu 只读第 {{reads}} 版。更新 Kettu 后再装。",
-    "kettuVersion": "它需要 Kettu {{range}}，现在是 Kettu {{version}}。",
-    "api": "它的脚本要插件 API 的第 {{version}} 版，这个 Kettu 没有。",
-    "permission": "它要一项 Kettu 不认识的权限：{{permission}}。",
+    "format": "它是按 Tutti 插件内容的第 {{version}} 版写的，这个 Tutti 只读第 {{reads}} 版。更新 Tutti 后再装。",
+    "kettuVersion": "它需要 Tutti {{range}}，现在是 Tutti {{version}}。",
+    "api": "它的脚本要插件 API 的第 {{version}} 版，这个 Tutti 没有。",
+    "permission": "它要一项 Tutti 不认识的权限：{{permission}}。",
     "noScript": "它的脚本 {{path}} 不在包里。",
-    "viewKind": "它的视图 {{id}} 是 {{kind}}，这个 Kettu 画不了。它能画：{{kinds}}。",
+    "viewKind": "它的视图 {{id}} 是 {{kind}}，这个 Tutti 画不了。它能画：{{kinds}}。",
     "viewsNeedScript": "它的视图 {{view}} 没有脚本给它数据，包里需要一个脚本。",
     "actionsNeedScript": "它的操作 {{action}} 没有脚本来执行，包里需要一个脚本。",
     "linkHost": "它的链接格式 {{pattern}} 在 {{host}} 上，而插件没有这个域名的联网权限。",
@@ -1864,7 +1864,7 @@
     },
     "noChannel": "这个插件没有渠道 {{channel}}。",
     "noSecret": "这个插件没有密钥 {{key}}。",
-    "secretNotKept": "Kettu 没能保存这个密钥，请再试一次。",
+    "secretNotKept": "Tutti 没能保存这个密钥，请再试一次。",
     "network": {
       "timeoutDirect": "直连 {{host}} 超时（未检测到可用代理）。如需代理访问，请开启系统代理或在「设置 › 高级」中配置代理。",
       "timeoutProxy": "通过代理 {{proxy}} 连接 {{host}} 超时，请检查代理是否运行正常或在「设置 › 高级」中调整代理配置。",
@@ -1876,75 +1876,75 @@
     "warn": {
       "unknownField": "plugin.json 里有插件格式没有定义的字段 {{field}}，已忽略。",
       "extensions": "plugin.json 的 extensions 不是对象，已忽略。",
-      "kettuField": "sh.kettu 这一项里有这个 Kettu 不认识的字段 {{field}}，已忽略。",
-      "event": "sh.kettu 这一项里有这个 Kettu 不认识的事件 {{event}}，已忽略。",
+      "kettuField": "sh.kettu 这一项里有这个 Tutti 不认识的字段 {{field}}，已忽略。",
+      "event": "sh.kettu 这一项里有这个 Tutti 不认识的事件 {{event}}，已忽略。",
       "eventPermission": "没有带上事件 {{event}}：它需要权限 {{permission}}，而插件没有申请。",
-      "settingField": "设置 {{setting}} 有一个这个 Kettu 不认识的字段：{{field}}。已忽略。",
-      "viewField": "视图 {{view}} 有一个这个 Kettu 不认识的字段：{{field}}。已忽略。",
-      "viewIcon": "视图 {{view}} 用了一个这个 Kettu 没有的图标。已略去。",
+      "settingField": "设置 {{setting}} 有一个这个 Tutti 不认识的字段：{{field}}。已忽略。",
+      "viewField": "视图 {{view}} 有一个这个 Tutti 不认识的字段：{{field}}。已忽略。",
+      "viewIcon": "视图 {{view}} 用了一个这个 Tutti 没有的图标。已略去。",
       "toolsPermission": "没有带上工具：它们需要权限 tools，而插件没有申请。",
-      "actionField": "操作 {{action}} 有一个这个 Kettu 不认识的字段：{{field}}。已忽略。",
-      "actionIcon": "操作 {{action}} 用了一个这个 Kettu 没有的图标。已略去。",
+      "actionField": "操作 {{action}} 有一个这个 Tutti 不认识的字段：{{field}}。已忽略。",
+      "actionIcon": "操作 {{action}} 用了一个这个 Tutti 没有的图标。已略去。",
       "mentionsPermission": "没有带上 @ 引用来源：它们需要权限 prompt.attach，而插件没有申请。",
-      "refField": "{{id}} 有一个这个 Kettu 不认识的字段 {{field}}。已忽略。",
-      "refIcon": "{{id}} 用了一个这个 Kettu 没有的图标。已略去。",
-      "channelField": "渠道 {{channel}} 有一个这个 Kettu 不认识的字段：{{field}}。已忽略。",
-      "syncBackendField": "云同步存储后端 {{id}} 有一个这个 Kettu 不认识的字段：{{field}}。已忽略。",
+      "refField": "{{id}} 有一个这个 Tutti 不认识的字段 {{field}}。已忽略。",
+      "refIcon": "{{id}} 用了一个这个 Tutti 没有的图标。已略去。",
+      "channelField": "渠道 {{channel}} 有一个这个 Tutti 不认识的字段：{{field}}。已忽略。",
+      "syncBackendField": "云同步存储后端 {{id}} 有一个这个 Tutti 不认识的字段：{{field}}。已忽略。",
       "item": "没有带上 {{path}}：{{reason}}",
       "server": "没有带上 MCP 服务器 {{name}}：{{reason}}",
       "cwd": "MCP 服务器 {{name}} 要在 {{cwd}} 里启动，智能体会在会话的文件夹里启动它。",
-      "hooks": "这个插件的 hooks 在 Kettu 里不运行。"
+      "hooks": "这个插件的 hooks 在 Tutti 里不运行。"
     },
     "reason": {
       "entry": "它不符合插件格式",
       "schema": "它用的插件格式版本和 plugin.json 不一样",
-      "name": "它的名字 Kettu 不接受：只能用字母、数字、点、连字符和下划线",
+      "name": "它的名字 Tutti 不接受：只能用字母、数字、点、连字符和下划线",
       "duplicate": "另一项也叫 {{name}}",
       "noFile": "它没有 {{file}}",
       "type": "它只能是 {{types}} 之一",
       "tooLarge": "它太大了",
       "command": "它的命令只能是一个程序的名字，或包里以 ./ 开头的路径",
       "url": "它的网址只能是 https 地址，或这台电脑上的 http 地址",
-      "unknownFolder": "Kettu 不认识这个文件夹"
+      "unknownFolder": "Tutti 不认识这个文件夹"
     },
     "convert": {
       "refused": "这个插件转换不了：{{reason}}",
-      "badManifest": "{{path}} 不是 Kettu 能读的 JSON 对象。",
-      "noName": "它没有 Kettu 能用的名字。",
+      "badManifest": "{{path}} 不是 Tutti 能读的 JSON 对象。",
+      "noName": "它没有 Tutti 能用的名字。",
       "unreadable": "转换出来的包读不出来：{{reason}}",
       "noFolder": "{{path}} 旁边找不到没被占用的文件夹名。",
       "notHarness": "{{path}} 里没有 Claude Code 或 Codex 的插件。",
       "note": {
-        "renamed": "名字 {{from}} 改成了 {{to}}，Kettu 插件的名字只能用小写字母、数字、连字符和点。",
-        "noVersion": "它没有写版本号，Kettu 插件从 1.0.0 开始。",
-        "badVersion": "它的版本号 {{version}} 不是 1.2.3 这样的写法，Kettu 插件从 1.0.0 开始。",
+        "renamed": "名字 {{from}} 改成了 {{to}}，Tutti 插件的名字只能用小写字母、数字、连字符和点。",
+        "noVersion": "它没有写版本号，Tutti 插件从 1.0.0 开始。",
+        "badVersion": "它的版本号 {{version}} 不是 1.2.3 这样的写法，Tutti 插件从 1.0.0 开始。",
         "skillName": "它的 front matter 里没有 name，已按文件夹名补上 {{name}}，条目需要它。",
-        "serverFields": "没有带上 {{fields}}，Kettu 插件的 MCP 服务器里没有它们的位置。",
-        "serverEnv": "它引用了环境变量 {{vars}}。Kettu 不会代为填入，会按原样交给服务器。",
-        "commandFields": "没有带上 {{fields}}，Kettu 命令里没有它们的位置。",
-        "commandShell": "它的 !`命令` 行在 Claude Code 里会运行 shell 命令，在 Kettu 里只会当作文字交给智能体。",
-        "pluginRoot": "它用 {{variable}} 指插件的文件夹，Kettu 只在 MCP 服务器里替换它。",
+        "serverFields": "没有带上 {{fields}}，Tutti 插件的 MCP 服务器里没有它们的位置。",
+        "serverEnv": "它引用了环境变量 {{vars}}。Tutti 不会代为填入，会按原样交给服务器。",
+        "commandFields": "没有带上 {{fields}}，Tutti 命令里没有它们的位置。",
+        "commandShell": "它的 !`命令` 行在 Claude Code 里会运行 shell 命令，在 Tutti 里只会当作文字交给智能体。",
+        "pluginRoot": "它用 {{variable}} 指插件的文件夹，Tutti 只在 MCP 服务器里替换它。",
         "roleAgent": "它建议用 Claude Code，因为它写的模型是 Claude Code 的。",
-        "roleFields": "没有带上 {{fields}}，Kettu 角色里没有它们的位置。",
-        "bin": "bin 文件夹带过来了，但 Kettu 不会把它加到智能体的 PATH 里。"
+        "roleFields": "没有带上 {{fields}}，Tutti 角色里没有它们的位置。",
+        "bin": "bin 文件夹带过来了，但 Tutti 不会把它加到智能体的 PATH 里。"
       },
       "left": {
-        "hookCommand": "Kettu 不会在智能体的事件上运行插件的 shell 命令。",
-        "hookBeforeTool": "Kettu 不会在工具调用之前拦住它（只有部分智能体拦得住），也不运行插件的 shell 命令。",
-        "hookModel": "Kettu 不运行需要问模型或智能体的 hook。",
-        "hookWeb": "Kettu 不运行要访问网址的 hook。",
-        "hookOther": "Kettu 不运行这种 hook。",
+        "hookCommand": "Tutti 不会在智能体的事件上运行插件的 shell 命令。",
+        "hookBeforeTool": "Tutti 不会在工具调用之前拦住它（只有部分智能体拦得住），也不运行插件的 shell 命令。",
+        "hookModel": "Tutti 不运行需要问模型或智能体的 hook。",
+        "hookWeb": "Tutti 不运行要访问网址的 hook。",
+        "hookOther": "Tutti 不运行这种 hook。",
         "hookMore": "另外还有 {{count}} 个 hook，原因相同。",
-        "hookScript": "只有 hook 用到这个文件，而 Kettu 不运行 hook。",
-        "lsp": "Kettu 不为智能体运行语言服务器。",
-        "outputStyles": "Kettu 没有输出样式。",
-        "apps": "应用是 Codex 的，Kettu 没有对应的东西。",
-        "settings": "Kettu 不应用插件自带的默认设置。",
+        "hookScript": "只有 hook 用到这个文件，而 Tutti 不运行 hook。",
+        "lsp": "Tutti 不为智能体运行语言服务器。",
+        "outputStyles": "Tutti 没有输出样式。",
+        "apps": "应用是 Codex 的，Tutti 没有对应的东西。",
+        "settings": "Tutti 不应用插件自带的默认设置。",
         "serverEntry": "它不是 MCP 服务器的配置。",
-        "serverType": "它的类型不是 Kettu 能运行的 stdio、http 或 sse。",
+        "serverType": "它的类型不是 Tutti 能运行的 stdio、http 或 sse。",
         "serverNone": "它既没有命令，也没有网址。",
         "nameTaken": "另一项也叫 {{name}}。",
-        "nameTakenFile": "这个名字是 Kettu 插件自己的文件占着的。"
+        "nameTakenFile": "这个名字是 Tutti 插件自己的文件占着的。"
       }
     }
   },
@@ -1976,19 +1976,19 @@
     "notZip": "它不是 zip 压缩包。",
     "tooMany": "它的文件数超过了一个包的上限。",
     "tooLarge": "它解开后超过了一个包的大小上限。",
-    "unsafePath": "它带了一个 Kettu 不会写入的路径 {{path}}。",
+    "unsafePath": "它带了一个 Tutti 不会写入的路径 {{path}}。",
     "notFile": "{{path}} 是链接或别的不是普通文件的东西。",
     "noManifest": "它没有能读的 manifest.json。",
     "field": "它的 manifest 里 {{field}} 不对。",
     "noEntry": "它里面没有 {{path}}。",
-    "variable": "{{where}} 用了 Kettu 不认识的 {{variable}}。",
+    "variable": "{{where}} 用了 Tutti 不认识的 {{variable}}。",
     "platform": "它只能在 {{platforms}} 上运行。",
-    "node": "它要 Node.js {{range}}，Kettu 带的是 {{version}}。",
+    "node": "它要 Node.js {{range}}，Tutti 带的是 {{version}}。",
     "needsPython": "它要 Python 3，这台电脑上没有。从 https://www.python.org 安装后再试。",
     "needsUv": "它要 uv，这台电脑上没有。从 https://docs.astral.sh/uv 安装后再试。",
     "needsCommand": "它要 {{command}}，这台电脑上没有。",
     "secretArg": "它会把 {{title}} 这个密钥放到命令行上，这台电脑的其他用户能看到。",
-    "mixed": "它的 {{name}} 变量把要填的值和别的文字混在一起，Kettu 没法存进钥匙串。",
+    "mixed": "它的 {{name}} 变量把要填的值和别的文字混在一起，Tutti 没法存进钥匙串。",
     "missing": "请填写 {{title}}。",
     "badValue": "{{title}} 的值不对。",
     "expired": "这次安装等得太久了。再点一次安装。",
@@ -1996,7 +1996,7 @@
     "downloadFailed": "下载这个包失败：{{reason}}",
     "tooBig": "这个包超过 {{mb}} MB，什么都没装。",
     "mismatch": "这个包和它的校验值对不上，什么都没装。",
-    "outside": "Kettu 不会运行这个包文件夹以外的路径 {{path}}。",
+    "outside": "Tutti 不会运行这个包文件夹以外的路径 {{path}}。",
     "changed": "下载时这个条目有了新版本，请再点一次安装。",
     "notHttps": "不是 https 连接"
   },
@@ -2015,7 +2015,7 @@
     "folderChildSkills_other": "{{folder}} 里没有 {{file}}，但包含 {{count}} 个技能子目录，请选择包含 {{file}} 的具体子目录",
     "noFile": "这个技能没有 {{file}}",
     "outside": "技能引用了它自己文件夹之外的文件：{{path}}",
-    "link": "技能里有一个链接，Kettu 不会复制链接：{{path}}",
+    "link": "技能里有一个链接，Tutti 不会复制链接：{{path}}",
     "tooManyFiles": "技能的文件超过了 {{count}} 个",
     "tooLarge": "技能超过了 {{mb}} MB",
     "github": {
@@ -2030,7 +2030,7 @@
     }
   },
   "marketPlugins": {
-    "removed": "Kettu 不再管理 Claude Code 和 Codex 的插件，请在 Claude Code 或 Codex 里管理。",
+    "removed": "Tutti 不再管理 Claude Code 和 Codex 的插件，请在 Claude Code 或 Codex 里管理。",
     "pluginListNotJson": "Claude Code 的插件列表不是 JSON",
     "pluginListNotObject": "Claude Code 的插件列表格式不对",
     "claudeFailed": "claude 运行失败"
@@ -2068,7 +2068,7 @@
   },
   "attachment": {
     "notText": "{{name}} 不是 UTF-8 文本",
-    "grantExpired": "Kettu 已经不能读取这个文件了，请重新添加。",
+    "grantExpired": "Tutti 已经不能读取这个文件了，请重新添加。",
     "folderMissing": "找不到文件夹 {{name}}。",
     "notFolder": "{{name}} 不是文件夹。",
     "fileMissing": "找不到文件 {{name}}。",
@@ -2161,8 +2161,8 @@
     "notYaml": "不是有效的 YAML：{{reason}}",
     "noAliases": "不允许使用 YAML 别名",
     "notAWorkflow": "这不是工作流文件",
-    "noMcp": "Kettu 里没有安装 MCP 服务器“{{name}}”",
-    "noSkill": "Kettu 里没有安装技能“{{name}}”",
+    "noMcp": "Tutti 里没有安装 MCP 服务器“{{name}}”",
+    "noSkill": "Tutti 里没有安装技能“{{name}}”",
     "unreadable": "无法读取：{{reason}}",
     "fileGone": "文件已经不在了",
     "pluginOff": "它的插件 {{plugin}} 关着"
@@ -2243,10 +2243,10 @@
     "unknownAnswer": "{{vendor}} 返回了无法识别的内容",
     "refusedAccount": "{{vendor}} 拒绝了读取账号的请求",
     "noApiKeyUsage": "用 API key 登录时，暂时读不到 {{vendor}} 的用量",
-    "otherServer": "{{vendor}} 登录的服务器 Kettu 读不了",
+    "otherServer": "{{vendor}} 登录的服务器 Tutti 读不了",
     "noFactoryKey": "{{vendor}} 没有可用来读取套餐的 FACTORY_API_KEY",
     "storedUnreadable": "读不了已保存的登录",
-    "endpointNotListed": "{{vendor}} 的用量地址不在 Kettu 允许访问的名单里",
+    "endpointNotListed": "{{vendor}} 的用量地址不在 Tutti 允许访问的名单里",
     "unreachable": "连不上 {{vendor}}",
     "notAccepted": "{{vendor}} 不接受已保存的登录",
     "answered": "{{vendor}} 返回了 {{status}}",
@@ -2266,7 +2266,7 @@
     }
   },
   "modelRequest": {
-    "noRecord": "这个智能体没有 Kettu 能读取的记录",
+    "noRecord": "这个智能体没有 Tutti 能读取的记录",
     "noSessionFile": "这个会话没有可读取的会话文件",
     "noRollout": "这个会话没有可读取的 rollout 文件",
     "noClineMessages": "Cline 没有保存这个会话的消息",
@@ -2292,10 +2292,10 @@
     "hostStatus": "{{host}} 返回了 {{status}}",
     "refused": "服务拒绝了这次登录：{{reason}}",
     "registrationForbidden": "{{host}} 拒绝了 OAuth 客户端注册（HTTP 403），该服务器可能仅允许白名单内的客户端连接。",
-    "noAuthServer": "服务器没有给出 Kettu 能读懂的授权服务器",
+    "noAuthServer": "服务器没有给出 Tutti 能读懂的授权服务器",
     "noPkce": "授权服务器不支持 S256 的 PKCE",
     "timedOut": "登录没有在五分钟内完成",
-    "noApp": "Kettu 没有在这个服务上注册应用",
+    "noApp": "Tutti 没有在这个服务上注册应用",
     "noDevice": "这个服务不支持设备登录",
     "deviceNotStarted": "服务没能开始设备登录：{{reason}}",
     "deviceNoCode": "服务没能开始设备登录：没有给出验证码",
@@ -2305,11 +2305,11 @@
     "noMetadata": "读不到授权服务器的元数据",
     "renewRefused": "服务拒绝为 token 续期：{{reason}}",
     "renewExpired": "token 已过期，无法续期",
-    "noServer": "Kettu 里没有这个需要登录的服务器",
+    "noServer": "Tutti 里没有这个需要登录的服务器",
     "noLogin": "该浏览器登录已失效或不存在",
     "landing": {
-      "done": "已登录。可以关掉这个标签页，回到 Kettu。",
-      "failed": "登录没有完成。可以关掉这个标签页，回到 Kettu 重试。"
+      "done": "已登录。可以关掉这个标签页，回到 Tutti。",
+      "failed": "登录没有完成。可以关掉这个标签页，回到 Tutti 重试。"
     }
   },
   "project": {
@@ -2398,23 +2398,23 @@
       "badField": "{{field}} 不对。",
       "reply": {
         "pairInPrivate": "请在和我的私聊里发 /pair。",
-        "pair_none": "现在没有配对码。在 Kettu 里这个 Bot 的「入口」拿一个。",
-        "pair_wrong": "配对码不对。在 Kettu 里看一下再试。",
-        "pair_voided": "输错太多次，这个配对码已经作废。在 Kettu 里重新拿一个。",
+        "pair_none": "现在没有配对码。在 Tutti 里这个 Bot 的「入口」拿一个。",
+        "pair_wrong": "配对码不对。在 Tutti 里看一下再试。",
+        "pair_voided": "输错太多次，这个配对码已经作废。在 Tutti 里重新拿一个。",
         "paired": "绑定好了。这个账号发的消息，{{name}} 都当作你说的。",
         "pairedShared": "绑定好了，可以在这里叫你的 Bot 了。",
-        "notPaired": "这个账号还没绑定。在 Kettu 里拿一个 6 位码，发 /pair <码>。",
+        "notPaired": "这个账号还没绑定。在 Tutti 里拿一个 6 位码，发 /pair <码>。",
         "onlyOwner": "只有主人能叫我。",
-        "newGone": "想从头开始，在 Kettu 里归档这段对话，下一条消息就开一段新的。",
+        "newGone": "想从头开始，在 Tutti 里归档这段对话，下一条消息就开一段新的。",
         "whichBot": "消息开头写上其中一个：{{handles}}",
-        "groupAsking": "等主人在 Kettu 里同意",
+        "groupAsking": "等主人在 Tutti 里同意",
         "received": "收到",
         "paused": "{{name}} 停着",
         "privateOnly": "{{name}} 只接私聊",
-        "unreachable": "现在叫不到 {{name}}，到 Kettu 里看看。",
-        "waitingOwner": "在等主人在 Kettu 里决定",
-        "more": "放不下的部分在 Kettu 里看全文。",
-        "failed": "没做完，到 Kettu 里看看。",
+        "unreachable": "现在叫不到 {{name}}，到 Tutti 里看看。",
+        "waitingOwner": "在等主人在 Tutti 里决定",
+        "more": "放不下的部分在 Tutti 里看全文。",
+        "failed": "没做完，到 Tutti 里看看。",
         "done": "做完了。",
         "notSent": "没发出去。",
         "answered": "这条回帖已经处理过了。",
@@ -2426,7 +2426,7 @@
         "status": {
           "gone": "这个 Bot 已经没了。",
           "paused": "暂停中",
-          "waiting": "在 Kettu 里等你",
+          "waiting": "在 Tutti 里等你",
           "running": "在做",
           "idle": "空闲",
           "work": "在做：{{active}} 件活、{{chats}} 段对话 · 等你：{{waiting}} 件",

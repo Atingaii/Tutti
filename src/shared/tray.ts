@@ -9,7 +9,7 @@ import type {
   HostResult,
   PlanLimit,
 } from './agent-host'
-import type { IpcEventChannel, KettuApi } from './ipc'
+import type { IpcEventChannel, TuttiApi } from './ipc'
 import type { AgentId, HarnessId } from './thread'
 import type { TrayWidgetItem } from './tray-widgets'
 
@@ -118,15 +118,15 @@ export interface TrayHostAgents {
   agents: TrayHostAgent[]
 }
 
-/** What the panel's preload exposes as `window.kettu`: the reads it shares and its own calls. */
+/** What the panel's preload exposes as `window.tutti`: the reads it shares and its own calls. */
 export interface TrayPanelApi {
-  platform: KettuApi['platform']
+  platform: TuttiApi['platform']
   client: 'desktop'
-  systemLocale: KettuApi['systemLocale']
-  settings: Pick<KettuApi['settings'], 'get' | 'onChanged'>
-  themes: Pick<KettuApi['themes'], 'get' | 'onChanged'>
-  remote: Pick<KettuApi['remote'], 'status' | 'onChanged'>
-  island: Pick<KettuApi['island'], 'status' | 'onChanged'>
+  systemLocale: TuttiApi['systemLocale']
+  settings: Pick<TuttiApi['settings'], 'get' | 'onChanged'>
+  themes: Pick<TuttiApi['themes'], 'get' | 'onChanged'>
+  remote: Pick<TuttiApi['remote'], 'status' | 'onChanged'>
+  island: Pick<TuttiApi['island'], 'status' | 'onChanged'>
   agents: Pick<AgentsApi, 'onEvent' | 'onConnection'> & {
     request<M extends TrayHostMethod>(method: M, params: HostParams<M>): Promise<HostResult<M>>
     /** Starts the agent host again after it stopped, as the window's banner does. */

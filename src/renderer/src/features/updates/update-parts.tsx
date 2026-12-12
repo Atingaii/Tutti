@@ -18,7 +18,7 @@ import { appUpdateText, type AppUpdateNotice } from './app-updates'
 import { runningSessions, updateFleetHarnessNow } from './harness-updates'
 import { CARD_BUTTON, runAppAction } from './update-actions'
 
-/** A harness's mark, or Kettu's fox for `null`, drawn bare at `size`, without a tile. */
+/** A harness's mark, or Tutti's fox for `null`, drawn bare at `size`, without a tile. */
 export function UpdateMark({ agentId, size }: { agentId: AgentId | null; size: number }) {
   if (agentId === null) {
     return (

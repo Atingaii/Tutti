@@ -1,4 +1,4 @@
-// Kettu 内置 MCP 服务器管理页：
+// Tutti 内置 MCP 服务器管理页：
 // 支持按能力组整组开关与展开后单工具精细开关（主机全局），提供快捷预设、上下文 token 估算
 // 以及与内置 kettu-* 技能的联动状态展示，同时保留按智能体整服总开关。
 
@@ -37,8 +37,8 @@ import {
   isBuiltinToolDisabled,
   matchBuiltinPreset,
   type BuiltinMcpPresetId,
-  type KettuBuiltinGroup,
-} from '@shared/kettu-builtin'
+  type TuttiBuiltinGroup,
+} from '@shared/tutti-builtin'
 import type { BuiltinSkill } from '@shared/marketplace'
 import { tokensOf } from '@shared/mcp-insight'
 import { Icon } from '@renderer/components/affect/app-shell'
@@ -91,7 +91,7 @@ const GROUPS: { id: McpToolGroup; icon: IconSvgElement }[] = [
 ]
 
 // 避免缺省配置时 selector 每次返回新数组引用，触发 React 无限重渲染。
-const EMPTY_GROUPS: readonly KettuBuiltinGroup[] = []
+const EMPTY_GROUPS: readonly TuttiBuiltinGroup[] = []
 const EMPTY_STRINGS: readonly string[] = []
 
 type GroupFilter = 'all' | 'on' | 'off'
@@ -126,13 +126,13 @@ export function BuiltinServerPage({ back }: { tab: MarketplaceTab; back: () => v
   const [version, setVersion] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<GroupFilter>('all')
-  const [initialFocus] = useState<KettuBuiltinGroup | null>(() => takePendingBuiltinFocusGroup())
+  const [initialFocus] = useState<TuttiBuiltinGroup | null>(() => takePendingBuiltinFocusGroup())
   const [expanded, setExpanded] = useState<Set<McpToolGroup>>(() => {
     const initial = new Set<McpToolGroup>()
     if (initialFocus) initial.add(initialFocus)
     return initial
   })
-  const [focusedGroup, setFocusedGroup] = useState<KettuBuiltinGroup | null>(initialFocus)
+  const [focusedGroup, setFocusedGroup] = useState<TuttiBuiltinGroup | null>(initialFocus)
 
   useEffect(() => {
     void load()
@@ -176,7 +176,7 @@ export function BuiltinServerPage({ back }: { tab: MarketplaceTab; back: () => v
     const locked: McpToolSummary[] = []
     const manageable: BuiltinToolRowState[] = []
     const buckets = new Map<McpToolGroup, BuiltinToolRowState[]>()
-    const available = new Set<KettuBuiltinGroup>()
+    const available = new Set<TuttiBuiltinGroup>()
 
     for (const tool of all) {
       if (tool.locked) {
@@ -479,7 +479,7 @@ function BuiltinSkillsSection({
   disabledGroups,
   disabledBuiltinSkills,
 }: {
-  disabledGroups: readonly KettuBuiltinGroup[]
+  disabledGroups: readonly TuttiBuiltinGroup[]
   disabledBuiltinSkills: readonly string[]
 }) {
   const { t } = useTranslation('marketplace')

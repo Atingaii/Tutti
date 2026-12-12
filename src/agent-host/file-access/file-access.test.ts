@@ -93,7 +93,7 @@ describe('protected-location and EPERM classifier', () => {
       crumbs: ['msg'],
     })
 
-    // Kettu's own containers are never flagged as other apps' protected locations.
+    // Tutti's own containers are never flagged as other apps' protected locations.
     expect(
       classifyProtectedPath(`${HOME}/Library/Containers/sh.kettu.app/Data/a.txt`, HOME),
     ).toBeNull()
@@ -456,7 +456,7 @@ describe('session attachment copy confinement and size limits', () => {
   let tmpRoot = ''
 
   beforeEach(async () => {
-    tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'kettu-fa-copy-'))
+    tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'tutti-fa-copy-'))
   })
 
   afterEach(async () => {
@@ -562,7 +562,7 @@ describe('Full Disk Access probe and reopen manifest', () => {
   let tmpRoot = ''
 
   beforeEach(async () => {
-    tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'kettu-fa-reopen-'))
+    tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'tutti-fa-reopen-'))
   })
 
   afterEach(async () => {

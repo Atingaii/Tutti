@@ -1,4 +1,4 @@
-// Calls of Kettu's own tools among an ACP agent's tool calls. Each agent names an MCP tool its own
+// Calls of Tutti's own tools among an ACP agent's tool calls. Each agent names an MCP tool its own
 // way, read from the name and version it gives in `initialize`; an agent not listed, or before the
 // version read, keeps every row. The plan, the drafted report and memory writes show no row, as
 // Claude Code's do, since the host shows them itself; a memory write that failed keeps its row.
@@ -60,7 +60,7 @@ function record(value: unknown): Record<string, unknown> | null {
 const ended = (status: acp.ToolCallUpdate['status']): boolean =>
   status === 'completed' || status === 'failed'
 
-/** Kettu's tool a call runs, in a naming of one tool per call; null for any other call. */
+/** Tutti's tool a call runs, in a naming of one tool per call; null for any other call. */
 function ownTool(call: acp.ToolCallUpdate, naming: 'claude' | 'agy'): string | null {
   if (naming === 'agy') return agyOwnKettuToolName(call)
   const name = call.title
@@ -76,7 +76,7 @@ function directVerdict(call: acp.ToolCallUpdate, naming: 'claude' | 'agy'): Verd
   return call.status === 'failed' && isRowWhenFailed(SERVICE_NAME, tool) ? 'row' : 'none'
 }
 
-/** Whether code calls tools only as `tools.<server>.<tool>`, and only Kettu's rowless ones. */
+/** Whether code calls tools only as `tools.<server>.<tool>`, and only Tutti's rowless ones. */
 export function callsOnlyRowless(code: string): boolean {
   let calls = 0
   for (const [, server, tool] of code.matchAll(TOOL_REFERENCE)) {
@@ -113,7 +113,7 @@ function codeVerdict(call: acp.ToolCallUpdate): Verdict {
   return endedRowless(call) ? 'none' : 'row'
 }
 
-/** A row's call: agy's call of Kettu's tool under Claude Code's name for it, not "Run <name>". */
+/** A row's call: agy's call of Tutti's tool under Claude Code's name for it, not "Run <name>". */
 function titled<T extends acp.ToolCallUpdate>(call: T, naming: McpNaming): T {
   if (naming !== 'agy') return call
   const tool = ownTool(call, naming)
@@ -135,7 +135,7 @@ function release<T extends acp.ToolCallUpdate>(ctx: MapperContext, update: T): T
 }
 
 /**
- * The update the mapper reads for a tool call, or null while it shows no row. A call of Kettu's
+ * The update the mapper reads for a tool call, or null while it shows no row. A call of Tutti's
  * that may show none is held until it ends, then shows only if it must, with what its updates said.
  */
 export function ownCall<T extends acp.ToolCallUpdate>(

@@ -141,7 +141,7 @@ async function setup(
   extra: Partial<HostedContext> = {},
   connectionOptions?: ClaudeConnectionOptions,
 ) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-claude-sdk-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-claude-sdk-'))
   dirs.push(dir)
   const entry = path.join(dir, 'sdk.mjs')
   await writeFile(path.join(dir, 'package.json'), JSON.stringify({ version: '0.3.314' }))
@@ -406,7 +406,7 @@ describe('the Claude Agent SDK driver', () => {
     expect(sdk.queries).toEqual([])
   })
 
-  it("appends Kettu's memory to the system prompt and turns Claude Code's own memory off", async () => {
+  it("appends Tutti's memory to the system prompt and turns Claude Code's own memory off", async () => {
     const { sdk, connection } = await setup()
     const memory = { text: 'Memory index.' }
     const kettu = {
@@ -438,7 +438,7 @@ describe('the Claude Agent SDK driver', () => {
       preset: 'claude_code',
       append: 'Only memory.',
     })
-    // A page's question starts with no prompt of Kettu's at all.
+    // A page's question starts with no prompt of Tutti's at all.
     await connection.newSession('/repo', { hidden: 'sample', memory })
     expect(sdk.last.options.systemPrompt).toEqual({ type: 'preset', preset: 'claude_code' })
 
@@ -495,7 +495,7 @@ describe('the Claude Agent SDK driver', () => {
     expect(sdk.last.options.systemPrompt).toEqual({ type: 'preset', preset: 'claude_code', append })
     await connection.forkSession(opened.sessionId, '/repo', options)
     expect(sdk.last.options.systemPrompt).toEqual({ type: 'preset', preset: 'claude_code', append })
-    // With nothing else of Kettu's, the role stands alone; a page's question gets none.
+    // With nothing else of Tutti's, the role stands alone; a page's question gets none.
     await connection.newSession('/repo', { role })
     expect(sdk.last.options.systemPrompt).toEqual({
       type: 'preset',
@@ -789,7 +789,7 @@ describe('the Claude Agent SDK driver', () => {
   })
 
   async function repoWithServers(): Promise<string> {
-    const repo = await mkdtemp(path.join(os.tmpdir(), 'kettu-claude-repo-'))
+    const repo = await mkdtemp(path.join(os.tmpdir(), 'tutti-claude-repo-'))
     dirs.push(repo)
     await writeFile(
       path.join(repo, '.mcp.json'),
@@ -805,7 +805,7 @@ describe('the Claude Agent SDK driver', () => {
     const repo = await repoWithServers()
     await connection.newSession(repo, {})
     expect(sdk.last.flagSettings).toEqual({ disabledMcpjsonServers: ['db', 'web'] })
-    // The user allowed it, so Kettu runs it and hands it under its own name instead.
+    // The user allowed it, so Tutti runs it and hands it under its own name instead.
     await connection.newSession(repo, {
       mcpServers: [
         {
@@ -837,7 +837,7 @@ describe('the Claude Agent SDK driver', () => {
     expect(sdk.last.flagSettings).toMatchObject({ disabledMcpjsonServers: ['db', 'web'] })
   })
 
-  it('suppresses a .mcp.json alias listed in replaces without denying Kettu servers', async () => {
+  it('suppresses a .mcp.json alias listed in replaces without denying Tutti servers', async () => {
     const { sdk, connection } = await setup()
     const repo = await repoWithServers()
     await connection.newSession(repo, {
@@ -910,7 +910,7 @@ describe('the Claude Agent SDK driver', () => {
     allowed = true
     await connection.newSession('/repo', { projectHooks: gate })
     expect(sdk.last.flagSettings).toBeUndefined()
-    // Kettu's own hidden sessions ask nobody and run none.
+    // Tutti's own hidden sessions ask nobody and run none.
     await connection.newSession('/repo', { projectHooks: gate, hidden: 'options' })
     expect(sdk.last.flagSettings).toMatchObject({ disableAllHooks: true })
     expect(asked).toHaveLength(2)
@@ -1040,7 +1040,7 @@ describe('the Claude Agent SDK driver', () => {
     },
   ]
   // Each key as it would be without the repository: the user's settings, then the environment
-  // Kettu starts Claude Code with, else empty.
+  // Tutti starts Claude Code with, else empty.
   const heldEnv = {
     disableAllHooks: true,
     env: {
@@ -2126,7 +2126,7 @@ describe('a turn', () => {
     expect(s.signInEnds).toHaveLength(1)
   })
 
-  it('steers a running turn, and leaves a message with no turn to Kettu', async () => {
+  it('steers a running turn, and leaves a message with no turn to Tutti', async () => {
     expect(await s.connection.steer(sessionId, [{ type: 'text', text: 'also' }])).toBe(
       'promptRequired',
     )
@@ -2301,7 +2301,7 @@ describe('a turn', () => {
     })
     await fire(null, 'command')
     expect(model(target.thread.session.config)?.value).toBe('default')
-    // Kettu's own setModel sets the choice itself, and a fallback is not the user's choice.
+    // Tutti's own setModel sets the choice itself, and a fallback is not the user's choice.
     await fire('opus', 'sdk')
     await fire('opus', 'auto')
     expect(model(target.thread.session.config)?.value).toBe('default')
@@ -2843,7 +2843,7 @@ describe('terminal-only commands', () => {
   }
 
   it('leaves out, before a turn of its own, what a turn of the same version named', async () => {
-    const kettuDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-claude-dir-'))
+    const kettuDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-claude-dir-'))
     dirs.push(kettuDir)
     const s = await setup({}, {}, { kettuDir })
     const first = await opened(s, '2.1.327')
@@ -3202,7 +3202,7 @@ describe('effort at its default', () => {
     expect(effort(config)).toBeUndefined()
 
     // Populating AgentOptionsStore clears stale noLevels and feeds list_agents (`offered`) and `pickedValues`.
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-claude-options-'))
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-claude-options-'))
     dirs.push(dir)
     const store = new AgentOptionsStore({
       file: agentOptionsFile(dir, () => {}),
@@ -4457,7 +4457,7 @@ describe('sessions', () => {
   })
 
   it('cuts a session for an edit with a fork that ends before the prompt', async () => {
-    const config = await mkdtemp(path.join(os.tmpdir(), 'kettu-claude-rewind-'))
+    const config = await mkdtemp(path.join(os.tmpdir(), 'tutti-claude-rewind-'))
     dirs.push(config)
     const s = await setup({ CLAUDE_CONFIG_DIR: config })
     const folder = path.join(config, 'projects', '-repo')
@@ -4537,7 +4537,7 @@ describe('sessions', () => {
   })
 
   it('returns forked prompt ref mappings from forkSession when transcripts exist', async () => {
-    const config = await mkdtemp(path.join(os.tmpdir(), 'kettu-claude-fork-refs-'))
+    const config = await mkdtemp(path.join(os.tmpdir(), 'tutti-claude-fork-refs-'))
     dirs.push(config)
     const s = await setup({ CLAUDE_CONFIG_DIR: config })
     const folder = path.join(config, 'projects', '-repo')
@@ -4585,7 +4585,7 @@ describe('sessions', () => {
   })
 
   it('resolves multi-level fork ancestor refs and image-only prompts during rewindSession', async () => {
-    const config = await mkdtemp(path.join(os.tmpdir(), 'kettu-claude-fork-img-'))
+    const config = await mkdtemp(path.join(os.tmpdir(), 'tutti-claude-fork-img-'))
     dirs.push(config)
     const s = await setup({ CLAUDE_CONFIG_DIR: config })
     const folder = path.join(config, 'projects', '-repo')
@@ -6145,7 +6145,7 @@ describe('the connection', () => {
   })
 
   it('classifies auth status fallback as gateway when user settings.json configures ANTHROPIC_AUTH_TOKEN', async () => {
-    const configDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-claude-cfg-'))
+    const configDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-claude-cfg-'))
     dirs.push(configDir)
     await writeFile(
       path.join(configDir, 'settings.json'),
@@ -6192,7 +6192,7 @@ describe('the connection', () => {
   })
 
   it('prefers third-party gateway configured in settings.local.json over stale SDK account info', async () => {
-    const configDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-claude-local-cfg-'))
+    const configDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-claude-local-cfg-'))
     dirs.push(configDir)
     await writeFile(
       path.join(configDir, 'settings.local.json'),
@@ -6217,7 +6217,7 @@ describe('the connection', () => {
   })
 
   it('classifies signed-out auth status fallback as gateway when only a custom ANTHROPIC_BASE_URL is configured', async () => {
-    const configDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-claude-url-cfg-'))
+    const configDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-claude-url-cfg-'))
     dirs.push(configDir)
     await writeFile(
       path.join(configDir, 'settings.json'),

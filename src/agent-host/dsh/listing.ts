@@ -1,6 +1,6 @@
 // The models DeepSeek Harness offers, as it lists them itself. Its SDK wire lists none, but its ACP
 // mode gives a new session every route's models, and the chosen model's reasoning levels, from the
-// service its own pickers read. Kettu asks it in a process of its own that is never prompted, and
+// service its own pickers read. Tutti asks it in a process of its own that is never prompted, and
 // whose session is kept out of the user's dsh home, so its menu shows what dsh's would.
 
 import type { ChildProcess } from 'node:child_process'

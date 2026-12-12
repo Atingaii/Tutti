@@ -68,14 +68,14 @@ export function WorkflowMenu({
                 <button
                   type="button"
                   aria-label={t('newSession.workflow.label')}
-                  className="ui-as-tray-link kettu-tray-link--workflow"
+                  className="ui-as-tray-link tutti-tray-link--workflow"
                 />
               }
             />
           }
         >
           <Glyph icon={chosen ? WORKFLOW_ICON : Message01Icon} size={13} />
-          <span className="kettu-tray-link__text">
+          <span className="tutti-tray-link__text">
             {chosen ? workflowName(chosen) : t('newSession.workflow.chat')}
           </span>
         </HoverCardTrigger>
@@ -183,10 +183,10 @@ export function TaskWorktreeTag({ base }: { base: string | null }) {
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<span className="ui-as-tray-link kettu-tray-link--branch" data-static="" />}
+        render={<span className="ui-as-tray-link tutti-tray-link--branch" data-static="" />}
       >
         <Glyph icon={WORKTREE_ICON} size={13} />
-        <span className="kettu-tray-link__text">
+        <span className="tutti-tray-link__text">
           {base ? (
             <Trans
               t={t}

@@ -4,7 +4,7 @@
 import { useId, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { displayTitle, specInputs, type MarketServer, type MarketSkill } from '@shared/marketplace'
-import type { InstalledKettuPlugin } from '@shared/plugins'
+import type { InstalledTuttiPlugin } from '@shared/plugins'
 import { TextField } from '@renderer/components/affect/text-field'
 import {
   AlertDialog,
@@ -133,7 +133,7 @@ function KeysForm({ server, onDone }: { server: MarketServer; onDone: () => void
           />
         ))}
         {error && (
-          <p role="alert" className="kettu-sd__error" data-selectable="">
+          <p role="alert" className="tutti-sd__error" data-selectable="">
             {t('dialogs.keys.failed', { error })}
           </p>
         )}
@@ -195,14 +195,14 @@ export function SkillAgentsDialog({
   )
 }
 
-/** Which agents a plugin's tools go to on Kettu's MCP service. */
+/** Which agents a plugin's tools go to on Tutti's MCP service. */
 export function PluginToolAgentsDialog({
   plugin,
   name,
   open,
   onOpenChange,
 }: {
-  plugin: InstalledKettuPlugin
+  plugin: InstalledTuttiPlugin
   name: string
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -474,7 +474,7 @@ function AddSkillForm({ onDone }: { onDone: () => void }) {
             onChange={(event) => setUrl(event.target.value)}
           />
         </SettingsField>
-        <div className="kettu-sd__field">
+        <div className="tutti-sd__field">
           <span className="k-mkt-values__label">{t('install.useIn')}</span>
           <AgentPicker value={agents} onChange={setAgents} label={t('install.useIn')} forSkills />
         </div>

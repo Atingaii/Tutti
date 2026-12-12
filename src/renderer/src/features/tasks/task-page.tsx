@@ -535,7 +535,7 @@ function EndedText({ task, merged }: { task: TaskSummary; merged: boolean }) {
 }
 
 /**
- * Adds a note to the task: Kettu hands it to the steps at work and to every step after them, and
+ * Adds a note to the task: Tutti hands it to the steps at work and to every step after them, and
  * it moves nothing. An ended task takes no more.
  */
 function NotesComposer({
@@ -577,7 +577,7 @@ function NotesComposer({
           {error}
         </p>
       )}
-      <div className="kettu-composer">
+      <div className="tutti-composer">
         <ChatComposer
           approvalModes={[]}
           addSections={[]}
@@ -607,7 +607,7 @@ function NotesComposer({
           send={
             <button
               type="button"
-              className="ui-ccc__send kettu-send"
+              className="ui-ccc__send tutti-send"
               aria-label={t('composer.send')}
               title={t('composer.send')}
               disabled={off || sending || !text.trim()}
@@ -624,9 +624,9 @@ function NotesComposer({
             useRecording: tc('controls.useRecording'),
           }}
           foot={
-            <div className="ui-as-composer__tray kettu-tray">
+            <div className="ui-as-composer__tray tutti-tray">
               <TrayStyles />
-              <span className="kettu-tray__group">
+              <span className="tutti-tray__group">
                 {task.branch && (
                   <span className="ui-as-tray-link pointer-events-none">
                     <Glyph icon={GitBranchIcon} size={13} />
@@ -634,7 +634,7 @@ function NotesComposer({
                   </span>
                 )}
               </span>
-              <span className="kettu-tray__group ml-auto">
+              <span className="tutti-tray__group ml-auto">
                 <span className="truncate px-1.5 text-hint text-(--shell-faint)">
                   {t('composer.noAdvance')}
                 </span>

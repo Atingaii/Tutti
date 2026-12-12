@@ -1,4 +1,4 @@
-// Settings › Account: the Kettu account this computer signs in to through the system browser, or
+// Settings › Account: the Tutti account this computer signs in to through the system browser, or
 // the hosted web client in this browser.
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -189,7 +189,7 @@ function SignedInRow({ status, onSignOut }: { status: SignedIn; onSignOut: () =>
       >
         {t('account.signOut')}
       </SetButton>
-      {window.kettu.account.signOutAndClear && <SignOutAndClear />}
+      {window.tutti.account.signOutAndClear && <SignOutAndClear />}
     </RowFrame>
   )
 }
@@ -204,7 +204,7 @@ function SignOutAndClear() {
     setBusy(true)
     setError(null)
     try {
-      await window.kettu.account.signOutAndClear?.()
+      await window.tutti.account.signOutAndClear?.()
     } catch (e) {
       setError(errorMessage(e))
       setBusy(false)

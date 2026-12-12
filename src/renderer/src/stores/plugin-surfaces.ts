@@ -4,7 +4,7 @@ import type { PluginActionDecl, PluginViewDecl } from '@shared/plugin-views'
 import {
   missingSettings,
   pluginViewRevision,
-  type InstalledKettuPlugin,
+  type InstalledTuttiPlugin,
   type PluginSetting,
   type PluginTexts,
 } from '@shared/plugins'
@@ -58,7 +58,7 @@ export const usePluginSurfacesStore = create<PluginSurfacesStore>()(() => ({ byH
 const keyOf = (hostId: string | null): string => hostId ?? ''
 
 /** The plugins of a host that are on and have panes or Search actions. */
-export function surfacesOf(plugins: readonly InstalledKettuPlugin[]): PluginSurface[] {
+export function surfacesOf(plugins: readonly InstalledTuttiPlugin[]): PluginSurface[] {
   return plugins.flatMap((plugin): PluginSurface[] => {
     const { contents } = plugin
     if (!plugin.enabled || !contents.script) return []
@@ -81,7 +81,7 @@ export function surfacesOf(plugins: readonly InstalledKettuPlugin[]): PluginSurf
   })
 }
 
-function settingsOf(plugins: readonly InstalledKettuPlugin[]): PluginSettingsSurface[] {
+function settingsOf(plugins: readonly InstalledTuttiPlugin[]): PluginSettingsSurface[] {
   return plugins
     .filter((plugin) => plugin.contents.settings.length > 0)
     .map(({ id, contents }) => ({

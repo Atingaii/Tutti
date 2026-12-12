@@ -93,7 +93,7 @@ export function SwarmPostRichBody({
 
 /**
  * Swarm 共享消息板动态流视图：
- * 支持多频道筛选、关键词搜索、成员过滤、Kettu 蓝自动跟随开关、「新消息」分割线、
+ * 支持多频道筛选、关键词搜索、成员过滤、Tutti 蓝自动跟随开关、「新消息」分割线、
  * `#seq` 锚点定位闪烁高亮，以及宽屏放大下的左右双栏详览布局。
  */
 export function SwarmBoardView({

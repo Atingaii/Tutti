@@ -13,7 +13,7 @@ export function isFileAccessToolName(name: string): boolean {
 /** How long `request_file_access` waits for the user before returning `declined`. */
 export const FILE_ACCESS_WAIT_MS = 5 * 60_000
 
-/** How often Kettu probes Full Disk Access from a fresh child process while waiting. */
+/** How often Tutti probes Full Disk Access from a fresh child process while waiting. */
 export const FILE_ACCESS_POLL_MS = 1_500
 
 /** Maximum paths accepted in one `request_file_access` call. */

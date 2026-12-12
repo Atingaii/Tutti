@@ -814,7 +814,7 @@ function SessionList({
 }
 
 /**
- * A listed session. Only one that can be imported has a checkbox; one already in Kettu and one a
+ * A listed session. Only one that can be imported has a checkbox; one already in Tutti and one a
  * terminal still has open show a quiet mark in its place.
  */
 function SessionRow({

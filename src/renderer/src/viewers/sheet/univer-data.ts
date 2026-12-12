@@ -1,5 +1,5 @@
 // A workbook in `workbook.json` as the grid's own data, and the grid's data back as a workbook,
-// so what the user edits in the grid is saved in Kettu's format.
+// so what the user edits in the grid is saved in Tutti's format.
 
 import {
   BooleanNumber,

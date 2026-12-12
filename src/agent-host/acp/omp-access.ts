@@ -1,10 +1,10 @@
-// Kettu-managed permission modes and deterministic host-side approval policy for OMP (`omp acp`).
+// Tutti-managed permission modes and deterministic host-side approval policy for OMP (`omp acp`).
 //
 // Upstream `omp acp` exposes only `default` and `plan` modes while gating `bash`, `delete`,
-// `move`, and destructive `edit` calls via ACP `session/request_permission`. Kettu adds `auto`
+// `move`, and destructive `edit` calls via ACP `session/request_permission`. Tutti adds `auto`
 // (default for interactive sessions) and `full-access` in-process with zero restarts:
 // - `default`: forwards every OMP permission request to the user.
-// - `auto`: auto-approves safe shell commands via Kettu's deterministic command risk analyzer,
+// - `auto`: auto-approves safe shell commands via Tutti's deterministic command risk analyzer,
 //   while prompting with risk badges, reasons, and fine-grained session prefix grants on risky
 //   commands and destructive file operations.
 // - `plan`: drives OMP's native read-only planning mode (`session/set_mode("plan")`).
@@ -43,7 +43,7 @@ export const OMP_AUTO_MODE = 'auto'
 export const OMP_PLAN_MODE = 'plan'
 export const OMP_FULL_ACCESS_MODE = 'full-access'
 
-/** Kettu-managed permission modes for OMP, ordered to match Kettu's mode menu. */
+/** Tutti-managed permission modes for OMP, ordered to match Tutti's mode menu. */
 export const OMP_MODES = [
   OMP_DEFAULT_MODE,
   OMP_AUTO_MODE,
@@ -70,7 +70,7 @@ export function isOmpMode(value: string): value is OmpMode {
 
 /**
  * Returns true if an upstream OMP release natively advertises a Full access mode option over ACP,
- * in which case Kettu defers mode synthesis to upstream.
+ * in which case Tutti defers mode synthesis to upstream.
  */
 export function hasNativeOmpFullMode(config: readonly ConfigOption[]): boolean {
   return config.some(
@@ -91,7 +91,7 @@ export function supportsOmpPlanMode(config: readonly ConfigOption[]): boolean {
   )
 }
 
-/** Builds Kettu's managed `mode` config option for OMP. */
+/** Builds Tutti's managed `mode` config option for OMP. */
 export function ompModeOption(current: OmpMode, supportsPlan = true): ConfigOption {
   const offered = supportsPlan ? OMP_MODES : OMP_MODES.filter((mode) => mode !== OMP_PLAN_MODE)
   return {
@@ -129,7 +129,7 @@ export function withOmpMode(
 }
 
 /**
- * Returns true if `option` is Kettu's managed OMP permission mode select (either the 4-mode set
+ * Returns true if `option` is Tutti's managed OMP permission mode select (either the 4-mode set
  * with `plan` or the 3-mode set without `plan`), as opposed to an upstream native mode list.
  */
 export function isManagedOmpModeOption(option: ConfigOption): boolean {
@@ -147,7 +147,7 @@ export function isManagedOmpModeOption(option: ConfigOption): boolean {
 }
 
 /**
- * Maps a persisted or legacy OMP permission mode value to a Kettu-managed `OmpMode`:
+ * Maps a persisted or legacy OMP permission mode value to a Tutti-managed `OmpMode`:
  * preserves valid recorded modes (`default`, `auto`, `plan`, `full-access`), maps known legacy
  * aliases (e.g. `bypassPermissions`, `yolo`, `always-approve`, `ask`, `read-only`), falls back to
  * `default` for unrecognized non-empty values so permissions never silently widen, and uses
@@ -191,7 +191,7 @@ function legacyOmpModeValue(legacy: unknown): unknown {
  * without spawning `omp acp`:
  * - Keeps empty configs empty so attach-time `record.config` fallback continues to work.
  * - Defers to upstream when a future OMP release natively advertises a non-managed Full access mode.
- * - Upgrades pre-v0.1.61 2-option English snapshots and re-localizes Kettu-managed mode options
+ * - Upgrades pre-v0.1.61 2-option English snapshots and re-localizes Tutti-managed mode options
  *   into the current host UI language while preserving the session's recorded mode value.
  */
 export function restoreOmpConfig(
@@ -300,7 +300,7 @@ function matchesCommandGrant(
 }
 
 /**
- * Evaluates one OMP ACP `session/request_permission` call against Kettu's active permission mode.
+ * Evaluates one OMP ACP `session/request_permission` call against Tutti's active permission mode.
  */
 export function evaluateOmpPermission(
   toolCall: acp.ToolCallUpdate,
@@ -367,10 +367,10 @@ export function evaluateOmpPermission(
 }
 
 /**
- * Shapes OMP's ACP permission options for Kettu's permission card:
- * - Drops OMP's process-sticky `allow_always` / `reject_always` options so Kettu's mode switcher
+ * Shapes OMP's ACP permission options for Tutti's permission card:
+ * - Drops OMP's process-sticky `allow_always` / `reject_always` options so Tutti's mode switcher
  *   remains authoritative and reversible without restarting OMP.
- * - Inserts Kettu's fine-grained session prefix grant option when `decision.sessionGrant` applies.
+ * - Inserts Tutti's fine-grained session prefix grant option when `decision.sessionGrant` applies.
  */
 export function ompPermissionOptions(
   acpOptions: readonly acp.PermissionOption[],

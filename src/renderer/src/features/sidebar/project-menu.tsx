@@ -214,7 +214,7 @@ export function ProjectMenuItems({
           <DropdownMenuItem
             key={item}
             disabled={disabled}
-            onClick={() => void window.kettu.shell.showItem(project.path)}
+            onClick={() => void window.tutti.shell.showItem(project.path)}
           >
             <MenuGlyph icon={FolderOpenIcon} />
             {t('project.menu.showIn', { name: fileManagerName() })}

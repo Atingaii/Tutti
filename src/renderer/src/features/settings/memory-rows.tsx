@@ -26,7 +26,7 @@ import {
   SettingsField,
 } from './settings-dialog'
 
-/** The switch: on, Kettu hands every agent its memory; off, each harness keeps its own. */
+/** The switch: on, Tutti hands every agent its memory; off, each harness keeps its own. */
 export function MemorySwitch({ enabled }: { enabled: boolean }) {
   const { t } = useTranslation('settings')
   const { request } = useHostScope()
@@ -363,13 +363,13 @@ function ImportBody({
             </div>
           )
         ) : total === 0 ? (
-          <p className="kettu-sd__text">{t('memory.import.nothing')}</p>
+          <p className="tutti-sd__text">{t('memory.import.nothing')}</p>
         ) : (
           <>
             <SettingsField label={t('memory.import.sources')}>
-              <ul className="kettu-sd__list">
+              <ul className="tutti-sd__list">
                 {scan.sources.map((source) => (
-                  <li key={`${source.agentId}\n${source.project}`} className="kettu-sd__row">
+                  <li key={`${source.agentId}\n${source.project}`} className="tutti-sd__row">
                     <AgentMark agent={source.agentId} size={16} />
                     <span className="ui-sg-label">
                       <b>
@@ -391,9 +391,9 @@ function ImportBody({
                 label={t('memory.import.aboutYou')}
                 hint={t('memory.import.aboutYouHint')}
               >
-                <ul className="kettu-sd__list">
+                <ul className="tutti-sd__list">
                   {aboutUser.map((entry) => (
-                    <li key={entry.key} className="kettu-sd__row">
+                    <li key={entry.key} className="tutti-sd__row">
                       <span className="ui-sg-label">
                         <b>{entry.title}</b>
                         {entry.description && <small>{entry.description}</small>}

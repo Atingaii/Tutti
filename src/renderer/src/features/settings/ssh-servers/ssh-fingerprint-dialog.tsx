@@ -1,6 +1,6 @@
 // Batch SSH host-key verification and fingerprint trust dialog.
 // Separates first-time unverified keys (selectable to trust) from changed keys (red alert with
-// explicit replacement confirmation), and shows Kettu's 3x3 TurnDots while probing.
+// explicit replacement confirmation), and shows Tutti's 3x3 TurnDots while probing.
 
 import { useMemo, useState } from 'react'
 import {

@@ -1,5 +1,5 @@
-// The parts of DeepSeek Harness's SDK wire (`dsh --profile sdk`, @deepseek-ai/dsh 0.2.2) that Kettu
-// reads and sends, written from its sources since Kettu depends on none of its packages. Every
+// The parts of DeepSeek Harness's SDK wire (`dsh --profile sdk`, @deepseek-ai/dsh 0.2.2) that Tutti
+// reads and sends, written from its sources since Tutti depends on none of its packages. Every
 // session event the runtime logs reaches the client; unknown types are read as nothing.
 
 export type JsonValue =
@@ -108,7 +108,7 @@ export interface TodoItem {
   status: 'pending' | 'in_progress' | 'completed'
 }
 
-/** The events Kettu reads, by type; each arrives in the envelope below. */
+/** The events Tutti reads, by type; each arrives in the envelope below. */
 export interface EventData {
   'turn/start': { turn: number }
   'turn/end': { turn: number; reason: TurnEndReason }

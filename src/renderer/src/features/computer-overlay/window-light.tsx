@@ -4,7 +4,7 @@ import { ControlPointer } from '@renderer/components/control/control-pointer'
 import { SurfaceLight } from '@renderer/components/control/surface-light'
 
 /** The real window's corner: macOS draws its windows rounder than Windows and Linux do. */
-const RADIUS = window.kettu.platform === 'darwin' ? 14 : 8
+const RADIUS = window.tutti.platform === 'darwin' ? 14 : 8
 
 /**
  * The light and the agent's pointer around the real window, in a window that lets every click

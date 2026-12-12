@@ -1,6 +1,6 @@
 // What a plugin's script answers for a mention source and for a link, checked and cut to the
 // format's limits before any window or agent sees it. A shape that does not fit is refused with the
-// path of the field; a field this Kettu does not know is dropped.
+// path of the field; a field this Tutti does not know is dropped.
 
 import {
   isPluginLinkCardTemplate,

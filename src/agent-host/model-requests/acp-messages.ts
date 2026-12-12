@@ -1,4 +1,4 @@
-// The JSON-RPC messages Kettu exchanged with each ACP session since the host started, for the
+// The JSON-RPC messages Tutti exchanged with each ACP session since the host started, for the
 // Requests pane. ACP reports turns rather than the agent's requests to its model, and no record
 // of the session outside the agent, so these stay in memory, bounded, and are never written out.
 
@@ -249,7 +249,7 @@ const textOf = (content: unknown): string =>
     .map((block) => str(obj(block)?.text) ?? '')
     .join(' ')
 
-/** The user's own words of a prompt, without what Kettu adds ahead of them in its own tags. */
+/** The user's own words of a prompt, without what Tutti adds ahead of them in its own tags. */
 export function withoutKettu(text: string): string {
   return text.replace(/<(kettu-[\w-]+)>[\s\S]*?<\/\1>/g, ' ').trim()
 }
@@ -301,7 +301,7 @@ function grouped(messages: StoredMessage[]): RequestPart[] {
   return [...groups.values()].map((g) => g.part)
 }
 
-/** A session's turns: each `session/prompt` Kettu sent, up to the v1 answer or v2 idle `state_update`. */
+/** A session's turns: each `session/prompt` Tutti sent, up to the v1 answer or v2 idle `state_update`. */
 export function acpTurns(messages: readonly StoredMessage[]): RequestTurn[] {
   const turns: RequestTurn[] = []
   let current: {

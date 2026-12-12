@@ -1,4 +1,4 @@
-// Reporting a listing of the Kettu Marketplace: a short message about it, which sends nothing else.
+// Reporting a listing of the Tutti Marketplace: a short message about it, which sends nothing else.
 
 import { useId, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -21,7 +21,7 @@ import { reportCommunity } from './actions'
 // The most a report says, as the service takes it.
 const REPORT_CHARS = 2000
 
-/** A short message about the listing to the Kettu Marketplace, which sends nothing else. */
+/** A short message about the listing to the Tutti Marketplace, which sends nothing else. */
 export function ReportDialog({
   listing,
   open,

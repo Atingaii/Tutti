@@ -69,7 +69,7 @@ export interface PairOptions {
   relayWarning?: string | null
   /** Also subscribe to live same-account discovery requests so Connect taps can be approved here. */
   watchDiscovery?: boolean
-  /** Whether this computer is currently reachable through the Kettu account discovery list. */
+  /** Whether this computer is currently reachable through the Tutti account discovery list. */
   discoverable?: boolean
   /** Best-effort helper to mint an 8-character short code for the pairing link. */
   createShortCode?: (link: string, expiresAt: number) => Promise<string | null>
@@ -124,7 +124,7 @@ export function browserText(
   let text = ''
   if (hostedLink) {
     text +=
-      'Or open this link in a browser on any network (HTTPS, signed in to your Kettu account):\n\n' +
+      'Or open this link in a browser on any network (HTTPS, signed in to your Tutti account):\n\n' +
       `  ${hostedLink}\n\n`
   }
   if (relayLink) {
@@ -267,26 +267,26 @@ export function pairDevice(
     ): void => {
       const payload = parsePairingLink(pairing.link)
       const shortCodeBlock = mintedShortCode
-        ? 'Short pairing code (enter in Kettu on iPhone, iPad, Android, HarmonyOS, or Desktop):\n\n' +
+        ? 'Short pairing code (enter in Tutti on iPhone, iPad, Android, HarmonyOS, or Desktop):\n\n' +
           `  ${mintedShortCode}\n\n`
         : ''
       const appBlock = noQr
         ? mintedShortCode
-          ? `Or paste this pairing link in Kettu:\n\n  ${pairing.link}\n\n`
-          : `Paste this pairing link in Kettu on your phone or another computer (Settings › Computers › Add computer…):\n\n  ${pairing.link}\n\n`
+          ? `Or paste this pairing link in Tutti:\n\n  ${pairing.link}\n\n`
+          : `Paste this pairing link in Tutti on your phone or another computer (Settings › Computers › Add computer…):\n\n  ${pairing.link}\n\n`
         : `${terminalQr(pairing.link)}\n\n` +
           shortCodeBlock +
           (mintedShortCode
-            ? 'Scan the QR code with Kettu on iPhone, iPad, Android, or HarmonyOS, enter the short code\n' +
+            ? 'Scan the QR code with Tutti on iPhone, iPad, Android, or HarmonyOS, enter the short code\n' +
               `above, or paste this pairing link:\n\n  ${pairing.link}\n\n`
-            : 'Scan it with Kettu on iPhone, iPad, Android, or HarmonyOS. Or paste this link in the app\n' +
+            : 'Scan it with Tutti on iPhone, iPad, Android, or HarmonyOS. Or paste this link in the app\n' +
               `or another computer's Settings › Computers › Add computer…:\n\n  ${pairing.link}\n\n`)
       const discoveryBlock =
         watchDiscovery && discoverable
           ? yes
-            ? 'If your phone is signed in to the same Kettu account, you can also tap Connect there —\n' +
+            ? 'If your phone is signed in to the same Tutti account, you can also tap Connect there —\n' +
               'this terminal will automatically approve it because --yes is set.\n\n'
-            : 'If your phone is signed in to the same Kettu account, you can also tap Connect there —\n' +
+            : 'If your phone is signed in to the same Tutti account, you can also tap Connect there —\n' +
               'this terminal will show the 6-digit code and let you approve it here.\n\n'
           : ''
       const autoApproveBlock = yes
@@ -399,14 +399,14 @@ export function pairDevice(
           // 显式指定 -y / --yes 时跳过终端询问，采用规范化默认名称自动批准同账号发现请求。
           name = defaultName
           terminal.write(
-            `\n${label} on your Kettu account asks to be added.\n` +
+            `\n${label} on your Tutti account asks to be added.\n` +
               `Verification code: ${formattedCode}\n` +
               `Auto-approving ${name} (--yes).\n`,
           )
           if (settled || closedDiscovery.has(requestId)) return
         } else {
           terminal.write(
-            `\n${label} on your Kettu account asks to be added.\n` +
+            `\n${label} on your Tutti account asks to be added.\n` +
               `Verification code: ${formattedCode}\n` +
               (deviceConfirmed
                 ? 'Its user already confirmed the code. Check that it matches before adding.\n\n'

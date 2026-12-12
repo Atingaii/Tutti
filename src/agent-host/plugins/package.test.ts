@@ -264,7 +264,7 @@ describe('a plugin package', () => {
   })
 })
 
-describe('a server of a package, as Kettu keeps it', () => {
+describe('a server of a package, as Tutti keeps it', () => {
   it('runs a bundled program by its path in the package, with both folders in its environment', () => {
     const { servers } = read([
       manifest(),
@@ -307,7 +307,7 @@ describe('a package folder', () => {
   })
 
   it('refuses a link, so nothing outside the folder is read', async () => {
-    root = await mkdtemp(path.join(os.tmpdir(), 'kettu-plugin-folder-'))
+    root = await mkdtemp(path.join(os.tmpdir(), 'tutti-plugin-folder-'))
     const outside = path.join(root, 'secret')
     const folder = path.join(root, 'plugin')
     await mkdir(path.join(folder, 'skills'), { recursive: true })
@@ -321,7 +321,7 @@ describe('a package folder', () => {
   })
 
   it('stops at the limits', async () => {
-    root = await mkdtemp(path.join(os.tmpdir(), 'kettu-plugin-folder-'))
+    root = await mkdtemp(path.join(os.tmpdir(), 'tutti-plugin-folder-'))
     await writeFile(path.join(root, 'plugin.json'), manifest().data)
     await writeFile(path.join(root, 'big'), Buffer.alloc(2048))
     await expect(readPackageFolder(root, { files: 10, bytes: 1024 })).rejects.toMatchObject({

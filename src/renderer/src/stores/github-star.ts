@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { GitHubStarState } from '@shared/agent-host'
 import { errorMessage, host } from '@renderer/lib/host'
 
-export const KETTU_REPOSITORY_URL = 'https://github.com/KettuAI/Kettu'
+export const TUTTI_REPOSITORY_URL = 'https://github.com/Atingaii/Tutti'
 
 /** How long a prompt shows its thanks before it leaves. */
 const THANKS_MS = 2600
@@ -51,14 +51,14 @@ export function useStarsInBrowser(): boolean {
 }
 
 function openRepository(): void {
-  window.open(KETTU_REPOSITORY_URL, '_blank', 'noreferrer')
+  window.open(TUTTI_REPOSITORY_URL, '_blank', 'noreferrer')
   void host('star.opened', undefined).catch((error: unknown) =>
     console.warn(`Could not record the opened repository page: ${errorMessage(error)}`),
   )
 }
 
 /**
- * Stars Kettu through the host's gh, or opens the repository page when gh cannot; resolves to
+ * Stars Tutti through the host's gh, or opens the repository page when gh cannot; resolves to
  * whether it starred.
  */
 export async function starKettu(): Promise<boolean> {

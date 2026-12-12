@@ -1,6 +1,6 @@
 // Marketplace > Installed: Needs attention first (no colored left stripes), single-line updates
 // and agent-import notices, kind filter chips, grouped lists (Plugins, Skills, MCP servers,
-// Workflows), Built into Kettu last, and an empty state with starter suggestions.
+// Workflows), Built into Tutti last, and an empty state with starter suggestions.
 
 import { productName } from '@renderer/lib/product'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
@@ -18,7 +18,7 @@ import { displayTitle, type MarketServer, type MarketSkill } from '@shared/marke
 import { MCP_TERMINAL_APPS, terminalApp, type McpTerminalRow } from '@shared/mcp-terminal'
 import type { NativePluginRecord } from '@shared/native-plugins'
 import { nativePluginLocaleText } from './builtin-title'
-import { missingSettings, pluginState, type InstalledKettuPlugin } from '@shared/plugins'
+import { missingSettings, pluginState, type InstalledTuttiPlugin } from '@shared/plugins'
 import type { AgentId } from '@shared/thread'
 import type { WireWorkflowEntry } from '@shared/workflow'
 import { Icon } from '@renderer/components/affect/app-shell'
@@ -532,7 +532,7 @@ export function InstalledView({
             size="sm"
             variant="secondary"
             onClick={() => {
-              void window.kettu.nativePlugins
+              void window.tutti.nativePlugins
                 .restart(native.id)
                 .then(() =>
                   toast(
@@ -959,7 +959,7 @@ export function InstalledView({
   )
 }
 
-function InstalledPluginRow({ plugin }: { plugin: InstalledKettuPlugin }) {
+function InstalledPluginRow({ plugin }: { plugin: InstalledTuttiPlugin }) {
   const { t } = useTranslation('marketplace')
   const scope = useHostScope()
   const locale = currentLocale()
@@ -1039,7 +1039,7 @@ function InstalledNativePluginRow({ plugin }: { plugin: NativePluginRecord }) {
   const toggle = async (next: boolean) => {
     setBusy(true)
     try {
-      await window.kettu.nativePlugins.setEnabled(plugin.id, next)
+      await window.tutti.nativePlugins.setEnabled(plugin.id, next)
     } catch (err) {
       toast(t('nativePlugins.toast.failed', { error: errorMessage(err) }), undefined, {
         tone: 'warning',

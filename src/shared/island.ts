@@ -6,7 +6,7 @@ export type IslandState =
   | { state: 'starting' }
   | { state: 'running' }
   /**
-   * Stopped: it crashed three times within a minute, it and Kettu speak different protocol
+   * Stopped: it crashed three times within a minute, it and Tutti speak different protocol
    * versions, or this build has no helper. Notifications show as before.
    */
   | { state: 'failed'; reason: 'crashed' | 'protocol' | 'missing' }

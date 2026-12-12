@@ -12,7 +12,7 @@ export type AgentReadiness =
   | { kind: 'missing'; message: string; problem: HarnessProblem }
 
 /**
- * The oldest version the user's program must be, when it is on the machine but older than Kettu
+ * The oldest version the user's program must be, when it is on the machine but older than Tutti
  * needs: updating it is the fix, not installing anything. Null otherwise.
  */
 export function cliOutdated(status: AgentStatus): string | null {
@@ -59,7 +59,7 @@ export function listedInstalled(status: AgentStatus): boolean {
 
 /**
  * The user's own program runs, and how it was installed reports no newer versions, so only its
- * own installer updates it and no check of Kettu's can say it is current.
+ * own installer updates it and no check of Tutti's can say it is current.
  */
 export function programUnchecked(status: AgentStatus): boolean {
   return (

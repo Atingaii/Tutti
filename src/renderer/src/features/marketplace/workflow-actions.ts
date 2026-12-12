@@ -1,5 +1,5 @@
 // The workflow library's reads and changes the Marketplace makes: reading it again, adding a workflow
-// from a .yaml file picked on this computer, and adding or updating one from the Kettu Marketplace.
+// from a .yaml file picked on this computer, and adding or updating one from the Tutti Marketplace.
 
 import { communityName } from '@shared/market-community'
 import type { MarketLocaleText } from '@shared/market-publish'
@@ -23,7 +23,7 @@ export function useWorkflows() {
   return useHostWorkflows(hostId)
 }
 
-/** The library's workflow of a Kettu Marketplace listing; null while it has none. */
+/** The library's workflow of a Tutti Marketplace listing; null while it has none. */
 export function useListingWorkflow(listingId: string | null): WireWorkflowEntry | null {
   const { entries } = useWorkflows()
   if (!listingId) return null
@@ -31,7 +31,7 @@ export function useListingWorkflow(listingId: string | null): WireWorkflowEntry 
 }
 
 /**
- * Where a workflow from the Kettu Marketplace stands with its listing: the newer version it offers,
+ * Where a workflow from the Tutti Marketplace stands with its listing: the newer version it offers,
  * or one that replaces a withdrawn version, and whether it was taken down.
  */
 export function useWorkflowStanding(entry: WireWorkflowEntry): {

@@ -13,7 +13,7 @@ import { UsageStore } from './store'
 const dirs: string[] = []
 
 function tempFile(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-usage-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-usage-'))
   dirs.push(dir)
   return path.join(dir, 'state', 'usage.db')
 }
@@ -23,7 +23,7 @@ afterEach(() => {
 })
 
 describe("the usage database's upgrade to version 3", () => {
-  it("takes the cache out of the input of Kettu's rows for agents that held it there", () => {
+  it("takes the cache out of the input of Tutti's rows for agents that held it there", () => {
     const file = tempFile()
     UsageDb.open(file, () => {}).close()
     const raw = new DatabaseSync(file)
@@ -297,7 +297,7 @@ describe('the usage database upgrade to version 4 and reported log costs', () =>
 })
 
 describe('UsageDb.sessionTurnUsage', () => {
-  it('groups Kettu rows by turnEntryId with colon-containing IDs and ignores other sessions or logs', () => {
+  it('groups Tutti rows by turnEntryId with colon-containing IDs and ignores other sessions or logs', () => {
     const file = tempFile()
     const db = UsageDb.open(file, () => {})
     const at = Date.parse('2026-11-26T12:00:00.000Z')

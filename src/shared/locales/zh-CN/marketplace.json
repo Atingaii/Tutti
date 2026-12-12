@@ -96,7 +96,7 @@
   },
   "install": {
     "title": "安装 {{name}}",
-    "note": "由 Kettu 保管，在会话开始时交给这些智能体。",
+    "note": "由 Tutti 保管，在会话开始时交给这些智能体。",
     "useIn": "用于",
     "allAgents": "所有智能体",
     "required": "必填",
@@ -104,7 +104,7 @@
     "valueHint": "保存在这台电脑上。",
     "submit": "安装",
     "installing": "正在安装",
-    "noSkills": "Kettu 的工具已关闭"
+    "noSkills": "Tutti 的工具已关闭"
   },
   "toast": {
     "ready": "{{name}} 已可供所有智能体使用",
@@ -121,7 +121,7 @@
     "disconnectFailed": "无法断开 {{name}}：{{error}}",
     "updated": "{{name}} 已更新到 {{version}}",
     "updateFailed": "{{name}} 没能更新：{{error}}",
-    "reported": "报告已发给 Kettu 市场",
+    "reported": "报告已发给 Tutti 市场",
     "listingFailed": "没能读到这一项：{{error}}",
     "workflowAdded": "已添加 {{name}}。批准之后就能用它开始需求。",
     "workflowUpdated": "{{name}} 已更新到 {{version}}。批准新版本之后才能用。",
@@ -179,7 +179,7 @@
     "backToDirectory": "返回市场",
     "signsIn": "在浏览器中登录 {{service}}",
     "signsInDevice": "在 {{service}} 输入验证码连接",
-    "signsInNote": "登录信息由 Kettu 保管，智能体看不到令牌",
+    "signsInNote": "登录信息由 Tutti 保管，智能体看不到令牌",
     "verified": "认证发布者",
     "community": "社区"
   },
@@ -192,31 +192,31 @@
     "forAgents_other": "用于 {{count}} 个智能体",
     "plugins": "插件",
     "skills": "技能",
-    "noSkills": "Kettu 还没有保存任何技能。可以在“技能”中安装。",
-    "noServers": "Kettu 还没有保存任何 MCP 服务器。可以在“MCP 服务器”中安装。",
-    "noWorkflows": "Kettu 还没有任何工作流。可以在“工作流”中添加。",
+    "noSkills": "Tutti 还没有保存任何技能。可以在“技能”中安装。",
+    "noServers": "Tutti 还没有保存任何 MCP 服务器。可以在“MCP 服务器”中安装。",
+    "noWorkflows": "Tutti 还没有任何工作流。可以在“工作流”中添加。",
     "own": "智能体自己的",
-    "ownNote": "每个智能体自己保存的技能与原生插件。Kettu 仅作展示，要修改请在对应智能体中进行。",
+    "ownNote": "每个智能体自己保存的技能与原生插件。Tutti 仅作展示，要修改请在对应智能体中进行。",
     "mcpConfig": "MCP 配置",
     "offIn": "在 {{agents}} 中已关闭",
     "notCreated": "{{path}} · 尚未创建",
     "workflows": "工作流",
     "kettuPlugins": "插件",
-    "noPlugins": "Kettu 还没有插件。可以从“插件”安装，或用“添加”从 GitHub 或文件夹加入。",
-    "noPluginsWeb": "Kettu 还没有插件。可以从“插件”安装，或用“添加”从 GitHub 加入。"
+    "noPlugins": "Tutti 还没有插件。可以从“插件”安装，或用“添加”从 GitHub 或文件夹加入。",
+    "noPluginsWeb": "Tutti 还没有插件。可以从“插件”安装，或用“添加”从 GitHub 加入。"
   },
   "kettu": {
-    "note": "产物、会话和浏览器都通过 Kettu 自带的服务器提供给每个智能体。",
+    "note": "产物、会话和浏览器都通过 Tutti 自带的服务器提供给每个智能体。",
     "builtIn": "内置",
     "tools_one": "{{count}} 个工具",
     "tools_other": "{{count}} 个工具",
     "running": "运行中",
     "notRunning": "未运行",
-    "notRunningTitle": "Kettu 的服务器没有运行",
+    "notRunningTitle": "Tutti 的服务器没有运行",
     "notRunningBody": "在它运行之前，会话启动时不带它的工具。",
     "readFailed": "无法读取 MCP 服务器",
     "agent": {
-      "switch": "在 {{name}} 中使用 Kettu 的工具",
+      "switch": "在 {{name}} 中使用 Tutti 的工具",
       "takesNone": "{{name}} 不支持通过 HTTP 连接的 MCP 服务器。",
       "nextStart": "将在 {{name}} 下次启动时生效。"
     },
@@ -224,8 +224,8 @@
     "agents_other": "{{count}} 个智能体",
     "agentsSome_one": "{{on}}/{{count}} 个智能体",
     "agentsSome_other": "{{on}}/{{count}} 个智能体",
-    "agentsTitle": "在各智能体中使用 Kettu 的工具",
-    "agentsLabel": "选择哪些智能体使用 Kettu 的工具"
+    "agentsTitle": "在各智能体中使用 Tutti 的工具",
+    "agentsLabel": "选择哪些智能体使用 Tutti 的工具"
   },
   "own": {
     "withCommand": "它自己的服务器也会连接。在会话中输入 {{command}} 可以查看，或在项目里添加 {{file}}。",
@@ -266,7 +266,7 @@
       "nameHint": "智能体用这个名字称呼它：小写字母、数字、- 和 _。",
       "nameEmpty": "请填写名称。",
       "nameFormat": "只能用小写字母、数字、- 和 _，并以字母或数字开头。",
-      "nameReserved": "kettu 是 Kettu 自带服务器的名称。",
+      "nameReserved": "kettu 是 Tutti 自带服务器的名称。",
       "nameTaken": "已有服务器使用这个名称。",
       "kind": "连接方式",
       "kindUrl": "URL",
@@ -305,7 +305,7 @@
     },
     "skill": {
       "title": "从 GitHub 添加技能",
-      "description": "Kettu 会把技能复制到这台电脑上，并交给你选择的智能体。",
+      "description": "Tutti 会把技能复制到这台电脑上，并交给你选择的智能体。",
       "url": "URL",
       "urlPlaceholder": "https://github.com/owner/repo",
       "urlHint": "一个仓库，或其中含有 SKILL.md 的文件夹。",
@@ -314,7 +314,7 @@
     },
     "remove": {
       "title": "移除 {{name}}？",
-      "body": "新会话将不再带上它，Kettu 也会在这台电脑上退出它的登录。",
+      "body": "新会话将不再带上它，Tutti 也会在这台电脑上退出它的登录。",
       "confirm": "移除"
     }
   },
@@ -329,11 +329,11 @@
     "skills": "无法读取技能目录，内容可能不是最新的：{{error}}",
     "catalog": "无法连接 MCP Registry：{{error}}",
     "search": "无法搜索 MCP Registry：{{error}}",
-    "community": "没能读到 Kettu 市场：{{error}}",
-    "communityMore": "没能读到 Kettu 市场后面的内容：{{error}}",
+    "community": "没能读到 Tutti 市场：{{error}}",
+    "communityMore": "没能读到 Tutti 市场后面的内容：{{error}}",
     "skillRepository": "无法读取 {{repository}}：{{error}}",
     "skillRepositoryStale": "无法重新读取 {{repository}}，下面的可能不是最新的：{{error}}",
-    "harnessPlugins": "Claude Code 和 Codex 的插件现在由 Claude Code 和 Codex 自己管理，已安装的插件在那里照常可用。Kettu 插件在每个智能体上都能用。",
+    "harnessPlugins": "Claude Code 和 Codex 的插件现在由 Claude Code 和 Codex 自己管理，已安装的插件在那里照常可用。Tutti 插件在每个智能体上都能用。",
     "harnessPluginsDismiss": "知道了",
     "plugins": "无法读取插件：{{error}}"
   },
@@ -341,8 +341,8 @@
     "skillsTitle": "没有可显示的技能",
     "skills": "技能目录是空的。可以用“添加”从 GitHub 或文件夹加入技能。",
     "pluginsTitle": "没有可显示的插件",
-    "plugins": "Kettu 插件在你用的每个智能体上都能用。可以用“添加”从 GitHub 或文件夹加入插件。",
-    "pluginsWeb": "Kettu 插件在你用的每个智能体上都能用。可以用“添加”从 GitHub 加入插件。"
+    "plugins": "Tutti 插件在你用的每个智能体上都能用。可以用“添加”从 GitHub 或文件夹加入插件。",
+    "pluginsWeb": "Tutti 插件在你用的每个智能体上都能用。可以用“添加”从 GitHub 加入插件。"
   },
   "plugin": {
     "installs_one": "{{value}} 次安装",
@@ -366,7 +366,7 @@
       },
       "tools": {
         "name": "给智能体工具",
-        "description": "往 Kettu 的工具服务里加工具。智能体调用前会像用其他工具一样先问你。"
+        "description": "往 Tutti 的工具服务里加工具。智能体调用前会像用其他工具一样先问你。"
       },
       "promptAttach": {
         "name": "给消息附内容",
@@ -390,15 +390,15 @@
       },
       "botsBridge": {
         "name": "桥接 Bot 外部渠道",
-        "description": "把外部消息路由给你的 Bot 并将 Bot 的回复发回对应平台；权限审批仍在 Kettu 客户端内完成。"
+        "description": "把外部消息路由给你的 Bot 并将 Bot 的回复发回对应平台；权限审批仍在 Tutti 客户端内完成。"
       },
       "networkCustom": {
         "name": "访问自定义或内网地址",
         "description": "仅允许连接到你在该插件 URL 设置中亲手填写的服务地址（含自定义端口或内网服务）。"
       },
       "kettuConnector": {
-        "name": "接入 Kettu Cloud Connector",
-        "description": "使用当前 Kettu 账号连接官方云中继（connectors.kettu.sh），接收并回复外部 Webhook 提及。"
+        "name": "接入 Tutti Cloud Connector",
+        "description": "使用当前 Tutti 账号连接官方云中继（connectors.kettu.sh），接收并回复外部 Webhook 提及。"
       },
       "remoteHosts": {
         "name": "查看已配对主机",
@@ -442,7 +442,7 @@
       "views_other": "{{count}} 个视图",
       "channels_other": "{{count}} 个通知渠道",
       "channelsNote": "只收到你选的通知，默认一个都不发",
-      "viewsNote": "由 Kettu 绘制，插件只提供数据",
+      "viewsNote": "由 Tutti 绘制，插件只提供数据",
       "tools_other": "{{count}} 个给智能体的工具",
       "toolsNote": "智能体调用前会像用其他工具一样先问你",
       "mentions_other": "{{count}} 个 @ 来源",
@@ -472,7 +472,7 @@
       "script": "脚本不能读取你的文件、运行命令，也不能访问列出之外的网站。要求更多权限的更新会等你决定。",
       "noScript": "它添加上面的内容，不运行任何代码。",
       "hooksTitle": "钩子",
-      "hooks": "它的钩子是为其他工具写的，Kettu 不会运行。",
+      "hooks": "它的钩子是为其他工具写的，Tutti 不会运行。",
       "warnings": "已略过：{{list}}"
     },
     "update": {
@@ -490,7 +490,7 @@
     },
     "add": {
       "githubTitle": "添加来自 GitHub 的插件",
-      "githubDescription": "Kettu 会先读取插件，在安装任何东西之前告诉你它添加什么、能做什么。",
+      "githubDescription": "Tutti 会先读取插件，在安装任何东西之前告诉你它添加什么、能做什么。",
       "url": "地址",
       "urlHint": "github.com 上的仓库，或仓库中的一个文件夹。",
       "urlInvalid": "请输入 github.com 上的地址。",
@@ -560,12 +560,12 @@
       "name": "来自 {{plugin}}",
       "unknown": "某个插件",
       "note": "它只能随它的插件一起移除。",
-      "source": "Kettu 插件"
+      "source": "Tutti 插件"
     },
     "side": {
       "license": "许可证",
       "format": "格式",
-      "formatValue": "Agent Plugins，Kettu {{version}}",
+      "formatValue": "Agent Plugins，Tutti {{version}}",
       "versionWaits": "{{version}} · {{next}} 在等你确认",
       "scriptYes": "是，在沙箱里"
     },
@@ -619,7 +619,7 @@
     }
   },
   "skill": {
-    "installNote": "由 Kettu 保存在这台电脑上，在会话开始时交给这些智能体。",
+    "installNote": "由 Tutti 保存在这台电脑上，在会话开始时交给这些智能体。",
     "source": {
       "catalog": "技能目录",
       "github": "GitHub",
@@ -641,10 +641,10 @@
   },
   "connect": {
     "title": "连接 {{name}}",
-    "browserNote": "你会在浏览器中登录 {{service}}。登录信息由 Kettu 保管，这些智能体通过 Kettu 访问这个服务器。",
-    "browserNoteOnHost": "你会在 {{host}} 的浏览器中登录 {{service}}。登录信息由 Kettu 保管，这些智能体通过 Kettu 访问这个服务器。",
-    "deviceNote": "你会在 {{service}} 输入一个验证码。登录信息由 Kettu 保管，这些智能体通过 Kettu 访问这个服务器。",
-    "browserOnHost": "这个服务只能在那台电脑自己的浏览器里完成登录，请在那台电脑上的 Kettu 里连接。",
+    "browserNote": "你会在浏览器中登录 {{service}}。登录信息由 Tutti 保管，这些智能体通过 Tutti 访问这个服务器。",
+    "browserNoteOnHost": "你会在 {{host}} 的浏览器中登录 {{service}}。登录信息由 Tutti 保管，这些智能体通过 Tutti 访问这个服务器。",
+    "deviceNote": "你会在 {{service}} 输入一个验证码。登录信息由 Tutti 保管，这些智能体通过 Tutti 访问这个服务器。",
+    "browserOnHost": "这个服务只能在那台电脑自己的浏览器里完成登录，请在那台电脑上的 Tutti 里连接。",
     "submit": "连接",
     "browserWaiting": "请在浏览器中完成登录",
     "browserWaitingOnHost": "请在 {{host}} 的浏览器中完成登录",
@@ -659,7 +659,7 @@
     "openService": "打开 {{service}}",
     "deviceWaiting": "正在等待 {{service}}…",
     "failed": "无法连接：{{error}}",
-    "timedOut": "登录超过五分钟仍未完成，Kettu 已停止等待。",
+    "timedOut": "登录超过五分钟仍未完成，Tutti 已停止等待。",
     "notConnected": "登录没有完成。"
   },
   "connection": {
@@ -772,8 +772,8 @@
       "notRead": "文件还在读取中。",
       "changedWhileShown": "你查看时文件被改动了。这是新版本，请再看一遍再批准。",
       "failed": "无法批准：{{error}}",
-      "communityText": "从 Kettu 市场添加，发布者 {{publisher}}，版本 {{version}}。",
-      "missingTools": "它点名的这些 MCP 服务器或技能还没装进这台电脑的 Kettu：{{tools}}。装好之后它才能开始需求。",
+      "communityText": "从 Tutti 市场添加，发布者 {{publisher}}，版本 {{version}}。",
+      "missingTools": "它点名的这些 MCP 服务器或技能还没装进这台电脑的 Tutti：{{tools}}。装好之后它才能开始需求。",
       "diffSummaryLabel": "版本变更与安全摘要",
       "diffStepsAdded": "+{{count}} 步新增",
       "diffStepsRemoved": "-{{count}} 步删除",
@@ -837,7 +837,7 @@
       "outcomes": "结果",
       "upTo_one": "最多 {{count}} 次",
       "upTo_other": "最多 {{count}} 次",
-      "yourStep": "你的步骤：Kettu 会问你，等你回答",
+      "yourStep": "你的步骤：Tutti 会问你，等你回答",
       "first": "第一步：你开始时选的智能体",
       "reviews": "审查 {{steps}}；不能是同一个智能体加同一个模型",
       "hint": "“{{hint}}”",
@@ -872,7 +872,7 @@
       "sessionGone": "已不在的会话"
     },
     "newVersion": "有新版本 {{version}}",
-    "communityEmpty": "这里还没有。大家发布到 Kettu 市场的工作流会出现在这里。",
+    "communityEmpty": "这里还没有。大家发布到 Tutti 市场的工作流会出现在这里。",
     "row": {
       "steps_other": "{{count}} 步",
       "waitsHere": "等你"
@@ -898,36 +898,36 @@
     "toggleFailed": "无法切换工作流状态：{{error}}"
   },
   "community": {
-    "skillNote": "Kettu 从 Kettu 市场下载它、逐个核对文件，存在这台电脑上，开会话时交给这些智能体。",
-    "signedOut": "登录 Kettu 后能看到社区发布的。",
-    "servicesOff": "打开 Kettu 的服务后能看到社区发布的。",
+    "skillNote": "Tutti 从 Tutti 市场下载它、逐个核对文件，存在这台电脑上，开会话时交给这些智能体。",
+    "signedOut": "登录 Tutti 后能看到社区发布的。",
+    "servicesOff": "打开 Tutti 的服务后能看到社区发布的。",
     "signIn": "登录",
     "openAgain": "再次打开",
     "openAccount": "账号设置",
     "openSettings": "打开设置",
     "readFailed": "没能读到这一项",
-    "gone": "Kettu 市场里已经没有它了。",
+    "gone": "Tutti 市场里已经没有它了。",
     "goneTitle": "已不在目录里",
-    "goneKept": "Kettu 市场里已经没有 {{name}} 了。你装的照常留着，不再更新。",
-    "takenDown": "它已从 Kettu 市场下架。",
+    "goneKept": "Tutti 市场里已经没有 {{name}} 了。你装的照常留着，不再更新。",
+    "takenDown": "它已从 Tutti 市场下架。",
     "takenDownTitle": "已下架",
     "preview": {
       "title": "正在以别人的视角看",
       "public": "这是别人看到的样子。安装和报告问题在这里不能用。",
       "unlisted": "它已下架，不在目录和搜索里，只有装过的人能打开这一页。",
-      "takenDown": "Kettu 下架了它，别人只能看到这些。原因只在你自己的条目页上。",
+      "takenDown": "Tutti 下架了它，别人只能看到这些。原因只在你自己的条目页上。",
       "private": "只有你能看到它",
       "privateText": "它设为只有我，别人打不开这一页。",
       "back": "回到你的条目",
       "installOff": "要安装，请到它自己的条目页，不在这个预览里装。"
     },
-    "takenDownKept": "{{name}} 已从 Kettu 市场下架。你装的留到你移除为止，不再更新。",
+    "takenDownKept": "{{name}} 已从 Tutti 市场下架。你装的留到你移除为止，不再更新。",
     "byYou": "{{handle}} · 你",
     "trust": "社区",
-    "kettu": "Kettu",
-    "source": "Kettu 市场",
+    "kettu": "Tutti",
+    "source": "Tutti 市场",
     "onlyMe": "只有我",
-    "cannotRun": "Kettu 运行不了这个 MCP 服务器：它没有指向 Kettu 能运行的包或 https 远程地址。",
+    "cannotRun": "Tutti 运行不了这个 MCP 服务器：它没有指向 Tutti 能运行的包或 https 远程地址。",
     "kinds": {
       "mcp": "MCP 服务器",
       "plugin": "插件",
@@ -948,7 +948,7 @@
     },
     "report": "报告问题",
     "reportTitle": "报告 {{name}}",
-    "reportDescription": "告诉 Kettu 市场它有什么问题。只发你写的这段话，和你的账号一起。",
+    "reportDescription": "告诉 Tutti 市场它有什么问题。只发你写的这段话，和你的账号一起。",
     "reportLabel": "什么问题",
     "reportPlaceholder": "做的比说的多、用不了、抄了别人的……",
     "reportSend": "发送报告",
@@ -956,17 +956,17 @@
     "updating": "正在更新",
     "updateLine": "有 {{version}}",
     "takenDownLine": "已下架",
-    "workflowTools": "你批准之后，并且它点名的每个 MCP 服务器和技能都已装进这台电脑的 Kettu，它才能开始需求。"
+    "workflowTools": "你批准之后，并且它点名的每个 MCP 服务器和技能都已装进这台电脑的 Tutti，它才能开始需求。"
   },
   "published": {
     "publish": "发布",
     "ask": "让智能体发布",
     "askLine": "开一个会话来发布一个文件夹",
     "folder": "从文件夹发布…",
-    "folderLine": "Kettu 检查后请你确认",
-    "askPrompt": "检查这个项目里的 Skill、插件或 MCP 服务器，把它发布到 Kettu 市场。",
-    "askVersionPrompt": "从 {{folder}} 把 {{name}} 的新版本发布到 Kettu 市场，并写几句更新说明。",
-    "askVersionPromptAnywhere": "把 {{name}} 的新版本发布到 Kettu 市场，并写几句更新说明。",
+    "folderLine": "Tutti 检查后请你确认",
+    "askPrompt": "检查这个项目里的 Skill、插件或 MCP 服务器，把它发布到 Tutti 市场。",
+    "askVersionPrompt": "从 {{folder}} 把 {{name}} 的新版本发布到 Tutti 市场，并写几句更新说明。",
+    "askVersionPromptAnywhere": "把 {{name}} 的新版本发布到 Tutti 市场，并写几句更新说明。",
     "fromOrigin": "从 {{folder}} 发布",
     "fromOriginLine": "上次发布用的文件夹",
     "me": {
@@ -1051,15 +1051,15 @@
       "unlistLine": "装了的人照常能用",
       "listAgain": "重新上架",
       "delete": "删除…",
-      "convert": "转换成 Kettu 插件",
-      "convertLine": "用它的文件做出一个 Kettu 插件，检查后再发布",
+      "convert": "转换成 Tutti 插件",
+      "convertLine": "用它的文件做出一个 Tutti 插件，检查后再发布",
       "viewAsOthersClosed": "Claude Code 和 Codex 的插件不再上架"
     },
-    "foot": "智能体用 Kettu 内置 MCP 服务器的市场工具发布，每次都等你在会话里确认。",
+    "foot": "智能体用 Tutti 内置 MCP 服务器的市场工具发布，每次都等你在会话里确认。",
     "seeTools": "看这些工具",
     "empty": {
       "title": "分享你为智能体做的东西",
-      "text": "让智能体发布一个 Skill、插件或 MCP 服务器。它用 Kettu 内置的工具检查文件夹，你在会话里确认之前什么都不会发出去。",
+      "text": "让智能体发布一个 Skill、插件或 MCP 服务器。它用 Tutti 内置的工具检查文件夹，你在会话里确认之前什么都不会发出去。",
       "start": "开一个会话",
       "or": "或者<ref>自己选一个文件夹</ref>",
       "who": "所有人，或者只有你",
@@ -1086,13 +1086,13 @@
       "folder": {
         "checking": "正在检查 {{folder}}…",
         "nothing": "这里没有能发布的",
-        "nothingText": "Kettu 能发布带 SKILL.md、.claude-plugin 或 .codex-plugin 文件夹、或 server.json 的文件夹。",
+        "nothingText": "Tutti 能发布带 SKILL.md、.claude-plugin 或 .codex-plugin 文件夹、或 server.json 的文件夹。",
         "problems": "先改好这些，再重新检查：",
         "checkAgain": "重新检查",
         "failed": "没能发布：{{error}}",
         "convertTitle": "这是 {{harness}} 的插件",
-        "convertText": "Kettu 市场收的是 Kettu 插件。Kettu 可以在它旁边的新文件夹里做出一个，这个文件夹不会改动。发布之前，你先看过带过来了什么。",
-        "convert": "转换成 Kettu 插件"
+        "convertText": "Tutti 市场收的是 Tutti 插件。Tutti 可以在它旁边的新文件夹里做出一个，这个文件夹不会改动。发布之前，你先看过带过来了什么。",
+        "convert": "转换成 Tutti 插件"
       },
       "profile": {
         "title": "编辑发布者资料",
@@ -1109,7 +1109,7 @@
         "aboutHint": "显示在它的页上。留空就不显示。",
         "visibleTo": "谁能看到",
         "hint": {
-          "public": "列进市场，登录 Kettu 的人都能看到。",
+          "public": "列进市场，登录 Tutti 的人都能看到。",
           "privateToPublic": "从私有转为公开会触发安全扫描，命中规则或脚本/高危权限时将进入人工审核队列。",
           "private": "不进目录，只在登录了你账号的电脑上安装，算进云端存储。",
           "unlisted": "不在市场里了。装了的人照常能用，也照常收到更新。"
@@ -1176,12 +1176,12 @@
         "folderIn": "在 {{project}} 里",
         "worksWith": "适用于"
       },
-      "countsOnly": "安装数只是数字，Kettu 不告诉你是谁装的。",
-      "takenDown": "Kettu 已把它下架：{{reason}} 它不在市场里了，也不能再发新版本；你仍能修改它、撤回版本或删除它。",
+      "countsOnly": "安装数只是数字，Tutti 不告诉你是谁装的。",
+      "takenDown": "Tutti 已把它下架：{{reason}} 它不在市场里了，也不能再发新版本；你仍能修改它、撤回版本或删除它。",
       "missingTitle": "这不是你发布的",
       "missingText": "它可能已被删除。",
       "backToPublished": "回到已发布",
-      "closed": "这个 Claude Code 或 Codex 的插件不再接收新版本，也不能再安装。转换成 Kettu 插件就能接着发布；这一项本身保持原样。"
+      "closed": "这个 Claude Code 或 Codex 的插件不再接收新版本，也不能再安装。转换成 Tutti 插件就能接着发布；这一项本身保持原样。"
     },
     "checks": {
       "paths": {
@@ -1219,19 +1219,19 @@
       "skipped": "跳过：{{note}}"
     },
     "signedOut": {
-      "title": "登录以发布到 Kettu 市场",
-      "text": "登录 Kettu 账号后，可将你的插件、技能、MCP 服务器与工作流公开发布，或仅在自己的多台电脑间私密同步。"
+      "title": "登录以发布到 Tutti 市场",
+      "text": "登录 Tutti 账号后，可将你的插件、技能、MCP 服务器与工作流公开发布，或仅在自己的多台电脑间私密同步。"
     }
   },
   "builtin": {
-    "line": "Kettu 给智能体的自带工具。可按能力组或单个工具精细关闭，同步裁剪内置技能与系统提示词以节约上下文。",
+    "line": "Tutti 给智能体的自带工具。可按能力组或单个工具精细关闭，同步裁剪内置技能与系统提示词以节约上下文。",
     "facts": {
       "from": "来自",
-      "builtInto": "Kettu 内置",
+      "builtInto": "Tutti 内置",
       "tools": "工具",
       "skills": "内置技能"
     },
-    "about": "智能体用它和 Kettu 本身打交道：会话、产物、浏览器、你的电脑和设备、终端、记忆和计划。关掉不需要的能力组或工具，可减少发送给模型的上下文体积。",
+    "about": "智能体用它和 Tutti 本身打交道：会话、产物、浏览器、你的电脑和设备、终端、记忆和计划。关掉不需要的能力组或工具，可减少发送给模型的上下文体积。",
     "tools": "工具",
     "enabledOfTotal": "已启用 {{on}} / {{total}} 个工具",
     "savedTokens": "已省 ~{{tokens}} tokens",
@@ -1264,7 +1264,7 @@
     "runtimeNote": {
       "workflows": "关闭后仅影响普通会话；运行中的工作流步骤仍会强制保留上报与选人工具。",
       "bots": "关闭后仅影响普通会话；已启用的 Bot 主会话与工作会话仍保留协作所需工具。",
-      "plugins": "来自已安装的 Kettu 插件，请在「已安装 › 插件」页面管理。"
+      "plugins": "来自已安装的 Tutti 插件，请在「已安装 › 插件」页面管理。"
     },
     "contextCard": {
       "title": "上下文占用估算",
@@ -1297,12 +1297,12 @@
       "plugins": "插件"
     },
     "new": "新",
-    "whileSignedIn": "登录 Kettu 时提供",
+    "whileSignedIn": "登录 Tutti 时提供",
     "waits": "等你确认",
     "more": "+ 其他 {{count}} 个",
     "marketTools": {
       "marketplace_check": "读一个文件夹，认出它是什么，跑一遍发布时的检查。不上传。",
-      "marketplace_convert": "把 Claude Code 或 Codex 的插件转换成 Kettu 插件，写到它旁边的新文件夹里，原来的不会改动。",
+      "marketplace_convert": "把 Claude Code 或 Codex 的插件转换成 Tutti 插件，写到它旁边的新文件夹里，原来的不会改动。",
       "marketplace_publish": "把一个文件夹发布成新的一项，或者你已有一项的新版本。",
       "marketplace_mine": "列出你发布的：版本、谁能看到、安装数和问题。",
       "marketplace_unlist": "把你的公开条目从市场下架，装了的人照常能用。",
@@ -1313,16 +1313,16 @@
     "side": {
       "kindValue": "MCP 服务器",
       "runs": "在哪运行",
-      "runsMac": "在这台 Mac 上的 Kettu 里",
-      "runsComputer": "在这台电脑上的 Kettu 里",
-      "runsOn": "在 {{host}} 上的 Kettu 里",
+      "runsMac": "在这台 Mac 上的 Tutti 里",
+      "runsComputer": "在这台电脑上的 Tutti 里",
+      "runsOn": "在 {{host}} 上的 Tutti 里",
       "signedIn": "登录的账号",
       "notSignedIn": "还没登录"
     },
     "external": {
       "title": "外部智能体接入",
-      "enableTitle": "对外开放 Kettu 内置 MCP",
-      "enableDesc": "允许本机其他 MCP 客户端（如 Claude Desktop、Cursor 或终端里的外部助手）编排 Kettu 会话、产物、记忆、浏览器、设备与终端。",
+      "enableTitle": "对外开放 Tutti 内置 MCP",
+      "enableDesc": "允许本机其他 MCP 客户端（如 Claude Desktop、Cursor 或终端里的外部助手）编排 Tutti 会话、产物、记忆、浏览器、设备与终端。",
       "exposedTools": "已开放 {{count}} 个工具",
       "activeConnections": "当前连接 {{count}} 个",
       "stdioTitle": "Stdio 桥接（推荐）",
@@ -1350,10 +1350,10 @@
   "bundle": {
     "kind": "MCP 包（.mcpb）",
     "from": "来自 {{host}}",
-    "note": "点安装后才下载。运行任何东西之前，Kettu 会先列出它要运行什么、要你填什么。",
+    "note": "点安装后才下载。运行任何东西之前，Tutti 会先列出它要运行什么、要你填什么。",
     "preparing": "正在检查",
     "runs": "将运行",
-    "nodeRuntime": "Kettu 自带的 Node.js",
+    "nodeRuntime": "Tutti 自带的 Node.js",
     "blockedTitle": "这台电脑装不了 {{name}}",
     "addValue": "再加一个",
     "choose": "选择…",
@@ -1379,7 +1379,7 @@
       },
       "agent": {
         "title": "让每个智能体自己跑",
-        "line": "和 Kettu 接管之前一样：每个智能体各起一份、拿到它的密钥，调用不经过滤，也不记录。"
+        "line": "和 Tutti 接管之前一样：每个智能体各起一份、拿到它的密钥，调用不经过滤，也不记录。"
       }
     },
     "idle": "空闲多久停",
@@ -1393,75 +1393,75 @@
   },
   "mcpTerminal": {
     "title": "终端和应用",
-    "count": "{{count}} 个里有 {{using}} 个用 Kettu 的服务器",
-    "lede": "让你在终端里运行的智能体和这台电脑上的应用也用 Kettu 的 MCP 服务器。Kettu 改每个文件之前先备份。",
+    "count": "{{count}} 个里有 {{using}} 个用 Tutti 的服务器",
+    "lede": "让你在终端里运行的智能体和这台电脑上的应用也用 Tutti 的 MCP 服务器。Tutti 改每个文件之前先备份。",
     "failed": "读不了智能体和应用的配置文件。",
-    "uses": "用 Kettu 的服务器",
+    "uses": "用 Tutti 的服务器",
     "noOwn": "没有自己的服务器",
     "own_other": "自己的 {{count}} 个服务器",
-    "changed_other": "{{count}} 个条目在 Kettu 之外被改过",
+    "changed_other": "{{count}} 个条目在 Tutti 之外被改过",
     "backedUp": "{{when}}备份",
     "shared": "{{apps}} 也读这个文件",
     "invalidJson": "JSON 格式不对",
     "unsupported": {
-      "format": "Kettu 还不能写这个智能体的文件",
-      "no-bridge": "这份 Kettu 没有桥接程序"
+      "format": "Tutti 还不能写这个智能体的文件",
+      "no-bridge": "这份 Tutti 没有桥接程序"
     },
     "review": "查看",
-    "switch": "终端里的 {{agent}} 也用 Kettu 的服务器",
+    "switch": "终端里的 {{agent}} 也用 Tutti 的服务器",
     "menu": "{{agent}} 的更多操作",
     "restoreMenu": "恢复备份…",
     "turnOff": "关闭",
     "turnOn": "打开",
     "cancel": "取消",
-    "alsoInTerminal": "终端里也用 Kettu 的 MCP 服务器",
-    "loginNote": "Kettu 没有设成登录时启动。打开 Kettu 之前，终端和应用里连不上这些服务器。",
-    "openAtLogin": "登录时启动 Kettu",
-    "loginHint": "终端和应用里的服务器经过 Kettu 连接，Kettu 要开着。",
-    "onTitle": "在 {{agent}} 的终端里用 Kettu 的 MCP 服务器",
-    "onSub_other": "Kettu 会改 {{count}} 个文件：",
+    "alsoInTerminal": "终端里也用 Tutti 的 MCP 服务器",
+    "loginNote": "Tutti 没有设成登录时启动。打开 Tutti 之前，终端和应用里连不上这些服务器。",
+    "openAtLogin": "登录时启动 Tutti",
+    "loginHint": "终端和应用里的服务器经过 Tutti 连接，Tutti 要开着。",
+    "onTitle": "在 {{agent}} 的终端里用 Tutti 的 MCP 服务器",
+    "onSub_other": "Tutti 会改 {{count}} 个文件：",
     "onlyKey": "只改 {{key}}",
     "toolsKey_other": "在 {{key}} 里关掉 {{count}} 个工具",
     "show": "显示",
-    "importsFirst": "先把 {{agent}} 自己的服务器导入 Kettu",
+    "importsFirst": "先把 {{agent}} 自己的服务器导入 Tutti",
     "imported": "导入",
     "keyMoves": "密钥移进钥匙串",
-    "thenGets": "然后 {{agent}} 经过 Kettu 用这些服务器",
-    "noServers": "Kettu 还没有服务器交给这个智能体。",
+    "thenGets": "然后 {{agent}} 经过 Tutti 用这些服务器",
+    "noServers": "Tutti 还没有服务器交给这个智能体。",
     "replaces": "替换原来的",
     "added": "新增",
-    "bridgeNote": "每个条目只启动 Kettu 的桥接程序，文件里不写密钥、端口或令牌。",
+    "bridgeNote": "每个条目只启动 Tutti 的桥接程序，文件里不写密钥、端口或令牌。",
     "exact": "显示确切的改动",
     "restartNote": "终端里已经开着的 {{agent}} 会话重启后才生效。",
-    "turnedOn": "终端里的 {{agent}} 现在用 Kettu 的服务器",
-    "offTitle": "终端里的 {{agent}} 不再用 Kettu 的服务器？",
-    "offSub": "Kettu 把 {{file}} 改回 {{agent}} 原来的样子。",
+    "turnedOn": "终端里的 {{agent}} 现在用 Tutti 的服务器",
+    "offTitle": "终端里的 {{agent}} 不再用 Tutti 的服务器？",
+    "offSub": "Tutti 把 {{file}} 改回 {{agent}} 原来的样子。",
     "comeBack": "{{agent}} 自己的条目放回去",
     "back": "放回",
     "keyBack": "连同原来的密钥",
-    "removedGroup": "Kettu 加的条目去掉",
+    "removedGroup": "Tutti 加的条目去掉",
     "removed": "去掉",
     "goesWithout": "终端里的 {{agent}} 不再有这个服务器",
-    "offNote": "Kettu 里的会话还是照常用所有服务器。",
-    "offToolsNote": "Kettu 里的会话还是照常用所有服务器。Kettu 在文件里关掉的工具会重新打开。",
+    "offNote": "Tutti 里的会话还是照常用所有服务器。",
+    "offToolsNote": "Tutti 里的会话还是照常用所有服务器。Tutti 在文件里关掉的工具会重新打开。",
     "turnedOff": "终端里的 {{agent}} 改回用自己的服务器",
     "driftTitle": "{{agent}} 的文件被改过",
-    "driftSub_other": "{{file}} 里有 {{count}} 个 Kettu 写的条目在 Kettu 之外被改过。Kettu 不会自己改回去。",
+    "driftSub_other": "{{file}} 里有 {{count}} 个 Tutti 写的条目在 Tutti 之外被改过。Tutti 不会自己改回去。",
     "driftChanged": "被改过",
     "driftRemoved": "被删了",
     "keepFile": "保留文件里的版本",
-    "keepFileHint": "{{agent}} 自己运行它，Kettu 把它列在“在别处发现的”里",
+    "keepFileHint": "{{agent}} 自己运行它，Tutti 把它列在“在别处发现的”里",
     "fileHasKey": "带密钥",
     "leaveOut": "不要了",
     "leaveOutHint": "终端里的 {{agent}} 不再有这个服务器",
-    "putBack": "改回 Kettu 的",
-    "putBackHint": "{{agent}} 重新经过 Kettu 用它",
-    "backupAgain": "Kettu 写入之前会再备份一次。",
+    "putBack": "改回 Tutti 的",
+    "putBackHint": "{{agent}} 重新经过 Tutti 用它",
+    "backupAgain": "Tutti 写入之前会再备份一次。",
     "later": "以后再说",
     "apply": "应用",
     "restoreTitle": "恢复 {{file}}",
-    "restoreSub": "Kettu 每次改这个文件之前都备份了一份。",
-    "beforeTakeover": "交给 Kettu 之前，{{when}}",
+    "restoreSub": "Tutti 每次改这个文件之前都备份了一份。",
+    "beforeTakeover": "交给 Tutti 之前，{{when}}",
     "before": {
       "takeover": "打开之前，{{when}}",
       "update": "更新之前，{{when}}",
@@ -1470,19 +1470,19 @@
       "off": "关闭之前，{{when}}"
     },
     "ownAsYouHad": "原来自己的服务器。恢复这一份就等于关闭。",
-    "kettuServers_other": "经过 Kettu 的 {{count}} 个服务器",
+    "kettuServers_other": "经过 Tutti 的 {{count}} 个服务器",
     "restore": "恢复",
     "restoreWarn": "这之后对文件做的改动会丢掉。",
     "sealed": "所有备份都加密，密钥存在钥匙串里。",
     "restored": "{{file}} 已恢复",
     "app": {
-      "switch": "{{agent}} 也用 Kettu 的服务器",
-      "onTitle": "在 {{agent}} 里用 Kettu 的 MCP 服务器",
-      "rule": "{{agent}} 拿到的是 Kettu 交给所有智能体的服务器。",
-      "importsFirst": "先把 {{agent}} 自己的服务器导入 Kettu，交给所有智能体",
-      "noServers": "Kettu 还没有交给所有智能体的服务器。",
-      "turnedOn": "{{agent}} 现在用 Kettu 的服务器",
-      "offTitle": "{{agent}} 不再用 Kettu 的服务器？",
+      "switch": "{{agent}} 也用 Tutti 的服务器",
+      "onTitle": "在 {{agent}} 里用 Tutti 的 MCP 服务器",
+      "rule": "{{agent}} 拿到的是 Tutti 交给所有智能体的服务器。",
+      "importsFirst": "先把 {{agent}} 自己的服务器导入 Tutti，交给所有智能体",
+      "noServers": "Tutti 还没有交给所有智能体的服务器。",
+      "turnedOn": "{{agent}} 现在用 Tutti 的服务器",
+      "offTitle": "{{agent}} 不再用 Tutti 的服务器？",
       "goesWithout": "{{agent}} 不再有这个服务器",
       "turnedOff": "{{agent}} 改回用自己的服务器",
       "leaveOutHint": "{{agent}} 不再有这个服务器",
@@ -1537,7 +1537,7 @@
     "renameConflict": "这个名字已在使用或需要更改。",
     "importAs": "导入为",
     "importTitle": "导入 MCP 服务器",
-    "alreadyKept": "已经在 Kettu 里",
+    "alreadyKept": "已经在 Tutti 里",
     "keepOriginal": "智能体自己的条目会保留，在终端里照常能用。",
     "notNow": "以后再说",
     "importCount": "导入 {{count}} 个",
@@ -1581,7 +1581,7 @@
     "save": "保存更改",
     "change": "更改…",
     "loginShell": "从登录 Shell 读",
-    "remove": "从 Kettu 移除…",
+    "remove": "从 Tutti 移除…",
     "tabs": {
       "overview": "概览",
       "tools": "工具",
@@ -1631,8 +1631,8 @@
       "projectsExcept": "除了这几个",
       "noProjects": "这台电脑上还没有项目。",
       "namesOnly": "用到时才找工具，所以只带工具名。",
-      "gateway": "经由 Kettu 的网关，这个服务器不占它的上下文。",
-      "gatewayLarge": "这个服务器完整交给它；更大的经由 Kettu 的网关。",
+      "gateway": "经由 Tutti 的网关，这个服务器不占它的上下文。",
+      "gatewayLarge": "这个服务器完整交给它；更大的经由 Tutti 的网关。",
       "perTurn": "每轮约 {{tokens}} token",
       "agentSwitch": "给 {{name}}",
       "toolsUnknown": "会话或检查列出过它的工具以后，这里才有。",
@@ -1682,12 +1682,12 @@
       "why": {
         "tool-error": "工具报告了错误，它说了什么在会话里。",
         "error": "调用失败了。",
-        "refused": "Kettu 拒绝了这次调用。",
+        "refused": "Tutti 拒绝了这次调用。",
         "cancelled": "智能体取消了这次调用。"
       },
       "next": {
-        "error": "调用失败后 Kettu 会检查一遍这个服务器，结果在概览的状态里；命令型的服务器还可以看日志。",
-        "refused": "在 Kettu 里关掉的工具或服务器会被拒绝；要用它，重新打开即可。"
+        "error": "调用失败后 Tutti 会检查一遍这个服务器，结果在概览的状态里；命令型的服务器还可以看日志。",
+        "refused": "在 Tutti 里关掉的工具或服务器会被拒绝；要用它，重新打开即可。"
       },
       "openInSession": "在会话里打开",
       "callsKept": "调用记录留 30 天。发了什么、回了什么留在会话里。",
@@ -1708,7 +1708,7 @@
       "heldDot": "有扣下的工具变化",
       "heldBanner": "{{count}} 个工具在 {{date}} 变了，接受之前不交给智能体",
       "noteBanner": "{{count}} 个工具在 {{date}} 变了。来源可信，只提示，智能体照常能用。",
-      "byAgentBanner": "{{count}} 个工具在 {{date}} 变了。这个服务器由各个智能体自己跑，Kettu 拦不住。",
+      "byAgentBanner": "{{count}} 个工具在 {{date}} 变了。这个服务器由各个智能体自己跑，Tutti 拦不住。",
       "reviewChanges": "查看变化"
     },
     "heldTag": "{{count}} 个工具有变化，已扣下",
@@ -1752,7 +1752,7 @@
     "hostMenuHeading": "切换管理主机",
     "hostOffline": "离线",
     "switchHost": "切换主机",
-    "cloudOffShort": "Kettu 云服务已关闭",
+    "cloudOffShort": "Tutti 云服务已关闭",
     "guestBrowsing": "正在浏览公开目录",
     "attentionCount": "{{count}} 项待处理",
     "attentionBar": "当前主机有 {{count}} 项需要处理",
@@ -1772,8 +1772,8 @@
       "builtin": "内置与外部"
     },
     "overviewSub": {
-      "plugins": "已安装的 Kettu 插件",
-      "mcp": "Kettu 内置与托管服务器",
+      "plugins": "已安装的 Tutti 插件",
+      "mcp": "Tutti 内置与托管服务器",
       "skills": "托管技能与内置技能",
       "workflows": "本地工作流与审批状态",
       "commands": "自定义斜杠命令与角色",
@@ -1782,13 +1782,13 @@
     "commands": {
       "title": "斜杠命令",
       "openFolder": "打开目录",
-      "note": "来自本机 Kettu 命令目录与已装插件的 Markdown 命令定义。",
+      "note": "来自本机 Tutti 命令目录与已装插件的 Markdown 命令定义。",
       "empty": "当前主机还没有自定义斜杠命令。"
     },
     "roles": {
       "title": "角色",
       "openFolder": "打开目录",
-      "note": "来自本机 Kettu 角色目录与已装插件的可复用会话角色。",
+      "note": "来自本机 Tutti 角色目录与已装插件的可复用会话角色。",
       "empty": "当前主机还没有自定义角色。"
     },
     "publishHere": "发布到市场…",
@@ -1846,9 +1846,9 @@
       "loading": "正在读取技能文件…",
       "treeTitle": "文件列表（{{count}}）"
     },
-    "builtinNote": "由 Kettu 内置提供。单独关闭后仅停止注入技能描述并从系统提示词移除引用，对应 MCP 工具仍可用。",
+    "builtinNote": "由 Tutti 内置提供。单独关闭后仅停止注入技能描述并从系统提示词移除引用，对应 MCP 工具仍可用。",
     "disabledByMcp": "随内置 MCP 关闭",
-    "disabledByMcpHint": "该技能所属的 Kettu 内置 MCP 能力组已关闭，技能已自动随组停用。如需重新启用，请先在 Kettu 内置 MCP 页开启对应能力组。",
+    "disabledByMcpHint": "该技能所属的 Tutti 内置 MCP 能力组已关闭，技能已自动随组停用。如需重新启用，请先在 Tutti 内置 MCP 页开启对应能力组。",
     "soloOffTag": "仅关闭技能",
     "enableInMcp": "前往 MCP 开启",
     "linkedMcpGroup": "关联内置能力组",
@@ -1858,7 +1858,7 @@
     "reloaded": "已重新加载 {{name}}。",
     "checkUpdates": "检查更新",
     "rescan": "重新扫描",
-    "importToKettu": "导入到 Kettu",
+    "importToKettu": "导入到 Tutti",
     "localPreview": {
       "title": "从文件夹添加技能",
       "checking": "正在预检目录与 SKILL.md…",
@@ -1866,7 +1866,7 @@
     },
     "conflict": {
       "title": "托管库中已存在同名技能 {{name}}",
-      "summary": "Kettu 托管库已有名为 {{name}} 的技能（来自 {{from}}），请选择处理方式。",
+      "summary": "Tutti 托管库已有名为 {{name}} 的技能（来自 {{from}}），请选择处理方式。",
       "existing": "当前托管版本",
       "incoming": "待导入版本",
       "keepBoth": "保留两者（重命名）",
@@ -1876,17 +1876,17 @@
     },
     "library": {
       "yourSkills": "我的技能",
-      "yourSkillsNote": "由 Kettu 统一托管的技能以及可独立启停的 Kettu 内置技能。",
+      "yourSkillsNote": "由 Tutti 统一托管的技能以及可独立启停的 Tutti 内置技能。",
       "foundElsewhere": "外部目录发现",
-      "foundElsewhereNote": "在 ~/.claude/skills、~/.agents/skills 等外部智能体目录中发现的技能。一键导入 Kettu 后即可跨所有智能体统一管理。",
+      "foundElsewhereNote": "在 ~/.claude/skills、~/.agents/skills 等外部智能体目录中发现的技能。一键导入 Tutti 后即可跨所有智能体统一管理。",
       "noneElsewhere": "未在外部目录发现其他技能。",
       "syncTitle": "同步到终端 CLI",
       "openTerminalSync": "终端与应用",
-      "syncNote": "Kettu 会将启用的技能自动注入当前主机已就绪的 {{count}} 个智能体。",
-      "syncSymlinkNote": "Kettu 会话自动注入启用的技能；下方可按智能体开启终端 CLI 目录受管软链同步（仅管理 Kettu 创建的软链，关闭即还原，不覆盖自有技能）。",
+      "syncNote": "Tutti 会将启用的技能自动注入当前主机已就绪的 {{count}} 个智能体。",
+      "syncSymlinkNote": "Tutti 会话自动注入启用的技能；下方可按智能体开启终端 CLI 目录受管软链同步（仅管理 Tutti 创建的软链，关闭即还原，不覆盖自有技能）。",
       "syncRowTitle": "托管技能自动注入",
       "syncActive": "已生效",
-      "syncRowDesc": "Claude Code、Codex、OpenCode 与 Pi 会话会自动加载你在 Kettu 中启用的技能。",
+      "syncRowDesc": "Claude Code、Codex、OpenCode 与 Pi 会话会自动加载你在 Tutti 中启用的技能。",
       "symlinkCount": "已软链 {{count}} 项",
       "symlinkSkipped": "保留 {{count}} 个同名本地目录",
       "symlinkOnDesc": "受管软链已同步至 {{dir}}（关闭后自动清理）",
@@ -1919,13 +1919,13 @@
     },
     "failure": {
       "crashedTitle": "因连续崩溃已自动停用",
-      "crashedBody": "该原生插件在 1 分钟内连续异常退出 3 次，Kettu 已自动将其停用并恢复系统通知兜底，不影响主程序使用。",
+      "crashedBody": "该原生插件在 1 分钟内连续异常退出 3 次，Tutti 已自动将其停用并恢复系统通知兜底，不影响主程序使用。",
       "protocolTitle": "本地 IPC 协议版本不匹配",
-      "protocolBody": "已安装的原生二进制与当前 Kettu 协议版本不一致，请重新安装以获取匹配版本。",
+      "protocolBody": "已安装的原生二进制与当前 Tutti 协议版本不一致，请重新安装以获取匹配版本。",
       "missingTitle": "受管原生二进制缺失",
       "missingBody": "磁盘上未找到该插件的可执行文件，重新安装即可恢复；在此期间系统通知照常生效。",
       "untrustedTitle": "签名或完整性校验未通过",
-      "untrustedBody": "该二进制未通过 Ed25519 签名或 SHA-256 哈希核验，Kettu 已严格拒绝执行。",
+      "untrustedBody": "该二进制未通过 Ed25519 签名或 SHA-256 哈希核验，Tutti 已严格拒绝执行。",
       "installErrorTitle": "安装失败"
     },
     "sections": {
@@ -1947,7 +1947,7 @@
       "remoteHosts": "包含已配对的远程主机",
       "remoteHostsDesc": "与本机一样实时展示其他已连电脑的待审批请求与会话进度。",
       "updateAlerts": "应用更新提醒",
-      "updateAlertsDesc": "Kettu 新版本就绪或需要手动更新时短暂展开提醒。",
+      "updateAlertsDesc": "Tutti 新版本就绪或需要手动更新时短暂展开提醒。",
       "quotaAlerts": "套餐额度预警",
       "quotaAlertsDesc": "套餐窗口达到 90%、用尽或重置时短暂展开提醒。",
       "stuckThreshold": "工具卡住阈值",
@@ -1961,7 +1961,7 @@
       "scopeValue": "本机（{{platform}}）",
       "publisher": "发布者",
       "version": "版本",
-      "versionSynced": "{{version}}（随 Kettu 同步）",
+      "versionSynced": "{{version}}（随 Tutti 同步）",
       "diskSize": "磁盘占用",
       "signing": "代码签名",
       "license": "开源协议",
@@ -1995,19 +1995,19 @@
     },
     "sections": {
       "featured": "精选",
-      "featuredSub": "Kettu 团队本周推荐",
+      "featuredSub": "Tutti 团队本周推荐",
       "development": "开发",
       "design": "设计",
       "documents": "文档与数据",
       "bots": "Bot 与提醒",
       "botsSub": "从你常用的聊天工具联系你的 Bot",
       "community": "来自社区",
-      "communitySub": "由 Kettu 用户发布",
+      "communitySub": "由 Tutti 用户发布",
       "seeAll": "查看全部"
     },
     "workflows": {
       "intro": "工作流把一项任务拆成多个由不同智能体执行的步骤，并在需要你决策的地方停下来。新建会话时可在工作流菜单中选择。",
-      "fromKettu": "来自 Kettu",
+      "fromKettu": "来自 Tutti",
       "fromCommunity": "来自社区"
     },
     "toast": {
@@ -2050,18 +2050,18 @@
     },
     "needs": {
       "signInTo": "需要登录 {{name}}",
-      "signInBrowserDetail": "将在浏览器中打开 {{host}}。登录态由 Kettu 保管，智能体无法看到。",
-      "signInDeviceDetail": "将在 {{name}} 输入短验证码。登录态由 Kettu 保管，智能体无法看到。",
+      "signInBrowserDetail": "将在浏览器中打开 {{host}}。登录态由 Tutti 保管，智能体无法看到。",
+      "signInDeviceDetail": "将在 {{name}} 输入短验证码。登录态由 Tutti 保管，智能体无法看到。",
       "asksForKeys": "需要填写凭据",
-      "asksForKeysDetail": "安全保存在本机 Kettu 钥匙串中。",
+      "asksForKeysDetail": "安全保存在本机 Tutti 钥匙串中。",
       "nothingToSetUp": "无需配置",
       "noSignInDetail": "不需要账号、密钥或登录。",
       "nothingRunsHere": "不在本机运行",
-      "remoteDetail": "智能体通过 Kettu 连接 {{host}}。",
+      "remoteDetail": "智能体通过 Tutti 连接 {{host}}。",
       "runsOnComputer": "在这台电脑上运行",
       "instructionsOnly": "仅包含提示指令",
       "instructionsOnlyDetail": "不运行代码，也不请求工具权限。",
-      "runsInSandbox": "运行在 Kettu 沙箱中",
+      "runsInSandbox": "运行在 Tutti 沙箱中",
       "sandboxDomains": "仅可访问 {{domains}}，无法连接其他地址。"
     },
     "skill": {
@@ -2094,7 +2094,7 @@
       "usesAgentsDetail": "可为每个步骤指定任意已安装的智能体。"
     },
     "plugin": {
-      "addsToKettu": "为 Kettu 添加",
+      "addsToKettu": "为 Tutti 添加",
       "whatItAdds": "包含的能力"
     },
     "adds": {
@@ -2126,8 +2126,8 @@
     },
     "import": {
       "title": "从你的智能体导入",
-      "subtitle": "Kettu 会统一保存一份副本并共享给所有智能体，各智能体原有配置保持不变。",
-      "empty": "各智能体中配置的能力均已导入到 Kettu。",
+      "subtitle": "Tutti 会统一保存一份副本并共享给所有智能体，各智能体原有配置保持不变。",
+      "empty": "各智能体中配置的能力均已导入到 Tutti。",
       "mcpMeta": "{{kind}} · 来自 {{sources}}",
       "skillMeta": "{{kind}} · 位于 {{folder}}",
       "selectionToolbar": "选择操作",
@@ -2138,8 +2138,8 @@
       "selected": "已选 {{count}} 项",
       "advanced": "高级导入选项…",
       "confirm": "导入 {{count}} 项",
-      "done_one": "已导入 {{count}} 项到 Kettu",
-      "done_other": "已导入 {{count}} 项到 Kettu"
+      "done_one": "已导入 {{count}} 项到 Tutti",
+      "done_other": "已导入 {{count}} 项到 Tutti"
     },
     "empty": {
       "title": "尚未安装任何内容",
@@ -2156,7 +2156,7 @@
       "needsSignIn": "需要登录",
       "signInNote": "重新登录后，智能体才能继续使用 {{name}}",
       "connError": "连接异常",
-      "connErrorNote": "Kettu 暂时无法连接到该服务器",
+      "connErrorNote": "Tutti 暂时无法连接到该服务器",
       "toolsChanged_one": "{{count}} 个工具发生变更",
       "toolsChanged_other": "{{count}} 个工具发生变更",
       "toolsChangedNote": "审阅确认后，智能体才能使用变更后的工具",
@@ -2165,7 +2165,7 @@
       "stopped": "已停止",
       "updateNeedsReview": "更新需要审阅",
       "nativeFailedNote": "重启以重新尝试运行",
-      "terminalDriftNote": "配置文件在 Kettu 外部被修改",
+      "terminalDriftNote": "配置文件在 Tutti 外部被修改",
       "updatesCount_one": "{{count}} 项可更新",
       "updatesCount_other": "{{count}} 项可更新",
       "updateAll": "全部更新",
@@ -2181,7 +2181,7 @@
       "readyWithTools_one": "就绪 · {{count}} 个工具",
       "readyWithTools_other": "就绪 · {{count}} 个工具",
       "workflowMenu": "已在工作流菜单中可用",
-      "builtIntoKettu": "Kettu 内置能力",
+      "builtIntoKettu": "Tutti 内置能力",
       "builtInSummary": "制品、浏览器、会话与工作流 · 始终面向所有智能体开启",
       "builtInSummaryWithSkills_one": "制品、浏览器、会话、工作流与 {{count}} 项内置技能 · 始终面向所有智能体开启",
       "builtInSummaryWithSkills_other": "制品、浏览器、会话、工作流与 {{count}} 项内置技能 · 始终面向所有智能体开启"
@@ -2193,8 +2193,8 @@
       "allAgents": "所有智能体",
       "allAgentsDesc": "后续新增的智能体也会自动获得",
       "alsoInTerminal": "同时在终端中使用",
-      "alsoInTerminalActive": "你在终端直接运行 {{agents}} 时，也会复用 Kettu 的这份配置",
-      "alsoInTerminalSetup": "开启终端同步，让终端 CLI 智能体也复用 Kettu 的配置",
+      "alsoInTerminalActive": "你在终端直接运行 {{agents}} 时，也会复用 Tutti 的这份配置",
+      "alsoInTerminalSetup": "开启终端同步，让终端 CLI 智能体也复用 Tutti 的配置",
       "manageTerminals": "管理终端同步",
       "toolsRatio": "已开启 {{on}} / {{total}}",
       "toolsNotLoaded": "尚未读取工具列表",
@@ -2208,7 +2208,7 @@
       "changeKeys": "修改密钥",
       "versionLabel": "版本 {{version}}",
       "fromRegistry": "来自官方 MCP Registry",
-      "fromKettu": "来自 Kettu 市场",
+      "fromKettu": "来自 Tutti 市场",
       "viewInDiscover": "在发现页查看",
       "uninstallDesc": "从 {{computer}} 上的所有智能体中移除",
       "managedByPluginDesc": "请前往所属插件主页卸载以移除该服务器。",
@@ -2240,11 +2240,11 @@
       "plusWeek": "本周 +{{count}}"
     },
     "signedOut": {
-      "title": "与 Kettu 社区分享你的作品",
-      "body": "登录 Kettu 账号即可发布技能、工作流、插件和 MCP 服务器，并查看安装数据。不登录也可以自由浏览与安装。",
+      "title": "与 Tutti 社区分享你的作品",
+      "body": "登录 Tutti 账号即可发布技能、工作流、插件和 MCP 服务器，并查看安装数据。不登录也可以自由浏览与安装。",
       "createAccount": "创建账号",
       "card1Title": "一步完成发布",
-      "card1Body": "直接选择已在使用的技能或工作流，Kettu 会在发布前自动完成检查。",
+      "card1Body": "直接选择已在使用的技能或工作流，Tutti 会在发布前自动完成检查。",
       "card2Title": "支持仅自己可见",
       "card2Body": "私密发布项只同步到你的其他电脑，不会向他人展示。",
       "card3Title": "了解使用情况",
@@ -2284,7 +2284,7 @@
       "viewListing": "查看发布页"
     },
     "publisher": {
-      "kettuOfficialTagline": "来自 Kettu 官方团队的插件与工作流。",
+      "kettuOfficialTagline": "来自 Tutti 官方团队的插件与工作流。",
       "publishingSince": "发布始于",
       "empty": "这位发布者还没有公开作品。"
     }

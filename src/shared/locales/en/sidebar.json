@@ -76,7 +76,7 @@
       "openSettings": "Open Settings",
       "showShortcuts": "Show keyboard shortcuts",
       "toggleSidebar": "Toggle sidebar",
-      "starKettu": "Star Kettu on GitHub"
+      "starKettu": "Star Tutti on GitHub"
     },
     "showAll": "Show all {{count}}",
     "sessionCount_one": "{{count}} session",
@@ -324,9 +324,9 @@
     },
     "remove": {
       "title": "Remove {{name}}?",
-      "sessions_one": "Its session leaves Kettu.",
-      "sessions_other": "Its {{count}} sessions leave Kettu.",
-      "noSessions": "It has no sessions in Kettu.",
+      "sessions_one": "Its session leaves Tutti.",
+      "sessions_other": "Its {{count}} sessions leave Tutti.",
+      "noSessions": "It has no sessions in Tutti.",
       "running_one": "The one running now stops.",
       "running_other": "The {{count}} running now stop.",
       "folderStays": "The folder and its files stay on this computer.",
@@ -438,7 +438,7 @@
     "inWorktree": "It works in the worktree <name>{{name}}</name> on branch <name>{{branch}}</name>. Deleting the session keeps the worktree unless you remove it.",
     "atStakeFolder_one": "Its folder <name>{{name}}</name> has <files>{{count}} uncommitted file</files>.",
     "atStakeFolder_other": "Its folder <name>{{name}}</name> has <files>{{count}} uncommitted files</files>.",
-    "atStakeUnknown": "Kettu couldn’t check its folder <name>{{name}}</name> for uncommitted files.",
+    "atStakeUnknown": "Tutti couldn’t check its folder <name>{{name}}</name> for uncommitted files.",
     "archiveInstead": "Archive instead",
     "archiveRunningTitle": "Stop running work and archive?",
     "archiveRunningBody": "Archiving stops these, and Undo does not bring them back:",
@@ -485,7 +485,7 @@
     "archivedSome": "Archived {{done}} of {{total}} sessions. {{error}}",
     "deleteCount": "Delete {{count}}…",
     "moreFor": "More for {{title}}",
-    "deleteKeepsAppCopy": "{{agent}} keeps its own copy, which Kettu can’t delete.",
+    "deleteKeepsAppCopy": "{{agent}} keeps its own copy, which Tutti can’t delete.",
     "swarmLabel": "Swarm",
     "swarmActive": "Swarm · {{count}}",
     "swarmUntitled": "Untitled Swarm",
@@ -506,7 +506,7 @@
     "started": "Started: {{date}}",
     "exportedAt": "Exported: {{date}}",
     "you": "You",
-    "fromKettu": "From Kettu",
+    "fromKettu": "From Tutti",
     "from": "From {{title}}",
     "fromParent": "From the parent session",
     "attachments": "Attachments",
@@ -553,7 +553,7 @@
     "selectShown": "Select the {{count}} shown",
     "selectMatching": "Select {{count}} matching",
     "nothingLeft": "Nothing left to import here.",
-    "inKettu": "{{count}} already in Kettu",
+    "inKettu": "{{count}} already in Tutti",
     "sourceCan_one": "{{count}} session to import",
     "sourceCan_other": "{{count}} sessions to import",
     "sourceCanMore": "{{count}} or more sessions to import",
@@ -734,7 +734,7 @@
   "account": {
     "menuLabel": "Account and hosts",
     "signedOut": "Not signed in",
-    "signedOutLine": "Kettu account",
+    "signedOutLine": "Tutti account",
     "selfHosted": "Local",
     "selfHostedLine": "{{system}} · Local",
     "signingIn": "Finish signing in in your browser",
@@ -775,7 +775,7 @@
     "docs": "Docs and help",
     "signOut": "Sign out of remote access",
     "signOutHosted": "Sign out",
-    "signIn": "Sign in to Kettu…",
+    "signIn": "Sign in to Tutti…",
     "cancelSignIn": "Cancel signing in",
     "connecting": "Connecting to {{name}}…",
     "escKey": "esc",
@@ -881,7 +881,7 @@
   },
   "worktreeSettings": {
     "title": "Worktree settings for {{project}}",
-    "description": "How Kettu names and prepares the worktrees of new sessions in this project.",
+    "description": "How Tutti names and prepares the worktrees of new sessions in this project.",
     "defaultWorkspace": "Default for new sessions",
     "defaultWorkspaceHint": "Override the global workspace default for this project. Switching in New session still applies to that send.",
     "defaultWorkspaceInherit": "Follow global",
@@ -897,7 +897,7 @@
     "waitHint": "The agent starts once the files are copied and the command has finished.",
     "save": "Save",
     "forbidden": "Only the owner of this host can change these from here, unless they let paired devices use its terminal.",
-    "unsupported": "Update Kettu on this host to configure worktree settings."
+    "unsupported": "Update Tutti on this host to configure worktree settings."
   },
   "remoteOffer": {
     "text": "Your {{name}} is signed in to this account too. Let it use this computer?",

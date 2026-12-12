@@ -38,7 +38,7 @@ export function Skel({
 }
 
 /**
- * Kettu's native 3x3 activity indicator for inline settings checks and in-progress operations.
+ * Tutti's native 3x3 activity indicator for inline settings checks and in-progress operations.
  * Pass `decorative` when visible status text sits right beside it; omit for standalone indicators
  * that need an accessible status name.
  */

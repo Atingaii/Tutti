@@ -7,7 +7,7 @@ import { cn } from '@renderer/lib/utils'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 
 function isWebRuntime(): boolean {
-  return typeof window !== 'undefined' && window.kettu?.client === 'web'
+  return typeof window !== 'undefined' && window.tutti?.client === 'web'
 }
 
 /** The icon's shaded fox without its tile; one drawing holds on light and dark grounds. Decorative. */
@@ -79,7 +79,7 @@ export function BrandLockup({
   return (
     <svg
       role="img"
-      aria-label="Kettu"
+      aria-label="Tutti"
       viewBox={`0 0 ${g.width} ${g.height}`}
       width={g.width * scale}
       height={g.height * scale}

@@ -67,7 +67,7 @@ describe('Account.signIn', () => {
   }
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'kettu-signin-'))
+    dir = await mkdtemp(join(tmpdir(), 'tutti-signin-'))
     file = accountFile(dir)
     cloud = true
     statuses = []

@@ -30,7 +30,7 @@ import { useSessionHost } from './session-host'
 import { useAnswering } from './use-answering'
 
 /**
- * An agent's change to Kettu's settings: the card while it waits for the user, shaped and answered
+ * An agent's change to Tutti's settings: the card while it waits for the user, shaped and answered
  * like a permission request, then one muted line of what came of it, with Undo while it stands.
  */
 export const SettingsChangeEntry = memo(function SettingsChangeEntry({

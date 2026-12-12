@@ -1419,7 +1419,7 @@ const css = /* css */ `
 .ui-agc__flag-doing > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 `;
 
-/* Kettu wiring: the face and the pointer on their own, for the artifact canvas, which is no text
+/* Tutti wiring: the face and the pointer on their own, for the artifact canvas, which is no text
    document. They draw with the component's own classes, inside an element with the .ui-agc class. */
 
 /** The component's styles, once, for the face and the pointer used on their own. */

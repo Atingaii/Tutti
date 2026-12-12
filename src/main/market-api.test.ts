@@ -412,7 +412,7 @@ describe('MarketApi directory', () => {
     expect([...url.searchParams.keys()].sort()).toEqual(['cursor', 'kind', 'q'])
   })
 
-  it('marks only a listing the service says is Kettu’s own as official', async () => {
+  it('marks only a listing the service says is Tutti’s own as official', async () => {
     const item = { ...LISTING, version: '1.0.0', versions: ['1.0.0'], installs: 3 }
     const items = [
       { ...item, handle: 'kettu-labs', official: true },
@@ -634,11 +634,11 @@ describe('runMarketCall', () => {
       name: 'Telegram Bot',
       kind: 'agent-plugin',
       description: 'Direct long polling Telegram Bot.',
-      about: 'Bidirectional Telegram Bot channel for Kettu Bots.',
+      about: 'Bidirectional Telegram Bot channel for Tutti Bots.',
       locales: {
         'zh-CN': {
           title: 'Telegram Bot',
-          description: '通过本机直连长轮询接入 Kettu Bots。',
+          description: '通过本机直连长轮询接入 Tutti Bots。',
           about: '基于本机直连长轮询的双向 Telegram Bot 渠道插件。',
         },
         zh: {
@@ -666,7 +666,7 @@ describe('runMarketCall', () => {
     expect(listing.locales).toEqual({
       'zh-CN': {
         title: 'Telegram Bot',
-        description: '通过本机直连长轮询接入 Kettu Bots。',
+        description: '通过本机直连长轮询接入 Tutti Bots。',
         about: '基于本机直连长轮询的双向 Telegram Bot 渠道插件。',
       },
       zh: {

@@ -127,7 +127,7 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
 
   /**
    * 校验已脱离 git worktree list 登记的磁盘残余目录是否安全可删：
-   * 绝不删除符号链接、项目主仓或其祖先目录；仅允许删除位于 Kettu 托管根目录下或带有 gitdir 指针的目录。
+   * 绝不删除符号链接、项目主仓或其祖先目录；仅允许删除位于 Tutti 托管根目录下或带有 gitdir 指针的目录。
    */
   async function isSafeLeftoverDir(
     repoPath: string,
@@ -154,7 +154,7 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
       const canonicalContainer = await canonical(containerRoot).catch(() => containerRoot)
       if (isInside(canonicalTarget, canonicalContainer, platform)) return true
     }
-    // 2. 位于 Kettu 默认托管的工作树根目录下（旁置 `<project>-worktrees` 或 `~/.kettu/worktrees`）
+    // 2. 位于 Tutti 默认托管的工作树根目录下（旁置 `<project>-worktrees` 或 `~/.kettu/worktrees`）
     const repoName = folderName(canonicalRepo, platform)
     const besideRoot = p.join(p.dirname(canonicalRepo), `${repoName}-worktrees`)
     const homeRoot = p.join(homeDir, '.kettu', 'worktrees')
@@ -1089,7 +1089,7 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
     const folderThere = await isDirectory(worktreePath)
     const listed = folderThere ? await listWorktrees(repoPath) : []
     const there = listed.some((entry) => samePath(entry.path, worktreePath, platform))
-    // 若 Git 登记已移除但 Kettu 托管目录仍残留在磁盘（例如先前 Windows EBUSY 半完成态），
+    // 若 Git 登记已移除但 Tutti 托管目录仍残留在磁盘（例如先前 Windows EBUSY 半完成态），
     // 保持 exists: true 以便用户看见并重试清理残留目录。
     const leftoverThere =
       folderThere && !there && (await isSafeLeftoverDir(repoPath, worktreePath, containerRoot))

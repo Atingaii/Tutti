@@ -1,5 +1,5 @@
 // Cline's SDK, its preferred interface: installed from npm as the app installs `cline`, whose
-// package brings the SDK, then Kettu's own connection loads it in Kettu's own process for it,
+// package brings the SDK, then Tutti's own connection loads it in Tutti's own process for it,
 // lists the providers and asks for a session, which the SDK refuses as needing a sign-in.
 
 import path from 'node:path'

@@ -329,7 +329,7 @@ describe('physical iOS runner failure classification', () => {
   })
 
   it('parses agent-device --json error payloads and reads runner logs only inside allowed dirs', async () => {
-    const tempDir = await mkdtemp(path.join(tmpdir(), 'kettu-ios-log-'))
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'tutti-ios-log-'))
     try {
       const logFile = path.join(tempDir, 'runner.log')
       await writeFile(logFile, 'xcodebuild: profile has not been explicitly trusted by the user\n')
@@ -401,7 +401,7 @@ describe('DeviceManager physical iPhone prerequisite checks', () => {
   let events: { port: string | null; event: DeviceEvent }[]
 
   beforeEach(async () => {
-    dataDir = await mkdtemp(path.join(tmpdir(), 'kettu-ios-physical-'))
+    dataDir = await mkdtemp(path.join(tmpdir(), 'tutti-ios-physical-'))
     events = []
     discoveryFake.xcrun = '/usr/bin/xcrun'
     discoveryFake.simulators = [{ ...SIMULATOR }]

@@ -115,7 +115,7 @@ export const ToolCard = memo(function ToolCard({
       return <OptionQuestionCard key={permission.requestId} {...props} {...workQuestionOverride} />
     }
   }
-  // Kettu's own workflow tools, once a call ended, as cards of their own.
+  // Tutti's own workflow tools, once a call ended, as cards of their own.
   if (workflowCardOf(entry)) {
     return (
       <WorkflowToolCard

@@ -16,7 +16,7 @@ export type { DiscoveredConfigProvider }
 /** “同时写入终端配置”直写状态（写入前自动加密备份原文件）。 */
 export interface AgentProviderTerminalConfig {
   enabled: boolean
-  /** 一旦 Kettu 在写入前完成过加密备份即为 true。 */
+  /** 一旦 Tutti 在写入前完成过加密备份即为 true。 */
   backedUp?: boolean
 }
 

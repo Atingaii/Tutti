@@ -115,7 +115,7 @@ async function lookAgain(sharing: Sharing, done?: () => boolean): Promise<void> 
 }
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'kettu-sharing-'))
+  dir = await mkdtemp(join(tmpdir(), 'tutti-sharing-'))
   clock = START
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
 })
@@ -492,7 +492,7 @@ describe('Account isolation for published artifacts', () => {
       },
     ]
 
-    // Restart as B: sees B's Kettu page and purely local Cloudflare page; A's Kettu & Cloudflare pages hidden.
+    // Restart as B: sees B's Tutti page and purely local Cloudflare page; A's Tutti & Cloudflare pages hidden.
     const runB = await setupSwitchable({
       initialAccount: ACCOUNT_B,
       briefs: allBriefs,
@@ -515,12 +515,12 @@ describe('Account isolation for published artifacts', () => {
     expect(await runB.sharing.openLink(ARTIFACT_CF_A)).toMatchObject({ failed: 'not_found' })
     expect(await runB.sharing.unpublish(ARTIFACT_CF_A)).toMatchObject({ failed: 'not_found' })
 
-    // Reconcile under B must NOT delete or forget A's Kettu or Cloudflare pages.
+    // Reconcile under B must NOT delete or forget A's Tutti or Cloudflare pages.
     await runB.sharing.reconcile()
     await runB.sharing.flush()
     expect(runB.calls.some((c) => c.method === 'DELETE')).toBe(false)
 
-    // Restart as A: A's Kettu page, A's Cloudflare page, and the unowned local Cloudflare page all appear.
+    // Restart as A: A's Tutti page, A's Cloudflare page, and the unowned local Cloudflare page all appear.
     const runA = await setupSwitchable({
       initialAccount: ACCOUNT,
       briefs: allBriefs,

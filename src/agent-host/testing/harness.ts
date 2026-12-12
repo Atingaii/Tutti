@@ -314,7 +314,7 @@ export interface TestHostOptions {
   drivers?: HostOptions['drivers']
   /** The version detection reads from the program of an agent that runs the fake agent. */
   programVersions?: Partial<Record<AgentId, string>>
-  /** The version of Kettu's own install that the launch of an agent running the fake agent names. */
+  /** The version of Tutti's own install that the launch of an agent running the fake agent names. */
   installedVersions?: Partial<Record<AgentId, string>>
   /** The thread worker, the service in the test's own thread unless given. */
   threadWorker?: HostOptions['threadWorker']
@@ -408,7 +408,7 @@ export async function startTestHost(options: TestHostOptions = {}): Promise<Test
       initialSetupDone: true,
       defaultAgent: null,
       computerUse: DEFAULT_SETTINGS.computerUse,
-      // Tests never reach Kettu's download service.
+      // Tests never reach Tutti's download service.
       downloadService: false,
     },
     baseEnv: { ...process.env, ...options.agentEnv },

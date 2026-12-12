@@ -199,7 +199,7 @@ function useAddable(): AgentStatus[] {
 /**
  * What the account line says. A missing program or a failed start comes first. An email is shown
  * as itself; an account without one is named by how it signs in or its plan, and an agent that
- * signs in to each provider itself by those providers. Null when Kettu knows none of these.
+ * signs in to each provider itself by those providers. Null when Tutti knows none of these.
  */
 function accountIdentity(
   status: AgentStatus,
@@ -421,7 +421,7 @@ function AddAgentDialog({
   const tooLong = [...trimmed].length > AGENT_NAME_CHARS
   // An added agent of such a harness has no other sign-in, and picks the site its key is from.
   const keyOnly = !useDefault && !!chosen && KEY_ONLY_ADDED_HARNESSES.includes(chosen.harnessId)
-  // A harness Kettu hands no key to, such as Google Antigravity, signs in on the agent's page.
+  // A harness Tutti hands no key to, such as Google Antigravity, signs in on the agent's page.
   const takesKey = !!chosen?.apiKey
   const loginMode: Login = keyOnly ? 'api-key' : takesKey ? login : 'terminal'
   const trimmedProxyUrl = proxyUrl.trim()
@@ -580,7 +580,7 @@ function AddAgentDialog({
                   />
                 )}
                 <div className="k-agy-head__text">
-                  <DialogTitle className="kettu-sd__title">{t('agents.add.title')}</DialogTitle>
+                  <DialogTitle className="tutti-sd__title">{t('agents.add.title')}</DialogTitle>
                   <DialogDescription className="k-agy-head__desc">
                     {isAddedAgy
                       ? t('agents.antigravity.addDescription')
@@ -603,7 +603,7 @@ function AddAgentDialog({
           </div>
 
           <div className="k-agy-body min-h-0 flex-1 overflow-y-auto">
-            <div className="kettu-sd__field">
+            <div className="tutti-sd__field">
               <div className="k-agy-field-head">
                 <span className="k-agy-field-head__label">{t('agents.add.harness')}</span>
               </div>
@@ -638,7 +638,7 @@ function AddAgentDialog({
             </div>
 
             {!useDefault && (
-              <div className="kettu-sd__field">
+              <div className="tutti-sd__field">
                 <div className="k-agy-field-head">
                   <label htmlFor="agent-name">{t('agents.add.nameAndColor')}</label>
                   <span className="k-agy-field-head__aux">{t('agents.add.nameAndColorHint')}</span>
@@ -679,7 +679,7 @@ function AddAgentDialog({
                   </RadioGroup>
                 </div>
                 {tooLong && (
-                  <span className="kettu-sd__error">
+                  <span className="tutti-sd__error">
                     {t('agents.add.nameTooLong', { count: AGENT_NAME_CHARS })}
                   </span>
                 )}
@@ -723,7 +723,7 @@ function AddAgentDialog({
                   </div>
                 ) : (
                   <>
-                    <div className="kettu-sd__field">
+                    <div className="tutti-sd__field">
                       <div className="k-agy-field-head">
                         <span className="k-agy-field-head__label">
                           {t('agents.antigravity.configModeLabel')}
@@ -778,7 +778,7 @@ function AddAgentDialog({
                       </div>
                     </div>
 
-                    <div className="kettu-sd__field">
+                    <div className="tutti-sd__field">
                       <div className="k-agy-field-head">
                         <span className="k-agy-field-head__label">
                           {t('agents.antigravity.storageLabel')}
@@ -870,7 +870,7 @@ function AddAgentDialog({
                   aria-label={t('agents.add.folder')}
                   value={selectedFolder}
                   onValueChange={(next) => setFolder(next as typeof folder)}
-                  className="kettu-sd__choices"
+                  className="tutti-sd__choices"
                 >
                   {canUseDefault && (
                     <Choice
@@ -939,7 +939,7 @@ function AddAgentDialog({
                   aria-label={t('agents.add.login')}
                   value={loginMode}
                   onValueChange={(next) => setLogin(next as Login)}
-                  className="kettu-sd__choices"
+                  className="tutti-sd__choices"
                 >
                   {!keyOnly && (
                     <Choice
@@ -978,7 +978,7 @@ function AddAgentDialog({
                 label={t('agents.proxy.name')}
                 hint={
                   shownProxyIssue ? (
-                    <span className="kettu-sd__error">
+                    <span className="tutti-sd__error">
                       {t(
                         shownProxyIssue === 'socks-credentials'
                           ? 'agents.proxy.socksCredentials'
@@ -1000,7 +1000,7 @@ function AddAgentDialog({
                   )
                 }
               >
-                <div className="kettu-sd__stack">
+                <div className="tutti-sd__stack">
                   <Segmented<AgentProxyMode>
                     label={t('agents.proxy.name')}
                     value={proxyMode}
@@ -1042,7 +1042,7 @@ function AddAgentDialog({
               </SettingsField>
             )}
 
-            {error && <p className="kettu-sd__error">{error}</p>}
+            {error && <p className="tutti-sd__error">{error}</p>}
           </div>
 
           <div className="k-agy-foot">
@@ -1091,7 +1091,7 @@ function ApiKeyFields({
 }) {
   const { t } = useTranslation('settings')
   return (
-    <div className="kettu-sd__stack">
+    <div className="tutti-sd__stack">
       <input
         id="agent-key"
         type="password"
@@ -1103,7 +1103,7 @@ function ApiKeyFields({
         className={DIALOG_MONO_FIELD}
         onChange={(event) => onChange({ key: event.target.value })}
       />
-      <p className="kettu-sd__hint">
+      <p className="tutti-sd__hint">
         {t(
           status.harnessId === 'codebuddy'
             ? 'agents.key.noteCodebuddy'
@@ -1741,7 +1741,7 @@ function EnableGroup({ status }: { status: AgentStatus }) {
   )
 }
 
-/** Whether Kettu handed the harness a key, and setting, replacing or clearing it. */
+/** Whether Tutti handed the harness a key, and setting, replacing or clearing it. */
 function ApiKeyRow({ status }: { status: AgentStatus }) {
   const { request } = useHostScope()
   const { t } = useTranslation('settings')
@@ -1843,7 +1843,7 @@ function ApiKeyDialog({
           </SettingsDialogHeader>
           <SettingsDialogBody>
             <ApiKeyFields status={status} value={value} onChange={setValue} />
-            {error && <p className="kettu-sd__error">{error}</p>}
+            {error && <p className="tutti-sd__error">{error}</p>}
           </SettingsDialogBody>
           <SettingsDialogFooter>
             <DialogClose render={<SetButton size="md" variant="ghost" />}>
@@ -2288,7 +2288,7 @@ function RenameDialog({
               htmlFor="agent-rename"
               hint={
                 (tooLong || error) && (
-                  <span className="kettu-sd__error">
+                  <span className="tutti-sd__error">
                     {tooLong ? t('agents.add.nameTooLong', { count: AGENT_NAME_CHARS }) : error}
                   </span>
                 )

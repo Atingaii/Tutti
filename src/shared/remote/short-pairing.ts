@@ -1,11 +1,11 @@
-// Client helpers for 8-character short pairing codes backed by the Kettu account service.
+// Client helpers for 8-character short pairing codes backed by the Tutti account service.
 // Short codes are a convenience alias over the standard Noise IKpsk1 pairing link (valid for at
 // most 5 minutes); hosts still require explicit 6-digit verification code confirmation before
 // adding any device.
 
 import { normalizeShortPairingCode, parsePairingLink } from './pairing'
 
-/** Default Kettu account service origin used when callers do not supply a custom base URL. */
+/** Default Tutti account service origin used when callers do not supply a custom base URL. */
 export const DEFAULT_SHORT_PAIRING_BASE = 'https://www.kettu.sh'
 
 const CREATE_TIMEOUT_MS = 4_000

@@ -1129,7 +1129,7 @@ describe('ACP v2 connection end-to-end', () => {
   })
 
   it('probes present AGY_APP_DATA_DIRS stores in ACP v2 session/list and routes --app-data-dir on load (#4986)', async () => {
-    const home = await mkdtemp(path.join(os.tmpdir(), 'kettu-acp-v2-agy-'))
+    const home = await mkdtemp(path.join(os.tmpdir(), 'tutti-acp-v2-agy-'))
     const listRequests: Array<Record<string, unknown>> = []
     const resumeRequests: Array<{ sessionId: string; meta: unknown }> = []
     try {

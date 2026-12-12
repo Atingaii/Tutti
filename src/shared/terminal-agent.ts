@@ -1,4 +1,4 @@
-// An agent's terminal calls, from the `terminal_*` tools on Kettu's MCP service through main's
+// An agent's terminal calls, from the `terminal_*` tools on Tutti's MCP service through main's
 // control channel to the terminal host, which alone acts on them.
 
 import { CONTROL_WAIT_MS } from './control'

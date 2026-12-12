@@ -52,7 +52,7 @@ describe('rewindCut', () => {
     expect(rewindCut(transcript, { ref: 'u3', text: 'Now the docs', occurrence: 2 })).toBe('a2')
   })
 
-  it('finds a prompt sent before Kettu kept its id by its text and occurrence', () => {
+  it('finds a prompt sent before Tutti kept its id by its text and occurrence', () => {
     expect(rewindCut(transcript, { ref: null, text: 'Now the docs', occurrence: 2 })).toBe('a2')
     expect(rewindCut(transcript, { ref: 'gone', text: 'Fix the test', occurrence: 1 })).toBeNull()
   })
@@ -75,7 +75,7 @@ describe('rewindCut', () => {
 
   it('matches image-only prompts by 1-based ordinal when ref misses, skipping non-prompt user records', () => {
     const mixed: TranscriptRecord[] = [
-      prompt('u1', null, '<kettu-guide>\nUse Kettu.\n</kettu-guide>\n\nFirst text'),
+      prompt('u1', null, '<kettu-guide>\nUse Tutti.\n</kettu-guide>\n\nFirst text'),
       reply('a1', 'u1'),
       {
         type: 'user',
@@ -97,7 +97,7 @@ describe('rewindCut', () => {
       imagePrompt('u2', 'int1'),
       reply('a2', 'u2'),
       imagePrompt('u3', 'a2', [
-        { type: 'text', text: '<kettu-guide>\nUse Kettu.\n</kettu-guide>\n\n' },
+        { type: 'text', text: '<kettu-guide>\nUse Tutti.\n</kettu-guide>\n\n' },
       ]),
       reply('a3', 'u3'),
     ]
@@ -109,14 +109,14 @@ describe('rewindCut', () => {
     )
   })
 
-  it('matches text-plus-image prompts without being thrown off by Kettu ahead tags', () => {
+  it('matches text-plus-image prompts without being thrown off by Tutti ahead tags', () => {
     const mixed: TranscriptRecord[] = [
       prompt('u1', null, '<kettu-guide>\nCheck camera preview.\n</kettu-guide>\n\nHello'),
       reply('a1', 'u1'),
       imagePrompt('u2', 'a1', [{ type: 'text', text: 'Check camera preview' }]),
       reply('a2', 'u2'),
     ]
-    // Kettu 前置 guide 里的词不应把第一条消息误算为 occurrence 1。
+    // Tutti 前置 guide 里的词不应把第一条消息误算为 occurrence 1。
     expect(
       rewindCut(mixed, { ref: 'stale-ref', text: 'Check camera preview', occurrence: 1 }),
     ).toBe('a1')

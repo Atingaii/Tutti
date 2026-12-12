@@ -1,6 +1,6 @@
 // The machines of the user's own SSH config, for Add host's SSH tab. Only `Host` and `Include`
 // lines are read, as OpenSSH reads them; each alias is then resolved by the system's `ssh -G`, so
-// the address, user, port and jump hosts are what `ssh <alias>` uses. Kettu never writes the
+// the address, user, port and jump hosts are what `ssh <alias>` uses. Tutti never writes the
 // config and never opens a key file.
 
 import { execFile } from 'node:child_process'

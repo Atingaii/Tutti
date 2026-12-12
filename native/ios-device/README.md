@@ -1,6 +1,6 @@
 # kettu-ios-device
 
-A macOS command-line helper that streams the screen of a physical iPhone or iPad running iOS 27 or later and injects touch, keyboard and hardware-button input. It uses the device's CoreDevice display service (`com.apple.coredevice.displayservice`) and its HID services, reached through a userspace tunnel over usbmuxd, so it needs no root. It is built on [idevice](https://github.com/jkcoxson/idevice) (MIT). Kettu's device host spawns it and talks to it over stdio.
+A macOS command-line helper that streams the screen of a physical iPhone or iPad running iOS 27 or later and injects touch, keyboard and hardware-button input. It uses the device's CoreDevice display service (`com.apple.coredevice.displayservice`) and its HID services, reached through a userspace tunnel over usbmuxd, so it needs no root. It is built on [idevice](https://github.com/jkcoxson/idevice) (MIT). Tutti's device host spawns it and talks to it over stdio.
 
 The device must be paired with the Mac, have Developer Mode on and the developer disk image mounted (`xcrun devicectl device info ddiServices --device <UDID>` mounts it).
 

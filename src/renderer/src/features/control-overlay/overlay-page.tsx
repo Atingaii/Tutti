@@ -16,7 +16,7 @@ import { useHeldBubble } from '@renderer/components/control/use-held-bubble'
 import { useSettingsStore } from '@renderer/stores/settings'
 import { useSurfacePill } from '@renderer/stores/surface-pill'
 
-const overlay = (window.kettu as unknown as ControlOverlayApi).overlay
+const overlay = (window.tutti as unknown as ControlOverlayApi).overlay
 
 /** 点击涟漪同时保留的最大数量。 */
 const KEPT_CLICKS = 4

@@ -20,7 +20,7 @@ const HEAD: ThreadHead = { agentId: 'claude-code', acpSessionId: 'acp-1' }
 const dirs: string[] = []
 
 function tempFile(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-diff-compactor-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-diff-compactor-'))
   dirs.push(dir)
   return path.join(dir, 'threads.db')
 }

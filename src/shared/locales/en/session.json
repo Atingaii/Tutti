@@ -107,8 +107,8 @@
     "mcp": "{{server}}: {{tool}}"
   },
   "kettuTool": {
-    "read_kettu_guide": "Read Kettu guide",
-    "call_kettu_tool": "Look up Kettu tool",
+    "read_kettu_guide": "Read Tutti guide",
+    "call_kettu_tool": "Look up Tutti tool",
     "create_artifact": "Create artifact",
     "read_artifact": "Read artifact",
     "update_artifact": "Update artifact",
@@ -202,7 +202,7 @@
     "update_memory": "Update memory",
     "forget_memory": "Forget memory",
     "marketplace_check": "Check before publishing",
-    "marketplace_convert": "Convert to a Kettu plugin",
+    "marketplace_convert": "Convert to a Tutti plugin",
     "marketplace_publish": "Publish to Marketplace",
     "marketplace_mine": "List published",
     "marketplace_unlist": "Unlist from Marketplace",
@@ -436,8 +436,8 @@
   "projectMcp": {
     "where": "Declared in the project’s .mcp.json. Once used, they run on this computer as you.",
     "whereFiles": "From the project’s {{files}}. Once used, they run on this computer as you; until then this session works without them.",
-    "selfRun_one": "{{agent}} runs {{names}} itself once used, so Kettu shows no calls or tool changes for it.",
-    "selfRun_other": "{{agent}} runs {{names}} itself once used, so Kettu shows no calls or tool changes for them.",
+    "selfRun_one": "{{agent}} runs {{names}} itself once used, so Tutti shows no calls or tool changes for it.",
+    "selfRun_other": "{{agent}} runs {{names}} itself once used, so Tutti shows no calls or tool changes for them.",
     "everything": "What this project runs or changes",
     "kind": {
       "server": "MCP server",
@@ -500,14 +500,14 @@
     }
   },
   "problemReport": {
-    "action": "send a problem report to Kettu",
-    "send": "Send to Kettu",
+    "action": "send a problem report to Tutti",
+    "send": "Send to Tutti",
     "save": "Save locally",
     "skip": "Don’t send",
     "edit": "Edit…",
     "attached": {
       "title": "Sent with it",
-      "about": "Kettu’s version and your system",
+      "about": "Tutti’s version and your system",
       "logs": "Logs and steps of the last hour",
       "ids": "This session and agent"
     },
@@ -592,9 +592,9 @@
     "noWindowHint": "Its window shows here as soon as it reads or uses one.",
     "starting": "Showing the window…",
     "hiddenHint": "It is minimized, hidden or on another desktop. Show it to see it here.",
-    "failed": "Kettu could not show this window",
-    "noPermission": "Kettu needs Screen Recording to show the window",
-    "noPermissionHint": "Allow it in System Settings, then quit and reopen Kettu.",
+    "failed": "Tutti could not show this window",
+    "noPermission": "Tutti needs Screen Recording to show the window",
+    "noPermissionHint": "Allow it in System Settings, then quit and reopen Tutti.",
     "allow": "Open System Settings",
     "retry": "Try again",
     "elsewhere": "The window shows only on the computer whose apps the agent uses."
@@ -614,12 +614,12 @@
     },
     "accessibility": {
       "title": "Allow Accessibility",
-      "body": "Kettu reads windows and clicks and types through it. System Settings opens Accessibility: turn on the switch next to Kettu, then come back here.",
+      "body": "Tutti reads windows and clicks and types through it. System Settings opens Accessibility: turn on the switch next to Tutti, then come back here.",
       "pane": "Accessibility"
     },
     "screen-recording": {
       "title": "Allow Screen Recording",
-      "body": "Kettu sees what is in a window through its screenshots. System Settings opens Screen Recording: turn on the switch next to Kettu, then come back here.",
+      "body": "Tutti sees what is in a window through its screenshots. System Settings opens Screen Recording: turn on the switch next to Tutti, then come back here.",
       "pane": "Screen Recording"
     },
     "open": "Open System Settings",
@@ -628,7 +628,7 @@
     "goesOn": "Goes on by itself once it is done.",
     "notNow": "Not now",
     "elsewhere": "Finish setting up on {{host}}",
-    "elsewhereBody": "The switch and the permissions can only be set in Kettu on that computer. {{agent}} goes on by itself once they are.",
+    "elsewhereBody": "The switch and the permissions can only be set in Tutti on that computer. {{agent}} goes on by itself once they are.",
     "thatComputer": "the computer it runs on",
     "outcome": {
       "ready": "Computer use set up",
@@ -666,42 +666,42 @@
     },
     "morePaths_one": "and {{count}} more",
     "morePaths_other": "and {{count}} more",
-    "whyWithMode": "This is macOS privacy, not {{agent}}’s permission mode: <b>{{mode}}</b> is what Kettu lets {{agent}} do; macOS decides which files Kettu can open.",
-    "whyGeneric": "This is macOS privacy, not {{agent}}’s permission mode: macOS decides which files Kettu can open.",
+    "whyWithMode": "This is macOS privacy, not {{agent}}’s permission mode: <b>{{mode}}</b> is what Tutti lets {{agent}} do; macOS decides which files Tutti can open.",
+    "whyGeneric": "This is macOS privacy, not {{agent}}’s permission mode: macOS decides which files Tutti can open.",
     "option": {
       "fdaTitle": "Turn on Full Disk Access",
       "recommended": "Recommended",
-      "fdaSummary": "Once, in System Settings. Every agent and terminal in Kettu can then open files like this.",
+      "fdaSummary": "Once, in System Settings. Every agent and terminal in Tutti can then open files like this.",
       "singleTitle": "Allow only this file",
-      "singleSummary": "Pick it in Finder. Kettu copies it into this session for {{agent}} to read; edits don’t go back to the original."
+      "singleSummary": "Pick it in Finder. Tutti copies it into this session for {{agent}} to read; edits don’t go back to the original."
     },
     "fdaRequiredNote": "Writing files or reading folders requires Full Disk Access.",
     "step1": {
       "pane": "Full Disk Access",
       "waitingInSettings": "Waiting for you in System Settings",
-      "title": "Turn on Kettu in Full Disk Access",
-      "body": "System Settings opens at <b>Privacy & Security › Full Disk Access</b>. Turn on Kettu. Not in the list? Drag this icon in.",
-      "pickLaterNote": "If macOS asks to quit and reopen, pick “Later” — Kettu checks automatically.",
+      "title": "Turn on Tutti in Full Disk Access",
+      "body": "System Settings opens at <b>Privacy & Security › Full Disk Access</b>. Turn on Tutti. Not in the list? Drag this icon in.",
+      "pickLaterNote": "If macOS asks to quit and reopen, pick “Later” — Tutti checks automatically.",
       "dragIntoList": "Drag into the list",
-      "dragTitle": "Drag Kettu into the Full Disk Access list"
+      "dragTitle": "Drag Tutti into the Full Disk Access list"
     },
     "step2": {
-      "title": "Turned Kettu on? Reopen Kettu to finish",
-      "body": "macOS gives Kettu Full Disk Access after it reopens. This task picks up where it left off.",
-      "bodyWithOther_one": "macOS gives Kettu Full Disk Access after it reopens. This task picks up where it left off; {{count}} other running session resumes too.",
-      "bodyWithOther_other": "macOS gives Kettu Full Disk Access after it reopens. This task picks up where it left off; {{count}} other running sessions resume too."
+      "title": "Turned Tutti on? Reopen Tutti to finish",
+      "body": "macOS gives Tutti Full Disk Access after it reopens. This task picks up where it left off.",
+      "bodyWithOther_one": "macOS gives Tutti Full Disk Access after it reopens. This task picks up where it left off; {{count}} other running session resumes too.",
+      "bodyWithOther_other": "macOS gives Tutti Full Disk Access after it reopens. This task picks up where it left off; {{count}} other running sessions resume too."
     },
     "actions": {
       "continue": "Continue",
       "openSettings": "Open System Settings",
       "openAgain": "Open again",
-      "reopen": "Reopen Kettu",
+      "reopen": "Reopen Tutti",
       "notNow": "Not now",
       "later": "Later"
     },
     "done": {
       "fdaOn": "Full Disk Access on",
-      "fdaReopened": "Full Disk Access on · Kettu reopened",
+      "fdaReopened": "Full Disk Access on · Tutti reopened",
       "copied": "Copied {{name}} · read-only copy",
       "fileFallback": "file",
       "declined": "Not allowed",
@@ -822,7 +822,7 @@
   },
   "userEntry": {
     "device": "Sent from {{device}}",
-    "kettu": "Kettu",
+    "kettu": "Tutti",
     "commandFrom": "From {{source}}",
     "commandFromYours": "From Yours",
     "showSent": "Show what was sent",
@@ -839,7 +839,7 @@
       "timeout": "the plugin took too long to answer",
       "unavailable": "plugins weren’t running",
       "failed": "the plugin couldn’t give it",
-      "invalid": "the plugin sent something Kettu can’t use",
+      "invalid": "the plugin sent something Tutti can’t use",
       "too_large": "the message already holds as much as plugins may add"
     }
   },
@@ -858,17 +858,17 @@
       "open": "Open {{title}}"
     },
     "resumed": {
-      "cut": "The computer was cut off; Kettu asked this work to continue from where it stopped",
-      "background": "The computer was cut off while background work ran; Kettu asked this work to check it and continue",
-      "released": "Started again; Kettu asked this work to continue from where it stopped"
+      "cut": "The computer was cut off; Tutti asked this work to continue from where it stopped",
+      "background": "The computer was cut off while background work ran; Tutti asked this work to check it and continue",
+      "released": "Started again; Tutti asked this work to continue from where it stopped"
     },
     "resumeDivider": {
       "label": "{{prefix}} · {{suffix}}",
       "prefix": {
-        "update": "Kettu updated to {{version}}",
-        "updateBare": "Kettu restarted for an update",
-        "restart": "Kettu restarted",
-        "crash": "Kettu quit unexpectedly",
+        "update": "Tutti updated to {{version}}",
+        "updateBare": "Tutti restarted for an update",
+        "restart": "Tutti restarted",
+        "crash": "Tutti quit unexpectedly",
         "retry": "Retrying"
       },
       "suffix": {
@@ -887,7 +887,7 @@
       "noneWithNote": "None picked: {{note}}"
     },
     "decisionUndo": "Undid the last choice",
-    "fileAccessReopened": "Kettu reopened with Full Disk Access · continuing the task",
+    "fileAccessReopened": "Tutti reopened with Full Disk Access · continuing the task",
     "fileAccessAllowed": "Allowed reading {{label}}, continue the task"
   },
   "sessionReport": {
@@ -1169,7 +1169,7 @@
     "attachment": "Attachment",
     "from": "From {{device}}",
     "fromSession": "From {{title}}",
-    "fromKettu": "From Kettu",
+    "fromKettu": "From Tutti",
     "attachments_one": "{{count}} attachment",
     "attachments_other": "{{count}} attachments",
     "sendNow": "Send now",
@@ -1310,7 +1310,7 @@
       "windowResets": "{{limit}} {{value}} · {{reset}}",
       "valueUsed": "{{percent}}% used",
       "valueLeft": "{{percent}}% left",
-      "setsUpLong": "{{agent}} sets up on first use: Kettu installs its adapter, which runs your {{command}}.",
+      "setsUpLong": "{{agent}} sets up on first use: Tutti installs its adapter, which runs your {{command}}.",
       "updateOnHost": "Update {{agent}} on {{host}} to use it.",
       "updateTo": "Update to {{version}}",
       "updating": "Updating…",
@@ -1330,21 +1330,21 @@
       "noMatch": "No matching agents or models",
       "checking": "Checking {{agent}}'s models…",
       "prepareFailed": "{{agent}} could not open a session: {{error}}",
-      "versionBroken": "Kettu's checks found your {{command}} {{version}} does not work with it.",
-      "versionUnsupported": "Your {{command}} {{version}} is outside the versions Kettu works with ({{supported}}).",
-      "versionOnHost": "Change {{agent}} on {{host}} to a version Kettu works with.",
+      "versionBroken": "Tutti's checks found your {{command}} {{version}} does not work with it.",
+      "versionUnsupported": "Your {{command}} {{version}} is outside the versions Tutti works with ({{supported}}).",
+      "versionOnHost": "Change {{agent}} on {{host}} to a version Tutti works with.",
       "howToChange": "How to change…"
     },
     "startNotice": {
       "model": {
         "not_offered": "{{agent}} no longer offers {{wanted}}, so it starts with {{actual}}.",
         "refused": "{{agent}} did not accept {{wanted}}, so it starts with {{actual}}.",
-        "replaced": "{{agent}}'s default changed to {{actual}} outside Kettu, so it starts with that instead of {{wanted}}."
+        "replaced": "{{agent}}'s default changed to {{actual}} outside Tutti, so it starts with that instead of {{wanted}}."
       },
       "option": {
         "not_offered": "{{agent}} no longer offers {{option}} {{wanted}}, so it starts with {{actual}}.",
         "refused": "{{agent}} did not accept {{option}} {{wanted}}, so it starts with {{actual}}.",
-        "replaced": "{{agent}}'s default {{option}} changed to {{actual}} outside Kettu, so it starts with that instead of {{wanted}}."
+        "replaced": "{{agent}}'s default {{option}} changed to {{actual}} outside Tutti, so it starts with that instead of {{wanted}}."
       },
       "noOption": "{{agent}} does not support {{option}} for the current selection, so {{wanted}} is ignored.",
       "noSwitch": "{{agent}} does not support {{option}} for the current selection, so it cannot be turned on.",
@@ -1434,8 +1434,8 @@
       "failed": "Failed to start",
       "needsUpdate": "{{problem}} · click to update",
       "needsFix": "{{problem}} · click to fix",
-      "versionBroken": "{{version}} does not work with Kettu",
-      "versionUnsupported": "{{version}} is outside the versions Kettu works with",
+      "versionBroken": "{{version}} does not work with Tutti",
+      "versionUnsupported": "{{version}} is outside the versions Tutti works with",
       "limitUsed": "{{percent}}% of {{limit}} limit",
       "limitLeft": "{{percent}}% of {{limit}} limit left",
       "limitReached": "{{limit}} limit reached",
@@ -1500,7 +1500,7 @@
         "pi": "A small, extensible terminal agent."
       },
       "found": "Found on this computer",
-      "outdated": "Your {{name}} {{current}} is older than Kettu needs; update it to use it.",
+      "outdated": "Your {{name}} {{current}} is older than Tutti needs; update it to use it.",
       "redetect": "Re-detect"
     },
     "workflow": {
@@ -1517,7 +1517,7 @@
       "findMore": "Find more workflows in the Marketplace…",
       "addFromMarketplace": "Add a workflow from the Marketplace",
       "worktreeHint": "A task works in a worktree and on a branch of its own.",
-      "worktreeNote": "A task works in its own worktree, on a new branch cut from <base>{{base}}</base>. Kettu names it when you send.",
+      "worktreeNote": "A task works in its own worktree, on a new branch cut from <base>{{base}}</base>. Tutti names it when you send.",
       "textOnly": "A task takes text only: remove the attachments to send it.",
       "stepAgents": "Choose an enabled agent to run workflow steps.",
       "previewFoot": "Auto steps pick models automatically from your prompt complexity and plan limits",
@@ -1594,7 +1594,7 @@
       "marketGroup": "Marketplace workflows",
       "marketGroupHint": "Click to preview blueprint",
       "marketAutoAddMeta": "Marketplace · {{handle}} · Auto-adds on start",
-      "marketSignedOut": "Sign in to your Kettu account to browse and pick Marketplace templates.",
+      "marketSignedOut": "Sign in to your Tutti account to browse and pick Marketplace templates.",
       "marketEmpty": "No more matching Marketplace workflow templates.",
       "pickerSearch": "Search my workflows or Marketplace templates…",
       "pickerFooter": "Select any template to preview its execution blueprint",
@@ -1620,8 +1620,8 @@
   "signIn": {
     "title": "Sign in to {{agent}}",
     "providerTitle": "Add a model provider for {{agent}}",
-    "description": "{{agent}} needs you to sign in before it can start. Kettu never sees your credentials.",
-    "providerDescription": "{{agent}} needs a model provider before it can start. Kettu never sees your credentials.",
+    "description": "{{agent}} needs you to sign in before it can start. Tutti never sees your credentials.",
+    "providerDescription": "{{agent}} needs a model provider before it can start. Tutti never sees your credentials.",
     "descriptionWithKey": "{{agent}} needs you to sign in before it can start.",
     "noMethods": "{{agent}} did not say how to sign in. Sign in with its own command line, then retry.",
     "apiKey": "API key",
@@ -1686,7 +1686,7 @@
     "interrupted": {
       "titleUpdate": "Interrupted by update restart",
       "titleRestart": "Interrupted by restart",
-      "titleCrash": "Interrupted when Kettu exited unexpectedly",
+      "titleCrash": "Interrupted when Tutti exited unexpectedly",
       "note": "Review where it left off, then continue",
       "noteWaiting": "It was waiting for your input",
       "continue": "Continue",
@@ -1828,7 +1828,7 @@
     "copyMarkdown": "Copy as Markdown",
     "copyReference": "Copy reference",
     "firstVisit": "First visit",
-    "firstVisitNote": "You haven’t opened this site from Kettu before. Its icon shows once the session browser opens it.",
+    "firstVisitNote": "You haven’t opened this site from Tutti before. Its icon shows once the session browser opens it.",
     "defaultBrowser": "Default browser",
     "yourBrowser": "your default browser",
     "sessionBrowser": "Session browser",
@@ -2068,7 +2068,7 @@
     "sentTo": "Sent to {{server}}",
     "decline": "Decline",
     "submit": "Submit",
-    "opensInBrowser": "Opens in your browser. Kettu doesn't see what you enter there.",
+    "opensInBrowser": "Opens in your browser. Tutti doesn't see what you enter there.",
     "open": "Open {{site}}",
     "finishIn": "Finish in your browser on {{site}}",
     "opened": "Opened {{site}}",
@@ -2135,8 +2135,8 @@
     "sameBranch": "Same branch",
     "plainFolderShareHint": "Files outside repositories are shared via links across sessions.",
     "selectAtLeastOneRepo": "Select at least one repository to start in a worktree.",
-    "noteMultiAuto_one": "Starts a task folder for {{count}} repository on a new branch. Kettu names it when you send.",
-    "noteMultiAuto_other": "Starts a task folder for {{count}} repositories on the same new branch. Kettu names it when you send.",
+    "noteMultiAuto_one": "Starts a task folder for {{count}} repository on a new branch. Tutti names it when you send.",
+    "noteMultiAuto_other": "Starts a task folder for {{count}} repositories on the same new branch. Tutti names it when you send.",
     "noteMultiNamed_one": "Starts a task folder for {{count}} repository on <branch/>.",
     "noteMultiNamed_other": "Starts a task folder for {{count}} repositories on <branch/>.",
     "localWorks": "Works on <name>{{branch}}</name> in the project folder",
@@ -2166,12 +2166,12 @@
     "branchesFailed": "Couldn't list the branches: {{message}}",
     "branchName": "Branch name",
     "namedForYou": "named for you",
-    "nameHelp": "Optional. Leave it empty and Kettu names the branch from your first message, in English, such as <code>{{example}}</code>.",
+    "nameHelp": "Optional. Leave it empty and Tutti names the branch from your first message, in English, such as <code>{{example}}</code>.",
     "branchInvalid": "Git can't take this as a branch name: no spaces, no .., none of ~ ^ : ? * [ \\, and no - at the start.",
     "templateReading": "Reading the project's branch template…",
     "templateFailed": "Couldn't read the project's branch template: {{message}}",
-    "noteAuto": "Starts on a new branch, cut from <base/>. Kettu names it when you send.",
-    "noteAutoAt": "Starts on a new branch, cut from <base/> at <oid/>. Kettu names it when you send.",
+    "noteAuto": "Starts on a new branch, cut from <base/>. Tutti names it when you send.",
+    "noteAutoAt": "Starts on a new branch, cut from <base/> at <oid/>. Tutti names it when you send.",
     "noteNamed": "Starts on <branch/>, cut from <base/>.",
     "noteNamedAt": "Starts on <branch/>, cut from <base/> at <oid/>.",
     "branch": "Branch",
@@ -2189,7 +2189,7 @@
     "failedWaits": "Your first message waits until the worktree is ready.",
     "retry": "Retry",
     "skip": "Skip and continue",
-    "missingTitle": "The worktree folder was deleted outside Kettu",
+    "missingTitle": "The worktree folder was deleted outside Tutti",
     "removedTitle": "The worktree folder was removed",
     "recreate": "Your next message recreates it from <branch/>",
     "goneTitle": "Worktree and branch removed",
@@ -2363,7 +2363,7 @@
         "save": "Saved as your workflow “{{name}}”"
       },
       "publisher": "Publisher",
-      "official": "Kettu official",
+      "official": "Tutti official",
       "installs_one": "{{value}} add",
       "installs_other": "{{value}} adds",
       "mayLabel": "Lets agents",
@@ -2466,7 +2466,7 @@
         "person_one": "{{steps}} waits for you.",
         "person_other": "{{steps}} wait for you."
       },
-      "showDetails": "What Kettu said",
+      "showDetails": "What Tutti said",
       "hideDetails": "Hide"
     },
     "delivery": {
@@ -2498,7 +2498,7 @@
       "unlisted": "Unlisted"
     },
     "visibilityHint": {
-      "public": "Listed in the Marketplace for anyone signed in to Kettu.",
+      "public": "Listed in the Marketplace for anyone signed in to Tutti.",
       "private": "Not listed. Installs on the computers signed in to your account."
     },
     "harness": {
@@ -2546,9 +2546,9 @@
     "runsNothing": "Runs nothing on install",
     "withinLimits": "Within the limits",
     "title": {
-      "new": "Publish to the Kettu Marketplace?",
+      "new": "Publish to the Tutti Marketplace?",
       "version": "Publish version {{version}} of {{name}}?",
-      "unlist": "Unlist {{name}} from the Kettu Marketplace?",
+      "unlist": "Unlist {{name}} from the Tutti Marketplace?",
       "delete": "Delete private listing {{name}}?"
     },
     "description": {
@@ -2594,7 +2594,7 @@
       "deleteLater": "Not deleted",
       "expired": "No answer in time",
       "ended": "The turn ended first",
-      "interrupted": "Kettu stopped before the Marketplace answered"
+      "interrupted": "Tutti stopped before the Marketplace answered"
     },
     "fromTask": {
       "label": "What changed",
@@ -2664,10 +2664,10 @@
       "codexTools": "Can read files and run read-only commands; changes nothing and asks for no approval",
       "claudeCost": "Uses this session's plan and its prompt cache; Claude Code does not report side chat usage, so the Usage page leaves it out",
       "codexCost": "Uses this session's plan and shares its prompt cache",
-      "forkHow": "{{agent}} forks this session to answer, and Kettu removes the fork after",
+      "forkHow": "{{agent}} forks this session to answer, and Tutti removes the fork after",
       "forkSees": "Sees the whole conversation so far; a tool call still running may be missing",
       "forkCost": "Shares part of the session's prompt cache; the fork takes a few seconds to open",
-      "hiddenHow": "{{agent}} has no side question or fork of its own: Kettu opens a temporary session to answer and removes it after",
+      "hiddenHow": "{{agent}} has no side question or fork of its own: Tutti opens a temporary session to answer and removes it after",
       "hiddenCarried": "It gets the whole conversation when it fits the model's window, else the first request and the latest turns, and says which",
       "hiddenCost": "It shares no cache with the session: the first question pays for that conversation in full and takes a few seconds; follow-ups get cheaper"
     },
@@ -2850,9 +2850,9 @@
   "settingsChange": {
     "title_one": "Change {{count}} setting",
     "title_other": "Change {{count}} settings",
-    "whoMac": "{{agent}} wants to change Kettu’s settings on this Mac",
-    "whoComputer": "{{agent}} wants to change Kettu’s settings on this computer",
-    "whoOther": "{{agent}} wants to change Kettu’s settings on {{computer}}",
+    "whoMac": "{{agent}} wants to change Tutti’s settings on this Mac",
+    "whoComputer": "{{agent}} wants to change Tutti’s settings on this computer",
+    "whoOther": "{{agent}} wants to change Tutti’s settings on {{computer}}",
     "rows": "What changes",
     "alwaysAsks": "This widens what agents, devices or the network can do, so Full access asks too.",
     "view": "View in Settings",
@@ -2935,11 +2935,11 @@
     "command": "Command",
     "address": "Address",
     "runs": "Runs",
-    "runsCommand": "Kettu starts it on this computer, in each session’s folder",
+    "runsCommand": "Tutti starts it on this computer, in each session’s folder",
     "runsRemote_streamable-http": "Remote, over HTTP",
     "runsRemote_sse": "Remote, over SSE",
     "signIn": "Sign-in",
-    "signInOAuth": "Kettu signs in with OAuth",
+    "signInOAuth": "Tutti signs in with OAuth",
     "signInHeaders": "With the headers below",
     "signInNone": "None",
     "signInUnknown": "Not known until it is checked",
@@ -3167,7 +3167,7 @@
     "audience": "Everyone in the group can see it · Sent as “{{name}}”",
     "audienceNoName": "Everyone in the group can see it",
     "editNote": "You are changing only the copy that goes out; {{name}}’s chat stays as it is",
-    "keep": "Keep in Kettu",
+    "keep": "Keep in Tutti",
     "edit": "Edit",
     "send": "Send",
     "cancel": "Cancel",
@@ -3176,7 +3176,7 @@
     "sentGroup": "Sent to <b>{{place}}</b> · {{time}}",
     "sentOwner": "Sent to <b>{{place}}</b> · You sent it at {{time}}",
     "sentEdited": "Sent to <b>{{place}}</b> · You changed and sent it at {{time}}",
-    "kept": "Kept in Kettu, not sent to <b>{{place}}</b>",
+    "kept": "Kept in Tutti, not sent to <b>{{place}}</b>",
     "failed": "Could not send it to <b>{{place}}</b>",
     "ask": "{{sender}}: {{text}}"
   },

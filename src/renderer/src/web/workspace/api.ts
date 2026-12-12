@@ -77,7 +77,7 @@ async function request(
         : {
             Accept: 'application/json',
             'Content-Type': 'application/json',
-            ...(sessionId ? { 'X-Kettu-Session': sessionId } : {}),
+            ...(sessionId ? { 'X-Tutti-Session': sessionId } : {}),
           },
     ...(method === 'GET' ? {} : { body: JSON.stringify(body ?? {}) }),
   })

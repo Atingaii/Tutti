@@ -11,7 +11,7 @@ export async function acpHandshake(file, args, { version, ctx, env }) {
   ctx.step = 'initialize'
   const rpc = startRpc(file, args, { cwd: ctx.work, env, log: ctx.log })
   try {
-    const info = { name: 'Kettu', title: 'Kettu', version: '0.0.0' }
+    const info = { name: 'Tutti', title: 'Tutti', version: '0.0.0' }
     const v1Capabilities = { fs: { readTextFile: false, writeTextFile: false }, terminal: false }
     const v2Capabilities = {}
 

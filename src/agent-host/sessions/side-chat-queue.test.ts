@@ -42,7 +42,7 @@ describe('SessionManager side-chat queue and steer', () => {
   const managers: SessionManager[] = []
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(tmpdir(), 'kettu-side-queue-'))
+    tmpDir = await mkdtemp(path.join(tmpdir(), 'tutti-side-queue-'))
     projectDir = path.join(tmpDir, 'project')
     await mkdir(projectDir, { recursive: true })
   })
@@ -424,7 +424,7 @@ describe('SessionManager side-chat image attachments', () => {
   const managers: SessionManager[] = []
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(tmpdir(), 'kettu-side-images-'))
+    tmpDir = await mkdtemp(path.join(tmpdir(), 'tutti-side-images-'))
     projectDir = path.join(tmpDir, 'project')
     await mkdir(projectDir, { recursive: true })
   })
@@ -763,7 +763,7 @@ describe('SessionManager side-chat model, effort, fast and cross-agent overrides
   const managers: SessionManager[] = []
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(tmpdir(), 'kettu-side-override-'))
+    tmpDir = await mkdtemp(path.join(tmpdir(), 'tutti-side-override-'))
     projectDir = path.join(tmpDir, 'project')
     await mkdir(projectDir, { recursive: true })
   })

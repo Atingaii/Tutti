@@ -178,7 +178,7 @@ export interface RemoteHostDeps {
   allowUserForwards?(): boolean
   /** 可选覆盖：是否允许已配对设备转发局域网内非回环地址（默认关闭）。 */
   allowLanForwards?(): boolean
-  /** 可选回调：判断本机回环端口是否属于 Kettu 内部屏蔽端口（如内部 MCP 服务端口）。 */
+  /** 可选回调：判断本机回环端口是否属于 Tutti 内部屏蔽端口（如内部 MCP 服务端口）。 */
   isBlockedForwardPort?(port: number): boolean
   /** 可选覆盖：实时返回主机流式文件收件箱配置。 */
   inboxConfig?(): RemoteInboxSettings
@@ -228,9 +228,9 @@ export interface StartedRemoteHost {
 interface Serving {
   server: RemoteServer
   direct: DirectListener
-  /** The official Kettu relay switch; runs independently of any self-hosted relay. */
+  /** The official Tutti relay switch; runs independently of any self-hosted relay. */
   relay: RelaySwitch
-  /** The owner's own relay switch; runs independently of the official Kettu relay. */
+  /** The owner's own relay switch; runs independently of the official Tutti relay. */
   ownSwitch: RelaySwitch
   /** The host's id on the relays, null without its key. */
   relayId: string | null
@@ -241,7 +241,7 @@ interface Serving {
   /** Requests from devices of the account to be added. */
   discovery: DiscoveryRequests
   workspace: WorkspaceTrust | null
-  /** This computer as a host another one keeps, while it serves through the Kettu relay. */
+  /** This computer as a host another one keeps, while it serves through the Tutti relay. */
   ownHost(): ReverseHost | null
   /** Sends the first status and every change after it. */
   report(): void
@@ -282,7 +282,7 @@ export function startRemoteHost(
   let allowLanForwards = false
   let inboxConfig: RemoteInboxSettings = { ...DEFAULT_REMOTE_INBOX_SETTINGS }
   const blockedForwardPorts = new Set<number>()
-  // The relay: its main origin, Use the Kettu relay, and the account's access token now, which
+  // The relay: its main origin, Use the Tutti relay, and the account's access token now, which
   // the push gateway takes; with the relay token the relays get in its place once they take them.
   let relayUrl: string | null = null
   let relayEnabled = false
@@ -301,7 +301,7 @@ export function startRemoteHost(
   /** This host's signed-in client id (`token_family.id`), from its current relay token. */
   const hostClientId = (): string | null =>
     account === null || relayToken === null ? null : relayTokenFamily(relayOnlyToken)
-  // The owner's own relay runs independently alongside (or instead of) the Kettu relay.
+  // The owner's own relay runs independently alongside (or instead of) the Tutti relay.
   let ownRelay: OwnRelayInit | null = null
   let ownInfo: OwnRelayStatus | null = null
   const officialTarget = (): string => JSON.stringify(relayEnabled ? (relayUrl ?? 'kettu') : null)
@@ -338,7 +338,7 @@ export function startRemoteHost(
   let clientPaceMs = 0
   // Whether devices of the account find this host on the relay, while it is signed in to it.
   let discoverable = false
-  // The Kettu account this computer is signed in to, as a host and as a device alike.
+  // The Tutti account this computer is signed in to, as a host and as a device alike.
   let account: string | null = null
   // 仅 daemon 主机在 init 中传入的静态系统与用户元数据。
   let daemonInfo: DaemonClientMeta | null = null
@@ -485,7 +485,7 @@ export function startRemoteHost(
   const clientForwards = new PluginForwardsManager({
     openDataStream,
     isBlockedLocalPort: isBlockedForwardPort,
-    pluginNameOf: () => 'Kettu',
+    pluginNameOf: () => 'Tutti',
     viaOfHost: (hostId) => {
       const entry = client?.list().find((host) => host.id === hostId)
       return entry?.connection.state === 'online' && 'address' in entry.connection
@@ -686,7 +686,7 @@ export function startRemoteHost(
           : undefined
       if (!relayEnabled && !ownEndpoint) return null
       // Expose own relay in `urls` only when no official relay is usable so legacy clients never
-      // receive a mixed list (and never send Kettu tokens to a self-hosted endpoint).
+      // receive a mixed list (and never send Tutti tokens to a self-hosted endpoint).
       if ((!relayEnabled || !relayCredential()) && ownEndpoint) {
         return {
           id: relayId,
@@ -788,7 +788,7 @@ export function startRemoteHost(
               ownRelayOnly: ownRelay !== null && !relayEnabled,
               clientInfo: {
                 kind: 'daemon' as const,
-                name: (hostName || systemName || 'Kettu Daemon').slice(0, 100),
+                name: (hostName || systemName || 'Tutti Daemon').slice(0, 100),
                 os: daemonInfo!.os,
                 arch: daemonInfo!.arch,
                 version: appVersion,

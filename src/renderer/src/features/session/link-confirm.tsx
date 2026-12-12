@@ -27,7 +27,7 @@ import { hasUserinfo, linkHost, linkSite } from './link-open'
 import { BrowserIcon, WebLink, type LinkConfirmProps } from './markdown/web-link'
 import { closeLinkConfirm, confirmLinkOpen, useLinkConfirmStore } from './open-link'
 
-/** The site's icon on a 32 px tile, or a globe where Kettu's browser recorded none. */
+/** The site's icon on a 32 px tile, or a globe where Tutti's browser recorded none. */
 function SiteIcon({ url }: { url: string }) {
   const icon = useSiteIcon(url)
   if (icon) {

@@ -67,7 +67,7 @@ export function freePort(): Promise<number> {
 }
 
 /**
- * A helper Kettu builds: from the app's resources when packaged, from `out/helpers` in
+ * A helper Tutti builds: from the app's resources when packaged, from `out/helpers` in
  * development. Null when it is not there, as on a platform it is not built for.
  */
 export async function helperPath(

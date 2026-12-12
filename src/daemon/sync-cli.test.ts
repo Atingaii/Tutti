@@ -20,7 +20,7 @@ function makeState(overrides: Partial<ConfigSyncState> = {}): ConfigSyncState {
     quotaBytes: 1024 * 1024 * 1024,
     backendId: 'own-relay',
     availableBackends: [
-      { id: 'kettu-cloud', name: 'Kettu Cloud', kind: 'official', requiresPro: false },
+      { id: 'kettu-cloud', name: 'Tutti Cloud', kind: 'official', requiresPro: false },
       { id: 'own-relay', name: 'Self-hosted Relay', kind: 'own-relay', requiresPro: false },
     ],
     coreDomains: {
@@ -157,7 +157,7 @@ describe('kettu sync CLI report formatting', () => {
       makeState({
         backendId: 'kettu-cloud',
         availableBackends: [
-          { id: 'kettu-cloud', name: 'Kettu Cloud', kind: 'official', requiresPro: false },
+          { id: 'kettu-cloud', name: 'Tutti Cloud', kind: 'official', requiresPro: false },
           {
             id: 'own-relay',
             name: 'Self-hosted Relay',

@@ -638,7 +638,7 @@ function PickProvidersDialog({
               return (
                 <div
                   key={provider.id}
-                  className="kettu-sd__choice kmp-agent"
+                  className="tutti-sd__choice kmp-agent"
                   data-checked={(compat.compatible && draft.checked) || undefined}
                   data-off={!compat.compatible || undefined}
                 >
@@ -674,7 +674,7 @@ function PickProvidersDialog({
                     </span>
                   </label>
                   {compat.compatible && draft.checked && models.length > 0 && (
-                    <div className="kettu-sd__choice-extra">
+                    <div className="tutti-sd__choice-extra">
                       <div className="kmp-row2">
                         <SettingsField label={t('agents.modelProviders.mainModel')}>
                           <SettingSelect
@@ -932,7 +932,7 @@ function ProviderBindingDialog({
           </div>
 
           {configFile && (
-            <div className="kettu-sd__choice kmp-term" data-checked={terminalEnabled || undefined}>
+            <div className="tutti-sd__choice kmp-term" data-checked={terminalEnabled || undefined}>
               <label>
                 <span className="ui-sg-label">
                   <b>{t('agents.modelProviders.terminalTitle')}</b>
@@ -1085,23 +1085,23 @@ export function ImportConfigProviderDialog({
           {description}
         </SettingsDialogHeader>
         <SettingsDialogBody className="grid gap-3.5">
-          <dl className="kettu-sd__facts kmp-facts">
-            <div className="kettu-sd__fact">
+          <dl className="tutti-sd__facts kmp-facts">
+            <div className="tutti-sd__fact">
               <dt>{t('providers.discovered.dialog.address')}</dt>
               <dd data-selectable="" className="k-mono">
                 {entry.baseUrl}
               </dd>
             </div>
-            <div className="kettu-sd__fact">
+            <div className="tutti-sd__fact">
               <dt>{t('providers.discovered.dialog.key')}</dt>
               <dd>{keySummary}</dd>
             </div>
-            <div className="kettu-sd__fact">
+            <div className="tutti-sd__fact">
               <dt>{t('agents.modelProviders.factProtocol')}</dt>
               <dd>{protocolDisplayName(entry.protocol)}</dd>
             </div>
             {modelSummary && (
-              <div className="kettu-sd__fact">
+              <div className="tutti-sd__fact">
                 <dt>{t('providers.discovered.dialog.model')}</dt>
                 <dd className="k-mono">{modelSummary}</dd>
               </div>

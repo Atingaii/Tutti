@@ -9,7 +9,7 @@ export const DROID: AgentDefinition = {
     package: 'droid',
     command: 'droid',
     args: ['exec', '--output-format', 'acp-daemon'],
-    // The agent would update its own package behind the pin Kettu records.
+    // The agent would update its own package behind the pin Tutti records.
     env: { DROID_DISABLE_AUTO_UPDATE: 'true', FACTORY_DROID_AUTO_UPDATE_ENABLED: 'false' },
     // Its install script's folder, which it asks the user to add to PATH by hand.
     installedAt: ['.local/bin/droid'],

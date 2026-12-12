@@ -1,7 +1,7 @@
 // Cua Driver as computer use runs it: `cua-driver mcp --direct`, a child of this host spoken to
 // over stdio, started on the first call and ended when idle, on Stop and at shutdown. As a direct
-// child it is in Kettu's responsibility chain, so macOS answers its permission checks with
-// Kettu's grants, and in embedded mode it never prompts or relaunches itself.
+// child it is in Tutti's responsibility chain, so macOS answers its permission checks with
+// Tutti's grants, and in embedded mode it never prompts or relaunches itself.
 
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { ComputerPermissions } from '@shared/computer-use'
@@ -535,7 +535,7 @@ export class ComputerDriver {
 }
 
 /**
- * Kettu's macOS grants as a driver started for the check reports them, read-only, without a
+ * Tutti's macOS grants as a driver started for the check reports them, read-only, without a
  * prompt: a new process, since a running one may keep an old Screen Recording answer. Null when
  * the answer is not one this knows.
  */

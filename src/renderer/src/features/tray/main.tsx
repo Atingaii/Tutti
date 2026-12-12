@@ -10,7 +10,7 @@ import { trayController, useTrayStore } from './store'
 import { TrayRoot } from './tray-panel'
 
 // The panel's page has its own preload, which exposes these calls alone.
-const api = window.kettu as unknown as TrayPanelApi
+const api = window.tutti as unknown as TrayPanelApi
 const controller = trayController(api)
 
 // The look and the language follow the settings and the theme as they are read and change.

@@ -1,9 +1,9 @@
-// The hosted web client's start. Nothing of Kettu shows until the browser is signed in to a Kettu
+// The hosted web client's start. Nothing of Tutti shows until the browser is signed in to a Tutti
 // account: then it pairs with a host over the relay, or opens the host it showed last. The account's
 // hosts are kept apart from any other account's that signed in on the same browser.
 
 import type { AccountStatus, SignedOutReason } from '@shared/account'
-import type { KettuApi } from '@shared/ipc'
+import type { TuttiApi } from '@shared/ipc'
 import { generateKeyPair, type KeyPair } from '@shared/remote/noise'
 import { BROWSER_PAIRING_PATH, type PairingPayload } from '@shared/remote/pairing'
 import type { RelayProblem } from '@shared/remote/hosts'
@@ -414,7 +414,7 @@ async function showApp(
     keep({ ...kept, current: id })
     location.replace('/')
   }
-  const accountApi: KettuApi['account'] = {
+  const accountApi: TuttiApi['account'] = {
     status: async () => account.status(),
     check: () => account.check(),
     signIn: () => account.signIn('/'),

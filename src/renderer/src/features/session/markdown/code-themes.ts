@@ -6,9 +6,9 @@ import { useThemesStore } from '@renderer/stores/themes'
 
 /** The built-in code themes, drawn from the theme's six syntax colors. */
 export const KETTU_CODE_THEMES = { light: 'kettu-light', dark: 'kettu-dark' } as const
-type KettuCodeTheme = (typeof KETTU_CODE_THEMES)[ThemeMode]
+type TuttiCodeTheme = (typeof KETTU_CODE_THEMES)[ThemeMode]
 
-export type CodeTheme = BundledTheme | KettuCodeTheme
+export type CodeTheme = BundledTheme | TuttiCodeTheme
 export type CodeThemes = Record<ThemeMode, CodeTheme>
 
 /** Code's themes for a theme that names none, or one that is not bundled. */
@@ -18,7 +18,7 @@ const BUNDLED: ReadonlySet<string> = new Set(bundledThemesInfo.map((info) => inf
 
 export const isCodeTheme = (id: string): id is BundledTheme => BUNDLED.has(id)
 
-export const isKettuCodeTheme = (id: string): id is KettuCodeTheme =>
+export const isKettuCodeTheme = (id: string): id is TuttiCodeTheme =>
   id === KETTU_CODE_THEMES.light || id === KETTU_CODE_THEMES.dark
 
 const syntax = (role: string) => `var(--syntax-${role})`

@@ -393,19 +393,19 @@ export function WorkflowBlueprint({
     <>
       <div
         className={cn(
-          'kettu-wf-blueprint mt-3.5 flex w-full flex-col rounded-2xl',
-          isComplex && 'kettu-wf-blueprint--wide',
+          'tutti-wf-blueprint mt-3.5 flex w-full flex-col rounded-2xl',
+          isComplex && 'tutti-wf-blueprint--wide',
         )}
       >
         {/* 毛玻璃蓝图摘要顶栏：1 秒看清涉及的 Agent、人工暂停点，以及 [DAG | List] 与 ⤢ 大图切换 */}
-        <div className="kettu-wf-bp-head flex h-9 items-center justify-between gap-2 px-3.5 text-small">
+        <div className="tutti-wf-bp-head flex h-9 items-center justify-between gap-2 px-3.5 text-small">
           <div className="flex min-w-0 items-center gap-2">
             <span className="truncate font-medium text-secondary">
               {t('newSession.workflow.blueprintTitle', { count: workflow.steps.length })}
             </span>
             {summaryStats.agents.length > 0 && (
               <span className="inline-flex shrink-0 items-center gap-1.5 text-tertiary">
-                <span className="kettu-wf-stack-marks">
+                <span className="tutti-wf-stack-marks">
                   {summaryStats.agents.slice(0, 4).map((id) => (
                     <span key={id}>
                       <AgentMark agent={id} size={11} hostId={hostId} />
@@ -420,7 +420,7 @@ export function WorkflowBlueprint({
               </span>
             )}
             {summaryStats.pauses > 0 && (
-              <span className="kettu-wf-human-pill shrink-0 tabular-nums">
+              <span className="tutti-wf-human-pill shrink-0 tabular-nums">
                 {t('newSession.workflow.pauseCountSummary', { count: summaryStats.pauses })}
               </span>
             )}
@@ -727,16 +727,16 @@ export function WorkflowBlueprint({
                   return (
                     <div
                       key={step.id}
-                      className="kettu-wf-list-human grid min-h-9 grid-cols-[24px_minmax(130px,1.1fr)_minmax(160px,1.5fr)_auto] items-center gap-2.5 rounded-[9px] px-2.5 py-1.5"
+                      className="tutti-wf-list-human grid min-h-9 grid-cols-[24px_minmax(130px,1.1fr)_minmax(160px,1.5fr)_auto] items-center gap-2.5 rounded-[9px] px-2.5 py-1.5"
                     >
-                      <span className="kettu-wf-disc kettu-wf-disc--human">
+                      <span className="tutti-wf-disc tutti-wf-disc--human">
                         <Glyph icon={UserIcon} size={11} />
                       </span>
                       <span className="truncate text-meta font-medium text-primary">{title}</span>
                       <span className="truncate text-small text-secondary">
                         {t('newSession.workflow.humanPauseDesc')}
                       </span>
-                      <span className="kettu-wf-human-pill">
+                      <span className="tutti-wf-human-pill">
                         {t('newSession.workflow.byYouNode')}
                       </span>
                     </div>
@@ -757,7 +757,7 @@ export function WorkflowBlueprint({
                         />
                       }
                     >
-                      <span className="kettu-wf-disc">{index + 1}</span>
+                      <span className="tutti-wf-disc">{index + 1}</span>
                       <span className="flex min-w-0 items-center gap-1.5">
                         <span className="truncate text-meta font-medium text-primary">{title}</span>
                         {step.reviewOf.length > 0 && (
@@ -838,7 +838,7 @@ export function WorkflowBlueprint({
               return (
                 <div
                   key={`row-${rowIdx}`}
-                  className="kettu-wf-parallel-group my-1 flex flex-col gap-0.5 rounded-xl px-2 py-1.5"
+                  className="tutti-wf-parallel-group my-1 flex flex-col gap-0.5 rounded-xl px-2 py-1.5"
                 >
                   <div className="flex items-center justify-between px-1.5 pb-0.5 text-[10.5px] font-medium text-(--thread-done)">
                     <span>
@@ -1093,7 +1093,7 @@ function DagViewport({
       onPointerCancel={handlePointerUp}
       onWheel={handleWheel}
       className={cn(
-        'kettu-wf-viewport relative flex w-full justify-center overflow-hidden',
+        'tutti-wf-viewport relative flex w-full justify-center overflow-hidden',
         fullHeight
           ? 'h-full min-h-0 flex-1 items-center'
           : isComplex
@@ -1138,14 +1138,14 @@ function DagViewport({
                 <path
                   d={d}
                   className={cn(
-                    edge.back ? 'kettu-wf-edge-loop' : 'kettu-wf-edge-main',
+                    edge.back ? 'tutti-wf-edge-loop' : 'tutti-wf-edge-main',
                     hl && 'is-highlighted',
                   )}
                 />
                 <path
                   d={head}
                   className={cn(
-                    edge.back ? 'kettu-wf-edge-loop-head' : 'kettu-wf-edge-main',
+                    edge.back ? 'tutti-wf-edge-loop-head' : 'tutti-wf-edge-main',
                     hl && 'is-highlighted',
                   )}
                 />
@@ -1164,7 +1164,7 @@ function DagViewport({
               <span
                 key={`port-${edge.id}`}
                 aria-hidden
-                className={cn('kettu-wf-port', fromStep?.by === 'you' && 'kettu-wf-port--human')}
+                className={cn('tutti-wf-port', fromStep?.by === 'you' && 'tutti-wf-port--human')}
                 style={{ left: px, top: py }}
               />
             )
@@ -1182,7 +1182,7 @@ function DagViewport({
           return (
             <span
               key={`lbl-${edge.id}`}
-              className={cn('kettu-wf-edge-pill', hl && 'is-highlighted')}
+              className={cn('tutti-wf-edge-pill', hl && 'is-highlighted')}
               style={{ left: lx, top: ly }}
             >
               {text}
@@ -1210,16 +1210,16 @@ function DagViewport({
                 onMouseEnter={() => onHoverStep(step.id)}
                 onMouseLeave={() => onHoverStep(null)}
                 style={{ left: node.x, top: node.y, width: metrics.nodeW, height: node.length }}
-                className="kettu-wf-node kettu-wf-node--human"
+                className="tutti-wf-node tutti-wf-node--human"
               >
-                <div className="kettu-wf-node__head">
-                  <span className="kettu-wf-disc kettu-wf-disc--human">
+                <div className="tutti-wf-node__head">
+                  <span className="tutti-wf-disc tutti-wf-disc--human">
                     <Glyph icon={UserIcon} size={11} />
                   </span>
-                  <span className="kettu-wf-node__title">{title}</span>
-                  <span className="kettu-wf-human-pill">{t('newSession.workflow.byYouNode')}</span>
+                  <span className="tutti-wf-node__title">{title}</span>
+                  <span className="tutti-wf-human-pill">{t('newSession.workflow.byYouNode')}</span>
                 </div>
-                <div className="kettu-wf-node__spec kettu-wf-node__spec--human">
+                <div className="tutti-wf-node__spec tutti-wf-node__spec--human">
                   <span className="truncate">{t('newSession.workflow.humanPauseDesc')}</span>
                 </div>
               </div>
@@ -1234,15 +1234,15 @@ function DagViewport({
               onClick={inlinePopover ? undefined : () => onSelectStep(selected ? null : step.id)}
               style={{ left: node.x, top: node.y, width: metrics.nodeW, height: node.length }}
               className={cn(
-                'kettu-wf-node group/node',
-                isDenseParallel && 'kettu-wf-node--dense',
+                'tutti-wf-node group/node',
+                isDenseParallel && 'tutti-wf-node--dense',
                 selected && 'is-selected',
               )}
             >
               {/* 上半区：圆环序号 + 清晰步骤名 + 语义标签 */}
-              <div className="kettu-wf-node__head">
-                <span className="kettu-wf-disc">{index + 1}</span>
-                <span className="kettu-wf-node__title">{title}</span>
+              <div className="tutti-wf-node__head">
+                <span className="tutti-wf-disc">{index + 1}</span>
+                <span className="tutti-wf-node__title">{title}</span>
                 <span className="flex shrink-0 items-center gap-1">
                   {isParallelNode && !isDenseParallel && (
                     <span className="rounded-full bg-[color-mix(in_srgb,var(--thread-done)_11%,transparent)] px-1.5 py-0.5 text-[10px] font-medium text-(--thread-done)">
@@ -1270,7 +1270,7 @@ function DagViewport({
 
               {/* 下半区：独立执行规格槽（Harness 品牌标 · Agent · Model · 迷你弧盘 · Pin/调参图标） */}
               {isDenseParallel ? (
-                <div className="kettu-wf-node__spec flex-col items-stretch gap-0.5">
+                <div className="tutti-wf-node__spec flex-col items-stretch gap-0.5">
                   <div className="flex items-center justify-between gap-1.5">
                     <span className="flex min-w-0 items-center gap-1.5">
                       {spec.agentId ? (
@@ -1312,7 +1312,7 @@ function DagViewport({
                   </div>
                 </div>
               ) : (
-                <div className="kettu-wf-node__spec">
+                <div className="tutti-wf-node__spec">
                   <span className="flex min-w-0 flex-1 items-center gap-1.5">
                     {spec.agentId ? (
                       <>
@@ -1413,7 +1413,7 @@ function DagViewport({
 
       {/* 复杂流程或大图模式下的轻量 Pan/Zoom 悬浮控件 */}
       {(isComplex || fullHeight) && (
-        <div className="kettu-wf-zoom-island">
+        <div className="tutti-wf-zoom-island">
           <button
             type="button"
             aria-label={t('newSession.workflow.zoomOut')}

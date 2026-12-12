@@ -86,7 +86,7 @@ export function PermissionRow({
     setBusy(true)
     setError(null)
     try {
-      await window.kettu.computer.requestPermission(kind)
+      await window.tutti.computer.requestPermission(kind)
     } catch (e) {
       setError(errorMessage(e))
     } finally {

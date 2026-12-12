@@ -154,7 +154,7 @@ import {
   sessionProxy,
 } from './proxy'
 import { Sharing } from './sharing'
-import { KettuUnauthorized } from './sharing/kettu'
+import { TuttiUnauthorized } from './sharing/kettu'
 import { restrictPermissions } from './permissions'
 import { QuitFlow } from './quit'
 import { loadStoredDevices } from './remote-devices'
@@ -192,7 +192,7 @@ import { formatDisplayInboxDir } from '../remote-host/plugin-remote'
 import {
   ConfigSyncService,
   DesktopLocalSyncAdapter,
-  KettuCloudSyncBackend,
+  TuttiCloudSyncBackend,
   PluginSyncStorageBackend,
   resolveOwnRelaySyncConfig,
 } from './sync'
@@ -212,7 +212,7 @@ import { PluginHost } from './plugin-host'
 import { TerminalHost } from './terminal-host'
 import { ThemeCatalog } from './theme-catalog'
 import { readPluginThemes, readThemeFolder, readThemeSources, ThemeStore } from './themes'
-import { KettuTray } from './tray'
+import { TuttiTray } from './tray'
 import { TrayHostAgentsFeed } from './tray-host-agents'
 import { openTrayTarget, TrayPanel } from './tray-panel'
 import { TRAY_HOST_EVENTS } from '@shared/tray'
@@ -309,7 +309,7 @@ async function start(): Promise<void> {
     cancelPendingSessionEnd()
     log.info('Second instance activated existing app')
     if (!ready || isAppQuitting()) return
-    // One Kettu per data folder, so debugging this one takes a restart, which the window asks.
+    // One Tutti per data folder, so debugging this one takes a restart, which the window asks.
     if (asksForDebug(data) && !isDebugRun()) sendCommand({ kind: 'confirm-debug-restart' })
     else showMainWindow()
   })
@@ -399,7 +399,7 @@ async function start(): Promise<void> {
   // Chromium's native Windows/macOS/Linux proxy stack (including PAC and bypass rules).
   const systemProxySession = session.fromPartition('kettu-system-proxy', { cache: false })
   const systemProxyReady = systemProxySession.setProxy({ mode: 'system' })
-  // Off, nothing of this computer reaches Kettu's services: the account, relay, push and sharing.
+  // Off, nothing of this computer reaches Tutti's services: the account, relay, push and sharing.
   const cloudOn = (): boolean => settings.get().cloud.enabled
   let accountBase = ACCOUNT_URL
   try {
@@ -407,7 +407,7 @@ async function start(): Promise<void> {
   } catch (error) {
     log.error(`Signing in to ${ACCOUNT_URL} instead`, error)
   }
-  // The Kettu account's requests and avatars, on a session of their own for the same reasons.
+  // The Tutti account's requests and avatars, on a session of their own for the same reasons.
   const accountSession = session.fromPartition('kettu-account')
   let accountProxy = accountSession.setProxy(sessionProxy(settings.get().proxy))
   const accountFetch = guardKettuFetch(
@@ -490,7 +490,7 @@ async function start(): Promise<void> {
           onHidden: () => trayHostAgents?.deactivate(),
         })
       : null
-  const tray = new KettuTray({
+  const tray = new TuttiTray({
     open: () => {
       if (!isAppQuitting()) showMainWindow()
     },
@@ -1308,18 +1308,18 @@ async function start(): Promise<void> {
     log: accountLog,
   })
   const signedIn = (): boolean => account.status().state === 'signed-in'
-  /** The active Kettu account id scoping artifact ownership and isolation, or null. */
+  /** The active Tutti account id scoping artifact ownership and isolation, or null. */
   function activeAccountId(): string | null {
     return cloudOn() ? (account.signedIn()?.id ?? null) : null
   }
-  /** The account the Marketplace tools publish with: a sign-in with Kettu's services on. */
+  /** The account the Marketplace tools publish with: a sign-in with Tutti's services on. */
   function marketAccount(): MarketAccount | null {
     const status = account.status()
     return cloudOn() && status.state === 'signed-in'
       ? { name: status.account.name, email: status.account.email }
       : null
   }
-  // What the relay, push and the account's hosts go by: a sign-in with Kettu's services on.
+  // What the relay, push and the account's hosts go by: a sign-in with Tutti's services on.
   const accountInUse = (): boolean => cloudOn() && signedIn()
   // The own relay's access key, kept like the host's private key; one that cannot be read is
   // given again on the page.
@@ -1436,7 +1436,7 @@ async function start(): Promise<void> {
     facts['sharing.cloudflare'] = shared.cloudflare !== null
     const shown = themes.state()
     const chosen = shown.installed.find((theme) => theme.id === shown.chosen)
-    facts['appearance.theme'] = chosen?.theme.name ?? 'Kettu'
+    facts['appearance.theme'] = chosen?.theme.name ?? 'Tutti'
     const update = updater.getStatus()
     facts['about.update'] =
       update.state.kind === 'available' || update.state.kind === 'ready'
@@ -1917,7 +1917,7 @@ async function start(): Promise<void> {
       })),
     createBackend: (backendId) => {
       if (backendId === 'kettu-cloud') {
-        return new KettuCloudSyncBackend({
+        return new TuttiCloudSyncBackend({
           accountUrl: accountBase,
           getAccessToken: configSyncAccessToken,
           deviceId: resolvedAccountDeviceId,
@@ -1929,7 +1929,7 @@ async function start(): Promise<void> {
         if (!own || !own.supportsSync) {
           throw new Error('Self-hosted relay sync backend is not available or lacks sync support')
         }
-        return new KettuCloudSyncBackend({
+        return new TuttiCloudSyncBackend({
           id: OWN_RELAY_SYNC_BACKEND_ID,
           syncBaseUrl: `${own.url.replace(/\/+$/, '')}/v1/sync`,
           getAccessToken: own.getAccessKey,
@@ -2021,7 +2021,7 @@ async function start(): Promise<void> {
       base: accountBase,
       account: () => (cloudOn() ? account.signedIn() : null),
       withToken: (call) =>
-        account.withAccessToken(call, (error) => error instanceof KettuUnauthorized),
+        account.withAccessToken(call, (error) => error instanceof TuttiUnauthorized),
     },
     viewerFiles: (type, languages) => artifacts.viewers.forPage(type, languages),
     locale: currentLocale,
@@ -2033,7 +2033,7 @@ async function start(): Promise<void> {
     encryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
     plainText: () =>
       process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text',
-    // Kettu's hosts alone: the same session publishes to the user's own Cloudflare account.
+    // Tutti's hosts alone: the same session publishes to the user's own Cloudflare account.
     fetch: guardKettuFetch(
       (url, init) => sharingSession.fetch(url, init) as unknown as Promise<Response>,
       cloudOn,
@@ -2074,7 +2074,7 @@ async function start(): Promise<void> {
     },
   })
   updaterMade = updater
-  /** Kettu's update is said once a version: on the island while it runs, else as a notification. */
+  /** Tutti's update is said once a version: on the island while it runs, else as a notification. */
   function announceUpdate(status: UpdateStatus): void {
     const update = appUpdate(status)
     if (!update || appState.get().notifiedUpdate === update.version) return
@@ -2114,7 +2114,7 @@ async function start(): Promise<void> {
       configSync.stop()
       account.stop()
       relayToken.stop()
-      // Devices hear that Kettu is stopping before their sessions' agent host goes.
+      // Devices hear that Tutti is stopping before their sessions' agent host goes.
       await Promise.all([
         remoteHost.stop().then(() => agentHost.stop()),
         terminalHost.stop(),
@@ -2785,7 +2785,7 @@ async function start(): Promise<void> {
   })
 
   agentHost.start()
-  // A sign-in left from before Kettu cloud was turned off is forgotten here, without the service.
+  // A sign-in left from before Tutti cloud was turned off is forgotten here, without the service.
   if (!cloudOn() && account.status().state !== 'signed-out') void account.signOut()
   if (accountInUse()) void account.syncClientName()
   relayToken.update()

@@ -15,7 +15,7 @@ import {
 let root: string
 
 beforeEach(async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), 'kettu-glm-credentials-'))
+  root = await mkdtemp(path.join(os.tmpdir(), 'tutti-glm-credentials-'))
 })
 
 afterEach(async () => {
@@ -96,14 +96,14 @@ describe('GLM credentials', () => {
       fileKey: false,
     })
 
-    // Key stored via Kettu env key store.
+    // Key stored via Tutti env key store.
     expect(await readGlmSignInState({ env, home: root, platform, hasEnvKey: true })).toEqual({
       signedIn: true,
       source: 'env',
       fileKey: false,
     })
 
-    // Key stored on disk via `--setup` or Kettu API key dialog.
+    // Key stored on disk via `--setup` or Tutti API key dialog.
     const file = glmCredentialsFile(env, root, platform)
     await writeGlmKey(file, 'sk-file')
     expect(await readGlmSignInState({ env, home: root, platform })).toEqual({

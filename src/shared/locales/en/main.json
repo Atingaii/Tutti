@@ -82,7 +82,7 @@
     "terminalsRunning_one": "{{count}} terminal is running: {{names}}.",
     "terminalsRunning_other": "{{count}} terminals are running: {{names}}.",
     "stopsForUpdate": "They stop for the restart. Your sessions and drafts come back after it.",
-    "waitsForUpdate": "Kettu can wait for them and restart by itself once they finish, or restart now and stop them. Your sessions and drafts come back after it.",
+    "waitsForUpdate": "Tutti can wait for them and restart by itself once they finish, or restart now and stop them. Your sessions and drafts come back after it.",
     "stops": "Quitting stops them.",
     "untitledSession": "Untitled session",
     "listSeparator": ", ",
@@ -97,7 +97,7 @@
     "losesOnClose": "Closing the window loses them.",
     "stopAndQuit": "Stop them and quit",
     "keepRunning": "Keep running",
-    "keepsRunning": "Kettu can keep them running in the background. You’ll see them when you open Kettu again."
+    "keepsRunning": "Tutti can keep them running in the background. You’ll see them when you open Tutti again."
   },
   "pageGone": {
     "title": "{{name}}’s window could not load",
@@ -106,13 +106,13 @@
     "quit": "Quit"
   },
   "notifications": {
-    "testTitle": "Kettu",
+    "testTitle": "Tutti",
     "testBody": "Notifications are on. This is how an agent that needs you will reach you.",
     "onHost": "{{host}} · {{title}}",
     "allowOnce": "Allow once",
     "open": "Open",
     "discoveryTitle": "A device asks to be added",
-    "discoveryBody": "{{name}}, signed in to your Kettu account, asks to be added as a device of this computer.",
+    "discoveryBody": "{{name}}, signed in to your Tutti account, asks to be added as a device of this computer.",
     "joinedTitle": "{{name}} joined {{host}}",
     "joinedBody": "It can now use this computer. Remove it if you did not add it.",
     "remove": "Remove"
@@ -130,10 +130,10 @@
     "remoteFailed": "Remote access could not start",
     "remoteOn_one": "Remote access on · {{count}} device online",
     "remoteOn_other": "Remote access on · {{count}} devices online",
-    "relayConnected": "Reachable from anywhere through the Kettu relay",
-    "relayConnecting": "Connecting to the Kettu relay",
-    "relayFailed": "Cannot reach the Kettu relay",
-    "relayConflict": "Another copy of Kettu uses this computer’s identity",
+    "relayConnected": "Reachable from anywhere through the Tutti relay",
+    "relayConnecting": "Connecting to the Tutti relay",
+    "relayFailed": "Cannot reach the Tutti relay",
+    "relayConflict": "Another copy of Tutti uses this computer’s identity",
     "relaySignedOut": "Sign in to reach this computer from anywhere",
     "open": "Open {{name}}",
     "newSession": "New session",
@@ -143,10 +143,10 @@
     "debugMode": "Debug mode is on"
   },
   "agents": {
-    "folderTaken": "This folder already belongs to {{agent}}. Choose another one, or let Kettu make a new one."
+    "folderTaken": "This folder already belongs to {{agent}}. Choose another one, or let Tutti make a new one."
   },
   "account": {
-    "browserFailed": "Kettu couldn’t finish signing in. Go back to Kettu to see why and try again."
+    "browserFailed": "Tutti couldn’t finish signing in. Go back to Tutti to see why and try again."
   },
   "canvasOverview": {
     "zoomIn": "Zoom in",
@@ -155,7 +155,7 @@
     "empty": "This canvas has no pages yet."
   },
   "market": {
-    "unexpected": "The Kettu Marketplace answered {{what}} in a form not understood",
+    "unexpected": "The Tutti Marketplace answered {{what}} in a form not understood",
     "answered": {
       "publisher": "the publisher",
       "listing": "a listing",
@@ -165,15 +165,15 @@
       "directory": "the directory",
       "request": "the request"
     },
-    "answeredStatus": "Kettu answered {{status}}",
-    "unreachable": "Could not reach the Kettu Marketplace: {{reason}}",
-    "signedOut": "Not signed in to a Kettu account, or Kettu’s services are off.",
+    "answeredStatus": "Tutti answered {{status}}",
+    "unreachable": "Could not reach the Tutti Marketplace: {{reason}}",
+    "signedOut": "Not signed in to a Tutti account, or Tutti’s services are off.",
     "failure": {
-      "notFound": "It is not in the Kettu Marketplace.",
-      "takenDown": "Kettu took this listing down.",
-      "takenDownNoVersions": "Kettu took this listing down, so it takes no new versions.",
-      "checkFailed": "The version did not pass the Kettu Marketplace’s checks.",
-      "checkFailedWith": "The version did not pass the Kettu Marketplace’s checks:\n{{problems}}",
+      "notFound": "It is not in the Tutti Marketplace.",
+      "takenDown": "Tutti took this listing down.",
+      "takenDownNoVersions": "Tutti took this listing down, so it takes no new versions.",
+      "checkFailed": "The version did not pass the Tutti Marketplace’s checks.",
+      "checkFailedWith": "The version did not pass the Tutti Marketplace’s checks:\n{{problems}}",
       "moreProblems": "… and {{count}} more",
       "tooLarge": "The version is too large: a version has a limit on its size and on its number of files.",
       "storageFull": "The account has no cloud storage left for this.",
@@ -185,8 +185,8 @@
       "noPublisher": "Set a publisher handle before publishing.",
       "tooManyListings": "An account has a limit on its listings, and this one has reached it.",
       "conflict": "This listing was published at the same time. Try again.",
-      "scriptNotAllowed": "A plugin with a script can only be published by Kettu’s own publisher for now.",
-      "kindClosed": "Claude Code and Codex plugins take no new versions. Convert it to a Kettu plugin instead."
+      "scriptNotAllowed": "A plugin with a script can only be published by Tutti’s own publisher for now.",
+      "kindClosed": "Claude Code and Codex plugins take no new versions. Convert it to a Tutti plugin instead."
     }
   },
   "agentHost": {
@@ -209,7 +209,7 @@
     "ended": "The connection to the host ended"
   },
   "hostAdmin": {
-    "starting": "Kettu is starting",
+    "starting": "Tutti is starting",
     "deviceNeedsName": "A device needs a name",
     "notProgram": "“{{path}}” is not a program that can be run",
     "desktopAppProgram": "“{{path}}” is a desktop app, not a command-line program",
@@ -294,7 +294,7 @@
   "updates": {
     "notYaml": "{{name}} is not YAML: {{reason}}",
     "noVersion": "{{name}} names no release version",
-    "notSigned": "{{name}} is not signed with Kettu’s release key",
+    "notSigned": "{{name}} is not signed with Tutti’s release key",
     "versionMismatch": "{{name}} of {{version}} names {{named}}",
     "noFiles": "{{name}} lists no files with their checksums",
     "tooLarge": "{{url}} is too large",
@@ -326,16 +326,16 @@
     "valueTooLarge": "The value of “{{name}}” is over {{bytes}} bytes",
     "valueNul": "The value of “{{name}}” holds a NUL character",
     "valueLineBreak": "The value of “{{name}}” holds a line break, which a header cannot",
-    "unreadable": "Kettu could not read its keys file",
-    "newer": "The keys were saved by a newer version of Kettu",
+    "unreadable": "Tutti could not read its keys file",
+    "newer": "The keys were saved by a newer version of Tutti",
     "undecryptable": "This system cannot decrypt the keys now",
     "cannotEncrypt": "This system cannot encrypt keys, so none are kept",
     "noServer": "This server is no longer installed"
   },
   "settings": {
-    "tooManyServers": "Kettu keeps at most {{max}} servers",
-    "ownRelayUnset": "Choose your own relay with Use this relay first, so Kettu can check it.",
-    "tooManySkills": "Kettu keeps at most {{max}} skills",
+    "tooManyServers": "Tutti keeps at most {{max}} servers",
+    "ownRelayUnset": "Choose your own relay with Use this relay first, so Tutti can check it.",
+    "tooManySkills": "Tutti keeps at most {{max}} skills",
     "repeatedServer": "“{{name}}” repeats another server’s name",
     "repeatedSkill": "“{{name}}” repeats another skill’s name",
     "pluginItem": "“{{name}}” came with a plugin and leaves only with it. Remove the plugin instead.",
@@ -358,12 +358,12 @@
     "noProfile": "That browser profile is not on this computer"
   },
   "daemon": {
-    "noTrash": "This computer has no trash that Kettu can use.",
+    "noTrash": "This computer has no trash that Tutti can use.",
     "noAccount": "The daemon cannot use an account.",
-    "notSignedIn": "The daemon is not signed in to a Kettu account."
+    "notSignedIn": "The daemon is not signed in to a Tutti account."
   },
   "fileAccess": {
-    "openTitle": "Allow Kettu to read this file",
+    "openTitle": "Allow Tutti to read this file",
     "openButton": "Allow"
   }
 }

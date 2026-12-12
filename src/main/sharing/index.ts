@@ -1,6 +1,6 @@
 // Publishing artifacts online: main holds the accounts, reads the version from the agent host, and
 // talks to the target, so the renderer never names a URL and never sees a token. Pages go to
-// Kettu's own sharing service with the host's Kettu account, or to the user's Cloudflare account.
+// Tutti's own sharing service with the host's Tutti account, or to the user's Cloudflare account.
 
 import { readFile } from 'node:fs/promises'
 import { ARTIFACT_ENTRY, isHtmlPath } from '@shared/artifact-files'
@@ -41,7 +41,7 @@ import { isInside } from '../artifacts/protocol'
 import { createLogger } from '../log'
 import { planAuto, type AutoStep } from './auto'
 import { accountSubdomain, Cloudflare, findAccounts, type Fetch } from './cloudflare'
-import { KettuShare, type KettuAccess as PageAccess } from './kettu'
+import { TuttiShare, type TuttiAccess as PageAccess } from './kettu'
 import { pageHeaders, withMeta } from './page'
 import { SharingError, type PageFile, type SharingProvider } from './provider'
 import {
@@ -60,7 +60,7 @@ export interface SharingHost {
   content(id: string, version: number | null): Promise<ArtifactContentResult>
   /** Every artifact, Recently deleted included; null when the host cannot say. */
   artifacts(): Promise<ArtifactBrief[] | null>
-  /** Persists Kettu account ownership onto an unowned local artifact once published to Kettu. */
+  /** Persists Tutti account ownership onto an unowned local artifact once published to Tutti. */
   claimOwner?(id: string, accountId: string): void
 }
 
@@ -69,8 +69,8 @@ export interface ViewerFile {
   file: string
 }
 
-/** The Kettu account the host is signed in to, which publishes to Kettu. */
-export interface KettuAccess {
+/** The Tutti account the host is signed in to, which publishes to Tutti. */
+export interface TuttiAccess {
   /** The sharing API's base, the account service's: `<base>/api/v1/shares`. */
   base: string
   /** The signed-in account; null when signed out. */
@@ -87,7 +87,7 @@ export interface SharingDeps {
   /** `artifacts/content/` in the data folder. */
   contentDir: string
   host: SharingHost
-  kettu: KettuAccess
+  kettu: TuttiAccess
   cipher: TokenCipher
   /** Whether the system can encrypt the token; false on a machine without a secret store. */
   encryptionAvailable(): Promise<boolean>
@@ -148,7 +148,7 @@ interface Skipped {
   reason: AutoBlock | null
 }
 
-/** The Kettu account's storage as the service last said, for the account it answered for. */
+/** The Tutti account's storage as the service last said, for the account it answered for. */
 interface Storage {
   accountId: string
   used: number
@@ -162,9 +162,9 @@ interface Storage {
 export class Sharing {
   private reconciling: Promise<void> | null = null
   private storage: Storage | null = null
-  /** The Kettu account the status was last made for, to notice another one signing in. */
+  /** The Tutti account the status was last made for, to notice another one signing in. */
   private kettuSeen: string | null = null
-  /** Kettu pages, by ref, that take no access code for now after too many wrong ones. */
+  /** Tutti pages, by ref, that take no access code for now after too many wrong ones. */
   private readonly locked = new Set<string>()
   private autoTimer: NodeJS.Timeout | null = null
   private autoDue = 0
@@ -173,7 +173,7 @@ export class Sharing {
   /** Something waits for the one-time notice before it is uploaded. */
   private autoHeld = false
   private readonly skipped = new Map<string, Skipped>()
-  /** Latest Kettu owner id reported by the host for each artifact, null for unowned local ones. */
+  /** Latest Tutti owner id reported by the host for each artifact, null for unowned local ones. */
   private readonly artifactOwners = new Map<string, string | null>()
   /** Why counting visitors last failed, so a poll that keeps failing logs it once. */
   private visitorsFailed: string | null = null
@@ -190,14 +190,14 @@ export class Sharing {
     return new Sharing(deps, await SharingStore.load(deps.userDataPath, deps.cipher))
   }
 
-  /** The Kettu account owning the underlying artifact of `page`, or null when unowned local. */
+  /** The Tutti account owning the underlying artifact of `page`, or null when unowned local. */
   private pageOwner(page: PublishedPage): string | null {
     if (page.target === 'kettu') return page.accountId
     if (this.artifactOwners.has(page.id)) return this.artifactOwners.get(page.id) ?? null
     return page.ownerAccountId ?? null
   }
 
-  /** Whether `page` is visible and manageable under the currently signed-in Kettu account. */
+  /** Whether `page` is visible and manageable under the currently signed-in Tutti account. */
   private isPageVisible(page: PublishedPage): boolean {
     const owner = this.pageOwner(page)
     if (owner === null) return true
@@ -259,7 +259,7 @@ export class Sharing {
   }
 
   /**
-   * The Kettu account signed in, out or changed: the status follows, and a newly signed-in
+   * The Tutti account signed in, out or changed: the status follows, and a newly signed-in
    * account's pages and storage are read.
    */
   kettuChanged(): void {
@@ -275,14 +275,14 @@ export class Sharing {
   }
 
   /**
-   * Reads the Kettu account's pages, as the share panel and Settings › Sharing do when they show:
+   * Reads the Tutti account's pages, as the share panel and Settings › Sharing do when they show:
    * the addresses the service gives now, the pages it no longer has, and the storage.
    */
   async refresh(): Promise<SharingStatus> {
     try {
       if (await this.listKettu()) this.deps.changed?.(this.status())
     } catch (error) {
-      log.warn(`Could not list the pages published to Kettu: ${(error as Error).message}`)
+      log.warn(`Could not list the pages published to Tutti: ${(error as Error).message}`)
     }
     return this.status()
   }
@@ -342,7 +342,7 @@ export class Sharing {
   }
 
   /**
-   * Publishes a version at a new URL of the target, Kettu unless another is named, at the level
+   * Publishes a version at a new URL of the target, Tutti unless another is named, at the level
    * asked for where the target has levels; publishing an already published artifact updates it
    * where it lives, at its own level.
    */
@@ -408,19 +408,19 @@ export class Sharing {
     return this.deploy(page, wanted.version)
   }
 
-  /** Changes who can open a Kettu page, at once and at the same address. */
+  /** Changes who can open a Tutti page, at once and at the same address. */
   async setAccess(rawId: unknown, rawAccess: unknown): Promise<SharingResult> {
     if (!isAccess(rawAccess)) return failed('failed', 'Not a level a page can have.')
     return this.changeAccess(rawId, { access: rawAccess })
   }
 
-  /** Draws a Kettu page a new access code; whoever used the old one must enter the new one. */
+  /** Draws a Tutti page a new access code; whoever used the old one must enter the new one. */
   async newCode(rawId: unknown): Promise<SharingResult> {
     return this.changeAccess(rawId, { newCode: true })
   }
 
   /**
-   * An address that opens the page in a browser: for the publisher's own Kettu page that is not
+   * An address that opens the page in a browser: for the publisher's own Tutti page that is not
    * public, a one-time one that needs neither its code nor a sign-in; else the page's own.
    */
   async openLink(rawId: unknown): Promise<SharingOpenResult> {
@@ -440,7 +440,7 @@ export class Sharing {
   }
 
   /**
-   * How many people look at the artifact's page on Kettu now; null when it has none there or the
+   * How many people look at the artifact's page on Tutti now; null when it has none there or the
    * service cannot say, which the log notes once until it can again.
    */
   async visitors(rawId: unknown): Promise<number | null> {
@@ -481,7 +481,7 @@ export class Sharing {
   }
 
   /**
-   * The switch for publishing to Kettu on its own, and the answer to the one-time notice: on counts
+   * The switch for publishing to Tutti on its own, and the answer to the one-time notice: on counts
    * as that answer only while the notice shows, so the switch alone never lets an upload through.
    */
   setAuto(raw: unknown): SharingResult {
@@ -566,7 +566,7 @@ export class Sharing {
   }
 
   /**
-   * A Kettu account signed in or out. Signing out stops what is published on its own, and signing in
+   * A Tutti account signed in or out. Signing out stops what is published on its own, and signing in
    * starts from now, so what was made in between is not published; the account that was signed in
    * before keeps its cutoff, as when the app starts and restores it.
    */
@@ -631,7 +631,7 @@ export class Sharing {
     return entry !== undefined && entry.version >= step.version
   }
 
-  /** One look at the artifacts: publishes the new ones and brings every page on Kettu up to date. */
+  /** One look at the artifacts: publishes the new ones and brings every page on Tutti up to date. */
   private async autoRound(): Promise<void> {
     const auto = this.autoState()
     const owner = this.deps.kettu.account()
@@ -777,7 +777,7 @@ export class Sharing {
     try {
       if (await this.listKettu()) changed = true
     } catch (error) {
-      log.warn(`Could not list the pages published to Kettu: ${(error as Error).message}`)
+      log.warn(`Could not list the pages published to Tutti: ${(error as Error).message}`)
     }
     const cloudflare = this.owner('cloudflare')
     const kept = cloudflare
@@ -815,7 +815,7 @@ export class Sharing {
   }
 
   /**
-   * Reads the signed-in Kettu account's pages: takes the address the service gives each one now,
+   * Reads the signed-in Tutti account's pages: takes the address the service gives each one now,
    * forgets the ones it no longer has and keeps its storage. Whether anything changed.
    */
   private async listKettu(): Promise<boolean> {
@@ -887,8 +887,8 @@ export class Sharing {
     )
   }
 
-  /** Runs `call` with Kettu's sharing service for the account a page belongs to. */
-  private async atKettu<T>(accountId: string, call: (share: KettuShare) => Promise<T>): Promise<T> {
+  /** Runs `call` with Tutti's sharing service for the account a page belongs to. */
+  private async atKettu<T>(accountId: string, call: (share: TuttiShare) => Promise<T>): Promise<T> {
     this.checkOwner('kettu', accountId)
     return this.deps.kettu.withToken((token) => call(this.kettuShare(token)))
   }
@@ -898,7 +898,7 @@ export class Sharing {
     const owner = this.owner(target)
     if (!owner) {
       throw target === 'kettu'
-        ? new SharingError('signed_out', 'Not signed in to a Kettu account.')
+        ? new SharingError('signed_out', 'Not signed in to a Tutti account.')
         : new SharingError('no_account', 'No Cloudflare account is connected.')
     }
     if (owner.id !== accountId) {
@@ -906,17 +906,17 @@ export class Sharing {
     }
   }
 
-  private kettuShare(token: string): KettuShare {
-    return new KettuShare({ base: this.deps.kettu.base, token, fetch: this.deps.fetch })
+  private kettuShare(token: string): TuttiShare {
+    return new TuttiShare({ base: this.deps.kettu.base, token, fetch: this.deps.fetch })
   }
 
-  /** The status after a change at `target`; Kettu's storage is read again, as the change moved it. */
+  /** The status after a change at `target`; Tutti's storage is read again, as the change moved it. */
   private async changedAt(target: SharingTarget): Promise<SharingResult> {
     if (target === 'kettu') {
       try {
         await this.listKettu()
       } catch (error) {
-        log.warn(`Could not list the pages published to Kettu: ${(error as Error).message}`)
+        log.warn(`Could not list the pages published to Tutti: ${(error as Error).message}`)
       }
     }
     return this.report()

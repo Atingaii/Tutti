@@ -1,4 +1,4 @@
-// Tests for Kettu-managed OMP (`omp acp`) permission modes, deterministic command/file gating,
+// Tests for Tutti-managed OMP (`omp acp`) permission modes, deterministic command/file gating,
 // native Plan mode approval via ACP form elicitation, and `askDialog` / extension UI forms.
 
 import {
@@ -536,7 +536,7 @@ describe('OMP permission helpers', () => {
     expect(merged[1]?.id).toBe('model')
   })
 
-  it('restores legacy 2-option English OMP snapshots into localized 4-option Kettu modes and maps legacy values', () => {
+  it('restores legacy 2-option English OMP snapshots into localized 4-option Tutti modes and maps legacy values', () => {
     const legacyDefault: ConfigOption[] = [
       {
         id: 'mode',
@@ -760,7 +760,7 @@ describe('AcpConnection OMP managed permission modes and elicitations', () => {
     expect(vetoed).toEqual({ outcome: { outcome: 'selected', optionId: 'reject_once' } })
     pluginVeto = false
 
-    // Risky bash prompts with fine-grained session grant; accepting it returns allow_once and caches in Kettu.
+    // Risky bash prompts with fine-grained session grant; accepting it returns allow_once and caches in Tutti.
     nextAnswer = { optionId: OMP_SESSION_ALLOW_OPTION_ID }
     const riskyRes1 = await omp.askPermission(opened.sessionId, {
       toolCallId: 'b3',
@@ -794,7 +794,7 @@ describe('AcpConnection OMP managed permission modes and elicitations', () => {
     expect(defCfg.find((o) => o.id === OMP_MODE_OPTION)?.value).toBe(OMP_DEFAULT_MODE)
     expect(omp.setModes).toHaveLength(0)
 
-    // Changing model preserves the Kettu-managed mode.
+    // Changing model preserves the Tutti-managed mode.
     const modelCfg = await omp.connection.setConfigOption(
       opened.sessionId,
       'model',

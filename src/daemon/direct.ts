@@ -12,7 +12,7 @@ type Failed = Extract<DirectStatus, { state: 'failed' }>
 const CANNOT_LISTEN: Record<Failed['reason'], string> = {
   port_in_use: 'another program is using it',
   not_permitted: 'the system did not allow it',
-  other: 'something on this computer kept Kettu from it',
+  other: 'something on this computer kept Tutti from it',
 }
 
 /** The line `kettu status` shows for direct connections. */

@@ -202,7 +202,7 @@ function EditProjectForm({
       return
     }
     try {
-      const picked = await window.kettu.dialogs.openProject()
+      const picked = await window.tutti.dialogs.openProject()
       if (picked) appendFolder(picked)
     } catch (error) {
       setFolderError(errorMessage(error))

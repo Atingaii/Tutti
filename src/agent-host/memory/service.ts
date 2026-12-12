@@ -1,4 +1,4 @@
-// Kettu's memory on the host: global memory about the user and each project's memory, kept as one
+// Tutti's memory on the host: global memory about the user and each project's memory, kept as one
 // Markdown file per entry under the host's data folder, with a MEMORY.md index per layer, the undo
 // records of writes, and the text a session starts with.
 
@@ -37,7 +37,7 @@ export interface MemoryServiceDeps {
   /** `<host data folder>/memory` */
   root: string
   log: LogFn
-  /** Kettu's projects: path and display name. */
+  /** Tutti's projects: path and display name. */
   projects(): { path: string; name: string }[]
   /** Claude Code agents of this host and their config dirs, for import. */
   claudeAgents(): { agentId: AgentId; name: string; configDir: string }[]
@@ -82,7 +82,7 @@ interface ImportPlan {
 interface Layer {
   dir: string
   heading: string
-  /** The project as Kettu lists it; null for global or bot memory. */
+  /** The project as Tutti lists it; null for global or bot memory. */
   project: { path: string; name: string } | null
   /** Owning Bot ID when this entry belongs to Layer 3 Bot memory. */
   botId?: string | null
@@ -235,12 +235,12 @@ export class MemoryService {
     }
   }
 
-  /** The scope's layer; a project Kettu does not list has none. */
+  /** The scope's layer; a project Tutti does not list has none. */
   private layer(scope: MemoryScope): Layer {
     if (scope.layer === 'global') return this.globalLayer()
     if (scope.layer === 'bot') return this.botLayer(scope.botId)
     const known = this.knownProject(scope.project)
-    if (!known) throw new MemoryError('not_found', `Kettu has no project at ${scope.project}.`)
+    if (!known) throw new MemoryError('not_found', `Tutti has no project at ${scope.project}.`)
     return this.projectLayer(known)
   }
 
@@ -301,7 +301,7 @@ export class MemoryService {
     const lines = [
       `# ${layer.heading}`,
       '',
-      'Kettu writes this list from the entry files beside it; change those, not this file.',
+      'Tutti writes this list from the entry files beside it; change those, not this file.',
       '',
       ...[...entries].sort(newestFirst).map((entry) => {
         const text = entry.description === '' ? entry.title : `${entry.title}: ${entry.description}`
@@ -718,7 +718,7 @@ export class MemoryService {
 
   /**
    * The text a session starts with; project null for a session without one. tools=false when the
-   * agent has no Kettu MCP service, so the text does not point at tools it lacks. It does not look
+   * agent has no Tutti MCP service, so the text does not point at tools it lacks. It does not look
    * at the switch: a session of memory that is off is given none.
    * botMemory：会话在本文本之外还能看到 Bot 的记忆，此时即使索引为空也保留读取与维护说明。
    */

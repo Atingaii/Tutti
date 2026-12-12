@@ -35,7 +35,7 @@ export function currentNativeHostEnv(): NativeHostEnv {
   }
 }
 
-/** Stable user-local directory where Kettu copies kettu-browser-host so updates never break manifests. */
+/** Stable user-local directory where Tutti copies kettu-browser-host so updates never break manifests. */
 export function stableNativeHostDir(env: NativeHostEnv): string {
   if (env.platform === 'darwin') {
     return join(env.home, 'Library', 'Application Support', 'Kettu', 'native-host')
@@ -172,7 +172,7 @@ export function buildNativeMessagingManifest(
   const ids = sanitizeExtensionIds(extensionIds)
   const manifest = {
     name: NATIVE_MESSAGING_HOST_NAME,
-    description: 'Kettu desktop browser connector',
+    description: 'Tutti desktop browser connector',
     path: hostBinaryPath,
     type: 'stdio',
     allowed_origins: ids.map((id) => `chrome-extension://${id}/`),

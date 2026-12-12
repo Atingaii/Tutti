@@ -1,4 +1,4 @@
-// The artifacts scenario: calls Kettu's artifacts service through the MCP servers the session
+// The artifacts scenario: calls Tutti's artifacts service through the MCP servers the session
 // was attached with, as a real agent's MCP client would, and reports each call in the thread.
 
 import { readdir, readFile } from 'node:fs/promises'
@@ -12,7 +12,7 @@ export const SITE_TITLE = 'Fake site'
 const DOCUMENT = [
   '# Fake report',
   '',
-  'A document made from a type: Kettu shows it in a reading layout, and exports it to **Word** ' +
+  'A document made from a type: Tutti shows it in a reading layout, and exports it to **Word** ' +
     'and *Markdown*. See [the project](https://github.com/KettuAI/Kettu).',
   '',
   '## What it holds',
@@ -97,7 +97,7 @@ const DECK = {
     {
       layout: 'bullets',
       title: 'Why types',
-      bullets: ['Agents write content', { text: 'Kettu lays it out', bullets: ['and exports it'] }],
+      bullets: ['Agents write content', { text: 'Tutti lays it out', bullets: ['and exports it'] }],
     },
     {
       layout: 'two-column',
@@ -176,7 +176,7 @@ const CANVAS = [
   '</body></html>',
 ].join('\n')
 
-/** The `_meta` key that carries a write's arguments as they stream, for Kettu to show its place. */
+/** The `_meta` key that carries a write's arguments as they stream, for Tutti to show its place. */
 export const STREAMED_ARGUMENTS = 'kettu/streamedArguments'
 
 /** An edit of one passage of a file, as `update_artifact` takes it. */
@@ -337,7 +337,7 @@ async function say(turn: Turn, text: string): Promise<void> {
  * every other file is one of its files. Each call shows as a tool call named as Claude Code names MCP
  * tools, and the reply lists what each call returned, or for `--from` names what it made, as an
  * agent would. `--write <id>` changes that artifact with one edit whose arguments stream in pieces
- * `--every` ms apart, carried in each update's `_meta`, so Kettu shows where it writes as it does
+ * `--every` ms apart, carried in each update's `_meta`, so Tutti shows where it writes as it does
  * for Claude Code. With `--until-cancel` the turn runs on after the reply until it is cancelled,
  * whatever the pace.
  *
@@ -443,7 +443,7 @@ export const artifacts: Scenario = async (turn) => {
   // One update_artifact whose arguments arrive in pieces, as Claude Code streams them, slowest in
   // the text it writes; the call runs once they are whole.
   const streamWrite = async (args: Record<string, unknown>): Promise<CallResult> => {
-    // Unique across sessions, as a real agent's call ids are: Kettu tells calls apart by them.
+    // Unique across sessions, as a real agent's call ids are: Tutti tells calls apart by them.
     const toolCallId = `${turn.session.id}-${turn.session.turns}-${++n}`
     const json = JSON.stringify(args)
     const key = '"new_text":"'

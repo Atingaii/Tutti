@@ -1,4 +1,4 @@
-// Remote self-updater for a service-managed Kettu daemon installed via install.sh.
+// Remote self-updater for a service-managed Tutti daemon installed via install.sh.
 // Implements HostAdmin's AdminUpdates contract so paired desktop and mobile clients can check,
 // verify, stage the package with proxy & slow-source fallback, schedule around busy turns,
 // and trigger signed daemon upgrades remotely without stalling in `restarting`.

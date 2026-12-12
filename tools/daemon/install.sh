@@ -1,9 +1,9 @@
 #!/bin/sh
-# Installs the Kettu daemon for this user, without root:
+# Installs the Tutti daemon for this user, without root:
 #
 #   curl -fsSL https://kettu.sh/install | sh
 #
-# It downloads the package for this system from Kettu's download service, or from Kettu's GitHub
+# It downloads the package for this system from Tutti's download service, or from Tutti's GitHub
 # releases when that fails, checks it against the checksums from the same place, unpacks it into
 # ~/.local/share/kettu/versions/<version>, links ~/.local/bin/kettu to it and sets up the daemon's
 # service. `kettu update` runs it again for a newer release. Pass options after `sh -s --`:
@@ -61,24 +61,24 @@ esac
 case $(uname -s) in
   Linux) os=linux ;;
   Darwin) os=darwin ;;
-  *) fail 'The Kettu daemon runs on Linux and macOS' ;;
+  *) fail 'The Tutti daemon runs on Linux and macOS' ;;
 esac
 case $(uname -m) in
   x86_64 | amd64) arch=x64 ;;
   aarch64 | arm64) arch=arm64 ;;
-  *) fail "The Kettu daemon has no package for $(uname -m) processors" ;;
+  *) fail "The Tutti daemon has no package for $(uname -m) processors" ;;
 esac
 if [ "$os" = darwin ] && [ "$arch" = x64 ]; then
   # A shell under Rosetta reports x86_64 on Apple silicon.
   if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then
     arch=arm64
   else
-    fail 'The Kettu daemon runs on Macs with Apple silicon'
+    fail 'The Tutti daemon runs on Macs with Apple silicon'
   fi
 fi
 if [ "$os" = linux ]; then
   case $(ldd --version 2>&1 || true) in
-    *musl*) fail 'The Kettu daemon needs glibc; systems with musl, such as Alpine, are not supported' ;;
+    *musl*) fail 'The Tutti daemon needs glibc; systems with musl, such as Alpine, are not supported' ;;
   esac
 fi
 
@@ -125,10 +125,10 @@ if [ -L "$link" ]; then
   previous=$(readlink "$link")
   case $previous in
     "$versions"/*/bin/kettu) previous=${previous%/bin/kettu} ;;
-    *) fail "$link links to $previous, not to a Kettu daemon; move it and run this again" ;;
+    *) fail "$link links to $previous, not to a Tutti daemon; move it and run this again" ;;
   esac
 elif [ -e "$link" ]; then
-  fail "$link is not the Kettu daemon's; move it and run this again"
+  fail "$link is not the Tutti daemon's; move it and run this again"
 fi
 
 mkdir -p "$versions"
@@ -240,8 +240,8 @@ package=$work/kettu-daemon-$os-$arch
 [ -x "$package/bin/kettu" ] || fail "$file holds no bin/kettu; nothing was installed"
 if ! version=$("$package/bin/kettu" --version 2>&1); then
   printf '%s\n' "$version" >&2
-  if [ "$os" = linux ]; then say 'The Kettu daemon needs glibc 2.28 or later.' >&2; fi
-  fail 'This computer cannot run the Kettu daemon; nothing was installed'
+  if [ "$os" = linux ]; then say 'The Tutti daemon needs glibc 2.28 or later.' >&2; fi
+  fail 'This computer cannot run the Tutti daemon; nothing was installed'
 fi
 case $version in
   [0-9]*.[0-9]*.[0-9]*) ;;
@@ -268,7 +268,7 @@ activate() {
 }
 
 say_installed() {
-  say "Installed the Kettu daemon $version in $target"
+  say "Installed the Tutti daemon $version in $target"
   case :$PATH: in
     *:"$bin":*) ;;
     *)
@@ -309,7 +309,7 @@ if [ "$service" = 1 ]; then
     say_installed
     say 'Next steps:'
     say '  • Connect from your phone (Linux-only): run `kettu login`, then `kettu pair`.'
-    say '  • Connect from Kettu Desktop: open Settings › Computers › Add computer › SSH.'
+    say '  • Connect from Tutti Desktop: open Settings › Computers › Add computer › SSH.'
   else
     after_status=''
     if [ -n "$previous" ]; then
@@ -317,7 +317,7 @@ if [ "$service" = 1 ]; then
     fi
     # service install may exit non-zero after starting the new service, e.g. when enable-linger fails.
     case $after_status in
-      "Kettu daemon $version is running as a service"*)
+      "Tutti daemon $version is running as a service"*)
         if [ "$after_status" != "$before_status" ]; then
           activate
           say_installed

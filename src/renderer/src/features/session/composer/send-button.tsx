@@ -42,7 +42,7 @@ export function SendButton({
       aria-busy={busy || undefined}
       disabled={disabled || busy}
       onClick={onClick}
-      className={cn('ui-ccc__send kettu-send', className)}
+      className={cn('ui-ccc__send tutti-send', className)}
     >
       {busy ? <TurnDots phase="working" /> : <ArrowUpGlyph />}
     </button>
@@ -86,7 +86,7 @@ export function StopButton({ onStop }: { onStop: () => void }) {
               if (isStopGuarded()) return
               onStop()
             }}
-            className="ui-ccc__send kettu-send"
+            className="ui-ccc__send tutti-send"
           />
         }
       >
@@ -180,7 +180,7 @@ export function QueueButton({
                 else if (steers) onSteer()
                 else onQueue()
               }}
-              className="ui-ccc__send kettu-send"
+              className="ui-ccc__send tutti-send"
             />
           }
         >

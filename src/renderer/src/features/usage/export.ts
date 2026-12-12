@@ -375,7 +375,7 @@ export function exportUsageReport(format: UsageExportFormat, input: UsageExportI
     fileName,
     async () => {
       const content = format === 'csv' ? formatUsageCsv(input) : formatUsageJson(input)
-      return window.kettu.dialogs.exportUsage(stem, format, content)
+      return window.tutti.dialogs.exportUsage(stem, format, content)
     },
     {
       exporting: i18n.t('usage:export.exporting', { name: fileName }),

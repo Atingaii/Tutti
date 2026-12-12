@@ -6,7 +6,7 @@ import { isInvalidParamsError, isMethodNotFoundError, requestBatchOverStdio } fr
 export const COPILOT_RPC_ARGS = ['--headless', '--no-auto-update', '--stdio'] as const
 
 const DEFAULT_COPILOT_TIMEOUT_MS = 20_000
-const COPILOT_CLIENT_NAME = 'Kettu'
+const COPILOT_CLIENT_NAME = 'Tutti'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const STDERR_SECRET_PATTERN =

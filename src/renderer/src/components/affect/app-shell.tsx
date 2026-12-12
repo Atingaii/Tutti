@@ -2859,7 +2859,7 @@ export const css = /* css */ `
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
-/* Kettu: the element resets sit in the base layer, under Tailwind's utilities, since the shell wraps
+/* Tutti: the element resets sit in the base layer, under Tailwind's utilities, since the shell wraps
    the whole window and its pages style their own buttons and focus rings. */
 @layer base {
 :where(.ui-as) button {
@@ -3305,7 +3305,7 @@ a.ui-as-side__item { text-decoration: none; cursor: pointer; }
 .ui-as-side__ws { display: flex; min-width: 0; margin-bottom: 8px; }
 .ui-as-user > :is(img, .ui-as-user__initials) { flex: none; }
 .ui-as-user img { width: 21px; height: 21px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06); }
-/* Kettu: only the row's own trailing chevron, not the signed-out avatar's glyph */
+/* Tutti: only the row's own trailing chevron, not the signed-out avatar's glyph */
 .ui-as-user > svg { margin-left: auto; color: var(--faint); }
 .ui-as-user:hover { background: var(--hover); }
 

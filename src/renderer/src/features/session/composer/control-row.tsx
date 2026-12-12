@@ -78,12 +78,12 @@ export function OptionMenu({
               name: option.name,
               value: choiceName(option, value),
             })}
-            className="ui-ccc__approval kettu-option"
+            className="ui-ccc__approval tutti-option"
           />
         }
       >
         <span className="ui-ccc__approval-text">{choiceName(option, value)}</span>
-        <Glyph icon={ArrowDown01Icon} size={14} className="kettu-option__chevron" />
+        <Glyph icon={ArrowDown01Icon} size={14} className="tutti-option__chevron" />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         side={side}

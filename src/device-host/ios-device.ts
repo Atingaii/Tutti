@@ -1,4 +1,4 @@
-// A physical iPhone or iPad through one of Kettu's helpers: on iOS 27 and later the device's own
+// A physical iPhone or iPad through one of Tutti's helpers: on iOS 27 and later the device's own
 // display and HID services, before that USB screen capture with input left to the agent's runner.
 // Both speak the tagged framing over stdio.
 

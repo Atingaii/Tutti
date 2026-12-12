@@ -15,7 +15,7 @@ import {
 let tempHome: string
 
 beforeEach(async () => {
-  tempHome = await mkdtemp(path.join(os.tmpdir(), 'kettu-agy-swarm-'))
+  tempHome = await mkdtemp(path.join(os.tmpdir(), 'tutti-agy-swarm-'))
 })
 
 afterEach(async () => {
@@ -384,7 +384,7 @@ describe('agy-swarm 只读观测与降级引擎', () => {
       })
     })
 
-    it('剥离无法在 Kettu 打开的 sidecar:// swarm board 链接，但绝不误删代码块或正常文本', () => {
+    it('剥离无法在 Tutti 打开的 sidecar:// swarm board 链接，但绝不误删代码块或正常文本', () => {
       const withSidecar = [
         '任务已派发。',
         '[Open Swarm Board](sidecar://swarm/12345)',

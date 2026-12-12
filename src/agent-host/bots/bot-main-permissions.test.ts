@@ -83,7 +83,7 @@ describe("A Bot main chat's permissions in its workspace", () => {
   const managers: SessionManager[] = []
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(tmpdir(), 'kettu-bot-perm-'))
+    tmpDir = await mkdtemp(path.join(tmpdir(), 'tutti-bot-perm-'))
     workspaceDir = path.join(tmpDir, 'bots', 'bot-aabbcc112233', 'workspace')
     projectDir = path.join(tmpDir, 'real-project')
     await mkdir(workspaceDir, { recursive: true })
@@ -571,7 +571,7 @@ describe("A Bot main chat's permissions in its workspace", () => {
     }
   })
 
-  it('starterRank 准确识别 Bot 主对话的 Kettu 作用域级别与持久化原生 Full access 模式 (#4327)', async () => {
+  it('starterRank 准确识别 Bot 主对话的 Tutti 作用域级别与持久化原生 Full access 模式 (#4327)', async () => {
     const claudeMode: ConfigOption = {
       id: 'mode',
       name: 'Mode',
@@ -600,7 +600,7 @@ describe("A Bot main chat's permissions in its workspace", () => {
       title: 'Claude main',
       level: 'commands',
     })
-    // Claude Code 在 Kettu 作用域把关的默认 commands 级别下，虽然原生模式停留在 default，starterRank 应返回 3 而非 1。
+    // Claude Code 在 Tutti 作用域把关的默认 commands 级别下，虽然原生模式停留在 default，starterRank 应返回 3 而非 1。
     expect(claude.sessions.starterRank(claudeMain)).toBe(3)
 
     // 用户在主对话主动切换到原生 Full access 后，starterRank 立即变为 4。
@@ -1337,7 +1337,7 @@ describe('Bot report silent stall and idle release guards (#4714, #4723, #4604)'
   const managers: SessionManager[] = []
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(tmpdir(), 'kettu-bot-stall-'))
+    tmpDir = await mkdtemp(path.join(tmpdir(), 'tutti-bot-stall-'))
     workspaceDir = path.join(tmpDir, 'bots', 'bot-stall-112233', 'workspace')
     await mkdir(workspaceDir, { recursive: true })
   })

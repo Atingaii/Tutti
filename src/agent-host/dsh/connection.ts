@@ -135,7 +135,7 @@ interface Turn {
   reject(error: Error): void
   tokens: TokenTotals | null
   model: string | null
-  /** Started by dsh itself between Kettu's turns, such as when a subagent's result came back. */
+  /** Started by dsh itself between Tutti's turns, such as when a subagent's result came back. */
   own: boolean
   /** Canonical command name when dispatched through `session/query`. */
   command?: DshCommand
@@ -203,7 +203,7 @@ interface Child {
   mapper: SessionMapper
 }
 
-/** A dsh failure as Kettu's error: a sign-in it needs, or the provider's own refusal. */
+/** A dsh failure as Tutti's error: a sign-in it needs, or the provider's own refusal. */
 export function turnError(error: { message: string; code: string; status?: number }): Error {
   if (error.status === 401 || AUTH_CODES.has(error.code)) {
     return new AgentRequestError('auth_required', error.message)
@@ -214,7 +214,7 @@ export function turnError(error: { message: string; code: string; status?: numbe
   })
 }
 
-/** Kettu's prompt as dsh's content: text, images and links, in order. */
+/** Tutti's prompt as dsh's content: text, images and links, in order. */
 export function promptContent(blocks: readonly PromptBlock[]): PromptContent[] {
   const content: PromptContent[] = []
   for (const block of blocks) {
@@ -295,7 +295,7 @@ export function serverName(name: string, taken: ReadonlySet<string>): string {
 }
 
 /**
- * The `--patch` rows that mount Kettu's MCP servers, and the variables that carry every header and
+ * The `--patch` rows that mount Tutti's MCP servers, and the variables that carry every header and
  * environment value: the file names only the variables, whose names hold `SECRET`, so dsh keeps
  * them from its tools.
  */
@@ -577,7 +577,7 @@ export class DshConnection implements AgentConnection {
 
   /**
    * Reads the home again: its routes change in dsh's own pages and its sign-in in a terminal,
-   * neither of which tells Kettu.
+   * neither of which tells Tutti.
    */
   private async refresh(): Promise<void> {
     const { env } = this.context
@@ -615,7 +615,7 @@ export class DshConnection implements AgentConnection {
 
   /**
    * Reads dsh's own list in a process of its own, which gets the home's routes as a session's
-   * process does and keeps its session in a folder of Kettu's.
+   * process does and keeps its session in a folder of Tutti's.
    */
   private async list(folder: string, home: string): Promise<void> {
     const { spec, env } = this.context
@@ -800,7 +800,7 @@ export class DshConnection implements AgentConnection {
     const dshProvider = options.providerLaunch?.dshProvider
     if (!dshProvider) {
       await this.refresh()
-      // A session goes by dsh's own list: the first waits for it, as does Kettu's own read of the
+      // A session goes by dsh's own list: the first waits for it, as does Tutti's own read of the
       // options, which is also how it learns that a sign-in was made.
       if (options.hidden || this.listed === null) await this.listSoon()
       if (options.hidden && this.reported === 'none') {
@@ -1299,7 +1299,7 @@ export class DshConnection implements AgentConnection {
       try {
         await proc.rpc.request('session/resume', { sessionId: session.id })
       } catch (error) {
-        // Never prompted before Kettu closed it, so dsh has nothing to resume.
+        // Never prompted before Tutti closed it, so dsh has nothing to resume.
         if (!(error instanceof RpcError && NOT_FOUND.test(error.message))) throw error
         session.persisted = false
       }
@@ -1637,7 +1637,7 @@ export class DshConnection implements AgentConnection {
       case 'user-question/ask':
         return this.ask(session, params as QuestionRequest, signal)
       default:
-        throw new RpcError(-32601, `Kettu does not answer ${method}`)
+        throw new RpcError(-32601, `Tutti does not answer ${method}`)
     }
   }
 

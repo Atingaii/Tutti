@@ -34,7 +34,7 @@ export function AddProjectButton({
           aria-label={label}
           title={label}
           onClick={openPicker}
-          className="kettu-host-sub__new"
+          className="tutti-host-sub__new"
         >
           <Glyph icon={Add01Icon} size={11.5} />
           <span>{t('nav.openShort')}</span>
@@ -48,8 +48,8 @@ export function AddProjectButton({
           onClick={openPicker}
           className={
             variant === 'nested'
-              ? 'ui-as-chat-row__tool kettu-host-sub__add'
-              : 'ui-as-chat-row__tool kettu-add-project'
+              ? 'ui-as-chat-row__tool tutti-host-sub__add'
+              : 'ui-as-chat-row__tool tutti-add-project'
           }
         >
           <Glyph

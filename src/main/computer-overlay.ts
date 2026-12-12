@@ -1,7 +1,7 @@
-// Computer use while Kettu is in the background: a label floats at the top of the screen with
+// Computer use while Tutti is in the background: a label floats at the top of the screen with
 // Take over, Stop and Hand back, and the light and the agent's pointer are drawn around the real
 // window in a transparent window that lets every click through, placed just above that window so
-// windows over it cover the light too. Both go when one of Kettu's windows comes to the front.
+// windows over it cover the light too. Both go when one of Tutti's windows comes to the front.
 // The stop shortcut works from anywhere while a session holds the computer.
 
 import { join } from 'node:path'
@@ -177,7 +177,7 @@ export class ComputerOverlay {
     }, 0)
   }
 
-  /** Shows what Kettu in the background shows, and hides it all while Kettu is in front. */
+  /** Shows what Tutti in the background shows, and hides it all while Tutti is in front. */
   private sync(): void {
     const hold = this.hold
     const away = hold !== null && !appFocused()

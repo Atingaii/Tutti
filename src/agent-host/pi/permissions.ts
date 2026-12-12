@@ -18,7 +18,7 @@ const SHELL_TOOLS: ReadonlySet<string> = new Set(['bash', 'powershell'])
 export const PI_PERMISSION_ALLOW = 'allow-once'
 export const PI_PERMISSION_REJECT = 'reject'
 
-/** Decoded payload sent by Kettu's Pi extension over `ctx.ui.confirm(PERMISSION_TITLE, payload)`. */
+/** Decoded payload sent by Tutti's Pi extension over `ctx.ui.confirm(PERMISSION_TITLE, payload)`. */
 export interface PiPermissionGatePayload {
   nonce: string
   toolCallId: string
@@ -27,7 +27,7 @@ export interface PiPermissionGatePayload {
   parentToolCallId: string | null
 }
 
-/** Authoritative facts and options for a Pi tool call evaluated by Kettu's permission rules. */
+/** Authoritative facts and options for a Pi tool call evaluated by Tutti's permission rules. */
 export interface PiPermissionRequestDetails {
   title: string
   toolKind: ToolKind
@@ -189,7 +189,7 @@ async function resolveLocations(
 
 /**
  * Builds the authoritative `ToolEntry` facts, canonical `locations`, shell hint, and `allow_once` /
- * `reject_once` options for a Pi tool call intercepted by Kettu's permission gate.
+ * `reject_once` options for a Pi tool call intercepted by Tutti's permission gate.
  *
  * Security invariants:
  * - Only `allow_once` and `reject_once` are offered (never `allow_always`).

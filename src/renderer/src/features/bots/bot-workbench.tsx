@@ -2369,7 +2369,7 @@ export function BotEmptyComposer({
 
   const composer = (
     <div
-      className="kettu-composer kbw-composer"
+      className="tutti-composer kbw-composer"
       data-composer=""
       data-composer-session={draft}
       data-variant="new"
@@ -2418,7 +2418,7 @@ export function BotEmptyComposer({
         send={
           blocked && holdsMessage ? (
             <Tooltip>
-              <TooltipTrigger render={<span className="kettu-send-wrap" />}>
+              <TooltipTrigger render={<span className="tutti-send-wrap" />}>
                 <SendButton disabled label={t('workbench.send')} />
               </TooltipTrigger>
               <TooltipContent>{blocked}</TooltipContent>
@@ -2443,17 +2443,17 @@ export function BotEmptyComposer({
           useRecording: tc('controls.useRecording'),
         }}
         foot={
-          <div className="ui-as-composer__tray kettu-tray">
+          <div className="ui-as-composer__tray tutti-tray">
             <TrayStyles />
-            <span className="kettu-tray__group">
+            <span className="tutti-tray__group">
               <HostChip hostId={hostId} />
-              <span className="ui-as-tray-link kettu-tray-link--project" data-static="">
+              <span className="ui-as-tray-link tutti-tray-link--project" data-static="">
                 <ProjectMark open folderSize={17} />
-                <span className="kettu-tray-link__text">{t('workbench.space')}</span>
+                <span className="tutti-tray-link__text">{t('workbench.space')}</span>
               </span>
             </span>
             {shownError && (
-              <p className="kettu-tray__error" role="alert" title={shownError}>
+              <p className="tutti-tray__error" role="alert" title={shownError}>
                 {shownError}
               </p>
             )}

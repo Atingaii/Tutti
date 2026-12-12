@@ -178,7 +178,7 @@ export class CardImageProxy {
         const response = await activeTransport({
           url: current,
           headers: {
-            'user-agent': 'Kettu',
+            'user-agent': 'Tutti',
             accept: 'image/webp,image/png,image/jpeg,*/*;q=0.5',
             'accept-encoding': 'identity',
           },

@@ -1,4 +1,4 @@
-// Bot MCP tool group for Kettu's MCP service:
+// Bot MCP tool group for Tutti's MCP service:
 // 1. list_bots, read_bot_work, handoff_to_bot, and request_bot_target_access, which shows a card
 //    for a grant the Bot lacks. Dispatching goes through the unified session tools.
 // 2. Controlled self-management tools: create_bot, update_bot, delete_bot always show a mandatory
@@ -204,7 +204,7 @@ const GRANT_SCHEMA = {
       enum: ['project', 'folder', 'computer', 'ssh'],
       description:
         'project (one project), folder (one non-project folder), computer (every project on a ' +
-        'computer, including ones added later) or ssh (one Kettu-managed SSH server).',
+        'computer, including ones added later) or ssh (one Tutti-managed SSH server).',
     },
     hostId: {
       type: ['string', 'null'],
@@ -273,7 +273,7 @@ const BOT_FIELDS_SCHEMA: Record<string, object> = {
     maxItems: BOT_MAX_GRANTS,
     description:
       'Everything the Bot may touch, each at a level: projects, folders and whole computers on ' +
-      'any paired computer, and Kettu-managed SSH servers. Replaces the whole list. Agents, MCP ' +
+      'any paired computer, and Tutti-managed SSH servers. Replaces the whole list. Agents, MCP ' +
       'servers, skills, network and the browser are not grants.',
   },
   maxConcurrent: {
@@ -307,7 +307,7 @@ const BOT_FIELDS_SCHEMA: Record<string, object> = {
 export const BOT_TOOLS: Tool[] = [
   {
     name: LIST_BOTS,
-    title: 'List Kettu Bots',
+    title: 'List Tutti Bots',
     description:
       'Lists all Bots on this Home Host with their ids, @handles, avatars, agents, status, ' +
       'managed targets and active work counts. Call this before creating or updating a Bot.',
@@ -324,7 +324,7 @@ export const BOT_TOOLS: Tool[] = [
       'start_session to an ungranted target asks with the same card. Nothing is disclosed or ' +
       'changed until the user answers. If this call returns saying the user has not answered ' +
       'yet, call it again with the exact same arguments to keep waiting for the same card, or ' +
-      'end your turn and wait for Kettu to report the answer.',
+      'end your turn and wait for Tutti to report the answer.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -365,10 +365,10 @@ export const BOT_TOOLS: Tool[] = [
     title: 'Register a local folder as a project',
     description:
       'Proposes adding an existing unregistered local folder (such as a newly cloned or created ' +
-      'repository) to Kettu sidebar projects and granting this Bot project-level access (or ' +
+      'repository) to Tutti sidebar projects and granting this Bot project-level access (or ' +
       'inheriting its existing computer-level grant). ALWAYS waits for an explicit interactive ' +
       'confirmation card from the user even in Full access mode — never auto-registers. Rejects ' +
-      'system roots, home/secret directories, Kettu internal directories, and path traversal.',
+      'system roots, home/secret directories, Tutti internal directories, and path traversal.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -454,7 +454,7 @@ export const BOT_TOOLS: Tool[] = [
         },
         requestId: {
           type: 'string',
-          description: 'Pending request id reported by Kettu.',
+          description: 'Pending request id reported by Tutti.',
         },
         optionId: {
           type: 'string',
@@ -502,7 +502,7 @@ export const BOT_TOOLS: Tool[] = [
         },
         requestId: {
           type: 'string',
-          description: 'Pending request id reported by Kettu.',
+          description: 'Pending request id reported by Tutti.',
         },
         title: {
           type: 'string',
@@ -525,7 +525,7 @@ export const BOT_TOOLS: Tool[] = [
     name: HANDOFF_TO_BOT,
     title: 'Hand off work to a Bot',
     description:
-      'Hands one job from the current session or Bot chat to another Kettu Bot (by botId or ' +
+      'Hands one job from the current session or Bot chat to another Tutti Bot (by botId or ' +
       '@handle), like a ticket: the Bot works with its own role, memory and space, and only this ' +
       "job's answer and the files it hands back come back here, as a report that wakes this " +
       'session. The Bot works on each job in a session of its own; send follow-ups for a job ' +
@@ -565,7 +565,7 @@ export const BOT_TOOLS: Tool[] = [
     name: CREATE_BOT,
     title: 'Create a Bot',
     description:
-      'Proposes creating a new Kettu Bot on this Home Host ONLY when the user explicitly asks ' +
+      'Proposes creating a new Tutti Bot on this Home Host ONLY when the user explicitly asks ' +
       'for one, for a recurring role (run one-off work in a work session instead). Works only ' +
       "in a turn started by the user's own message in a Bot's main chat or a top-level user " +
       'session; routines, webhooks, external messages, handed-off work and work sessions cannot ' +
@@ -621,7 +621,7 @@ export const BOT_TOOLS: Tool[] = [
     title: 'Report a change ready to deliver',
     description:
       "For a Bot's work session that changed code in its own worktree. Call it once the checks " +
-      'pass, and again each time a delivery step moves. Kettu shows the delivery card in the chat ' +
+      'pass, and again each time a delivery step moves. Tutti shows the delivery card in the chat ' +
       'that handed the work out; its answer says what to do next, such as leaving the change in ' +
       'the worktree when the role file says nothing about delivering this project.',
     inputSchema: {
@@ -2390,7 +2390,7 @@ export class BotTools {
         return okResult(
           `Still waiting for the user to answer the confirmation card for "${job.name}". ` +
             'Call this tool again with the exact same arguments to keep waiting without creating a second card. ' +
-            'If your turn ends first, the card stays open and Kettu will tell you once the user answers.',
+            'If your turn ends first, the card stays open and Tutti will tell you once the user answers.',
           { outcome: 'waiting' },
         )
       }

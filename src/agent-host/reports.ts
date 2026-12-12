@@ -1,6 +1,6 @@
 // Reports from an agent's own commands, for what its connection does not answer itself and ACP
 // has no request for: Junie's `/usage`, and the fake agent's `/usage` and `/context` in the format
-// claude-agent-acp 0.94 gave Claude Code's. Each runs in a hidden session that Kettu makes for it
+// claude-agent-acp 0.94 gave Claude Code's. Each runs in a hidden session that Tutti makes for it
 // and removes afterwards, so it shows in no thread and stays in none of the agent's history. Each
 // runs in the agent itself, without a model call of its own.
 

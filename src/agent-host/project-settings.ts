@@ -1,5 +1,5 @@
 // What a folder declares for itself that an agent would run or change: the MCP servers of every
-// harness's project files, which Kettu runs once the user agrees, and, per harness, the rest of
+// harness's project files, which Tutti runs once the user agrees, and, per harness, the rest of
 // its project settings (plugins, hooks, commands, environment, providers), which wait for the same
 // answer. Only names, commands and addresses are shown on the card; values never are.
 
@@ -29,7 +29,7 @@ export interface FolderServer extends DeclaredMcpServer {
   digest: string
   namesDigest: string
   spec: McpSpec
-  /** The values its files give, which Kettu passes to its process or requests and shows nowhere. */
+  /** The values its files give, which Tutti passes to its process or requests and shows nowhere. */
   secrets: Record<string, string>
   /** The folder's files that declare it, relative to the folder. */
   files: string[]
@@ -609,7 +609,7 @@ function dotenvNames(text: string): string[] {
 /**
  * Qwen Code's project config, which it loads only in a folder it trusts: `.env` and `.qwen/.env`
  * from the repository's root down to `cwd`, with the variables named, and `.qwen/settings.json`
- * with its `env` named, besides the servers Kettu runs, and the other files under `.qwen`.
+ * with its `env` named, besides the servers Tutti runs, and the other files under `.qwen`.
  */
 async function qwenSettings(cwd: string, platform: Platform): Promise<FolderSettings | null> {
   const p = platform === 'win32' ? path.win32 : path.posix
@@ -817,9 +817,9 @@ function openCodeItems(config: Record<string, unknown>): DeclaredItem[] {
 
 /** What a folder's own files declare, as the host reads it for a session's agent. */
 export interface FolderDeclared {
-  /** The servers of every harness's project files, which Kettu runs once allowed. */
+  /** The servers of every harness's project files, which Tutti runs once allowed. */
   servers: FolderServer[]
-  /** The agent's harness's other project settings, where Kettu holds them behind a switch. */
+  /** The agent's harness's other project settings, where Tutti holds them behind a switch. */
   settings: FolderSettings | null
   /** The names of the servers the agent's harness itself would start from those files. */
   harnessServers: string[]
@@ -828,7 +828,7 @@ export interface FolderDeclared {
   /**
    * Whether the harness turns those servers off one by one when it loads the folder. One that
    * cannot loads the folder only once every one of them may start, and then runs them itself, so
-   * Kettu hands it none of them.
+   * Tutti hands it none of them.
    */
   turnsOff: boolean
   /** Whether the harness loads the folder by the user's own trust in it, with nothing to ask. */
@@ -839,7 +839,7 @@ export interface FolderDeclared {
 
 /**
  * What a session's attach hands on of what its folder declares: the servers nobody answered for
- * and the harness's settings when nobody answered for them, both asked about; the servers Kettu
+ * and the harness's settings when nobody answered for them, both asked about; the servers Tutti
  * runs for the session; whether the harness may load the folder; and the servers it then runs
  * itself. Nothing applies before the user allowed it.
  */

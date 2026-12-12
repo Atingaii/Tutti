@@ -18,7 +18,7 @@ function Glyph({ icon, size = 13 }: { icon: IconSvgElement; size?: number }) {
 }
 
 /**
- * At the top centre of the screen while Kettu is in the background: solid fox while the agent uses
+ * At the top centre of the screen while Tutti is in the background: solid fox while the agent uses
  * the app, with Take over and Stop and its shortcut; white with Hand back once the user took it.
  * Its words are the composer label's.
  */

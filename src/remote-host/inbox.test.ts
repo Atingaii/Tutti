@@ -44,7 +44,7 @@ async function setupInboxEnv(
     serviceOptions?: Partial<HostInboxServiceOptions>
   } = {},
 ) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-inbox-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-inbox-'))
   const log = () => {}
   const hostDir = path.join(dir, 'host')
   const clientDir = path.join(dir, 'client')

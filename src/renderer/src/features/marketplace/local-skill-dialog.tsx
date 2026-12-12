@@ -114,7 +114,7 @@ function LocalSkillPreviewBody({
           </p>
         )}
         {error && (
-          <p role="alert" className="kettu-sd__error" data-selectable="">
+          <p role="alert" className="tutti-sd__error" data-selectable="">
             {error}
           </p>
         )}
@@ -165,7 +165,7 @@ function LocalSkillPreviewBody({
                 </span>
               </div>
             )}
-            <div className="kettu-sd__field">
+            <div className="tutti-sd__field">
               <span className="k-mkt-values__label">{t('install.useIn')}</span>
               <AgentPicker
                 value={agents}

@@ -26,7 +26,7 @@ export interface ReleaseSourceOptions {
 // The latest release's redirect is small; a place this slow is down.
 const REQUEST_TIMEOUT_MS = 20_000
 
-/** Kettu's download service and then GitHub, or only the place `pinned` names. */
+/** Tutti's download service and then GitHub, or only the place `pinned` names. */
 export function releaseSources(pinned: string | undefined): string[] {
   const one = pinned?.trim()
   return one ? [one] : [DOWNLOADS, RELEASES]
@@ -49,7 +49,7 @@ export function daemonPackageFile(platform: NodeJS.Platform, arch: string): stri
     (platform === 'linux' && (arch === 'x64' || arch === 'arm64')) ||
     (platform === 'darwin' && arch === 'arm64')
   if (!supported) {
-    throw new UpdateError(`The Kettu daemon has no package for ${platform}-${arch}`)
+    throw new UpdateError(`The Tutti daemon has no package for ${platform}-${arch}`)
   }
   return `kettu-daemon-${platform}-${arch}.tar.gz`
 }
@@ -72,7 +72,7 @@ export function checksumForFile(checksums: string, fileName: string): string | n
 
 /** What `kettu update`'s requests say they are, which tells the service an update from a download. */
 export function daemonUserAgent(version: string, platform: string, arch: string): string {
-  return `Kettu-daemon/${version} (${platform}; ${arch})`
+  return `Tutti-daemon/${version} (${platform}; ${arch})`
 }
 
 /**
@@ -211,13 +211,13 @@ export async function update(deps: UpdateDeps): Promise<number> {
   }
   const { version: latest, release } = await latestRelease(deps)
   if (release === null) {
-    deps.write(`The Kettu daemon ${deps.version} is up to date.\n`)
+    deps.write(`The Tutti daemon ${deps.version} is up to date.\n`)
     return 0
   }
   if (deps.beforeInstall && !(await deps.beforeInstall(latest))) {
     return 1
   }
-  deps.write(`Updating the Kettu daemon from ${deps.version} to ${latest}\n`)
+  deps.write(`Updating the Tutti daemon from ${deps.version} to ${latest}\n`)
   // The script tries the same places in the same order for the package alone, which it checks
   // against the checksums verified here.
   const code = await deps.install(

@@ -1,9 +1,9 @@
-// Kettu's own roles: the files of the plugins that are on and of the user's folder, read for the
+// Tutti's own roles: the files of the plugins that are on and of the user's folder, read for the
 // list and for the instructions a session starts with, whichever agent runs it.
 
 import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
-import type { KettuRole, RoleSuggests } from '@shared/agent-host'
+import type { TuttiRole, RoleSuggests } from '@shared/agent-host'
 import type { MarketRoleItem } from '@shared/marketplace'
 import { PLUGIN_ITEM_NAME, type PluginResource } from '@shared/plugins'
 import { commandQualifier, type CommandOrigin } from '@shared/thread'
@@ -133,7 +133,7 @@ export class RolesService {
     return shared ? `${commandQualifier(entry.origin)}:${entry.name}` : entry.name
   }
 
-  private describe(entry: Entry, all: readonly Entry[]): KettuRole {
+  private describe(entry: Entry, all: readonly Entry[]): TuttiRole {
     return {
       ref: this.refOf(entry, all),
       title: entry.definition.title ?? entry.name,
@@ -144,7 +144,7 @@ export class RolesService {
   }
 
   /** The roles for New session and the tools. */
-  async list(): Promise<KettuRole[]> {
+  async list(): Promise<TuttiRole[]> {
     const all = await this.entries()
     return all.map((entry) => this.describe(entry, all))
   }
@@ -186,7 +186,7 @@ export class RolesService {
   }
 
   /** What a reference names, without its instructions; null when no role has it. */
-  async get(ref: string): Promise<KettuRole | null> {
+  async get(ref: string): Promise<TuttiRole | null> {
     const found = await this.lookup(ref)
     return found ? this.describe(found.entry, found.all) : null
   }

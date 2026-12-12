@@ -45,7 +45,7 @@ describe('origins of a rebuilt thread', () => {
     )
   })
 
-  it("matches a message the agent got with Kettu's guide or carried context ahead of it", () => {
+  it("matches a message the agent got with Tutti's guide or carried context ahead of it", () => {
     const kept: StoredOrigin[] = [{ text: 'Restart browser and check', origin: fromReview }]
     const rebuilt = [
       say('u0', '<kettu-guide>\nUse the tools.\n</kettu-guide>\n\nRestart browser and check'),

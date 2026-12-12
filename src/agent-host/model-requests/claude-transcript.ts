@@ -56,7 +56,7 @@ export function preview(text: string): string {
   return line.length > PREVIEW_CHARS ? `${line.slice(0, PREVIEW_CHARS)}…` : line
 }
 
-/** A prompt's first words; one Kettu or Claude Code wrote in tags, such as a task notification, by its summary. */
+/** A prompt's first words; one Tutti or Claude Code wrote in tags, such as a task notification, by its summary. */
 export function promptPreview(text: string): string {
   const summary = /<summary>([\s\S]*?)<\/summary>/.exec(text)?.[1]
   return preview((summary ?? text).replace(/<[^>]+>/g, ' '))

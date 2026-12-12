@@ -19,7 +19,7 @@ describe('supportsCompactCommand', () => {
     ).toBe(true)
     expect(
       supportsCompactCommand('claude-code', [
-        { name: 'compact', description: 'Kettu skill', kind: 'skill', source: { kind: 'kettu' } },
+        { name: 'compact', description: 'Tutti skill', kind: 'skill', source: { kind: 'kettu' } },
       ]),
     ).toBe(false)
     expect(

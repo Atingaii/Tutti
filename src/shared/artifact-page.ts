@@ -1,4 +1,4 @@
-// What a frame asks of an artifact's origin, and what Kettu serves for it: shared by main's
+// What a frame asks of an artifact's origin, and what Tutti serves for it: shared by main's
 // artifact protocol and the frames the direct port serves the web client.
 
 import runtimeScript from 'virtual:kettu-page-runtime'
@@ -66,7 +66,7 @@ export function parseServed(pathname: string, params: URLSearchParams): ServedFi
     version = Number(after.slice(0, slash))
     rest = after.slice(slash + 1)
   } else if (rest.startsWith(ARTIFACT_RESERVED) && !rest.startsWith(VIEWER_PREFIX)) {
-    // A typed artifact's viewer files are Kettu's own; no other reserved path names a file.
+    // A typed artifact's viewer files are Tutti's own; no other reserved path names a file.
     return null
   }
   const path = rest === '' || rest.endsWith('/') ? `${rest}${ARTIFACT_ENTRY}` : rest
@@ -84,7 +84,7 @@ export function parseServed(pathname: string, params: URLSearchParams): ServedFi
 }
 
 /**
- * An HTML file of an artifact as a frame gets it: the one place Kettu changes what it serves. Each
+ * An HTML file of an artifact as a frame gets it: the one place Tutti changes what it serves. Each
  * start tag is marked with its offset, the page runtime comes first, talking over `transport`, and
  * the entry page asked for one canvas page alone gets the style that shows only that page.
  */

@@ -205,7 +205,7 @@ export interface HostSettingsPart {
   diagnostics?: SettingsFile['diagnostics']
   usage: Pick<SettingsFile['usage'], 'fromComputer'>
   /**
-   * `relay` holds the official Kettu relay boolean; `ownRelayEnabled` holds the independent own-relay
+   * `relay` holds the official Tutti relay boolean; `ownRelayEnabled` holds the independent own-relay
    * boolean (absent from older hosts, which encoded both in `relayChoice`). `relayRegions` holds
    * explicit official relay region ids or null for automatic selection (absent from older hosts).
    */
@@ -240,7 +240,7 @@ export interface HostSettingsPart {
     inbox?: SettingsFile['remote']['inbox']
   }
   /**
-   * Whether Kettu's cloud services are on for the host; absent from older hosts, which are treated
+   * Whether Tutti's cloud services are on for the host; absent from older hosts, which are treated
    * as on. Read-only for paired devices.
    */
   cloud?: Pick<SettingsFile['cloud'], 'enabled'>
@@ -630,7 +630,7 @@ export type DeviceReport =
 export interface HostInfo extends AppInfo {
   /** Publishing artifacts, which the desktop app has and the daemon does not. */
   sharing: boolean
-  /** Updating Kettu from Settings, which the desktop app has and the daemon does not. */
+  /** Updating Tutti from Settings, which the desktop app has and the daemon does not. */
   updates: boolean
   /**
    * Rich remote update lifecycle status and timing confirmation (`updates.confirm`); absent from
@@ -869,7 +869,7 @@ export interface HostAdminContract {
   'sharing.setAccess': { params: { id: string; access: ShareAccess }; result: SharingResult }
   'sharing.newCode': { params: { id: string }; result: SharingResult }
   'sharing.openLink': { params: { id: string }; result: SharingOpenResult }
-  /** How many people look at the artifact's page on Kettu now; null when nobody can say. */
+  /** How many people look at the artifact's page on Tutti now; null when nobody can say. */
   'sharing.visitors': { params: { id: string }; result: number | null }
   'sharing.unpublish': { params: { id: string }; result: SharingResult }
   'sharing.setAuto': { params: { enabled: boolean }; result: SharingResult }

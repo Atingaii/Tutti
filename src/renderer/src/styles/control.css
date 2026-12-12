@@ -219,7 +219,7 @@
   translate: none;
   cursor: default;
 }
-/* On a surface Kettu draws in an overlay: as wide as its content needs and never wider than the
+/* On a surface Tutti draws in an overlay: as wide as its content needs and never wider than the
    surface, so the overlay sized to the pill never squeezes it. */
 .ctl-overlay-field .ctl-dock {
   max-width: calc(var(--surface-width) - 32px);
@@ -384,7 +384,7 @@
 }
 
 /* ---------- The light along a surface an agent uses ---------- */
-/* Inside: along the inner edge of what fills its view, such as a page. Outside: around a thing Kettu
+/* Inside: along the inner edge of what fills its view, such as a page. Outside: around a thing Tutti
    shows, such as a phone or an app's window, never over its content. The colors turn on a layer of
    their own inside each ring, so nothing repaints while they turn. */
 .ctl-light {

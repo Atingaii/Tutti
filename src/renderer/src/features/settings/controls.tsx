@@ -520,7 +520,7 @@ export function RevealAction({ path }: { path: string }) {
         icon={FolderOpenIcon}
         onClick={() => {
           setError(null)
-          window.kettu.shell.showItem(path).catch((e: unknown) => setError(errorMessage(e)))
+          window.tutti.shell.showItem(path).catch((e: unknown) => setError(errorMessage(e)))
         }}
       />
     </>
@@ -540,7 +540,7 @@ export function RevealButton({ path }: { path: string; outline?: boolean }) {
         icon={<Icon icon={FolderOpenIcon} size={14} />}
         onClick={() => {
           setError(null)
-          window.kettu.shell.showItem(path).catch((e: unknown) => setError(errorMessage(e)))
+          window.tutti.shell.showItem(path).catch((e: unknown) => setError(errorMessage(e)))
         }}
       >
         {t('agents.showIn', { name: fileManagerName() })}

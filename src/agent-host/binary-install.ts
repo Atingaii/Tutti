@@ -28,7 +28,7 @@ export interface ArchiveEntry {
 }
 
 /**
- * The release archive route. Its version and each platform's file come from the versions Kettu
+ * The release archive route. Its version and each platform's file come from the versions Tutti
  * reads at run time, the Registry's or the bundled ones, never from the catalog.
  */
 export interface ArchiveRoute {
@@ -123,7 +123,7 @@ export function archiveKey(platform: Platform, arch: string): string {
   return `${name}-${machine}`
 }
 
-/** The archive route's own fields, for the install Kettu downloads and extracts itself. */
+/** The archive route's own fields, for the install Tutti downloads and extracts itself. */
 export interface ArchivePlan {
   version: string
   url: string
@@ -311,7 +311,7 @@ function powerShellScriptPlan(
 }
 
 /**
- * The routes in the order Kettu prefers; the archive comes first when the registry ships one
+ * The routes in the order Tutti prefers; the archive comes first when the registry ships one
  * for this platform, then Homebrew and the script on macOS and Linux (or the Windows script /
  * manifest installer and WinGet on Windows), then npm.
  */
@@ -438,7 +438,7 @@ export async function installedFolder(
 }
 
 /**
- * The folder a route puts the program into, as far as Kettu can tell before it runs; `npmPrefix`
+ * The folder a route puts the program into, as far as Tutti can tell before it runs; `npmPrefix`
  * is npm's global prefix, which only the npm route needs.
  */
 export function routeFolder(
@@ -471,7 +471,7 @@ export function routeFolder(
 
 /**
  * How the program at `realPath`, the file its command resolves to, was installed, told by where
- * it lives; null when Kettu cannot tell, as for a copy the user built or moved themselves.
+ * it lives; null when Tutti cannot tell, as for a copy the user built or moved themselves.
  */
 export function installMethodOf(
   installs: BinaryInstalls,
@@ -543,7 +543,7 @@ export function standaloneEntry(
   )
 }
 
-/** A package manager whose global installs Kettu tells apart. */
+/** A package manager whose global installs Tutti tells apart. */
 export type PackageManager = Extract<ProgramMethod, 'npm' | 'pnpm' | 'bun' | 'yarn'>
 
 /** A program a package manager installed globally, and the folder its commands name. */

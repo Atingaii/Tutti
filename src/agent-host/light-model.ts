@@ -1,4 +1,4 @@
-// Which agent and model the requests Kettu makes itself go to: session titles, branch names,
+// Which agent and model the requests Tutti makes itself go to: session titles, branch names,
 // outline titles, commit messages, problem report drafts and thinking summary translations, as
 // the user's setting says.
 

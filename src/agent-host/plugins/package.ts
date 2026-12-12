@@ -1,6 +1,6 @@
 // A plugin package as read from its files: the manifest, the skills in `skills/`, the MCP servers
-// of `mcp.json`, the icon in `assets/`, and Kettu's own items in `sh.kettu/`. Reading runs
-// nothing; an item that does not read is left out with a warning, and only the manifest, Kettu's
+// of `mcp.json`, the icon in `assets/`, and Tutti's own items in `sh.kettu/`. Reading runs
+// nothing; an item that does not read is left out with a warning, and only the manifest, Tutti's
 // entry in it or an unsafe path refuses the package.
 
 import { lstat, readdir, readFile } from 'node:fs/promises'
@@ -201,7 +201,7 @@ function readItems(
     seen.add(name.toLowerCase())
     items.push({ name, ...fields, path: file.path })
   }
-  // A folder without its kind's file holds nothing Kettu can list.
+  // A folder without its kind's file holds nothing Tutti can list.
   const folders = new Set(
     files
       .filter(
@@ -229,7 +229,7 @@ function readIcon(files: readonly PackageFile[]): string | null {
 }
 
 /**
- * Reads a package from its files. Throws with the reason when it has no manifest Kettu installs,
+ * Reads a package from its files. Throws with the reason when it has no manifest Tutti installs,
  * or a file's path could leave the package.
  */
 export function readPackage(files: readonly PackageFile[], appVersion: string): PluginPackage {

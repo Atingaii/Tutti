@@ -849,7 +849,7 @@ function sentHeaders(value: unknown): Record<string, string> {
       throw new Error(`The header "${name.slice(0, 100)}" is not a name and a string`)
     }
     if (FORBIDDEN_HEADERS.has(name.toLowerCase())) {
-      throw new Error(`The header "${name}" is set by Kettu`)
+      throw new Error(`The header "${name}" is set by Tutti`)
     }
     out[name.toLowerCase()] = text
   }
@@ -928,7 +928,7 @@ export function networkFetch(
       }
       const timeoutMs = readTimeout(options.timeoutMs, FETCH_TIMEOUT_MS)
       const headers = {
-        'user-agent': 'Kettu',
+        'user-agent': 'Tutti',
         'accept-encoding': 'identity',
         ...sentHeaders(options.headers),
       }
@@ -976,7 +976,7 @@ export function networkDownload(
       if (given.body !== undefined) throw new Error('A download has no body')
       const timeoutMs = readTimeout(given.timeoutMs, PLUGIN_DOWNLOAD_TIMEOUT_MS)
       const headers = {
-        'user-agent': 'Kettu',
+        'user-agent': 'Tutti',
         'accept-encoding': 'identity',
         ...sentHeaders(given.headers),
       }

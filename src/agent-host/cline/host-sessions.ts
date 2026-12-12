@@ -436,7 +436,7 @@ export class Host {
     try {
       const tools = await this.mcpTools(session)
       const systemPrompt = sdk.getClineDefaultSystemPrompt({
-        ide: 'Kettu',
+        ide: 'Tutti',
         workspaceRoot: session.cwd,
         workspaceName: path.basename(session.cwd),
         metadata: await sdk.buildWorkspaceMetadata(session.cwd),
@@ -444,7 +444,7 @@ export class Host {
         mode,
         providerId: provider,
         platform: process.platform,
-        // The user changes the mode in Kettu, so the model has no tool that does.
+        // The user changes the mode in Tutti, so the model has no tool that does.
         planModeSwitchTool: false,
       })
       const effort = saved?.reasoning?.effort
@@ -833,7 +833,7 @@ export class Host {
     const core = await this.sdk.ClineCore.create({ clientName: 'kettu', backendMode: 'local' })
     try {
       const systemPrompt = this.sdk.getClineDefaultSystemPrompt({
-        ide: 'Kettu',
+        ide: 'Tutti',
         workspaceRoot: cwd,
         workspaceName: path.basename(cwd),
         metadata: await this.sdk.buildWorkspaceMetadata(cwd),

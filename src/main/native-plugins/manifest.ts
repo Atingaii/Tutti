@@ -37,7 +37,7 @@ import {
   type UpdateSource,
 } from '../update-sources'
 
-/** 随 Kettu 发版上传到下载服务与 GitHub Release 的原生插件清单文件名。 */
+/** 随 Tutti 发版上传到下载服务与 GitHub Release 的原生插件清单文件名。 */
 export const NATIVE_PLUGINS_MANIFEST_FILE = 'native-plugins-manifest.json'
 
 /** 清单签名域分隔前缀，防止跨用途签名重放。 */
@@ -92,7 +92,7 @@ export type NativePluginFetcher = (
 export interface DownloadRouteOptions {
   /** `auto` 优先走下载服务镜像再回退 GitHub；`github` 仅走 GitHub。 */
   downloadSource: SourceChoice
-  /** 关闭云服务（本地自托管模式）时禁止触达 Kettu 下载服务，只走 GitHub。 */
+  /** 关闭云服务（本地自托管模式）时禁止触达 Tutti 下载服务，只走 GitHub。 */
   cloudEnabled: boolean
   /** 可选自定义镜像基地址列表（默认使用 `download.kettu.sh`）。 */
   mirrorSources?: readonly UpdateSource[]
@@ -100,9 +100,9 @@ export interface DownloadRouteOptions {
 
 /** 清单验签可选项。 */
 export interface VerifyManifestOptions {
-  /** 允许的 Ed25519 公钥列表（原始 32 字节 base64 编码），默认使用 Kettu 发布公钥。 */
+  /** 允许的 Ed25519 公钥列表（原始 32 字节 base64 编码），默认使用 Tutti 发布公钥。 */
   keys?: readonly string[]
-  /** 指定时仅接受与当前 Kettu 应用版本匹配的清单。 */
+  /** 指定时仅接受与当前 Tutti 应用版本匹配的清单。 */
   expectedKettuVersion?: string
 }
 
@@ -127,7 +127,7 @@ export interface InstallBinaryOptions {
   appVersion: string
   platform?: NodeJS.Platform
   arch?: string
-  /** 可选验证条目级签名所用公钥列表，默认使用 Kettu 发布公钥。 */
+  /** 可选验证条目级签名所用公钥列表，默认使用 Tutti 发布公钥。 */
   keys?: readonly string[]
   /** 可选保留的上一可用版本号，清理冗余旧版时绝不删除它。 */
   keepPreviousVersion?: string | null
@@ -415,7 +415,7 @@ export function verifyReleaseManifest(
     return {
       ok: false,
       reason: 'version_mismatch',
-      message: `清单版本 ${raw.kettuVersion} 与当前 Kettu 版本 ${options.expectedKettuVersion} 不匹配`,
+      message: `清单版本 ${raw.kettuVersion} 与当前 Tutti 版本 ${options.expectedKettuVersion} 不匹配`,
     }
   }
 

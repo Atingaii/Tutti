@@ -1,4 +1,4 @@
-// Skills Kettu keeps on the host and hands to the agents it is given to: their rows, the install
+// Skills Tutti keeps on the host and hands to the agents it is given to: their rows, the install
 // form and their listing.
 
 import { builtinSkillTitle, builtinDescription } from './builtin-title'
@@ -17,7 +17,7 @@ import {
   UserMultiple02Icon,
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
-import { BUILTIN_SKILL_GROUP, type KettuBuiltinGroup } from '@shared/kettu-builtin'
+import { BUILTIN_SKILL_GROUP, type TuttiBuiltinGroup } from '@shared/tutti-builtin'
 import type {
   BuiltinSkill,
   CatalogSkill,
@@ -117,7 +117,7 @@ export function SkillRow({
 }
 
 /**
- * The skill Kettu keeps under another id with this name, and where it is from: an agent keeps only
+ * The skill Tutti keeps under another id with this name, and where it is from: an agent keeps only
  * one of two skills with one name, so the host refuses the second.
  */
 function useSameName(skill: CatalogSkill): { name: string; from: string } | null {
@@ -130,7 +130,7 @@ function useSameName(skill: CatalogSkill): { name: string; from: string } | null
 }
 
 /**
- * Install: all agents or some; the host copies the skill's files, then Kettu keeps it. The tools it
+ * Install: all agents or some; the host copies the skill's files, then Tutti keeps it. The tools it
  * lets the agent use without asking are named first.
  */
 function SkillInstallForm({ skill, onDone }: { skill: CatalogSkill; onDone: () => void }) {
@@ -261,7 +261,7 @@ function SkillFilesPreview({ id, kind }: { id: string; kind: 'installed' | 'buil
 
 // 避免缺省配置或技能列表尚未加载时 selector 每次返回新数组引用，触发 React #185 无限更新循环。
 const EMPTY_DISABLED_BUILTIN_SKILLS: readonly string[] = []
-const EMPTY_DISABLED_MCP_GROUPS: readonly KettuBuiltinGroup[] = []
+const EMPTY_DISABLED_MCP_GROUPS: readonly TuttiBuiltinGroup[] = []
 const EMPTY_BUILTIN_SKILLS: readonly BuiltinSkill[] = []
 
 /** 内置 kettu-* 技能专属详情页：可浏览 SKILL.md 与文件树，并可独立开关（#3002）及与内置 MCP 能力组联动。 */
@@ -360,7 +360,7 @@ function BuiltinSkillListing({ name, back }: { name: string; back: () => void })
   )
 }
 
-/** A skill's listing: the catalog's entry, or the skill Kettu keeps, added from elsewhere. */
+/** A skill's listing: the catalog's entry, or the skill Tutti keeps, added from elsewhere. */
 export function SkillListing({
   id,
   tab,

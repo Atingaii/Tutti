@@ -40,7 +40,7 @@ const dirs: string[] = []
 const logs: { level: string; message: string }[] = []
 
 function tempFile(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-threads-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-threads-'))
   dirs.push(dir)
   return path.join(dir, 'state', 'threads.db')
 }
@@ -1250,7 +1250,7 @@ describe('the thread database', () => {
     again.close()
   })
 
-  it("reads back Kettu's settings changes and a folder's held servers and hooks", () => {
+  it("reads back Tutti's settings changes and a folder's held servers and hooks", () => {
     const file = tempFile()
     const db = open(file)
     const row = {
@@ -2492,7 +2492,7 @@ describe('Workflow tasks', () => {
     db.close()
   })
 
-  it('still reads a task whose workflow shipped with Kettu', () => {
+  it('still reads a task whose workflow shipped with Tutti', () => {
     const file = tempFile()
     const db = open(file)
     db.taskPut({ task: structuredClone(task('t-000000000001', 1)) as never })
@@ -2834,7 +2834,7 @@ describe("the thread database's token counts", () => {
     const longRole = 'Role guidance line. '.repeat(40)
     const legacyPreamble = [
       '<kettu-bot-context>',
-      'You are Kettu Bot "Dev Manager" (@dev, id=bot-1).',
+      'You are Tutti Bot "Dev Manager" (@dev, id=bot-1).',
       '## Role instructions (ROLE.md)',
       longRole,
       '</kettu-bot-context>',
@@ -2891,7 +2891,7 @@ describe("the thread database's token counts", () => {
 
     db.write('bot-legacy', { head, session: EMPTY_SESSION, entries, setAside })
     db.setOutlineTitles('bot-legacy', [
-      { pos: 0, title: '<kettu-bot-context> You are Kettu Bot…' },
+      { pos: 0, title: '<kettu-bot-context> You are Tutti Bot…' },
       { pos: 2, title: `${legacyPreamble}\n\nScreenshot check` },
     ])
 

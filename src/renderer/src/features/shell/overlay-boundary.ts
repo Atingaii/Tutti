@@ -20,9 +20,9 @@ export function hoverCollisionPadding():
   number | { top: number; right: number; bottom: number; left: number } {
   const desktop =
     typeof window !== 'undefined' &&
-    typeof window.kettu === 'object' &&
-    window.kettu !== null &&
-    window.kettu.client !== 'web'
+    typeof window.tutti === 'object' &&
+    window.tutti !== null &&
+    window.tutti.client !== 'web'
   return desktop ? { top: 40, right: 8, bottom: 8, left: 8 } : 8
 }
 

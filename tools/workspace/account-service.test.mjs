@@ -213,7 +213,7 @@ test('browser writes require the exact Origin and login replaces its cookie and 
   assert.notEqual(signedIn.body.sessionId, first.sessionId)
   const header = signedIn.headers.get('set-cookie')
   const [cookie, ...attributes] = header.split('; ').map((part) => part.trim())
-  assert.match(cookie, /^__Host-kettu-workspace=[A-Za-z0-9_-]{43}$/)
+  assert.match(cookie, /^__Host-tutti-workspace=[A-Za-z0-9_-]{43}$/)
   assert.notEqual(cookie, first.cookie)
   assert.ok(
     ['Path=/', 'HttpOnly', 'Secure', 'SameSite=Strict'].every((flag) => attributes.includes(flag)),
@@ -222,7 +222,7 @@ test('browser writes require the exact Origin and login replaces its cookie and 
   assert.equal(signedIn.headers.get('cache-control'), 'no-store')
   assert.equal((await api.call(API, { cookie: first.cookie })).status, 401)
   assert.equal(
-    (await api.call(API, { cookie: `__Host-kettu-workspace=${signedIn.body.sessionId}` })).status,
+    (await api.call(API, { cookie: `__Host-tutti-workspace=${signedIn.body.sessionId}` })).status,
     401,
   )
   assert.deepEqual((await api.call(API, { cookie })).body, { ...signedIn.body, machines: [] })
@@ -660,7 +660,7 @@ test('a stale tab cannot operate with the cookie from a replacement session', as
   const write = (sessionId) =>
     api.browserWrite('/enrollments', {
       cookie: current.cookie,
-      headers: { 'x-kettu-session': sessionId },
+      headers: { 'x-tutti-session': sessionId },
       body: {},
     })
   assert.equal((await write(old.sessionId)).status, 401)
@@ -1011,4 +1011,76 @@ test('password limits are shared between email and username for the same account
   for (let i = 0; i < 10; i++) assert.equal((await login(i % 2 ? 'devone' : email)).status, 401)
   assert.equal((await login('DevOne')).status, 429)
   assert.equal((await login(email)).status, 429)
+})
+
+test('migration binds each browser origin to its own host and emails use the canonical site', async (t) => {
+  const previousOrigin = 'https://previous.example.test'
+  const api = await start(t, {
+    previousOrigin,
+    registration: {
+      verify: async (_, { body }) =>
+        Response.json({
+          success: true,
+          hostname: body.get('response'),
+          action: 'signup',
+        }),
+    },
+  })
+  const signup = (host, origin, turnstile) =>
+    new Promise((resolve, reject) => {
+      const req = request(
+        api.url + API + '/registration-code',
+        {
+          method: 'POST',
+          headers: { host, origin, 'content-type': 'application/json' },
+        },
+        (res) => {
+          res.resume()
+          res.on('end', () => resolve(res.statusCode))
+        },
+      )
+      req.on('error', reject)
+      req.end(JSON.stringify({ email: 'demo@example.test', turnstile }))
+    })
+  const old = new URL(previousOrigin).host
+  const current = new URL(ORIGIN).host
+  assert.equal(await signup(old, ORIGIN, current), 403)
+  assert.equal(await signup(current, previousOrigin, old), 403)
+  assert.equal(await signup(old, previousOrigin, current), 403)
+  assert.equal(await signup(old, previousOrigin, old), 200)
+  assert.equal(api.sent[0].origin, ORIGIN)
+  assert.throws(
+    () =>
+      createAccountService({
+        origin: ORIGIN,
+        previousOrigin: 'http://insecure.test',
+        verifySecret: VERIFY_SECRET,
+      }),
+    /previous origin/i,
+  )
+})
+
+test('Tutti rotates legacy cookies and checks both generations of tab identity', async (t) => {
+  const api = await start(t)
+  const email = 'migration@example.test'
+  const first = await api.register(email)
+  assert.match(first.cookie, /^__Host-tutti-workspace=/)
+  const legacy = first.cookie.replace('__Host-tutti-workspace=', '__Host-kettu-workspace=')
+  assert.equal((await api.call(API, { cookie: legacy })).status, 200)
+  assert.equal((await api.call(API, { cookie: legacy + '; ' + first.cookie })).status, 401)
+  for (const headers of [
+    { 'x-tutti-session': 'wrong' },
+    { 'x-kettu-session': 'wrong' },
+    { 'x-tutti-session': first.sessionId, 'x-kettu-session': 'wrong' },
+  ]) {
+    assert.equal((await api.call(API, { cookie: legacy, headers })).status, 401)
+  }
+  const login = await api.browserWrite('/login', {
+    cookie: legacy,
+    body: { email, password: PASSWORD },
+  })
+  const cookies = login.headers.getSetCookie()
+  assert.match(cookies[0], /^__Host-tutti-workspace=/)
+  assert.match(cookies[1], /^__Host-kettu-workspace=; Path=\/; Max-Age=0;/)
+  assert.equal((await api.call(API, { cookie: legacy })).status, 401)
 })

@@ -85,7 +85,7 @@ export function filterImportSessions(
 }
 
 /**
- * The keys of the sessions that are not in Kettu yet, in order; one a terminal still has open is
+ * The keys of the sessions that are not in Tutti yet, in order; one a terminal still has open is
  * left out, since it cannot be attached.
  */
 export function importableKeys(agentId: AgentId, sessions: readonly ImportableSession[]): string[] {
@@ -113,7 +113,7 @@ export function shownAgent(
 
 /** What a source's row says of its list: how many sessions can be imported and how many are picked. */
 export interface SourceCount {
-  /** Not in Kettu and not open elsewhere, among the pages read so far. */
+  /** Not in Tutti and not open elsewhere, among the pages read so far. */
   importable: number
   selected: number
   /** More pages to read, so `importable` is a lower bound. */

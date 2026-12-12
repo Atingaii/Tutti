@@ -1,8 +1,8 @@
-// The windows main draws while a session uses the computer and Kettu is in the background: the
+// The windows main draws while a session uses the computer and Tutti is in the background: the
 // light and the agent's pointer around the real window, and the label at the top of the screen.
 
 import type { ComputerAct, ComputerControl } from './computer-use'
-import type { KettuApi } from './ipc'
+import type { TuttiApi } from './ipc'
 import type { Locale } from './locale'
 import type { SettingsFile } from './settings'
 import type { ThemesState } from './themes'
@@ -35,11 +35,11 @@ export function isComputerOverlayAction(value: unknown): value is ComputerOverla
 }
 
 /**
- * What the overlay preload exposes as window.kettu: the settings and themes it reads to look as
+ * What the overlay preload exposes as window.tutti: the settings and themes it reads to look as
  * the window does, so the shared settings, theme and language code runs unchanged, and its state.
  */
 export interface ComputerOverlayApi {
-  platform: KettuApi['platform']
+  platform: TuttiApi['platform']
   client: 'desktop'
   systemLocale: Locale
   part: ComputerOverlayPart

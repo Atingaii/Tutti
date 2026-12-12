@@ -1,6 +1,6 @@
-// A Pi session's options: its Kettu-managed permission mode, its model among the models of every
+// A Pi session's options: its Tutti-managed permission mode, its model among the models of every
 // provider pi is signed in to, and its thinking level among the levels its model takes. The ids
-// and names are the ones Kettu's stored sessions and remembered choices already hold.
+// and names are the ones Tutti's stored sessions and remembered choices already hold.
 
 import type { ModelProvider } from '@shared/agent-host'
 import type { ConfigOption } from '@shared/thread'
@@ -9,7 +9,7 @@ import type { PiModel } from './protocol'
 
 export const CONFIG = { mode: 'mode', model: 'model', level: 'thought_level' } as const
 
-/** Kettu-managed permission modes for Pi, ordered to match Kettu's mode menu. */
+/** Tutti-managed permission modes for Pi, ordered to match Tutti's mode menu. */
 export const PI_MODES = ['default', 'accept-edits', 'auto', 'plan', 'full-access'] as const
 export type PiMode = (typeof PI_MODES)[number]
 
@@ -57,7 +57,7 @@ export function hasModel(model: PiModel | undefined | null): model is PiModel {
 }
 
 /**
- * The models Kettu's extension reports pi scoped the session to, from the JSON it sends; null
+ * The models Tutti's extension reports pi scoped the session to, from the JSON it sends; null
  * when it reports none, as when pi has no scope.
  */
 export function parseScope(text: string | undefined): ReadonlySet<string> | null {
@@ -88,7 +88,7 @@ export function modelProviders(models: readonly PiModel[]): ModelProvider[] {
 }
 
 export interface Choices {
-  /** Active permission mode, or null when the Pi CLI is too old for Kettu's extension gate. */
+  /** Active permission mode, or null when the Pi CLI is too old for Tutti's extension gate. */
   mode?: PiMode | null
   model: PiModel | null
   level: string

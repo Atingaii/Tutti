@@ -4,9 +4,9 @@ Guidance for coding agents working in this repository. `CLAUDE.md` imports this 
 
 ## Project
 
-Kettu is an Electron desktop GUI for terminal coding agents: Claude Code, Codex CLI, opencode and Pi. It is in early development; [README.md](./README.md) has the product vision and features, and [ROADMAP.md](./ROADMAP.md) the plans.
+Tutti is a web workspace for terminal coding agents running on Linux computers. [README.md](./README.md) covers the supported product, [tools/workspace](./tools/workspace/README.md) describes deployment and [ROADMAP.md](./ROADMAP.md) lists priorities. The repository also contains shared Electron code.
 
-Kettu is only a GUI: it implements no agent. It drives Claude Code through the Claude Agent SDK, Codex through `codex app-server`, DeepSeek Harness through its SDK interface, Pi through its RPC mode, OpenCode through its own server and Cline through Cline's SDK, the last two with the Agent Client Protocol (ACP) as their fallback, and every other agent over ACP.
+Tutti is only a GUI: it implements no agent. It drives Claude Code through the Claude Agent SDK, Codex through `codex app-server`, DeepSeek Harness through its SDK interface, Pi through its RPC mode, OpenCode through its own server and Cline through Cline's SDK, the last two with the Agent Client Protocol (ACP) as their fallback, and every other agent over ACP.
 
 ## Engineering rules
 
@@ -29,22 +29,22 @@ Kettu is only a GUI: it implements no agent. It drives Claude Code through the C
 ### Reusing code from other projects
 
 - Check the license first. Code under MIT, BSD, ISC or Apache-2.0 may be adapted: keep its copyright and license notice, and add a one-line comment with the source URL.
-- Kettu is licensed under AGPL-3.0 with an additional permission for affectUI ([LICENSE-EXCEPTION](./LICENSE-EXCEPTION)). Others' GPL or AGPL code cannot be reused, since its authors never granted that permission. Ask the maintainer before reusing LGPL or MPL code, or code without a license.
+- Tutti is licensed under AGPL-3.0 with an additional permission for affectUI ([LICENSE-EXCEPTION](./LICENSE-EXCEPTION)). Others' GPL or AGPL code cannot be reused, since its authors never granted that permission. Ask the maintainer before reusing LGPL or MPL code, or code without a license.
 - When a maintained package already does the job, prefer depending on it over copying it, subject to the dependency rules below.
 
 ## Tech stack
 
 Electron 44, electron-vite 6 (Vite 8), React 19, TypeScript 6 in strict mode, Tailwind CSS v4, pnpm 10, electron-builder. TypeScript stays on 6.0 until typescript-eslint supports 7.
 
-Beyond the UI stack: `@agentclientprotocol/sdk` for ACP (protocol v1 through the SDK's `unstable` entrypoint, whose schema carries the subagent updates), `@modelcontextprotocol/sdk` for the artifacts service's MCP server, `electron-updater` for updates, Vitest for tests, `react-day-picker` for the usage page's date range picker, `uqr` for the pairing QR code in Settings › Remote access, `perfect-freehand` for the strokes of the artifact canvas's pen, `tldts` for the registrable domain the link confirmation names and the public names a link's site icon is asked for, `country-flag-icons` for the flags of the interface languages in Settings › General, `pdfjs-dist` for PDF previews in the Files pane, `docx-preview` for Word previews there, SheetJS Community Edition (`xlsx`, installed from SheetJS's own distribution since npm's copy is old) for Excel previews, `semver` for matching harness versions against the npm ranges of Kettu's signed harness compatibility manifest, `jsonc-parser` and `@decimalturn/toml-patch` for changing one key of a harness's JSONC or TOML configuration file while keeping the user's comments, and the Inter, Manrope, Source Serif 4 and JetBrains Mono faces from `@fontsource-variable`: the built-in theme sets the interface and replies in Inter, page and dialog titles in Manrope and code in JetBrains Mono, and a theme may choose others.
+Beyond the UI stack: `@agentclientprotocol/sdk` for ACP (protocol v1 through the SDK's `unstable` entrypoint, whose schema carries the subagent updates), `@modelcontextprotocol/sdk` for the artifacts service's MCP server, `electron-updater` for updates, Vitest for tests, `react-day-picker` for the usage page's date range picker, `uqr` for the pairing QR code in Settings › Remote access, `perfect-freehand` for the strokes of the artifact canvas's pen, `tldts` for the registrable domain the link confirmation names and the public names a link's site icon is asked for, `country-flag-icons` for the flags of the interface languages in Settings › General, `pdfjs-dist` for PDF previews in the Files pane, `docx-preview` for Word previews there, SheetJS Community Edition (`xlsx`, installed from SheetJS's own distribution since npm's copy is old) for Excel previews, `semver` for matching harness versions against the npm ranges of Tutti's signed harness compatibility manifest, `jsonc-parser` and `@decimalturn/toml-patch` for changing one key of a harness's JSONC or TOML configuration file while keeping the user's comments, and the Inter, Manrope, Source Serif 4 and JetBrains Mono faces from `@fontsource-variable`: the built-in theme sets the interface and replies in Inter, page and dialog titles in Manrope and code in JetBrains Mono, and a theme may choose others.
 
 Plugins' scripts run in the plugin host on QuickJS compiled to WebAssembly (`quickjs-emscripten-core` with `@jitl/quickjs-wasmfile-release-sync`), one instance per plugin. A script reaches only the host functions listed in `src/plugin-host/host-functions.ts` and `src/agent-host/plugin-runtime/functions.ts`; nothing else of the host is passed in, and every value crosses as JSON.
 
 Computer use runs Cua Driver's `cua-driver` program (MIT) as a child of the agent host, in its direct MCP mode with its usage reports and update checks off. It is no npm dependency: `tools/install/cua-driver.mjs` fetches the pinned release for the target into `resources/cua-driver/`, checked by SHA-256, and the app ships it in its resources.
 
-Claude Code's `@anthropic-ai/claude-agent-sdk` is never a dependency: Kettu installs it into its data folder on first use and loads it at runtime, because the SDK's license grants no right to redistribute it. Codex's `@openai/codex` is not one either: Kettu runs the user's own `codex`. The repository holds only its own types for the parts of the SDK it uses, and lint rejects a value import of the package.
+Claude Code's `@anthropic-ai/claude-agent-sdk` is never a dependency: Tutti installs it into its data folder on first use and loads it at runtime, because the SDK's license grants no right to redistribute it. Codex's `@openai/codex` is not one either: Tutti runs the user's own `codex`. The repository holds only its own types for the parts of the SDK it uses, and lint rejects a value import of the package.
 
-Cline's `@cline/sdk` is no dependency either: the `cline` package Kettu installs into its data folder brings it, and a process of Kettu's own (`src/agent-host/cline/cline-host.ts`) loads it from there, so the SDK always has its CLI's version. It is Cline's preferred interface: a version outside the range the catalog takes it on that the harness compatibility manifest does not let through, one the manifest holds back, or a start over it that fails, runs `cline --acp` instead.
+Cline's `@cline/sdk` is no dependency either: the `cline` package Tutti installs into its data folder brings it, and a process of Tutti's own (`src/agent-host/cline/cline-host.ts`) loads it from there, so the SDK always has its CLI's version. It is Cline's preferred interface: a version outside the range the catalog takes it on that the harness compatibility manifest does not let through, one the manifest holds back, or a start over it that fails, runs `cline --acp` instead.
 
 ### UI stack: one library per concern
 
@@ -76,12 +76,12 @@ The top of the tree:
 ```text
 src/
 ├── main/              Main process: lifecycle, windows, menus, IPC, settings, updates
-├── preload/           Sandboxed bridges exposed as window.kettu: the window's and the menu bar panel's
+├── preload/           Sandboxed bridges exposed as window.tutti: the window's and the menu bar panel's
 ├── agent-host/        Utility process: agents, sessions, projects, git
 ├── terminal-host/     Utility process: the terminal's shells through node-pty
 ├── plugin-host/       Utility process: plugins' scripts, each in a QuickJS engine of its own
 ├── remote-host/       Utility process: paired devices' encrypted connections to the agent host
-├── daemon/            The `kettu` CLI: runs the hosts under Node.js on a computer without the app
+├── daemon/            The Tutti daemon CLI: runs the hosts under Node.js on a computer without the app
 ├── renderer/src/      React UI
 │   ├── app/           Bootstrap, actions, shortcuts, menu commands
 │   ├── features/      One folder per area: session, sidebar, settings, git, terminal, ...
@@ -98,13 +98,13 @@ tools/
 
 ### Adding an IPC call
 
-1. Declare the channel in `IpcInvokeContract` and the method in `KettuApi`, both in `src/shared/ipc.ts`. Channel names are `domain:action` in kebab-case, e.g. `app:get-info`.
+1. Declare the channel in `IpcInvokeContract` and the method in `TuttiApi`, both in `src/shared/ipc.ts`. Channel names are `domain:action` in kebab-case, e.g. `app:get-info`.
 2. Register the handler in `src/main/ipc.ts` with `handle()`, which rejects senders outside the app.
 3. Expose the method in `src/preload/index.ts` through `invoke()`.
 
 ### Security rules
 
-Kettu drives agents that run shell commands, so these are not negotiable:
+Tutti drives agents that run shell commands, so these are not negotiable:
 
 - Keep `sandbox: true`, `contextIsolation: true` and `nodeIntegration: false`.
 - Never expose `ipcRenderer` or Node APIs to the renderer; expose narrow, typed methods only.
@@ -132,7 +132,7 @@ Kettu drives agents that run shell commands, so these are not negotiable:
 | `pnpm package`          | Build an unpacked app into `dist/`                        |
 | `pnpm shadcn add x`     | Add a shadcn/ui component                                 |
 
-`pnpm dev` keeps its data in a folder of its own, `Kettu Dev`, so it never touches the installed app's sessions and can run beside it. To run several worktrees at once, give each its own folder and debugging port, such as `KETTU_USER_DATA=/tmp/kettu-feature-x REMOTE_DEBUGGING_PORT=9223 pnpm dev` (set the variables as your shell does on Windows). Electron's `--user-data-dir` is not needed.
+`pnpm dev` keeps development data separate from installed sessions. For multiple worktrees, give each its own data folder and remote debugging port. See [CONTRIBUTING.md](./CONTRIBUTING.md) for Web and Linux setup.
 
 ## Definition of done
 

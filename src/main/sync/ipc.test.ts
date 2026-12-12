@@ -350,7 +350,7 @@ function makeFreeAccount(): AccountStatus {
 const tempDirs: string[] = []
 
 async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'kettu-sync-ipc-'))
+  const dir = await mkdtemp(join(tmpdir(), 'tutti-sync-ipc-'))
   tempDirs.push(dir)
   return dir
 }

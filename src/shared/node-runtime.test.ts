@@ -92,11 +92,11 @@ describe('resolveElectronNodeExecutable', () => {
     const exists = vi.fn(() => true)
 
     expect(
-      resolveElectronNodeExecutable('C:\\Program Files\\Kettu\\Kettu.exe', {
+      resolveElectronNodeExecutable('C:\\Program Files\\Tutti\\Tutti.exe', {
         platform: 'win32',
         exists,
       }),
-    ).toBe('C:\\Program Files\\Kettu\\Kettu.exe')
+    ).toBe('C:\\Program Files\\Tutti\\Tutti.exe')
     expect(
       resolveElectronNodeExecutable('/opt/Kettu/kettu', {
         platform: 'linux',
@@ -139,7 +139,7 @@ describe('resolveElectronNodeExecutable', () => {
   })
 
   it('checks the real filesystem with fs.existsSync by default', () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'kettu-node-runtime-'))
+    const root = mkdtempSync(path.join(os.tmpdir(), 'tutti-node-runtime-'))
     tempDirs.push(root)
     const appDir = path.join(root, 'Kettu Dev.app')
     const mainExec = path.join(appDir, 'Contents', 'MacOS', 'Kettu Dev')

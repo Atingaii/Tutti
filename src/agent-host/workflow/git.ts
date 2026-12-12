@@ -75,7 +75,7 @@ export function createTaskGit(exec: Exec): TaskGit {
     },
     conflicts,
     async merge(cwd, branch, message) {
-      // Only branches Kettu named reach here, and none of them starts with a dash.
+      // Only branches Tutti named reach here, and none of them starts with a dash.
       const result = await git(
         cwd,
         ['merge', '--no-ff', '--no-edit', '-m', message, branch],

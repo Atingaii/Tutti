@@ -29,7 +29,7 @@ void i18n.init(
   i18nOptions(
     'en',
     {
-      // Of the interface's words only what the island's lines use: its names for Kettu's own
+      // Of the interface's words only what the island's lines use: its names for Tutti's own
       // tools and for plan limit windows.
       en: {
         main: en,
@@ -60,7 +60,7 @@ export const t = i18n.getFixedT(null, 'main')
 /** The same words in English, for logs. */
 export const tEnglish = i18n.getFixedT('en', 'main')
 export const islandT = i18n.getFixedT(null, 'island')
-/** Kettu's own MCP tools by what they do, as the thread names them. */
+/** Tutti's own MCP tools by what they do, as the thread names them. */
 export const kettuToolT = i18n.getFixedT(null, 'session', 'kettuTool')
 /** The names of plan limit windows, as the interface words them. */
 export const planWindowT = i18n.getFixedT(null, 'common')

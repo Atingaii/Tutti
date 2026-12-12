@@ -217,7 +217,7 @@ export interface HostsOptions {
   marketOAuth?(serverId: unknown, state: unknown): void
   /** 可选：宿主外部浏览器打开回调；无头 daemon 默认不提供并返回 false。 */
   openBrowser?(url: string): Promise<boolean>
-  /** The Kettu account the Marketplace tools publish with, which follows the agent host's init. */
+  /** The Tutti account the Marketplace tools publish with, which follows the agent host's init. */
   marketAccount(): MarketAccount | null
   /** Makes a Marketplace API call of the agent host's with the account's access token. */
   marketCall?(call: MarketCall): Promise<MarketCallAnswer>
@@ -258,9 +258,9 @@ export interface HostsOptions {
   relayUrl: string
   /** The push gateway's origin. */
   pushUrl: string
-  /** Whether the daemon is signed in to a Kettu account now. */
+  /** Whether the daemon is signed in to a Tutti account now. */
   signedIn(): boolean
-  /** The id of the Kettu account the daemon is signed in to now, null for none. */
+  /** The id of the Tutti account the daemon is signed in to now, null for none. */
   accountId?(): string | null
   /** The system's name for this computer, which devices show unless the owner names it. */
   hostName: string
@@ -770,7 +770,7 @@ export class Hosts {
     return relayReport({
       official: relay,
       ownEnabled: ownRelayEnabled,
-      // The daemon has no switch for Kettu's services.
+      // The daemon has no switch for Tutti's services.
       cloud: true,
       signedIn: this.options.signedIn(),
       relays: this.remoteStatus?.relays ?? [],
@@ -1267,7 +1267,7 @@ export class Hosts {
     return this.agent.state === 'ready'
   }
 
-  /** 向 agent-host 请求对外开放 Kettu MCP 的最新实时状态（可选同步轮换本地 HTTP 令牌）。 */
+  /** 向 agent-host 请求对外开放 Tutti MCP 的最新实时状态（可选同步轮换本地 HTTP 令牌）。 */
   externalMcpStatus(rotateToken = false, timeoutMs = 10_000): Promise<ExternalMcpStatus | null> {
     if (this.agent.state !== 'ready') return Promise.resolve(null)
     const requestId = this.nextExternalMcp++
@@ -1645,7 +1645,7 @@ export class Hosts {
     return answer.grant
   }
 
-  /** 通过中继查询同 Kettu 账号下可配对的在线主机列表。 */
+  /** 通过中继查询同 Tutti 账号下可配对的在线主机列表。 */
   async discoverHosts(): Promise<DiscoveredHosts> {
     if (!this.options.deviceKey) return { state: 'unavailable' }
     if (this.remote.state !== 'ready') {

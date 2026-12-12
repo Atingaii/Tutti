@@ -287,7 +287,7 @@ function PublishChooseStep({
   )
 }
 
-/** From a folder: Kettu checks it, then the user confirms what a session's card would show. */
+/** From a folder: Tutti checks it, then the user confirms what a session's card would show. */
 export function PublishFolderDialog({
   choice,
   onClose,
@@ -912,7 +912,7 @@ function DetailsForm({ listing, onDone }: { listing: MineListing; onDone: () => 
             onChange={(event) => setAbout(event.target.value)}
           />
         </SettingsField>
-        <div className="kettu-sd__field">
+        <div className="tutti-sd__field">
           <span className="k-mkt-values__label">{t('published.dialogs.details.visibleTo')}</span>
           <Segmented
             label={t('published.dialogs.details.visibleTo')}
@@ -920,7 +920,7 @@ function DetailsForm({ listing, onDone }: { listing: MineListing; onDone: () => 
             options={options}
             onChange={setVisibility}
           />
-          <span className="kettu-sd__hint">
+          <span className="tutti-sd__hint">
             {listing.visibility === 'private' && visibility === 'public'
               ? t('published.dialogs.details.hint.privateToPublic')
               : t(`published.dialogs.details.hint.${visibility}`)}

@@ -68,7 +68,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 const SUMMARY = { dayStarts: [1, 2, 3], from: 1, to: 4, scope: 'computer' }
 
 describe('a method that managed harness plugins', () => {
-  it('answers that Kettu no longer manages them, and runs nothing', async () => {
+  it('answers that Tutti no longer manages them, and runs nothing', async () => {
     const { hub: h, calls } = hub()
     const port = new FakePort()
     h.add(port, DEVICE)

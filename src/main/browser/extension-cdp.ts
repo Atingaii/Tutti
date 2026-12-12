@@ -1,4 +1,4 @@
-// CdpTarget implementation backed by the Kettu MV3 browser extension (chrome.debugger over Native Messaging).
+// CdpTarget implementation backed by the Tutti MV3 browser extension (chrome.debugger over Native Messaging).
 
 import type { ExtensionConnection } from './extension-server'
 import type { CdpMessageListener, CdpTarget } from './transport'

@@ -1,4 +1,4 @@
-// What Kettu and OpenCode's server say to each other: sessions, turns, the requests that wait for
+// What Tutti and OpenCode's server say to each other: sessions, turns, the requests that wait for
 // the user, and what a dropped event stream leaves to catch up on. The server here is scripted,
 // and sends the events OpenCode 2.3.2 sent for the same work.
 
@@ -575,13 +575,13 @@ describe('options', () => {
   })
 })
 
-describe('what Kettu adds to a session', () => {
+describe('what Tutti adds to a session', () => {
   const KETTU: McpServer = {
     type: 'http',
     name: 'kettu',
     url: 'http://127.0.0.1:9/mcp',
     headers: [{ name: 'Authorization', value: 'Bearer folder-token' }],
-    prompt: 'Use Kettu’s tools.',
+    prompt: 'Use Tutti’s tools.',
   }
 
   it('adds its MCP servers to the folder once, and keeps their tokens out of the records', async () => {
@@ -665,14 +665,14 @@ describe('what Kettu adds to a session', () => {
       {
         method: 'PUT',
         path: `/api/experimental/session/${id}/instructions/entries/kettu`,
-        body: { value: 'Use Kettu’s tools.\n\n<kettu-memory>index</kettu-memory>' },
+        body: { value: 'Use Tutti’s tools.\n\n<kettu-memory>index</kettu-memory>' },
       },
     ])
   })
 
   it('leaves instructions that have not changed alone when a session opens again', async () => {
     const setup = await connect()
-    const value = 'Use Kettu’s tools.'
+    const value = 'Use Tutti’s tools.'
     setup.server.on('GET', /\/instructions\/entries$/, () => ({ data: [{ key: 'kettu', value }] }))
     await setup.connection.resumeSession(SES, CWD, { mcpServers: [KETTU] })
     expect(setup.server.posts(/\/instructions\/entries\//)).toEqual([])
@@ -921,7 +921,7 @@ describe('a turn', () => {
     ])
   })
 
-  it('does not attach skills from hidden sessions or prepended Kettu instructions', async () => {
+  it('does not attach skills from hidden sessions or prepended Tutti instructions', async () => {
     const setup = await connect()
     setup.server.on('GET', /^\/api\/skill\?/, () => ({
       data: [{ id: 'aws', name: 'aws', description: 'AWS' }],
@@ -1348,7 +1348,7 @@ describe('questions', () => {
 })
 
 describe('subagents', () => {
-  it('shows a session OpenCode starts under one of Kettu’s as that session’s subagent', async () => {
+  it('shows a session OpenCode starts under one of Tutti’s as that session’s subagent', async () => {
     const setup = await connect()
     const { id, thread } = await session(setup)
     const events = as(recorded('subagent'), id)
@@ -1608,7 +1608,7 @@ describe('sessions OpenCode has', () => {
     })
   })
 
-  it('replays the history of one Kettu has no thread for, page by page', async () => {
+  it('replays the history of one Tutti has no thread for, page by page', async () => {
     const setup = await connect()
     const messages = storedMessages('tools')
     setup.server.on('GET', /\/message\?/, ({ path }) =>
@@ -1630,7 +1630,7 @@ describe('sessions OpenCode has', () => {
     ])
   })
 
-  it('lists a folder’s own sessions, not its subagents’ or the ones Kettu keeps hidden', async () => {
+  it('lists a folder’s own sessions, not its subagents’ or the ones Tutti keeps hidden', async () => {
     const setup = await connect()
     const hidden = await setup.connection.newSession(CWD, { hidden: 'titles' })
     setup.server.on('GET', /^\/api\/session\?/, () => ({

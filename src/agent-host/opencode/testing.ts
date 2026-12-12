@@ -42,7 +42,7 @@ export function storedMessages(name: 'tools' | 'compact'): MessageInfo[] {
   return all[name]!
 }
 
-/** The session a recorded stream opens with: the one Kettu made. */
+/** The session a recorded stream opens with: the one Tutti made. */
 export function rootOf(events: readonly ServerEvent[]): string {
   const made = events.find(
     (event) => event.type === 'session.created' && !(event.data as { parentID?: string }).parentID,

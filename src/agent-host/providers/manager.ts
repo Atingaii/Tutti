@@ -131,7 +131,7 @@ export class AgentProviderManager {
   }
 
   /**
-   * 为启动中的智能体进程附加服务商环境（当前用于将绑定给 OpenCode 的 Kettu 服务商
+   * 为启动中的智能体进程附加服务商环境（当前用于将绑定给 OpenCode 的 Tutti 服务商
    * 无损合并至 `OPENCODE_CONFIG_CONTENT`，与技能目录注入和平共存）。
    */
   launchEnv(agentId: AgentId, env: Env): Env {
@@ -336,7 +336,7 @@ export class AgentProviderManager {
     return next
   }
 
-  /** 断开智能体与某个服务商的绑定并清理 Kettu 曾写入的终端配置项。 */
+  /** 断开智能体与某个服务商的绑定并清理 Tutti 曾写入的终端配置项。 */
   async disconnectProvider(agentId: AgentId, providerId: string): Promise<AgentProvidersConfig> {
     const current = this.getConfig(agentId)
     return this.setSelectedProviders(
@@ -420,7 +420,7 @@ export class AgentProviderManager {
   }
 
   /**
-   * 将只读发现的配置条目导入到 Kettu 服务商库（并默认绑定至该智能体）。
+   * 将只读发现的配置条目导入到 Tutti 服务商库（并默认绑定至该智能体）。
    * 绝不修改或删除用户的原始配置文件，同时完整保留本机反代的令牌、authKind 与 headers。
    */
   async importDiscoveredProvider(params: {
@@ -498,7 +498,7 @@ export class AgentProviderManager {
   }
 
   /**
-   * 为选用模型服务商的 Kettu 会话装配纯静态直连参数。
+   * 为选用模型服务商的 Tutti 会话装配纯静态直连参数。
    * 直接读取加密存储中的上游密钥（包括本机反代已填的令牌），无动态网关令牌租约。
    */
   async prepareSessionLaunch(params: {

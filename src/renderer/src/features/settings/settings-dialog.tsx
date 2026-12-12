@@ -58,7 +58,7 @@ export function SettingsDialogFrame({
       <DialogPortal>
         <DialogPrimitive.Backdrop
           data-overlay-layer=""
-          className="kettu-settings-scrim app-region-no-drag"
+          className="tutti-settings-scrim app-region-no-drag"
         />
         <DialogPrimitive.Popup
           // The section in the list takes the focus, so Tab starts from it, without scrolling the
@@ -74,7 +74,7 @@ export function SettingsDialogFrame({
           aria-labelledby={titleId}
           data-overlay-layer=""
           data-settings-dialog=""
-          className="ui-as kettu-settings app-region-no-drag"
+          className="ui-as tutti-settings app-region-no-drag"
         >
           {children}
         </DialogPrimitive.Popup>
@@ -98,7 +98,7 @@ export function SettingsDialogContent({
       showCloseButton={false}
       forceOverlay
       className={cn(
-        'ui-as kettu-sd top-33 max-h-[calc(100%-164px)] max-w-[calc(100%-64px)] translate-y-0 grid-cols-1 gap-0 overflow-hidden overflow-y-auto p-0 data-open:slide-in-from-bottom-1 data-open:zoom-in-100 sm:max-w-130',
+        'ui-as tutti-sd top-33 max-h-[calc(100%-164px)] max-w-[calc(100%-64px)] translate-y-0 grid-cols-1 gap-0 overflow-hidden overflow-y-auto p-0 data-open:slide-in-from-bottom-1 data-open:zoom-in-100 sm:max-w-130',
         className,
       )}
       {...props}
@@ -122,10 +122,10 @@ export function SettingsDialogHeader({
 }) {
   const { t } = useTranslation('common')
   return (
-    <div className="kettu-sd__head">
-      <div className="kettu-sd__titles">
-        <DialogTitle className="kettu-sd__title">{title}</DialogTitle>
-        <div className="kettu-sd__title-actions">
+    <div className="tutti-sd__head">
+      <div className="tutti-sd__titles">
+        <DialogTitle className="tutti-sd__title">{title}</DialogTitle>
+        <div className="tutti-sd__title-actions">
           {actions}
           <DialogClose
             render={
@@ -136,7 +136,7 @@ export function SettingsDialogHeader({
           </DialogClose>
         </div>
       </div>
-      {children && <DialogDescription className="kettu-sd__desc">{children}</DialogDescription>}
+      {children && <DialogDescription className="tutti-sd__desc">{children}</DialogDescription>}
     </div>
   )
 }
@@ -163,7 +163,7 @@ export function SettingsDialogFooter({
 }) {
   return (
     <div className={DIALOG_FOOTER}>
-      <div className="kettu-sd__start">{start}</div>
+      <div className="tutti-sd__start">{start}</div>
       {children}
     </div>
   )
@@ -182,28 +182,28 @@ export function SettingsField({
   children: ReactNode
 }) {
   return (
-    <div className="kettu-sd__field">
+    <div className="tutti-sd__field">
       <label htmlFor={htmlFor}>{label}</label>
       {children}
-      {hint && <span className="kettu-sd__hint">{hint}</span>}
+      {hint && <span className="tutti-sd__hint">{hint}</span>}
     </div>
   )
 }
 
 /** An option tile in Settings' dialogs: a hairline, blue once chosen. */
-export const SETTINGS_TILE = 'kettu-sd__tile'
+export const SETTINGS_TILE = 'tutti-sd__tile'
 
 /** The body's frame, for a dialog that lays its body out itself. */
-export const DIALOG_BODY = 'kettu-sd__body'
+export const DIALOG_BODY = 'tutti-sd__body'
 
 /** The footer's frame, for a dialog that lays it out itself. */
-export const DIALOG_FOOTER = 'kettu-sd__foot'
+export const DIALOG_FOOTER = 'tutti-sd__foot'
 
 /** A 32 px field in the code face, as an address or a key takes it. */
-export const DIALOG_MONO_FIELD = 'ui-sg-input kettu-sd__input kettu-sd__input--mono'
+export const DIALOG_MONO_FIELD = 'ui-sg-input tutti-sd__input tutti-sd__input--mono'
 
 /** A 32 px field in the dialog's text. */
-export const DIALOG_FIELD = 'ui-sg-input kettu-sd__input'
+export const DIALOG_FIELD = 'ui-sg-input tutti-sd__input'
 
 /** One choice of a few as a tile, with what it does under it and anything it needs inside. */
 export function Choice({
@@ -221,7 +221,7 @@ export function Choice({
 }) {
   const id = useId()
   return (
-    <div className="kettu-sd__choice" data-checked={checked || undefined}>
+    <div className="tutti-sd__choice" data-checked={checked || undefined}>
       <label htmlFor={id}>
         <RadioGroupItem id={id} value={value} className="mt-0.5" />
         <span className="ui-sg-label">
@@ -229,7 +229,7 @@ export function Choice({
           <small>{description}</small>
         </span>
       </label>
-      {extra && <div className="kettu-sd__choice-extra">{extra}</div>}
+      {extra && <div className="tutti-sd__choice-extra">{extra}</div>}
     </div>
   )
 }

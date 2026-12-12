@@ -211,7 +211,7 @@ export function PlayElsewhere({
   // the file can only be saved.
   if (isWeb || (projectPath !== null && hostOfPath(projectPath) !== null)) {
     return (
-      <Button variant="outline" size="xs" onClick={act(window.kettu.media.saveAs)}>
+      <Button variant="outline" size="xs" onClick={act(window.tutti.media.saveAs)}>
         <HugeiconsIcon icon={Download01Icon} strokeWidth={1.9} aria-hidden />
         {t('media.saveAs')}
       </Button>
@@ -219,11 +219,11 @@ export function PlayElsewhere({
   }
   return (
     <>
-      <Button variant="outline" size="xs" onClick={act(window.kettu.media.openExternal)}>
+      <Button variant="outline" size="xs" onClick={act(window.tutti.media.openExternal)}>
         <HugeiconsIcon icon={LinkSquare02Icon} strokeWidth={1.9} aria-hidden />
         {t('media.openWithDefault')}
       </Button>
-      <Button variant="outline" size="xs" onClick={act(window.kettu.media.reveal)}>
+      <Button variant="outline" size="xs" onClick={act(window.tutti.media.reveal)}>
         <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.9} aria-hidden />
         {t('media.showIn', { name: fileManagerName() })}
       </Button>

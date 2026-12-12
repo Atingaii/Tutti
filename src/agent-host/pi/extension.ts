@@ -1,6 +1,6 @@
-// Kettu's extension for Pi, which each session's process loads with `-e`: Pi takes MCP servers
+// Tutti's extension for Pi, which each session's process loads with `-e`: Pi takes MCP servers
 // only from its own configuration or from an extension, and names its model scope only to one.
-// The extension is written into Kettu's harnesses folder; the user's own folders are left alone.
+// The extension is written into Tutti's harnesses folder; the user's own folders are left alone.
 
 import { createHash, randomBytes } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -21,7 +21,7 @@ export const PROVIDERS_VARIABLE = 'KETTU_MODEL_PROVIDERS'
 export const SCOPE_VARIABLE = 'KETTU_MODEL_SCOPE'
 /** The status the extension sets to the session's model scope, as `{"models": [...]}`. */
 export const SCOPE_STATUS = 'kettu.model-scope'
-/** Set for a session where the extension registers Kettu's internal tree navigation command. */
+/** Set for a session where the extension registers Tutti's internal tree navigation command. */
 export const NAVIGATE_VARIABLE = 'KETTU_TREE_NAV'
 /** Internal slash command the extension registers to invoke Pi's native `ctx.navigateTree`. */
 export const NAVIGATE_COMMAND = '__kettu_navigate_tree'
@@ -29,19 +29,19 @@ export const NAVIGATE_COMMAND = '__kettu_navigate_tree'
 export const NAVIGATE_READY_STATUS = 'kettu.navigate-tree-ready'
 /** The status the extension emits with each internal tree navigation outcome. */
 export const NAVIGATE_STATUS = 'kettu.navigate-tree'
-/** Set for a session where Kettu's extension gates every tool call via Kettu's permission rules. */
+/** Set for a session where Tutti's extension gates every tool call via Tutti's permission rules. */
 export const PERMISSION_GATE_VARIABLE = 'KETTU_PERMISSION_GATE'
-/** Per-process nonce authenticating permission gate requests from Kettu's extension. */
+/** Per-process nonce authenticating permission gate requests from Tutti's extension. */
 export const PERMISSION_NONCE_VARIABLE = 'KETTU_PERMISSION_NONCE'
 /** JSON list of exact tool names auto-allowed by the gate when invoked at top level. */
 export const PERMISSION_AUTO_ALLOW_VARIABLE = 'KETTU_PERMISSION_AUTO_ALLOW'
-/** Optional Kettu-authoritative project trust decision (`yes` | `no`) for Pi 1.8+. */
+/** Optional Tutti-authoritative project trust decision (`yes` | `no`) for Pi 1.8+. */
 export const PROJECT_TRUST_VARIABLE = 'KETTU_PROJECT_TRUST'
-/** Internal confirm dialog title reserved for Kettu's tool permission gate. */
+/** Internal confirm dialog title reserved for Tutti's tool permission gate. */
 export const PERMISSION_TITLE = '__kettu_permission__'
 /** Internal confirm dialog title used in `before_agent_start` to check whether Plan mode is active. */
 export const PLAN_CHECK_TITLE = '__kettu_plan_mode__'
-/** Internal input dialog title used by `exit_plan_mode` to present Kettu's Plan approval card. */
+/** Internal input dialog title used by `exit_plan_mode` to present Tutti's Plan approval card. */
 export const EXIT_PLAN_TITLE = '__kettu_exit_plan__'
 /** Extension-registered tool that submits a Markdown plan for user approval in Plan mode. */
 export const EXIT_PLAN_TOOL = 'exit_plan_mode'
@@ -61,9 +61,9 @@ export function piMcpToolName(server: string, tool: string): string {
 }
 
 /**
- * Exact tool names the permission gate auto-allows at top level: Kettu's own `autoAllow` tools
- * (registered on Kettu's `SERVICE_NAME` HTTP server) plus Pi's built-in read-only `tool_search`
- * catalog lookup so deferred Kettu tools remain discoverable. Third-party MCP servers are never
+ * Exact tool names the permission gate auto-allows at top level: Tutti's own `autoAllow` tools
+ * (registered on Tutti's `SERVICE_NAME` HTTP server) plus Pi's built-in read-only `tool_search`
+ * catalog lookup so deferred Tutti tools remain discoverable. Third-party MCP servers are never
  * auto-allowed.
  */
 export function piAutoAllowTools(servers: readonly McpServer[]): string[] {
@@ -81,8 +81,8 @@ export function piAutoAllowTools(servers: readonly McpServer[]): string[] {
 }
 
 /**
- * Kettu's tools that pi declares to the model from the start, as it does its built-in ones: the
- * plan, memory, the guide and making and reading artifacts. The rest of Kettu's service is found
+ * Tutti's tools that pi declares to the model from the start, as it does its built-in ones: the
+ * plan, memory, the guide and making and reading artifacts. The rest of Tutti's service is found
  * through pi's tool search, so a session's requests do not carry every tool's schema.
  */
 export const DIRECT_TOOLS: readonly string[] = [
@@ -113,7 +113,7 @@ function serverName(name: string, taken: Set<string>): string {
 }
 
 /**
- * The servers a session hands pi. Kettu's own service declares `DIRECT_TOOLS` and defers the rest;
+ * The servers a session hands pi. Tutti's own service declares `DIRECT_TOOLS` and defers the rest;
  * another server keeps pi's own exposure. SSE servers are left out, which pi does not speak.
  */
 export function piServers(servers: readonly McpServer[]): PiServer[] {
@@ -160,7 +160,7 @@ export function piServers(servers: readonly McpServer[]): PiServer[] {
  * `globalThis` for a `/reload`, which loads the extension again in the same process. Without
  * `registerMcpServer` (pi before 1.0.0) it registers nothing.
  */
-export const PI_EXTENSION_SOURCE = `// Written by Kettu: gives Pi's Kettu sessions Kettu's MCP servers and reports their model scope.
+export const PI_EXTENSION_SOURCE = `// Written by Tutti: gives Pi's Tutti sessions Tutti's MCP servers and reports their model scope.
 const HELD = Symbol.for('kettu.session')
 
 function parse(text) {
@@ -219,7 +219,7 @@ export default function kettu(pi) {
           models: Array.isArray(provider.models) ? provider.models : [],
         })
       } catch (error) {
-        console.error('Kettu could not register provider ' + provider.providerKey + ': ' + error)
+        console.error('Tutti could not register provider ' + provider.providerKey + ': ' + error)
       }
     }
   }
@@ -333,7 +333,7 @@ export default function kettu(pi) {
         },
       })
     } catch (error) {
-      console.error('Kettu could not register exit_plan_mode: ' + error)
+      console.error('Tutti could not register exit_plan_mode: ' + error)
     }
   }
   if (held.permissionGate && typeof pi.on === 'function') {
@@ -380,7 +380,7 @@ export default function kettu(pi) {
         return undefined
       }
       if (!held.permissionNonce || !ctx?.hasUI || typeof ctx?.ui?.confirm !== 'function') {
-        return { block: true, reason: 'Tool call blocked: Kettu permission gate is unavailable' }
+        return { block: true, reason: 'Tool call blocked: Tutti permission gate is unavailable' }
       }
       try {
         const payload = JSON.stringify({
@@ -396,17 +396,17 @@ export default function kettu(pi) {
           block: true,
           reason: held.planActive
             ? 'Blocked in Plan mode (read-only): do not modify files or run commands. Use read-only tools and call exit_plan_mode with your Markdown plan when ready for approval.'
-            : 'Tool call denied by Kettu permission policy',
+            : 'Tool call denied by Tutti permission policy',
         }
       } catch {
-        return { block: true, reason: 'Tool call denied by Kettu permission policy' }
+        return { block: true, reason: 'Tool call denied by Tutti permission policy' }
       }
     })
   }
   if (held.treeNav && typeof pi.registerCommand === 'function') {
     try {
       pi.registerCommand(${JSON.stringify(NAVIGATE_COMMAND)}, {
-        description: 'Internal Kettu session tree navigation',
+        description: 'Internal Tutti session tree navigation',
         handler: async (args, ctx) => {
           let reqId = ''
           try {
@@ -439,7 +439,7 @@ export default function kettu(pi) {
         },
       })
     } catch (error) {
-      console.error('Kettu could not register tree navigation: ' + error)
+      console.error('Tutti could not register tree navigation: ' + error)
     }
   }
   if ((held.scope || held.treeNav) && typeof pi.on === 'function') {
@@ -452,7 +452,7 @@ export default function kettu(pi) {
         try {
           ctx.ui.setStatus(${JSON.stringify(SCOPE_STATUS)}, JSON.stringify({ models }))
         } catch (error) {
-          console.error('Kettu could not pass on the model scope: ' + error)
+          console.error('Tutti could not pass on the model scope: ' + error)
         }
       }
       if (held.treeNav && !held.treeNavSent && typeof pi.registerCommand === 'function') {
@@ -460,7 +460,7 @@ export default function kettu(pi) {
         try {
           ctx.ui.setStatus(${JSON.stringify(NAVIGATE_READY_STATUS)}, '1')
         } catch (error) {
-          console.error('Kettu could not report tree navigation readiness: ' + error)
+          console.error('Tutti could not report tree navigation readiness: ' + error)
         }
       }
     })
@@ -471,7 +471,7 @@ export default function kettu(pi) {
       pi.registerMcpServer(server.name, server.config)
     } catch (error) {
       // Pi does not start with an extension that throws; the session goes on without the server.
-      console.error('Kettu could not add the MCP server ' + server.name + ': ' + error)
+      console.error('Tutti could not add the MCP server ' + server.name + ': ' + error)
     }
   }
 }

@@ -984,7 +984,7 @@ export interface SessionEvents {
 export interface SessionMcp {
   /**
    * What an attach of the session through `connection` passes in `mcpServers`; `suggests` selects
-   * tool, marker, or disabled next-message suggestions, and `plan` controls whether Kettu's
+   * tool, marker, or disabled next-message suggestions, and `plan` controls whether Tutti's
    * `set_plan` tool and prompt are exposed.
    */
   servers(
@@ -1004,7 +1004,7 @@ export interface SessionMcp {
     connection: AgentConnection,
     transports: McpTransports,
     taken: readonly string[],
-    /** The servers of the session's folder the user let start, which Kettu runs as well. */
+    /** The servers of the session's folder the user let start, which Tutti runs as well. */
     project?: readonly FolderServer[],
   ): McpServer[] | Promise<McpServer[]>
   /**
@@ -1016,14 +1016,14 @@ export interface SessionMcp {
   detached(sessionId: string): void
   turnEnded(sessionId: string): void
   /**
-   * The paragraph on where Kettu's tools are and when to use them, for an agent that takes it
+   * The paragraph on where Tutti's tools are and when to use them, for an agent that takes it
    * ahead of its prompt rather than in instructions of its own; `suggests` selects tool, marker,
    * or disabled next-message suggestions, and `plan` controls whether `PLAN_PROMPT` is included.
    */
   guide(agentId: AgentId, suggests: ServiceSuggestMode, plan?: boolean): string
 }
 
-/** Kettu's own slash commands, as sessions use them. */
+/** Tutti's own slash commands, as sessions use them. */
 export interface SessionCommands {
   /**
    * The message a text starting with one of the commands expands to; null when it starts with
@@ -1034,7 +1034,7 @@ export interface SessionCommands {
   extra(agentId: AgentId, needs: CommandNeeds): CommandNeeds
 }
 
-/** Kettu's own events as plugins hear of them, and the two hooks that may act. */
+/** Tutti's own events as plugins hear of them, and the two hooks that may act. */
 export interface SessionPlugins {
   /** Whether a plugin would be sent the event, so nothing is worked out when none would. */
   wants(event: PluginHookEvent): boolean
@@ -1045,7 +1045,7 @@ export interface SessionPlugins {
     payload?: Record<string, unknown>,
     content?: Record<string, unknown>,
   ): void
-  /** What plugins attach to a message about to be sent, within a deadline Kettu never exceeds. */
+  /** What plugins attach to a message about to be sent, within a deadline Tutti never exceeds. */
   attachments(session: SessionSummary, text: string): Promise<PluginAttachment[]>
   /** What the items the user mentioned add to the message, or why one could not be added. */
   mentions(
@@ -1056,7 +1056,7 @@ export interface SessionPlugins {
   check(session: SessionSummary, facts: RequestFacts): Promise<PluginDenial | null>
 }
 
-/** Kettu's own roles, as sessions start as them. */
+/** Tutti's own roles, as sessions start as them. */
 export interface SessionRoles {
   /**
    * The role a reference names. Throws when none does, or when a skill or MCP server it names is
@@ -1065,7 +1065,7 @@ export interface SessionRoles {
   resolve(ref: string): Promise<FoundRole>
 }
 
-/** Kettu's memory as sessions hand it to their agents and write what their agents propose. */
+/** Tutti's memory as sessions hand it to their agents and write what their agents propose. */
 export interface SessionMemoryDeps {
   readonly enabled: boolean
   /** botMemory：会话另在自己的块或 Bot 上下文中看到 Bot 的记忆。 */
@@ -1120,13 +1120,13 @@ export interface BotWorkPermissionSnapshot {
   reason: BotWorkPermissionReason
   /** True when the request requires explicit user approval and the Bot must not self-approve it. */
   requiresUser: boolean
-  /** Resolved concrete MCP tool `(server, tool)` when Kettu could identify one unambiguously. */
+  /** Resolved concrete MCP tool `(server, tool)` when Tutti could identify one unambiguously. */
   mcpTool?: { server: string; tool: string }
 }
 
 export interface SessionManagerDeps {
   platform: Platform
-  /** Running Kettu version, recorded on resume events so the thread shows what resumed it. */
+  /** Running Tutti version, recorded on resume events so the thread shows what resumed it. */
   appVersion?: string
   /** Server-authoritative identity of this host, used for sub-session permission scope checks. */
   hostId?: string
@@ -1152,7 +1152,7 @@ export interface SessionManagerDeps {
    * them none apply.
    */
   projectHooks?: ProjectHooksAnswers
-  /** Reads what a folder declares for an agent; without it Kettu runs none of its servers. */
+  /** Reads what a folder declares for an agent; without it Tutti runs none of its servers. */
   folderDeclared?(cwd: string, agentId: AgentId): Promise<FolderDeclared>
   /** Notifies ports when a folder's project config authorization (allow/skip/reset) changes. */
   onProjectConfigConsentsChanged?(change?: {
@@ -1165,7 +1165,7 @@ export interface SessionManagerDeps {
   portDevice?(portId: string): PortDevice | null
   /** Where threads are stored; without it every session opens through its agent. */
   threads: ThreadStore | null
-  /** Active Kettu account id for filtering account-owned artifacts out of session outputs. */
+  /** Active Tutti account id for filtering account-owned artifacts out of session outputs. */
   artifactAccount?(): string | null
   /** 当会话存储历史被删除、截断或重写时通知外部缓存（例如媒体路径授权正缓存）失效。 */
   onThreadHistoryChanged?(sessionId: string): void
@@ -1208,7 +1208,7 @@ export interface SessionManagerDeps {
   /** Reads a session's requests to its model from the agent's own record of the session. */
   modelRequests?: ModelRequestsReader
   /**
-   * Reads how a Claude Code session last ran outside Kettu and whether a process there still has
+   * Reads how a Claude Code session last ran outside Tutti and whether a process there still has
    * it open; without it a session is imported and attached unchecked.
    */
   outside?: OutsideReader
@@ -1230,25 +1230,25 @@ export interface SessionManagerDeps {
   /** The artifacts service; without it every attach passes no MCP servers. */
   mcp?: SessionMcp
   /**
-   * The skills an attach of the session passes, Kettu's own with them when `kettu`, the session
-   * reaching Kettu's server, and a workflow step's own; without it none.
+   * The skills an attach of the session passes, Tutti's own with them when `kettu`, the session
+   * reaching Tutti's server, and a workflow step's own; without it none.
    */
   skills?: (
     record: SessionRecord,
     kettu: boolean,
   ) => Promise<Pick<SessionOptions, 'skillRoots' | 'localPlugins'>>
   /**
-   * Skills delivered through Kettu's `read_skill` MCP tool for agents that do not load skill
+   * Skills delivered through Tutti's `read_skill` MCP tool for agents that do not load skill
    * folders themselves; null for folder-based agents.
    */
   toolSkills?: (record: SessionRecord) => readonly SessionSkill[] | null
-  /** Kettu's own slash commands; without it a text goes as typed. */
+  /** Tutti's own slash commands; without it a text goes as typed. */
   commands?: SessionCommands
-  /** Kettu's own roles; without it no session starts as one. */
+  /** Tutti's own roles; without it no session starts as one. */
   roles?: SessionRoles
-  /** Plugins' hooks on Kettu's own events; without it none are told. */
+  /** Plugins' hooks on Tutti's own events; without it none are told. */
   plugins?: SessionPlugins
-  /** Kettu's memory; without it no session is handed any. */
+  /** Tutti's memory; without it no session is handed any. */
   memory?: SessionMemoryDeps
   /** The prepared sessions not yet adopted or removed, kept for the host after a crash. */
   prepared?: PreparedRecords
@@ -1431,7 +1431,7 @@ interface Turn {
   markerSuggestion: { text: string | null; status: MarkerSuggestStatus } | null
   /** Snapshot and observed events for post-turn prompt cache hit-drop evaluation. */
   cacheCheck: TurnCacheCheck
-  /** Kettu-initiated automatic `/compact` turn triggered to recover from context overflow. */
+  /** Tutti-initiated automatic `/compact` turn triggered to recover from context overflow. */
   autoCompact?: {
     replay?: {
       content: UserContent[]
@@ -1498,12 +1498,12 @@ interface PendingRequest {
   outsideTurn: boolean
   /** The agent waits for nothing: the request outlasts its turn and never holds the session. */
   nonBlocking: boolean
-  /** Kettu-synthesized session-level "Always allow in this session" metadata when offered. */
+  /** Tutti-synthesized session-level "Always allow in this session" metadata when offered. */
   sessionAllow?: {
     allowOnceId: string
     action: SessionAlwaysAllowAction
   }
-  /** Kettu-synthesized Bot-scoped persistent MCP tool authorization metadata when offered. */
+  /** Tutti-synthesized Bot-scoped persistent MCP tool authorization metadata when offered. */
   botMcpAllow?: {
     botId: string
     server: string
@@ -1680,10 +1680,10 @@ interface Live {
   /** Client UI language (BCP 47 tag) of each waiting prompt, by item id. */
   queuedLanguages: Map<string, string>
   /**
-   * Lifecycle callbacks and due-checks for waiting prompts Kettu queued itself (such as workflow
+   * Lifecycle callbacks and due-checks for waiting prompts Tutti queued itself (such as workflow
    * round handoffs or step reminders), keyed by queued item id.
    */
-  kettuQueued: Map<string, KettuQueuedMeta>
+  kettuQueued: Map<string, TuttiQueuedMeta>
   /** Active interruptible waits (such as clock.sleep or Claude's Sleep) in the running turn. */
   interruptibleWaits: Set<string>
   /** Prevents concurrent interruptible-wait wakeups on the same session. */
@@ -1747,11 +1747,11 @@ interface Live {
   startedMode: StartedModeHold | null
   /** Task-level permission policy handed to a workflow step session, if any. */
   taskPermission: TaskPermissionPolicy | null
-  /** True when this task step session lacks Kettu MCP and reports via a fenced JSON block. */
+  /** True when this task step session lacks Tutti MCP and reports via a fenced JSON block. */
   stepStructuredReport: boolean
-  /** Fallback first-turn prompt used if a task step session attaches without Kettu MCP. */
+  /** Fallback first-turn prompt used if a task step session attaches without Tutti MCP. */
   stepFallbackPrompt: string | null
-  /** Session-scoped in-memory auto-allow for Kettu-gated Pi workflow step sessions. */
+  /** Session-scoped in-memory auto-allow for Tutti-gated Pi workflow step sessions. */
   sessionAlwaysAllow: boolean
   /** Since when nothing has needed its agent, and since when no port has shown it in front. */
   idleSince: number | null
@@ -1832,7 +1832,7 @@ interface Live {
   skippedClaudeHooks: boolean
 }
 
-interface KettuQueuedMeta {
+interface TuttiQueuedMeta {
   due?: () => boolean
   wakeInterruptible?: boolean
   onDelivered?: () => void
@@ -1929,12 +1929,12 @@ const MINUTE = 60_000
 const MODELS_FRESH_MS = MINUTE
 /** How long a prompt cache lasts when the agent's own records do not say. */
 const CACHE_TTL_MS = 5 * MINUTE
-/** A session used outside Kettu longer ago than this has no cache left worth carrying over. */
+/** A session used outside Tutti longer ago than this has no cache left worth carrying over. */
 const OUTSIDE_WINDOW_MS = 60 * MINUTE
-/** How often a shown Claude Code session is looked at for a program outside Kettu holding it. */
+/** How often a shown Claude Code session is looked at for a program outside Tutti holding it. */
 const FOLLOW_MS = 3_000
 
-/** How long after a window resets Kettu waits before it carries a session on. */
+/** How long after a window resets Tutti waits before it carries a session on. */
 const CONTINUE_AFTER_RESET_MS = 30_000
 /** How soon after the host starts a continuation that is already due goes, so startup stays fast. */
 const CONTINUE_AFTER_START_MS = 10_000
@@ -1956,7 +1956,7 @@ function isRecoverableInterruptedOrigin(origin: SessionRecord['origin']): boolea
   return origin === 'user' || origin === 'bot_main' || origin === 'bot_work'
 }
 
-/** Marks Kettu's interrupted-resume prompt so the thread renders it as a Kettu divider. */
+/** Marks Tutti's interrupted-resume prompt so the thread renders it as a Tutti divider. */
 function interruptedResumeFrom(interrupted: SessionInterrupted, appVersion?: string): FromSession {
   const waiting: InterruptedResumeWaiting | undefined = interrupted.waitingForUser
     ? 'user'
@@ -1973,17 +1973,17 @@ function interruptedResumeFrom(interrupted: SessionInterrupted, appVersion?: str
   return { sessionId: '', title: '', report: false, event }
 }
 
-/** Marks Kettu's retry-continue prompt so the thread renders it as a Kettu divider. */
+/** Marks Tutti's retry-continue prompt so the thread renders it as a Tutti divider. */
 function retryContinueFrom(): FromSession {
   return { sessionId: '', title: '', report: false, event: { kind: 'retried' } }
 }
 
-/** Marks Kettu's prompt after reopening with macOS Full Disk Access so it renders as a divider. */
+/** Marks Tutti's prompt after reopening with macOS Full Disk Access so it renders as a divider. */
 function fileAccessReopenedFrom(): FromSession {
   return { sessionId: '', title: '', report: false, event: { kind: 'file_access_reopened' } }
 }
 
-/** Marks Kettu's follow-up prompt after a fallback file-access grant so it renders as a divider. */
+/** Marks Tutti's follow-up prompt after a fallback file-access grant so it renders as a divider. */
 function fileAccessAllowedFrom(label: string): FromSession {
   return { sessionId: '', title: '', report: false, event: { kind: 'file_access_allowed', label } }
 }
@@ -1991,24 +1991,24 @@ function fileAccessAllowedFrom(label: string): FromSession {
 /** Builds a side-effect-safe continuation prompt when the user explicitly resumes an interrupted session. */
 function interruptedResumePrompt(interrupted: SessionInterrupted): string {
   if (interrupted.waitingForUser) {
-    return 'Kettu restarted while this session was waiting for user approval or input. Review the current workspace state, avoid repeating any already-completed side effects, and tell me what still needs confirmation or continue from where you left off.'
+    return 'Tutti restarted while this session was waiting for user approval or input. Review the current workspace state, avoid repeating any already-completed side effects, and tell me what still needs confirmation or continue from where you left off.'
   }
   if (interrupted.waitingBackground) {
     if (interrupted.reason === 'update') {
-      return 'Kettu restarted to install an update while this session was waiting on background tasks or subagents. Check the current workspace and background work state, avoid repeating any already-completed side effects, and restart or continue any unfinished work.'
+      return 'Tutti restarted to install an update while this session was waiting on background tasks or subagents. Check the current workspace and background work state, avoid repeating any already-completed side effects, and restart or continue any unfinished work.'
     }
     if (interrupted.reason === 'crash') {
-      return 'Kettu exited unexpectedly while this session was waiting on background tasks or subagents. Check the current workspace and background work state, avoid repeating any already-completed side effects, and restart or continue any unfinished work.'
+      return 'Tutti exited unexpectedly while this session was waiting on background tasks or subagents. Check the current workspace and background work state, avoid repeating any already-completed side effects, and restart or continue any unfinished work.'
     }
-    return 'Kettu restarted while this session was waiting on background tasks or subagents. Check the current workspace and background work state, avoid repeating any already-completed side effects, and restart or continue any unfinished work.'
+    return 'Tutti restarted while this session was waiting on background tasks or subagents. Check the current workspace and background work state, avoid repeating any already-completed side effects, and restart or continue any unfinished work.'
   }
   if (interrupted.reason === 'update') {
-    return 'Kettu restarted to install an update while you were working. Review the current workspace state to avoid repeating any already-completed side effects, then continue the task from where you left off.'
+    return 'Tutti restarted to install an update while you were working. Review the current workspace state to avoid repeating any already-completed side effects, then continue the task from where you left off.'
   }
   if (interrupted.reason === 'crash') {
-    return 'Kettu exited unexpectedly while you were working. Review the current workspace state to avoid repeating any already-completed side effects, then continue the task from where you left off.'
+    return 'Tutti exited unexpectedly while you were working. Review the current workspace state to avoid repeating any already-completed side effects, then continue the task from where you left off.'
   }
-  return 'Kettu restarted while you were working. Review the current workspace state to avoid repeating any already-completed side effects, then continue the task from where you left off.'
+  return 'Tutti restarted while you were working. Review the current workspace state to avoid repeating any already-completed side effects, then continue the task from where you left off.'
 }
 
 /** When the session's prompt cache expires, from its main thread's latest request, if any. */
@@ -2260,7 +2260,7 @@ export function fallbackTitle(content: readonly UserContent[]): string | null {
   return null
 }
 
-/** Strips any leading Kettu preamble tag from a stored or agent-supplied session title. */
+/** Strips any leading Tutti preamble tag from a stored or agent-supplied session title. */
 function sanitizedTitle(title: string | null): string | null {
   if (title === null) return null
   const cleaned = titleWithoutAhead(title)
@@ -2568,7 +2568,7 @@ interface HeldUnqueuedPrompt {
   afterId: string | null
   queuedBy?: string
   queuedLanguage?: string
-  kettuMeta?: KettuQueuedMeta
+  kettuMeta?: TuttiQueuedMeta
   timer: ReturnType<typeof setTimeout>
 }
 
@@ -2599,7 +2599,7 @@ export function entryHolds(entry: ThreadEntry, text: string): boolean {
   return false
 }
 
-/** The values a session's last request outside Kettu ran with, to take on its first attach. */
+/** The values a session's last request outside Tutti ran with, to take on its first attach. */
 function outsideValuesOf(last: LastRequest): OutsideValues | null {
   const values: OutsideValues = {
     ...(last.model ? { model: last.model } : {}),
@@ -2626,7 +2626,7 @@ function claudeModelChoice(option: ConfigOption, id: string): string | null {
 
 /**
  * The option values that make a Claude Code session's next request like its last one outside
- * Kettu: the model it named, its effort and fast mode, and its mode unless that was full access,
+ * Tutti: the model it named, its effort and fast mode, and its mode unless that was full access,
  * which is never taken.
  */
 function outsideOptionValues(
@@ -2953,7 +2953,7 @@ export class SessionManager {
   private readonly cleanIdleReleased = new Set<string>()
   /** Transcript reads waiting to run, by session id. */
   private readonly cacheReads = new Map<string, ReturnType<typeof setTimeout>>()
-  /** Looks at the shown Claude Code sessions for a program outside Kettu that holds one. */
+  /** Looks at the shown Claude Code sessions for a program outside Tutti that holds one. */
   private followTimer: ReturnType<typeof setInterval> | null = null
   private following = false
   private readonly timings: SessionTimings
@@ -3068,7 +3068,7 @@ export class SessionManager {
     this.returned = (await this.deps.returned.load()).messages
     await this.deps.projectMcp?.load()
     await this.deps.projectHooks?.load()
-    // A limit that reset while Kettu was closed still carries its sessions on, once.
+    // A limit that reset while Tutti was closed still carries its sessions on, once.
     if (this.deps.settings().continueAfterLimit) {
       for (const record of this.records.values()) {
         const at = record.lastTurn?.reason === 'limit' ? record.lastTurn.continuesAt : undefined
@@ -3177,7 +3177,7 @@ export class SessionManager {
 
   /**
    * The session whose page a browser call drives: its own, or for a subagent the top-level
-   * session it runs under, which has the page. Null for a session Kettu does not hold.
+   * session it runs under, which has the page. Null for a session Tutti does not hold.
    */
   browserSession(sessionId: string): string | null {
     const record = this.live.get(sessionId)?.record ?? this.records.get(sessionId)
@@ -4070,7 +4070,7 @@ export class SessionManager {
     const owner = await this.resolveOwnerProjectForRepo(resolution.mainRepoPath, caller)
     if (owner === null) {
       throw invalidParams(
-        `"${canonicalTarget}" is a linked Git worktree of "${resolution.mainRepoPath}", which is not a registered project in Kettu. Register "${resolution.mainRepoPath}" as a project first, pass a registered project path, or open "${canonicalTarget}" explicitly as its own project.`,
+        `"${canonicalTarget}" is a linked Git worktree of "${resolution.mainRepoPath}", which is not a registered project in Tutti. Register "${resolution.mainRepoPath}" as a project first, pass a registered project path, or open "${canonicalTarget}" explicitly as its own project.`,
       )
     }
     if (requestedNewWorktree) {
@@ -4092,7 +4092,7 @@ export class SessionManager {
     const branch = resolution.branch ?? (resolution.headOid ? resolution.headOid.slice(0, 8) : '')
     if (branch === '' || !WORKTREE_COMMIT_OID_RE.test(baseOid)) {
       throw invalidParams(
-        `Existing Git worktree "${canonicalTarget}" does not have a committed HEAD or branch that Kettu can bind safely. Commit or check out a branch there first, or pass project "${owner.projectPath}".`,
+        `Existing Git worktree "${canonicalTarget}" does not have a committed HEAD or branch that Tutti can bind safely. Commit or check out a branch there first, or pass project "${owner.projectPath}".`,
       )
     }
 
@@ -4581,7 +4581,7 @@ export class SessionManager {
   }
 
   /**
-   * 记录 Kettu 内置 MCP 服务端刚完成的工作流卡片工具结果：
+   * 记录 Tutti 内置 MCP 服务端刚完成的工作流卡片工具结果：
    * 当部分 ACP 客户端（如 agy）在 MCP 工具完成帧中省略 `content` / `rawOutput` 时，
    * 可在对应 `ToolEntry` 进入终态时兜底回填 `structured` 与文本输出，确保交互卡片正常渲染。
    */
@@ -5454,7 +5454,7 @@ export class SessionManager {
   }
 
   /**
-   * An agent wants to publish to the Kettu Marketplace, or to unlist a listing: a card in the
+   * An agent wants to publish to the Tutti Marketplace, or to unlist a listing: a card in the
    * thread that waits for the user as a device's first use does, and settles with their answer,
    * `expired` after `waitMs`, or `ended` when the session closes. The turn's end leaves it waiting.
    */
@@ -5605,7 +5605,7 @@ export class SessionManager {
   }
 
   /**
-   * An agent wants to change Kettu's settings: a card in the thread that waits for the user as a
+   * An agent wants to change Tutti's settings: a card in the thread that waits for the user as a
    * permission request does, and settles with their answer, `expired` after `waitMs`, or `ended`
    * with the turn.
    */
@@ -8424,7 +8424,7 @@ export class SessionManager {
     this.touch(live.id)
   }
 
-  /** Adds Kettu's line for something the user did to a Bot, such as pausing it, to its chat. */
+  /** Adds Tutti's line for something the user did to a Bot, such as pausing it, to its chat. */
   async addBotEvent(
     sessionId: string,
     event: { botId: string; botName: string; event: 'paused' | 'resumed'; at: number },
@@ -8481,7 +8481,7 @@ export class SessionManager {
     return entry.id
   }
 
-  /** Settles a Bot channel chat's waiting reply card: sent, kept in Kettu or failed. */
+  /** Settles a Bot channel chat's waiting reply card: sent, kept in Tutti or failed. */
   async updateBotChannelReplyEntry(
     sessionId: string,
     entryId: string,
@@ -8796,7 +8796,7 @@ export class SessionManager {
     if (!state.exists && !state.branchExists) return 'gone'
     if (why === 'merged' && (!state.merged || state.uncommitted > 0)) return 'kept'
     if (state.others.length > 0) return 'kept'
-    // Discarded work takes the branch Kettu made for it too, merged or not.
+    // Discarded work takes the branch Tutti made for it too, merged or not.
     await this.removeWorktree(
       sessionId,
       why === 'discarded' ? 'discard' : 'delete',
@@ -8863,7 +8863,7 @@ export class SessionManager {
   }
 
   /**
-   * Puts one of a Bot's chats at another level while it lives: Kettu answers inside the new scope
+   * Puts one of a Bot's chats at another level while it lives: Tutti answers inside the new scope
    * from the next request on, and the agent's mode follows, so a closed chat never comes back in
    * a wider mode than its level.
    */
@@ -8899,14 +8899,14 @@ export class SessionManager {
     return workflowPermissionOfGrantLevel(level)
   }
 
-  /** 计算 Bot 对话在指定权限级别下应使用的 Kettu 作用域把关与 Agent 原生权限模式。 */
+  /** 计算 Bot 对话在指定权限级别下应使用的 Tutti 作用域把关与 Agent 原生权限模式。 */
   private botChatLevelPlan(
     agentId: AgentId,
     level: BotGrantLevel,
   ): { scope: PermissionScope | null; mode: string | null } {
     const harness = harnessOf(agentId)
     const scope = level !== 'full' && BOT_GATED_HARNESSES.has(harness) ? scopeOfLevel(level) : null
-    // 非 Kettu 细粒度把关但支持原生模式分级的 Agent（如 Antigravity、DeepSeek）直接映射到对应原生模式，
+    // 非 Tutti 细粒度把关但支持原生模式分级的 Agent（如 Antigravity、DeepSeek）直接映射到对应原生模式，
     // 避免在 write/commands 级别下被锁回 default 询问模式。
     const mode =
       level === 'full' || (!BOT_GATED_HARNESSES.has(harness) && isRanked(harness))
@@ -9708,7 +9708,7 @@ export class SessionManager {
   /**
    * Whether `sessionId` is currently running a turn started by the user's own message in a
    * top-level user session or a Bot main chat (never a work session, routine, subagent, task,
-   * report, Kettu internal prompt, or Bot-sent turn).
+   * report, Tutti internal prompt, or Bot-sent turn).
    */
   isUserMessageTurn(sessionId: string): boolean {
     const live = this.live.get(sessionId)
@@ -10218,7 +10218,7 @@ export class SessionManager {
   }
 
   /**
-   * Settles a fallback file access hint card after the user grants access and sends a Kettu
+   * Settles a fallback file access hint card after the user grants access and sends a Tutti
    * divider continuation prompt to the session, respecting the running-turn send default.
    */
   async completeFileAccessFallback(
@@ -10260,7 +10260,7 @@ export class SessionManager {
     const promptText =
       options.mode === 'copied' && copied?.[0]
         ? `Allowed reading ${primaryName}. Read the read-only copy at "${copied[0].copiedPath}" (edits do not affect the original) and continue the previous task.`
-        : `Full Disk Access is now enabled for Kettu. Retry accessing ${entry.paths.join(', ')} and continue the previous task.`
+        : `Full Disk Access is now enabled for Tutti. Retry accessing ${entry.paths.join(', ')} and continue the previous task.`
 
     const queued = await this.queue(
       sessionId,
@@ -10277,8 +10277,8 @@ export class SessionManager {
   }
 
   /**
-   * After Kettu reopens following a macOS Full Disk Access prompt, marks the waiting card settled
-   * and posts the Kettu reopened divider so the agent picks up where it left off.
+   * After Tutti reopens following a macOS Full Disk Access prompt, marks the waiting card settled
+   * and posts the Tutti reopened divider so the agent picks up where it left off.
    */
   async reconcileFileAccessReopenOnStartup(
     reopen: FileAccessReopenFile | null,
@@ -10304,7 +10304,7 @@ export class SessionManager {
         this.clearInterrupted(item.sessionId, { save: false, touch: false })
         this.persist(live)
         const pathList = item.paths.join(', ')
-        const promptText = `Kettu reopened with Full Disk Access enabled. Retry accessing ${pathList} and continue the previous task.`
+        const promptText = `Tutti reopened with Full Disk Access enabled. Retry accessing ${pathList} and continue the previous task.`
         await this.queue(
           item.sessionId,
           [{ type: 'text', text: promptText }],
@@ -11242,7 +11242,7 @@ export class SessionManager {
     return head.agentId === record.agentId && head.acpSessionId === record.acpSessionId
   }
 
-  /** Re-localizes Kettu-managed OMP mode labels on an unattached in-memory session when needed. */
+  /** Re-localizes Tutti-managed OMP mode labels on an unattached in-memory session when needed. */
   private refreshLocalizedOmpConfig(live: Live): void {
     if (live.connection || harnessOf(live.record.agentId) !== 'omp') return
     const current = live.thread.session.config
@@ -11253,7 +11253,7 @@ export class SessionManager {
     this.update(live, { config: next })
   }
 
-  /** Re-localizes cached Kettu-managed OMP mode options on unattached sessions after a locale change. */
+  /** Re-localizes cached Tutti-managed OMP mode options on unattached sessions after a locale change. */
   localeChanged(): void {
     for (const live of this.live.values()) {
       this.refreshLocalizedOmpConfig(live)
@@ -12235,7 +12235,7 @@ export class SessionManager {
     ) {
       this.update(live, { background: [] })
     }
-    // Seed Kettu's read_skill skills even when an agent has not emitted a commands update yet.
+    // Seed Tutti's read_skill skills even when an agent has not emitted a commands update yet.
     if (this.deps.toolSkills && live.record.origin !== 'subagent') {
       const current = live.thread.session.commands
       const base = current.filter(
@@ -12258,10 +12258,10 @@ export class SessionManager {
   }
 
   /**
-   * What an attach of the session hands its agent: the Marketplace's skills, Kettu's own with them
-   * while the session reaches Kettu's server, the MCP servers, the artifacts service to an agent
-   * that takes MCP over HTTP while Kettu's server is on for it, then the Marketplace's servers
-   * meant for its agent, and Kettu's memory while it is on. An agent that adds to its system
+   * What an attach of the session hands its agent: the Marketplace's skills, Tutti's own with them
+   * while the session reaches Tutti's server, the MCP servers, the artifacts service to an agent
+   * that takes MCP over HTTP while Tutti's server is on for it, then the Marketplace's servers
+   * meant for its agent, and Tutti's memory while it is on. An agent that adds to its system
    * prompt when a session starts gets the guide, memory and role as one text.
    */
   private async attachOptions(
@@ -12341,7 +12341,7 @@ export class SessionManager {
       }
       providerLaunch = prepared.launch
     } else if (record.explicitOfficial === true && harnessOf(record.agentId) === 'claude-code') {
-      // 仅当用户显式切回官方订阅（或已开启 Kettu 终端写入且默认选官方）时才屏蔽终端第三方覆盖；
+      // 仅当用户显式切回官方订阅（或已开启 Tutti 终端写入且默认选官方）时才屏蔽终端第三方覆盖；
       // 未配置服务商的普通会话默认零侵入透传用户既有环境变量与 settings.json。
       officialProviderIsolation = true
     }
@@ -12386,7 +12386,7 @@ export class SessionManager {
    * - `explicit === null`：用户主动显式选回官方账号，允许隔离终端第三方覆盖；
    * - `explicit` 为对象：直接使用指定模型服务商；
    * - `explicit === undefined`：先检查 `options.model` 是否编码了服务商选项，否则遵循智能体默认选择；
-   *   若默认选择为空（或官方但未开启 Kettu 终端直写），返回 `explicitOfficial: false`，保持默认零侵入透传。
+   *   若默认选择为空（或官方但未开启 Tutti 终端直写），返回 `explicitOfficial: false`，保持默认零侵入透传。
    */
   private resolveInitialProvider(
     agentId: AgentId,
@@ -12462,9 +12462,9 @@ export class SessionManager {
   }
 
   /**
-   * Kettu's memory as the session starts with it, while memory is on: the index of its project's
-   * memory and global memory, or global memory alone for a session outside Kettu's projects.
-   * `tools`: the agent reaches Kettu's server, and with it the memory tools.
+   * Tutti's memory as the session starts with it, while memory is on: the index of its project's
+   * memory and global memory, or global memory alone for a session outside Tutti's projects.
+   * `tools`: the agent reaches Tutti's server, and with it the memory tools.
    */
   private async memoryFor(
     sessionId: string,
@@ -12498,7 +12498,7 @@ export class SessionManager {
     } catch (error) {
       this.deps.diagnostics.log(
         'warn',
-        `Could not read Kettu's memory for ${sessionId}: ${(error as Error).message}`,
+        `Could not read Tutti's memory for ${sessionId}: ${(error as Error).message}`,
       )
       return null
     }
@@ -12517,7 +12517,7 @@ export class SessionManager {
 
   /**
    * What the session's folder declares for itself as this attach hands it on: the servers of its
-   * files the user let start, which Kettu runs; whether the harness may load the folder's own
+   * files the user let start, which Tutti runs; whether the harness may load the folder's own
    * settings; and the names its files declare that the harness must not start itself. Whatever
    * nobody answered for waits for the user in the session's thread and stays held meanwhile.
    */
@@ -13079,7 +13079,7 @@ export class SessionManager {
     throw notFound(t('session.waiting.hooks.gone'))
   }
 
-  /** The artifacts service, for an agent that takes MCP over HTTP while Kettu's server is on for it. */
+  /** The artifacts service, for an agent that takes MCP over HTTP while Tutti's server is on for it. */
   private kettuServers(
     sessionId: string,
     record: SessionRecord,
@@ -13097,7 +13097,7 @@ export class SessionManager {
       : []
   }
 
-  /** Whether Kettu's `set_plan` MCP tool and prompt are exposed for this session. */
+  /** Whether Tutti's `set_plan` MCP tool and prompt are exposed for this session. */
   private usesPlanTool(record: SessionRecord, runtime: AgentRuntime | null | undefined): boolean {
     return !usesBuiltInPlan(record.agentId, runtime?.init.version)
   }
@@ -13430,7 +13430,7 @@ export class SessionManager {
 
   // Mapper output.
 
-  /** Appends Kettu's `read_skill` skills for sessions whose agent does not load skill folders. */
+  /** Appends Tutti's `read_skill` skills for sessions whose agent does not load skill folders. */
   private withToolSkills(live: Live, commands: readonly SlashCommand[]): SlashCommand[] {
     const skills = this.deps.toolSkills?.(live.record)
     if (!skills || skills.length === 0) return [...commands]
@@ -14359,7 +14359,7 @@ export class SessionManager {
     this.refreshRelease(live)
   }
 
-  /** The Claude Code sessions a port shows in front, which a program outside Kettu may share. */
+  /** The Claude Code sessions a port shows in front, which a program outside Tutti may share. */
   private sharedShown(): string[] {
     const ids = new Set<string>()
     for (const shown of this.shown.values()) {
@@ -14373,7 +14373,7 @@ export class SessionManager {
 
   /**
    * Keeps an eye on the Claude Code sessions in front while any is: a pass looks for a program
-   * outside Kettu that holds one, and the sessions just shown also for what such a program wrote.
+   * outside Tutti that holds one, and the sessions just shown also for what such a program wrote.
    */
   private followShown(entered: readonly string[]): void {
     const shown = this.sharedShown()
@@ -14394,7 +14394,7 @@ export class SessionManager {
         await this.followOutside(id, entered.has(id)).catch((error: unknown) => {
           this.deps.diagnostics.log(
             'warn',
-            `Could not follow session ${id} outside Kettu: ${(error as Error).message}`,
+            `Could not follow session ${id} outside Tutti: ${(error as Error).message}`,
           )
         })
       }
@@ -14404,7 +14404,7 @@ export class SessionManager {
   }
 
   /**
-   * A shown session's side of sharing with a program outside Kettu. While one holds it, the
+   * A shown session's side of sharing with a program outside Tutti. While one holds it, the
    * session says so and lets its own agent go; once it lets go, or when the session is first
    * shown, what it wrote comes into the thread.
    */
@@ -14944,7 +14944,7 @@ export class SessionManager {
    * A workflow step's session: top-level with `origin: 'task'`, in its task's folder. Applies any
    * task-level permission policy safely to this step's harness (without polluting global remembered
    * agent modes), or holds to the default non-full-access start mode when none was inherited/chosen.
-   * Kettu answers requests inside the step's scope while working. The step's prompt goes first.
+   * Tutti answers requests inside the step's scope while working. The step's prompt goes first.
    * A worktree it is handed is the task's: removing the session never removes it.
    */
   async createStep(params: TaskStepStart): Promise<SessionSummary> {
@@ -15034,7 +15034,7 @@ export class SessionManager {
       live.startedMode = { starter: null, wanted: null, scope: 'cross-scope', ceiling: null }
     }
     const content: UserContent[] = [{ type: 'text', text: params.prompt }]
-    // The step's prompt is Kettu's, written from the workflow, not the user's.
+    // The step's prompt is Tutti's, written from the workflow, not the user's.
     const entryId = this.addPrompt(live, content, now, undefined, undefined, undefined, true)
     live.first = { content, entryId, kettu: true }
     if (role) this.noteRole(live, role.title, roleTools)
@@ -15054,7 +15054,7 @@ export class SessionManager {
     return this.summary(live.id)
   }
 
-  /** Whether a workflow step session lacks Kettu MCP and reports via structured text. */
+  /** Whether a workflow step session lacks Tutti MCP and reports via structured text. */
   usesStructuredReport(sessionId: string): boolean {
     const live = this.live.get(sessionId)
     if (live) return live.stepStructuredReport
@@ -15074,10 +15074,10 @@ export class SessionManager {
   }
 
   /**
-   * Kettu's own message to a session, such as a step's prompt or reminder: sent now or queued.
+   * Tutti's own message to a session, such as a step's prompt or reminder: sent now or queued.
    * `due` is asked again when it would go out, and the message is dropped unsent once it says no.
    * When `options.wakeInterruptible` is set and the active turn is blocked only in an interruptible
-   * wait (such as clock.sleep), Kettu wakes/steers it immediately instead of deadlocking in queue.
+   * wait (such as clock.sleep), Tutti wakes/steers it immediately instead of deadlocking in queue.
    */
   async sendFromKettu(
     sessionId: string,
@@ -15098,7 +15098,7 @@ export class SessionManager {
     }
     if (due && !due()) return 'dropped'
     const id = randomUUID()
-    const meta: KettuQueuedMeta = {
+    const meta: TuttiQueuedMeta = {
       ...(due ? { due } : {}),
       ...(options?.wakeInterruptible ? { wakeInterruptible: true } : {}),
       ...(options?.onDelivered ? { onDelivered: options.onDelivered } : {}),
@@ -15303,7 +15303,7 @@ export class SessionManager {
   }
 
   /**
-   * Keeps a prepare the agent refused for want of a sign-in it asks no one for, as while Kettu
+   * Keeps a prepare the agent refused for want of a sign-in it asks no one for, as while Tutti
    * looks for a sign-in agy already holds, to open again once the agent signs in. New session
    * itself prepares again after a sign-in the agent asked the user for.
    */
@@ -16028,7 +16028,7 @@ export class SessionManager {
       ) ?? []
     if (own.length > 0)
       void this.deps.agents.noteOptionsObserved?.(agentId, live.record.projectPath)
-    // A remembered value that a later change outside Kettu replaced is not set again.
+    // A remembered value that a later change outside Tutti replaced is not set again.
     // Workflow step sessions carry explicit/inherited task picks rather than remembered defaults,
     // and Bot sessions preserve explicitly configured model/effort overrides against folder changes.
     if (live.record.origin !== 'task') {
@@ -16457,7 +16457,7 @@ export class SessionManager {
    * 按 Bot 权限级别配置会话初始模式与作用域：
    * - full：启用完全访问；
    * - 主人个人对话发起的 bot_work（write/commands）：支持原生模式分级的 Agent 直接走对应原生模式（不再把 Claude Code / Codex / Pi 锁回 default 询问模式）；
-   * - 其他场景（bot_main、外部渠道/Webhook/交接 bot_work、read 只读）下 Claude Code / Codex / Pi 保持询问模式并由 Kettu 在对应作用域内把关；
+   * - 其他场景（bot_main、外部渠道/Webhook/交接 bot_work、read 只读）下 Claude Code / Codex / Pi 保持询问模式并由 Tutti 在对应作用域内把关；
    * - 其他具备原生模式分级的 Agent（如 Antigravity、DeepSeek）：映射到对应原生模式（read→ask、write→accept-edits、commands→auto）；
    * - 无分级 Agent：回退至默认询问模式。
    */
@@ -16506,7 +16506,7 @@ export class SessionManager {
       })
       return
     }
-    // 无分级且非 Kettu 把关的 Agent：回退至默认询问模式。
+    // 无分级且非 Tutti 把关的 Agent：回退至默认询问模式。
     live.routineScope = null
     live.routineMode = askingModeForScope(agentId, scopeLevelOf(level))
   }
@@ -16886,7 +16886,7 @@ export class SessionManager {
       return this.open(sessionId, images, digest)
     if (page) {
       if (!isEmptyStoredThread(record, page.entries.length, page.from, page.older)) {
-        // A program outside Kettu holds the session or wrote to it: it comes back through its revive.
+        // A program outside Tutti holds the session or wrote to it: it comes back through its revive.
         if ((await this.outsideState(record)) === 'current') {
           const hydrated = await this.hydratePage(sessionId, page)
           await this.persistStaleBotTargetCards(record, hydrated?.entries)
@@ -17037,7 +17037,7 @@ export class SessionManager {
   }
 
   /**
-   * A session imported from outside Kettu shows the prompt cache its last request there left, since
+   * A session imported from outside Tutti shows the prompt cache its last request there left, since
    * a replay never says when the latest request was.
    */
   private seedCache(live: Live): void {
@@ -17059,7 +17059,7 @@ export class SessionManager {
   }
 
   /**
-   * A session's first attach after it ran outside Kettu takes the model, effort, fast mode and mode
+   * A session's first attach after it ran outside Tutti takes the model, effort, fast mode and mode
    * of its last request there, so the prompt cache that request left still matches. Full access is
    * not taken, which the thread says.
    */
@@ -17152,7 +17152,7 @@ export class SessionManager {
       ...(resumeFullAccess ? { fullAccess: true } : {}),
       ...(afterCleanIdleRelease ? { afterCleanIdleRelease: true } : {}),
     }
-    // Remember whether this Kettu-created session is still empty before prepareReplay resets it.
+    // Remember whether this Tutti-created session is still empty before prepareReplay resets it.
     const canRenewEmpty =
       !live.record.imported && live.thread.order.length === 0 && (live.setAside ?? []).length === 0
     // Read before the replay empties the thread, which a write in flight may still be storing.
@@ -17297,7 +17297,7 @@ export class SessionManager {
   }
 
   /**
-   * After a replay, its messages get back the origins Kettu kept for them, and children it did not
+   * After a replay, its messages get back the origins Tutti kept for them, and children it did not
    * mention are marked missing. After a failed one, every child goes back to the index, to come
    * back with the next attempt.
    */
@@ -17347,7 +17347,7 @@ export class SessionManager {
   }
 
   /**
-   * Kettu's memory was turned on or off: every prepared session started with the old setting, and
+   * Tutti's memory was turned on or off: every prepared session started with the old setting, and
    * an open session that takes it ahead of its prompts gets it with its next one.
    */
   memorySwitched(): void {
@@ -19155,7 +19155,7 @@ export class SessionManager {
     return live
   }
 
-  /** Whether a program outside Kettu may share the session: a user's Claude Code or Pi session. */
+  /** Whether a program outside Tutti may share the session: a user's Claude Code or Pi session. */
   private sharedOutside(record: SessionRecord): boolean {
     const harness = harnessOf(record.agentId)
     return (
@@ -19167,7 +19167,7 @@ export class SessionManager {
     )
   }
 
-  /** Whether a program outside Kettu has the session open, such as a terminal. */
+  /** Whether a program outside Tutti has the session open, such as a terminal. */
   private async heldBy(record: SessionRecord): Promise<boolean> {
     if (!this.sharedOutside(record)) return false
     const holder = await this.deps
@@ -19176,7 +19176,7 @@ export class SessionManager {
     return holder !== null
   }
 
-  /** Whether a program outside Kettu wrote to the session since its thread last took that. */
+  /** Whether a program outside Tutti wrote to the session since its thread last took that. */
   private async writtenOutside(record: SessionRecord): Promise<boolean> {
     if (!this.sharedOutside(record)) return false
     const tail = await this.deps
@@ -19198,7 +19198,7 @@ export class SessionManager {
   }
 
   /**
-   * Where a Claude Code or Pi session stands against a program outside Kettu: `held` while one has
+   * Where a Claude Code or Pi session stands against a program outside Tutti: `held` while one has
    * it open, `written` once one wrote what the stored thread lacks, else `current`. A held session
    * is not read, since its writer is not done.
    */
@@ -19531,7 +19531,7 @@ export class SessionManager {
           if (!unanswered) {
             // The agent no longer has this session's transcript in the same config folder (for
             // example, a turn hung and was stopped before Claude Code flushed its history). Renew
-            // and carry Kettu's locally stored conversation into the next prompt instead of
+            // and carry Tutti's locally stored conversation into the next prompt instead of
             // stranding the session.
             record.carry = { entryId: RECOVERED_CARRY_ID, fromTurn: 1 }
             this.save(live)
@@ -19942,7 +19942,7 @@ export class SessionManager {
     }
   }
 
-  /** Notes that the agent's new session got Kettu's guide and memory in its system prompt. */
+  /** Notes that the agent's new session got Tutti's guide and memory in its system prompt. */
   private noteSystemPrompt(
     record: SessionRecord,
     attach: SessionOptions,
@@ -20165,7 +20165,7 @@ export class SessionManager {
     let breakdown: ContextBreakdown | null
     if (connection.readContext) {
       try {
-        // A query opened to read gets what an attach hands the agent, so that what Kettu adds,
+        // A query opened to read gets what an attach hands the agent, so that what Tutti adds,
         // its MCP servers above all, counts as the next turn sends it.
         const options = await this.attachOptions(sessionId, record, runtime)
         breakdown = await connection.readContext(record.acpSessionId, workDir(record), options)
@@ -20202,7 +20202,7 @@ export class SessionManager {
           .map((text) => parseContextReport(text, now))
           .findLast((report) => report !== null) ?? null
       if (!breakdown) {
-        log(`${agent}: /context gave no report Kettu can read`)
+        log(`${agent}: /context gave no report Tutti can read`)
         throw new HostError(
           'agent_error',
           t('agent.unreadableReport', { agent, command: CONTEXT_REPORT.command }),
@@ -20321,7 +20321,7 @@ export class SessionManager {
   }
 
   /**
-   * A text that starts with one of Kettu's commands, as the message it expands to, with what it
+   * A text that starts with one of Tutti's commands, as the message it expands to, with what it
    * names that the agent is not handed anyway in `fresh`; any other content as it is. Throws when
    * the command cannot go. `own` is what the agent calls its own commands, whose names it takes
    * as typed; `record` holds what an earlier command added, so it is not added twice.
@@ -20446,7 +20446,7 @@ export class SessionManager {
     this.startTurn(live, first.content, this.now(), first.entryId, first.portId)
   }
 
-  /** Sends a prompt; `kettu` when Kettu sends it itself, as a step's reminder. */
+  /** Sends a prompt; `kettu` when Tutti sends it itself, as a step's reminder. */
   private sendPrompt(
     live: Live,
     content: UserContent[],
@@ -21191,14 +21191,14 @@ export class SessionManager {
 
   /**
    * What goes ahead of the prompt, before anything carried, for an agent that takes no
-   * instructions of the session's own: Kettu's guide while the session reaches Kettu's server,
-   * Kettu's memory while it is on, and the instructions of the role it started as. With the first
+   * instructions of the session's own: Tutti's guide while the session reaches Tutti's server,
+   * Tutti's memory while it is on, and the instructions of the role it started as. With the first
    * prompt its own session gets, and again after its context was compacted; the thread shows the
    * message as the user wrote it.
    */
   private async aheadText(live: Live, connection: AgentConnection): Promise<string | null> {
     const { record } = live
-    // Swarm Worker 直连私信保持轻量，不注入主会话的 Kettu 指南、记忆或角色前置块。
+    // Swarm Worker 直连私信保持轻量，不注入主会话的 Tutti 指南、记忆或角色前置块。
     if (record.origin === 'subagent') return null
     const own = connection.ownInstructions && !record.instructionsAhead
     if (own || record.memorySentTo === record.acpSessionId) return null
@@ -21318,7 +21318,7 @@ export class SessionManager {
   /**
    * A stopped session's entries as a revive would show them, read without reviving it, so reading
    * a long session's history never keeps its whole thread in memory. Null when only a revive can
-   * tell: nothing is stored, or a program outside Kettu wrote to the session since.
+   * tell: nothing is stored, or a program outside Tutti wrote to the session since.
    */
   private async storedHistory(record: SessionRecord): Promise<ThreadEntry[] | null> {
     const stored = await this.readThread(record)
@@ -21369,7 +21369,7 @@ export class SessionManager {
     }
   }
 
-  /** Puts back who sent each message of a rebuilt thread that matches one Kettu kept. */
+  /** Puts back who sent each message of a rebuilt thread that matches one Tutti kept. */
   private restoreOrigins(live: Live, kept: readonly StoredOrigin[]): void {
     if (kept.length === 0) return
     const found = restoredOrigins(threadEntries(live.thread), kept)
@@ -21684,7 +21684,7 @@ export class SessionManager {
     return (await this.deps.threads?.blob(sessionId, hash)) ?? null
   }
 
-  // The queue: Kettu's own, for every agent, since ACP has none. One turn runs at a time,
+  // The queue: Tutti's own, for every agent, since ACP has none. One turn runs at a time,
   // and the oldest waiting prompt goes when a turn ends normally.
 
   /**
@@ -22293,7 +22293,7 @@ export class SessionManager {
     ) {
       return
     }
-    // Kettu's own messages that are no longer due, such as a reminder for a step that reported
+    // Tutti's own messages that are no longer due, such as a reminder for a step that reported
     // meanwhile, are dropped as their turn comes.
     const start = queue.findIndex((item) => live.kettuQueued.get(item.id)?.due?.() !== false)
     const dropped = start === -1 ? queue : queue.slice(0, start)
@@ -22630,7 +22630,7 @@ export class SessionManager {
     try {
       const runtime = await this.deps.agents.ensureReady(agentId)
       if (this.stopped) return
-      // Only an agent that titles none has Kettu pay for one; keep titleLanguage so an incoming
+      // Only an agent that titles none has Tutti pay for one; keep titleLanguage so an incoming
       // upstream English title can still be localized into the sending client's UI language.
       if (runtime.init.capabilities.ownTitles !== null) {
         live.titlePrompt = null
@@ -24183,7 +24183,7 @@ export class SessionManager {
     )
   }
 
-  /** Whether Kettu may run an automatic `/compact` turn to recover from context overflow. */
+  /** Whether Tutti may run an automatic `/compact` turn to recover from context overflow. */
   private canAutoCompact(live: Live): boolean {
     if (
       this.stopped ||
@@ -24221,7 +24221,7 @@ export class SessionManager {
     )
   }
 
-  /** Starts a Kettu-initiated `/compact` turn to recover from context overflow. */
+  /** Starts a Tutti-initiated `/compact` turn to recover from context overflow. */
   private startAutoCompact(live: Live, options: NonNullable<Turn['autoCompact']> = {}): void {
     live.contextOverflowCompactTried = true
     live.used = true
@@ -24442,7 +24442,7 @@ export class SessionManager {
     )
   }
 
-  /** Drops any leading Kettu-queued items whose `due` predicate has turned false. */
+  /** Drops any leading Tutti-queued items whose `due` predicate has turned false. */
   private dropStaleKettuPrefix(live: Live): void {
     const { queue } = live.thread.session
     if (queue.length === 0) return
@@ -24478,7 +24478,7 @@ export class SessionManager {
   }
 
   /**
-   * Delivers a queued Kettu prompt into a running turn that is blocked only in an interruptible
+   * Delivers a queued Tutti prompt into a running turn that is blocked only in an interruptible
    * wait: via steering when supported, otherwise by interrupting the sleep turn so `endTurn`
    * immediately drains the prompt as the next turn.
    */
@@ -24508,7 +24508,7 @@ export class SessionManager {
     } catch (error) {
       this.deps.diagnostics.log(
         'warn',
-        `Session ${live.id} kept Kettu message queued while waking interruptible wait: ${String(error)}`,
+        `Session ${live.id} kept Tutti message queued while waking interruptible wait: ${String(error)}`,
       )
       return live.thread.session.queue.some((item) => item.id === itemId) ? 'queued' : 'sent'
     } finally {
@@ -24611,7 +24611,7 @@ export class SessionManager {
     if (live.autoSteering || !this.canAutoSteer(live)) return
     const { queue, queuePaused } = live.thread.session
     if (queuePaused || queue.length === 0) return
-    // Drop Kettu's own messages that are no longer due, mirroring drainQueue.
+    // Drop Tutti's own messages that are no longer due, mirroring drainQueue.
     this.dropStaleKettuPrefix(live)
     const next = live.thread.session.queue[0]
     if (!next) return
@@ -26502,7 +26502,7 @@ export class SessionManager {
    * the host still holds; a retried message's were released when it first went.
    */
   private giveBack(live: Live, turn: Pick<Turn, 'entryId' | 'written' | 'portId'>): void {
-    // Only what the user wrote goes back to a composer: never Kettu's own message, a card's answer
+    // Only what the user wrote goes back to a composer: never Tutti's own message, a card's answer
     // or another session's message.
     if (turn.entryId === null) return
     const sent = live.thread.byId[turn.entryId]
@@ -27103,7 +27103,7 @@ export class SessionManager {
   }
 
   /**
-   * Switches a session's active native branch to `branchId`, rebuilds Kettu's thread history from
+   * Switches a session's active native branch to `branchId`, rebuilds Tutti's thread history from
    * the newly active root-to-leaf path, persists the selection for future reopen/reconnect, and
    * broadcasts the updated thread to all connected clients. Strictly blocked while running or busy.
    */
@@ -27165,7 +27165,7 @@ export class SessionManager {
         attach,
         () => {
           resetStarted = true
-          // Drop prior replay keeper so Kettu-only entries from the previous branch are not grafted
+          // Drop prior replay keeper so Tutti-only entries from the previous branch are not grafted
           // onto the newly active branch.
           live.keeper = null
           live.replayWorkflowResults = null
@@ -28544,7 +28544,7 @@ export class SessionManager {
     )
   }
 
-  /** Answers in a fork of the session that the agent makes and Kettu removes after. */
+  /** Answers in a fork of the session that the agent makes and Tutti removes after. */
   private async sideFork(
     live: Live,
     ask: Pick<SideQuestion, 'question' | 'history' | 'images' | 'model' | 'effort' | 'fast'>,
@@ -28618,7 +28618,7 @@ export class SessionManager {
     this.patchSideEntry(live, entry.id, {
       saw: copySaw(carried, fellBackFrom, compactedTurns(threadEntries(live.thread))),
     })
-    // Kettu's own folder, never the project's: an agent without permissions could change it.
+    // Tutti's own folder, never the project's: an agent without permissions could change it.
     await mkdir(this.deps.reportsDir, { recursive: true })
     const text = await answerHidden(runtime, {
       dir: this.deps.reportsDir,
@@ -29365,7 +29365,7 @@ export class SessionManager {
         return Promise.resolve({ optionId })
       }
     }
-    // Session-scoped auto-allow for Kettu-gated Pi workflow step and full-access routine sessions
+    // Session-scoped auto-allow for Tutti-gated Pi workflow step and full-access routine sessions
     // (enabled via Full access or clicking "Always allow in this session"). Never auto-approves
     // plans, questions, MCP elicitations, non-blocking cards, or destructive requests.
     const gateEntry = live.thread.byId[request.toolEntryId]
@@ -30367,7 +30367,7 @@ export class SessionManager {
         }
         return
       }
-      // 未附着的 OMP 历史会话使用 Kettu 托管权限模式时，发消息前切换模式仅在本地更新并落盘，不提前触发 attachClosed。
+      // 未附着的 OMP 历史会话使用 Tutti 托管权限模式时，发消息前切换模式仅在本地更新并落盘，不提前触发 attachClosed。
       if (
         !live.connection &&
         !isWorktreeUnreadable(live.record.worktree) &&
@@ -30719,7 +30719,7 @@ export class SessionManager {
   /**
    * 判断 Antigravity 会话及其原生子代理是否存在会阻塞完全访问切换的未处理卡片。
    * 回合中进入完全访问会自动放行普通非 `destructive` 工具权限请求，因此仅需用户手动处理的卡片
-   * （提问、计划、MCP 表单/链接、Kettu 审批卡、回合外请求及 `destructive` 高危命令卡）会阻塞进入；
+   * （提问、计划、MCP 表单/链接、Tutti 审批卡、回合外请求及 `destructive` 高危命令卡）会阻塞进入；
    * 退出完全访问时任意阻塞式卡片均不允许切换。
    */
   private hasBlockingPromptForAgyAccessSwitch(root: Live, enteringFullAccess: boolean): boolean {
@@ -30770,7 +30770,7 @@ export class SessionManager {
   }
 
   /**
-   * 在 Kettu 门控会话选择「本会话始终允许」后，自动放行挂起的普通非 `destructive` 工具权限请求，
+   * 在 Tutti 门控会话选择「本会话始终允许」后，自动放行挂起的普通非 `destructive` 工具权限请求，
    * 跳过提问、计划、MCP 表单/链接、非阻塞及 `destructive` 高危卡片。
    */
   private allowPendingForSessionGate(live: Live): void {
@@ -31193,7 +31193,7 @@ export class SessionManager {
   starterRank(sessionId: string): ModeRank | null {
     const record = this.recordOf(sessionId)
     const live = this.live.get(sessionId)
-    // Kettu 作用域把关下的 Bot 主对话（如未手动切换原生模式的 Claude Code / Codex）原生模式停留在询问态，
+    // Tutti 作用域把关下的 Bot 主对话（如未手动切换原生模式的 Claude Code / Codex）原生模式停留在询问态，
     // 其实际权限等级由 routineScope 决定，避免误判为 rank 1（read）。
     if (record.origin === 'bot_main') {
       const scope =
@@ -31272,9 +31272,9 @@ export class SessionManager {
   }
 
   /**
-   * Whether the session's agent changes Kettu's settings without asking: a session the user
+   * Whether the session's agent changes Tutti's settings without asking: a session the user
    * started, in Full access at this moment. One another session started, a workflow step's and a
-   * routine's always ask, as do agents whose modes Kettu cannot rank.
+   * routine's always ask, as do agents whose modes Tutti cannot rank.
    */
   settingsFullAccess(sessionId: string): boolean {
     const record = this.records.get(sessionId) ?? this.live.get(sessionId)?.record
@@ -31440,7 +31440,7 @@ export class SessionManager {
     return record ? this.deps.agents.name(record.agentId) : ''
   }
 
-  /** The session's agent now, null for a session Kettu does not hold. */
+  /** The session's agent now, null for a session Tutti does not hold. */
   sessionAgent(sessionId: string): AgentId | null {
     return (this.live.get(sessionId)?.record ?? this.records.get(sessionId))?.agentId ?? null
   }
@@ -31461,7 +31461,7 @@ export class SessionManager {
     return record && record.archivedAt === undefined ? this.workFolder(sessionId) : null
   }
 
-  /** The folder the session works in, its worktree or its project; null for one Kettu does not hold. */
+  /** The folder the session works in, its worktree or its project; null for one Tutti does not hold. */
   workFolder(sessionId: string): string | null {
     const record = this.live.get(sessionId)?.record ?? this.records.get(sessionId)
     if (!record) return null
@@ -31471,7 +31471,7 @@ export class SessionManager {
       : record.projectPath
   }
 
-  /** The session's agent now and that agent's own id of it, null for a session Kettu does not hold. */
+  /** The session's agent now and that agent's own id of it, null for a session Tutti does not hold. */
   agentSession(
     sessionId: string,
   ): { agentId: AgentId; agentSessionId: string; configDir: string | null } | null {
@@ -31808,7 +31808,7 @@ export class SessionManager {
     const live = this.live.get(sourceSessionId)
     const record = live?.record ?? this.records.get(sourceSessionId)
     if (!record) return null
-    // Respect active Kettu scope gates on Bot main sessions so workflows never widen beyond them.
+    // Respect active Tutti scope gates on Bot main sessions so workflows never widen beyond them.
     if (record.origin === 'bot_main') {
       const scope =
         live !== undefined
@@ -32317,7 +32317,7 @@ export class SessionManager {
   private isInterSessionEntry(thread: ThreadState, entry: ThreadEntry): boolean {
     if (entry.kind !== 'user' || !entry.from) return false
     if (entry.from.ended !== undefined) return true
-    // Kettu-authored event markers (resumes, retries, decisions) carry no sender session.
+    // Tutti-authored event markers (resumes, retries, decisions) carry no sender session.
     if (entry.from.sessionId === '' && entry.from.event !== undefined) return false
     const firstUserId = thread.order.find((id) => thread.byId[id]?.kind === 'user')
     return entry.id !== firstUserId
@@ -32754,7 +32754,7 @@ export class SessionManager {
   /**
    * A Bot's message to one of the user's own sessions. It never steers into or stops the user's
    * turn: it starts a turn of its own once the session is idle, at the lower of the Bot's level
-   * and the session's mode, which Kettu holds by switching the session to an asking mode for that
+   * and the session's mode, which Tutti holds by switching the session to an asking mode for that
    * turn and putting the user's mode back after it.
    */
   async sendFromBot(sessionId: string, text: string, from: FromSession): Promise<ToolDelivery> {
@@ -32783,7 +32783,7 @@ export class SessionManager {
     if (this.botTurnPlan(live, bot.level) === null) {
       throw new HostError(
         'restricted',
-        `Kettu cannot hold ${this.deps.agents.name(record.agentId)} to this Bot's level in this session, since its mode goes further than the Bot may. The user can lower the session's mode or widen the Bot's grant.`,
+        `Tutti cannot hold ${this.deps.agents.name(record.agentId)} to this Bot's level in this session, since its mode goes further than the Bot may. The user can lower the session's mode or widen the Bot's grant.`,
       )
     }
     const item: QueuedPrompt = {
@@ -32801,7 +32801,7 @@ export class SessionManager {
   }
 
   /**
-   * How a Bot's turn at `level` runs in the session now: as it is, or in `mode` with Kettu
+   * How a Bot's turn at `level` runs in the session now: as it is, or in `mode` with Tutti
    * answering inside `scope`; null when the agent has no mode narrow enough.
    */
   private botTurnPlan(
@@ -32924,7 +32924,7 @@ export class SessionManager {
 
   /**
    * Stops a session's active turn and clears its queued turns via the host cancellation path.
-   * When `cascade` is true, also stops nested native subagents, descendant Kettu sessions, and
+   * When `cascade` is true, also stops nested native subagents, descendant Tutti sessions, and
    * running background tasks so a subsequent `archive_session` succeeds immediately.
    */
   async stopFromTool(sessionId: string, cascade = true): Promise<ToolStopResult> {
@@ -33022,7 +33022,7 @@ export class SessionManager {
         }
       }
 
-      // 2. Stop descendant Kettu sessions, deepest first.
+      // 2. Stop descendant Tutti sessions, deepest first.
       for (const childRecord of childSessionRecords) {
         const childLive = this.live.get(childRecord.id)
         if (!childLive) continue
@@ -33435,11 +33435,11 @@ export class SessionManager {
     const turnLabel = params.round >= 1 ? `the turn (round ${params.round})` : 'the turn'
     const text =
       params.stopReason === 'cancelled'
-        ? `Kettu: ${turnLabel} you asked the ${params.targetAgentName} session ${params.targetSessionId} ` +
+        ? `Tutti: ${turnLabel} you asked the ${params.targetAgentName} session ${params.targetSessionId} ` +
           `on host "${params.targetHostName}" (${params.targetHostId}) for was stopped (cancelled; partial/incomplete). ` +
           `Do not treat it as completed or start duplicate follow-up work unless needed; inspect with ` +
           `get_session(host: "${params.targetHostId}", id: "${params.targetSessionId}") if relevant.`
-        : `Kettu: ${turnLabel} you asked the ${params.targetAgentName} session ${params.targetSessionId} ` +
+        : `Tutti: ${turnLabel} you asked the ${params.targetAgentName} session ${params.targetSessionId} ` +
           `on host "${params.targetHostName}" (${params.targetHostId}) for ${
             params.stopReason === 'end_turn'
               ? 'has ended'
@@ -34617,7 +34617,7 @@ export class SessionManager {
     }
     this.endCallsRunningOn(live)
     if (kept) {
-      // Pi 会话关闭释放后刷新 JSONL 尾部基线，避免将 Kettu 自身写入误判为外部追加。
+      // Pi 会话关闭释放后刷新 JSONL 尾部基线，避免将 Tutti 自身写入误判为外部追加。
       if (harnessOf(live.record.agentId) === 'pi') {
         await this.noteOutsideTail(live.record)
       }
@@ -34853,7 +34853,7 @@ export class SessionManager {
    * Removes from the index, with their stored threads, the sessions that were in it at launch and
    * hold no message (`mayBeEmpty`, with a stored thread that `holdsNothing`), unless one is in
    * `keep`, in use, or has a sub-session that stays. One whose thread cannot be read stays. The
-   * agents' own histories are left alone: the index does not say which sessions Kettu
+   * agents' own histories are left alone: the index does not say which sessions Tutti
    * created and which it imported.
    */
   private async removeEmpty(keep: ReadonlySet<string>): Promise<void> {
@@ -35035,7 +35035,7 @@ export class SessionManager {
 
   /**
    * For Claude Code sessions of `cwd`, the cache their last request left and whether a process
-   * outside Kettu still has them open; nothing for another agent's.
+   * outside Tutti still has them open; nothing for another agent's.
    */
   private async outsideStates(
     agentId: AgentId,
@@ -35199,7 +35199,7 @@ export class SessionManager {
       branch: null,
       ...(last ? { cache: { lastRequestAt: last.at, ttl: last.ttl } } : {}),
       ...(outside ? { outside } : {}),
-      // Claude Code keeps the instructions it recorded outside Kettu, which have nothing of Kettu's.
+      // Claude Code keeps the instructions it recorded outside Tutti, which have nothing of Tutti's.
       ...(claude ? { instructionsAhead: true as const } : {}),
       imported: true,
     }
@@ -35284,7 +35284,7 @@ export class SessionManager {
   }
 
   /**
-   * Refuses a Claude Code session that a process outside Kettu, as in a terminal, has open: two
+   * Refuses a Claude Code session that a process outside Tutti, as in a terminal, has open: two
    * processes writing one transcript tangle it.
    */
   private async refuseHeld(
@@ -36011,7 +36011,7 @@ function sessionRole(role: FoundRole): SessionRole {
   return { name: role.ref, title: role.title, instructions: role.instructions }
 }
 
-/** Kettu's guide, marked as such, then its memory, role, multi-directory workspace, and Bot context blocks; null when none. */
+/** Tutti's guide, marked as such, then its memory, role, multi-directory workspace, and Bot context blocks; null when none. */
 function kettuAhead(
   guide: string | null,
   memory: string | null,

@@ -56,7 +56,7 @@ afterEach(async () => {
 })
 
 function tempDir(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-client-relay-pref-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-client-relay-pref-'))
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
@@ -1145,7 +1145,7 @@ describe('RemoteRegions own-relay RTT probing isolation', () => {
       const conn = client.list().find((h) => h.id === known.id)!.connection
       expect(conn.state === 'online' && 'relay' in conn && conn.own).toBeUndefined()
 
-      // Leaving Kettu relay must tear down the bare-IP official node session.
+      // Leaving Tutti relay must tear down the bare-IP official node session.
       token = null
       client.leaveRelay()
       await expect

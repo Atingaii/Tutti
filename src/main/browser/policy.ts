@@ -1,10 +1,10 @@
 // What keeps the side panel's browser to plain web pages: one partition for every session, with
-// every permission refused, downloads stopped, and requests to Kettu's own surfaces cancelled.
+// every permission refused, downloads stopped, and requests to Tutti's own surfaces cancelled.
 
 import type { Session, WebContents } from 'electron'
 import { refuseRequests } from '../request-filter'
 
-/** A request that never leaves the partition: a local file or one of Kettu's own schemes. */
+/** A request that never leaves the partition: a local file or one of Tutti's own schemes. */
 export function isForbiddenRequest(
   url: string,
   servicePort: number | null,

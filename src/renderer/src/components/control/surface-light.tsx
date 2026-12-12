@@ -21,7 +21,7 @@ function Ring({ part, ref }: { part: string; ref?: Ref<HTMLSpanElement> }) {
  * `AnimatePresence` only while the agent has the surface.
  *
  * `inside` draws it along the inner edge of the positioned box it fills, such as a page; `outside`
- * around it and behind it, for a thing Kettu shows whose content it must not cover, such as a
+ * around it and behind it, for a thing Tutti shows whose content it must not cover, such as a
  * phone or an app's window. `act` changes with each action, `at` is where it landed in the box's
  * pixels, and `radius` is the box's corner radius in pixels or, `inside`, a CSS `border-radius`
  * for a box whose corners differ.

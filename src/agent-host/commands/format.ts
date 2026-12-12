@@ -1,4 +1,4 @@
-// A command of Kettu's as a Markdown file: front matter with its description, the arguments it
+// A command of Tutti's as a Markdown file: front matter with its description, the arguments it
 // takes and the skills and MCP servers it needs, then a prompt with argument placeholders.
 //
 //   ---

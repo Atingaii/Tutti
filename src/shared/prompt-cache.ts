@@ -35,7 +35,7 @@ export const CACHE_DROP_MIN_EXTRA_COST_USD = 0.01
 const DILUTION_CARRY_SHARE = 0.85
 
 /**
- * A confirmed reason for a prompt cache hit drop, set only when Kettu observed the cause directly.
+ * A confirmed reason for a prompt cache hit drop, set only when Tutti observed the cause directly.
  * Left null whenever no verifiable cause is known.
  */
 export type CacheDropReason = 'model_changed' | 'compacted' | 'expired'
@@ -85,7 +85,7 @@ export interface PromptCacheDrop {
   currentTotalInput: number
   /** Current turn's non-cached input tokens (`input + (cacheWrite ?? 0)`). */
   missedTokens: number
-  /** Verifiable cause directly observed by Kettu; null when not confirmed. */
+  /** Verifiable cause directly observed by Tutti; null when not confirmed. */
   reason: CacheDropReason | null
   /**
    * Estimated extra USD cost at API prices compared with keeping the baseline hit share; null when

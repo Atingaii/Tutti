@@ -4,7 +4,7 @@
 import type { HostMethod } from '../agent-host'
 
 // A file main's media scheme serves. `files.preview` is allowed for paired devices so desktop
-// clients can auto-forward the host's loopback preview server and open it in Kettu's browser.
+// clients can auto-forward the host's loopback preview server and open it in Tutti's browser.
 const MAIN_ONLY: ReadonlySet<string> = new Set<HostMethod>(['media.open'])
 
 function hasGrant(params: unknown): boolean {

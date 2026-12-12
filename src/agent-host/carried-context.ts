@@ -1,5 +1,5 @@
 // What a session's next agent is given of the conversation before it took over: turns picked from
-// Kettu's own copy of the thread, never summarized, within a budget counted as one token per UTF-8
+// Tutti's own copy of the thread, never summarized, within a budget counted as one token per UTF-8
 // byte. The same rendering serves the history tool, which reads the turns left out.
 
 import type { AgentId, ThreadEntry, UserContent } from '@shared/thread'
@@ -37,7 +37,7 @@ const SIDE_MESSAGE_BYTES = 40_000
 /** The share of a side question's budget its latest turn may take, shown at the richest detail. */
 const SIDE_LATEST_SHARE = 0.3
 
-/** One turn as an agent reads it: the user's message and what the agent and Kettu did after it. */
+/** One turn as an agent reads it: the user's message and what the agent and Tutti did after it. */
 export interface RenderedTurn {
   /** 1-based, counted over the whole thread. */
   number: number
@@ -587,10 +587,10 @@ export function carriedContext(
       : `${range(picked[0]!.number, picked[picked.length - 1]!.number)}`
   const parts = [
     options.side
-      ? `Below is the conversation of a Kettu session with ${owners} as Kettu kept it, ` +
+      ? `Below is the conversation of a Tutti session with ${owners} as Tutti kept it, ` +
         `${carried} of ${all.length}, oldest first; its last turn may still be running.`
-      : `You are taking over this Kettu session from ${owners}. Below is the earlier ` +
-        `conversation as Kettu kept it, ${carried} of ${all.length}, oldest first.`,
+      : `You are taking over this Tutti session from ${owners}. Below is the earlier ` +
+        `conversation as Tutti kept it, ${carried} of ${all.length}, oldest first.`,
   ]
   if (keepsFirst) {
     parts.push(

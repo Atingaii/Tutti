@@ -1538,7 +1538,7 @@ function pauseView({ agentId, limit }: LimitPause): NonNullable<RoutineView['pau
 }
 
 /**
- * A plan-limit window's name inside a sentence: Kettu's for the windows it knows, else the agent's
+ * A plan-limit window's name inside a sentence: Tutti's for the windows it knows, else the agent's
  * own, with a per-model week as "Fable weekly" so it does not read as two windows.
  */
 export function windowName(limit: PlanLimit): string {
@@ -1561,7 +1561,7 @@ export function resetTime(at: number, now: number): string {
   return resetTimeText(at, now, currentLocale())
 }
 
-// Pi has no mode menu to switch; Kettu enforces its routine scope via Kettu's Pi extension
+// Pi has no mode menu to switch; Tutti enforces its routine scope via Tutti's Pi extension
 // `tool_call` hook (`SessionOptions.enforcePermissions`).
 function isWorking(run: RoutineRun): boolean {
   return run.status === 'starting' || run.status === 'running' || run.status === 'waiting'

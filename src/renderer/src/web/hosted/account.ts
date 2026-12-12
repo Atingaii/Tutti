@@ -1,4 +1,4 @@
-// The hosted web client's Kettu account. The browser signs in at the website's app sign-in page as
+// The hosted web client's Tutti account. The browser signs in at the website's app sign-in page as
 // the public client `kettu-web`, with PKCE (RFC 7636), and comes back to CALLBACK_PATH with a code.
 // The access token stays in this tab's memory; the refresh token, which rotates on every use, is kept
 // in IndexedDB, and a Web Lock lets one tab at a time use it, since the service signs out a client

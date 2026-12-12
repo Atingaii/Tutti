@@ -151,12 +151,12 @@ export function SubagentBar({
           )}
         </div>
         {(usage || model) && (
-          <span className="kettu-tray__group kettu-tray__group--end pt-1">
+          <span className="tutti-tray__group tutti-tray__group--end pt-1">
             <TrayStyles />
             {model && (
               <span className="ui-as-tray-link" data-static="" title={ownModel}>
                 <AgentMark agent={summary.agentId} size={13} hostId={hostId} />
-                <span className="kettu-tray-link__text">{model}</span>
+                <span className="tutti-tray-link__text">{model}</span>
               </span>
             )}
             {usage && (

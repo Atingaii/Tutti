@@ -37,7 +37,7 @@ function ask(question: CloseAllTerminalsQuestion): void {
 export async function refreshSessionTerminals(projectPath: string): Promise<void> {
   const hostId = hostOfPath(projectPath)
   if (!allowsTerminal(hostId)) return
-  if (hostId === null && !(await window.kettu.terminals.running())) return
+  if (hostId === null && !(await window.tutti.terminals.running())) return
   await loadTerminals(projectPath)
 }
 

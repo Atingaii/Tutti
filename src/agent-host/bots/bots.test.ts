@@ -339,7 +339,7 @@ describe('BotManager & BotTools', () => {
 
   beforeEach(async () => {
     remoteHook = null
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-test-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-test-'))
     events = []
     remoteCalls = []
     revealed = []
@@ -878,7 +878,7 @@ describe('BotManager & BotTools', () => {
   })
 
   it('exports a Bot with its chats, memory and space, then deletes its memory and turns off its Routines', async () => {
-    const isolatedDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-export-'))
+    const isolatedDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-export-'))
     const memoryRoot = path.join(isolatedDir, 'memory')
     const isolatedSessions = makeFakeSessionBridge()
     const offRoutines: string[] = []
@@ -1495,7 +1495,7 @@ describe('BotManager & BotTools', () => {
   })
 
   it('signals onRemoteEventsNeeded only while unarchived or active cross-host Bot requests exist', async () => {
-    const isolatedDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-remote-flag-'))
+    const isolatedDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-remote-flag-'))
     const isolatedSessions = makeFakeSessionBridge()
     const remoteTarget: BotHostTarget = {
       hostId: 'host-remote',
@@ -2019,7 +2019,7 @@ describe('BotManager & BotTools', () => {
 
     // Case 2: two concurrent dispatched handoffs whose work finishes in the same debounce window
     // settle independently from their own work requests without leaking summaries across sessions.
-    const batchDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-batch-'))
+    const batchDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-batch-'))
     const batchSessions = makeFakeSessionBridge()
     const batchProjects: Project[] = [
       { path: '/Users/dev/app', name: 'app', missing: false, lastOpenedAt: 1000 },
@@ -4717,7 +4717,7 @@ describe('Bot work finishes, reports and times out reliably (#3692)', () => {
   }
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-3692-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-3692-'))
     sessions = makeFakeSessionBridge()
     clock = 1_000_000
   })
@@ -5028,7 +5028,7 @@ describe('Work in the Bot own folder reaches granted projects (#3711)', () => {
   }
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-3711-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-3711-'))
     sessions = makeFakeSessionBridge()
     remoteCalls = []
   })
@@ -5275,7 +5275,7 @@ describe('Bot work waits for offline computers and resumes cut-off work (#3695)'
   }
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-3695-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-3695-'))
     sessions = makeFakeSessionBridge()
     clock = 1_000_000
     online = false
@@ -5464,7 +5464,7 @@ describe('Bot work waits for offline computers and resumes cut-off work (#3695)'
 
   it('moves a Bot home with its role, memory, folder, grants and work record', async () => {
     online = true
-    const otherDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-3695-b-'))
+    const otherDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-3695-b-'))
     const memoryRoot = path.join(tmpDir, 'memory')
     const otherMemory = path.join(otherDir, 'memory')
     let target: BotManager | null = null
@@ -5589,7 +5589,7 @@ describe('Bot topics and grouped retries (#3696)', () => {
   let manager: BotManager
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-3696-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-3696-'))
     sessions = makeFakeSessionBridge()
     manager = new BotManager({
       userDataPath: tmpDir,
@@ -5828,7 +5828,7 @@ describe('Bot terminal and archived request guard (#3681)', () => {
   let remoteHandler: (call: BotRemoteCall) => Promise<BotRemoteAnswer>
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-3681-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-3681-'))
     sessions = makeFakeSessionBridge()
     clock = 1_700_000_000_000
     remoteHandler = async (call): Promise<BotRemoteAnswer> => {
@@ -6252,7 +6252,7 @@ describe('Bot terminal and archived request guard (#3681)', () => {
   })
 
   it('skips remote target probes for local-only Bots, bounds slow remote preambles, deduplicates main creation, and emits bot.changed after sendMessage (#3736)', async () => {
-    const tmp = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-3736-'))
+    const tmp = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-3736-'))
     const localSessions = makeFakeSessionBridge()
     const order: string[] = []
     let listTargetsCalls = 0
@@ -6371,7 +6371,7 @@ describe('Bot terminal and archived request guard (#3681)', () => {
 
 describe('BotManager disposal and teardown (#3725)', () => {
   it('stops in-flight background queue drain from writing to state/ after dispose()', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-3725-'))
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-3725-'))
     const sessions = makeFakeSessionBridge()
     let releaseSecondWork: ((result: { sessionId: string; branch: string | null }) => void) | null =
       null
@@ -6452,7 +6452,7 @@ describe('BotManager disposal and teardown (#3725)', () => {
   })
 
   it('flushes runtime state once across concurrent dispose() calls without firing report timers', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-3725-rt-'))
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-3725-rt-'))
     const sessions = makeFakeSessionBridge()
     const localManager = new BotManager({
       userDataPath: dir,
@@ -6561,7 +6561,7 @@ describe('Bot folder work restart and dropped report guards (#3753)', () => {
   }
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-3753-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-3753-'))
     sessions = makeFakeSessionBridge()
     clock = 1_000_000
     workStates = new Map()
@@ -6983,7 +6983,7 @@ describe('Bot work host-restart reconciliation for waitingBackground, waiting_us
   }
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-3851-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-3851-'))
     sessions = makeFakeSessionBridge()
     clock = 2_000_000
     workStates = new Map()
@@ -7242,7 +7242,7 @@ describe('Bot main-chat work report metadata (#3904)', () => {
   const managers: BotManager[] = []
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-3904-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-3904-'))
   })
 
   afterEach(async () => {
@@ -7427,7 +7427,7 @@ describe('Bot worktree allocation by permission level (#3902)', () => {
   const managers: BotManager[] = []
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-3902-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-3902-'))
   })
 
   afterEach(async () => {
@@ -7793,7 +7793,7 @@ describe('Peer Bot-to-Bot handoff, provenance and 30-day idle dismissal (#3905)'
   let clock: number
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-3905-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-3905-'))
     sessions = makeFakeSessionBridge()
     settings = makeHostSettings({ bots: { maxConcurrent: 4, allowAgentHandoff: true } })
     events = []
@@ -8009,7 +8009,7 @@ describe('Stopped child work terminal state and late report suppression (#3953)'
   let remoteTargets: BotHostTarget[]
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-stop-report-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-stop-report-'))
     events = []
     sessions = makeFakeSessionBridge()
     clock = Date.UTC(2026, 11, 4, 6, 0, 0)
@@ -8586,7 +8586,7 @@ describe('Bots hand work along a chain started by the user, and private Bots (#4
   }
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-4061-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-4061-'))
     sessions = makeFakeSessionBridge()
     settings = makeHostSettings({ bots: { maxConcurrent: 6, allowAgentHandoff: true } })
     clock = Date.UTC(2026, 11, 4, 9, 0, 0)
@@ -8968,7 +8968,7 @@ describe('Bot 半失效任务自愈、中断恢复、原会话丢失与重试状
   const managers: BotManager[] = []
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-recovery-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-recovery-'))
     clock = new Date(2026, 11, 5, 14, 0, 0).getTime()
   })
 
@@ -9797,7 +9797,7 @@ describe('Bot 半失效任务自愈、中断恢复、原会话丢失与重试状
   })
 
   it('caches Bot memoryCount across repeated list() calls and clips oversized request fields in client projections', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bot-perf-'))
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bot-perf-'))
     const sessions = makeFakeSessionBridge()
     let memoryReads = 0
     let currentMemories = 3
@@ -9885,7 +9885,7 @@ describe('Bot 半失效任务自愈、中断恢复、原会话丢失与重试状
   })
 
   it('carries owner personal Bot chat live permissions (Full access / Auto / Accept edits) into local, remote, queued, two-hop folder work, and userSessionLevel while keeping external entries strictly capped', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bot-owner-inherit-'))
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bot-owner-inherit-'))
     const userDataDir = path.join(dir, 'userdata')
     const homeDir = path.join(dir, 'home')
     const extraDir = path.join(homeDir, 'notes')
@@ -10219,7 +10219,7 @@ describe('Bot 半失效任务自愈、中断恢复、原会话丢失与重试状
 
 describe('Bot cross-agent model fallback guard (#5092)', () => {
   it('guards bot.model fallback on cross-agent project, remote, workspace, and chat starts', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bot-model-guard-'))
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bot-model-guard-'))
     const userDataDir = path.join(dir, 'user-data')
     const homeDir = path.join(dir, 'home')
     await mkdir(userDataDir, { recursive: true })
@@ -10495,7 +10495,7 @@ describe('Bot cross-agent model fallback guard (#5092)', () => {
   })
 
   it('invalidates remoteTargetsCache, dirties open Bot chats, and emits bot.targetsChanged on host_renamed (#5101)', async () => {
-    const tmp = await mkdtemp(path.join(os.tmpdir(), 'kettu-bots-5101-'))
+    const tmp = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-5101-'))
     const localSessions = makeFakeSessionBridge()
     let listTargetsCalls = 0
     let nowMs = 20_000

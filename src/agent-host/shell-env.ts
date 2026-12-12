@@ -217,7 +217,7 @@ function applyCustomProxy(env: Env, rawUrl: string, rawNoProxy: string, platform
 }
 
 /**
- * 应用 Kettu 代理设置并确保代理生效时本机回环地址始终绕过代理：
+ * 应用 Tutti 代理设置并确保代理生效时本机回环地址始终绕过代理：
  * - 自定义代理覆盖大小写代理变量（Windows 仅写大写键防止冲突）；
  * - 继承环境代理时同样为任意大小写代理变量强制补全回环 `NO_PROXY`。
  */
@@ -391,7 +391,7 @@ function collectRegistryVars(
 /**
  * The environment with PATH as a new process would get it now: the system's PATH, then the
  * user's, each expanded as Windows expands it, then the entries of `env`'s own PATH they lack,
- * such as those the program that started Kettu added. Unchanged when the registry names no PATH.
+ * such as those the program that started Tutti added. Unchanged when the registry names no PATH.
  */
 export function withRegistryPath(env: Env, registry: RegistryEnvironment): Env {
   const { paths } = collectRegistryVars(env, registry)

@@ -1,4 +1,4 @@
-// The GitHub star prompt on this host: when it may show, and whether the user starred Kettu or
+// The GitHub star prompt on this host: when it may show, and whether the user starred Tutti or
 // turned the prompt away. The record stays on this computer; nothing about it is sent anywhere.
 
 import path from 'node:path'
@@ -13,7 +13,7 @@ export interface GitHubStarFile {
   days: string[]
   /** Turns that ended normally in the user's own sessions. */
   turns: number
-  /** Starred through Kettu or found starred, so no prompt shows again. */
+  /** Starred through Tutti or found starred, so no prompt shows again. */
   starred: boolean
   /** The repository page was opened instead of starring, which ends the prompts too. */
   opened: boolean

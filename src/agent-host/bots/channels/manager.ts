@@ -1,4 +1,4 @@
-// Plugin-driven external channels for Kettu Bots. Every platform (Telegram, Feishu/Lark, GitHub,
+// Plugin-driven external channels for Tutti Bots. Every platform (Telegram, Feishu/Lark, GitHub,
 // self-hosted bridges) is supplied by an installed plugin declaring `botChannels` with the
 // `bots.bridge` permission. A chat channel gives each Bot its own bot or app: one connection per Bot
 // and channel, its credentials in the home computer's key store, its own pairing codes and owners,
@@ -1087,7 +1087,7 @@ export class BotChannelManager {
       runtimeKey = conn.id
     }
     const bot = this.deps.botById(target.botId)
-    // Kettu already cut the text to length; the plugin is told which, as plugins have been.
+    // Tutti already cut the text to length; the plugin is told which, as plugins have been.
     const replyMode =
       target.replyMode ??
       bot?.channels?.[target.channelKey]?.replyLength ??
@@ -1120,7 +1120,7 @@ export class BotChannelManager {
     }
   }
 
-  /** Notifies the originating external channel that an operation awaits approval in Kettu. */
+  /** Notifies the originating external channel that an operation awaits approval in Tutti. */
   async notifyWaitingApproval(req: BotRequest): Promise<void> {
     const src = req.source
     if (src.kind !== 'channel' || !src.channelKey || !src.chatId) return
@@ -1136,8 +1136,8 @@ export class BotChannelManager {
       {
         title: `Waiting for approval · ${req.projectName}`,
         body:
-          'An action requires your approval in Kettu (Desktop or Mobile). ' +
-          'Open Kettu to review and confirm.',
+          'An action requires your approval in Tutti (Desktop or Mobile). ' +
+          'Open Tutti to review and confirm.',
         status: 'waiting_user',
       },
     )
@@ -1559,7 +1559,7 @@ export class BotChannelManager {
 
   /**
    * Lets a group's mention through once the owner let the group in. The first mention in a group not
-   * on the list asks the owner in Kettu and tells the group so once; until the owner answers, the
+   * on the list asks the owner in Tutti and tells the group so once; until the owner answers, the
    * latest mention waits to be taken, and in a declined group mentions are ignored.
    */
   private async admitGroup(

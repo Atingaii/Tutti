@@ -267,7 +267,7 @@ export function decodeClipboardQuotes(payload: string): ClipboardQuotesPayload |
 }
 
 /**
- * Imports quotes pasted from a Kettu composer clipboard payload into `draft`, remapping any id that
+ * Imports quotes pasted from a Tutti composer clipboard payload into `draft`, remapping any id that
  * would collide with a different quote already in `draft`, and returns the updated text to insert.
  */
 export function importDraftQuotes(

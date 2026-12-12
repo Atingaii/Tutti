@@ -1,4 +1,4 @@
-// Requests from devices of the same Kettu account to be added: one at a time, each asked of the
+// Requests from devices of the same Tutti account to be added: one at a time, each asked of the
 // host's owner for DISCOVERY_ASK_MS, in the host's own windows and on every paired device. The
 // first answer counts. A device is added only once the owner said add and the device's user said
 // the codes match. DISCOVERY_STRIKES requests in a row that end without one stop the host taking

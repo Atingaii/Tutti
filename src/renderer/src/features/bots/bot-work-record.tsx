@@ -251,8 +251,8 @@ export function BotWorkRecord({
   return (
     <div className="kbs-scroll">
       <BotSettingsStyles />
-      <div className="kettu-settings kbs">
-        <div className="ui-as-page ui-sg ui-ss ui-sm ui-spf kettu-settings__body kbm kbr-page">
+      <div className="tutti-settings kbs">
+        <div className="ui-as-page ui-sg ui-ss ui-sm ui-spf tutti-settings__body kbm kbr-page">
           <button type="button" className="kbs-back" onClick={() => setBotRecord(bot.id, false)}>
             <Icon icon={ArrowLeft01Icon} size={15} />
             {t('record.back')}

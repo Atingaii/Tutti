@@ -1,5 +1,5 @@
 // What the Marketplace shows of a server or skill, wherever it is known from: the
-// catalogs, a search, or what Kettu and the agents keep; and the names, lists and command lines
+// catalogs, a search, or what Tutti and the agents keep; and the names, lists and command lines
 // its pages build.
 
 import {
@@ -78,7 +78,7 @@ export function fromCatalog(server: CatalogServer): Listing {
   }
 }
 
-/** A kept server's listing, from what Kettu stored when it was installed or added. */
+/** A kept server's listing, from what Tutti stored when it was installed or added. */
 export function fromKept(server: MarketServer): Listing {
   return {
     id: server.id,
@@ -108,7 +108,7 @@ export function catalogEntry(scope: HostScope, id: string): CatalogServer | null
   )
 }
 
-/** The listing of `id`: the catalog's entry where there is one, else the server Kettu keeps. */
+/** The listing of `id`: the catalog's entry where there is one, else the server Tutti keeps. */
 export function findListing(scope: HostScope, id: string, kept: MarketServer[]): Listing | null {
   const entry = catalogEntry(scope, id)
   if (entry) return fromCatalog(entry)
@@ -117,7 +117,7 @@ export function findListing(scope: HostScope, id: string, kept: MarketServer[]):
 }
 
 /**
- * What a listing shows: an MCP server, a skill or a workflow, by its id, or a listing of the Kettu
+ * What a listing shows: an MCP server, a skill or a workflow, by its id, or a listing of the Tutti
  * Marketplace, by the listing's.
  */
 export type ItemRef =
@@ -128,7 +128,7 @@ export type ItemRef =
   | { kind: 'community'; id: string }
 
 /**
- * The `item` of a listing's view: `plugin:<id>` for an installed Kettu plugin, `mcp:<id>`,
+ * The `item` of a listing's view: `plugin:<id>` for an installed Tutti plugin, `mcp:<id>`,
  * `skill:<id>`, `workflow:<id>` or `community:<listing>`.
  */
 export function itemKey(ref: ItemRef): string {
@@ -178,7 +178,7 @@ export function listingTitle(scope: HostScope, key: string): string | null {
   return name ? displayTitle(name) : null
 }
 
-/** A listing of the Kettu Marketplace, from its page or the directory the host last gave. */
+/** A listing of the Tutti Marketplace, from its page or the directory the host last gave. */
 export function communityItem(
   scope: HostScope,
   id: string,
@@ -195,7 +195,7 @@ export function communityItem(
 }
 
 /**
- * The key of a kept item's listing: the Kettu Marketplace's page for what came from it, else
+ * The key of a kept item's listing: the Tutti Marketplace's page for what came from it, else
  * the item's own.
  */
 /** 内置 kettu-* 技能详情页使用的 id 前缀。 */
@@ -262,7 +262,7 @@ export function matchesQuery(listing: Listing, query: string): boolean {
     .includes(needle)
 }
 
-/** Whether a name a user typed can be a server's name among the ones Kettu keeps. */
+/** Whether a name a user typed can be a server's name among the ones Tutti keeps. */
 export function nameProblem(
   name: string,
   kept: MarketServer[],

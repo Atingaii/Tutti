@@ -1856,7 +1856,7 @@ function escapeHtmlText(text: string): string {
 
 /**
  * Wraps an inline Tier-2 GenUI HTML payload (or a Tier-1 summary fallback) as a standalone
- * HTML document suitable for promotion into a versioned Kettu Artifact.
+ * HTML document suitable for promotion into a versioned Tutti Artifact.
  */
 export function buildGenUiStandaloneArtifactHtml(
   title: string,

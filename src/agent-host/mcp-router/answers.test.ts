@@ -15,7 +15,7 @@ const init = { protocolVersion: '2025-06-18', capabilities: { tools: {} } }
 
 let dir: string
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(tmpdir(), 'kettu-answers-'))
+  dir = await mkdtemp(path.join(tmpdir(), 'tutti-answers-'))
 })
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true })

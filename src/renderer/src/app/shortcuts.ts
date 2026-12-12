@@ -196,7 +196,7 @@ export function canTriggerPromptStashShortcut(context: {
  */
 export function useKeyboardShortcuts(): void {
   useEffect(() => {
-    const client = window.kettu.client
+    const client = window.tutti.client
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return
       if (event.isComposing || event.keyCode === 229) {
@@ -501,7 +501,7 @@ export function useKeyboardShortcuts(): void {
           event.stopPropagation()
           return
         }
-        return run(event, () => window.kettu.app.quitByShortcut())
+        return run(event, () => window.tutti.app.quitByShortcut())
       }
       // The Files pane's editor keeps Mod+U.
       const editing = focus.inCodeEditor
@@ -582,7 +582,7 @@ export function useKeyboardShortcuts(): void {
     window.addEventListener('keydown', onHistoryKey)
     window.addEventListener('mouseup', onMouseUp)
     // An artifact's page keeps the keys typed in it; main passes on the app's own shortcuts.
-    const offForwarded = window.kettu.app.onShortcut((key) => {
+    const offForwarded = window.tutti.app.onShortcut((key) => {
       const event = new KeyboardEvent('keydown', { ...key, cancelable: true })
       // Mod+L in a browser page goes to that page's address, as in a browser.
       const address = key.key.toLowerCase() === 'l' && isMod(event) && !key.shiftKey
@@ -605,7 +605,7 @@ export function useKeyboardShortcuts(): void {
       ) {
         if (!key.repeat && !isShortcutRecordingActive()) {
           recordAction('shortcut', { key: 'q', mod: true, shift: false, alt: false })
-          window.kettu.app.quitByShortcut()
+          window.tutti.app.quitByShortcut()
         }
         return
       }

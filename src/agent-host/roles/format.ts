@@ -1,4 +1,4 @@
-// A role of Kettu's as a Markdown file: front matter with its name, what it is for, the agent,
+// A role of Tutti's as a Markdown file: front matter with its name, what it is for, the agent,
 // model and effort it suggests and the skills and MCP servers it needs, then the instructions
 // the agent is given.
 //
@@ -81,7 +81,7 @@ export function parseRole(text: string): ParsedRole {
   }
 }
 
-/** A role's instructions as the block an agent is given them in, marked as Kettu's own. */
+/** A role's instructions as the block an agent is given them in, marked as Tutti's own. */
 export function roleBlock(title: string, instructions: string): string {
   return `<kettu-role name="${title.replace(/["<>\r\n]/g, ' ').trim()}">\n${instructions}\n</kettu-role>`
 }

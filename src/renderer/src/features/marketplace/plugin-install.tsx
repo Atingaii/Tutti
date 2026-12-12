@@ -1,4 +1,4 @@
-// Installing a Kettu plugin: the one consent card that lists what the package adds, where it
+// Installing a Tutti plugin: the one consent card that lists what the package adds, where it
 // connects and what its script may do; the card of an update that asks for more; and the dialog
 // that adds a plugin from a GitHub address. Nothing is installed or run before the user agrees.
 
@@ -23,7 +23,7 @@ import type { IconSvgElement } from '@hugeicons/react'
 import { useTranslation } from 'react-i18next'
 import { parseLinkPattern } from '@shared/plugin-refs'
 import type {
-  InstalledKettuPlugin,
+  InstalledTuttiPlugin,
   PluginContents,
   PluginPlan,
   PluginSource,
@@ -61,7 +61,7 @@ import { ItemTile } from './tiles'
 
 /** What a caller knows of a plugin that its package does not say. */
 export interface PluginMeta {
-  /** The listing's publisher, for a plugin from the Kettu Marketplace. */
+  /** The listing's publisher, for a plugin from the Tutti Marketplace. */
   publisher?: string
   official?: boolean
 }
@@ -70,7 +70,7 @@ export interface PluginMeta {
 export interface PluginInstall {
   start: (
     source: PluginSource,
-    options?: { meta?: PluginMeta; onInstalled?: (plugin: InstalledKettuPlugin) => void },
+    options?: { meta?: PluginMeta; onInstalled?: (plugin: InstalledTuttiPlugin) => void },
   ) => Promise<boolean>
   dialogs: ReactNode
 }
@@ -355,7 +355,7 @@ export function PluginConsent({
 }: {
   plan: PluginPlan
   meta: PluginMeta
-  onInstalled?: (plugin: InstalledKettuPlugin) => void
+  onInstalled?: (plugin: InstalledTuttiPlugin) => void
   onClose: () => void
 }) {
   const { t } = useTranslation(['marketplace', 'common'])
@@ -471,7 +471,7 @@ export function PluginConsent({
 }
 
 /** The permissions an update would have that the installed version does not, and the rest. */
-function updateSplit(plugin: InstalledKettuPlugin): { added: string[]; unchanged: string[] } {
+function updateSplit(plugin: InstalledTuttiPlugin): { added: string[]; unchanged: string[] } {
   const held = plugin.held
   const added = held?.permissions ?? []
   const declared = held?.declared ?? [...plugin.contents.permissions, ...added]
@@ -484,7 +484,7 @@ export function PluginUpdateDialog({
   open,
   onOpenChange,
 }: {
-  plugin: InstalledKettuPlugin
+  plugin: InstalledTuttiPlugin
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {

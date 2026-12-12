@@ -200,10 +200,10 @@ let initialized = false
 export async function initRemoteDataServices(): Promise<void> {
   if (initialized) return
   initialized = true
-  window.kettu.remote.onUserForwardsChanged((userForwards) => {
+  window.tutti.remote.onUserForwardsChanged((userForwards) => {
     patchScope('local', { userForwards, loaded: true })
   })
-  window.kettu.remote.onInboxChanged((inbox) => {
+  window.tutti.remote.onInboxChanged((inbox) => {
     patchScope('local', { inbox, loaded: true })
   })
   await refreshRemoteDataServices()
@@ -213,9 +213,9 @@ export async function initRemoteDataServices(): Promise<void> {
 export async function refreshRemoteDataServices(): Promise<void> {
   try {
     const [userForwards, inbox, ports] = await Promise.all([
-      window.kettu.remote.userForwardsStatus(),
-      window.kettu.remote.inboxStatus(),
-      window.kettu.remote.listHostPorts().catch(() => [] as DiscoveredLoopbackPort[]),
+      window.tutti.remote.userForwardsStatus(),
+      window.tutti.remote.inboxStatus(),
+      window.tutti.remote.listHostPorts().catch(() => [] as DiscoveredLoopbackPort[]),
     ])
     patchScope('local', { userForwards, inbox, ports, loaded: true })
   } catch (error) {
@@ -311,7 +311,7 @@ export async function closeScopedClientTunnel(
 export async function disconnectAllLocalForwards(): Promise<void> {
   patchScope('local', { busy: true })
   try {
-    const userForwards = await window.kettu.remote.disconnectAllUserForwards()
+    const userForwards = await window.tutti.remote.disconnectAllUserForwards()
     patchScope('local', { userForwards, loaded: true })
   } finally {
     patchScope('local', { busy: false })
@@ -322,7 +322,7 @@ export async function disconnectAllLocalForwards(): Promise<void> {
 export async function chooseLocalInboxDir(): Promise<HostInboxStatus | null> {
   patchScope('local', { busy: true })
   try {
-    const next = await window.kettu.remote.chooseInboxDir()
+    const next = await window.tutti.remote.chooseInboxDir()
     if (next) patchScope('local', { inbox: next, loaded: true })
     return next
   } finally {
@@ -332,5 +332,5 @@ export async function chooseLocalInboxDir(): Promise<HostInboxStatus | null> {
 
 /** Opens the local host's inbox directory in the system file manager. */
 export async function openLocalInboxDir(): Promise<void> {
-  await window.kettu.remote.openInboxDir()
+  await window.tutti.remote.openInboxDir()
 }

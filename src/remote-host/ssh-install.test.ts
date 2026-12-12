@@ -120,7 +120,7 @@ function setup(
   kettuScript = '#!/bin/sh\necho 0.2.0\n',
   version = '0.2.0',
 ) {
-  const root = mkdtempSync(path.join(tmpdir(), 'kettu-install-'))
+  const root = mkdtempSync(path.join(tmpdir(), 'tutti-install-'))
   folders.push(root)
   const home = path.join(root, 'home')
   mkdirSync(home)
@@ -154,7 +154,7 @@ function setup(
   }
 }
 
-/** Places an already-installed Kettu version under `home` and links `~/.local/bin/kettu` to it. */
+/** Places an already-installed Tutti version under `home` and links `~/.local/bin/kettu` to it. */
 function installPrevious(
   home: string,
   version: string,
@@ -192,7 +192,7 @@ describe.skipIf(!system.supported)('the install script with checksums given', ()
     const script = installRun('0.2.0', given, { [RELEASES_ENV]: t.releases })
     const run = sh(script, [], t.home, {})
     expect(run.status).toBe(0)
-    expect(run.stdout).toContain('Installed the Kettu daemon 0.2.0')
+    expect(run.stdout).toContain('Installed the Tutti daemon 0.2.0')
     expect(t.linked()).toBe(true)
   })
 
@@ -226,7 +226,7 @@ describe.skipIf(!system.supported)('the install script with checksums given', ()
     })
     expect(run.status).toBe(0)
     expect(run.stdout).toContain(`Using verified local package ${t.file}`)
-    expect(run.stdout).toContain('Installed the Kettu daemon 0.2.0')
+    expect(run.stdout).toContain('Installed the Tutti daemon 0.2.0')
     expect(t.linked()).toBe(true)
   })
 
@@ -244,7 +244,7 @@ describe.skipIf(!system.supported)('the install script with checksums given', ()
       })
       expect(run.status).toBe(0)
       expect(run.stderr).toContain('falling back to download')
-      expect(run.stdout).toContain('Installed the Kettu daemon 0.2.0')
+      expect(run.stdout).toContain('Installed the Tutti daemon 0.2.0')
       expect(existsSync(path.join(home, '.local', 'bin', 'kettu'))).toBe(true)
     }
   })
@@ -287,8 +287,8 @@ describe.skipIf(!system.supported)('the install script rollback when service ins
       '#!/bin/sh',
       'case $1 in',
       '  --version) echo 0.2.0 ;;',
-      "  status) echo 'Kettu daemon 0.1.37 is running in the foreground (pid 42)' ;;",
-      "  service) echo 'kettu: A Kettu daemon runs in the foreground on this data folder (pid 42)' >&2; exit 1 ;;",
+      "  status) echo 'Tutti daemon 0.1.37 is running in the foreground (pid 42)' ;;",
+      "  service) echo 'kettu: A Tutti daemon runs in the foreground on this data folder (pid 42)' >&2; exit 1 ;;",
       'esac',
       '',
     ].join('\n')
@@ -296,7 +296,7 @@ describe.skipIf(!system.supported)('the install script rollback when service ins
       '#!/bin/sh',
       'case $1 in',
       '  --version) echo 0.1.37 ;;',
-      "  status) echo 'Kettu daemon 0.1.37 is running in the foreground (pid 42)' ;;",
+      "  status) echo 'Tutti daemon 0.1.37 is running in the foreground (pid 42)' ;;",
       'esac',
       '',
     ].join('\n')
@@ -317,7 +317,7 @@ describe.skipIf(!system.supported)('the install script rollback when service ins
       '#!/bin/sh',
       'case $1 in',
       '  --version) echo 0.2.0 ;;',
-      "  status) echo 'Kettu daemon 0.2.0 is running as a service (pid 42)' ;;",
+      "  status) echo 'Tutti daemon 0.2.0 is running as a service (pid 42)' ;;",
       '  service) exit 1 ;;',
       'esac',
       '',
@@ -327,7 +327,7 @@ describe.skipIf(!system.supported)('the install script rollback when service ins
       '# original-0.2.0',
       'case $1 in',
       '  --version) echo 0.2.0 ;;',
-      "  status) echo 'Kettu daemon 0.2.0 is running as a service (pid 42)' ;;",
+      "  status) echo 'Tutti daemon 0.2.0 is running as a service (pid 42)' ;;",
       'esac',
       '',
     ].join('\n')
@@ -347,7 +347,7 @@ describe.skipIf(!system.supported)('the install script rollback when service ins
       '#!/bin/sh',
       'case $1 in',
       '  --version) echo 0.2.0 ;;',
-      "  status) echo 'Kettu daemon 0.2.0 is running as a service (pid 99)' ;;",
+      "  status) echo 'Tutti daemon 0.2.0 is running as a service (pid 99)' ;;",
       "  service) echo 'kettu: loginctl enable-linger failed' >&2; exit 1 ;;",
       'esac',
       '',
@@ -356,7 +356,7 @@ describe.skipIf(!system.supported)('the install script rollback when service ins
       '#!/bin/sh',
       'case $1 in',
       '  --version) echo 0.1.37 ;;',
-      "  status) echo 'Kettu daemon 0.1.37 is running as a service (pid 42)' ;;",
+      "  status) echo 'Tutti daemon 0.1.37 is running as a service (pid 42)' ;;",
       'esac',
       '',
     ].join('\n')
@@ -378,7 +378,7 @@ describe.skipIf(!system.supported)('the install script rollback when service ins
         '#!/bin/sh',
         'case $1 in',
         '  --version) echo 0.2.0 ;;',
-        "  status) echo 'Kettu daemon is not running'; exit 3 ;;",
+        "  status) echo 'Tutti daemon is not running'; exit 3 ;;",
         '  service) exit 1 ;;',
         'esac',
         '',
@@ -389,7 +389,7 @@ describe.skipIf(!system.supported)('the install script rollback when service ins
       '#!/bin/sh',
       'case $1 in',
       '  --version) echo 0.1.37 ;;',
-      "  status) echo 'Kettu daemon 0.1.37 is running as a service (pid 42)' ;;",
+      "  status) echo 'Tutti daemon 0.1.37 is running as a service (pid 42)' ;;",
       `  service) printf '%s\\n' "$*" > '${restoredFlag}' ;;`,
       'esac',
       '',
@@ -427,7 +427,7 @@ describe.skipIf(!system.supported || process.platform !== 'linux')(
   'the install script systemd user bus environment on Linux',
   () => {
     it('exports DBUS_SESSION_BUS_ADDRESS from XDG_RUNTIME_DIR/bus before service install when unset', async () => {
-      const envOut = path.join(mkdtempSync(path.join(tmpdir(), 'kettu-install-env-')), 'env')
+      const envOut = path.join(mkdtempSync(path.join(tmpdir(), 'tutti-install-env-')), 'env')
       folders.push(path.dirname(envOut))
       const runtimeDir = path.join(path.dirname(envOut), 'run')
       mkdirSync(runtimeDir, { recursive: true })

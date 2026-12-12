@@ -32,7 +32,7 @@ export interface PairedDevice {
   /** When a session last opened or ended; while one is open, when it opened. */
   lastConnectedAt: number | null
   /**
-   * The Kettu account its last hello named, null when it named none; a device whose account is
+   * The Tutti account its last hello named, null when it named none; a device whose account is
    * set and differs from the host's own cannot connect until the host signs in to it again.
    */
   account: string | null
@@ -66,7 +66,7 @@ export function isMobileApprovalDevice(device: Pick<PairedDevice, 'kind'> | unde
 }
 
 /**
- * Whether a paired device is a native Kettu client (`ios`, `android`, `harmonyos`, or `desktop`)
+ * Whether a paired device is a native Tutti client (`ios`, `android`, `harmonyos`, or `desktop`)
  * allowed to receive and answer same-account discovery approval requests for this host. Web
  * browsers and headless daemons stay excluded.
  */

@@ -30,7 +30,7 @@ function tileColor(site: string): string {
 }
 
 /**
- * A site's tile: the icon Kettu's browser recorded for it, else its first letter. No icon is
+ * A site's tile: the icon Tutti's browser recorded for it, else its first letter. No icon is
  * fetched for it, so the list of the user's sites goes nowhere.
  */
 export function SiteTile({ site, large }: { site: string; large?: boolean }) {
@@ -70,7 +70,7 @@ const KEYCHAIN_CLIENT = 'security'
 
 /**
  * macOS's keychain prompt, drawn small and tilted so the user knows it when it comes and does not
- * take it for Kettu's own. Allow is the button to press.
+ * take it for Tutti's own. Allow is the button to press.
  */
 export function KeychainPrompt({ item }: { item: string }) {
   const { t } = useTranslation('browser')

@@ -29,7 +29,7 @@ import { AppAction, UpdateMark } from './update-parts'
 
 /**
  * Every update, one row each, each acting on its own; the batch's rows say where they are.
- * Updating the harnesses never restarts Kettu: its restart stays on its own row.
+ * Updating the harnesses never restarts Tutti: its restart stays on its own row.
  */
 export function UpdateReview({ items, batch }: { items: UpdateItem[]; batch: BatchItem[] }) {
   const { t } = useTranslation('updates')

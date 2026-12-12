@@ -23,7 +23,7 @@ export type AgySuggestMode = 'marker' | 'tool' | 'off'
 
 /**
  * How an agent suggests: Claude Code's own prompt suggestions, Codex's ephemeral fork, a fork the
- * agent makes and Kettu removes, a hidden reply-tail HTML comment marker, or the MCP tool; null
+ * agent makes and Tutti removes, a hidden reply-tail HTML comment marker, or the MCP tool; null
  * when it gives none.
  */
 export type SuggestionRoute = 'claude' | 'codex' | 'fork' | 'tool' | 'marker'
@@ -40,7 +40,7 @@ export function agySuggestMode(
 
 /**
  * The way the agent suggests, from what it can do: `allowsKettuTools`, its connection runs the
- * tools Kettu allows at start without asking, since a tool that asked would put a permission card
+ * tools Tutti allows at start without asking, since a tool that asked would put a permission card
  * on every turn.
  */
 export function suggestionRoute(
@@ -73,7 +73,7 @@ export const SUGGEST_QUESTION =
   'explanation. Use no tool. If nothing likely comes next, answer NONE.'
 
 /**
- * The sentence the agents that suggest by the tool get after the paragraph on Kettu's tools. Asked
+ * The sentence the agents that suggest by the tool get after the paragraph on Tutti's tools. Asked
  * for after the reply, agy 1.5.16 wrote its whole reply again once the call returned.
  */
 export const SUGGEST_PROMPT =
@@ -138,7 +138,7 @@ const INTERNAL_PROMPT_PREFIXES: readonly string[] = [
   .filter((line) => line.length >= PROMPT_ECHO_PREFIX_LEN)
 
 /**
- * Whether a candidate suggestion echoes Kettu's own side-chat or next-message instructions instead
+ * Whether a candidate suggestion echoes Tutti's own side-chat or next-message instructions instead
  * of a user follow-up (for example from a prompt-echoing adapter or a confused model).
  */
 export function echoesInternalPrompt(text: string): boolean {

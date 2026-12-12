@@ -22,14 +22,14 @@ type CheckRun = AgentRun & { readonly transport: AgentTransport }
 export interface SignInCheck {
   /** Starts the user's `agy acp` with its folder in `folder`. */
   launch(folder: string): CheckRun
-  /** A folder of Kettu's own, where the scratch folder is made and removed. */
+  /** A folder of Tutti's own, where the scratch folder is made and removed. */
   parent: string
   timeoutMs?: number
 }
 
 /**
  * The Google sign-in the user's agy holds, by the plan a scratch `agy acp` names; null when it
- * refused the session, named no plan Kettu knows, failed or gave no answer in time. The process
+ * refused the session, named no plan Tutti knows, failed or gave no answer in time. The process
  * is stopped and its folder removed either way.
  */
 export async function savedGoogleSignIn(check: SignInCheck): Promise<GoogleSignIn | null> {

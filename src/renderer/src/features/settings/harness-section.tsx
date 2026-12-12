@@ -510,7 +510,7 @@ function HarnessPageHeader({ status }: { status: AgentStatus | null }) {
   )
 }
 
-/** The line under a harness's title: who makes it and how Kettu drives it. */
+/** The line under a harness's title: who makes it and how Tutti drives it. */
 function HarnessPageLine({ status }: { status: AgentStatus }) {
   const { t } = useTranslation('settings')
   const vendor = VENDORS[status.harnessId]
@@ -644,7 +644,7 @@ function HarnessPageBody({ status }: { status: AgentStatus }) {
 }
 
 /**
- * Uninstalls what Kettu installed for the harness, and its agents, while the user's own program
+ * Uninstalls what Tutti installed for the harness, and its agents, while the user's own program
  * and configuration stay; offers to remove the program too when its install route can.
  */
 function UninstallGroup({ status }: { status: AgentStatus }) {
@@ -857,8 +857,8 @@ const SWITCH_BACK_LINE = {
 } as const satisfies Record<VersionMoveReason, string>
 
 /**
- * The switch for Kettu's own install of a harness to follow its target by itself, from the ACP
- * Registry or Kettu's checks, and the last move it made: an update, or a switch back after a
+ * The switch for Tutti's own install of a harness to follow its target by itself, from the ACP
+ * Registry or Tutti's checks, and the last move it made: an update, or a switch back after a
  * withdrawal, and why. A version without a checksum, which it does not install, is offered here
  * by hand.
  */
@@ -937,8 +937,8 @@ function FailedVersionNotice({ status }: { status: AgentStatus }) {
 }
 
 /**
- * The user's own program is a version Kettu's checks say does not work: what to change it to, and
- * the update that does when there is one. Kettu never installs a chosen version of it.
+ * The user's own program is a version Tutti's checks say does not work: what to change it to, and
+ * the update that does when there is one. Tutti never installs a chosen version of it.
  */
 function VersionWarningNotice({ status }: { status: AgentStatus }) {
   const scope = useHostScope()
@@ -1250,7 +1250,7 @@ function ProblemNotice({ status, problem }: { status: AgentStatus; problem: Harn
   )
 }
 
-/** Installing a harness: its program by a route in the dialog, or Kettu's package; then progress. */
+/** Installing a harness: its program by a route in the dialog, or Tutti's package; then progress. */
 function InstallNotice({ status, kind }: { status: AgentStatus; kind: InstallKind }) {
   const { api, hostId, useAgentsStore } = useHostScope()
   const { t } = useTranslation(['settings', 'common'])
@@ -1360,7 +1360,7 @@ function unusedNote(t: SettingsT, status: AgentStatus): string | null {
 
 /**
  * The program that runs: the user's own CLI or binary, with its version and how it was installed,
- * one picked in a dialog, or for a harness Kettu installs, its own copy and why the user's own
+ * one picked in a dialog, or for a harness Tutti installs, its own copy and why the user's own
  * program found beside it does not run.
  */
 function ProgramGroup({ status }: { status: AgentStatus }) {
@@ -1376,7 +1376,7 @@ function ProgramGroup({ status }: { status: AgentStatus }) {
   const command = status.cli?.command ?? program?.command
   if (!command) return null
   const unused = status.unusedProgram ?? null
-  // Kettu's own copy runs, since none of the user's runs in its place.
+  // Tutti's own copy runs, since none of the user's runs in its place.
   const kettuInstalls = (!!status.package && !status.package.isSdk) || program?.onPath === false
   const kettuCopy = kettuInstalls && !status.cli && !override
   const version = unused && kettuCopy ? unused.version : harnessVersion(status)
@@ -1464,7 +1464,7 @@ function ProgramGroup({ status }: { status: AgentStatus }) {
   )
 }
 
-/** Kettu's own package for the harness: Claude Code's SDK or an ACP adapter, and its updates. */
+/** Tutti's own package for the harness: Claude Code's SDK or an ACP adapter, and its updates. */
 function PackageGroup({ status }: { status: AgentStatus }) {
   const { useAgentsStore } = useHostScope()
   const { t } = useTranslation('settings')

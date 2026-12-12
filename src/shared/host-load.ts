@@ -136,7 +136,7 @@ export interface HostLoad {
     state: MemoryState
   }
   /**
-   * Of the volumes that hold a project or Kettu's data, the one with the least free space; on
+   * Of the volumes that hold a project or Tutti's data, the one with the least free space; on
    * macOS free counts the purgeable space Finder counts as available. Absent when none was read.
    */
   disk?: { name: string; free: number; total: number }

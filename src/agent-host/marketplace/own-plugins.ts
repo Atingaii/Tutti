@@ -1,5 +1,5 @@
-// The plugins Claude Code and Codex agents have of their own, which Kettu only lists: read
-// through each agent's harness and kept in memory until asked to read again. Kettu installs,
+// The plugins Claude Code and Codex agents have of their own, which Tutti only lists: read
+// through each agent's harness and kept in memory until asked to read again. Tutti installs,
 // updates and removes none of them.
 
 import os from 'node:os'

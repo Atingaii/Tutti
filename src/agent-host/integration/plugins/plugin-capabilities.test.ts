@@ -147,7 +147,7 @@ describe('plugin-templates', () => {
     return { host, window, install }
   }
 
-  /** What the fake agent's last reply said, after it called one of Kettu's tools as an agent does. */
+  /** What the fake agent's last reply said, after it called one of Tutti's tools as an agent does. */
   async function viaAgent(
     window: TestPort,
     id: string,

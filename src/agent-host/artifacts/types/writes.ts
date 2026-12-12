@@ -1,4 +1,4 @@
-// The writes Kettu makes to a typed artifact itself: the user's edits in its viewer, and the move
+// The writes Tutti makes to a typed artifact itself: the user's edits in its viewer, and the move
 // of its content to a newer format when it is opened.
 
 import { isImagePath } from '@shared/artifact-document'

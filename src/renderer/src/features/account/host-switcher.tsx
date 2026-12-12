@@ -56,7 +56,7 @@ function HostedHostBadge() {
 
   return (
     <span
-      className="ui-as-anchor kettu-host-switcher"
+      className="ui-as-anchor tutti-host-switcher"
       data-readonly=""
       data-away={badge.indicator.away || undefined}
     >
@@ -67,7 +67,7 @@ function HostedHostBadge() {
           away={badge.indicator.away}
         />
         <span className="ui-as-side__name">{badge.name}</span>
-        {note && <span className="kettu-host-switcher__note">{note}</span>}
+        {note && <span className="tutti-host-switcher__note">{note}</span>}
         {!note && statusText && <span className="sr-only">{statusText}</span>}
       </div>
     </span>
@@ -138,7 +138,7 @@ function Switcher({ hosts }: { hosts: OtherHost[] }) {
 
   return (
     <span
-      className="ui-as-anchor kettu-host-switcher"
+      className="ui-as-anchor tutti-host-switcher"
       data-away={indicator.away || undefined}
       onKeyDown={onKeyDown}
     >
@@ -152,10 +152,10 @@ function Switcher({ hosts }: { hosts: OtherHost[] }) {
       >
         {tile}
         <span className="ui-as-side__name">{state.name}</span>
-        {note && <span className="kettu-host-switcher__note">{note}</span>}
+        {note && <span className="tutti-host-switcher__note">{note}</span>}
         <Icon icon={UnfoldMoreIcon} size={14} />
       </button>
-      <Popover open={open} onClose={close} className="ui-as-menu kettu-host-menu">
+      <Popover open={open} onClose={close} className="ui-as-menu tutti-host-menu">
         <HostMenu hosts={hosts} value={state.value} close={close} />
       </Popover>
     </span>
@@ -261,12 +261,12 @@ function HostTile({
 }) {
   return (
     <span
-      className="ui-as-side__logo kettu-host-mark kettu-host-tile"
+      className="ui-as-side__logo tutti-host-mark tutti-host-tile"
       data-logo={system ? (systemLogoOf(system) ?? undefined) : undefined}
       data-away={away || undefined}
     >
       {icon ?? <HostIcon platform={system ?? ''} />}
-      {state && <span aria-hidden className="kettu-host-mark__dot" data-state={state} />}
+      {state && <span aria-hidden className="tutti-host-mark__dot" data-state={state} />}
     </span>
   )
 }

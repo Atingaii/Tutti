@@ -33,7 +33,7 @@ import { useShallow } from 'zustand/react/shallow'
 
 const t = i18n.getFixedT(null, 'tasks')
 
-/** Every harness Kettu supports can do a step. */
+/** Every harness Tutti supports can do a step. */
 export const STEP_HARNESSES: readonly string[] = WORKFLOW_STEP_HARNESSES
 
 export function canDoSteps(agentId: AgentId): boolean {

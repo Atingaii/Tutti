@@ -1,6 +1,6 @@
-// Kettu's own `opencode serve`: one process for all of an agent's sessions, on a loopback port
+// Tutti's own `opencode serve`: one process for all of an agent's sessions, on a loopback port
 // OpenCode picks, behind a password made for this run. It is not the background service the
-// user's terminal talks to, so what Kettu adds to a folder there never reaches a terminal session.
+// user's terminal talks to, so what Tutti adds to a folder there never reaches a terminal session.
 
 import { randomBytes } from 'node:crypto'
 import { addLogSecret } from '@shared/log/process-log'

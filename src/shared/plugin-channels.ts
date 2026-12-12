@@ -1,5 +1,5 @@
 // Notification channels of plugins, format 1. A plugin declares a channel in its manifest, the user
-// picks which kinds of Kettu's notices go to it (none by default), and Kettu tells the plugin's
+// picks which kinds of Tutti's notices go to it (none by default), and Tutti tells the plugin's
 // script of each one as an event. A plugin with the `requests.answer` permission may relay the
 // user's answer to a permission request that a notice told it of.
 
@@ -8,7 +8,7 @@ import type { PluginTexts } from './plugins'
 import type { ToolKind } from './thread'
 
 /**
- * The kinds the user picks from, which are the switches of Settings > Notifications. Kettu's own
+ * The kinds the user picks from, which are the switches of Settings > Notifications. Tutti's own
  * update notice comes from the app rather than the host, so it is not among them.
  */
 export const PLUGIN_NOTICE_KINDS = [

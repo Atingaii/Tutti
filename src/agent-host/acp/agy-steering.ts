@@ -1,7 +1,7 @@
-// agy's turn as Kettu steers it. agy 1.5.15 takes a `session/prompt` sent while one runs: the
+// agy's turn as Tutti steers it. agy 1.5.15 takes a `session/prompt` sent while one runs: the
 // running one answers `end_turn` at once and the new message is answered in the new prompt, which
 // agy holds open, as it did the first, while a command it started runs. It refuses one while a
-// permission request or a question waits. Kettu's turn is that chain of prompts and ends with the
+// permission request or a question waits. Tutti's turn is that chain of prompts and ends with the
 // last one's answer, its tokens those of them all.
 
 import type { PromptResponse } from '@agentclientprotocol/sdk/unstable'

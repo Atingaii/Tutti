@@ -211,7 +211,7 @@ export function isVerifiedPublisher(entry: DiscoverEntry): boolean {
   }
 }
 
-/** Readable publisher name: Kettu's official publisher reads "Kettu", community handles read "@handle". */
+/** Readable publisher name: Tutti's official publisher reads "Tutti", community handles read "@handle". */
 export function formatPublisherLabel(handle: string, official: boolean): string {
   if (official && (handle === 'kettu-labs' || handle === 'kettu')) return productName
   return handle.startsWith('@') ? handle : `@${handle}`
@@ -508,7 +508,7 @@ export function buildDiscoverAllSections(
   return sections
 }
 
-/** Discover > Workflows sections: From Kettu, From the community, plus private Yours if any. */
+/** Discover > Workflows sections: From Tutti, From the community, plus private Yours if any. */
 export function buildWorkflowDiscoverSections(
   src: DiscoverSources,
   locale: string = currentLocale(),

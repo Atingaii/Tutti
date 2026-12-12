@@ -236,7 +236,7 @@ describe("a browser's notifications", () => {
   })
 
   async function setup(answers: number[] = []) {
-    const dir = await mkdtemp(path.join(tmpdir(), 'kettu-web-push-'))
+    const dir = await mkdtemp(path.join(tmpdir(), 'tutti-web-push-'))
     cleanups.push(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
     const logs: string[] = []
     const log = (level: string, message: string) => logs.push(`${level}: ${message}`)

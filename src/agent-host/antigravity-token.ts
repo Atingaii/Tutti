@@ -2,7 +2,7 @@
 //
 // `agy` 1.5.16+ 在设置 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 时将 OAuth 凭据写入隔离目录内的
 // `<gemini-dir>/antigravity-cli/antigravity-oauth-token`，由官方 `agy` CLI 自行完成 OAuth 登录与刷新。
-// Kettu 绝不读取或修改系统钥匙串、绝不导入第三方令牌，也绝不使用令牌发起外部 HTTP 请求；
+// Tutti 绝不读取或修改系统钥匙串、绝不导入第三方令牌，也绝不使用令牌发起外部 HTTP 请求；
 // 仅对本地隔离目录内的官方文件与日志做只读元数据检查（存在性、有效期、账号邮箱）。
 
 import { createHash } from 'node:crypto'
@@ -34,7 +34,7 @@ const GLOG_LINE_TS_RE = /^[IWEF](\d{2})(\d{2})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d
 /**
  * Ambient auth and gateway variables that can hijack or corrupt an isolated Antigravity OAuth
  * account if inherited from the user's shell. Variables explicitly configured for the agent in
- * Kettu (such as a per-agent `GEMINI_API_KEY`) are preserved via `keepVariables`.
+ * Tutti (such as a per-agent `GEMINI_API_KEY`) are preserved via `keepVariables`.
  */
 export const AGY_CONFLICTING_ENV_KEYS: readonly string[] = [
   'GEMINI_API_KEY',
@@ -126,7 +126,7 @@ function unsetEnvKey(out: Env, name: string, platform: Platform): void {
 
 /**
  * Strips ambient variables that could hijack an isolated Antigravity account and forces file
- * token storage. Any variable name in `keepVariables` (explicitly set for this agent in Kettu)
+ * token storage. Any variable name in `keepVariables` (explicitly set for this agent in Tutti)
  * is left untouched.
  */
 export function sanitizeAgyIsolatedEnv(

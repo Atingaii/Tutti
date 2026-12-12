@@ -1,6 +1,6 @@
-// The text of an agent's own MCP file, as Kettu changes it for a takeover: only the keys of the
-// entries Kettu writes and of the tools it turns off, every other key, comment and line kept.
-// JSON and JSONC go through jsonc-parser; TOML tables Kettu adds are appended as plain tables, and
+// The text of an agent's own MCP file, as Tutti changes it for a takeover: only the keys of the
+// entries Tutti writes and of the tools it turns off, every other key, comment and line kept.
+// JSON and JSONC go through jsonc-parser; TOML tables Tutti adds are appended as plain tables, and
 // the rest goes through toml-patch. Every result is parsed again and must hold what was meant.
 
 import { createHash } from 'node:crypto'
@@ -14,7 +14,7 @@ import { McpConfigError, object, type ConfigLayout } from './mcp-config'
 export type TerminalFormat = 'json' | 'toml'
 type Dictionary = Record<string, unknown>
 
-/** The layouts whose servers Kettu can write: the rest are read only. */
+/** The layouts whose servers Tutti can write: the rest are read only. */
 export function terminalFormat(layout: ConfigLayout): TerminalFormat | null {
   switch (layout) {
     case 'claude':
@@ -53,7 +53,7 @@ export function parseTerminalText(text: string, format: TerminalFormat): Diction
   return config
 }
 
-/** Where the servers sit in a file of `layout`, or null when Kettu cannot write them there. */
+/** Where the servers sit in a file of `layout`, or null when Tutti cannot write them there. */
 export function serversKey(config: Dictionary, layout: ConfigLayout): string[] | null {
   switch (layout) {
     case 'claude':
@@ -132,7 +132,7 @@ export function bridgeArgs(
 
 /**
  * One server's entry as the agent's or app's own file holds it, running the bridge: never a key, a
- * port or a token. Tools turned off in Kettu go into the entry where it has a setting for them.
+ * port or a token. Tools turned off in Tutti go into the entry where it has a setting for them.
  */
 export function bridgeEntry(
   layout: ConfigLayout,
@@ -150,7 +150,7 @@ export function bridgeEntry(
       return { type: 'local', command: [command, ...args] }
     case 'codex':
       // Codex hands its MCP servers only the variables it is told of, and the bridge needs this
-      // one to know a Kettu session from a terminal.
+      // one to know a Tutti session from a terminal.
       return {
         command,
         args: [...args],
@@ -173,7 +173,7 @@ export function bridgeEntry(
   }
 }
 
-/** Whether an entry runs Kettu's bridge, whichever copy of it, so discovery never offers it. */
+/** Whether an entry runs Tutti's bridge, whichever copy of it, so discovery never offers it. */
 export function isBridgeEntry(raw: unknown): boolean {
   const entry = object(raw)
   if (!entry) return false
@@ -189,7 +189,7 @@ export function isBridgeEntry(raw: unknown): boolean {
   return base === MCP_BRIDGE_NAME || base === 'kettu'
 }
 
-/** Whether a parsed server runs Kettu's bridge. */
+/** Whether a parsed server runs Tutti's bridge. */
 export function isBridgeSpec(spec: {
   type: string
   command?: string
@@ -231,7 +231,7 @@ function tomlValue(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(tomlValue).join(', ')}]`
   if (typeof value === 'string') return JSON.stringify(value)
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  // Only reached when showing a user's entry; what Kettu writes is parsed again before it is kept.
+  // Only reached when showing a user's entry; what Tutti writes is parsed again before it is kept.
   return JSON.stringify(String(value))
 }
 
@@ -291,7 +291,7 @@ export function editServers(
   }
   const got = serversAt(parseTerminalText(next, format), container)
   if (entryDigest(got) !== entryDigest(want)) {
-    throw new Error('The file would not hold the entries Kettu meant to write')
+    throw new Error('The file would not hold the entries Tutti meant to write')
   }
   return next
 }
@@ -300,13 +300,13 @@ export function editServers(
 export function editKey(text: string, key: readonly string[], value: unknown): string {
   const next = editJson(text, [{ key: [...key], value }])
   if (entryDigest(valueAt(parseTerminalText(next, 'json'), key)) !== entryDigest(value)) {
-    throw new Error('The file would not hold the setting Kettu meant to write')
+    throw new Error('The file would not hold the setting Tutti meant to write')
   }
   return next
 }
 
 /**
- * A list setting with Kettu's own items replaced by `ours`, the user's left where they were.
+ * A list setting with Tutti's own items replaced by `ours`, the user's left where they were.
  * Null when the list would be what it is now.
  */
 export function mergeList(
@@ -324,7 +324,7 @@ export function mergeList(
   return JSON.stringify(next) === JSON.stringify(list) ? null : next
 }
 
-/** A map of tool switches with Kettu's own keys replaced by `ours`, which are all off. */
+/** A map of tool switches with Tutti's own keys replaced by `ours`, which are all off. */
 export function mergeToolMap(
   current: unknown,
   previous: readonly string[],

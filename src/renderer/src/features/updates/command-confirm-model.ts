@@ -1,4 +1,4 @@
-// The step before Kettu runs the update of a program the user installed: its command, shown with
+// The step before Tutti runs the update of a program the user installed: its command, shown with
 // Run and Cancel on every surface that offers the update.
 
 import { create } from 'zustand'
@@ -32,7 +32,7 @@ export const useCommandQuestion = create<{ question: CommandQuestion | null }>((
 
 /**
  * Shows the commands, deduplicated per `(hostId, command)`, and resolves to whether the user chose
- * Run; true at once when there are none, as for updates of Kettu's own installs.
+ * Run; true at once when there are none, as for updates of Tutti's own installs.
  */
 export function confirmCommands(commands: readonly ProgramCommand[]): Promise<boolean> {
   const unique = collectFleetProgramCommands(

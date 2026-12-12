@@ -166,7 +166,7 @@ describe('sessions.read', () => {
     })
   })
 
-  it('refuses a session Kettu does not list', async () => {
+  it('refuses a session Tutti does not list', async () => {
     const { run, deps } = api()
     await expect(run('sessions.read', { id: 'ghost' })).rejects.toThrow('No session ghost')
     expect(deps.turns).not.toHaveBeenCalled()

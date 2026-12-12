@@ -104,7 +104,7 @@ describe('guardUpdaterHttpExecutor', () => {
   let workDir: string
 
   beforeEach(async () => {
-    workDir = await mkdtemp(join(tmpdir(), 'kettu-update-http-'))
+    workDir = await mkdtemp(join(tmpdir(), 'tutti-update-http-'))
   })
 
   afterEach(async () => {

@@ -1,4 +1,4 @@
-/* Cards a Bot's chat shows for its work: the receipt of what it handed out, Kettu's notice of
+/* Cards a Bot's chat shows for its work: the receipt of what it handed out, Tutti's notice of
    outside work, the delivery of a code change and a job handed to another Bot. */
 
 .ks-botcard {
@@ -144,7 +144,7 @@
   color: var(--text-tertiary);
 }
 
-/* Kettu's notice of outside work. */
+/* Tutti's notice of outside work. */
 .ks-botnotice {
   display: flex;
   align-items: flex-start;
@@ -382,7 +382,7 @@
   color: var(--success);
 }
 
-/* The thread's muted line for something Kettu did. */
+/* The thread's muted line for something Tutti did. */
 .ks-botevent {
   display: flex;
   align-items: center;

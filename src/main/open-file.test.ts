@@ -14,7 +14,7 @@ const { isBlockedExecutablePath, openLocalFile } = await import('./open-file')
 const tempDirs: string[] = []
 
 async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-open-file-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-open-file-'))
   tempDirs.push(dir)
   return dir
 }

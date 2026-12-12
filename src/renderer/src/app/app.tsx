@@ -118,7 +118,7 @@ export function App() {
               data-arriving={arriving ? '' : undefined}
               // The main area is the last to settle.
               onAnimationEnd={(event) => {
-                if (event.animationName === 'kettu-arrive-main') setArriving(false)
+                if (event.animationName === 'tutti-arrive-main') setArriving(false)
               }}
               // Isolate the workbench's own stacking layers (such as corner controls raised over a
               // narrow or peeking sidebar) beneath full-window overlays like Settings and dialogs.
@@ -166,7 +166,7 @@ export function App() {
         <RemoveWorktreeDialog />
         <WorktreeSettingsDialog />
         <ReportDialog />
-        {/* Kettu's browser, which sign-ins are brought into, runs in the desktop app alone. */}
+        {/* Tutti's browser, which sign-ins are brought into, runs in the desktop app alone. */}
         {!isWeb && <SignInsDialog />}
         {/* Mount unconditionally so local-mode own-relay account-free discovery prompts work too. */}
         <DiscoveryRequestDialog />
@@ -198,7 +198,7 @@ const SIDEBAR_NOTICES = <SidebarNotices />
 const CORNER = <CornerControls />
 
 /**
- * The window: App Shell's frame with Kettu's sidebar, the corner's toggle, Back and Forward, and
+ * The window: App Shell's frame with Tutti's sidebar, the corner's toggle, Back and Forward, and
  * the main area's sheets on the desk.
  */
 function Workbench() {
@@ -238,9 +238,9 @@ function Workbench() {
       <TitleBand />
       <AppShell
         className={cn(
-          'kettu-frame',
-          hasBand && 'kettu-band',
-          peek === 'closing' && 'kettu-peek-out',
+          'tutti-frame',
+          hasBand && 'tutti-band',
+          peek === 'closing' && 'tutti-peek-out',
         )}
         chrome="mac"
         lights={false}
@@ -356,11 +356,11 @@ function MainFrame() {
   }, [collapsed])
 
   return (
-    <div ref={frame} className="kettu-slide relative flex h-full justify-end rounded-card">
+    <div ref={frame} className="tutti-slide relative flex h-full justify-end rounded-card">
       <div ref={content} className="isolate h-full w-full min-w-0 shrink-0">
         {MAIN_AREA}
       </div>
-      <span ref={wing} aria-hidden className="kettu-slide__wing" />
+      <span ref={wing} aria-hidden className="tutti-slide__wing" />
     </div>
   )
 }

@@ -1,5 +1,5 @@
 // What crosses between the agent host and the process that runs Cline's SDK for an Agent
-// (`host.ts`), as JSON-RPC over the process's stdio, and the parts of the SDK's own events Kettu
+// (`host.ts`), as JSON-RPC over the process's stdio, and the parts of the SDK's own events Tutti
 // reads (@cline/sdk 0.2.0, the runtime the `cline` CLI 3.0.74 is built on).
 
 export type ClineMode = 'plan' | 'act'
@@ -147,7 +147,7 @@ export interface OpenParams {
   resume: boolean
   settings: Partial<ClineSettings>
   mcpServers: ClineMcpServer[]
-  /** Kettu's paragraphs for the session's own instructions. */
+  /** Tutti's paragraphs for the session's own instructions. */
   instructions: string | null
 }
 

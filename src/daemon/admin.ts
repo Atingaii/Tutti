@@ -66,7 +66,7 @@ export interface DaemonAdminOptions {
   /** The daemon's environment, whose proxy variables apply unless the settings name a proxy. */
   env: NodeJS.ProcessEnv
   workspace?: boolean
-  /** The home folder Kettu keeps its agent folders under; the system's unless a test picks one. */
+  /** The home folder Tutti keeps its agent folders under; the system's unless a test picks one. */
   home?: string
   /** A problem report's bundle for the owner's device. */
   report?: HostAdminDeps['report']
@@ -93,7 +93,7 @@ export interface DaemonAdminOptions {
   useOwnRelay: AdminRemote['useOwnRelay']
 }
 
-/** A server has no trash, so a folder Kettu made moves into one of the daemon's own. */
+/** A server has no trash, so a folder Tutti made moves into one of the daemon's own. */
 async function setAside(folder: string, into: string): Promise<void> {
   await mkdir(into, { recursive: true, mode: 0o700 })
   await rename(folder, path.join(into, `${path.basename(folder)}-${Date.now()}`))
@@ -207,7 +207,7 @@ export async function startDaemonAdmin({
     info: async () => {
       const logs = logFolder()
       return {
-        name: 'Kettu',
+        name: 'Tutti',
         version,
         system: await nodeSystemNameForRun(),
         userDataPath: dataPath,

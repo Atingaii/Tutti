@@ -14,7 +14,7 @@ afterEach(async () => {
 const log = (): void => {}
 
 async function folder(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-devices-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-devices-'))
   dirs.push(dir)
   return dir
 }

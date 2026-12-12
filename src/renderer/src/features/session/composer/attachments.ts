@@ -122,7 +122,7 @@ export async function attachBrowserPage(
   const still = useBrowserStore.getState().stills[sessionId]
   const bytes = still
     ? base64Bytes(still.slice(still.indexOf(',') + 1))
-    : await window.kettu.browser.capture(sessionId)
+    : await window.tutti.browser.capture(sessionId)
   if (!bytes) throw new Error(i18n.t('composer:attachments.screenshotFailed'))
   const name = screenshotName(
     url,
@@ -323,11 +323,11 @@ export async function pickAttachments(
 ): Promise<number> {
   if (onWeb()) return attachFiles(draft, await chooseFiles(), null)
   if (hostId !== null) return attachFiles(draft, await chooseFiles(), hostId)
-  return addAllGranted(draft, await window.kettu.attachments.pick(kind, folder))
+  return addAllGranted(draft, await window.tutti.attachments.pick(kind, folder))
 }
 
 // Read when called rather than from lib/platform, so this module loads without a window.
-const onWeb = (): boolean => window.kettu.client === 'web'
+const onWeb = (): boolean => window.tutti.client === 'web'
 
 /** The browser's own file picker, for the web client; opened while the click that asked lasts. */
 export function chooseFiles(): Promise<File[]> {
@@ -355,7 +355,7 @@ export function attachPastedFiles(
 ): Promise<number> | null {
   const files = [...data.files]
   if (files.length === 0) return null
-  const pending = window.kettu.attachments.fromClipboard(files.slice(0, ATTACHMENT_LIMIT))
+  const pending = window.tutti.attachments.fromClipboard(files.slice(0, ATTACHMENT_LIMIT))
   if (!pending) return null
   if (hostId !== null) return pending.then(() => attachFiles(draft, files, hostId))
   return pending.then((granted) =>
@@ -392,7 +392,7 @@ export async function attachFiles(
   setDraftAttachments(draft, [...draftAttachments(draft), ...added])
   let granted: (GrantedAttachment | null)[]
   try {
-    granted = await window.kettu.attachments.fromFiles([...taken])
+    granted = await window.tutti.attachments.fromFiles([...taken])
   } catch (error) {
     for (const item of added) {
       const latestDraft = resolveAttachmentDraft(draft, item.key)
@@ -971,7 +971,7 @@ async function cloneSentAttachment(
 
     if (hint?.kind === 'file') {
       if (targetHostId === null && !onWeb()) {
-        const [grant] = await window.kettu.attachments.fromFiles([hint.file])
+        const [grant] = await window.tutti.attachments.fromFiles([hint.file])
         if (!grant) return null
         const fresh = await host('attachments.add', {
           source: { grantId: grant.grantId },

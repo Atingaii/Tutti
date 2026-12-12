@@ -18,7 +18,7 @@ describe('zip-stream', () => {
   })
 
   it('streams a valid ZIP archive for nested directories, empty folders, and binary/UTF-8 files', async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), 'kettu-zip-'))
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tutti-zip-'))
     temps.push(root)
 
     const src = path.join(root, 'sample-dir')

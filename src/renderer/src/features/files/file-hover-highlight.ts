@@ -1,5 +1,5 @@
 // Lazy Shiki syntax highlighting for the thread file hover preview.
-// Dynamically imports Kettu's shared Shiki highlighter and code themes so the initial bundle stays small.
+// Dynamically imports Tutti's shared Shiki highlighter and code themes so the initial bundle stays small.
 
 import type { CSSProperties } from 'react'
 import type { Theme } from '@shared/themes'
@@ -66,7 +66,7 @@ function runHighlight(
 }
 
 /**
- * Highlights `code` for `path` using Kettu's shared Shiki highlighter.
+ * Highlights `code` for `path` using Tutti's shared Shiki highlighter.
  * Returns tokenized lines synchronously when modules and cache are warm; otherwise invokes
  * `onTokens` asynchronously unless the returned cancel function is called first.
  */

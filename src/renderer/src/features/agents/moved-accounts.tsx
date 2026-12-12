@@ -8,7 +8,7 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from '@renderer/comp
 import { Button } from '@renderer/components/ui/button'
 import { cn } from '@renderer/lib/utils'
 
-/** A session or a start that failed on such an account: Kettu's message and the way out. */
+/** A session or a start that failed on such an account: Tutti's message and the way out. */
 export function AccountMovedAlert({
   agent,
   to,

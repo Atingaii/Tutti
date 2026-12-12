@@ -96,7 +96,7 @@ export function relayMessage(
     let cancel = (): void => {}
     const timer = setTimeout(() => {
       cancel()
-      resolve(json(errorAnswer(header, 'failed', 'Kettu took too long to answer.')))
+      resolve(json(errorAnswer(header, 'failed', 'Tutti took too long to answer.')))
     }, ANSWER_WAIT_MS)
     cancel = relay.send(artifactId, message, (answer) => {
       if (!isLastAnswer(answer)) return

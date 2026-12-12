@@ -301,7 +301,7 @@
   overflow-wrap: normal;
   scrollbar-width: thin;
 }
-/* A prompt sent by another session's agent, a Bot, or Kettu: a right-aligned quoted card sharing
+/* A prompt sent by another session's agent, a Bot, or Tutti: a right-aligned quoted card sharing
    the user bubble's 80% max width, with its sender header inside. */
 .ks-from {
   display: flex;
@@ -424,26 +424,26 @@
 }
 
 /* Edit from here's confirmation, under the button that asked. */
-.kettu-pop.kettu-edit-pop {
+.tutti-pop.tutti-edit-pop {
   width: 350px;
 }
-.kettu-edit {
+.tutti-edit {
   display: flex;
   flex-direction: column;
   padding: 12px 14px;
 }
-.kettu-edit > b {
+.tutti-edit > b {
   margin-bottom: 4px;
   font-size: 13.5px;
   font-weight: 600;
 }
-.kettu-edit > p {
+.tutti-edit > p {
   margin: 0 0 8px;
   font-size: 12.5px;
   line-height: 1.5;
   color: var(--composer-muted);
 }
-.kettu-edit > ul {
+.tutti-edit > ul {
   display: flex;
   flex-direction: column;
   margin: 0 0 12px;
@@ -453,22 +453,22 @@
   line-height: 1.5;
   color: var(--composer-muted);
 }
-.kettu-edit > ul:empty {
+.tutti-edit > ul:empty {
   display: none;
 }
-.kettu-edit > p:has(+ ul:empty) {
+.tutti-edit > p:has(+ ul:empty) {
   margin-bottom: 12px;
 }
-.kettu-edit li {
+.tutti-edit li {
   display: flex;
   align-items: center;
   gap: 7px;
   padding: 2px 0;
 }
-.kettu-edit li[data-warn] {
+.tutti-edit li[data-warn] {
   color: var(--warning);
 }
-.kettu-edit__actions {
+.tutti-edit__actions {
   display: flex;
   justify-content: flex-end;
   gap: 6px;
@@ -2202,7 +2202,7 @@
 .ks-permission__command pre > span {
   color: var(--thread-faint);
 }
-/* A change of Kettu's settings on the permission card: a gear in the agent's place, who asks in
+/* A change of Tutti's settings on the permission card: a gear in the agent's place, who asks in
    the interface face, the rows on a sunk block, and View in Settings at the answers' left. */
 .ks-settings-card .ui-prc__avatar {
   color: var(--ui-prc-icon);
@@ -6156,7 +6156,7 @@
   margin-top: 10px;
 }
 
-/* A publish to the Kettu Marketplace on Approval Card: the listing's line, who sees it, a table of
+/* A publish to the Tutti Marketplace on Approval Card: the listing's line, who sees it, a table of
    what it adds, runs and uploads with the checks, a new version's notes and a first publish's
    publisher name. */
 .ks-thread .ui-apc.ks-pub {
@@ -6460,7 +6460,7 @@
 }
 
 /* The composer's row after an edit from a message, where History shows while browsing. */
-.kettu-rewound {
+.tutti-rewound {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -6469,7 +6469,7 @@
   font-size: 12px;
   color: var(--text-tertiary);
 }
-.kettu-rewound__back {
+.tutti-rewound__back {
   height: 22px;
   margin-right: -6px;
   padding: 0 6px;
@@ -6479,15 +6479,15 @@
     background-color 140ms ease,
     color 140ms ease;
 }
-.kettu-rewound__back:hover {
+.tutti-rewound__back:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
-.kettu-rewound__back:focus-visible {
+.tutti-rewound__back:focus-visible {
   outline: 2px solid var(--focus-ring-color);
   outline-offset: 1px;
 }
-.kettu-rewound__back:disabled {
+.tutti-rewound__back:disabled {
   opacity: 0.5;
 }
 

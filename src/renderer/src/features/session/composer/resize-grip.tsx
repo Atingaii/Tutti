@@ -92,7 +92,7 @@ export function ResizeGrip({ editor }: { editor: RefObject<ComposerEditorHandle 
       // Only a height the user set has a value; an automatic one follows the text.
       aria-valuenow={fixed ?? undefined}
       tabIndex={0}
-      className="kettu-prompt-grip"
+      className="tutti-prompt-grip"
       data-dragging={dragging || undefined}
       // Not a press on the writing area, which would put the caret in the text.
       data-composer-own=""

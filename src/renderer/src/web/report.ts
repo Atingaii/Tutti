@@ -1,7 +1,7 @@
 // Problem reports in the web client: its host builds the bundle with its own logs, and the page
 // keeps it to show and to hand the browser as a download.
 
-import type { KettuApi, ReportPrepareResult } from '@shared/ipc'
+import type { TuttiApi, ReportPrepareResult } from '@shared/ipc'
 import type { DiagnosticsStatus, RecordedSpan } from '@shared/remote/host-admin'
 import { reportSubmitResult, type ReportFileInfo, type ReportFileView } from '@shared/report'
 import { downloadFile } from './media'
@@ -28,7 +28,7 @@ export interface WebReportOptions {
   onRecorded?: (span: RecordedSpan) => void
 }
 
-export function webReports(admin: AdminCall, options?: WebReportOptions): KettuApi['report'] {
+export function webReports(admin: AdminCall, options?: WebReportOptions): TuttiApi['report'] {
   const kept = new Map<string, Kept>()
   const zipOf = async (entry: Kept): Promise<import('jszip')> => {
     if (entry.zip) return entry.zip

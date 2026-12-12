@@ -5,7 +5,7 @@ import type { SectionDef } from './model'
  * What the web client's Settings leave out, by section and row: only what a browser cannot do.
  * The built-in browser runs in the desktop app, so only how links from agents open is left of
  * it; a page neither holds the app open nor starts at login, has no badge on a Dock or taskbar,
- * and the browser zooms it itself. Of the web clients, only the hosted one signs in to a Kettu
+ * and the browser zooms it itself. Of the web clients, only the hosted one signs in to a Tutti
  * account.
  */
 const LEFT_OUT: Partial<Record<SectionDef['id'], readonly string[] | 'all'>> = {
@@ -15,7 +15,7 @@ const LEFT_OUT: Partial<Record<SectionDef['id'], readonly string[] | 'all'>> = {
   browser: ['proxy', 'open-links-in', 'clear-data', 'allowed-sites'],
   ...(isHosted ? {} : { account: 'all' as const }),
   ...(isWorkspace ? { remote: 'all' as const, hosts: ['device-name', 'forget'] } : {}),
-  // Kettu's cloud is switched on the computer itself.
+  // Tutti's cloud is switched on the computer itself.
   general: [
     'confirm-quit',
     'background',

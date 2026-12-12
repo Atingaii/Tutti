@@ -1,4 +1,4 @@
-// What the GitLab CLI (glab) is asked for, and how its JSON maps to Kettu's pull/merge request model.
+// What the GitLab CLI (glab) is asked for, and how its JSON maps to Tutti's pull/merge request model.
 
 import { parse as parseYaml } from 'yaml'
 import {
@@ -325,7 +325,7 @@ function mergeRequestAuthor(value: unknown): PullRequestAuthor | null {
   }
 }
 
-/** Maps a GitLab REST/glab Merge Request JSON object to Kettu's shared PullRequest model. */
+/** Maps a GitLab REST/glab Merge Request JSON object to Tutti's shared PullRequest model. */
 export function mapMergeRequest(raw: unknown, remote?: GitLabRepository | null): PullRequest {
   if (!isObject(raw)) {
     throw new LocalizedError({ key: 'git.unexpected.mergeRequestObject' })

@@ -1,4 +1,4 @@
-// The Routine tools of Kettu's MCP service: an agent lists the Routines of the host its session
+// The Routine tools of Tutti's MCP service: an agent lists the Routines of the host its session
 // runs on, and creates, changes, deletes or runs one for the user. Listing never asks; the other
 // four always wait for the user's answer in a card, in Full access too, since a Routine later runs
 // on its own while nobody watches and spends the user's plan. They keep the rules of the Routines
@@ -56,7 +56,7 @@ export const CREATE_ROUTINE = 'create_routine'
 export const UPDATE_ROUTINE = 'update_routine'
 export const DELETE_ROUTINE = 'delete_routine'
 export const RUN_ROUTINE = 'run_routine'
-/** Allowed when the agent starts: Kettu's own card is the only ask. */
+/** Allowed when the agent starts: Tutti's own card is the only ask. */
 export const ROUTINE_TOOL_NAMES = [
   LIST_ROUTINES,
   CREATE_ROUTINE,
@@ -68,7 +68,7 @@ export const ROUTINE_TOOL_NAMES = [
 export const ROUTINE_ASKING_TOOLS = [CREATE_ROUTINE, UPDATE_ROUTINE, DELETE_ROUTINE, RUN_ROUTINE]
 /** How long a card waits before nothing happens. */
 export const ROUTINE_WAIT_MS = 10 * 60_000
-/** Every harness Kettu supports can run Routines. */
+/** Every harness Tutti supports can run Routines. */
 export const ROUTINE_HARNESSES: readonly HarnessId[] = SHARED_ROUTINE_HARNESSES
 
 const AGENT_CHARS = 120
@@ -146,7 +146,7 @@ const SETTINGS: Record<string, object> = {
     type: ['string', 'null'],
     maxLength: PATH_CHARS,
     description:
-      "The folder of one of Kettu's projects on this computer, where its runs work; null for " +
+      "The folder of one of Tutti's projects on this computer, where its runs work; null for " +
       "the Routine's own empty folder. Without it on create, your session's project.",
   },
   readRoots: {
@@ -206,9 +206,9 @@ const WAITS =
 export const ROUTINE_TOOLS: Tool[] = [
   {
     name: LIST_ROUTINES,
-    title: "List Kettu's Routines",
+    title: "List Tutti's Routines",
     description:
-      "Lists the Routines of the computer this session runs on, Kettu's prompts that run on a " +
+      "Lists the Routines of the computer this session runs on, Tutti's prompts that run on a " +
       'schedule, each in a session of its own: their ids, names, schedules and next runs, ' +
       'whether each is on, its agent and model, project, permissions and time limit, and its ' +
       'latest run. Call it before creating one, so you change an existing Routine instead of ' +
@@ -221,7 +221,7 @@ export const ROUTINE_TOOLS: Tool[] = [
     title: 'Create a Routine',
     description:
       'Creates a Routine on this computer, only when the user asked for something to run ' +
-      `regularly or later: a prompt Kettu sends on a schedule, each run a session of its own. ${WAITS}`,
+      `regularly or later: a prompt Tutti sends on a schedule, each run a session of its own. ${WAITS}`,
     inputSchema: {
       type: 'object',
       properties: SETTINGS,
@@ -309,13 +309,13 @@ export interface RoutineToolsDeps {
   /** Reads the agent's options in a hidden session, as New session does for a new agent. */
   readOptions(agentId: AgentId): Promise<void>
   sessionAgent(sessionId: string): AgentId | null
-  /** The project of Kettu's the session works in; null for one without, or a scratch folder. */
+  /** The project of Tutti's the session works in; null for one without, or a scratch folder. */
   sessionProject(sessionId: string): string | null
-  /** The canonical path of one of Kettu's projects on this host; null when it is none. */
+  /** The canonical path of one of Tutti's projects on this host; null when it is none. */
   project(path: string): Promise<string | null>
   /** 校验并规范化本机任意已存在的文件夹路径（供额外可读文件夹使用）；不存在或非目录时返回 null。 */
   folder?(path: string): Promise<string | null>
-  /** Adds the card to the thread; null for a session Kettu holds no thread for. */
+  /** Adds the card to the thread; null for a session Tutti holds no thread for. */
   ask(
     sessionId: string,
     ask: RoutineAsk,
@@ -636,7 +636,7 @@ export class RoutineTools {
   private async list(): Promise<CallToolResult> {
     const { routines, problem } = await this.deps.list()
     const note = problem
-      ? ` Kettu could not read the Routines file (${problem.reason}), so the list may be incomplete.`
+      ? ` Tutti could not read the Routines file (${problem.reason}), so the list may be incomplete.`
       : ''
     if (routines.length === 0) {
       return reply(`There are no Routines on this computer.${note}`, { routines: [] })
@@ -728,7 +728,7 @@ export class RoutineTools {
     }
     if (harnessOf(status.id) === 'pi' && status.capabilities?.mcpHttp === false) {
       throw new Refusal(
-        `Nothing was done: ${status.name} requires Pi 1.0.0 or later so Kettu can enforce a ` +
+        `Nothing was done: ${status.name} requires Pi 1.0.0 or later so Tutti can enforce a ` +
           `Routine's permissions. ${this.eligibleText()}`,
       )
     }
@@ -757,7 +757,7 @@ export class RoutineTools {
       : `Agents that run Routines here: ${eligible.map((s) => `${s.id} (${s.name})`).join(', ')}.`
   }
 
-  /** The agent's options, read first when Kettu has none and a model or effort is asked for. */
+  /** The agent's options, read first when Tutti has none and a model or effort is asked for. */
   private async optionsOf(agentId: AgentId, pick: StartPick): Promise<AgentOptions | null> {
     const cached = this.deps.agentOptions(agentId)
     if (pick.model === undefined && pick.effort === undefined) return cached
@@ -768,7 +768,7 @@ export class RoutineTools {
     } catch (error) {
       if (!cached) {
         throw new Refusal(
-          `Kettu could not read the models of ${name}: ${(error as Error).message.replace(/\.$/, '')}. ` +
+          `Tutti could not read the models of ${name}: ${(error as Error).message.replace(/\.$/, '')}. ` +
             'Leave model and effort out, or try again.',
         )
       }
@@ -776,7 +776,7 @@ export class RoutineTools {
     const options = this.deps.agentOptions(agentId)
     if (!options) {
       throw new Refusal(
-        `Kettu has not read the models of ${name} yet; it may need the user to sign in. ` +
+        `Tutti has not read the models of ${name} yet; it may need the user to sign in. ` +
           'Leave model and effort out.',
       )
     }
@@ -869,7 +869,7 @@ export class RoutineTools {
     const found = await this.deps.project(value)
     if (found === null) {
       throw new Refusal(
-        `Nothing was done: ${value} is not one of Kettu's projects on this computer. Name a ` +
+        `Nothing was done: ${value} is not one of Tutti's projects on this computer. Name a ` +
           "project's folder as the sidebar lists it, or null for the Routine's own folder.",
       )
     }
@@ -1233,7 +1233,7 @@ export class RoutineTools {
     } catch (error) {
       const message = (error as Error).message
       this.deps.settle(sessionId, entryId, { kind: 'failed', message })
-      throw new Refusal(`The user pressed ${words.button}, but Kettu could not do it: ${message}`)
+      throw new Refusal(`The user pressed ${words.button}, but Tutti could not do it: ${message}`)
     }
   }
 
@@ -1279,7 +1279,7 @@ function stillWaiting(job: CardJob): CallToolResult {
   const words = ACTION_WORDS[job.action]
   const tool = words.tool
   const text = job.confirmed
-    ? `The user pressed ${words.button} and Kettu is doing it. Call ${tool} again with the same arguments for the outcome.`
+    ? `The user pressed ${words.button} and Tutti is doing it. Call ${tool} again with the same arguments for the outcome.`
     : `The user has not answered the card to ${words.verb} the Routine "${job.name}" yet, and nothing was done. Call ${tool} again with the same arguments to keep waiting on the same card; it shows no second one.`
   return reply(text, { waiting: true, confirmed: job.confirmed })
 }

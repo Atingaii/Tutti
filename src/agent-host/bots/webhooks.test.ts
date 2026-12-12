@@ -49,7 +49,7 @@ function githubSignature(body: Buffer, secret = SECRET): string {
 }
 
 describe('webhook signatures', () => {
-  it("takes Kettu's signature over the timestamp and the raw body", () => {
+  it("takes Tutti's signature over the timestamp and the raw body", () => {
     const headers = kettuHeaders(SECONDS)
     expect(headers['x-kettu-signature']).toBe(
       `sha256=${createHmac('sha256', SECRET).update(`${SECONDS}.`).update(BODY).digest('hex')}`,
@@ -108,7 +108,7 @@ describe('webhook signatures', () => {
     ).toBeNull()
   })
 
-  it("holds a call carrying Kettu's headers to them, whatever GitHub's says", () => {
+  it("holds a call carrying Tutti's headers to them, whatever GitHub's says", () => {
     const headers = {
       ...kettuHeaders(SECONDS - 600),
       'x-hub-signature-256': githubSignature(BODY),
@@ -198,7 +198,7 @@ describe('webhook auth modes and parameter passthrough', () => {
       ),
     ).toEqual({ kind: 'token', source: 'query', name: 'token' })
 
-    // Tampered Kettu signature headers cannot fall back to a static token in token mode.
+    // Tampered Tutti signature headers cannot fall back to a static token in token mode.
     expect(
       checkWebhookAuth(
         {
@@ -349,7 +349,7 @@ describe("the connector's id for this computer", () => {
   })
 
   it('is made once, kept, and never the computer name', async () => {
-    dir = await mkdtemp(path.join(tmpdir(), 'kettu-webhook-host-'))
+    dir = await mkdtemp(path.join(tmpdir(), 'tutti-webhook-host-'))
     const file = path.join(dir, 'bot-webhooks.json')
     const first = await webhookHostId(file)
     expect(first).toMatch(/^wh-[a-f0-9]{32}$/)

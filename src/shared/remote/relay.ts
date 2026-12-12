@@ -1,5 +1,5 @@
-// The Kettu relay as its clients speak it. A host keeps a control socket on every relay while it
-// is signed in to a Kettu account: it proves it holds the Ed25519 key its id is derived from and
+// The Tutti relay as its clients speak it. A host keeps a control socket on every relay while it
+// is signed in to a Tutti account: it proves it holds the Ed25519 key its id is derived from and
 // sends its access token, and for each device that asks for it opens one more socket that the
 // relay joins to the device's. From then on the relay passes binary messages unchanged, which are
 // the channel's Noise messages, and answers the text `ping` with `pong` on any socket. It joins
@@ -55,10 +55,10 @@ export const RELAY_HOST_ID = /^[a-z2-7]{26}$/
 /** The one-time tokens of `incoming`, nonces and the like: base64url. */
 const RELAY_TOKEN = /^[A-Za-z0-9_-]{16,128}$/
 
-/** The longest Kettu access token a message carries. */
+/** The longest Tutti access token a message carries. */
 const MAX_ACCESS_TOKEN = 4096
 
-/** Prefix and payload bounds of a Kettu relay token (`kr1.<payload>.<signature>`). */
+/** Prefix and payload bounds of a Tutti relay token (`kr1.<payload>.<signature>`). */
 const RELAY_TOKEN_PREFIX = 'kr1.'
 const MAX_RELAY_TOKEN_PAYLOAD = 1024
 const TOKEN_FAMILY_ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -359,7 +359,7 @@ export function relayList(main: string, regions: readonly RelayRegion[]): RelayR
 
 const REGION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/
 
-/** What `GET /v1` answered, or null when it is not a Kettu relay of this protocol. */
+/** What `GET /v1` answered, or null when it is not a Tutti relay of this protocol. */
 export function parseRelayInfo(value: unknown): RelayInfo | null {
   if (typeof value !== 'object' || value === null) return null
   const { relay, protocol, regions, features } = value as Record<string, unknown>
@@ -596,7 +596,7 @@ export function parseHostRelay(value: unknown): HostRelay | null {
 }
 
 /**
- * Whether a host's relay uses ONLY the owner's own relay rather than the Kettu relay: none of
+ * Whether a host's relay uses ONLY the owner's own relay rather than the Tutti relay: none of
  * the relays it names is under the main relay's domain, or only `own` is set.
  */
 export function isOwnRelay(relay: HostRelay, main: string): boolean {
@@ -616,7 +616,7 @@ export function hostOwnRelay(relay: HostRelay, main: string): OwnRelayEndpoint |
 }
 
 /**
- * Returns all official Kettu relay URLs declared by the host (trusted under `main`).
+ * Returns all official Tutti relay URLs declared by the host (trusted under `main`).
  */
 export function officialRelayUrls(relay: HostRelay, main: string): string[] {
   return relay.urls.filter((url) => trustedRelay(url, main))
@@ -720,7 +720,7 @@ export async function signInMessage(
 }
 
 /**
- * The account client id (`token_family.id`) in a Kettu relay token's payload, or null when the
+ * The account client id (`token_family.id`) in a Tutti relay token's payload, or null when the
  * token is not a well-formed `kr1.<payload>.<signature>` relay token. Does not verify the
  * signature; only used by a host reading its own token to share its stable client id in welcomes.
  */

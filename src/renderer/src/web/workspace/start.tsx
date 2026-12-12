@@ -23,8 +23,8 @@ export async function startWorkspace(
   base: RelayPageBase,
   snapshot: WorkspaceSnapshot,
 ): Promise<void> {
-  document.documentElement.dataset.platform = window.kettu.platform
-  document.documentElement.dataset.client = window.kettu.client
+  document.documentElement.dataset.platform = window.tutti.platform
+  document.documentElement.dataset.client = window.tutti.client
   await initSettings()
   const session = new WorkspaceSession(snapshot)
   const params = new URLSearchParams(location.search)

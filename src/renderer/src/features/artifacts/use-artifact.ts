@@ -145,7 +145,7 @@ export function useArtifact(id: string, version: number | null) {
   useEffect(() => {
     let live = true
     let opened: string | null = null
-    window.kettu.artifacts.open(ref).then(
+    window.tutti.artifacts.open(ref).then(
       (result) => {
         if ('failed' in result) {
           if (live) {
@@ -159,7 +159,7 @@ export function useArtifact(id: string, version: number | null) {
           setUrl(result.url)
           setOpenError(null)
           markArtifactOpened(id)
-        } else void window.kettu.artifacts.close(result.url).catch(() => {})
+        } else void window.tutti.artifacts.close(result.url).catch(() => {})
       },
       (reason: unknown) => {
         console.error(`Could not open ${id}`, reason)
@@ -171,7 +171,7 @@ export function useArtifact(id: string, version: number | null) {
     )
     return () => {
       live = false
-      if (opened) void window.kettu.artifacts.close(opened).catch(() => {})
+      if (opened) void window.tutti.artifacts.close(opened).catch(() => {})
     }
   }, [id, ref, attempt])
 
@@ -272,7 +272,7 @@ export function useArtifact(id: string, version: number | null) {
   useEffect(() => {
     if (!url) return
     const origin = url.slice(0, -1)
-    return window.kettu.artifacts.onStopped((event) => {
+    return window.tutti.artifacts.onStopped((event) => {
       if (event.origin === origin) setStopped(true)
     })
   }, [url])

@@ -1,4 +1,4 @@
-// Lossless YAML AST engine for Kettu `format: 1` workflows.
+// Lossless YAML AST engine for Tutti `format: 1` workflows.
 // Every visual edit patches only the targeted YAML AST node via `yaml`'s `parseDocument`,
 // preserving comments, key order, `locales`, `when`, `tools`, `role`, parallel `to: [...]` arrays,
 // multi-outcomes, per-outcome `limit`, and cross-host `host`/`project` declarations.

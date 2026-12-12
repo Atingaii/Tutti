@@ -1,6 +1,6 @@
-// Kettu's own types for the Claude Agent SDK (src/agent-host/claude/sdk.ts), checked against an
-// installed SDK's declarations: the fields Kettu names that the SDK's types have nowhere. A few of
-// Kettu's are not in any published declaration, so a check compares the list for a new version
+// Tutti's own types for the Claude Agent SDK (src/agent-host/claude/sdk.ts), checked against an
+// installed SDK's declarations: the fields Tutti names that the SDK's types have nowhere. A few of
+// Tutti's are not in any published declaration, so a check compares the list for a new version
 // with the one for the oldest version in the catalog's range, and only what is new fails it.
 
 import { copyFile, writeFile } from 'node:fs/promises'
@@ -8,12 +8,12 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { ROOT } from './kettu.mjs'
 
-// Walks Kettu's types beside the SDK's, from the module's exports through objects, arrays,
-// promises, async iterables and functions' parameters and results. A member of one of Kettu's
+// Walks Tutti's types beside the SDK's, from the module's exports through objects, arrays,
+// promises, async iterables and functions' parameters and results. A member of one of Tutti's
 // unions tagged by `type` meets the SDK's members with the same tag, and is skipped when the SDK
-// has none there, as for image blocks in a reply. Node.js's own types are not Kettu's to check.
+// has none there, as for image blocks in a reply. Node.js's own types are not Tutti's to check.
 const FIELDS = `import type { ChildProcess } from 'node:child_process'
-import type * as Kettu from './kettu.mts'
+import type * as Tutti from './kettu.mts'
 
 type Sdk = typeof import('@anthropic-ai/claude-agent-sdk')
 
@@ -73,11 +73,11 @@ type Inner<T, S, P extends string, D extends number> = T extends unknown
     : Lacks<T, NonNullable<Matching<T, S>>, \`\${P}\${Label<T>}\`, D>
   : never
 
-export type Lacking = Lacks<Kettu.ClaudeSdk, Sdk, 'sdk', 10>
+export type Lacking = Lacks<Tutti.ClaudeSdk, Sdk, 'sdk', 10>
 `
 
 /**
- * The paths of the fields Kettu names that the SDK installed in `dir` declares nowhere, such as
+ * The paths of the fields Tutti names that the SDK installed in `dir` declares nowhere, such as
  * `sdk.query().initializationResult().claude_code_version`. Throws when the check itself does
  * not compile, as when the SDK no longer exports what it walks from.
  */
@@ -107,7 +107,7 @@ export async function lackingFields(dir) {
     .filter((d) => !d.file || own.has(path.resolve(d.file.fileName)))
     .map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))
   if (errors.length > 0)
-    throw new Error(`The SDK's types do not compile with Kettu's: ${errors.join('; ')}`)
+    throw new Error(`The SDK's types do not compile with Tutti's: ${errors.join('; ')}`)
   const file = program.getSourceFile(fields)
   const alias = file.statements.find(
     (statement) => ts.isTypeAliasDeclaration(statement) && statement.name.text === 'Lacking',

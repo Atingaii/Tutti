@@ -68,7 +68,7 @@ export function TitleBand() {
 export function TitleBandActions() {
   if (!hasBand) return null
   return (
-    <div className="kettu-band-actions">
+    <div className="tutti-band-actions">
       <WindowPinButton />
     </div>
   )

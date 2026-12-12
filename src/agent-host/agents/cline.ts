@@ -13,7 +13,7 @@ export const CLINE: AgentDefinition = {
     kind: 'package',
     package: 'cline',
     args: ['--acp'],
-    // Kettu keeps the installed version, so the CLI's own `npm update -g cline` on exit stays off.
+    // Tutti keeps the installed version, so the CLI's own `npm update -g cline` on exit stays off.
     env: { CLINE_NO_AUTO_UPDATE: '1' },
   },
   requiresNode: '>=22',

@@ -366,11 +366,11 @@ export interface SuggestionsDeps {
   }
   tools: {
     kept(): { mcp: readonly MarketServer[]; skills: readonly MarketSkill[] }
-    /** Whether a server Kettu keeps is signed in. */
+    /** Whether a server Tutti keeps is signed in. */
     connected(serverId: string): boolean
-    /** The Marketplace entry a workflow names a tool by; null when there is none Kettu installs. */
+    /** The Marketplace entry a workflow names a tool by; null when there is none Tutti installs. */
     resolve(kind: 'mcp' | 'skill', ref: string): Promise<SuggestedTool | null>
-    /** Installs one, or turns on the one Kettu keeps but has off. */
+    /** Installs one, or turns on the one Tutti keeps but has off. */
     install(tool: SuggestedTool): Promise<void>
   }
   tasks: {
@@ -651,9 +651,9 @@ export class WorkflowSuggestions {
     if (!listingId || !item || !item.version) {
       const why =
         catalog.status === 'signed_out'
-          ? ' This host is not signed in to the Kettu Marketplace.'
+          ? ' This host is not signed in to the Tutti Marketplace.'
           : catalog.status === 'unavailable'
-            ? ' The Kettu Marketplace is unavailable.'
+            ? ' The Tutti Marketplace is unavailable.'
             : ''
       throw new SuggestionRefused(
         'not_found',
@@ -726,7 +726,7 @@ export class WorkflowSuggestions {
       else {
         problems.push({
           at: 'tools',
-          message: `${kind === 'mcp' ? 'MCP server' : 'Skill'} "${ref}" is neither installed in Kettu nor one the Kettu Marketplace installs`,
+          message: `${kind === 'mcp' ? 'MCP server' : 'Skill'} "${ref}" is neither installed in Tutti nor one the Tutti Marketplace installs`,
         })
       }
     }

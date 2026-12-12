@@ -21,10 +21,10 @@ import {
   type ConfigSyncDomain,
   type SyncOptionalDomains,
 } from '@shared/config-sync'
-import type { KettuBuiltinGroup } from '@shared/kettu-builtin'
+import type { TuttiBuiltinGroup } from '@shared/tutti-builtin'
 import type { MarketServer, MarketSkill, McpRun, McpSpec, McpValue } from '@shared/marketplace'
 import type { McpProjects } from '@shared/mcp-insight'
-import type { InstalledKettuPlugin, PluginSettingValue } from '@shared/plugins'
+import type { InstalledTuttiPlugin, PluginSettingValue } from '@shared/plugins'
 import type {
   ModelPrice,
   ModelProvider,
@@ -332,7 +332,7 @@ export type PortableMcpItem =
   | {
       kind: 'kettu_builtin'
       off: HarnessId[]
-      disabledGroups: KettuBuiltinGroup[]
+      disabledGroups: TuttiBuiltinGroup[]
       disabledTools: string[]
     }
   | {
@@ -596,7 +596,7 @@ export interface LocalSyncInput {
   mcp?: {
     kettuBuiltin?: {
       off?: AgentId[]
-      disabledGroups?: KettuBuiltinGroup[]
+      disabledGroups?: TuttiBuiltinGroup[]
       disabledTools?: string[]
       external?: unknown
     }
@@ -604,7 +604,7 @@ export interface LocalSyncInput {
   }
   workflows?: LocalWorkflowInput[]
   commandsRoles?: LocalCommandRoleInput[]
-  plugins?: ReadonlyArray<InstalledKettuPlugin | HostSyncInstalledPlugin>
+  plugins?: ReadonlyArray<InstalledTuttiPlugin | HostSyncInstalledPlugin>
   optional?: {
     botPersonas?: LocalBotPersonaInput[]
     routines?: Routine[]
@@ -1064,7 +1064,7 @@ export function sanitizeCustomSkill(
 
 /** 导出便携插件条目：彻底排除本机开发目录插件与所有密钥设置项。 */
 export function sanitizePluginItem(
-  plugin: InstalledKettuPlugin | HostSyncInstalledPlugin,
+  plugin: InstalledTuttiPlugin | HostSyncInstalledPlugin,
 ): PortablePluginItem | null {
   if (plugin.development || plugin.source.kind === 'local') return null
 

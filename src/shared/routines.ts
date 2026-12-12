@@ -1,11 +1,11 @@
-// Routines: prompts that Kettu sends, each run a session of its own. See the routines design.
+// Routines: prompts that Tutti sends, each run a session of its own. See the routines design.
 
 import type { SessionSummary } from './agent-host'
 import { HARNESS_IDS, harnessOf } from './agents'
 import type { WorkflowPermissionMode } from './permission-modes'
 import type { AgentId, HarnessId, StopReason, TokenTotals } from './thread'
 
-/** Every harness Kettu supports can run routines. */
+/** Every harness Tutti supports can run routines. */
 export const ROUTINE_HARNESSES: readonly HarnessId[] = HARNESS_IDS
 
 /** Whether an agent's harness can execute routines. */

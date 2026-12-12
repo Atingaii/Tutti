@@ -50,7 +50,7 @@ function useSessionBot(sessionId: string, wanted: boolean): { name: string | nul
   return botId === null ? null : { name: name ?? known }
 }
 
-/** True when `entry` is a call to Kettu's `request_file_access` MCP tool. */
+/** True when `entry` is a call to Tutti's `request_file_access` MCP tool. */
 function isFileAccessTool(entry: ToolEntry): boolean {
   const calls = mcpCallsOf(entry.title)
   if (calls?.some((call) => call.server === KETTU_SERVER && call.tool === FILE_ACCESS_TOOL)) {

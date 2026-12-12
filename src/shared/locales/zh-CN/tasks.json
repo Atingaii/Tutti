@@ -139,7 +139,7 @@
     "harness": "{{agent}} 不能执行工作流步骤。",
     "model": "{{agent}} 不再列出固定时选的模型。",
     "effort": "{{agent}} 不再提供固定时选的推理强度。",
-    "no_kettu": "{{agent}} 没有 Kettu 的工具，步骤要用它上报。",
+    "no_kettu": "{{agent}} 没有 Tutti 的工具，步骤要用它上报。",
     "not_ready": "{{agent}} 还没准备好。",
     "tools": "它要用 {{tools}}，这台电脑上没装或已关掉。在市场里装好后重试。",
     "noAgent": "没有允许 Auto 选的智能体。到「设置 › 智能体」里打开一个，或者固定一个。",
@@ -480,6 +480,6 @@
     "minStepsToast": "工作流至少需要保留 1 个步骤",
     "savedToast": "已保存并批准「{{name}}」",
     "readOnlyPlugin": "该工作流由插件提供，保存将另存为你的自定义副本。",
-    "aiRewritePrompt": "请帮我基于下面这份 Kettu Workflow YAML 做如下修改，并用 create_workflow(keep: true) 输出新版供我保存：\n\n修改要求：{{instruction}}\n\n当前 YAML：\n```yaml\n{{yaml}}\n```"
+    "aiRewritePrompt": "请帮我基于下面这份 Tutti Workflow YAML 做如下修改，并用 create_workflow(keep: true) 输出新版供我保存：\n\n修改要求：{{instruction}}\n\n当前 YAML：\n```yaml\n{{yaml}}\n```"
   }
 }

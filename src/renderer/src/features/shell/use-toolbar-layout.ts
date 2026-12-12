@@ -116,7 +116,7 @@ export function useToolbarLayout(frame: RefObject<HTMLDivElement | null>): void 
       }
       if (source !== 'tools') cancelDeferredFold()
       const head = side.querySelector<HTMLElement>(':scope > .ui-as-side__head')
-      const acts = head?.querySelector<HTMLElement>('.kettu-side-head-actions') ?? null
+      const acts = head?.querySelector<HTMLElement>('.tutti-side-head-actions') ?? null
       const cache = widthCacheRef.current
 
       // Measure every currently visible button so widths always come from live layout.

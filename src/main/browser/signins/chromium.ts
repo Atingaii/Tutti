@@ -109,7 +109,7 @@ function select(db: DatabaseSync, withValues: boolean): string {
     : has.has('creation_utc')
       ? 'creation_utc'
       : '0'
-  // A partitioned cookie belongs to the site it was embedded in, which Kettu cannot set.
+  // A partitioned cookie belongs to the site it was embedded in, which Tutti cannot set.
   const partitioned = has.has('top_frame_site_key') ? "top_frame_site_key != ''" : '0'
   return `SELECT host_key, name, ${withValues ? 'value, encrypted_value' : "'' AS value"}, path,
     expires_utc / 1000000 - ${WINDOWS_EPOCH_OFFSET} AS expires, ${persistent} AS persistent,

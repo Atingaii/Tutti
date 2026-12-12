@@ -28,7 +28,7 @@ function same(a: Pick<Ask, 'requestId' | 'hostId'>, b: Pick<Ask, 'requestId' | '
 }
 
 /**
- * What an artifact's page asks to use, asked by Kettu outside the page: the host's question for
+ * What an artifact's page asks to use, asked by Tutti outside the page: the host's question for
  * an artifact this window shows, one at a time. Another window or device answering it first, or
  * the artifact closing, takes it away.
  */

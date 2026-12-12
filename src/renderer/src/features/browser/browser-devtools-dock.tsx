@@ -59,7 +59,7 @@ export function BrowserDevToolsDock({
   // Hydrate captured console errors for the selected tab when the dock mounts or tab switches.
   useEffect(() => {
     let live = true
-    void window.kettu.browser
+    void window.tutti.browser
       .consoleErrors(sessionId)
       .then((items) => {
         if (!live) return
@@ -102,7 +102,7 @@ export function BrowserDevToolsDock({
   // Clear docked DevTools bounds in main when the dock unmounts.
   useEffect(
     () => () => {
-      void window.kettu.browser.setDevToolsBounds(sessionId, null).catch(() => {})
+      void window.tutti.browser.setDevToolsBounds(sessionId, null).catch(() => {})
     },
     [sessionId],
   )
@@ -142,7 +142,7 @@ export function BrowserDevToolsDock({
   )
 
   const clearErrors = useCallback(() => {
-    void window.kettu.browser.clearConsoleErrors(sessionId).catch(() => {})
+    void window.tutti.browser.clearConsoleErrors(sessionId).catch(() => {})
   }, [sessionId])
 
   const showErrorList = errors.length > 0 && errorsExpanded

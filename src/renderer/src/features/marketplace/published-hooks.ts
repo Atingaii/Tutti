@@ -38,7 +38,7 @@ export function usePublishedIcon(id: string | null | undefined): string | null {
 }
 
 /**
- * Whether the host's Kettu account shows the Published tab: signed in with Kettu's services on.
+ * Whether the host's Tutti account shows the Published tab: signed in with Tutti's services on.
  * Asked once the page shows; the host says when it changes.
  */
 export function useShowsPublished(): boolean {
@@ -63,7 +63,7 @@ export function usePickFolder(): () => Promise<string | null> {
 }
 
 /**
- * Turns a closed listing's files into a Kettu plugin written to a folder of its own, which is handed
+ * Turns a closed listing's files into a Tutti plugin written to a folder of its own, which is handed
  * on to be checked and published; `converting` while the files are fetched and converted.
  */
 export function useConvertListing(onConverted: (choice: FolderChoice) => void): {

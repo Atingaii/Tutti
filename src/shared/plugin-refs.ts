@@ -1,6 +1,6 @@
 // What plugins add to the places that name things: the composer's `@` menu, where a plugin gives
 // a source of items to mention, and the links in replies, where a plugin says which addresses it
-// knows and gives the card each one shows. A plugin's script only gives data; Kettu draws it.
+// knows and gives the card each one shows. A plugin's script only gives data; Tutti draws it.
 
 import { domainCovers, isPluginPermission, networkDomain } from './plugins'
 import type {
@@ -131,7 +131,7 @@ export interface PluginRefSource {
   icon: string | null
   mentions: PluginMentionDecl[]
   links: PluginLinkDecl[]
-  /** The names the plugin's tools have on Kettu's MCP service; absent from an older host. */
+  /** The names the plugin's tools have on Tutti's MCP service; absent from an older host. */
   tools?: string[]
   /** Changes when the plugin's package, enabled state or settings change; absent from an older host. */
   revision?: string

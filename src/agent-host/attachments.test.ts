@@ -12,7 +12,7 @@ describe('Attachments.addFolder', () => {
   })
 
   async function makeStore() {
-    const root = await mkdtemp(path.join(os.tmpdir(), 'kettu-attachments-'))
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tutti-attachments-'))
     dirs.push(root)
     const store = new Attachments({
       userDataPath: path.join(root, 'user-data'),
@@ -219,7 +219,7 @@ describe('Attachments.addFile', () => {
   })
 
   async function makeStore() {
-    const root = await mkdtemp(path.join(os.tmpdir(), 'kettu-attachments-file-'))
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tutti-attachments-file-'))
     dirs.push(root)
     const store = new Attachments({
       userDataPath: path.join(root, 'user-data'),

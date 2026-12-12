@@ -62,7 +62,7 @@ function imageCount(record: TranscriptRecord): number {
   return content.filter((block: { type?: unknown }) => block?.type === 'image').length
 }
 
-/** 提取剥离 Kettu 前置指令与 Claude 合成标签后的用户文本块。 */
+/** 提取剥离 Tutti 前置指令与 Claude 合成标签后的用户文本块。 */
 function userTexts(record: TranscriptRecord): string[] {
   const content = contentOf(record)
   const rawBlocks =
@@ -161,7 +161,7 @@ export function forkedFromSessions(records: readonly TranscriptRecord[]): string
 /**
  * The uuid a fork of the session ends at for an edit from the prompt `point` names: the record
  * before the prompt, past any local command; null when nothing came before it. The prompt is the
- * one with the uuid Kettu sent, or one a fork copied from it, else the nth with its text (or nth
+ * one with the uuid Tutti sent, or one a fork copied from it, else the nth with its text (or nth
  * prompt overall for image-only / non-text prompts).
  */
 export function rewindCut(

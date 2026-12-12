@@ -80,7 +80,7 @@ export function useMemoryEntries(scope: MemoryScope | null): MemoryRead<MemoryEn
   )
 }
 
-/** What the agents' own memories hold that Kettu's has not imported, read while `on`. */
+/** What the agents' own memories hold that Tutti's has not imported, read while `on`. */
 export function useImportScan(on: boolean): MemoryRead<MemoryImportScan> {
   const { request } = useHostScope()
   return useMemoryRead(on ? 'import' : null, () => request('memory.importScan', undefined))

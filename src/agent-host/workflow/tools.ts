@@ -1,6 +1,6 @@
-// The workflow tools of Kettu's MCP server. An ordinary session's agent lists workflows, suggests one for
+// The workflow tools of Tutti's MCP server. An ordinary session's agent lists workflows, suggests one for
 // the user to start and writes new ones for the user to approve; a step's agent reports its step
-// and picks who does the next ones. Kettu checks every call; the agents never move a task.
+// and picks who does the next ones. Tutti checks every call; the agents never move a task.
 
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js'
 import {
@@ -85,7 +85,7 @@ export const WORKFLOW_TOOLS: Tool[] = [
     name: LIST_WORKFLOWS_TOOL,
     title: 'List workflows',
     description:
-      "Lists usable workflows in the user's library and public workflows in the Kettu Marketplace. " +
+      "Lists usable workflows in the user's library and public workflows in the Tutti Marketplace. " +
       'Use it to find a workflow for work that needs stages or spans several platforms or modules.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
@@ -98,8 +98,8 @@ export const WORKFLOW_TOOLS: Tool[] = [
     title: 'Suggest a workflow',
     description:
       'Suggests running the requirement as a task through a workflow: one list_workflows gave, ' +
-      "from the user's library or the Kettu Marketplace, or one you wrote for it with " +
-      'create_workflow. Kettu shows the user a card with its flowchart; Start adds the workflow ' +
+      "from the user's library or the Tutti Marketplace, or one you wrote for it with " +
+      'create_workflow. Tutti shows the user a card with its flowchart; Start adds the workflow ' +
       'and the tools it names and starts the task, and nothing starts before it. Issuing a new ' +
       'suggestion automatically invalidates any previous unstarted suggestion cards in this ' +
       'session so stale cards cannot be started by mistake. Suggest only for work that is large ' +
@@ -121,7 +121,7 @@ export const WORKFLOW_TOOLS: Tool[] = [
         title: {
           type: 'string',
           maxLength: TASK_TITLE_CHARS,
-          description: 'A short name. If omitted, Kettu titles the task when it starts.',
+          description: 'A short name. If omitted, Tutti titles the task when it starts.',
         },
         pace: {
           type: 'string',
@@ -169,7 +169,7 @@ export const WORKFLOW_TOOLS: Tool[] = [
     name: CREATE_WORKFLOW_TOOL,
     title: 'Write a workflow',
     description:
-      'Writes a workflow as YAML. By default it is for the requirement at hand: Kettu keeps it ' +
+      'Writes a workflow as YAML. By default it is for the requirement at hand: Tutti keeps it ' +
       "outside the user's library and gives its id for suggest_workflow. With keep, when the user " +
       'asked for a workflow to keep, the user sees a card that saves it to their library. A file ' +
       'with problems is refused with each problem and where it is; fix them and call again. ' +
@@ -180,10 +180,10 @@ export const WORKFLOW_TOOLS: Tool[] = [
       '(agent or you), `hand_in` (document, outcome or note), `outcomes` (each a `name` with `to` ' +
       'naming one step, several steps to run at once, or `end: done` / `end: dropped`), and ' +
       'optionally `you_review`, `interactive` (boolean, default false; set true when the step ' +
-      "needs normal multi-turn conversation with the user before finishing), `hint`, `review_of`, `role` (a role of Kettu's, whose " +
+      "needs normal multi-turn conversation with the user before finishing), `hint`, `review_of`, `role` (a role of Tutti's, whose " +
       "instructions the step's session is given), `host` (a paired host name or id to run the " +
       'step on, plus optional `project` for its folder or project name) and `tools`: `mcp` and ' +
-      '`skills`, each a name Kettu has installed or a Marketplace entry that Start installs (an ' +
+      '`skills`, each a name Tutti has installed or a Marketplace entry that Start installs (an ' +
       'MCP Registry server name, a skills catalog id such as owner/repo:name, or kettu:<listing>). ' +
       'Never name an agent, harness or model.',
     inputSchema: {
@@ -204,8 +204,8 @@ export const WORKFLOW_TOOLS: Tool[] = [
     name: REPORT_TOOL,
     title: 'Report the step',
     description:
-      'Reports that your workflow step is done, with one of its outcomes and what it hands in. Kettu ' +
-      'checks the report and refuses it with what to fix; when it is accepted, Kettu moves the ' +
+      'Reports that your workflow step is done, with one of its outcomes and what it hands in. Tutti ' +
+      'checks the report and refuses it with what to fix; when it is accepted, Tutti moves the ' +
       'task. When the result asks you to pick who does the next steps, call pick_step_agents.',
     inputSchema: {
       type: 'object',
@@ -228,7 +228,7 @@ export const WORKFLOW_TOOLS: Tool[] = [
             'What the step made for the user beyond its document, which the task lists when it ' +
             'ends: a file, such as an installer, by its path, absolute or from your folder, or a ' +
             "link to where the work went, such as a store's build page. Leave out pull requests " +
-            'and documents, which Kettu lists by itself.',
+            'and documents, which Tutti lists by itself.',
           items: {
             type: 'object',
             properties: {
@@ -268,12 +268,12 @@ export const WORKFLOW_TOOLS: Tool[] = [
       'Picks the agent, model and effort for each step your report listed, from the facts it ' +
       "gave: the user's task prompt complexity, what each step and its hint need (a role's " +
       "suggestions are only hints), the task's inherited main-session model and effort, the " +
-      "agents you may pick with their models, efforts and plan limits, Kettu's notes on the " +
+      "agents you may pick with their models, efforts and plan limits, Tutti's notes on the " +
       'models and who did the step before. Infer whether a step needs a faster or stronger model ' +
       'directly from the user prompt and step hint. Omit model and effort (or pass null) to ' +
       'inherit the main session model and effort when offered by the chosen agent, or fall back to ' +
       'its configured/default model; only pass model or effort to override them for that step. ' +
-      'Give a one-line reason for each. Kettu checks that each pick can run, never whether it is ' +
+      'Give a one-line reason for each. Tutti checks that each pick can run, never whether it is ' +
       'a good one; a refused pick says why.',
     inputSchema: {
       type: 'object',
@@ -367,7 +367,7 @@ export interface WorkflowToolsDeps {
   pick(sessionId: string, picks: PickInput[]): Promise<PickResult>
   /** The session works for a workflow step. */
   isStep(sessionId: string): boolean
-  /** The agent of a session Kettu has. */
+  /** The agent of a session Tutti has. */
   agentOf(sessionId: string): AgentId | null
   /** Workflow 功能总开关（#2853）；未提供时默认开启。 */
   enabled?(): boolean
@@ -720,9 +720,9 @@ export class WorkflowTools {
     const listed = { library, marketplace, marketplace_status: status }
     const why =
       status === 'signed_out'
-        ? 'Sign in to the Kettu Marketplace on this host to list its workflows.'
+        ? 'Sign in to the Tutti Marketplace on this host to list its workflows.'
         : status === 'unavailable'
-          ? 'The Kettu Marketplace workflow catalog is unavailable.'
+          ? 'The Tutti Marketplace workflow catalog is unavailable.'
           : ''
     return result(why ? `${why}\n${JSON.stringify(listed)}` : JSON.stringify(listed), listed)
   }
@@ -767,7 +767,7 @@ export class WorkflowTools {
     const suggestionId = text(o, 'suggestion_id', ID_CHARS, false)?.trim() || null
     const reason = text(o, 'reason', PICK_REASON_CHARS, false)?.trim() || null
     if (!this.deps.agentOf(sessionId)) {
-      throw new WorkflowToolError('not_found', 'Kettu does not have this session.')
+      throw new WorkflowToolError('not_found', 'Tutti does not have this session.')
     }
     if (suggestionId !== null) {
       const card = await this.deps.suggestions.revoke(suggestionId, 'agent', {
@@ -800,7 +800,7 @@ export class WorkflowTools {
       throw new WorkflowToolError('invalid', 'keep must be true or false.')
     }
     if (!this.deps.agentOf(sessionId)) {
-      throw new WorkflowToolError('not_found', 'Kettu does not have this session.')
+      throw new WorkflowToolError('not_found', 'Tutti does not have this session.')
     }
     const refused = (problems: WorkflowProblem[]) => {
       const lines = problems.map((p) => `- ${p.at ? `${p.at}: ` : ''}${p.message}`)
@@ -864,7 +864,7 @@ export class WorkflowTools {
             ? `\nCall ${PICK_TOOL} for: ${answer.next.steps.join(', ')}.`
             : ''
       return result(
-        `Kettu refused the report:\n${checksText(answer.checks)}${hint}`,
+        `Tutti refused the report:\n${checksText(answer.checks)}${hint}`,
         structured,
         true,
       )
@@ -887,7 +887,7 @@ export class WorkflowTools {
           'Report accepted, but this arrow back was taken as often as it may be; the task waits for the user. You are done for now.'
         break
       default:
-        message = 'Report accepted. Kettu moves the task on; you are done.'
+        message = 'Report accepted. Tutti moves the task on; you are done.'
     }
     return result(message, structured)
   }
@@ -924,7 +924,7 @@ export class WorkflowTools {
       .join('\n')
     if (answer.next.kind === 'stuck') {
       return result(
-        `Kettu refused the picks too often; the task waits for the user.\n${refused}`,
+        `Tutti refused the picks too often; the task waits for the user.\n${refused}`,
         structured,
         true,
       )
@@ -935,6 +935,6 @@ export class WorkflowTools {
     if (answer.next.kind === 'pick') {
       return result(`Picked. Still to pick: ${answer.next.steps.join(', ')}.`, structured)
     }
-    return result('Picked. Kettu moves the task on; you are done.', structured)
+    return result('Picked. Tutti moves the task on; you are done.', structured)
   }
 }

@@ -120,8 +120,8 @@ function calibrateBucketTokens(
 }
 
 /**
- * 将 Antigravity `gen_metadata` 中的官方上下文构成映射为 Kettu 的 `ContextBreakdown`。
- * 分类名与 Kettu `context-bar.ts` 对齐，可直接复用多色进度条与分类明细面板。
+ * 将 Antigravity `gen_metadata` 中的官方上下文构成映射为 Tutti 的 `ContextBreakdown`。
+ * 分类名与 Tutti `context-bar.ts` 对齐，可直接复用多色进度条与分类明细面板。
  */
 export function mapAgyContextBreakdown(
   gen: AgyProtoGenMetadata,
@@ -771,7 +771,7 @@ async function probeHttpMcpTools(
       params: {
         protocolVersion: '2025-03-26',
         capabilities: {},
-        clientInfo: { name: 'Kettu', version: '1.0.0' },
+        clientInfo: { name: 'Tutti', version: '1.0.0' },
       },
     })
     const listed = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })

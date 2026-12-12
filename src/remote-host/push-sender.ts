@@ -237,7 +237,7 @@ export class PushSender {
       if (!this.signedOutLogged) {
         this.options.log(
           'info',
-          'Not signed in to a Kettu account, so devices get no notifications',
+          'Not signed in to a Tutti account, so devices get no notifications',
         )
         this.signedOutLogged = true
       }

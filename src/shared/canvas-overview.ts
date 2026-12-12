@@ -1,4 +1,4 @@
-// The entry page of a canvas document where Kettu's editor is not there to draw it: published,
+// The entry page of a canvas document where Tutti's editor is not there to draw it: published,
 // exported or opened in a browser. It shows the canvases read-only, each page live in a frame of
 // its own file, panned and zoomed as in the editor; a page opens alone when clicked.
 
@@ -319,7 +319,7 @@ const SCRIPT = `
 
 const GENERATOR = '<meta name="generator" content="kettu-canvas-overview">'
 
-/** Whether an HTML file is an overview Kettu wrote, which a canvas brought back in leaves out. */
+/** Whether an HTML file is an overview Tutti wrote, which a canvas brought back in leaves out. */
 export function isCanvasOverview(html: string): boolean {
   return html.includes(GENERATOR)
 }

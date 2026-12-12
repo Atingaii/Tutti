@@ -322,7 +322,7 @@ describe('what a call shows before its result', () => {
   })
 })
 
-describe("Kettu's own tools", () => {
+describe("Tutti's own tools", () => {
   const call = (id: string, name: string, isError = false): unknown[] => [
     { type: 'tool_execution_start', toolCallId: id, toolName: name, args: { title: 't' } },
     {
@@ -454,7 +454,7 @@ describe('other events', () => {
 })
 
 describe('the usage', () => {
-  it("keeps a reply's cached input out of its input, as Kettu's totals do", () => {
+  it("keeps a reply's cached input out of its input, as Tutti's totals do", () => {
     expect(
       tokenTotals({
         input: 100,
@@ -751,7 +751,7 @@ describe('a replay of stored entries', () => {
     expect(activeBranch(tree, 'gone')).toEqual([])
   })
 
-  it('shows a prompt as it was typed: without what Kettu sent ahead, a skill as its command', () => {
+  it('shows a prompt as it was typed: without what Tutti sent ahead, a skill as its command', () => {
     const prompt = (text: string): PiEntry => ({
       type: 'message',
       id: 'u',
@@ -759,15 +759,15 @@ describe('a replay of stored entries', () => {
       message: { role: 'user', content: [{ type: 'text', text }] },
     })
     const ahead =
-      '<kettu-guide>\nUse Kettu.\n</kettu-guide>\n\n<kettu-memory>\nNone.\n</kettu-memory>\n\nFix it'
+      '<kettu-guide>\nUse Tutti.\n</kettu-guide>\n\n<kettu-memory>\nNone.\n</kettu-memory>\n\nFix it'
     expect(run([prompt(ahead)], { replaying: true }).entries).toMatchObject([
       { kind: 'user', content: [{ type: 'text', text: 'Fix it' }] },
     ])
     const botAhead = [
-      '<kettu-guide>\nUse Kettu.\n</kettu-guide>',
+      '<kettu-guide>\nUse Tutti.\n</kettu-guide>',
       '<kettu-role name="Dev">\nFocus.\n</kettu-role>',
       '<kettu-workspace>\n- kettu: /repo\n</kettu-workspace>',
-      '<kettu-bot-context>\nYou are Kettu Bot.\n</kettu-bot-context>',
+      '<kettu-bot-context>\nYou are Tutti Bot.\n</kettu-bot-context>',
       'Check status',
     ].join('\n\n')
     expect(run([prompt(botAhead)], { replaying: true }).entries).toMatchObject([
@@ -780,13 +780,13 @@ describe('a replay of stored entries', () => {
             type: 'session_info',
             id: 'n1',
             parentId: null,
-            name: '<kettu-bot-context>\nYou are Kettu Bot…',
+            name: '<kettu-bot-context>\nYou are Tutti Bot…',
           },
           {
             type: 'session_info',
             id: 'n2',
             parentId: 'n1',
-            name: '<kettu-bot-context>\nYou are Kettu Bot.\n</kettu-bot-context>\n\nStatus review',
+            name: '<kettu-bot-context>\nYou are Tutti Bot.\n</kettu-bot-context>\n\nStatus review',
           },
         ],
         { replaying: true },

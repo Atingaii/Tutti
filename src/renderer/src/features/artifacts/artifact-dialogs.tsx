@@ -245,7 +245,7 @@ function SaveToProjectForm({
 /**
  * Asks before a version replaces the Office file the artifact was opened from, saying what of the
  * file does not survive the trip; the user may stop being asked for this file. A file changed
- * outside Kettu since it was opened or last written is replaced only once the user says so.
+ * outside Tutti since it was opened or last written is replaced only once the user says so.
  */
 function SaveBackForm({ dialog }: { dialog: Extract<ArtifactDialog, { kind: 'saveBack' }> }) {
   const { t } = useTranslation(['artifacts', 'common'])

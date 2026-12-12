@@ -27,7 +27,7 @@ const TERMINAL_RUN_NAME = `${OWN_PREFIX}terminal_run`
 const LAZY_MCP_TOOL = 'call_mcp_tool'
 const AGY_MCP_ORIGIN = Symbol('agyMcpOrigin')
 
-/** 经 agy `call_mcp_tool` 或 Kettu 网关解包后的精确 MCP 来源（按 server 严格隔离）。 */
+/** 经 agy `call_mcp_tool` 或 Tutti 网关解包后的精确 MCP 来源（按 server 严格隔离）。 */
 export interface AgyMcpOrigin {
   readonly server: string
   readonly tool: string
@@ -85,9 +85,9 @@ export interface AgyAutoAllow {
   readonly always: ReadonlySet<string>
   /** 仅在 Auto 权限模式下自动放行的扁平工具名（兼容旧版直调）。 */
   readonly onAuto: ReadonlySet<string>
-  /** 按 MCP 服务器名严格隔离的自动放行名单，杜绝第三方下划线服务器名伪造 Kettu 工具。 */
+  /** 按 MCP 服务器名严格隔离的自动放行名单，杜绝第三方下划线服务器名伪造 Tutti 工具。 */
   readonly byServer: ReadonlyMap<string, AgyServerAutoAllow>
-  /** 当前会话是否挂载了 Kettu 内置 MCP 服务（用于限定安全命令动态判定范围）。 */
+  /** 当前会话是否挂载了 Tutti 内置 MCP 服务（用于限定安全命令动态判定范围）。 */
   readonly hasKettu: boolean
 }
 
@@ -119,7 +119,7 @@ export function agyAutoAllowed(servers: readonly McpServer[] | undefined): AgyAu
   return { always, onAuto, byServer, hasKettu }
 }
 
-/** 判断工具调用是否属于 Kettu 内置 MCP 服务（已解包时严格核验 server === 'kettu'）。 */
+/** 判断工具调用是否属于 Tutti 内置 MCP 服务（已解包时严格核验 server === 'kettu'）。 */
 export function isAgyOwnKettuTool(update: acp.ToolCallUpdate): boolean {
   const origin = agyMcpOrigin(update)
   if (origin) return origin.server === SERVICE_NAME
@@ -127,7 +127,7 @@ export function isAgyOwnKettuTool(update: acp.ToolCallUpdate): boolean {
   return name !== null && name.startsWith(OWN_PREFIX)
 }
 
-/** 返回 Kettu 内置 MCP 工具名；第三方服务器或伪造名一律返回 null。 */
+/** 返回 Tutti 内置 MCP 工具名；第三方服务器或伪造名一律返回 null。 */
 export function agyOwnKettuToolName(update: acp.ToolCallUpdate): string | null {
   const origin = agyMcpOrigin(update)
   if (origin) return origin.server === SERVICE_NAME ? origin.tool : null
@@ -163,7 +163,7 @@ export function isAgyMcpAutoAllowed(
   return name !== null && allowed.onAuto.has(name)
 }
 
-/** 判断当前会话白名单是否允许 Kettu 网关免确认查询工具说明。 */
+/** 判断当前会话白名单是否允许 Tutti 网关免确认查询工具说明。 */
 export function allowsKettuGatewayLookup(allowed: AgyAutoAllow | undefined): boolean {
   if (!allowed) return false
   return (
@@ -172,7 +172,7 @@ export function allowsKettuGatewayLookup(allowed: AgyAutoAllow | undefined): boo
   )
 }
 
-/** 判断调用是否仅为 Kettu 网关的工具说明查询（不含 `arguments`，不执行任何实际操作）。 */
+/** 判断调用是否仅为 Tutti 网关的工具说明查询（不含 `arguments`，不执行任何实际操作）。 */
 export function isAgyGatewayDescribeOnly(toolCall: acp.ToolCallUpdate): boolean {
   if (agyOwnKettuToolName(toolCall) !== GATEWAY_TOOL) return false
   const input = toolInput(toolCall)
@@ -258,8 +258,8 @@ function restoreRemembered<T extends acp.ToolCallUpdate>(
 }
 
 /**
- * 将 Kettu 网关调用（`mcp_kettu_call_kettu_tool`）解包为实际执行的目标工具：
- * - 严格要求来源是真正的 Kettu 网关，绝不允许第三方服务器伪造进入；
+ * 将 Tutti 网关调用（`mcp_kettu_call_kettu_tool`）解包为实际执行的目标工具：
+ * - 严格要求来源是真正的 Tutti 网关，绝不允许第三方服务器伪造进入；
  * - 若网关参数指定了第三方 `server`（非 `kettu`），按第三方 server 精确标记来源并隔离权限；
  * - 省略 `arguments` 时视为仅查询工具说明，保持网关调用原样。
  */
@@ -383,8 +383,8 @@ function isSafeTerminalRun(toolCall: acp.ToolCallUpdate, shell: Shell): boolean 
 
 /**
  * 判断 agy 的 MCP 工具调用是否可直接回复 allow_once：
- * - 命中全模式白名单或仅查询 Kettu 网关工具说明时直接放行；
- * - 处于 Auto 权限模式时，额外放行可回滚的 Kettu 内置工具与通过安全检查的 terminal_run；
+ * - 命中全模式白名单或仅查询 Tutti 网关工具说明时直接放行；
+ * - 处于 Auto 权限模式时，额外放行可回滚的 Tutti 内置工具与通过安全检查的 terminal_run；
  * - 不可逆操作（删除、危险命令、桌面操控、第三方外部 MCP 等）返回 null 交由用户确认。
  */
 export function agyAllowOnce(
@@ -500,7 +500,7 @@ function mcpRawOutputText(raw: unknown): string | null {
   return null
 }
 
-/** Whether a read update targets at least one media file that Kettu's tool card renders directly. */
+/** Whether a read update targets at least one media file that Tutti's tool card renders directly. */
 function readsMediaFile(
   update: acp.ToolCallUpdate,
   input: Record<string, unknown> | null,

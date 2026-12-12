@@ -31,7 +31,7 @@ export interface SwarmMember {
   name: string
   /** 底层 Harness 的原始会话 ID（例如 Antigravity 的 `conversation_id`）。 */
   conversationId: string
-  /** 映射到 Kettu 内部的会话 ID（当该子代理已被 Kettu 发现并登记时存在）。 */
+  /** 映射到 Tutti 内部的会话 ID（当该子代理已被 Tutti 发现并登记时存在）。 */
   sessionId?: string
   /** 成员角色。 */
   role: SwarmMemberRole
@@ -147,7 +147,7 @@ export interface SwarmBadgeSummary {
 
 /** 挂载在 Worker 子代理 `SubagentInfo.swarmMember` 上的 Swarm 归属元数据。 */
 export interface SwarmMemberInfo {
-  /** 所属根 Coordinator 的 Kettu 会话 ID（供前端跨 Worker 常驻跟随读取根快照）。 */
+  /** 所属根 Coordinator 的 Tutti 会话 ID（供前端跨 Worker 常驻跟随读取根快照）。 */
   coordinatorSessionId: string
   /** 成员在消息板上的名称。 */
   name: string
@@ -159,7 +159,7 @@ export interface SwarmMemberInfo {
   workspaceMode: SwarmWorkspaceMode
   /** 是否已被 Coordinator 移除。 */
   killed: boolean
-  /** 是否允许用户在 Kettu 中直接向该 Worker 发起私信（未移除时为 true）。 */
+  /** 是否允许用户在 Tutti 中直接向该 Worker 发起私信（未移除时为 true）。 */
   directPromptable: boolean
 }
 

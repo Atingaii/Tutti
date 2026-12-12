@@ -45,7 +45,7 @@ export interface AddRepositoryRequest {
 
 /**
  * What removing a worktree does to its branch: keeps it, deletes it once merged, or discards it
- * whatever it holds, for a branch Kettu made for work the user threw away.
+ * whatever it holds, for a branch Tutti made for work the user threw away.
  */
 export type WorktreeBranchRemoval = 'keep' | 'delete' | 'discard'
 

@@ -60,7 +60,7 @@ let pollConsumers = 0
 function syncHostPolling(active: boolean): void {
   const method = active ? 'devices.watchList' : 'devices.unwatchList'
   // 忽略旧版远端宿主可能返回的 unknown_method，避免界面打开报错。
-  void window.kettu.devices.request(method, {}).catch(() => undefined)
+  void window.tutti.devices.request(method, {}).catch(() => undefined)
 }
 
 /** 持有设备列表按需轮询引用；首个观察者接入时保留上次列表并立即刷新，全部离开后停止轮询。 */
@@ -89,8 +89,8 @@ export function useDevicePolling(active = true): void {
 export async function loadDevices(): Promise<void> {
   try {
     const [environment, devices] = await Promise.all([
-      window.kettu.devices.request('devices.environment', {}),
-      window.kettu.devices.request('devices.list', {}),
+      window.tutti.devices.request('devices.environment', {}),
+      window.tutti.devices.request('devices.list', {}),
     ])
     useDevicesStore.setState({ environment, devices, loaded: true, error: null })
   } catch (error) {
@@ -109,7 +109,7 @@ export async function openDevice(sessionId: string, deviceId: string): Promise<v
     error: null,
   }))
   try {
-    const info = await window.kettu.devices.request('devices.open', { deviceId, sessionId })
+    const info = await window.tutti.devices.request('devices.open', { deviceId, sessionId })
     useDevicesStore.setState((s) => ({ selected: { ...s.selected, [sessionId]: info.id } }))
   } catch (error) {
     // The user closed it themselves while it booted.
@@ -130,7 +130,7 @@ export async function closeDevice(
   shutdown = false,
 ): Promise<void> {
   try {
-    await window.kettu.devices.request('devices.close', { deviceId, sessionId, shutdown })
+    await window.tutti.devices.request('devices.close', { deviceId, sessionId, shutdown })
   } catch (error) {
     toast(errorMessage(error))
   }
@@ -139,7 +139,7 @@ export async function closeDevice(
 /** Takes a device another session holds into this one. */
 export async function moveDevice(sessionId: string, deviceId: string): Promise<void> {
   try {
-    const info = await window.kettu.devices.request('devices.move', { deviceId, sessionId })
+    const info = await window.tutti.devices.request('devices.move', { deviceId, sessionId })
     useDevicesStore.setState((s) => ({ selected: { ...s.selected, [sessionId]: info.id } }))
   } catch (error) {
     toast(refusal(error))
@@ -152,7 +152,7 @@ export function controlDevice(
   deviceId: string,
   sessionId: string,
 ): void {
-  void window.kettu.devices
+  void window.tutti.devices
     .request(method, { deviceId, sessionId })
     .catch((error: unknown) => toast(errorMessage(error)))
 }
@@ -160,7 +160,7 @@ export function controlDevice(
 /** Shuts a simulator or emulator down; its tab stays, to start it again. */
 export async function shutDownDevice(sessionId: string, deviceId: string): Promise<void> {
   try {
-    await window.kettu.devices.request('devices.shutdown', { deviceId, sessionId })
+    await window.tutti.devices.request('devices.shutdown', { deviceId, sessionId })
   } catch (error) {
     toast(errorMessage(error))
   }
@@ -193,7 +193,7 @@ export function seenDevices(sessionId: string): void {
  * when that panel shows nothing else; one showing another pane keeps it, and the toggle gets a dot.
  */
 export function initDevices(): void {
-  window.kettu.devices.onEvent((event) => {
+  window.tutti.devices.onEvent((event) => {
     if (event.type === 'devices.changed') {
       useDevicesStore.setState({ devices: event.devices, loaded: true })
     }
@@ -212,11 +212,11 @@ export function initDevices(): void {
       useDevicesStore.setState((s) => ({ unseen: { ...s.unseen, [sessionId]: true } }))
     }
   }
-  window.kettu.devices.onOpened(opened)
-  window.kettu.devices.onEvent((event) => {
+  window.tutti.devices.onOpened(opened)
+  window.tutti.devices.onEvent((event) => {
     if (event.type === 'device.opened' && isWeb) opened(event)
   })
-  window.kettu.devices.onConnection((state) => {
+  window.tutti.devices.onConnection((state) => {
     if (state !== 'connected') return
     if (pollConsumers > 0) {
       syncHostPolling(true)

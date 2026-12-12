@@ -15,7 +15,7 @@ export interface FixAction {
 }
 
 /**
- * Whether the agent cannot run because of its harness: it is missing something, Kettu's copy is
+ * Whether the agent cannot run because of its harness: it is missing something, Tutti's copy is
  * not installed, or it failed.
  */
 export function harnessAtFault(status: AgentStatus | undefined): status is AgentStatus {
@@ -71,7 +71,7 @@ export function fixAction(
         run:
           hostId === null
             ? () =>
-                void window.kettu.dialogs
+                void window.tutti.dialogs
                   .chooseAgentBinary(status.harnessId)
                   .catch((error: unknown) =>
                     console.warn(`Could not choose a program: ${errorMessage(error)}`),

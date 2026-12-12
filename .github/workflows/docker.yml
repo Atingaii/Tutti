@@ -1,6 +1,6 @@
 name: Docker
 
-# Publishes the daemon's image to GitHub's container registry, ghcr.io/kettuai/kettu, from the
+# Publishes the daemon's image to GitHub's container registry, ghcr.io/atingaii/tutti, from the
 # daemon packages of a release once it is published, so a draft release pushes nothing. Run it by
 # hand with a version to publish the image of an earlier release again, or after a failure.
 on:
@@ -56,15 +56,15 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ghcr.io/kettuai/kettu
+          images: ghcr.io/atingaii/tutti
           flavor: latest=false
           tags: |
             type=raw,value=${{ steps.version.outputs.version }}
             type=raw,value=${{ steps.version.outputs.minor }}
             type=raw,value=latest,enable=${{ steps.version.outputs.latest }}
           labels: |
-            org.opencontainers.image.title=Kettu daemon
-            org.opencontainers.image.description=Kettu's daemon: run your agents on this machine and reach them from Kettu on any device
+            org.opencontainers.image.title=Tutti daemon
+            org.opencontainers.image.description=Tutti's daemon: run your agents on this machine and reach them from Tutti on any device
             org.opencontainers.image.licenses=AGPL-3.0-only
       # The arm64 image builds under emulation, and only its package comes from the release.
       - uses: docker/setup-qemu-action@v4

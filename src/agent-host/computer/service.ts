@@ -73,7 +73,7 @@ export interface ComputerUseDeps {
   platform: Platform
   /** The driver, or null where this host has none: the daemon, or a checkout without it. */
   driver: DriverLike | null
-  /** Kettu's own processes and app ids, which computer use never touches. */
+  /** Tutti's own processes and app ids, which computer use never touches. */
   self: SelfApp
   settings(): ComputerUseSettings
   /** Why the session's running turn may not use the computer, or null when it may. */
@@ -89,7 +89,7 @@ export interface ComputerUseDeps {
   /** The session took or released the computer, or used another app. */
   using(sessionId: string, view: ComputerUseView | null): void
   /**
-   * macOS: Kettu's grants as a new driver process reports them, since the app's own process keeps
+   * macOS: Tutti's grants as a new driver process reports them, since the app's own process keeps
    * an old Screen Recording answer until it restarts; null when it cannot tell.
    */
   permissions?(): Promise<ComputerPermissions | null>
@@ -181,13 +181,13 @@ function failure(code: ComputerToolErrorCode, message: string): CallToolResult {
 }
 
 const BLOCKED: Record<BlockReason, string> = {
-  kettu: 'Computer use cannot use Kettu itself.',
+  kettu: 'Computer use cannot use Tutti itself.',
   password_manager: 'Computer use never uses password managers or the keychain.',
   system:
     'Computer use never uses system settings or security prompts. Ask the user to change them.',
   terminal: 'Computer use never uses terminals. Run commands with your own tools instead.',
   browser:
-    'Computer use never uses the user’s browsers. Open pages in Kettu’s browser with the ' +
+    'Computer use never uses the user’s browsers. Open pages in Tutti’s browser with the ' +
     'browser_* tools.',
 }
 
@@ -435,7 +435,7 @@ export class ComputerUse {
     if (!driver) {
       throw new ComputerToolError(
         'unavailable',
-        'Computer use is not available on this host: it runs in the Kettu desktop app, on the ' +
+        'Computer use is not available on this host: it runs in the Tutti desktop app, on the ' +
           'computer whose apps it uses.',
       )
     }
@@ -904,7 +904,7 @@ export class ComputerUse {
   /**
    * Notes which window a read's snapshot is of, for the tokens it handed out, and what the read
    * says of the window. A read that only gives what changed keeps the frames of the rows it leaves
-   * out. The frames of every row are Kettu's alone, so they leave the result.
+   * out. The frames of every row are Tutti's alone, so they leave the result.
    */
   private remember(result: CallToolResult, pid: number, windowId: number, diff: boolean): void {
     const found = result.structuredContent as Record<string, unknown> | undefined
@@ -1014,7 +1014,7 @@ function firstText(result: CallToolResult): string {
 
 /**
  * Whether the app came forward with the window focused although the driver could not confirm the
- * window is the front one on its display: Kettu's own light sits just above it.
+ * window is the front one on its display: Tutti's own light sits just above it.
  */
 function cameForward(result: CallToolResult, windowId: number): boolean {
   const data = result.structuredContent as

@@ -28,7 +28,7 @@ function withCurrent(choices: readonly number[], current: number): number[] {
 }
 
 /**
- * How Kettu runs a kept server: where a command's process is shared, or that each agent runs it
+ * How Tutti runs a kept server: where a command's process is shared, or that each agent runs it
  * itself; how long an unused process lives; how long the server has to start. A remote server only
  * has the last.
  */
@@ -53,10 +53,10 @@ export function RunSettings({ server }: { server: MarketServer }) {
           value={run.mode}
           disabled={saving}
           onValueChange={(mode) => change({ ...server.run, mode: mode as McpRunMode })}
-          className="kettu-sd__choices"
+          className="tutti-sd__choices"
         >
           {MCP_RUN_MODES.map((mode) => (
-            <RadioGroupTile key={mode} value={mode} className="kettu-sd__tile">
+            <RadioGroupTile key={mode} value={mode} className="tutti-sd__tile">
               <span className="ui-sg-label">
                 <b className="k-row-title">{t(`run.modes.${mode}.title`)}</b>
                 <small>{t(`run.modes.${mode}.line`)}</small>

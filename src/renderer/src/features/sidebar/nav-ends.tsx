@@ -33,10 +33,10 @@ export function OverviewBadge({ waiting, ready }: { waiting: number; ready: numb
     const label = t('badge.waiting', { count: waiting })
     return (
       <>
-        <span className="kettu-overview-badge__pill" title={label}>
+        <span className="tutti-overview-badge__pill" title={label}>
           {formatBadgeCount(waiting)}
         </span>
-        <span aria-hidden className="kettu-overview-badge__dot" />
+        <span aria-hidden className="tutti-overview-badge__dot" />
       </>
     )
   }
@@ -73,8 +73,8 @@ export function SidebarRunningPill({
     <>
       <span
         className={cn(
-          'kettu-nav-running',
-          tone === 'subtle' && 'kettu-nav-running--subtle',
+          'tutti-nav-running',
+          tone === 'subtle' && 'tutti-nav-running--subtle',
           className,
         )}
         title={label}
@@ -82,10 +82,10 @@ export function SidebarRunningPill({
         data-running-count={count}
         data-tone={tone}
       >
-        <span aria-hidden className="kettu-nav-running__dot" />
-        <span className="kettu-nav-running__count">{formatBadgeCount(count)}</span>
+        <span aria-hidden className="tutti-nav-running__dot" />
+        <span className="tutti-nav-running__count">{formatBadgeCount(count)}</span>
       </span>
-      {railDot && <span aria-hidden className="kettu-nav-running__rail-dot" />}
+      {railDot && <span aria-hidden className="tutti-nav-running__rail-dot" />}
     </>
   )
 }
@@ -145,7 +145,7 @@ const ROW_END = 'ml-auto shrink-0 text-[12px] font-normal text-(--faint) tabular
 /** A row's shortcut, a hint for the eye; the shortcut sheet lists it for everyone. */
 export function NavShortcut({ keys }: { keys: string }) {
   return (
-    <kbd aria-hidden className={cn('kettu-nav-shortcut font-sans phone:hidden', ROW_END)}>
+    <kbd aria-hidden className={cn('tutti-nav-shortcut font-sans phone:hidden', ROW_END)}>
       {formatShortcut(keys)}
     </kbd>
   )

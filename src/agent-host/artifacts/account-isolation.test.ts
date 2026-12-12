@@ -23,7 +23,7 @@ const dirs: string[] = []
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 
 function tempDir(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-artifact-iso-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-artifact-iso-'))
   dirs.push(dir)
   return dir
 }
@@ -368,7 +368,7 @@ describe('artifact account isolation (A -> B -> A, signed-out, restart, legacy)'
     expect((await store.runtime('consents', undefined)).map((c) => c.id)).toEqual([ownedA.id])
     await expect(store.get(ownedB.id)).rejects.toMatchObject({ reason: 'not_found' })
 
-    // Claiming an unowned local artifact when A publishes it to Kettu binds ownership to A.
+    // Claiming an unowned local artifact when A publishes it to Tutti binds ownership to A.
     expect(await store.claimOwner(local.id, ACCOUNT_A)).toBe(true)
     expect((await store.get(local.id)).artifact.ownerAccountId).toBe(ACCOUNT_A)
     // Claiming never overwrites an existing owner.
@@ -451,7 +451,7 @@ describe('artifact account isolation (A -> B -> A, signed-out, restart, legacy)'
     }
   })
 
-  it('migrates schema v13 databases and backfills ownership only from reliable legacy Kettu publish records', async () => {
+  it('migrates schema v13 databases and backfills ownership only from reliable legacy Tutti publish records', async () => {
     const dir = tempDir()
     const dbFile = path.join(dir, 'state', 'threads.db')
     const contentDir = path.join(dir, 'content')
@@ -462,8 +462,8 @@ describe('artifact account isolation (A -> B -> A, signed-out, restart, legacy)'
     const raw = new DatabaseSync(dbFile)
     raw.exec(`BEGIN; ${schemaAt(13)} PRAGMA user_version = 13; COMMIT;`)
     for (const [id, title, at] of [
-      [LEGACY_A, 'Legacy A Kettu', 1],
-      [LEGACY_B, 'Legacy B Kettu', 2],
+      [LEGACY_A, 'Legacy A Tutti', 1],
+      [LEGACY_B, 'Legacy B Tutti', 2],
       [LEGACY_CF, 'Legacy Cloudflare Only', 3],
       [LEGACY_LOCAL, 'Legacy Purely Local', 4],
     ] as const) {
@@ -485,7 +485,7 @@ describe('artifact account isolation (A -> B -> A, signed-out, restart, legacy)'
     }
     raw.close()
 
-    // Legacy v2 published-artifacts.json with reliable Kettu accountIds and a Cloudflare entry.
+    // Legacy v2 published-artifacts.json with reliable Tutti accountIds and a Cloudflare entry.
     writeFileSync(
       path.join(dir, 'published-artifacts.json'),
       JSON.stringify({
@@ -572,7 +572,7 @@ describe('artifact account isolation (A -> B -> A, signed-out, restart, legacy)'
         .artifact.ownerAccountId,
     ).toBeNull()
 
-    // Under signed-out: both legacy Kettu artifacts are hidden; unowned local ones stay visible.
+    // Under signed-out: both legacy Tutti artifacts are hidden; unowned local ones stay visible.
     expect(
       db.listArtifacts({ project: null, deleted: false, accountId: null }).map((a) => a.id),
     ).toEqual([LEGACY_LOCAL, LEGACY_CF])
@@ -589,7 +589,7 @@ describe('artifact account isolation (A -> B -> A, signed-out, restart, legacy)'
             kind: 'artifact',
             id: 'e1',
             artifactId: LEGACY_A,
-            title: 'Legacy A Kettu',
+            title: 'Legacy A Tutti',
             action: 'create',
             version: 1,
             writes: 1,
@@ -615,7 +615,7 @@ describe('artifact account isolation (A -> B -> A, signed-out, restart, legacy)'
             kind: 'artifact',
             id: 'e3',
             artifactId: LEGACY_B,
-            title: 'Legacy B Kettu',
+            title: 'Legacy B Tutti',
             action: 'create',
             version: 1,
             writes: 1,

@@ -24,7 +24,7 @@ function shown(entry: Entry): string | null {
 }
 
 /**
- * A problem report the agent drafted, on the permission card: Don't send, Send to Kettu (or Save
+ * A problem report the agent drafted, on the permission card: Don't send, Send to Tutti (or Save
  * locally), and Edit… to open the report dialog with the draft. Nothing is sent before the user
  * answers, and the card does not hold the turn.
  */
@@ -44,7 +44,7 @@ export const ProblemReportEntry = memo(function ProblemReportEntry({
   const hostId = useSessionsStore((s) => hostOfPath(s.byId[sessionId]?.projectPath ?? ''))
   const signedIn = useAccountStore((s) => s.status?.state === 'signed-in')
   const webHostAccount = useWebHostStore((s) => s.host?.account)
-  // When the target host turned Kettu cloud off, reports are only saved: nothing goes to Kettu.
+  // When the target host turned Tutti cloud off, reports are only saved: nothing goes to Tutti.
   const cloudOff = useHostCloudOff(hostId)
   if (!entry) return null
 
@@ -72,7 +72,7 @@ export const ProblemReportEntry = memo(function ProblemReportEntry({
     try {
       if (saveOnly) {
         recordAction('report.save', { files: report.files.length, drafted: true })
-        const path = await window.kettu.report.save(report.id)
+        const path = await window.tutti.report.save(report.id)
         if (path === null) return
         await answer({ kind: 'saved' })
         toast(t('saved', { ns: 'report' }), undefined, { tone: 'success' })
@@ -83,7 +83,7 @@ export const ProblemReportEntry = memo(function ProblemReportEntry({
       if (!sent.ok) throw new Error(t(NOT_SUBMITTED[sent.reason], { ns: 'report' }))
       await answer({ kind: 'sent', reportId: sent.id })
     } finally {
-      void window.kettu.report.discard(report.id)
+      void window.tutti.report.discard(report.id)
     }
   }
 

@@ -70,7 +70,7 @@ export async function branchHead(
       signal: AbortSignal.timeout(HEAD_TIMEOUT_MS),
       headers: {
         accept: 'application/vnd.github.sha',
-        'user-agent': 'Kettu',
+        'user-agent': 'Tutti',
         'x-github-api-version': '2022-11-28',
         ...(etag ? { 'if-none-match': etag } : {}),
       },
@@ -188,7 +188,7 @@ export function tarCommit(tar: Buffer): string | null {
 
 /**
  * The path of an entry inside the repository, without the archive's top folder; null when it is
- * absolute, climbs out, or holds what no file system on Kettu's platforms takes.
+ * absolute, climbs out, or holds what no file system on Tutti's platforms takes.
  */
 export function entryPath(name: string): string | null {
   const parts = name.replace(/\/+$/, '').split('/')

@@ -177,7 +177,7 @@ async function setupEndToEndPair(options: {
   hostPermissions: PluginPermissionChecker
   pairedHosts?: () => readonly PairedHostInput[]
 }) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-psb-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-psb-'))
   const logs: string[] = []
   const log = (level: string, message: string) => logs.push(`${level}: ${message}`)
 

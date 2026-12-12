@@ -8,7 +8,7 @@ import type { PortableMcpItem, PortablePluginItem, PortableWorkflowItem } from '
 const tempDirs: string[] = []
 
 async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'kettu-sync-gate-'))
+  const dir = await mkdtemp(join(tmpdir(), 'tutti-sync-gate-'))
   tempDirs.push(dir)
   return dir
 }

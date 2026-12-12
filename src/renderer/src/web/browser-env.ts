@@ -1,4 +1,4 @@
-// Browser environment helpers needed before `window.kettu` is initialized. Keep this module free
+// Browser environment helpers needed before `window.tutti` is initialized. Keep this module free
 // of `@renderer/*` imports so `web/main.tsx` can evaluate it safely on startup.
 
 import { parseBrowserPairingLink } from '@shared/remote/pairing'

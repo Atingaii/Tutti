@@ -1,4 +1,4 @@
-// agy's `ask_question` as Kettu's question card. Told the client takes forms, agy 1.5.15 asks it as
+// agy's `ask_question` as Tutti's question card. Told the client takes forms, agy 1.5.15 asks it as
 // a form elicitation tied to the call: a field `qN` for each question, a choice among its `oneOf`
 // values or, for a multiple choice, a list of its `items.anyOf` values, and `qN_other`, the user's
 // own words. It answers the call once the form is accepted and goes on in the same turn; a form

@@ -1,4 +1,4 @@
-// The icons links in replies show. A site is recorded when a session's page or a link in Kettu
+// The icons links in replies show. A site is recorded when a session's page or a link in Tutti
 // opens it, and keeps the icon its page names; a link to a site never opened takes its icon from
 // Google's favicon service. Both load through the browser's own partition, without cookies.
 

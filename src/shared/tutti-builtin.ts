@@ -1,7 +1,7 @@
-// Kettu 内置 MCP 能力组与内置 Skill 的统一元数据、预设及两级开关状态归并纯函数。
+// Tutti 内置 MCP 能力组与内置 Skill 的统一元数据、预设及两级开关状态归并纯函数。
 // 由主进程校验、agent-host 工具裁剪与渲染层管理页共享，确保各端规则一致。
 
-/** 支持用户按组开关的 Kettu 内置 MCP 能力组（不含由插件页独立管理的 `plugins`）。 */
+/** 支持用户按组开关的 Tutti 内置 MCP 能力组（不含由插件页独立管理的 `plugins`）。 */
 export const KETTU_BUILTIN_GROUPS = [
   'artifacts',
   'genui',
@@ -22,17 +22,17 @@ export const KETTU_BUILTIN_GROUPS = [
   'reports',
 ] as const
 
-export type KettuBuiltinGroup = (typeof KETTU_BUILTIN_GROUPS)[number]
+export type TuttiBuiltinGroup = (typeof KETTU_BUILTIN_GROUPS)[number]
 
 const BUILTIN_GROUP_SET: ReadonlySet<string> = new Set(KETTU_BUILTIN_GROUPS)
 
 /** 校验给定字符串是否为有效的内置 MCP 能力组标识。 */
-export function isKettuBuiltinGroup(value: unknown): value is KettuBuiltinGroup {
+export function isKettuBuiltinGroup(value: unknown): value is TuttiBuiltinGroup {
   return typeof value === 'string' && BUILTIN_GROUP_SET.has(value)
 }
 
 /** 内置 MCP 能力组到对应内置 `kettu-*` Skill 名称的一一映射。 */
-export const BUILTIN_GROUP_SKILL: Readonly<Partial<Record<KettuBuiltinGroup, string>>> = {
+export const BUILTIN_GROUP_SKILL: Readonly<Partial<Record<TuttiBuiltinGroup, string>>> = {
   artifacts: 'kettu-artifacts',
   genui: 'kettu-genui',
   sessions: 'kettu-sessions',
@@ -50,8 +50,8 @@ export const BUILTIN_GROUP_SKILL: Readonly<Partial<Record<KettuBuiltinGroup, str
 }
 
 /** 内置 `kettu-*` Skill 名称到所属内置 MCP 能力组的反向映射。 */
-export const BUILTIN_SKILL_GROUP: Readonly<Record<string, KettuBuiltinGroup>> = Object.fromEntries(
-  Object.entries(BUILTIN_GROUP_SKILL).map(([group, skill]) => [skill, group as KettuBuiltinGroup]),
+export const BUILTIN_SKILL_GROUP: Readonly<Record<string, TuttiBuiltinGroup>> = Object.fromEntries(
+  Object.entries(BUILTIN_GROUP_SKILL).map(([group, skill]) => [skill, group as TuttiBuiltinGroup]),
 )
 
 /** 快捷预设键名：全部开启 / 精简编码 / 极简上下文。 */
@@ -59,7 +59,7 @@ export type BuiltinMcpPresetId = 'full' | 'coding' | 'minimal'
 
 /** 快捷预设对应的关闭分组列表（点击预设时会清空散落的单工具关闭项）。 */
 export const BUILTIN_MCP_PRESETS: Readonly<
-  Record<BuiltinMcpPresetId, readonly KettuBuiltinGroup[]>
+  Record<BuiltinMcpPresetId, readonly TuttiBuiltinGroup[]>
 > = {
   full: [],
   coding: [
@@ -96,20 +96,20 @@ export const BUILTIN_MCP_PRESETS: Readonly<
 
 /** 内置 MCP 过滤配置切片（对应 `settings.mcp.kettu` 中的裁剪字段）。 */
 export interface BuiltinMcpFilter {
-  disabledGroups?: readonly KettuBuiltinGroup[]
+  disabledGroups?: readonly TuttiBuiltinGroup[]
   disabledTools?: readonly string[]
 }
 
 /** 归一化后的内置 MCP 过滤结果（返回无重复数组，便于持久化与比对）。 */
 export interface BuiltinMcpFilterPatch {
-  disabledGroups: KettuBuiltinGroup[]
+  disabledGroups: TuttiBuiltinGroup[]
   disabledTools: string[]
 }
 
 /** 判断指定内置工具在主机全局裁剪策略下是否处于禁用状态。 */
 export function isBuiltinToolDisabled(
   filter: BuiltinMcpFilter | undefined,
-  group: KettuBuiltinGroup | 'plugins' | undefined,
+  group: TuttiBuiltinGroup | 'plugins' | undefined,
   toolName: string,
 ): boolean {
   if (!filter || !group || group === 'plugins') return false
@@ -125,11 +125,11 @@ export function isBuiltinToolDisabled(
  */
 export function toggleBuiltinGroup(
   filter: BuiltinMcpFilter | undefined,
-  group: KettuBuiltinGroup,
+  group: TuttiBuiltinGroup,
   groupToolNames: readonly string[],
   enabled: boolean,
 ): BuiltinMcpFilterPatch {
-  const groups = new Set<KettuBuiltinGroup>(filter?.disabledGroups ?? [])
+  const groups = new Set<TuttiBuiltinGroup>(filter?.disabledGroups ?? [])
   const tools = new Set<string>(filter?.disabledTools ?? [])
   if (!enabled) {
     groups.add(group)
@@ -153,12 +153,12 @@ export function toggleBuiltinGroup(
  */
 export function toggleBuiltinTool(
   filter: BuiltinMcpFilter | undefined,
-  group: KettuBuiltinGroup,
+  group: TuttiBuiltinGroup,
   groupToolNames: readonly string[],
   toolName: string,
   enabled: boolean,
 ): BuiltinMcpFilterPatch {
-  const groups = new Set<KettuBuiltinGroup>(filter?.disabledGroups ?? [])
+  const groups = new Set<TuttiBuiltinGroup>(filter?.disabledGroups ?? [])
   const tools = new Set<string>(filter?.disabledTools ?? [])
 
   if (enabled) {
@@ -191,7 +191,7 @@ export function toggleBuiltinTool(
 /** 应用指定快捷预设，返回干净的分组禁用列表与空单工具禁用列表。 */
 export function applyBuiltinPreset(
   preset: BuiltinMcpPresetId,
-  availableGroups?: ReadonlySet<KettuBuiltinGroup>,
+  availableGroups?: ReadonlySet<TuttiBuiltinGroup>,
 ): BuiltinMcpFilterPatch {
   const target = BUILTIN_MCP_PRESETS[preset]
   const disabledGroups = availableGroups
@@ -206,7 +206,7 @@ export function applyBuiltinPreset(
 /** 识别当前配置是否精确命中某个快捷预设；存在单工具微调时返回 null（表示自定义组合）。 */
 export function matchBuiltinPreset(
   filter: BuiltinMcpFilter | undefined,
-  availableGroups?: ReadonlySet<KettuBuiltinGroup>,
+  availableGroups?: ReadonlySet<TuttiBuiltinGroup>,
 ): BuiltinMcpPresetId | null {
   if ((filter?.disabledTools?.length ?? 0) > 0) return null
   const current = new Set(

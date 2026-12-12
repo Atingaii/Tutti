@@ -6,7 +6,7 @@ export function useAppIcon(path: string | null): string | null {
   useEffect(() => {
     if (!path) return
     let live = true
-    window.kettu.computer.appIcon(path).then(
+    window.tutti.computer.appIcon(path).then(
       (url) => live && setIcon({ path, url }),
       () => live && setIcon({ path, url: null }),
     )

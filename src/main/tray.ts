@@ -1,4 +1,4 @@
-// The tray icon: Kettu's glyph in the macOS menu bar, the Windows notification area and the Linux
+// The tray icon: Tutti's glyph in the macOS menu bar, the Windows notification area and the Linux
 // tray, from launch until it quits. It looks the same in every state, which the menu, the panel,
 // notifications and the island tell instead; on macOS a left click opens the menu bar panel and a
 // right click the short menu.
@@ -137,7 +137,7 @@ function callPortal(method: 'ReadOne' | 'Read', signal?: AbortSignal): Promise<s
 }
 
 /**
- * Kettu's own theme sets `nativeTheme.themeSource`, so `shouldUseDarkColors` cannot tell the
+ * Tutti's own theme sets `nativeTheme.themeSource`, so `shouldUseDarkColors` cannot tell the
  * desktop's scheme; the portal can. Portals before version 2 have only the deprecated Read.
  */
 async function readColorScheme(signal?: AbortSignal): Promise<number | null> {
@@ -248,7 +248,7 @@ export interface TrayDeps {
   disposePanel?(): void
 }
 
-export class KettuTray {
+export class TuttiTray {
   private readonly platform: NodeJS.Platform
   private tray: Tray | null = null
   private counts: BusyCounts = { running: 0, waiting: 0 }

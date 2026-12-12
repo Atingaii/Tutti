@@ -36,20 +36,20 @@ export async function prepare(
   hostId: string | null,
   request: ReportRequest,
 ): Promise<{ result: ReportPrepareResult; ref: string | null }> {
-  if (hostId === null) return { result: await window.kettu.report.prepare(request), ref: null }
-  const answer = (await window.kettu.hosts.request(hostId, 'host.report', {
+  if (hostId === null) return { result: await window.tutti.report.prepare(request), ref: null }
+  const answer = (await window.tutti.hosts.request(hostId, 'host.report', {
     request,
   })) as HostAdminResult<'host.report'>
   if (!answer.ok) return { result: { ok: false, reason: answer.reason }, ref: null }
-  return { result: await window.kettu.report.adopt(answer.zip), ref: answer.ref }
+  return { result: await window.tutti.report.adopt(answer.zip), ref: answer.ref }
 }
 
 /** Submits what was reviewed, with the sign-in of the host that built it. */
 export async function submit(hostId: string | null, bundle: Bundle): Promise<ReportSubmitResult> {
-  if (hostId === null) return window.kettu.report.submit(bundle.report.id)
+  if (hostId === null) return window.tutti.report.submit(bundle.report.id)
   if (bundle.ref === null) return { ok: false, reason: 'failed' }
   return reportSubmitResult(
-    await window.kettu.hosts.request(hostId, 'host.submitReport', { ref: bundle.ref }),
+    await window.tutti.hosts.request(hostId, 'host.submitReport', { ref: bundle.ref }),
   )
 }
 

@@ -1,7 +1,7 @@
 // Manages external desktop Chromium sessions over both Chrome 144+ native DevToolsActivePort
-// CDP and the Kettu MV3 browser extension (Native Messaging).
+// CDP and the Tutti MV3 browser extension (Native Messaging).
 // Enforces automatic takeover on trusted user input, strict per-session tab isolation,
-// origin approval, natural desktop sizing, orange Kettu tab groups, and idle CDP detachment.
+// origin approval, natural desktop sizing, orange Tutti tab groups, and idle CDP detachment.
 
 import {
   canonicalBrowserUrl,
@@ -64,11 +64,11 @@ const MOBILE_TABLET_UA =
 
 const EXTERNAL_UNAVAILABLE =
   'External Chrome is not connected. Open Chrome 144+, enable remote debugging at ' +
-  'chrome://inspect/#remote-debugging, or switch this session back to Kettu built-in browser.'
+  'chrome://inspect/#remote-debugging, or switch this session back to Tutti built-in browser.'
 
 const EXTENSION_UNAVAILABLE =
-  'Kettu browser extension is not connected. Install Kettu Browser Connector in Chrome or Edge ' +
-  '(or open your browser profile), or switch this session to Chrome direct / Kettu built-in browser.'
+  'Tutti browser extension is not connected. Install Tutti Browser Connector in Chrome or Edge ' +
+  '(or open your browser profile), or switch this session to Chrome direct / Tutti built-in browser.'
 
 interface ExternalSession {
   readonly sessionId: string
@@ -148,12 +148,12 @@ function normalizeTargetLabel(text: string): string {
     .toLowerCase()
 }
 
-/** 构造 Kettu 内置浏览器的当前目标描述对象。 */
+/** 构造 Tutti 内置浏览器的当前目标描述对象。 */
 export function builtinBrowserTarget(online: boolean): BrowserCurrentTarget {
   return {
     id: 'builtin',
     engine: 'builtin',
-    name: 'Kettu built-in browser',
+    name: 'Tutti built-in browser',
     profileName: null,
     browserId: null,
     browserName: null,
@@ -178,7 +178,7 @@ export function formatBrowserTargetsText(data: {
   ]
   if (data.isolated) {
     lines.push(
-      'Session policy: isolated Bot work session — locked to Kettu built-in browser; external desktop browser targets are unavailable.',
+      'Session policy: isolated Bot work session — locked to Tutti built-in browser; external desktop browser targets are unavailable.',
     )
     return lines.join('\n')
   }
@@ -211,7 +211,7 @@ export class ExternalBrowserManager {
   private lastError: string | null = null
   private readonly allKnownPageTargets = new Map<string, RemoteTargetInfo>()
 
-  // Kettu MV3 Extension Native Messaging state.
+  // Tutti MV3 Extension Native Messaging state.
   private readonly extensionServer: ExtensionServer
   private readonly extTargets = new Map<string, ExtensionCdpTarget>()
   private readonly extKnownTabs = new Map<string, ExtensionKnownTab>()
@@ -558,7 +558,7 @@ export class ExternalBrowserManager {
         const currentTarget = builtinBrowserTarget(options.builtinOnline)
         return {
           result: {
-            text: 'This isolated Bot work session is already locked to Kettu built-in browser.',
+            text: 'This isolated Bot work session is already locked to Tutti built-in browser.',
             value: {
               switched: false,
               engine: 'builtin',
@@ -572,7 +572,7 @@ export class ExternalBrowserManager {
         error: {
           code: 'not_allowed',
           message:
-            'Isolated Bot work sessions are restricted to Kettu built-in browser and cannot switch to an external desktop browser.',
+            'Isolated Bot work sessions are restricted to Tutti built-in browser and cannot switch to an external desktop browser.',
         },
       }
     }
@@ -584,7 +584,7 @@ export class ExternalBrowserManager {
       if (prevEngine === 'builtin') {
         return {
           result: {
-            text: 'This session is already bound to Kettu built-in browser.',
+            text: 'This session is already bound to Tutti built-in browser.',
             value: {
               switched: false,
               engine: 'builtin',
@@ -598,7 +598,7 @@ export class ExternalBrowserManager {
       this.setSessionEngine(sessionId, 'builtin')
       return {
         result: {
-          text: 'Switched this session to Kettu built-in browser. Subsequent browser_* calls will use the built-in browser.',
+          text: 'Switched this session to Tutti built-in browser. Subsequent browser_* calls will use the built-in browser.',
           value: {
             switched: true,
             engine: 'builtin',
@@ -799,7 +799,7 @@ export class ExternalBrowserManager {
     }
   }
 
-  /** Switches a session between Kettu built-in, Kettu extension, and Chrome 144+ direct. */
+  /** Switches a session between Tutti built-in, Tutti extension, and Chrome 144+ direct. */
   setSessionEngine(sessionId: string, engine: SessionBrowserEngine): ExternalBrowserSessionState {
     const previous = this.engineOf(sessionId)
     this.sessionModes.set(sessionId, engine)
@@ -2060,7 +2060,7 @@ export class ExternalBrowserManager {
     }
   }
 
-  /** 处理扩展弹窗点击「共享此标签给 Kettu」：绑定当前聚焦会话，无会话时暂存，隔离 Bot 明确拒绝。 */
+  /** 处理扩展弹窗点击「共享此标签给 Tutti」：绑定当前聚焦会话，无会话时暂存，隔离 Bot 明确拒绝。 */
   private async handlePopupShareTab(conn: ExtensionConnection, extId: string): Promise<void> {
     if (this.focusedSession?.readOnly) {
       const known = this.extKnownTabs.get(extId)
@@ -2257,9 +2257,9 @@ export class ExternalBrowserManager {
           : null
     const agentName =
       sid && this.focusedSession?.sessionId === sid
-        ? (this.focusedSession.agentName ?? this.deps.agentLabel?.(sid) ?? 'Kettu Agent')
+        ? (this.focusedSession.agentName ?? this.deps.agentLabel?.(sid) ?? 'Tutti Agent')
         : sid
-          ? (this.deps.agentLabel?.(sid) ?? 'Kettu Agent')
+          ? (this.deps.agentLabel?.(sid) ?? 'Tutti Agent')
           : null
 
     return {
@@ -2598,7 +2598,7 @@ export class ExternalBrowserManager {
     return theme === 'light' || theme === 'dark' ? theme : null
   }
 
-  /** Re-syncs active direct overlays when Kettu's theme or language changes. */
+  /** Re-syncs active direct overlays when Tutti's theme or language changes. */
   lookChanged(): void {
     for (const session of this.sessions.values()) {
       if (!session.agentTab || parseExtensionTabId(session.agentTab)) continue
@@ -2627,7 +2627,7 @@ export class ExternalBrowserManager {
         .request('overlay.update', {
           tabId: target.tabId,
           kind: control.kind,
-          agentName: this.deps.agentLabel?.(sessionId) || 'Kettu Agent',
+          agentName: this.deps.agentLabel?.(sessionId) || 'Tutti Agent',
           reason: control.kind === 'asks' ? control.ask.reason : null,
           locale,
         })
@@ -2638,7 +2638,7 @@ export class ExternalBrowserManager {
     const directId = target instanceof ExternalCdpTarget ? target.targetId : null
     const script = buildExternalOverlayScript({
       kind: control.kind,
-      agentName: this.deps.agentLabel?.(sessionId) || 'Kettu Agent',
+      agentName: this.deps.agentLabel?.(sessionId) || 'Tutti Agent',
       reason: control.kind === 'asks' ? control.ask.reason : null,
       locale,
       theme,
@@ -2964,7 +2964,7 @@ export class ExternalBrowserManager {
     }
   }
 
-  /** 统计指定扩展实例当前活跃（已附加调试器或位于 Kettu 标签组内）的标签页数量。 */
+  /** 统计指定扩展实例当前活跃（已附加调试器或位于 Tutti 标签组内）的标签页数量。 */
   private extensionActiveTabsCount(instanceId: string): number {
     let activeTabs = 0
     for (const target of this.extTargets.values()) {
@@ -3042,7 +3042,7 @@ export class ExternalBrowserManager {
         error: {
           code: 'unavailable',
           message:
-            'No external desktop browser target is currently connected. Call browser_targets to inspect available targets, or connect the Kettu Browser Extension first.',
+            'No external desktop browser target is currently connected. Call browser_targets to inspect available targets, or connect the Tutti Browser Extension first.',
         },
       }
     }

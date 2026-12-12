@@ -19,7 +19,7 @@ export function RemoteButton() {
       className="ui-as-icon-btn ui-as-user-action"
     >
       <Icon icon={ComputerPhoneSyncIcon} size={16} />
-      {online && <span aria-hidden className="ui-as-user-action__dot kettu-remote-dot" />}
+      {online && <span aria-hidden className="ui-as-user-action__dot tutti-remote-dot" />}
     </button>
   )
 }

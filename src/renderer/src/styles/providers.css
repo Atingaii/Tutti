@@ -96,8 +96,8 @@
 .kmp-row2 .ui-as-anchor {
   width: 100%;
 }
-.kettu-sd .kmp-row2 > .kettu-sd__field + .kettu-sd__field,
-.kmp-row2 > .kettu-sd__field {
+.tutti-sd .kmp-row2 > .tutti-sd__field + .tutti-sd__field,
+.kmp-row2 > .tutti-sd__field {
   margin-top: 0 !important;
 }
 
@@ -138,10 +138,10 @@
   box-shadow: inset 0 0 0 1.5px var(--border-strong);
   opacity: 0.5;
 }
-.kmp-agent .kettu-sd__choice-extra {
+.kmp-agent .tutti-sd__choice-extra {
   padding-left: 58px;
 }
-.kmp-agent .kettu-sd__field label {
+.kmp-agent .tutti-sd__field label {
   font-size: 12px;
 }
 
@@ -209,7 +209,7 @@
 .kmp-switch p {
   margin: 1px 0 0;
 }
-.kettu-cache-notice[data-tone='warn'] > svg {
+.tutti-cache-notice[data-tone='warn'] > svg {
   color: var(--tone-amber);
 }
 .kmp-switch .kmp-actions {

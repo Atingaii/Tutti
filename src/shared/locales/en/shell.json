@@ -12,7 +12,7 @@
     "restarting": "Restarting the agent host. Your sessions come back by themselves.",
     "reconnecting": "Reconnecting to the host…",
     "stopped": "The agent host stopped and could not be restarted.",
-    "windowRevoked": "This window lost access to Kettu and needs to reload.",
+    "windowRevoked": "This window lost access to Tutti and needs to reload.",
     "reloadWindow": "Reload window",
     "restart": "Restart",
     "reportProblem": "Report a problem"
@@ -34,7 +34,7 @@
     "settings": "Settings",
     "toggleSidebar": "Toggle sidebar",
     "toggleAlwaysOnTop": "Toggle always on top",
-    "toggleWindow": "Show or hide Kettu",
+    "toggleWindow": "Show or hide Tutti",
     "back": "Back",
     "forward": "Forward",
     "history": "Show all history",
@@ -43,7 +43,7 @@
     "resetZoom": "Actual size",
     "showShortcuts": "This list",
     "close": "Close tab or leave session",
-    "quit": "Quit Kettu",
+    "quit": "Quit Tutti",
     "previousSession": "Previous session",
     "nextSession": "Next session",
     "focusPane": "Go to pane 1–9",
@@ -135,7 +135,7 @@
     "thisComputer": "This computer",
     "unknown": "Another host",
     "away": "{{name}} is not connected: {{state}}",
-    "lastRead": "This is what Kettu last read from it. It updates once the host is back.",
+    "lastRead": "This is what Tutti last read from it. It updates once the host is back.",
     "nothingRead": "Nothing has been read from it yet. It shows here once the host is back."
   },
   "surfaces": {

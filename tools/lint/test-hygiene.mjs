@@ -1,5 +1,5 @@
 // @ts-check
-// Enforces Kettu's test suite hygiene rules so the suite stays fast, focused on core boundaries,
+// Enforces Tutti's test suite hygiene rules so the suite stays fast, focused on core boundaries,
 // and safe to run in Vitest's non-isolated `unit` thread pool. Exits 1 when it finds violations.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'

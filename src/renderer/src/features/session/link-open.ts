@@ -15,7 +15,7 @@ export type LinkPrefs = Pick<
 
 /** What the place a link is drawn in offers. */
 export interface LinkContext {
-  /** A session's thread, whose page in Kettu's browser a link may open in. */
+  /** A session's thread, whose page in Tutti's browser a link may open in. */
   session: boolean
 }
 
@@ -120,7 +120,7 @@ export function defaultDestination(
  * Whether the "Open link?" dialog asks first: always for an address with a user name or a
  * password, never for a local address in a session, and otherwise unless the site was remembered,
  * while the setting is Ask, or while "Ask before opening a site for the first time" is on and the
- * site is not `known`, that is, never opened from Kettu.
+ * site is not `known`, that is, never opened from Tutti.
  */
 export function asksBeforeOpening(
   url: string,

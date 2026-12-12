@@ -1,7 +1,7 @@
-// Managed SSH MCP tools for Kettu's built-in MCP server:
+// Managed SSH MCP tools for Tutti's built-in MCP server:
 //   ssh_list_servers, ssh_request_access, ssh_read_file, ssh_exec,
 //   ssh_list_ports, ssh_forward_port, ssh_stop_forward
-// All tools are pre-allowed at agent start so Kettu's own cards are the single approval gate.
+// All tools are pre-allowed at agent start so Tutti's own cards are the single approval gate.
 // Tools are exposed only when managed SSH is enabled and at least one server is configured.
 
 import { randomUUID } from 'node:crypto'
@@ -82,7 +82,7 @@ export const SSH_TOOLS: Tool[] = [
     name: SSH_LIST_SERVERS,
     title: 'List managed SSH servers',
     description:
-      'Lists remote SSH servers managed by Kettu on this host (aliases, groups, environment tier, ' +
+      'Lists remote SSH servers managed by Tutti on this host (aliases, groups, environment tier, ' +
       'purpose notes, fingerprint verification status, and active session leases). Never exposes ' +
       'credentials or private keys.',
     inputSchema: {

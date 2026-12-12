@@ -69,7 +69,7 @@ describe('the mode of a started session', () => {
     ).toBe('auto')
   })
 
-  it("ranks agy's modes, with Kettu's full access over agy's flag as the widest", () => {
+  it("ranks agy's modes, with Tutti's full access over agy's flag as the widest", () => {
     expect(isFullAccessMode('dangerously-skip-permissions')).toBe(true)
     const ranks = ['default', 'plan', 'accept-edits', 'auto', 'dangerously-skip-permissions'].map(
       (mode) => modeRank('antigravity', mode),

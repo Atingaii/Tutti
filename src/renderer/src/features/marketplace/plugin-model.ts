@@ -1,4 +1,4 @@
-// What the Marketplace shows of a Kettu plugin: the tags of what a package holds, its items for its
+// What the Marketplace shows of a Tutti plugin: the tags of what a package holds, its items for its
 // page, and its permissions for the consent. They come from a package's contents, or from the
 // names a listing's publisher check gave before anything was downloaded.
 
@@ -18,7 +18,7 @@ import {
   describePermission,
   pluginItem,
   pluginText,
-  type InstalledKettuPlugin,
+  type InstalledTuttiPlugin,
   type PermissionRisk,
   type PluginContents,
   type PluginServer,
@@ -247,9 +247,9 @@ export function permissionRows(permissions: readonly string[]): PermissionRow[] 
 
 /** The plugin an item of the skills or MCP servers kept came with, by its kept id. */
 export function pluginOfItem(
-  plugins: readonly InstalledKettuPlugin[] | null,
+  plugins: readonly InstalledTuttiPlugin[] | null,
   id: string,
-): InstalledKettuPlugin | null {
+): InstalledTuttiPlugin | null {
   const item = pluginItem(id)
   if (!item) return null
   return plugins?.find((plugin) => plugin.id === item.pluginId) ?? null

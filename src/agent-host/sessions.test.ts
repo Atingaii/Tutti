@@ -83,7 +83,7 @@ let dir: string
 const managers: SessionManager[] = []
 
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(tmpdir(), 'kettu-sessions-'))
+  dir = await mkdtemp(path.join(tmpdir(), 'tutti-sessions-'))
 })
 
 afterEach(async () => {
@@ -2359,7 +2359,7 @@ describe('empty-replay guard and recovery of cached empty imported threads', () 
 
     const writes: { entries: unknown[] }[] = []
     const threads: Partial<ThreadStore> = {
-      // Simulate an empty cached thread persisted by an older Kettu version (next_pos = 0, entries = []).
+      // Simulate an empty cached thread persisted by an older Tutti version (next_pos = 0, entries = []).
       page: vi.fn(async () => ({
         head: { agentId: 'antigravity' as const, acpSessionId: 'ide-1' },
         session: EMPTY_SESSION,
@@ -2882,7 +2882,7 @@ describe('agent-given session titles', () => {
     await sessions.flush()
   })
 
-  it('skips Kettu auto-titling and listed-title reads when start_session gives a title', async () => {
+  it('skips Tutti auto-titling and listed-title reads when start_session gives a title', async () => {
     const written = titleAgent({ ownTitles: null, writtenTitle: 'Auto written title' })
     const { sessions: s1 } = manager({}, { agents: written.agents, settings: titleSettings })
     await s1.load()
@@ -9786,10 +9786,10 @@ describe('SessionManager remote Bot work scope and metadata (#3112)', () => {
   })
 
   it('strips legacy persisted <kettu-bot-context> across snapshot, page, entry, outline, open, and titles for mobile and remote clients', async () => {
-    const longRole = 'Always coordinate through Kettu MCP tools. '.repeat(25)
+    const longRole = 'Always coordinate through Tutti MCP tools. '.repeat(25)
     const legacyPreamble = [
       '<kettu-bot-context>',
-      'You are Kettu Bot "Dev Manager" (@dev, id=bot-legacy).',
+      'You are Tutti Bot "Dev Manager" (@dev, id=bot-legacy).',
       '## Role instructions (ROLE.md)',
       longRole,
       '</kettu-bot-context>',
@@ -9838,7 +9838,7 @@ describe('SessionManager remote Bot work scope and metadata (#3112)', () => {
       ],
     })
     db.setOutlineTitles('bot-legacy-session', [
-      { pos: 0, title: '<kettu-bot-context> You are Kettu Bot…' },
+      { pos: 0, title: '<kettu-bot-context> You are Tutti Bot…' },
     ])
 
     // Seed an existing legacy Bot main session whose persisted title was also polluted.
@@ -9850,7 +9850,7 @@ describe('SessionManager remote Bot work scope and metadata (#3112)', () => {
           agentId: 'claude-code',
           acpSessionId: 'acp-bot-legacy',
           projectPath: botWorkspace,
-          title: '<kettu-bot-context>\nYou are Kettu Bot "Dev Manager"…',
+          title: '<kettu-bot-context>\nYou are Tutti Bot "Dev Manager"…',
           createdAt: 10,
           updatedAt: 20,
           lastViewedAt: null,
@@ -10953,7 +10953,7 @@ describe('missing-session recovery boundaries', () => {
     )
   })
 
-  it('renews an empty Kettu session on reconnect RESOURCE_NOT_FOUND while keeping imported sessions failed', async () => {
+  it('renews an empty Tutti session on reconnect RESOURCE_NOT_FOUND while keeping imported sessions failed', async () => {
     const repo = path.join(dir, 'repo-reconnect-empty')
     await mkdir(repo, { recursive: true })
 
@@ -11537,7 +11537,7 @@ describe('sessions.retry error recovery and subagent guard', () => {
     ])
   })
 
-  it('records a Kettu retried divider on trailingRetryableNotice and reuses it without interSession on a second retry', async () => {
+  it('records a Tutti retried divider on trailingRetryableNotice and reuses it without interSession on a second retry', async () => {
     const repo = path.join(dir, 'repo-trailing-retry')
     await mkdir(repo, { recursive: true })
 
@@ -11675,7 +11675,7 @@ describe('sessions.retry error recovery and subagent guard', () => {
     expect(secondRetryEntries).toHaveLength(1)
   })
 
-  it('records Kettu resumed divider metadata and version on resumeInterrupted while keeping the prompt unchanged', async () => {
+  it('records Tutti resumed divider metadata and version on resumeInterrupted while keeping the prompt unchanged', async () => {
     const repo = path.join(dir, 'repo-interrupted-divider')
     await mkdir(repo, { recursive: true })
 
@@ -11686,7 +11686,7 @@ describe('sessions.retry error recovery and subagent guard', () => {
         interrupted: { at: Date.now() - 1000, reason: 'update' as const, fromVersion: '0.1.57' },
         expectedEvent: { kind: 'resumed' as const, reason: 'update' as const, version: '0.1.58' },
         expectedText:
-          'Kettu restarted to install an update while you were working. Review the current workspace state to avoid repeating any already-completed side effects, then continue the task from where you left off.',
+          'Tutti restarted to install an update while you were working. Review the current workspace state to avoid repeating any already-completed side effects, then continue the task from where you left off.',
       },
       {
         id: 'sess-update-no-ver',
@@ -11694,7 +11694,7 @@ describe('sessions.retry error recovery and subagent guard', () => {
         interrupted: { at: Date.now() - 1000, reason: 'update' as const },
         expectedEvent: { kind: 'resumed' as const, reason: 'update' as const },
         expectedText:
-          'Kettu restarted to install an update while you were working. Review the current workspace state to avoid repeating any already-completed side effects, then continue the task from where you left off.',
+          'Tutti restarted to install an update while you were working. Review the current workspace state to avoid repeating any already-completed side effects, then continue the task from where you left off.',
       },
       {
         id: 'sess-restart-bg',
@@ -11711,7 +11711,7 @@ describe('sessions.retry error recovery and subagent guard', () => {
           version: '0.1.58',
         },
         expectedText:
-          'Kettu restarted while this session was waiting on background tasks or subagents. Check the current workspace and background work state, avoid repeating any already-completed side effects, and restart or continue any unfinished work.',
+          'Tutti restarted while this session was waiting on background tasks or subagents. Check the current workspace and background work state, avoid repeating any already-completed side effects, and restart or continue any unfinished work.',
       },
       {
         id: 'sess-crash-user',
@@ -11728,7 +11728,7 @@ describe('sessions.retry error recovery and subagent guard', () => {
           version: '0.1.58',
         },
         expectedText:
-          'Kettu restarted while this session was waiting for user approval or input. Review the current workspace state, avoid repeating any already-completed side effects, and tell me what still needs confirmation or continue from where you left off.',
+          'Tutti restarted while this session was waiting for user approval or input. Review the current workspace state, avoid repeating any already-completed side effects, and tell me what still needs confirmation or continue from where you left off.',
       },
     ]
 
@@ -13771,7 +13771,7 @@ describe('Antigravity full-access switching under prompts, background work, and 
       })
       expect(fx.isFullAccessProcess()).toBe(true)
 
-      // Leaving Full access while a blocking Kettu approval card is awaiting user action must fail fast with busy.
+      // Leaving Full access while a blocking Tutti approval card is awaiting user action must fail fast with busy.
       fx.holdPrompt()
       await fx.sessions.prompt(fx.sessionId, [{ type: 'text', text: 'open site' }])
       await fx.waitForHeldPrompt()
@@ -13911,7 +13911,7 @@ describe('Antigravity full-access switching under prompts, background work, and 
       await fx.sessions.setConfigOption(fx.sessionId, 'mode', 'default')
       expect(fx.isFullAccessProcess()).toBe(false)
 
-      // 3. Entering Full access while a non-tool Kettu approval card is open also rejects with busy.
+      // 3. Entering Full access while a non-tool Tutti approval card is open also rejects with busy.
       fx.holdPrompt()
       await fx.sessions.prompt(fx.sessionId, [{ type: 'text', text: 'use browser' }])
       await fx.waitForHeldPrompt()
@@ -15748,7 +15748,7 @@ describe('stop_session cascade teardown (#3505)', () => {
       ],
     })
 
-    // Also attach a running descendant Kettu session under childId.
+    // Also attach a running descendant Tutti session under childId.
     const grandchild = await fx.sessions.create({
       agentId: 'codex',
       projectPath: fx.repo,
@@ -16492,7 +16492,7 @@ describe('workflow step permissions and session-scoped always-allow (#3312)', ()
     await coldOptions.flush()
   })
 
-  it('persists session-scoped Always allow on Kettu-gated Pi workflow steps across pending requests and revivals, while still guarding destructive calls', async () => {
+  it('persists session-scoped Always allow on Tutti-gated Pi workflow steps across pending requests and revivals, while still guarding destructive calls', async () => {
     const repo = path.join(dir, 'repo-pi-allow')
     await mkdir(repo, { recursive: true })
     let seq = 0
@@ -16559,7 +16559,7 @@ describe('workflow step permissions and session-scoped always-allow (#3312)', ()
     const { sessions } = manager({}, { agents, threads })
     await sessions.load()
 
-    // 1. Regular Pi workflow step starts with Kettu gate active and offers KETTU_ALLOW_SESSION_OPTION_ID.
+    // 1. Regular Pi workflow step starts with Tutti gate active and offers KETTU_ALLOW_SESSION_OPTION_ID.
     const step = await sessions.createStep({
       agentId: 'pi',
       projectPath: repo,
@@ -17957,7 +17957,7 @@ describe('sessions.stopTask capability routing', () => {
       code: 'restricted',
     })
 
-    // 2. ask_agent 任务不调用 connection.stopTask，而是以 Kettu 系统消息发送取消指令。
+    // 2. ask_agent 任务不调用 connection.stopTask，而是以 Tutti 系统消息发送取消指令。
     await sessions.stopTask(created.id, 'sched-1')
     expect(stopCalls).toHaveLength(1)
     await vi.waitFor(() => expect(promptCalls).toHaveLength(1))
@@ -21164,14 +21164,14 @@ describe('mid-message Bot @handle mention guidance (#4433)', () => {
     expect(disabledBlocks[0]!.text).toContain('@auditor ...')
     expect(disabledBlocks[1]).toEqual({ type: 'text', text: '让 @auditor 查一下日志' })
 
-    // 5. Kettu MCP 未连接时：提示 mcp 不可用且禁止冒充
+    // 5. Tutti MCP 未连接时：提示 mcp 不可用且禁止冒充
     allowAgentHandoff = true
     kettuMcpActive = false
     await sessions.queue(userSession.id, [{ type: 'text', text: '让 @auditor 跑下检查' }])
     await vi.waitFor(() => expect(sentPrompts).toHaveLength(5))
     const noMcpBlocks = sentPrompts[4]!.blocks as Array<{ type: string; text?: string }>
     expect(noMcpBlocks).toHaveLength(2)
-    expect(noMcpBlocks[0]!.text).toContain('Kettu MCP tools are not connected')
+    expect(noMcpBlocks[0]!.text).toContain('Tutti MCP tools are not connected')
     expect(noMcpBlocks[0]!.text).toContain('NEVER call `start_session` or `invoke_subagent`')
     expect(noMcpBlocks[1]).toEqual({ type: 'text', text: '让 @auditor 跑下检查' })
     kettuMcpActive = true
@@ -21257,7 +21257,7 @@ describe('mid-message Bot @handle mention guidance (#4433)', () => {
     expect(sentPrompts[8]!.blocks).toEqual([{ type: 'text', text: '让 @auditor 一起看下' }])
     expect(sessions.startedBy(userSession.id).map((s) => s.id)).toContain(derivedSession.id)
 
-    // 9. 首轮存在 Kettu 前置 guide（ownInstructions: false）且句中提及真实 Bot 时，合并为前置块且用户消息纯净
+    // 9. 首轮存在 Tutti 前置 guide（ownInstructions: false）且句中提及真实 Bot 时，合并为前置块且用户消息纯净
     const plainPrompts: Array<readonly unknown[]> = []
     const plainRuntime = {
       kettu: true,
@@ -21285,7 +21285,7 @@ describe('mid-message Bot @handle mention guidance (#4433)', () => {
           library: () => [],
           detached: () => {},
           turnEnded: () => {},
-          guide: () => 'Use Kettu tools.',
+          guide: () => 'Use Tutti tools.',
         } as unknown as SessionManagerDeps['mcp'],
         agents: {
           name: () => 'Pi',
@@ -22005,7 +22005,7 @@ describe('frozen system prompt prefix snapshot & non-claude cache TTL release (#
 
 describe('workflowToolCalled backfill and reportDrafted replay anchor (#4614)', () => {
   it('按 FIFO 回填 ACP 省略输出的工作流卡片工具结果，并确保 reportDrafted 在隐藏工具行与回放后仍保留卡片', async () => {
-    const workspace = await mkdtemp(path.join(tmpdir(), 'kettu-wf-backfill-'))
+    const workspace = await mkdtemp(path.join(tmpdir(), 'tutti-wf-backfill-'))
     let registeredTarget: SessionTarget | null = null
     const runtime = {
       kettu: true,
@@ -22634,7 +22634,7 @@ describe('Swarm 摘要聚合与 Worker 直连私信安全放行', () => {
 
 describe('Routine readRoots and full-access outside reads (#3821)', () => {
   async function createRoutinePermFixture() {
-    const base = await mkdtemp(path.join(tmpdir(), 'kettu-routine-roots-'))
+    const base = await mkdtemp(path.join(tmpdir(), 'tutti-routine-roots-'))
     const repo = path.join(base, 'project')
     const extra = path.join(base, 'extra-docs')
     const outside = path.join(base, 'outside-secret')
@@ -23011,7 +23011,7 @@ describe('Routine readRoots and full-access outside reads (#3821)', () => {
 
 describe('report_problem 草稿卡保活与释放落盘保护 (#4621)', () => {
   it('未发送的 problem_report 草稿卡阻止空闲释放，且在强制释放时等待 checkpoint 写盘完成后再清理内存态', async () => {
-    const workspace = await mkdtemp(path.join(tmpdir(), 'kettu-report-hold-'))
+    const workspace = await mkdtemp(path.join(tmpdir(), 'tutti-report-hold-'))
     let registeredTarget: SessionTarget | null = null
     const storedById = new Map<string, StoredThread>()
     const pendingWrites: Array<() => void> = []
@@ -25932,7 +25932,7 @@ describe('sessions.retry switchAgent & auto-switch backup account on plan limit 
 })
 
 describe('toolSkills and dsh slash commands', () => {
-  it('populates DSH built-in commands, DSH disk skills, and Kettu read_skill skills on prepare', async () => {
+  it('populates DSH built-in commands, DSH disk skills, and Tutti read_skill skills on prepare', async () => {
     const repo = path.join(dir, 'repo-dsh-commands')
     const dshHome = path.join(dir, 'dsh-home')
     const agentsHome = path.join(dir, 'agents-home')
@@ -26006,7 +26006,7 @@ describe('toolSkills and dsh slash commands', () => {
         toolSkills: () => [
           {
             name: 'kettu-market-skill',
-            description: 'Installed from Kettu Marketplace',
+            description: 'Installed from Tutti Marketplace',
             dir: path.join(dir, 'skills', 'kettu-market-skill'),
           },
           {
@@ -26030,7 +26030,7 @@ describe('toolSkills and dsh slash commands', () => {
       ])
       expect(prepared.prepared?.commands?.find((c) => c.name === 'kettu-market-skill')).toEqual({
         name: 'kettu-market-skill',
-        description: 'Installed from Kettu Marketplace',
+        description: 'Installed from Tutti Marketplace',
         kind: 'skill',
         source: { kind: 'kettu' },
       })
@@ -26039,7 +26039,7 @@ describe('toolSkills and dsh slash commands', () => {
     }
   })
 
-  it('seeds Kettu toolSkills on attach even when a connection never emits a commands update', async () => {
+  it('seeds Tutti toolSkills on attach even when a connection never emits a commands update', async () => {
     const repo = path.join(dir, 'repo-silent-commands')
     await mkdir(repo, { recursive: true })
     const silentConnection = {
@@ -26138,7 +26138,7 @@ describe('session.beforeSend slash command handling', () => {
       { name: 'skill:lint', description: 'Pi lint skill', kind: 'skill' as const },
       {
         name: 'kettu-skill',
-        description: 'Kettu read_skill skill',
+        description: 'Tutti read_skill skill',
         kind: 'skill' as const,
         source: { kind: 'kettu' as const },
       },

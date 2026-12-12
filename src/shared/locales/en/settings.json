@@ -159,8 +159,8 @@
     },
     "openAtLogin": {
       "name": "Open at login",
-      "description": "Routines run only while Kettu is open.",
-      "approval": "Allow Kettu in System Settings › General › Login Items.",
+      "description": "Routines run only while Tutti is open.",
+      "approval": "Allow Tutti in System Settings › General › Login Items.",
       "unavailable": "Available in the installed app.",
       "keywords": "login startup launch start routine"
     },
@@ -168,9 +168,9 @@
       "nameMac": "Show menu bar icon",
       "nameWindows": "Show notification area icon",
       "nameLinux": "Show system tray icon",
-      "descriptionMac": "Show Kettu’s icon and panel in the menu bar. Turn off to remove it; you can still open Kettu from the Dock.",
-      "descriptionWindows": "Show Kettu’s icon in the notification area. Turn off to remove it; if Kettu runs in the background, open Kettu again to bring the window back.",
-      "descriptionLinux": "Show Kettu’s icon in the system tray. Turn off to remove it; if Kettu runs in the background, open Kettu again to bring the window back.",
+      "descriptionMac": "Show Tutti’s icon and panel in the menu bar. Turn off to remove it; you can still open Tutti from the Dock.",
+      "descriptionWindows": "Show Tutti’s icon in the notification area. Turn off to remove it; if Tutti runs in the background, open Tutti again to bring the window back.",
+      "descriptionLinux": "Show Tutti’s icon in the system tray. Turn off to remove it; if Tutti runs in the background, open Tutti again to bring the window back.",
       "keywords": "menu bar menubar status bar tray notification area icon hide remove show"
     },
     "outlineSummaries": {
@@ -218,22 +218,22 @@
       "keywords": "web link preview previews open graph og card metadata url automatic fetch privacy"
     },
     "cloud": {
-      "name": "Use Kettu cloud",
-      "note": "The services Kettu runs, with a free Kettu account: the relay that reaches this computer from anywhere, iPhone notifications, the web app, sharing to Kettu and problem reports.",
+      "name": "Use Tutti cloud",
+      "note": "The services Tutti runs, with a free Tutti account: the relay that reaches this computer from anywhere, iPhone notifications, the web app, sharing to Tutti and problem reports.",
       "keywords": "kettu cloud account sign in relay anywhere push notifications web app sharing publish reports local self-hosted offline",
       "signedIn": "Signed in as {{email}}.",
       "signedOut": "Not signed in.",
-      "off": "Off. Nothing goes to Kettu’s servers: devices reach this computer over your own network, and artifacts publish to your own Cloudflare.",
-      "offTitle": "Turn off Kettu cloud?",
+      "off": "Off. Nothing goes to Tutti’s servers: devices reach this computer over your own network, and artifacts publish to your own Cloudflare.",
+      "offTitle": "Turn off Tutti cloud?",
       "offBody": "Everything on this computer keeps working.",
       "offSignOut": "You’ll be signed out of {{email}} on this computer.",
       "offDevices": "Your devices reach this computer only over your own network: Wi-Fi, Tailscale or SSH.",
-      "offSharing": "New artifacts stop publishing to Kettu. Pages you already published stay online until you unpublish them at kettu.sh.",
+      "offSharing": "New artifacts stop publishing to Tutti. Pages you already published stay online until you unpublish them at kettu.sh.",
       "offConfirm": "Turn off"
     },
     "others": {
       "name": "Other connections",
-      "description": "Not part of Kettu cloud, with it on or off:",
+      "description": "Not part of Tutti cloud, with it on or off:",
       "keywords": "network connections internet github npm google updates themes installs site icons providers",
       "items": {
         "updates": {
@@ -262,7 +262,7 @@
       "menuBar": "Menu bar",
       "notificationArea": "Notification area",
       "systemTray": "System tray",
-      "cloud": "Kettu cloud"
+      "cloud": "Tutti cloud"
     }
   },
   "conversation": {
@@ -345,7 +345,7 @@
       "remove": "Remove…",
       "install": "Install file…",
       "moreThemes": "More themes",
-      "moreDescription": "From the Kettu catalog, or a .json file.",
+      "moreDescription": "From the Tutti catalog, or a .json file.",
       "lowContrast": "Low contrast",
       "contrastPair": "{{mode}}: {{fg}} on {{bg}}, {{ratio}}:1",
       "contrastMore": "and {{count}} more",
@@ -358,17 +358,17 @@
       "replaceDescription": "“{{name}}” takes the place of the installed file.",
       "replace": "Replace",
       "removeTitle": "Remove the theme “{{name}}”?",
-      "removeDescription": "Its installed file is deleted. If you’re using it, Kettu’s theme takes its place.",
+      "removeDescription": "Its installed file is deleted. If you’re using it, Tutti’s theme takes its place.",
       "removeConfirm": "Remove",
       "removed": "{{name}} is removed",
       "loadFailed": "The theme “{{id}}” couldn’t load",
-      "loadFailedDescription": "Kettu’s theme shows instead: {{reason}}.",
-      "useBuiltIn": "Use Kettu",
+      "loadFailedDescription": "Tutti’s theme shows instead: {{reason}}.",
+      "useBuiltIn": "Use Tutti",
       "errors": {
         "too-large": "it’s larger than 256 KB",
         "not-json": "it isn’t a JSON file",
-        "not-theme": "it isn’t a Kettu theme",
-        "newer-format": "it needs a newer version of Kettu",
+        "not-theme": "it isn’t a Tutti theme",
+        "newer-format": "it needs a newer version of Tutti",
         "reserved-name": "its name is the built-in theme’s",
         "missing-variant": "it has no {{variant}} variant",
         "invalid-field": "{{path}} isn’t valid",
@@ -382,7 +382,7 @@
     "catalog": {
       "browse": "Browse",
       "title": "Browse themes",
-      "description": "Themes from the Kettu catalog on GitHub. Installing one applies it.",
+      "description": "Themes from the Tutti catalog on GitHub. Installing one applies it.",
       "search": "Search themes",
       "byline": "{{author}} · {{license}}",
       "install": "Install",
@@ -398,7 +398,7 @@
       "errors": {
         "unreachable": "Couldn’t reach the theme catalog. Check your connection or proxy, then try again.",
         "invalid": "The theme catalog couldn’t be read.",
-        "newer-format": "The theme catalog needs a newer version of Kettu."
+        "newer-format": "The theme catalog needs a newer version of Tutti."
       },
       "done": "Done"
     },
@@ -411,22 +411,22 @@
     },
     "appIcon": {
       "name": "App icon",
-      "description": "Shown in the Dock and inside Kettu.",
-      "descriptionWindows": "Shown on the taskbar, window and inside Kettu.",
-      "descriptionLinux": "Shown on the taskbar, window and inside Kettu.",
+      "description": "Shown in the Dock and inside Tutti.",
+      "descriptionWindows": "Shown on the taskbar, window and inside Tutti.",
+      "descriptionLinux": "Shown on the taskbar, window and inside Tutti.",
       "keywords": "app icon dock taskbar window logo kettu ink paper orange flat sheets origami warm night sage indigo rose",
       "groups": {
         "classic": "Classic",
         "origami": "Origami"
       },
       "options": {
-        "kettu": "Kettu",
+        "kettu": "Tutti",
         "ink": "Ink",
         "paper": "Paper",
         "orange-flat": "Orange Flat",
         "ink-sheets": "Ink Sheets",
         "paper-sheets": "Paper Sheets",
-        "origami-kettu": "Origami Kettu",
+        "origami-kettu": "Origami Tutti",
         "origami-warm": "Origami Warm",
         "origami-orange": "Origami Orange",
         "origami-ink": "Origami Ink",
@@ -562,7 +562,7 @@
     },
     "alwaysOnTop": {
       "name": "Always on top",
-      "description": "Keep the Kettu window above other apps. {{shortcut}} toggles it from anywhere.",
+      "description": "Keep the Tutti window above other apps. {{shortcut}} toggles it from anywhere.",
       "keywords": "always on top pin float window topmost sticky overlay"
     },
     "sidebarHover": {
@@ -660,7 +660,7 @@
         "proseLabel": "Reply",
         "prose": "The quick fox 2026 — 回复正文与 English 123 混排效果。",
         "codeLabel": "Code",
-        "code": "const font = \"Kettu\"; // 代码注释 0123 !== => {}"
+        "code": "const font = \"Tutti\"; // 代码注释 0123 !== => {}"
       },
       "ui": {
         "name": "Interface font",
@@ -786,7 +786,7 @@
       "description": "A session failed or an agent stopped."
     },
     "updates": {
-      "name": "Kettu updates",
+      "name": "Tutti updates",
       "description": "A new version downloaded, or one waiting for a step of yours. Once per version.",
       "keywords": "update version upgrade"
     },
@@ -801,11 +801,11 @@
       "keywords": "audio sound chime tone alert preview muted background approval bot subtask routine error",
       "timing": {
         "name": "When to play sounds",
-        "description": "Play only while no Kettu window is in front, or always.",
+        "description": "Play only while no Tutti window is in front, or always.",
         "background": "Background only",
-        "backgroundHint": "Play only when no Kettu window is in front.",
+        "backgroundHint": "Play only when no Tutti window is in front.",
         "always": "Always play",
-        "alwaysHint": "Play even while a Kettu window is in front."
+        "alwaysHint": "Play even while a Tutti window is in front."
       },
       "scenarios": {
         "approval": "Needs approval / prompts",
@@ -858,7 +858,7 @@
       },
       "failed": {
         "crashed": "The Dynamic Island stopped after it quit three times within a minute. Notifications show as before.",
-        "protocol": "This build’s Dynamic Island does not match Kettu. Notifications show as before.",
+        "protocol": "This build’s Dynamic Island does not match Tutti. Notifications show as before.",
         "missing": "This build has no Dynamic Island. Notifications show as before.",
         "untrusted": "The Dynamic Island binary failed signature verification. Notifications show as before."
       }
@@ -869,7 +869,7 @@
       "none": "No notices yet",
       "open": "Open {{plugin}}, which sends to {{channel}}"
     },
-    "footer": "Shows only while no Kettu window is in front. While one is, a session you are not looking at says in the window when its turn ends or it needs you.",
+    "footer": "Shows only while no Tutti window is in front. While one is, a session you are not looking at says in the window when its turn ends or it needs you.",
     "groups": {
       "preview": "Preview",
       "when": "Notify me",
@@ -885,7 +885,7 @@
     "footerWeb": "Shows only while this page is not in front. While it is, a session you are not looking at says on the page when its turn ends or it needs you."
   },
   "account": {
-    "name": "Kettu account",
+    "name": "Tutti account",
     "description": "Not signed in. Signing in opens your browser.",
     "keywords": "account sign in log in login sign out log out kettu cloud profile email",
     "signIn": "Sign in",
@@ -903,19 +903,19 @@
     },
     "reasons": {
       "account-page": "This computer was signed out from your account page.",
-      "admin": "Kettu’s support team ended this computer’s sign-in.",
-      "disabled": "Your Kettu account is disabled. Contact hello@kettu.sh for help.",
-      "reused": "A sign-in token was used twice, so Kettu was signed out to protect your account.",
+      "admin": "Tutti’s support team ended this computer’s sign-in.",
+      "disabled": "Your Tutti account is disabled. Contact hello@kettu.sh for help.",
+      "reused": "A sign-in token was used twice, so Tutti was signed out to protect your account.",
       "expired": "The sign-in expired. Sign in again to go on.",
       "invalid": "The sign-in is no longer valid, for example because the account was deleted."
     },
     "failures": {
       "timeout": "The sign-in wasn’t finished in the browser within 10 minutes.",
-      "network": "Kettu couldn’t reach the account service. Check your connection or proxy, then try again.",
+      "network": "Tutti couldn’t reach the account service. Check your connection or proxy, then try again.",
       "service": "The account service couldn’t finish the sign-in. Try again.",
-      "disabled": "This Kettu account is disabled. Contact hello@kettu.sh for help.",
+      "disabled": "This Tutti account is disabled. Contact hello@kettu.sh for help.",
       "device-limit": "This account’s devices are full. Sign one out on the website, then sign in again.",
-      "local": "Kettu couldn’t open the sign-in page in your browser."
+      "local": "Tutti couldn’t open the sign-in page in your browser."
     },
     "plainText": "This system has no keyring, so the sign-in is stored without the system’s encryption.",
     "plan": {
@@ -932,7 +932,7 @@
     },
     "storage": {
       "name": "Cloud storage",
-      "description": "What the account keeps on Kettu, such as published artifacts.",
+      "description": "What the account keeps on Tutti, such as published artifacts.",
       "keywords": "storage space quota cloud artifacts published",
       "used": "{{used}} of {{limit}}"
     },
@@ -955,11 +955,11 @@
       "paused": "Paused",
       "canceled": "Ended"
     },
-    "note": "Sessions, agents and remote access on your own network all work without an account. Signing in adds Kettu’s cloud services: the relay, publishing artifacts to Kettu and sending problem reports.",
+    "note": "Sessions, agents and remote access on your own network all work without an account. Signing in adds Tutti’s cloud services: the relay, publishing artifacts to Tutti and sending problem reports.",
     "clear": {
       "button": "Sign out and clear…",
       "title": "Sign out and clear this browser?",
-      "body": "The computers this browser is connected to remove it first. Then it signs out and deletes everything Kettu keeps here: its key, its computers, drafts and settings. Using Kettu here again means pairing again. Choose this on a computer that is not yours.",
+      "body": "The computers this browser is connected to remove it first. Then it signs out and deletes everything Tutti keeps here: its key, its computers, drafts and settings. Using Tutti here again means pairing again. Choose this on a computer that is not yours.",
       "confirm": "Sign out and clear"
     }
   },
@@ -968,18 +968,18 @@
       "defaultName": "Default browser",
       "defaultDescription": "Built-in by default; switch to your desktop browser in any session.",
       "connectionName": "Desktop browser connection",
-      "connectionDescription": "Connect through the official Kettu browser extension (Native Messaging) or Chrome 144+ direct remote debugging.",
+      "connectionDescription": "Connect through the official Tutti browser extension (Native Messaging) or Chrome 144+ direct remote debugging.",
       "keywords": "browser engine external chrome edge brave arc extension download website install autoconnect remote debugging cdp native messaging",
-      "warning": "Allows agents in new sessions to use your desktop browser instead of Kettu’s isolated built-in browser.",
+      "warning": "Allows agents in new sessions to use your desktop browser instead of Tutti’s isolated built-in browser.",
       "modes": {
-        "builtin": "Kettu built-in",
+        "builtin": "Tutti built-in",
         "extension": "Desktop extension",
         "autoconnect": "Chrome direct"
       },
-      "extensionDownloadTitle": "Kettu browser extension",
+      "extensionDownloadTitle": "Tutti browser extension",
       "extensionDownloadHint": "Download the official Chrome & Edge package from kettu.sh with setup steps.",
       "extensionDownloadConnectedHint": "Get the latest package from kettu.sh for another browser or read the setup guide.",
-      "extensionDownloadAutoconnectHint": "Want orange Kettu tab groups or Edge support? Download the official extension from kettu.sh.",
+      "extensionDownloadAutoconnectHint": "Want orange Tutti tab groups or Edge support? Download the official extension from kettu.sh.",
       "downloadExtension": "Download",
       "extensionSetupGuide": "Setup guide",
       "defaultExternalTarget": "Default target",
@@ -993,7 +993,7 @@
       "nativeHostMissing": "Native Messaging host not registered",
       "registerHost": "Register host",
       "registeringHost": "Registering…",
-      "extensionNotConnected": "Enable Kettu Browser Connector in Chrome or Edge to connect.",
+      "extensionNotConnected": "Enable Tutti Browser Connector in Chrome or Edge to connect.",
       "unpackedHint": "Developer mode: load the built browser-extension/dist folder in chrome://extensions or edge://extensions.",
       "notOpen": "Not connected",
       "registeredWaiting": "Native Messaging registered · Extension not connected",
@@ -1020,16 +1020,16 @@
         "protocolError": "Chrome remote debugging handshake failed. Confirm you are using Chrome 144+ and re-enable remote debugging.",
         "unknown": "Could not connect to Chrome: {{detail}}"
       },
-      "extensionComingSoon": "The Kettu Chrome/Edge extension (Native Messaging + orange Kettu tab groups) is coming soon. Use Chrome direct above today.",
+      "extensionComingSoon": "The Tutti Chrome/Edge extension (Native Messaging + orange Tutti tab groups) is coming soon. Use Chrome direct above today.",
       "detectedBrowsers": "Detected Chromium browsers",
       "portReady": "Remote debugging on",
       "installed": "Installed",
       "notInstalled": "Not detected",
-      "chromiumNote": "Supports Chrome, Edge, Brave and Arc (Chromium). For Firefox and Safari, continue using Kettu built-in or Bring sign-ins below."
+      "chromiumNote": "Supports Chrome, Edge, Brave and Arc (Chromium). For Firefox and Safari, continue using Tutti built-in or Bring sign-ins below."
     },
     "externalSafety": {
       "isolateTabs": {
-        "name": "Only expose Kettu tabs and tabs you share",
+        "name": "Only expose Tutti tabs and tabs you share",
         "description": "By default agents never see or list your other private tabs and URLs in desktop Chrome.",
         "keywords": "external browser tabs privacy isolate share private chrome",
         "warning": "Lets agents list all open tabs in your desktop Chrome window (they still ask before using one)."
@@ -1051,14 +1051,14 @@
       "button": "Bring sign-ins…",
       "from": "From {{browser}} · {{profile}} · {{date}}",
       "remove": "Remove",
-      "removed": "Signed Kettu’s browser out of {{site}}",
+      "removed": "Signed Tutti’s browser out of {{site}}",
       "removeFailed": "Couldn’t remove {{site}}: {{reason}}",
       "showAll": "Show all {{count}} sites",
       "showFewer": "Show fewer"
     },
     "clearData": {
       "name": "Clear browsing data",
-      "description": "Sign-ins, cookies, storage and cache of Kettu’s browser, the ones brought from other browsers too.",
+      "description": "Sign-ins, cookies, storage and cache of Tutti’s browser, the ones brought from other browsers too.",
       "keywords": "browser cookies cache storage site data privacy",
       "button": "Clear…",
       "dialogTitle": "Clear browsing data?",
@@ -1077,8 +1077,8 @@
     },
     "proxy": {
       "name": "Proxy",
-      "description": "Applies only to Kettu’s built-in browser; agents, npx, and updates are unaffected.",
-      "catalogDescription": "Configure a proxy for Kettu’s built-in browser independently from agents, npx, and updates. Accepts \"follow\" (follow global), \"direct\" (no proxy), or a custom proxy URL such as http://127.0.0.1:8899.",
+      "description": "Applies only to Tutti’s built-in browser; agents, npx, and updates are unaffected.",
+      "catalogDescription": "Configure a proxy for Tutti’s built-in browser independently from agents, npx, and updates. Accepts \"follow\" (follow global), \"direct\" (no proxy), or a custom proxy URL such as http://127.0.0.1:8899.",
       "keywords": "proxy http https socks5 network built-in browser direct bypass whistle charles mitmproxy",
       "follow": "Follow global",
       "direct": "No proxy",
@@ -1156,7 +1156,7 @@
       },
       "readOnlyHostLine": "Controlled locally on {{host}}. Current status: {{state}}",
       "readOnlyGenericLine": "Controlled locally on that host. Current status: {{state}}",
-      "readOnlyBanner": "Update Kettu on that host to manage port tunnels and the file inbox remotely.",
+      "readOnlyBanner": "Update Tutti on that host to manage port tunnels and the file inbox remotely.",
       "active": {
         "name": "Active tunnels",
         "empty": "No active port tunnels",
@@ -1220,13 +1220,13 @@
     },
     "none": {
       "title": "Computer use needs the desktop app",
-      "body": "Kettu’s desktop app drives desktop apps, and {{host}} runs Kettu without it.",
-      "bodyGeneric": "Kettu’s desktop app drives desktop apps, and this host runs Kettu without it."
+      "body": "Tutti’s desktop app drives desktop apps, and {{host}} runs Tutti without it.",
+      "bodyGeneric": "Tutti’s desktop app drives desktop apps, and this host runs Tutti without it."
     },
     "older": {
       "title": "Computer use state is not available",
-      "body": "Update Kettu on {{host}} to view its Computer use status, permissions and allowed apps here.",
-      "bodyGeneric": "Update Kettu on this host to view its Computer use status, permissions and allowed apps here."
+      "body": "Update Tutti on {{host}} to view its Computer use status, permissions and allowed apps here.",
+      "bodyGeneric": "Update Tutti on this host to view its Computer use status, permissions and allowed apps here."
     },
     "enabled": {
       "name": "Let agents use this computer",
@@ -1242,7 +1242,7 @@
     },
     "stopShortcut": {
       "name": "Stop from anywhere",
-      "description": "Stops using the computer from any app, also while Kettu is in the background, where a label shows at the top of the screen.",
+      "description": "Stops using the computer from any app, also while Tutti is in the background, where a label shows at the top of the screen.",
       "keywords": "shortcut hotkey keyboard global stop computer use",
       "change": "Change the shortcut",
       "recording": "Press the new shortcut",
@@ -1250,15 +1250,15 @@
       "invalidMac": "Use two or more of Control, Option, Command and Shift with a key.",
       "invalid": "Use two or more of Ctrl, Alt and Shift with a key."
     },
-    "blocked": "Password managers, terminals, system settings, browsers and Kettu itself are never used. Web pages open in Kettu’s browser.",
+    "blocked": "Password managers, terminals, system settings, browsers and Tutti itself are never used. Web pages open in Tutti’s browser.",
     "noDriver": "This build carries no Cua Driver, so agents cannot use the computer. In a development checkout, run pnpm fetch:cua-driver.",
     "accessibility": {
       "name": "Accessibility",
-      "description": "Lets Kettu read apps’ windows and click and type in them."
+      "description": "Lets Tutti read apps’ windows and click and type in them."
     },
     "screenRecording": {
       "name": "Screen Recording",
-      "description": "Lets Kettu take screenshots of apps’ windows."
+      "description": "Lets Tutti take screenshots of apps’ windows."
     },
     "permission": {
       "granted": "Allowed",
@@ -1270,7 +1270,7 @@
       "none": "Nothing to allow",
       "unavailable": "Could not read permissions from {{host}}.",
       "unavailableGeneric": "Could not read permissions from this host.",
-      "note": "macOS asks for these for Kettu. If screenshots still fail after allowing Screen Recording, quit and reopen Kettu."
+      "note": "macOS asks for these for Tutti. If screenshots still fail after allowing Screen Recording, quit and reopen Tutti."
     },
     "windows": {
       "name": "Windows",
@@ -1283,7 +1283,7 @@
       "gnome": "{{desktop}} on Wayland: screenshots ask you first, and input needs Cua’s GNOME helper.",
       "kde": "{{desktop}} on Wayland: apps can be read but not driven yet.",
       "wayland": "{{desktop}} on Wayland: screenshots ask you first, and some input may not work.",
-      "none": "No graphical desktop was found for Kettu."
+      "none": "No graphical desktop was found for Tutti."
     },
     "allowedApps": {
       "none": "No apps yet",
@@ -1303,7 +1303,7 @@
       "noProxyFor": "No proxy for",
       "applyToBrowser": {
         "name": "Apply to built-in browser",
-        "description": "Route Kettu’s built-in browser through this proxy and its bypass list. Local dev servers stay direct. For a separate browser proxy, go to <link>Browser › Proxy</link>.",
+        "description": "Route Tutti’s built-in browser through this proxy and its bypass list. Local dev servers stay direct. For a separate browser proxy, go to <link>Browser › Proxy</link>.",
         "overriddenDirect": "The built-in browser is currently set to “No proxy”, so this toggle is overridden. Manage in <link>Browser › Proxy</link>.",
         "overriddenCustom": "The built-in browser currently uses its own custom proxy ({{url}}), so this toggle is overridden. Manage in <link>Browser › Proxy</link>."
       },
@@ -1330,7 +1330,7 @@
     },
     "logs": {
       "name": "Logs",
-      "description": "What Kettu did, kept for 14 days, with keys masked and no conversation content.",
+      "description": "What Tutti did, kept for 14 days, with keys masked and no conversation content.",
       "keywords": "log files debug troubleshoot"
     },
     "detailedRecords": {
@@ -1344,20 +1344,20 @@
     },
     "debugMode": {
       "name": "Debug mode",
-      "description": "Opens debugging ports on this computer for one run, so a developer can look into Kettu while it works.",
-      "descriptionOn": "On until Kettu restarts. The ports are also listed in debug-ports.json in the logs folder.",
+      "description": "Opens debugging ports on this computer for one run, so a developer can look into Tutti while it works.",
+      "descriptionOn": "On until Tutti restarts. The ports are also listed in debug-ports.json in the logs folder.",
       "keywords": "debug developer tools devtools inspector cdp port",
       "restart": "Restart in debug mode…",
       "restartNormally": "Restart normally",
       "restarting": "Restarting…",
       "restarted": "Restarting {{host}} normally…",
-      "restartedGeneric": "Restarting Kettu normally…",
+      "restartedGeneric": "Restarting Tutti normally…",
       "off": "Off",
       "on": "On",
       "localOnly": "Debug mode can only be turned on from {{host}}.",
       "localOnlyGeneric": "Debug mode can only be turned on on the computer itself.",
-      "restartOnHost": "Restart Kettu on {{host}} to turn debug mode off.",
-      "restartOnHostGeneric": "Restart Kettu on the computer itself to turn debug mode off.",
+      "restartOnHost": "Restart Tutti on {{host}} to turn debug mode off.",
+      "restartOnHostGeneric": "Restart Tutti on the computer itself to turn debug mode off.",
       "cdp": "DevTools Protocol",
       "pipe": "Over a pipe",
       "cdpFailed": "Not open; the port may be taken",
@@ -1365,7 +1365,7 @@
       "copy": "Copy {{name}}",
       "confirm": {
         "title": "Restart in debug mode?",
-        "body": "Until Kettu restarts again, it opens debugging ports on this computer. They have no password: any program here, the agents in your sessions included, can control Kettu, answer permission requests for you and reach the sites you are signed in to in the built-in browser.",
+        "body": "Until Tutti restarts again, it opens debugging ports on this computer. They have no password: any program here, the agents in your sessions included, can control Tutti, answer permission requests for you and reach the sites you are signed in to in the built-in browser.",
         "action": "Restart in debug mode"
       }
     },
@@ -1431,15 +1431,15 @@
       }
     },
     "removeSessions": {
-      "name": "Remove all sessions from Kettu",
+      "name": "Remove all sessions from Tutti",
       "description": "Clears the list. Agents keep their own transcripts.",
       "keywords": "delete clear",
       "button": "Remove all sessions…",
-      "dialogTitle_one": "Remove the only session from Kettu?",
-      "dialogTitle_other": "Remove all {{count}} sessions from Kettu?",
+      "dialogTitle_one": "Remove the only session from Tutti?",
+      "dialogTitle_other": "Remove all {{count}} sessions from Tutti?",
       "dialogDescription": "The sidebar starts empty. The agents keep their transcripts, so you can import the sessions again from each project’s menu in the sidebar.",
       "confirm": "Remove all",
-      "removed": "Every session is removed from Kettu"
+      "removed": "Every session is removed from Tutti"
     },
     "groups": {
       "network": "Network",
@@ -1471,7 +1471,7 @@
       "pending": "Reading your environment…",
       "loginShell": "Read from your login shell ({{shell}}) {{ago}} in {{ms}} ms.",
       "loginShellPlain": "Read from your login shell.",
-      "inherited": "Inherited from how Kettu was started.",
+      "inherited": "Inherited from how Tutti was started.",
       "fallback": "Using a fallback PATH.",
       "reload": "Reload environment",
       "keywords": "PATH shell node npm environment variables"
@@ -1489,9 +1489,9 @@
     },
     "commandsAndRoles": {
       "commandsName": "Your commands",
-      "commandsDescription": "Markdown slash commands from your Kettu commands folder. Commands provided by plugins appear on each plugin's Marketplace page.",
+      "commandsDescription": "Markdown slash commands from your Tutti commands folder. Commands provided by plugins appear on each plugin's Marketplace page.",
       "rolesName": "Your roles",
-      "rolesDescription": "Reusable session roles from your Kettu roles folder. Roles provided by plugins appear on each plugin's Marketplace page.",
+      "rolesDescription": "Reusable session roles from your Tutti roles folder. Roles provided by plugins appear on each plugin's Marketplace page.",
       "keywords": "commands roles slash prompt markdown folder custom",
       "commandsCount_one": "{{count}} command",
       "commandsCount_other": "{{count}} commands",
@@ -1514,7 +1514,7 @@
       "harness-does-not-offer": "This agent does not offer a plan usage read.",
       "administrator-managed": "An administrator manages this plan usage.",
       "model-provider-managed": "Your model provider manages this plan usage.",
-      "not-yet-supported": "Kettu does not read this agent's plan usage yet.",
+      "not-yet-supported": "Tutti does not read this agent's plan usage yet.",
       "console-managed": "With this sign-in, its usage is in Google AI Studio or Google Cloud."
     },
     "verifyAccount": {
@@ -1560,8 +1560,8 @@
     },
     "proxy": {
       "name": "Proxy",
-      "description": "Applies only to this agent. Does not affect Kettu, other agents, npx, or updates.",
-      "catalogDescription": "Override the proxy for this agent without affecting Kettu, other agents, npx, or updates. Set \"follow\" (follow global), \"direct\" (no proxy), or a custom proxy URL such as http://proxy.example.com:8080.",
+      "description": "Applies only to this agent. Does not affect Tutti, other agents, npx, or updates.",
+      "catalogDescription": "Override the proxy for this agent without affecting Tutti, other agents, npx, or updates. Set \"follow\" (follow global), \"direct\" (no proxy), or a custom proxy URL such as http://proxy.example.com:8080.",
       "keywords": "proxy network http https socks5 direct bypass agent no proxy",
       "follow": "Follow global",
       "direct": "No proxy",
@@ -1647,7 +1647,7 @@
     "usageUpdated": "Read {{ago}}",
     "refreshUsage": "Read plan usage again",
     "versionGroup": "Version",
-    "ownInstaller": "Updated by its own installer, not by Kettu.",
+    "ownInstaller": "Updated by its own installer, not by Tutti.",
     "update": {
       "mark": "Update available: {{names}}",
       "check": "Check for updates",
@@ -1695,11 +1695,11 @@
       "installing": "Installing…",
       "cancel": "Cancel install",
       "failed": "Install failed, retry",
-      "missingLineAdapter": "Not installed yet. Install puts its adapter in Kettu’s data folder.",
-      "missingLineSdk": "Not installed yet. Install puts its SDK in Kettu’s data folder.",
+      "missingLineAdapter": "Not installed yet. Install puts its adapter in Tutti’s data folder.",
+      "missingLineSdk": "Not installed yet. Install puts its SDK in Tutti’s data folder.",
       "title": "Install {{name}}",
-      "body": "Kettu installs it in the background; when it is done, this page shows it as installed.",
-      "adapterBody": "Kettu installs {{package}} into its own data folder and runs it on your Node.js.",
+      "body": "Tutti installs it in the background; when it is done, this page shows it as installed.",
+      "adapterBody": "Tutti installs {{package}} into its own data folder and runs it on your Node.js.",
       "notFound": "not found",
       "progressTitle": "Installing {{name}}",
       "failedTitle": "Install failed",
@@ -1715,13 +1715,13 @@
     "openHarness": "Open {{harness}} in Harnesses",
     "mcpServers": {
       "name": "MCP servers",
-      "description": "Kettu’s own server and the ones you install. Manage them in Marketplace.",
+      "description": "Tutti’s own server and the ones you install. Manage them in Marketplace.",
       "open": "Open Marketplace"
     },
     "openHarnessButton": "Open",
     "harness": "Harness",
     "signInRow": "Sign-in",
-    "signInRowHint": "The harness signs in itself, in a terminal; Kettu never sees the credentials.",
+    "signInRowHint": "The harness signs in itself, in a terminal; Tutti never sees the credentials.",
     "signInAgain": "Sign in again in terminal",
     "antigravity": {
       "addDescription": "Each agent gets its own isolated directory, sign-in state and quota.",
@@ -1754,11 +1754,11 @@
       "folderProbing": "Checking folder…",
       "folderHasToken": "Existing sign-in detected · {{email}}",
       "folderHasTokenUnknown": "Existing Antigravity token detected (ready to use).",
-      "folderEmpty": "Empty folder: Kettu will initialize an isolated environment here.",
+      "folderEmpty": "Empty folder: Tutti will initialize an isolated environment here.",
       "signInButton": "Sign in to Google…",
       "switchAccountButton": "Switch account…",
-      "signInHintFile": "Sign in inside Kettu to store an independent OAuth token in this folder.",
-      "signInHintKeychain": "Sign in inside Kettu to update this computer's default Antigravity keyring sign-in.",
+      "signInHintFile": "Sign in inside Tutti to store an independent OAuth token in this folder.",
+      "signInHintKeychain": "Sign in inside Tutti to update this computer's default Antigravity keyring sign-in.",
       "terminalRow": "Isolated terminal command",
       "terminalRowHint": "Run agy in an external terminal scoped strictly to this account's folder and file token.",
       "openTerminalButton": "Open terminal",
@@ -1813,7 +1813,7 @@
       "title": "Remove {{name}}?",
       "body": "Its sessions stay in the list and say the agent was removed; they cannot continue.",
       "trash": "Move its folder to the trash",
-      "trashHint": "Kettu made the folder; it holds the agent’s sign-in and the harness’s own session records.",
+      "trashHint": "Tutti made the folder; it holds the agent’s sign-in and the harness’s own session records.",
       "keepsFolder": "You picked its folder, so it stays as it is.",
       "keepsDefault": "It uses {{name}}’s configuration in your terminal, which stays as it is. The harness is not uninstalled.",
       "buttonEllipsis": "Remove…"
@@ -1851,7 +1851,7 @@
       "folderDefault": "Use the configuration you already use",
       "folderDefaultHint": "{{name}} in a terminal uses this folder too, so they share the same account and settings.",
       "folderNew": "A new folder",
-      "folderNewHint": "Kettu creates it under .kettu/agents in your home folder; sign in once the agent is added.",
+      "folderNewHint": "Tutti creates it under .kettu/agents in your home folder; sign in once the agent is added.",
       "folderExisting": "A folder you already use",
       "folderExistingHint": "Choose one to share its settings and sign-in.",
       "choose": "Choose…",
@@ -1888,22 +1888,22 @@
       "key": "API key",
       "model": "Model",
       "modelPlaceholder": "Optional; {{name}}’s default when empty",
-      "noteClaude": "Claude Code keeps the key in the settings.json of this agent’s folder; Kettu keeps no copy and never reads it back. {{command}} in a terminal with this folder uses it too.",
-      "noteCodex": "Codex keeps the key through its own codex login; Kettu keeps no copy. For another provider, set it up in this folder’s config.toml.",
-      "noteCodebuddy": "Codebuddy Code keeps the key in the settings.json of this agent’s folder; Kettu keeps no copy and never reads it back. Create the key on the site this agent uses: codebuddy.ai/profile/keys for International, copilot.tencent.com/profile for China.",
-      "noteDeepSeek": "DeepSeek Harness keeps the key in its own configuration folder; Kettu keeps no copy and never reads it back.",
-      "noteGlm": "GLM Agent keeps the key in credentials.json in its configuration folder; Kettu keeps no copy and never reads it back. Create a Coding Plan API key at z.ai/manage-apikey/apikey-list. Z_AI_API_KEY in your environment overrides it.",
+      "noteClaude": "Claude Code keeps the key in the settings.json of this agent’s folder; Tutti keeps no copy and never reads it back. {{command}} in a terminal with this folder uses it too.",
+      "noteCodex": "Codex keeps the key through its own codex login; Tutti keeps no copy. For another provider, set it up in this folder’s config.toml.",
+      "noteCodebuddy": "Codebuddy Code keeps the key in the settings.json of this agent’s folder; Tutti keeps no copy and never reads it back. Create the key on the site this agent uses: codebuddy.ai/profile/keys for International, copilot.tencent.com/profile for China.",
+      "noteDeepSeek": "DeepSeek Harness keeps the key in its own configuration folder; Tutti keeps no copy and never reads it back.",
+      "noteGlm": "GLM Agent keeps the key in credentials.json in its configuration folder; Tutti keeps no copy and never reads it back. Create a Coding Plan API key at z.ai/manage-apikey/apikey-list. Z_AI_API_KEY in your environment overrides it.",
       "baseUrlOptional": "Base URL (optional)",
       "modelOptional": "Model (optional)",
-      "envSet": "Set. Kettu keeps it and passes it only to {{name}} when it starts."
+      "envSet": "Set. Tutti keeps it and passes it only to {{name}} when it starts."
     },
     "needsSignInLine": "Needs you to sign in",
     "needsProviderLine": "Needs a model provider",
     "signInPill": "Sign in",
     "addProviderPill": "Add provider",
     "notCreatedLine": "Not created yet.",
-    "createdByKettu": "created by Kettu",
-    "chosenInKettu": "chosen in Kettu",
+    "createdByKettu": "created by Tutti",
+    "chosenInKettu": "chosen in Tutti",
     "setByLine": "set by {{env}}",
     "color": {
       "name": "Color",
@@ -1952,7 +1952,7 @@
       "noMatches": "No provider matches.",
       "key": {
         "title": "API key for {{name}}",
-        "description": "OpenCode stores the key. Kettu uses it only to read usage from this provider.",
+        "description": "OpenCode stores the key. Tutti uses it only to read usage from this provider.",
         "label": "API key",
         "save": "Save key"
       },
@@ -2003,7 +2003,7 @@
         "none": "No limit"
       },
       "cacheNote": "Neither waits past a session’s prompt cache, after which its next turn writes the cache again anyway.",
-      "never": "Idle sessions keep their agent. Archiving, deleting, switching agent and quitting Kettu still end it.",
+      "never": "Idle sessions keep their agent. Archiving, deleting, switching agent and quitting Tutti still end it.",
       "minutes_one": "{{count}} minute",
       "minutes_other": "{{count}} minutes",
       "hours_one": "{{count}} hour",
@@ -2147,7 +2147,7 @@
       "models_one": "{{count}} model",
       "models_other": "{{count}} models",
       "unread": "Shows once {{name}} has started.",
-      "hint": "{{name}} signs in to each provider itself: Add provider opens {{name}} in a terminal, where /login signs in to a subscription or an API key is set. Kettu never sees the credentials.",
+      "hint": "{{name}} signs in to each provider itself: Add provider opens {{name}} in a terminal, where /login signs in to a subscription or an API key is set. Tutti never sees the credentials.",
       "title": "Model providers",
       "pickButton": "Choose providers",
       "emptyTitle": "No model providers selected",
@@ -2168,7 +2168,7 @@
       "discoveredDetailPointsTo": "pointing to",
       "importButton": "Import",
       "pickTitle": "Choose providers for {{name}}",
-      "pickDescription": "Pick from providers already added to Kettu, then choose each provider’s main and fast models for this agent.",
+      "pickDescription": "Pick from providers already added to Tutti, then choose each provider’s main and fast models for this agent.",
       "libraryEmpty": "No model providers have been added yet. Click below to add one now.",
       "localTag": "Local proxy",
       "modelCount_one": "{{count}} model",
@@ -2182,16 +2182,16 @@
       "followMain": "Follow main model",
       "contextAuto": "Model default",
       "save": "Save",
-      "bindingDescription": "Sessions inside Kettu connect directly over {{protocol}} using this provider’s endpoint and key.",
+      "bindingDescription": "Sessions inside Tutti connect directly over {{protocol}} using this provider’s endpoint and key.",
       "bindingDescriptionGeneric": "Configure models, context window and terminal config for this provider.",
       "terminalTitle": "Also write to terminal config",
       "terminalDescBefore": "Update",
-      "terminalDescAfter": "so running this agent directly in your terminal uses this provider too. Kettu saves an encrypted backup before each change.",
-      "terminalDirectHint": "Writes the provider’s endpoint and credentials directly into the config file so it keeps working even when Kettu is closed. Kettu saves an encrypted backup before writing and restores it when turned off.",
+      "terminalDescAfter": "so running this agent directly in your terminal uses this provider too. Tutti saves an encrypted backup before each change.",
+      "terminalDirectHint": "Writes the provider’s endpoint and credentials directly into the config file so it keeps working even when Tutti is closed. Tutti saves an encrypted backup before writing and restores it when turned off.",
       "disconnect": "Disconnect from {{name}}",
       "factProtocol": "Protocol",
       "importLocalNoKey": "Local proxy (no key needed)",
-      "importMatchedTitle": "Matches “{{name}}” already in Kettu",
+      "importMatchedTitle": "Matches “{{name}}” already in Tutti",
       "importMatchedHint": "Importing binds directly to this provider without creating a duplicate."
     },
     "capabilities": {
@@ -2204,7 +2204,7 @@
       },
       "reason": {
         "upstream": "Upstream limit",
-        "kettu": "Not yet in Kettu"
+        "kettu": "Not yet in Tutti"
       },
       "items": {
         "steering": "Mid-turn steering",
@@ -2236,10 +2236,10 @@
         "limitsAdministratorManaged": "Managed by an administrator",
         "limitsHarnessDoesNotOffer": "The harness does not expose plan usage",
         "limitsModelProviderManaged": "Managed by each model provider",
-        "limitsNotYetSupported": "Plan usage reader is not integrated in Kettu yet",
+        "limitsNotYetSupported": "Plan usage reader is not integrated in Tutti yet",
         "limitsVendorDisallows": "Vendor does not allow third-party apps to read plan usage",
         "noSilentSessionDelete": "Harness cannot delete temporary side-chat sessions silently",
-        "piExtensionRequired": "Wired through Kettu's Pi extension (requires Pi 1.0+)",
+        "piExtensionRequired": "Wired through Tutti's Pi extension (requires Pi 1.0+)",
         "sideChatHiddenCopyOnly": "Answers in a hidden session with a copied conversation summary"
       }
     }
@@ -2276,13 +2276,13 @@
       "downloadProgress": "Download progress",
       "ready": "{{version}} is ready to install",
       "available": "{{version}} is out",
-      "movesFirst": "Kettu can’t update where it is, so Update moves it to Applications first.",
-      "moving": "Moving Kettu to Applications…",
+      "movesFirst": "Tutti can’t update where it is, so Update moves it to Applications first.",
+      "moving": "Moving Tutti to Applications…",
       "failed": "Couldn’t check for updates",
       "githubUnreachable": "Couldn’t reach GitHub",
-      "githubUnreachableDetail": "Updates come only from GitHub now. Set Download source to Automatic to use Kettu’s download service too.",
+      "githubUnreachableDetail": "Updates come only from GitHub now. Set Download source to Automatic to use Tutti’s download service too.",
       "githubUnreachableLocal": "In Local mode, updates come only from GitHub.",
-      "moveFailed": "Couldn’t move Kettu to Applications",
+      "moveFailed": "Couldn’t move Tutti to Applications",
       "offDevelopment": "Updates are off in development builds",
       "offPackageManager": "Updates are installed by your package manager",
       "check": "Check for updates",
@@ -2290,12 +2290,12 @@
       "restart": "Restart to update",
       "update": "Update",
       "download": "Download",
-      "downloadDetail": "Kettu downloads the installer and opens it. Drag Kettu to Applications to update.",
+      "downloadDetail": "Tutti downloads the installer and opens it. Drag Tutti to Applications to update.",
       "whatsNew": "What’s new",
-      "none": "Kettu on this computer is not updated from here",
-      "none_web": "Kettu on {{host}} is not updated from here",
-      "noneDetail": "Kettu on this computer is updated the way it was installed.",
-      "noneDetail_web": "Kettu on {{host}} is updated the way it was installed.",
+      "none": "Tutti on this computer is not updated from here",
+      "none_web": "Tutti on {{host}} is not updated from here",
+      "noneDetail": "Tutti on this computer is updated the way it was installed.",
+      "noneDetail_web": "Tutti on {{host}} is updated the way it was installed.",
       "readyDetail": "Restart to finish. Your sessions come back.",
       "readyWaiting_one": "Restarts by itself once {{count}} working session finishes.",
       "readyWaiting_other": "Restarts by itself once {{count}} working sessions finish.",
@@ -2319,9 +2319,9 @@
       "keywords": "download source mirror github service update",
       "auto": "Automatic",
       "github": "GitHub only",
-      "autoDetail": "Downloads from the fastest source and falls back to GitHub. Kettu’s download service records the version, system, region and IP address to count downloads.",
-      "githubDetail": "Checks and downloads from GitHub only, without Kettu’s download service. Updates stop if GitHub can’t be reached.",
-      "local": "In Local mode, updates come only from GitHub and Kettu’s services are never contacted."
+      "autoDetail": "Downloads from the fastest source and falls back to GitHub. Tutti’s download service records the version, system, region and IP address to count downloads.",
+      "githubDetail": "Checks and downloads from GitHub only, without Tutti’s download service. Updates stop if GitHub can’t be reached.",
+      "local": "In Local mode, updates come only from GitHub and Tutti’s services are never contacted."
     },
     "github": {
       "name": "GitHub",
@@ -2364,20 +2364,20 @@
     "conversation": "Board layout and conversation workspace preferences.",
     "appearance": "Theme, color mode, zoom and text size. Changes apply at once.",
     "shortcuts": "Customize keyboard shortcuts for frequent actions. Recording pauses global shortcuts, and terminal or form inputs are isolated automatically.",
-    "notifications": "How Kettu reaches you when an agent needs you or finishes.",
+    "notifications": "How Tutti reaches you when an agent needs you or finishes.",
     "notifications_web": "How this page reaches you when an agent on {{host}} needs you or finishes.",
-    "account": "Your Kettu account, storage quota, and official cloud services.",
-    "sync": "End-to-end encrypted workspace sync across official Kettu Cloud, your own self-hosted relay, or storage plugins; keys stay on your own devices.",
+    "account": "Your Tutti account, storage quota, and official cloud services.",
+    "sync": "End-to-end encrypted workspace sync across official Tutti Cloud, your own self-hosted relay, or storage plugins; keys stay on your own devices.",
     "agents": "An agent runs on a harness with one account and configuration. {{productName}} adds one for each harness it finds on first start and for each one you install in {{productName}}; add any other you want to use.",
     "agents_web": "An agent on {{host}} runs there on a harness with one account and configuration. {{productName}} adds one there for each harness it finds when {{host}} first starts and for each one you install on it; add any other you want to use.",
     "terminal": "Which shell the side panel’s terminal runs, and how it looks.",
     "git": "The top bar’s branch and changes, pull requests and their checks all come from these two tools.",
-    "advanced": "Network proxy, diagnostics and the data Kettu keeps on this computer.",
-    "advanced_web": "Network proxy, diagnostics and the data Kettu keeps on {{host}}.",
+    "advanced": "Network proxy, diagnostics and the data Tutti keeps on this computer.",
+    "advanced_web": "Network proxy, diagnostics and the data Tutti keeps on {{host}}.",
     "about": "{{productName}}’s version, updates and how to reach us.",
     "archived": "Off the sidebar but kept. Restore a project or session to put it back where it was.",
     "artifacts": "Pages ask before they read project files or ask your agent. Pages that only keep their own data don’t ask.",
-    "sharing": "Publish artifacts to links, on Kettu or through your own Cloudflare account; choose who can open a page on Kettu.",
+    "sharing": "Publish artifacts to links, on Tutti or through your own Cloudflare account; choose who can open a page on Tutti.",
     "remote": "Paired devices, official or self-hosted relay, direct connections, port tunnels, file inbox, and host-wide file access.",
     "remote_web": "Paired devices, official or self-hosted relay, direct connections, port tunnels, file inbox, and host-wide file access on {{host}}.",
     "browser": "Built-in browser, desktop browser extension, sign-ins, and site access.",
@@ -2387,15 +2387,15 @@
     "providers_web": "Connect third-party APIs or local proxies on {{host}}. Define them once for every agent there; API keys stay encrypted on {{host}}.",
     "memory": "What agents learn about you and about each project, kept on this computer and handed to every agent.",
     "memory_web": "What agents learn about you and about each project, kept on {{host}} and handed to every agent there.",
-    "hosts": "Other computers running Kettu that this one connects to. Their sessions show up in your sidebar.",
+    "hosts": "Other computers running Tutti that this one connects to. Their sessions show up in your sidebar.",
     "hostsWeb": "The computer this page connects to. Its sessions, projects and agents stay on it; here is only how this browser reaches it.",
     "hostsWorkspace": "See all the computers on your account, open one that’s online or add another. Each computer keeps its own projects, sessions and agents.",
     "devices": "Simulators and phones agents may use without asking.",
     "ssh-servers": "Host-local SSH inventory with isolated credentials, host-key pinning, and per-session approval cards.",
     "computer-use": "Lets agents read and drive the desktop apps of this computer, one app and one session at a time.",
     "computer-use_web": "Lets agents read and drive the desktop apps on {{host}}, one app and one session at a time.",
-    "system-permissions": "What macOS lets Kettu do on this Mac. Agents and terminals in Kettu get the same.",
-    "system-permissions_web": "What macOS lets Kettu do on {{host}}. Agents and terminals in Kettu get the same.",
+    "system-permissions": "What macOS lets Tutti do on this Mac. Agents and terminals in Tutti get the same.",
+    "system-permissions_web": "What macOS lets Tutti do on {{host}}. Agents and terminals in Tutti get the same.",
     "project-config": "Your allow or skip decisions for project-level settings, skills, hooks, and MCP servers in each folder. Switch to allow or reset any time.",
     "project-config_web": "Your allow or skip decisions for project-level settings, skills, hooks, and MCP servers on {{host}}. Switch to allow or reset any time."
   },
@@ -2529,7 +2529,7 @@
     "allow": "Allow",
     "reset": "Reset",
     "allowedToast": "Allowed project config for “{{name}}”",
-    "resetToast": "Reset project config decisions for “{{name}}”. Kettu will ask again next time.",
+    "resetToast": "Reset project config decisions for “{{name}}”. Tutti will ask again next time.",
     "loading": "Loading project config permissions",
     "loadFailed": "Could not read project config permissions: {{error}}",
     "retry": "Try again",
@@ -2538,13 +2538,13 @@
   },
   "sharing": {
     "groups": {
-      "kettu": "Kettu",
+      "kettu": "Tutti",
       "published": "Published",
       "account": "Your own Cloudflare account"
     },
     "auto": {
       "name": "Publish privately by default",
-      "description": "When this is on, new artifacts are published to Kettu as private, and every page on Kettu follows its artifact’s latest version. Only you can open a private page, signed in to your Kettu account.",
+      "description": "When this is on, new artifacts are published to Tutti as private, and every page on Tutti follows its artifact’s latest version. Only you can open a private page, signed in to your Tutti account.",
       "keywords": "share publish automatic automatically private default sync latest version kettu",
       "blockedFull_one": "{{count}} artifact was not published: your cloud storage is full.",
       "blockedFull_other": "{{count}} artifacts were not published: your cloud storage is full.",
@@ -2552,12 +2552,12 @@
       "blockedLarge_other": "{{count}} artifacts were not published: they are too large."
     },
     "kettu": {
-      "name": "Kettu account",
-      "description": "Artifacts publish to Kettu with the Kettu account this computer is signed in to.",
-      "description_web": "Artifacts publish to Kettu with the Kettu account {{host}} is signed in to.",
+      "name": "Tutti account",
+      "description": "Artifacts publish to Tutti with the Tutti account this computer is signed in to.",
+      "description_web": "Artifacts publish to Tutti with the Tutti account {{host}} is signed in to.",
       "keywords": "share publish link kettu account cloud storage",
-      "signedOut": "Sign in to a Kettu account to publish artifacts to Kettu.",
-      "signedOut_web": "Sign in to a Kettu account on {{host}} to publish artifacts to Kettu.",
+      "signedOut": "Sign in to a Tutti account to publish artifacts to Tutti.",
+      "signedOut_web": "Sign in to a Tutti account on {{host}} to publish artifacts to Tutti.",
       "signIn": "Sign in",
       "signedIn": "Signed in",
       "storage": "Cloud storage",
@@ -2567,7 +2567,7 @@
     },
     "account": {
       "name": "Cloudflare account",
-      "description": "Publish artifacts through your own Cloudflare account. Paste an API token and Kettu finds the account it reaches.",
+      "description": "Publish artifacts through your own Cloudflare account. Paste an API token and Tutti finds the account it reaches.",
       "keywords": "share publish link cloudflare workers token account",
       "token": "API token",
       "tokenPlaceholder": "Paste the token",
@@ -2584,7 +2584,7 @@
       "connected": "Connected",
       "remove": "Remove",
       "removeTitle": "Remove the Cloudflare account?",
-      "removeBody": "Kettu forgets the token. Published pages stay online; unpublishing them needs the account again.",
+      "removeBody": "Tutti forgets the token. Published pages stay online; unpublishing them needs the account again.",
       "removed": "The Cloudflare account is removed",
       "plainText": "This system has no keyring, so the token is stored without the system’s encryption.",
       "dashboard": "Choose a subdomain in Cloudflare",
@@ -2602,18 +2602,18 @@
       "copyLink": "Copy link",
       "copied": "Link copied",
       "where": {
-        "kettu": "Kettu",
+        "kettu": "Tutti",
         "cloudflare": "Cloudflare"
       },
       "otherKettu": "Published with {{email}}. Sign in with that account to change it.",
-      "otherKettuUnnamed": "Published with another Kettu account. Sign in with that account to change it.",
-      "signedOut": "Sign in to Kettu with the account that published it to change it.",
-      "cloudOff": "Kettu cloud is off on this computer. Unpublish this page at kettu.sh.",
+      "otherKettuUnnamed": "Published with another Tutti account. Sign in with that account to change it.",
+      "signedOut": "Sign in to Tutti with the account that published it to change it.",
+      "cloudOff": "Tutti cloud is off on this computer. Unpublish this page at kettu.sh.",
       "otherAccountBadge": "Another account"
     },
     "none": {
       "title": "Sharing needs the desktop app",
-      "body": "Kettu’s desktop app publishes artifacts, and {{host}} runs Kettu without it."
+      "body": "Tutti’s desktop app publishes artifacts, and {{host}} runs Tutti without it."
     }
   },
   "hosts": {
@@ -2622,7 +2622,7 @@
     "connectPhone": {
       "button": "Connect phone…",
       "title": "Connect phone",
-      "description": "Enable Remote access on this computer to show a QR code you can scan with Kettu on your phone.",
+      "description": "Enable Remote access on this computer to show a QR code you can scan with Tutti on your phone.",
       "enableAction": "Enable & show QR code",
       "starting": "Starting Remote access…",
       "failed": "Could not start Remote access. Open Remote access settings to inspect or retry.",
@@ -2643,7 +2643,7 @@
     },
     "hostname": "Hostname: {{hostname}}",
     "version": "{{productName}} {{version}}",
-    "versionOlder": "Kettu {{version}} (older)",
+    "versionOlder": "Tutti {{version}} (older)",
     "via": {
       "direct": "Direct",
       "directAt": "Direct · {{address}}",
@@ -2652,15 +2652,15 @@
       "lanAt": "Local network · {{address}}",
       "ssh": "SSH",
       "sshAt": "SSH · {{target}}",
-      "relay": "Kettu relay",
-      "relayAt": "Kettu relay · {{region}}",
+      "relay": "Tutti relay",
+      "relayAt": "Tutti relay · {{region}}",
       "officialRelay": "Official relay",
       "officialAt": "Official relay · {{region}}",
       "officialShort": "Official · {{region}}",
       "ownRelay": "Own relay",
       "ownRelayAt": "Own relay · {{host}}",
-      "bothRelays": "Kettu relay & own relay",
-      "bothRelaysAt": "Kettu relay & {{host}}",
+      "bothRelays": "Tutti relay & own relay",
+      "bothRelaysAt": "Tutti relay & {{host}}",
       "dualRelayBadge": "Dual relay",
       "noRelay": "No relay · direct only"
     },
@@ -2676,7 +2676,7 @@
       "recommended": "Recommended",
       "manualMode": "Pinned region",
       "modalTitle": "Official relay regions",
-      "modalDescription": "Choose which official Kettu relay region to prefer when connecting to other computers. Self-hosted relays are configured per computer and never mixed here.",
+      "modalDescription": "Choose which official Tutti relay region to prefer when connecting to other computers. Self-hosted relays are configured per computer and never mixed here.",
       "modalPerHostNote": "If a computer also has a self-hosted relay, open that computer’s detail page to choose Auto, Prefer own, or Official only.",
       "unavailableNote": "Your previously selected region is not in the current list. Using Automatic for now; your saved choice will resume when it is available again.",
       "auto": {
@@ -2693,8 +2693,8 @@
     "sshUpdates": {
       "group": "SSH daemons",
       "autoUpdate": {
-        "name": "Automatically update remote SSH daemon with Kettu Desktop",
-        "description": "Keep connected SSH hosts in sync when Kettu Desktop updates. Restarts wait until running sessions and terminals finish.",
+        "name": "Automatically update remote SSH daemon with Tutti Desktop",
+        "description": "Keep connected SSH hosts in sync when Tutti Desktop updates. Restarts wait until running sessions and terminals finish.",
         "keywords": "ssh daemon auto update sync remote host automatic version"
       }
     },
@@ -2708,11 +2708,11 @@
       "offline": "Offline",
       "offlineSince": "Offline · {{ago}}",
       "removed": "Removed",
-      "update_client": "Update Kettu here",
-      "update_host": "Update Kettu on it",
+      "update_client": "Update Tutti here",
+      "update_host": "Update Tutti on it",
       "other_account": "Another account",
       "relay": {
-        "unreachable": "Offline · cannot reach the Kettu relay",
+        "unreachable": "Offline · cannot reach the Tutti relay",
         "wrong_account": "Offline · sign in with the host owner’s account",
         "signed_out": "Offline · sign in to reach it from anywhere"
       }
@@ -2722,14 +2722,14 @@
     "otherAccount": {
       "title_one": "{{count}} computer of another account",
       "title_other": "{{count}} computers of another account",
-      "body_one": "It belongs to another Kettu account than the one signed in here. Sign in with that account to bring it back.",
-      "body_other": "They belong to another Kettu account than the one signed in here. Sign in with that account to bring them back."
+      "body_one": "It belongs to another Tutti account than the one signed in here. Sign in with that account to bring it back.",
+      "body_other": "They belong to another Tutti account than the one signed in here. Sign in with that account to bring them back."
     },
     "keyFailed": "The system could not decrypt the key this computer connects to other hosts with, so it connects to none.",
     "add": {
       "button": "Add computer…",
       "title": "Add computer",
-      "hint": "In Kettu on that host, open Settings › Remote access › Add device, or run <code>kettu pair</code> on a Linux server, and enter the 8-character code or paste the link it shows here.",
+      "hint": "In Tutti on that host, open Settings › Remote access › Add device, or run <code>kettu pair</code> on a Linux server, and enter the 8-character code or paste the link it shows here.",
       "label": "Pairing link or 8-character code",
       "placeholder": "K7M9-P4X2 or https://kettu.sh/pair#…",
       "add": "Add",
@@ -2738,20 +2738,20 @@
       "confirmTitle": "Confirm on that host",
       "confirmBody": "Connected, and waiting for Add on the host. Nothing is added until then, and anyone else with this link cannot get in.",
       "confirmBodyCode": "Check that the host shows this same 6-digit code before choosing Add there. Nothing is added until then.",
-      "invalid": "Enter a valid 8-character pairing code (such as K7M9-P4X2) or a full Kettu pairing link.",
+      "invalid": "Enter a valid 8-character pairing code (such as K7M9-P4X2) or a full Tutti pairing link.",
       "code_not_found": "This pairing code is invalid, expired, or has already been used. Open Add device or run kettu pair on the host for a new code.",
       "code_rate_limited": "Too many pairing code attempts. Wait a moment and try again.",
       "void": "This pairing code no longer works: it expired, was used, or the host made a new one. Click Add device on the host for a new code and paste that.",
       "rejected": "The host did not add this computer.",
       "unreachable": "Could not reach the host within 15 seconds. Check that both computers are on the same network or VPN and that remote access is on there; for an address you added for the host, check that the port forwarding still works.",
-      "wrong_account": "The Kettu relay joins only computers signed in to the host’s account. Sign in here with the account the host is signed in to, then try again.",
-      "other_account": "This computer belongs to another Kettu account. Sign in with that account to use it.",
-      "signed_out": "This code reaches its host through the Kettu relay, which needs a Kettu account. Sign in here in Settings › Account, then try again.",
+      "wrong_account": "The Tutti relay joins only computers signed in to the host’s account. Sign in here with the account the host is signed in to, then try again.",
+      "other_account": "This computer belongs to another Tutti account. Sign in with that account to use it.",
+      "signed_out": "This code reaches its host through the Tutti relay, which needs a Tutti account. Sign in here in Settings › Account, then try again.",
       "self": "This is this computer’s own pairing code. To connect another device to this computer, scan or paste it on that device.",
       "other_host": "This pairing link is for a different computer, not {{name}}. Open Add device on {{name}} and paste that link instead.",
       "device_limit": "Your account has reached its device limit. Sign out an existing device or upgrade your plan, then try again.",
-      "update_client": "Kettu on this computer is too old for this host. Update it and try again.",
-      "update_host": "Kettu on the host is too old for this computer. Update it there and try again.",
+      "update_client": "Tutti on this computer is too old for this host. Update it and try again.",
+      "update_host": "Tutti on the host is too old for this computer. Update it there and try again.",
       "retry": "Retry",
       "newLink": "Paste a new link",
       "added": "Added {{name}}",
@@ -2771,13 +2771,13 @@
       "ssh": {
         "label": "SSH address",
         "placeholder": "lin@dev-box",
-        "note": "Kettu uses your ssh setup and never reads or stores your keys.",
+        "note": "Tutti uses your ssh setup and never reads or stores your keys.",
         "connect": "Connect",
         "steps": {
           "label": "Progress",
           "connecting": "Log in over SSH",
-          "installing": "Install Kettu {{version}}",
-          "updating": "Update Kettu from {{from}} to {{to}}",
+          "installing": "Install Tutti {{version}}",
+          "updating": "Update Tutti from {{from}} to {{to}}",
           "adding": "Add this computer",
           "opening": "Open the encrypted channel",
           "done": "done",
@@ -2788,14 +2788,14 @@
         "errors": {
           "missing": "This computer has no ssh program. Install the OpenSSH client and try again.",
           "unreachable": "Could not reach {{target}}. Check the address, and that this computer can reach the machine, such as over your VPN.",
-          "auth": "{{target}} did not accept the login. Kettu logs in with your ssh-agent, the key your SSH config names for this host or the key file you chose, and cannot type a password or a key’s passphrase: put a key with a passphrase in your ssh-agent first with <code>ssh-add</code>. Check that <code>{{command}}</code> logs in without one in a terminal.",
+          "auth": "{{target}} did not accept the login. Tutti logs in with your ssh-agent, the key your SSH config names for this host or the key file you chose, and cannot type a password or a key’s passphrase: put a key with a passphrase in your ssh-agent first with <code>ssh-add</code>. Check that <code>{{command}}</code> logs in without one in a terminal.",
           "host_unknown": "This computer does not know {{target}}’s host key yet. Connect once in a terminal with <code>{{command}}</code>, check the fingerprint and accept it, then try again.",
           "host_changed": "{{target}}’s host key is not the one this computer knows: someone may be intercepting the connection, or the machine was set up again. Check with whoever runs it and fix your known hosts in a terminal before you try again.",
-          "forwarding": "{{target}}’s SSH server does not forward connections, which Kettu needs. Allow it there with <code>AllowTcpForwarding</code> in the server’s config and try again.",
-          "unsupported": "Kettu has no daemon for {{system}}, which {{target}} runs. It runs on Linux on x64 and arm64, and on Macs with Apple silicon.",
-          "noShell": "{{target}} has no POSIX shell, so Kettu cannot be installed on it. The daemon runs on Linux on x64 and arm64, and on Macs with Apple silicon.",
-          "install": "Installing Kettu on {{target}} failed.",
-          "not_running": "Kettu is installed on {{target}}, but its daemon is not running. Run <code>kettu service install</code> there, or <code>kettu run</code>, and try again.",
+          "forwarding": "{{target}}’s SSH server does not forward connections, which Tutti needs. Allow it there with <code>AllowTcpForwarding</code> in the server’s config and try again.",
+          "unsupported": "Tutti has no daemon for {{system}}, which {{target}} runs. It runs on Linux on x64 and arm64, and on Macs with Apple silicon.",
+          "noShell": "{{target}} has no POSIX shell, so Tutti cannot be installed on it. The daemon runs on Linux on x64 and arm64, and on Macs with Apple silicon.",
+          "install": "Installing Tutti on {{target}} failed.",
+          "not_running": "Tutti is installed on {{target}}, but its daemon is not running. Run <code>kettu service install</code> there, or <code>kettu run</code>, and try again.",
           "failed": "Could not add {{target}}."
         },
         "config": {
@@ -2853,9 +2853,9 @@
         "auto": "Auto",
         "own": "Prefer own",
         "official": "Official only",
-        "noteAuto": "Direct LAN is always tried first. Otherwise Kettu picks the fastest path between official and own relays with automatic failover.",
+        "noteAuto": "Direct LAN is always tried first. Otherwise Tutti picks the fastest path between official and own relays with automatic failover.",
         "noteOwn": "Prefer {{name}}’s own relay; automatically falls back to the official relay if unreachable (direct LAN always comes first).",
-        "noteOfficial": "Route through the official Kettu relay instead of its own relay (follows your region preference under Computers › Official relay routing)."
+        "noteOfficial": "Route through the official Tutti relay instead of its own relay (follows your region preference under Computers › Official relay routing)."
       },
       "dualRelayNote": "Even if the official relay is turned off globally, this computer’s own relay stays connected independently.",
       "addresses": "LAN direct address",
@@ -2865,11 +2865,11 @@
       "updateRelay": {
         "button": "Update relay…",
         "title": "Update {{name}}’s relay",
-        "hint": "In Kettu on {{name}}, open Settings › Remote access › Add device, or run <code>kettu pair</code> on it, and paste the link here. This updates {{name}}’s relay and addresses without removing it.",
+        "hint": "In Tutti on {{name}}, open Settings › Remote access › Add device, or run <code>kettu pair</code> on it, and paste the link here. This updates {{name}}’s relay and addresses without removing it.",
         "submit": "Update"
       },
       "sshTarget": "SSH address",
-      "sshNote": "Kettu reaches {{name}} with your own SSH config and agent, as ssh {{target}} does in a terminal.",
+      "sshNote": "Tutti reaches {{name}} with your own SSH config and agent, as ssh {{target}} does in a terminal.",
       "self": "This computer on {{name}}",
       "name": "Name",
       "nameDescription": "{{name}} lists this computer under this name.",
@@ -2907,28 +2907,28 @@
         "action": "Add again…"
       },
       "update_client": {
-        "title": "Update Kettu on this computer",
-        "body": "Kettu on {{name}} no longer takes this computer’s version. It connects again once Kettu here is updated."
+        "title": "Update Tutti on this computer",
+        "body": "Tutti on {{name}} no longer takes this computer’s version. It connects again once Tutti here is updated."
       },
       "update_host": {
-        "title": "Update Kettu on {{name}}",
-        "body": "Kettu on {{name}} is too old for this computer. It connects once Kettu there is updated."
+        "title": "Update Tutti on {{name}}",
+        "body": "Tutti on {{name}} is too old for this computer. It connects once Tutti there is updated."
       },
       "other_account": {
         "title": "{{name}} belongs to another account",
-        "body": "This computer belongs to another Kettu account. Sign in with that account to use it."
+        "body": "This computer belongs to another Tutti account. Sign in with that account to use it."
       },
       "kettu": {
-        "name": "Kettu",
+        "name": "Tutti",
         "older": "{{version}}, older than this computer",
         "update": "Update to {{version}}",
         "updating": "Updating to {{version}} over SSH…",
         "waitingIdle": "Will update to {{version}} once running sessions and terminals finish",
-        "failedTitle": "Could not update Kettu on {{name}} to {{version}}",
-        "foreground": "Kettu on {{name}} is running in the foreground without a service, so it cannot be restarted over SSH. Run <code>kettu update</code> there and restart <code>kettu run</code>, or stop it and run <code>kettu service install</code>.",
-        "confirmTitle": "Update Kettu on {{name}} to {{version}}?",
-        "confirmBody": "Updating restarts Kettu on {{name}}, which stops what runs there now:",
-        "confirmBackgroundWarning": "Background processes started from built-in terminals will be terminated when Kettu restarts.",
+        "failedTitle": "Could not update Tutti on {{name}} to {{version}}",
+        "foreground": "Tutti on {{name}} is running in the foreground without a service, so it cannot be restarted over SSH. Run <code>kettu update</code> there and restart <code>kettu run</code>, or stop it and run <code>kettu service install</code>.",
+        "confirmTitle": "Update Tutti on {{name}} to {{version}}?",
+        "confirmBody": "Updating restarts Tutti on {{name}}, which stops what runs there now:",
+        "confirmBackgroundWarning": "Background processes started from built-in terminals will be terminated when Tutti restarts.",
         "confirmCgroupWarning": "On Linux, kettu.service uses KillMode=mixed, so restarting immediately terminates all processes remaining in its cgroup (including nohup and setsid background jobs).",
         "confirm": "Update and restart",
         "confirmTerminate": "Terminate and update"
@@ -2938,15 +2938,15 @@
         "change": "Change…",
         "targetPort": "{{target}} · port {{port}}",
         "changeTitle": "SSH address of {{name}}",
-        "changeBody": "Kettu logs in at the new address first, and keeps it only when it reaches Kettu on {{name}} there.",
-        "pickBody": "Pick a machine of your SSH config; Kettu checks it reaches {{name}} when you save.",
+        "changeBody": "Tutti logs in at the new address first, and keeps it only when it reaches Tutti on {{name}} there.",
+        "pickBody": "Pick a machine of your SSH config; Tutti checks it reaches {{name}} when you save.",
         "fromConfig": "Pick from SSH config…",
         "backToForm": "Back to the address",
         "use": "Use",
         "useAlias": "Use {{alias}}",
         "current": "Current",
         "checking": "Logging in at {{target}} to check it reaches {{name}}…",
-        "otherAddress": "{{target}} reaches another machine, not {{name}}: Kettu there has another identity, or there is none. The address stays as it was; to use that machine too, add it from Add host.",
+        "otherAddress": "{{target}} reaches another machine, not {{name}}: Tutti there has another identity, or there is none. The address stays as it was; to use that machine too, add it from Add host.",
         "otherHost": "{{target}} now reaches another machine, not {{name}}, so nothing was changed there. If {{name}} moved, change its SSH address first.",
         "busy": "Something else is being changed on {{name}}. Try again once it is done.",
         "terminal": "{{command}}, in a terminal of {{project}}",
@@ -2955,27 +2955,27 @@
         "backgroundProcessPid": "{{command}} (PID {{pid}}, background)",
         "backgroundProcessProject": "{{command}} (PID {{pid}}, background in {{project}})",
         "failed": {
-          "update": "Could not update Kettu on {{name}}.",
+          "update": "Could not update Tutti on {{name}}.",
           "address": "Could not log in at {{target}}. The address stays as it was.",
           "reconnect": "Could not reach {{name}}.",
-          "uninstall": "Could not uninstall Kettu from {{name}}."
+          "uninstall": "Could not uninstall Tutti from {{name}}."
         }
       },
       "uninstall": {
-        "option": "Also uninstall Kettu from {{name}}",
+        "option": "Also uninstall Tutti from {{name}}",
         "optionHint": "Stops and removes its service and deletes the program. Agents’ own sign-ins, such as ~/.claude, and your projects stay.",
         "data": "Also delete its sessions and settings",
-        "dataHint": "Deletes {{folder}} and the logs on {{name}}, with the sessions, settings and identity of Kettu there.",
-        "body": "Kettu is uninstalled from {{name}} and this computer forgets it. The other devices paired with {{name}} can no longer reach it either.",
+        "dataHint": "Deletes {{folder}} and the logs on {{name}}, with the sessions, settings and identity of Tutti there.",
+        "body": "Tutti is uninstalled from {{name}} and this computer forgets it. The other devices paired with {{name}} can no longer reach it either.",
         "turns_one": "This turn runs on {{name}} and stops:",
         "turns_other": "These turns run on {{name}} and stop:",
         "activeWork": "The following sessions, built-in terminals, or background processes run on {{name}} and will stop:",
         "confirm": "Uninstall and remove",
         "working": "Uninstalling…",
         "removeOnly": "Remove without uninstalling",
-        "foreign": "{{path}} on {{name}} was not installed by Kettu’s install script, so Kettu there was left as it is.",
-        "running": "A Kettu daemon still runs on {{name}} outside its service, as kettu run does. Its service was removed; stop that daemon there and try again.",
-        "failed": "Could not uninstall Kettu from {{name}}."
+        "foreign": "{{path}} on {{name}} was not installed by Tutti’s install script, so Tutti there was left as it is.",
+        "running": "A Tutti daemon still runs on {{name}} outside its service, as kettu run does. Its service was removed; stop that daemon there and try again.",
+        "failed": "Could not uninstall Tutti from {{name}}."
       }
     },
     "web": {
@@ -3004,7 +3004,7 @@
     },
     "account": {
       "group": "Other computers on your account",
-      "description": "Your other computers signed in to the same Kettu account, to connect to with one click.",
+      "description": "Your other computers signed in to the same Tutti account, to connect to with one click.",
       "keywords": "account discover find computers connect pair code relay",
       "note": "Connecting shows a 6-digit code on both screens. Approve this computer on the target computer or on a paired phone.",
       "connect": "Connect",
@@ -3025,14 +3025,14 @@
       "codeLabel": "Code {{code}}",
       "empty": {
         "title": "No other computers yet",
-        "body": "Your other computers show up here once they sign in to the same Kettu account and turn on the relay and “Let devices on your account find this computer”."
+        "body": "Your other computers show up here once they sign in to the same Tutti account and turn on the relay and “Let devices on your account find this computer”."
       },
       "signedOut": {
         "title": "Not signed in",
-        "body": "Sign in to your Kettu account to see your other computers here."
+        "body": "Sign in to your Tutti account to see your other computers here."
       },
       "unavailable": {
-        "title": "Cannot reach the Kettu relay",
+        "title": "Cannot reach the Tutti relay",
         "body": "Your other computers show up here once the relay answers."
       },
       "pair": {
@@ -3049,14 +3049,14 @@
       "failed": {
         "void": "The request ended before {{name}} added this computer: it expired or was closed there. Try again.",
         "rejected": "{{name}} did not add this computer.",
-        "unreachable": "Could not reach {{name}} through the Kettu relay. Check that it is on and signed in, then try again."
+        "unreachable": "Could not reach {{name}} through the Tutti relay. Check that it is on and signed in, then try again."
       },
       "connectAll": "Connect all",
       "connectAllLabel": "Connect to all {{count}} computers",
       "reverse": "Also let {{name}} use this computer",
       "reverseAdded": "{{name}} can use this computer too.",
       "reverseFailed": "Could not let {{name}} use this computer. You can still add it in Settings › Remote access.",
-      "reverseUnsupported": "{{name}} runs Kettu without a window, so it cannot use other computers.",
+      "reverseUnsupported": "{{name}} runs Tutti without a window, so it cannot use other computers.",
       "pairAll": {
         "title": "Connect to {{count}} computers",
         "intro": "A code shows here and on each computer in a moment.",
@@ -3123,8 +3123,8 @@
       "batteryPowerCharging": "Battery charging {{watts}}",
       "batteryPowerDischarging": "Battery discharging {{watts}}",
       "batteryPowerIdle": "Battery {{watts}}",
-      "old": "Update Kettu on {{name}} to see its load here.",
-      "note": "Only these totals are read: CPU, memory, disk, network, power and battery, and only while you look. They travel only between {{name}} and your own devices, end-to-end encrypted; nothing is kept, and Kettu’s servers never receive them."
+      "old": "Update Tutti on {{name}} to see its load here.",
+      "note": "Only these totals are read: CPU, memory, disk, network, power and battery, and only while you look. They travel only between {{name}} and your own devices, end-to-end encrypted; nothing is kept, and Tutti’s servers never receive them."
     }
   },
   "remote": {
@@ -3151,7 +3151,7 @@
       },
       "readOnlyHostLine": "Controlled locally on {{host}}. Current status: {{state}}",
       "readOnlyGenericLine": "Controlled locally on that host. Current status: {{state}}",
-      "readOnlyBanner": "Update Kettu on that host to manage port tunnels and the file inbox remotely.",
+      "readOnlyBanner": "Update Tutti on that host to manage port tunnels and the file inbox remotely.",
       "active": {
         "name": "Active tunnels",
         "empty": "No active port tunnels",
@@ -3256,8 +3256,8 @@
       "discoverableHostGeneric": "Discovery can only be changed on that host.",
       "cmdWebAdmin": "Authorize web management for relays, discovery, and pairing",
       "cmdRelayUse": "Configure or replace self-hosted relay",
-      "cmdRelayKettuOn": "Turn on the official Kettu relay",
-      "cmdRelayKettuOff": "Turn off the official Kettu relay",
+      "cmdRelayKettuOn": "Turn on the official Tutti relay",
+      "cmdRelayKettuOff": "Turn off the official Tutti relay",
       "cmdRelayOwnOn": "Turn on your saved self-hosted relay",
       "cmdRelayOwnOff": "Turn off your saved self-hosted relay",
       "cmdPair": "Generate a pairing QR code and link on the host"
@@ -3276,7 +3276,7 @@
       "cannotListenHint": {
         "port_in_use": "Another program is using this port. Pick another port, or close that program and retry.",
         "not_permitted": "The system did not allow listening on this port. Pick another port, or retry.",
-        "other": "Something on this computer kept Kettu from listening on this port. Pick another port, or retry."
+        "other": "Something on this computer kept Tutti from listening on this port. Pick another port, or retry."
       },
       "changePort": "Change port",
       "retry": "Retry",
@@ -3285,10 +3285,10 @@
       "serviceKey": "This computer’s key is kept in a file only your user can read, because a service that starts with the computer cannot count on an unlocked keyring.",
       "serviceKey_web": "{{host}}’s key is kept in a file only its user can read, because a service that starts with the computer cannot count on an unlocked keyring.",
       "offLine": "Off",
-      "firewall": "Devices on your local network connect to it directly, so the system may ask once whether Kettu can accept incoming connections.",
+      "firewall": "Devices on your local network connect to it directly, so the system may ask once whether Tutti can accept incoming connections.",
       "relay": "reachable from anywhere",
       "ownRelay": "through {{host}}",
-      "relaysBoth": "via Kettu relay & {{host}}"
+      "relaysBoth": "via Tutti relay & {{host}}"
     },
     "hostName": {
       "name": "This computer’s name",
@@ -3298,7 +3298,7 @@
     "devices": {
       "group": "Devices",
       "emptyTitle": "No devices yet",
-      "emptyHint": "Scan the code with Kettu on an iPhone, an iPad or an Android phone, or paste the link in Settings › Hosts › Add host… in Kettu on another computer.",
+      "emptyHint": "Scan the code with Tutti on an iPhone, an iPad or an Android phone, or paste the link in Settings › Hosts › Add host… in Tutti on another computer.",
       "add": "Add device…",
       "addOff": "Turn on remote access to add a device.",
       "online": "Online",
@@ -3386,7 +3386,7 @@
     "pair": {
       "title": "Add device",
       "titleFor": "Add device to {{host}}",
-      "scan": "Scan this code with Kettu on an iPhone, iPad, Android phone, or HarmonyOS device.",
+      "scan": "Scan this code with Tutti on an iPhone, iPad, Android phone, or HarmonyOS device.",
       "otherComputer": "Or enter the 8-character code or paste the link in the app or Settings › Computers › Add computer.",
       "shortCodeLabel": "8-character pairing code {{code}}",
       "copyCode": "Copy code",
@@ -3395,15 +3395,15 @@
         "app": "App",
         "browser": "Browser"
       },
-      "browserScan": "Scan this code with the device’s camera to open Kettu in its browser.",
+      "browserScan": "Scan this code with the device’s camera to open Tutti in its browser.",
       "browserHint": "Or open the link in a browser on a device on the same network or VPN.",
-      "browserHintHosted": "Or open the link in a browser on any network, signed in to the Kettu account this computer uses.",
+      "browserHintHosted": "Or open the link in a browser on any network, signed in to the Tutti account this computer uses.",
       "address": "Address",
       "copy": "Copy",
       "copied": "Copied",
       "waiting": "Waiting for a device to scan…",
       "qr": "Pairing QR code",
-      "failed": "Kettu could not make a code: {{message}}",
+      "failed": "Tutti could not make a code: {{message}}",
       "newCode": "New code",
       "ends": {
         "expired": {
@@ -3458,11 +3458,11 @@
       "facts": "Device",
       "joined": "Joined",
       "joinedScan": "{{date}}, from a scanned code",
-      "joinedAccount": "{{date}}, through your Kettu account",
+      "joinedAccount": "{{date}}, through your Tutti account",
       "joinedLink": "{{date}}, from a pasted link",
       "lastConnected": "Last connected",
-      "otherAccount": "It last connected signed in to another Kettu account than this computer’s, so it cannot connect. It works again once this computer signs in to that account. You can also remove it.",
-      "otherAccount_web": "It last connected signed in to another Kettu account than {{host}}’s, so it cannot connect. It works again once {{host}} signs in to that account. You can also remove it.",
+      "otherAccount": "It last connected signed in to another Tutti account than this computer’s, so it cannot connect. It works again once this computer signs in to that account. You can also remove it.",
+      "otherAccount_web": "It last connected signed in to another Tutti account than {{host}}’s, so it cannot connect. It works again once {{host}} signs in to that account. You can also remove it.",
       "onlineSince": "Online now, connected at {{time}}",
       "never": "Never",
       "activity": "Activity",
@@ -3479,8 +3479,8 @@
         "paired_web": "Added to {{host}} from a scanned code",
         "pairedLink": "Added to this computer from a pasted link",
         "pairedLink_web": "Added to {{host}} from a pasted link",
-        "pairedAccount": "Added to this computer through your Kettu account",
-        "pairedAccount_web": "Added to {{host}} through your Kettu account",
+        "pairedAccount": "Added to this computer through your Tutti account",
+        "pairedAccount_web": "Added to {{host}} through your Tutti account",
         "connected": "Connected",
         "renamed": "Renamed: {{from}} → {{to}}",
         "renamedOnDevice": "Renamed on the device: {{from}} → {{to}}",
@@ -3526,7 +3526,7 @@
       "resetBody": "This browser is one of them, so this page goes back to pairing.",
       "portBody": "This page uses the old port, so it disconnects, and a browser keeps its pairing per address: add this browser again at the new port.",
       "removeTitle": "Remove this browser?",
-      "removeBody": "This page disconnects at once and goes back to pairing. To use Kettu in this browser again, add it again from Add device."
+      "removeBody": "This page disconnects at once and goes back to pairing. To use Tutti in this browser again, add it again from Add device."
     },
     "other": {
       "offBody": "Every device disconnects at once, this computer too. It connects again only once remote access is turned on again on {{host}}.",
@@ -3565,50 +3565,50 @@
         "busy": "Too many connections",
         "unreachable": "Cannot reach"
       },
-      "connecting": "Connecting to the Kettu relay…",
-      "failed": "Cannot reach the Kettu relay",
+      "connecting": "Connecting to the Tutti relay…",
+      "failed": "Cannot reach the Tutti relay",
       "authFailed": {
-        "socks-proxy-auth": "Cannot reach the Kettu relay (unsupported proxy)",
-        "proxy": "Cannot reach the Kettu relay (proxy error)"
+        "socks-proxy-auth": "Cannot reach the Tutti relay (unsupported proxy)",
+        "proxy": "Cannot reach the Tutti relay (proxy error)"
       },
       "authFailedHint": {
         "socks-proxy-auth": "SOCKS proxies with a username or password are not supported by Electron, so account tokens cannot refresh and the official relay cannot connect. Switch Settings › Advanced › Proxy to Environment & system, an HTTP/HTTPS proxy, or a local unauthenticated SOCKS bridge.",
         "proxy": "Account tokens could not be refreshed through the current proxy, so the official relay cannot connect. Check Settings › Advanced › Proxy; devices on your own network can still connect directly."
       },
-      "conflict": "Another copy of Kettu uses this identity",
-      "conflictHint": "Another copy of Kettu signs in to the relay as this computer, as one started from a copied data folder. Quit it, then retry.",
-      "conflictHint_web": "Another copy of Kettu signs in to the relay as {{host}}, as one started from a copied data folder. Quit it, then retry.",
+      "conflict": "Another copy of Tutti uses this identity",
+      "conflictHint": "Another copy of Tutti signs in to the relay as this computer, as one started from a copied data folder. Quit it, then retry.",
+      "conflictHint_web": "Another copy of Tutti signs in to the relay as {{host}}, as one started from a copied data folder. Quit it, then retry.",
       "errorHint": {
-        "unreachable": "Devices on your own network can still connect directly. Kettu keeps trying.",
-        "refused": "The relay refused the sign-in. Kettu tries again in a moment; signing out and in again also helps.",
-        "busy": "Too many connections for now. Kettu tries again in a moment."
+        "unreachable": "Devices on your own network can still connect directly. Tutti keeps trying.",
+        "refused": "The relay refused the sign-in. Tutti tries again in a moment; signing out and in again also helps.",
+        "busy": "Too many connections for now. Tutti tries again in a moment."
       },
-      "signInHint": "Sign in to your Kettu account to reach this computer from anywhere. Direct connections still work.",
-      "signInHint_web": "Sign in to a Kettu account on {{host}} to reach it from anywhere. Direct connections still work.",
+      "signInHint": "Sign in to your Tutti account to reach this computer from anywhere. Direct connections still work.",
+      "signInHint_web": "Sign in to a Tutti account on {{host}} to reach it from anywhere. Direct connections still work.",
       "group": "Relay",
-      "groupDescription": "How your devices reach this computer from other networks: Kettu’s official relay, a relay you run yourself, or both at once.",
-      "groupDescription_web": "How your devices reach {{host}} from other networks: Kettu’s official relay, a relay you run yourself, or both at once.",
-      "onlyKettu": "Only while the official Kettu relay is on.",
-      "needAnyRelay": "Turn on the official Kettu relay or your own relay to let devices find this computer.",
+      "groupDescription": "How your devices reach this computer from other networks: Tutti’s official relay, a relay you run yourself, or both at once.",
+      "groupDescription_web": "How your devices reach {{host}} from other networks: Tutti’s official relay, a relay you run yourself, or both at once.",
+      "onlyKettu": "Only while the official Tutti relay is on.",
+      "needAnyRelay": "Turn on the official Tutti relay or your own relay to let devices find this computer.",
       "official": {
-        "name": "Use official Kettu relay",
-        "description": "Run by Kettu using your Kettu account. Works alongside your own relay with automatic fastest-path switching.",
-        "description_web": "Run by Kettu using your Kettu account on {{host}}. Works alongside your own relay automatically.",
-        "descriptionLocal": "Unavailable in Local mode. Turn on Kettu services in General to use the official relay."
+        "name": "Use official Tutti relay",
+        "description": "Run by Tutti using your Tutti account. Works alongside your own relay with automatic fastest-path switching.",
+        "description_web": "Run by Tutti using your Tutti account on {{host}}. Works alongside your own relay automatically.",
+        "descriptionLocal": "Unavailable in Local mode. Turn on Tutti services in General to use the official relay."
       },
       "choice": {
         "kettu": {
-          "name": "Kettu relay",
-          "short": "Kettu relay",
-          "description": "Run by Kettu. This computer and your devices sign in to one Kettu account.",
-          "description_web": "Run by Kettu. {{host}} and your devices sign in to one Kettu account."
+          "name": "Tutti relay",
+          "short": "Tutti relay",
+          "description": "Run by Tutti. This computer and your devices sign in to one Tutti account.",
+          "description_web": "Run by Tutti. {{host}} and your devices sign in to one Tutti account."
         },
         "own": {
           "name": "Your own relay",
           "short": "Your own",
-          "description": "A relay you run on your own server. No Kettu account needed.",
-          "descriptionLocal": "A relay you run on your own server. Nothing goes to Kettu.",
-          "older": "Update Kettu on this computer to use a relay of your own."
+          "description": "A relay you run on your own server. No Tutti account needed.",
+          "descriptionLocal": "A relay you run on your own server. Nothing goes to Tutti.",
+          "older": "Update Tutti on this computer to use a relay of your own."
         },
         "off": {
           "name": "No relay",
@@ -3617,14 +3617,14 @@
         }
       },
       "note": {
-        "switch": "Kettu checks the relay and the key before it switches. Devices online now move over at once; offline devices follow the next time they connect on your local network, or when you paste a new pairing link on the device.",
-        "own": "Your own relay works alone or alongside the official relay. Your Kettu account still sends this computer’s notifications to your iPhone.",
+        "switch": "Tutti checks the relay and the key before it switches. Devices online now move over at once; offline devices follow the next time they connect on your local network, or when you paste a new pairing link on the device.",
+        "own": "Your own relay works alone or alongside the official relay. Your Tutti account still sends this computer’s notifications to your iPhone.",
         "dual": "With both relays on, generated QR codes and pairing links automatically carry both official and own relay routes.",
         "dual_web": "With both relays on for {{host}}, generated QR codes and pairing links automatically carry both official and own relay routes.",
-        "pinned": "The Kettu apps on computers, iPhones, iPads and Android phones reach it. Browsers can’t check a pinned certificate, so they need a relay with a domain.",
-        "local": "In Local mode Kettu sends nothing to its own services. Your relay is yours, so it stays.",
-        "switch_web": "Kettu checks the relay and the key before it switches. Devices online now move over at once; offline devices follow the next time they connect to {{host}} on your local network, or when you paste a new pairing link on the device.",
-        "own_web": "Your own relay works alone or alongside the official relay. Your Kettu account still sends {{host}}’s notifications to your iPhone."
+        "pinned": "The Tutti apps on computers, iPhones, iPads and Android phones reach it. Browsers can’t check a pinned certificate, so they need a relay with a domain.",
+        "local": "In Local mode Tutti sends nothing to its own services. Your relay is yours, so it stays.",
+        "switch_web": "Tutti checks the relay and the key before it switches. Devices online now move over at once; offline devices follow the next time they connect to {{host}} on your local network, or when you paste a new pairing link on the device.",
+        "own_web": "Your own relay works alone or alongside the official relay. Your Tutti account still sends {{host}}’s notifications to your iPhone."
       },
       "confirm": {
         "offTitle": "Switch to no relay?",
@@ -3649,7 +3649,7 @@
         "offlineNamed_one": "1 paired device ({{names}}) is currently offline.",
         "offlineNamed_other": "{{count}} paired devices ({{names}}) are currently offline.",
         "dualOffWarningOfficial": "Although your own relay stays on, offline devices may temporarily lose access until they reconnect to sync or you update their pairing link.",
-        "dualOffWarningOwn": "Although the official Kettu relay stays on, offline devices that only hold your own relay may temporarily lose access until they reconnect to sync or you update their pairing link.",
+        "dualOffWarningOwn": "Although the official Tutti relay stays on, offline devices that only hold your own relay may temporarily lose access until they reconnect to sync or you update their pairing link.",
         "offlineTitle_one": "1 offline device won’t follow automatically",
         "offlineTitle_other": "{{count}} offline devices won’t follow automatically",
         "offlineBody_one": "Only devices online now learn the new relay right away. Offline devices will need a direct connection to this computer on the same network, or a new pairing link pasted on the device.",
@@ -3659,8 +3659,8 @@
       },
       "own": {
         "toggleName": "Use your own relay",
-        "toggleDescription": "A relay you run on your own server. Can stay on alongside the official relay, no Kettu account needed.",
-        "toggleDescriptionLocal": "A relay you run on your own server. Nothing goes to Kettu.",
+        "toggleDescription": "A relay you run on your own server. Can stay on alongside the official relay, no Tutti account needed.",
+        "toggleDescriptionLocal": "A relay you run on your own server. Nothing goes to Tutti.",
         "savedAt": "Saved: {{host}}. Turn on to use.",
         "address": "Address",
         "addressHint": "Paste the link the relay printed when it started; its key comes with it.",
@@ -3693,14 +3693,14 @@
         },
         "problem": {
           "address": "Enter the relay’s address, such as https://relay.example.com.",
-          "kettu": "That’s the Kettu relay. Choose Kettu relay above to use it.",
+          "kettu": "That’s the Tutti relay. Choose Tutti relay above to use it.",
           "http": "Use https. Only a relay on this computer itself may use http.",
           "key": "Enter the access key the relay printed.",
           "unreachable": "Can’t reach {{host}}. Check that the relay runs and that port {{port}} is open to the internet.",
           "certificate": "The certificate of {{host}} isn’t valid. A relay at an IP address prints a link with its certificate’s pin.",
           "certificatePinned": "Its certificate is not the pinned one. Paste the link the relay prints now.",
-          "not_kettu": "This address doesn’t answer as a Kettu relay.",
-          "protocol": "This relay speaks another version of the relay protocol. Update the relay, or Kettu.",
+          "not_kettu": "This address doesn’t answer as a Tutti relay.",
+          "protocol": "This relay speaks another version of the relay protocol. Update the relay, or Tutti.",
           "no_access_key": "This relay takes no access key. Update kettu-relay on the server.",
           "key_refused": "The relay refused this key. On the relay,",
           "key_refusedEnd": "prints the link with its current key."
@@ -3710,16 +3710,16 @@
     },
     "discoverable": {
       "name": "Let devices on your account find this computer",
-      "description": "Devices signed in to the same Kettu account, or using the same self-hosted relay link, can list this computer and ask to connect. You still approve each one here.",
-      "description_web": "Devices signed in to the same Kettu account, or using the same self-hosted relay link, can list {{host}} and ask to connect. You still approve each one on {{host}}.",
-      "ownDescription": "Devices using the same self-hosted relay link can list this computer and ask to connect — no Kettu account required. You still approve each one here.",
-      "ownDescription_web": "Devices using the same self-hosted relay link can list {{host}} and ask to connect — no Kettu account required. You still approve each one on {{host}}.",
+      "description": "Devices signed in to the same Tutti account, or using the same self-hosted relay link, can list this computer and ask to connect. You still approve each one here.",
+      "description_web": "Devices signed in to the same Tutti account, or using the same self-hosted relay link, can list {{host}} and ask to connect. You still approve each one on {{host}}.",
+      "ownDescription": "Devices using the same self-hosted relay link can list this computer and ask to connect — no Tutti account required. You still approve each one here.",
+      "ownDescription_web": "Devices using the same self-hosted relay link can list {{host}} and ask to connect — no Tutti account required. You still approve each one on {{host}}.",
       "keywords": "discover find account devices connect pair list"
     },
     "preventSleep": {
       "name": "Prevent idle sleep",
-      "description": "Keep this computer from sleeping while remote access is on so paired devices stay connected after the screen locks. Releases automatically when remote access turns off or Kettu quits.",
-      "description_web": "Keep {{host}} from sleeping while remote access is on so paired devices stay connected after the screen locks. Releases automatically when remote access turns off or Kettu quits.",
+      "description": "Keep this computer from sleeping while remote access is on so paired devices stay connected after the screen locks. Releases automatically when remote access turns off or Tutti quits.",
+      "description_web": "Keep {{host}} from sleeping while remote access is on so paired devices stay connected after the screen locks. Releases automatically when remote access turns off or Tutti quits.",
       "off": "Off",
       "ac": "On power",
       "always": "Always",
@@ -3727,7 +3727,7 @@
     },
     "discovery": {
       "title": "Add this device?",
-      "body": "{{name}} wants to connect to this computer. It is signed in to your Kettu account; add it only if you are setting it up yourself.",
+      "body": "{{name}} wants to connect to this computer. It is signed in to your Tutti account; add it only if you are setting it up yourself.",
       "known": "Added before",
       "check": "Check that {{name}} shows the same code.",
       "reject": "Don’t add",
@@ -3737,14 +3737,14 @@
         "expired": "The request from {{name}} expired",
         "stopped": "The request from {{name}} ended because remote access stopped"
       },
-      "bodyOn": "{{name}} wants to connect to {{host}}. It is signed in to your Kettu account; add it only if you are setting it up yourself.",
+      "bodyOn": "{{name}} wants to connect to {{host}}. It is signed in to your Tutti account; add it only if you are setting it up yourself.",
       "answeredOn": {
         "added": "{{name}} was added on {{place}}",
         "rejected": "{{name}} was turned down on {{place}}"
       },
       "gone": "The request from {{name}} was already answered somewhere else, or it ended",
       "groupTitle": "Add this device to {{count}} computers?",
-      "groupBody": "{{name}} wants to connect to {{hosts}}. It is signed in to your Kettu account; add it only if you are setting it up yourself.",
+      "groupBody": "{{name}} wants to connect to {{hosts}}. It is signed in to your Tutti account; add it only if you are setting it up yourself.",
       "groupCheck": "Check that {{name}} shows the same code for all of them."
     },
     "joined": {
@@ -3753,7 +3753,7 @@
     }
   },
   "usage": {
-    "cleared": "Kettu’s record is cleared"
+    "cleared": "Tutti’s record is cleared"
   },
   "harnesses": {
     "groups": {
@@ -3914,7 +3914,7 @@
     "keywords": "memory remember forget notes facts preferences global project",
     "switch": {
       "name": "Use memory",
-      "on": "Every agent is handed memory when its session starts and can add to it. In Kettu’s sessions, each harness’s own memory is turned off.",
+      "on": "Every agent is handed memory when its session starts and can add to it. In Tutti’s sessions, each harness’s own memory is turned off.",
       "off": "Off: each agent goes back to its own memory, as its harness keeps it.",
       "keywords": "memory on off auto memory"
     },
@@ -3950,10 +3950,10 @@
       "found_other": "Found {{count}} memories in {{agents}}",
       "foundSome_one": "Found {{count}} memory in the agents’ own memory",
       "foundSome_other": "Found {{count}} memories in the agents’ own memory",
-      "hint": "Copy them into Kettu’s memory so every agent can use them. The originals stay as they are.",
+      "hint": "Copy them into Tutti’s memory so every agent can use them. The originals stay as they are.",
       "button": "Import…",
       "title": "Import agents’ memories",
-      "body": "What the agents remember on their own about the projects Kettu knows. Each goes into its project’s memory, and the originals stay as they are.",
+      "body": "What the agents remember on their own about the projects Tutti knows. Each goes into its project’s memory, and the originals stay as they are.",
       "sources": "By agent and project",
       "source": "{{agent}} · {{project}}",
       "entries_one": "{{count}} entry",
@@ -3966,8 +3966,8 @@
       "scanFailed": "The agents’ memories could not be read: {{error}}",
       "imported_one": "Imported {{count}} memory",
       "imported_other": "Imported {{count}} memories",
-      "importedSkipped_one": "Imported {{count}} memory and skipped {{skipped}} already in Kettu’s memory",
-      "importedSkipped_other": "Imported {{count}} memories and skipped {{skipped}} already in Kettu’s memory"
+      "importedSkipped_one": "Imported {{count}} memory and skipped {{skipped}} already in Tutti’s memory",
+      "importedSkipped_other": "Imported {{count}} memories and skipped {{skipped}} already in Tutti’s memory"
     },
     "entry": {
       "edit": "Edit",
@@ -3980,7 +3980,7 @@
       "remove": {
         "button": "Delete…",
         "title": "Delete “{{title}}”?",
-        "body": "It is removed from Kettu’s memory, and agents are not handed it again.",
+        "body": "It is removed from Tutti’s memory, and agents are not handed it again.",
         "confirm": "Delete",
         "done": "Deleted"
       },
@@ -4041,7 +4041,7 @@
     "agent": {
       "account": "Signed in",
       "followAgent": "Follow the agent",
-      "kettuMcp": "Kettu’s MCP server"
+      "kettuMcp": "Tutti’s MCP server"
     },
     "harness": {
       "program": "Program",
@@ -4052,22 +4052,22 @@
       "memory": "Memory entries"
     },
     "warning": {
-      "cloud": "Kettu’s account, relay, push, sharing to Kettu and problem reports go on or off with it.",
+      "cloud": "Tutti’s account, relay, push, sharing to Tutti and problem reports go on or off with it.",
       "computer": "Agents will be able to read and operate the apps on this computer.",
       "passwords": "Agents will be able to type passwords and codes into terminals, pages and devices.",
       "agentOff": "A turned-off agent stops its running turns and starts no more sessions.",
       "startMode": "New sessions of this agent will start in this mode without asking.",
-      "kettuMcp": "Without it, this agent loses Kettu’s tools and the guide that comes with them.",
+      "kettuMcp": "Without it, this agent loses Tutti’s tools and the guide that comes with them.",
       "remote": "Paired devices will be able to connect to this computer and use its sessions.",
       "direct": "Devices on the same network, a VPN or a forwarded port will reach this computer directly.",
       "directWeb": "The web client will be served over cleartext HTTP without HTTPS on the direct port.",
       "terminal": "Paired devices will be able to run any command on this computer.",
-      "discoverable": "Devices signed in to your Kettu account will be able to find this computer and ask to be added.",
+      "discoverable": "Devices signed in to your Tutti account will be able to find this computer and ask to be added.",
       "relay": "Changes which relay your devices reach this computer through from other networks.",
       "proxy": "Agents, npx and updates will go through this proxy.",
       "agentProxy": "This agent’s network traffic will be routed using this proxy setting.",
-      "browserProxy": "Kettu’s built-in browser traffic will be routed using this proxy setting.",
-      "source": "Changes where Kettu downloads its updates from.",
+      "browserProxy": "Tutti’s built-in browser traffic will be routed using this proxy setting.",
+      "source": "Changes where Tutti downloads its updates from.",
       "startedLimits": "Agents will be able to start more sessions and use more of your plan."
     }
   },
@@ -4118,7 +4118,7 @@
         "custom": "Custom path"
       },
       "agentDefaultEndpoint": "Default 1Password endpoint",
-      "agentHint1Password": "Enable the SSH agent in 1Password on the host that connects to your servers. Kettu uses the platform default endpoint automatically (macOS, Linux, or Windows).",
+      "agentHint1Password": "Enable the SSH agent in 1Password on the host that connects to your servers. Tutti uses the platform default endpoint automatically (macOS, Linux, or Windows).",
       "agentHintSystem": "Uses the SSH_AUTH_SOCK environment variable on the host making the connection (or \\\\.\\pipe\\openssh-ssh-agent on Windows).",
       "agentSocketPathLabel": "SSH agent socket path",
       "agentSocketPathPlaceholder": "~/.1password/agent.sock",
@@ -4133,8 +4133,8 @@
       "keyFilePathLabel": "Local key file path",
       "optional": "Optional",
       "keepExistingPlaceholder": "Leave blank to keep existing secret",
-      "localFileWarning": "Local key files remain readable on disk by processes running as your user. Import the key into Kettu for full isolation.",
-      "plainTextNote": "OS keychain encryption is unavailable on this host; secrets are stored in a 0600 file in Kettu’s data folder.",
+      "localFileWarning": "Local key files remain readable on disk by processes running as your user. Import the key into Tutti for full isolation.",
+      "plainTextNote": "OS keychain encryption is unavailable on this host; secrets are stored in a 0600 file in Tutti’s data folder.",
       "emptyTitle": "No shared credentials yet",
       "emptyHint": "Add a private key, password, or SSH agent credential once, then assign it to any of your managed servers.",
       "badgeKeychain": "Keychain isolated",
@@ -4281,7 +4281,7 @@
     },
     "fingerprint": {
       "title": "Verify SSH host fingerprints",
-      "description": "Kettu pins each server’s host public key locally so agents cannot connect to unknown or spoofed hosts.",
+      "description": "Tutti pins each server’s host public key locally so agents cannot connect to unknown or spoofed hosts.",
       "probing": "Connecting and fetching host keys…",
       "probingHint": "This probes SSH handshakes directly without running any command.",
       "mismatchTitle_one": "{{count}} host key changed — possible MITM or reprovision",
@@ -4372,7 +4372,7 @@
     },
     "discovered": {
       "group": "Found in config files",
-      "description": "Providers written into agent config files by you or another tool. Kettu leaves those files untouched; once imported, Kettu manages them alongside your other providers in the model menu.",
+      "description": "Providers written into agent config files by you or another tool. Tutti leaves those files untouched; once imported, Tutti manages them alongside your other providers in the model menu.",
       "keywords": "import config settings.json config.toml env model_providers",
       "fieldInFile": "{{field}} in {{path}}",
       "recognized": "Recognized as {{preset}}",
@@ -4391,7 +4391,7 @@
         "model": "Model",
         "modelWithField": "{{model}} ({{field}})",
         "nameLabel": "Name",
-        "readOnlyNote": "Kettu leaves these files untouched; once imported, Kettu manages them alongside your other providers in the model menu.",
+        "readOnlyNote": "Tutti leaves these files untouched; once imported, Tutti manages them alongside your other providers in the model menu.",
         "confirm": "Import"
       }
     },
@@ -4423,7 +4423,7 @@
         "noResponsesForCodex": "{{name}} does not expose this endpoint, so Codex cannot connect.",
         "notConfigured": "—",
         "followPreset": "Follow preset updates",
-        "followPresetDesc": "Endpoints, recommended models and pricing update with Kettu’s preset list; your edits are preserved."
+        "followPresetDesc": "Endpoints, recommended models and pricing update with Tutti’s preset list; your edits are preserved."
       },
       "balance": {
         "group": "Balance",
@@ -4510,8 +4510,8 @@
       "endpointPlaceholder": "https://api.example.com/v1",
       "removeEndpoint": "Remove",
       "addEndpoint": "Add another endpoint",
-      "endpointsHint": "Stop at the version segment such as /v1; Kettu appends the protocol path.",
-      "endpointsLocalHint": "Loopback addresses such as 127.0.0.1 and localhost are treated as local proxies: API key is optional (fill it in if your proxy checks tokens), balance is skipped, and Kettu tells you when it is not running.",
+      "endpointsHint": "Stop at the version segment such as /v1; Tutti appends the protocol path.",
+      "endpointsLocalHint": "Loopback addresses such as 127.0.0.1 and localhost are treated as local proxies: API key is optional (fill it in if your proxy checks tokens), balance is skipped, and Tutti tells you when it is not running.",
       "localKeyPlaceholder": "Optional (enter token if your local proxy requires one)",
       "authModeLabel": "Authentication",
       "authBearer": "Authorization: Bearer",
@@ -4700,7 +4700,7 @@
     },
     "crypto": {
       "group": "End-to-end encryption & trust policy",
-      "description": "A dedicated 256-bit sync master key is stored in your OS keychain and derives per-domain keys via HKDF. Kettu servers cannot decrypt or recover it.",
+      "description": "A dedicated 256-bit sync master key is stored in your OS keychain and derives per-domain keys via HKDF. Tutti servers cannot decrypt or recover it.",
       "keyName": "Sync master key",
       "fingerprintPrefix": "Fingerprint",
       "fingerprintLabel": "Fingerprint {{fingerprint}}",
@@ -4718,18 +4718,18 @@
     },
     "backend": {
       "group": "Storage backend & live relay push",
-      "description": "Uses Kettu’s official zero-knowledge vault (included on Free 1 GB & Pro 20 GB), your own self-hosted relay, or a community storage backend plugin.",
+      "description": "Uses Tutti’s official zero-knowledge vault (included on Free 1 GB & Pro 20 GB), your own self-hosted relay, or a community storage backend plugin.",
       "storageName": "Offline encrypted vault backend",
       "storageDesc": "Official zero-knowledge R2 storage included on both Free (1 GB) and Pro (20 GB) accounts.",
-      "ownRelayStorageDesc": "Stores end-to-end encrypted ciphertext on your own self-hosted kettu-relay without requiring a Kettu account.",
+      "ownRelayStorageDesc": "Stores end-to-end encrypted ciphertext on your own self-hosted kettu-relay without requiring a Tutti account.",
       "manageRelay": "Relay settings",
       "pluginStorageDesc": "Stores end-to-end encrypted ciphertext in the selected third-party backend plugin—works offline from official cloud storage.",
-      "officialOption": "Kettu Cloud (Official)",
+      "officialOption": "Tutti Cloud (Official)",
       "ownRelayOption": "Self-hosted Relay",
       "ownRelayMissingKey": "Missing access key — add it in Relay settings",
       "ownRelayUnsupported": "This self-hosted relay does not support sync — upgrade kettu-relay",
       "ownRelayProbeFailed": "Cannot reach this self-hosted relay to check sync support",
-      "officialProHint": "Sign in to use Kettu Cloud",
+      "officialProHint": "Sign in to use Tutti Cloud",
       "relayPushName": "Live relay push between online devices",
       "relayPushDesc": "Paired online computers push encrypted change notifications over the relay within seconds."
     },
@@ -4757,7 +4757,7 @@
       "syncedItem4": "MCP definitions, workflows, plugins, SSH bookmarks and templates",
       "localOnlyTitle": "Always stays local, never uploaded",
       "localOnlyItem1": "Host Ed25519/X25519 identity keys and device private keys",
-      "localOnlyItem2": "Kettu account OAuth session tokens and local backup keys",
+      "localOnlyItem2": "Tutti account OAuth session tokens and local backup keys",
       "localOnlyItem3": "Local absolute project paths, window bounds and direct ports",
       "localOnlyItem4": "Full conversation transcripts, search indexes and local dev plugins",
       "howKeyGroup": "How new devices get your key",
@@ -4771,10 +4771,10 @@
     "free": {
       "heroGroup": "Sign in or pick a backend",
       "proTitle": "End-to-end encrypted cloud sync is free for every account",
-      "proDesc": "Sign in to enable Kettu Cloud zero-knowledge sync (Free 1 GB / Pro 20 GB), or use your self-hosted relay or a third-party storage plugin below.",
-      "signedOutTitle": "Sign in for free Kettu Cloud E2EE sync, or use your own backend",
-      "signedOutDesc": "Every Kettu account includes zero-knowledge encrypted cloud sync (Free 1 GB / Pro 20 GB). In Local Mode you can also sync via your self-hosted relay or a storage plugin below.",
-      "signInAction": "Sign in to Kettu",
+      "proDesc": "Sign in to enable Tutti Cloud zero-knowledge sync (Free 1 GB / Pro 20 GB), or use your self-hosted relay or a third-party storage plugin below.",
+      "signedOutTitle": "Sign in for free Tutti Cloud E2EE sync, or use your own backend",
+      "signedOutDesc": "Every Tutti account includes zero-knowledge encrypted cloud sync (Free 1 GB / Pro 20 GB). In Local Mode you can also sync via your self-hosted relay or a storage plugin below.",
+      "signInAction": "Sign in to Tutti",
       "useOwnRelay": "Use self-hosted relay",
       "upgradePro": "Manage storage",
       "browsePlugins": "Browse storage backend plugins",
@@ -4792,7 +4792,7 @@
       "cancel": "Cancel",
       "gate": {
         "title": "Approve executable configs from other computers",
-        "description": "These {{count}} item(s) run external commands, native binaries or automated workflows on this computer. Kettu never activates them automatically—check the ones you trust.",
+        "description": "These {{count}} item(s) run external commands, native binaries or automated workflows on this computer. Tutti never activates them automatically—check the ones you trust.",
         "empty": "No executable configs are waiting for local approval.",
         "kindMcp": "Local MCP command",
         "kindPlugin": "Tier 3 native plugin",
@@ -4814,7 +4814,7 @@
         "copyCode": "Copy code",
         "copied": "Copied",
         "loadingCode": "Reading recovery code from your OS keychain…",
-        "zeroKnowledgeWarn": "Save this in your password manager. Kettu stores ciphertext only and can never recover this code; if all synced devices and this code are lost, you must reset the cloud vault.",
+        "zeroKnowledgeWarn": "Save this in your password manager. Tutti stores ciphertext only and can never recover this code; if all synced devices and this code are lost, you must reset the cloud vault.",
         "restoreLabel": "Enter 256-bit sync recovery code",
         "restorePlaceholder": "e.g. KTSK-7N4P-9W2K-...",
         "restoreSubmit": "Verify & restore sync",
@@ -4883,7 +4883,7 @@
       "terminal": "Terminal"
     },
     "global": {
-      "groupDescription": "Works from any app even while Kettu is in the background. Off by default.",
+      "groupDescription": "Works from any app even while Tutti is in the background. Off by default.",
       "notSet": "Not set",
       "clear": "Clear",
       "clearTitle": "Disable global shortcut",
@@ -4899,8 +4899,8 @@
     },
     "items": {
       "toggleWindow": {
-        "name": "Show or hide Kettu",
-        "description": "Bring Kettu’s main window to the front from any app, or hide it when already focused.",
+        "name": "Show or hide Tutti",
+        "description": "Bring Tutti’s main window to the front from any app, or hide it when already focused.",
         "keywords": "global shortcut hotkey toggle show hide summon bring front window"
       },
       "newSession": {
@@ -4981,7 +4981,7 @@
       "conflictCustom": "Conflicts with “{{name}}”. Change it first or pick another shortcut.",
       "conflictBuiltin": "Conflicts with built-in shortcut “{{name}}”. Pick another shortcut.",
       "conflictStopShortcut": "Conflicts with the Computer use emergency stop shortcut.",
-      "conflictToggleWindow": "Conflicts with the global “Show or hide Kettu” shortcut."
+      "conflictToggleWindow": "Conflicts with the global “Show or hide Tutti” shortcut."
     }
   },
   "systemPermissions": {

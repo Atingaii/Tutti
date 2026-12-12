@@ -98,7 +98,7 @@ let servers: MarketServer[]
 let pushed: MarketKeysPush[]
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'kettu-market-keys-'))
+  dir = await mkdtemp(join(tmpdir(), 'tutti-market-keys-'))
   servers = [github, notes, linear]
   pushed = []
 })

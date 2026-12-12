@@ -213,7 +213,7 @@ describe('SessionManager Bot work session ownership and read-only rules (#3901)'
   const managers: SessionManager[] = []
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(tmpdir(), 'kettu-bot-work-ro-'))
+    tmpDir = await mkdtemp(path.join(tmpdir(), 'tutti-bot-work-ro-'))
     workspaceDir = path.join(tmpDir, 'bots', 'bot-dev-3901', 'workspace')
     projectDir = path.join(tmpDir, 'project-app')
     await mkdir(workspaceDir, { recursive: true })
@@ -900,7 +900,7 @@ describe('BotManager work-request routing, escalation, and copyAsMySession (#390
   const managers: BotManager[] = []
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(tmpdir(), 'kettu-bot-mgr-3901-'))
+    tmpDir = await mkdtemp(path.join(tmpdir(), 'tutti-bot-mgr-3901-'))
   })
 
   afterEach(async () => {
@@ -1169,7 +1169,7 @@ describe('BotManager work-request routing, escalation, and copyAsMySession (#390
     expect(resumedReq.waitingTitle).toBeNull()
     expect(resumedReq.escalatedEntryId).toBeNull()
 
-    // 3. Safety net: if Bot finishes main turn without answering or escalating, Kettu auto-escalates.
+    // 3. Safety net: if Bot finishes main turn without answering or escalating, Tutti auto-escalates.
     const droppedSnap = makePermissionSnapshot({
       workSessionId,
       botId: bot.id,

@@ -1,4 +1,4 @@
-// Kettu's muted line in a Bot's chat for something the user did to the Bot: pausing or resuming it.
+// Tutti's muted line in a Bot's chat for something the user did to the Bot: pausing or resuming it.
 
 import { memo } from 'react'
 import { PauseIcon, PlayIcon } from '@hugeicons/core-free-icons'

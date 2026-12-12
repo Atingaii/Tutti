@@ -335,7 +335,7 @@ function RequestList({
 
 /**
  * An ACP session: ACP reports each turn but not each request to the model, so a row is a turn,
- * read from the messages Kettu exchanged since it started.
+ * read from the messages Tutti exchanged since it started.
  */
 function AcpBody({
   sessionId,
@@ -483,7 +483,7 @@ function AcpDetail({ sessionId, request }: { sessionId: string; request: ModelRe
   )
 }
 
-/** The session's tokens: as the agent's record adds them up, else as Kettu counted them. */
+/** The session's tokens: as the agent's record adds them up, else as Tutti counted them. */
 function sessionTokens(
   recorded: RequestTokens | null,
   session: SessionView | undefined,

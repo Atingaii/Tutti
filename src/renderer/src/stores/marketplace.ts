@@ -3,10 +3,10 @@ import type { McpTerminalRow } from '@shared/mcp-terminal'
 import type { SkillTerminalRow } from '@shared/skill-terminal'
 import type { McpToolChanges } from '@shared/mcp-insight'
 import { create, type StoreApi, type UseBoundStore } from 'zustand'
-import type { KettuApi } from '@shared/ipc'
+import type { TuttiApi } from '@shared/ipc'
 import type { HostEvent } from '@shared/agent-host'
 import type { AgentId } from '@shared/thread'
-import type { InstalledKettuPlugin } from '@shared/plugins'
+import type { InstalledTuttiPlugin } from '@shared/plugins'
 import {
   MARKET_KEPT_MS,
   type AgentOwnPlugins,
@@ -29,7 +29,7 @@ import { errorMessage, host, type HostRequest } from '@renderer/lib/host'
 /** How long the directory's Community and the installed items' standings are shown before a visit reads them again. */
 const COMMUNITY_MS = 5 * 60_000
 
-/** What a part of the Kettu Marketplace's directory is read for: a kind, a search, or filters. */
+/** What a part of the Tutti Marketplace's directory is read for: a kind, a search, or filters. */
 export interface CommunityScope {
   kind?: PublishKind
   q?: string
@@ -51,7 +51,7 @@ export const communityScopeKey = (scope: CommunityScope): string =>
 
 /** The directory's pages read so far for one scope, appended in order. */
 export interface CommunityPages {
-  /** False while the host is not signed in to a Kettu account with Kettu's services on. */
+  /** False while the host is not signed in to a Tutti account with Tutti's services on. */
   signedIn: boolean
   /** Public listings, most installed first, each once. */
   items: CommunityItem[]
@@ -69,7 +69,7 @@ export interface CommunityPages {
   at: number
 }
 
-/** A listing's page of the Kettu Marketplace: what the host said of it, or why it could not. */
+/** A listing's page of the Tutti Marketplace: what the host said of it, or why it could not. */
 export interface CommunityListingState {
   listing: CommunityListing | null
   error: string | null
@@ -118,7 +118,7 @@ export interface MarketplaceStore {
   /** How each server's tools differ from those the user accepted, for those that do. */
   mcpToolChanges: Record<string, McpToolChanges>
   loadDiscovery(): Promise<void>
-  /** Each agent's terminal and whether it uses Kettu's servers; null until the host answered. */
+  /** Each agent's terminal and whether it uses Tutti's servers; null until the host answered. */
   terminal: McpTerminalRow[] | null
   terminalError: boolean
   loadTerminal(): Promise<void>
@@ -136,16 +136,16 @@ export interface MarketplaceStore {
   catalogError: string | null
   catalogLoading: boolean
   search: MarketSearchState | null
-  /** Which inputs of the servers Kettu keeps have a value; null until read. */
+  /** Which inputs of the servers Tutti keeps have a value; null until read. */
   keys: MarketKeyState | null
   keysError: string | null
-  /** Where each OAuth server Kettu keeps stands with its sign-in; null until read. */
+  /** Where each OAuth server Tutti keeps stands with its sign-in; null until read. */
   connections: MarketConnections | null
   connectionsError: string | null
   /** By server id. */
   connecting: Record<string, ConnectFlow>
-  /** The Kettu plugins installed on the host; null until it answers. */
-  plugins: InstalledKettuPlugin[] | null
+  /** The Tutti plugins installed on the host; null until it answers. */
+  plugins: InstalledTuttiPlugin[] | null
   pluginsError: string | null
   /** The plugins the agents have of their own; null until the host answers. */
   ownPlugins: AgentOwnPlugins | null
@@ -163,11 +163,11 @@ export interface MarketplaceStore {
   commandsAndRolesLoading: boolean
   /** 内置 kettu-* 技能的完整元数据与内容。 */
   builtinSkills: BuiltinSkillInfo[] | null
-  /** The Kettu Marketplace's directory, by `communityScopeKey`; a scope is absent until read. */
+  /** The Tutti Marketplace's directory, by `communityScopeKey`; a scope is absent until read. */
   communityPages: Record<string, CommunityPages>
   /** By listing id. */
   communityListings: Record<string, CommunityListingState>
-  /** What was installed from the Kettu Marketplace and where each stands; null until read. */
+  /** What was installed from the Tutti Marketplace and where each stands; null until read. */
   communityInstalled: CommunityInstalled | null
   /** What is being installed or changed, by `busyKey`. */
   busy: string[]
@@ -203,7 +203,7 @@ export interface MarketplaceStore {
   loadOwnPlugins(refresh?: boolean): Promise<void>
   loadPlugins(): Promise<void>
   /** A plugin as the host just changed it, in place of the one shown. */
-  putPlugin(plugin: InstalledKettuPlugin): void
+  putPlugin(plugin: InstalledTuttiPlugin): void
   removePlugin(pluginId: string): void
   /** A `cached` answer that lacks a repository, or holds an old one, has each read on its own. */
   loadSkills(refresh?: boolean, cached?: boolean): Promise<void>
@@ -223,7 +223,7 @@ export interface MarketplaceStore {
   checkSkillUpdates(ids?: string[]): Promise<void>
   /** 加载主机上已安装的自定义 Commands & Roles。 */
   loadCommandsAndRoles(): Promise<void>
-  /** 加载 Kettu 内置技能详情列表。 */
+  /** 加载 Tutti 内置技能详情列表。 */
   loadBuiltinSkills(): Promise<void>
 }
 
@@ -251,7 +251,7 @@ export const busyKey = (kind: 'mcp' | 'skill' | 'community' | 'plugin', id: stri
 /** The Marketplace of the host `request` reaches, whose keys `storeKeys` fills or clears. */
 export function createMarketplaceStore(
   request: HostRequest,
-  storeKeys: KettuApi['marketplace']['setKeys'],
+  storeKeys: TuttiApi['marketplace']['setKeys'],
 ): MarketplaceStoreHook {
   // Each read answers only if no later one of its kind started meanwhile.
   let catalogRead = 0
@@ -724,7 +724,7 @@ export function createMarketplaceStore(
         installedAt = Date.now()
       } catch (e) {
         // The rows then show no update; the reason goes to the console.
-        console.warn(`Could not read what came from the Kettu Marketplace: ${errorMessage(e)}`)
+        console.warn(`Could not read what came from the Tutti Marketplace: ${errorMessage(e)}`)
       }
     },
     async loadSkills(refresh = false, cached = false) {
@@ -807,7 +807,7 @@ export function createMarketplaceStore(
 }
 
 export const useMarketplaceStore = createMarketplaceStore(host, (patch) =>
-  window.kettu.marketplace.setKeys(patch),
+  window.tutti.marketplace.setKeys(patch),
 )
 
 /** Marks an install or change as under way, or done. */

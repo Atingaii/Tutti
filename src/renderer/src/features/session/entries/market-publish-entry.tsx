@@ -137,7 +137,7 @@ function Check({ children }: { children: ReactNode }) {
 }
 
 /**
- * The agents an install works with: a plugin's harness, else every agent Kettu runs.
+ * The agents an install works with: a plugin's harness, else every agent Tutti runs.
  */
 function WorksWith({ item }: { item: Ask['item'] }) {
   const { t } = useTranslation('session')
@@ -311,7 +311,7 @@ function LeftOutList({ children }: { children: ReactNode }) {
   )
 }
 
-/** A Kettu plugin's script and what it may do, with the high permissions marked as an install does. */
+/** A Tutti plugin's script and what it may do, with the high permissions marked as an install does. */
 function PluginScript({ plugin }: { plugin: NonNullable<Ask['plugin']> }) {
   const { t } = useTranslation('session')
   const { t: market } = useTranslation('marketplace')
@@ -581,7 +581,7 @@ export function PublishForm({
 }
 
 /**
- * An agent's publish to the Kettu Marketplace, or its unlisting, waiting for the user on Approval
+ * An agent's publish to the Tutti Marketplace, or its unlisting, waiting for the user on Approval
  * Card: the listing, who sees it, what it adds and uploads and the checks, a new version's notes and
  * a first publish's publisher name. Publish uploads; Not now keeps a draft and uploads nothing.
  */
@@ -857,7 +857,7 @@ function PublishSettled({ entry }: { entry: Entry }) {
   )
 }
 
-/** An agent asked to publish to the Kettu Marketplace, or to unlist a listing. */
+/** An agent asked to publish to the Tutti Marketplace, or to unlist a listing. */
 export const MarketPublishEntry = memo(function MarketPublishEntry({
   sessionId,
   entryId,

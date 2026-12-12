@@ -42,7 +42,7 @@ export type DateRangePickerProps = {
   /** Days after this can't be picked – defaults to today */
   max?: Date;
   min?: Date;
-  /** Kettu: controlled open state for dismissing the calendar popover externally */
+  /** Tutti: controlled open state for dismissing the calendar popover externally */
   open?: boolean;
   /** Open the panel right away – nice for previews */
   defaultOpen?: boolean;
@@ -50,18 +50,18 @@ export type DateRangePickerProps = {
   today?: Date;
   /** Which edge of the trigger the panel lines up with – "end" for a trigger at the right of the page */
   align?: "start" | "end";
-  /** Kettu: the locale dates are written in */
+  /** Tutti: the locale dates are written in */
   locale?: string;
-  /** Kettu: the panel's words, translated (the compare control keeps its English) */
+  /** Tutti: the panel's words, translated (the compare control keeps its English) */
   labels?: Partial<DateRangeLabels>;
-  /** Kettu: days that get a faint dot under their number, such as days with usage */
+  /** Tutti: days that get a faint dot under their number, such as days with usage */
   marked?: (day: Date) => boolean;
-  /** Kettu: called when the calendar popover opens or closes */
+  /** Tutti: called when the calendar popover opens or closes */
   onOpenChange?: (open: boolean) => void;
   className?: string;
 };
 
-/** Kettu: the words the picker shows, with English defaults */
+/** Tutti: the words the picker shows, with English defaults */
 export type DateRangeLabels = {
   choose: string;
   presets: string;
@@ -104,7 +104,7 @@ const valid = (d?: Date | null): d is Date => d instanceof Date && !Number.isNaN
 /** Both ends real days, the start first – or the fallback */
 const sane = (r: DateRange | null | undefined, fallback: DateRange): DateRange =>
   r && valid(r.start) && valid(r.end) ? order(day(r.start), day(r.end)) : fallback;
-/** Kettu: the date and number formats of a locale */
+/** Tutti: the date and number formats of a locale */
 const formatsOf = (locale: string) => ({
   count: new Intl.NumberFormat(locale),
   fmtDay: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }),
@@ -374,7 +374,7 @@ export function DateRangePicker({
     scrolled.current = true;
   }, [open, presetAt]);
 
-  // Kettu: keep the panel inside its clipping container (width cap, horizontal/vertical flip and
+  // Tutti: keep the panel inside its clipping container (width cap, horizontal/vertical flip and
   // edge clamping), updating as the window, sidebar, scroll area, or panel geometry changes.
   useLayoutEffect(() => {
     const el = root.current?.querySelector<HTMLElement>('[role="dialog"]');
@@ -815,7 +815,7 @@ button.ui-drpc__preset:hover:not([aria-selected="true"]) { background: var(--ui-
 /* Today: a small blue dot under the number */
 .ui-drpc__day button[aria-current="date"] { color: var(--ui-drpc-accent); font-weight: 500; }
 .ui-drpc__day button[aria-current="date"]::after { content: ""; position: absolute; left: 50%; bottom: 3px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--ui-drpc-accent); }
-/* Kettu: a marked day's dot, fainter than today's */
+/* Tutti: a marked day's dot, fainter than today's */
 .ui-drpc__day[data-marked] button:not([aria-current="date"])::after { content: ""; position: absolute; left: 50%; bottom: 3px; width: 3px; height: 3px; margin-left: -1.5px; border-radius: 50%; background: currentColor; opacity: .35; }
 /* The ends of the range: dark chips */
 .ui-drpc__day[data-start] button, .ui-drpc__day[data-end] button { background: var(--ui-drpc-chip) !important; color: var(--ui-drpc-on-chip); font-weight: 500; box-shadow: none !important; animation: ui-drpc-pick 380ms var(--ui-drpc-spring); }

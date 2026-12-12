@@ -446,7 +446,7 @@ describe('RoutinesManager', () => {
   })
 
   it('persists binding, switching, preserving, and unbinding botId across reloads', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-routines-bot-'))
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-routines-bot-'))
     try {
       const seed = routinesFile(dir, () => {})
       seed.save({ version: 1, routines: [{ ...ROUTINE }] })
@@ -550,7 +550,7 @@ describe('RoutinesManager', () => {
   })
 
   it('persists permissionMode and allowSubsessions, and forces null permissionMode when bound to a Bot (#2885)', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-routines-perm-'))
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-routines-perm-'))
     try {
       const file1 = routinesFile(dir, () => {})
       const h1 = setup({ file: file1 })
@@ -763,7 +763,7 @@ describe('RoutinesManager', () => {
   })
 
   it('persists, deduplicates, clears readRoots and strips them for Bot-bound routines (#3821)', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-routines-roots-'))
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-routines-roots-'))
     try {
       const file1 = routinesFile(dir, () => {})
       const h1 = setup({ file: file1, platform: 'win32' })

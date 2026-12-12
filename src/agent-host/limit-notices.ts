@@ -50,7 +50,7 @@ export class LimitNotices {
 
   /**
    * What changed in an agent's windows since its last status. A window seen for the first time
-   * says nothing, so starting Kettu with a window already full stays quiet.
+   * says nothing, so starting Tutti with a window already full stays quiet.
    */
   observe(status: AgentStatus, now: number): LimitNotice[] {
     const notices: LimitNotice[] = []

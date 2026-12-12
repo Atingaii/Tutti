@@ -25,7 +25,7 @@ const APPS = [
   },
   { pid: 11, name: 'Terminal', bundle_id: 'com.apple.Terminal', running: true, active: false },
   { pid: 12, name: 'Notes', bundle_id: 'com.apple.Notes', running: true, active: false },
-  { pid: 13, name: 'Kettu', bundle_id: 'sh.kettu.app', running: true, active: true },
+  { pid: 13, name: 'Tutti', bundle_id: 'sh.kettu.app', running: true, active: true },
   { pid: 0, name: 'Pages', bundle_id: 'com.apple.iWork.Pages', running: false, active: false },
 ]
 
@@ -230,7 +230,7 @@ describe('approval', () => {
 })
 
 describe('what is never touched', () => {
-  it('blocks terminals and Kettu without asking', async () => {
+  it('blocks terminals and Tutti without asking', async () => {
     const h = harness()
     expect(code(await h.service.call('a', 'computer_list_windows', { pid: 11 }))).toBe('blocked')
     expect(
@@ -299,7 +299,7 @@ describe('who has the app', () => {
     const h = harness()
     h.settings.allowedApps = TEXTEDIT
     const read = await h.service.call('a', 'computer_get_window_state', READ)
-    // The frames Kettu asks for are its own; the agent gets the result it always had.
+    // The frames Tutti asks for are its own; the agent gets the result it always had.
     expect(h.driver.calls.at(-1)?.args.tree_format).toBe('both')
     expect((read.structuredContent as Record<string, unknown>).elements).toBeUndefined()
     expect(last(h)).toMatchObject({

@@ -1,5 +1,5 @@
-// What Kettu's session options mean on each ACP adapter: the `_meta` a session opens with, and
-// how a session Kettu opened for itself is removed so that none of the agent's history keeps it.
+// What Tutti's session options mean on each ACP adapter: the `_meta` a session opens with, and
+// how a session Tutti opened for itself is removed so that none of the agent's history keeps it.
 
 import { harnessOf, type HarnessId } from '@shared/agents'
 import type { AgentId } from '@shared/thread'
@@ -23,7 +23,7 @@ export const AGY_CLEAN_MIN_VERSION = '1.5.19'
 const AGY_CLOSE_UNPROMPTED_MIN_VERSION = '1.5.9'
 
 // Each agent's removal, as checked against its own history. An agent not listed opens no hidden
-// session, so Kettu leaves nothing in a history nobody checked.
+// session, so Tutti leaves nothing in a history nobody checked.
 const REMOVALS: Partial<Record<AgentId, Removal>> = {
   opencode: 'delete',
   // The session router turns the delete into ending the session's adapter process, then deleting.
@@ -38,7 +38,7 @@ const REMOVALS: Partial<Record<AgentId, Removal>> = {
 }
 
 /**
- * Whether agents of this harness may open hidden sessions to ask something, as far as Kettu knows
+ * Whether agents of this harness may open hidden sessions to ask something, as far as Tutti knows
  * before one starts; a version that was not checked still opens none once it reports itself. One
  * whose hidden sessions are only opened and read takes the way of an agent without them.
  */

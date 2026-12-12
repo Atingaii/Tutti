@@ -72,7 +72,7 @@ export function quoteWindowsCommand(execPath: string): string {
 /**
  * Window-level AppUserModelID for Windows taskbar buttons.
  *
- * When Kettu is pinned to the taskbar, every window keeps the pinned shortcut's AppUserModelID so
+ * When Tutti is pinned to the taskbar, every window keeps the pinned shortcut's AppUserModelID so
  * Explorer groups it into that pinned button instead of creating a duplicate taskbar icon. When not
  * pinned, alternate icons use a per-icon AppUserModelID so Windows Explorer does not override the
  * live or relaunched taskbar icon with a cached or read-only Start Menu shortcut icon.
@@ -119,7 +119,7 @@ export interface WindowsShortcutSyncResult {
   updated: string[]
 }
 
-/** Collects existing Windows `.lnk` paths that may point to Kettu. */
+/** Collects existing Windows `.lnk` paths that may point to Tutti. */
 export function windowsShortcutCandidates(
   dirs: WindowsShortcutDirs,
   appName: string,
@@ -186,7 +186,7 @@ export function windowsShortcutCandidates(
 }
 
 /**
- * Updates existing Windows shortcuts targeting this Kettu executable so Start Menu, Desktop, and
+ * Updates existing Windows shortcuts targeting this Tutti executable so Start Menu, Desktop, and
  * pinned taskbar shortcuts reflect the chosen `.ico` without modifying their AppUserModelID.
  */
 export function syncWindowsShortcuts(

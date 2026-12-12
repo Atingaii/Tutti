@@ -1,4 +1,4 @@
-// Kettu Bot avatar: one of twelve origami animals that acts the Bot's state, a monogram in one
+// Tutti Bot avatar: one of twelve origami animals that acts the Bot's state, a monogram in one
 // of eight palettes, or an uploaded square image; a squircle (26% corner radius).
 
 import { useEffect, useState, type CSSProperties } from 'react'

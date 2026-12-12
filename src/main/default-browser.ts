@@ -1,4 +1,4 @@
-// The system's default browser, which links from agents open in unless the user picks Kettu's own.
+// The system's default browser, which links from agents open in unless the user picks Tutti's own.
 
 import type { DefaultBrowser } from '@shared/ipc'
 import { createLogger, describeError } from './log'

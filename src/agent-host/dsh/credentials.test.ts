@@ -1,4 +1,4 @@
-// DeepSeek Harness's credential file: the key Kettu hands it, and nothing else of the file touched.
+// DeepSeek Harness's credential file: the key Tutti hands it, and nothing else of the file touched.
 
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -11,7 +11,7 @@ let home: string
 const file = () => path.join(home, '.credentials.yaml')
 
 beforeEach(async () => {
-  home = await mkdtemp(path.join(os.tmpdir(), 'kettu-dsh-credentials-'))
+  home = await mkdtemp(path.join(os.tmpdir(), 'tutti-dsh-credentials-'))
 })
 
 afterEach(async () => {

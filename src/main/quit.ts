@@ -145,7 +145,7 @@ export class QuitFlow {
     return { sessions, terminals }
   }
 
-  /** Quits and starts Kettu again with `relaunch`'s arguments, asking first as quitting does. */
+  /** Quits and starts Tutti again with `relaunch`'s arguments, asking first as quitting does. */
   restart(relaunch: () => Electron.RelaunchOptions, confirmed = false): boolean {
     if (this.phase !== 'idle') return false
     this.relaunch = relaunch
@@ -229,7 +229,7 @@ export class QuitFlow {
 
   /**
    * On Windows and Linux, closing the last window quits, so it goes through the flow first, unless
-   * Kettu runs in the background. Where the app stays, the page's unsaved edits would go, so that
+   * Tutti runs in the background. Where the app stays, the page's unsaved edits would go, so that
    * asks first. On macOS the last window hides instead, unless it has unsaved edits.
    */
   watchWindow(window: BrowserWindow): void {

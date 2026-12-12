@@ -195,7 +195,7 @@ async function readFolder(root: string): Promise<ImportRead> {
   const title = importTitle(html, path.basename(root))
   const canvas = files.find((f) => f.path === CANVAS_FILE)
   if (!canvas) return { files, title, pages: countPages(html) }
-  // A canvas is checked as any write of it is; the overview Kettu wrote when it went out is not
+  // A canvas is checked as any write of it is; the overview Tutti wrote when it went out is not
   // part of it, while a page of its own may be named index.html.
   const kept = isCanvasOverview(html) ? files.filter((f) => f.path !== ARTIFACT_ENTRY) : files
   try {

@@ -1,4 +1,4 @@
-// The harnesses Kettu knows, so every list of them names the ids in one place, and the agents a
+// The harnesses Tutti knows, so every list of them names the ids in one place, and the agents a
 // user picks to work with, each a harness with a configuration folder of its own.
 
 export type HarnessId =
@@ -212,7 +212,7 @@ export const START_MODE_HARNESSES: readonly HarnessId[] = [
   'omp',
 ]
 
-/** Google Antigravity's full access, Kettu's mode for agy's `--dangerously-skip-permissions`. */
+/** Google Antigravity's full access, Tutti's mode for agy's `--dangerously-skip-permissions`. */
 export const ANTIGRAVITY_FULL_ACCESS = 'dangerously-skip-permissions'
 
 /** The permission modes that never ask. */
@@ -300,7 +300,7 @@ export const CODEBUDDY_SITE_VALUES: Record<CodebuddySite, string> = {
   china: 'internal',
 }
 
-/** Shell variables that Codebuddy Code ranks above the settings Kettu writes. */
+/** Shell variables that Codebuddy Code ranks above the settings Tutti writes. */
 export const CODEBUDDY_SHELL_OVERRIDES = ['CODEBUDDY_AUTH_TOKEN', 'WORKBUDDY_CONFIG_DIR'] as const
 export type CodebuddyShellOverride = (typeof CODEBUDDY_SHELL_OVERRIDES)[number]
 

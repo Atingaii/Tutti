@@ -22,7 +22,7 @@ export function runAppAction(action: AppUpdateAction | null, notice?: AppUpdateN
     })
   }
   if (action === 'update' || action === 'download') {
-    void window.kettu.updates
+    void window.tutti.updates
       .download()
       .catch((error: unknown) =>
         console.warn(`Could not download the update: ${errorMessage(error)}`),

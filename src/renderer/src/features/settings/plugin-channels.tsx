@@ -3,7 +3,7 @@
 
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { InstalledKettuPlugin } from '@shared/plugins'
+import type { InstalledTuttiPlugin } from '@shared/plugins'
 import { useInstalledPlugins } from '@renderer/features/marketplace/plugin-hooks'
 import { openPluginPage } from '@renderer/features/marketplace/plugin-landing'
 import { channelText } from '@renderer/features/marketplace/plugin-model'
@@ -12,7 +12,7 @@ import { useHostScope } from '@renderer/stores/host-scope'
 import type { GroupDef, RowDef } from './model'
 import { PluginChannelRow } from './plugin-channel-row'
 
-type Channel = NonNullable<InstalledKettuPlugin['contents']['channels']>[number]
+type Channel = NonNullable<InstalledTuttiPlugin['contents']['channels']>[number]
 
 /** The rows of Also sent to, one per channel of a plugin on the host; none when no plugin adds one. */
 export function usePluginChannelRows(): RowDef[] {
@@ -47,7 +47,7 @@ export function usePluginChannelRows(): RowDef[] {
 }
 
 /** Which notices a channel gets, as one line: "Needs approval and Errors", or that it gets none. */
-function useKindNames(): (plugin: InstalledKettuPlugin, channel: Channel) => string {
+function useKindNames(): (plugin: InstalledTuttiPlugin, channel: Channel) => string {
   const { t } = useTranslation('settings')
   const locale = currentLocale()
   return (plugin, channel) => {

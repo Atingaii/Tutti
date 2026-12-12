@@ -37,7 +37,7 @@ function windowName(
   return parts.count === null ? planWindowT(key) : planWindowT(key, { count: parts.count })
 }
 
-/** A window's long name, for a row: "Weekly · Fable". A window Kettu has no name for keeps its label. */
+/** A window's long name, for a row: "Weekly · Fable". A window Tutti has no name for keeps its label. */
 export function limitLabel(limit: Window): string {
   const parts = windowParts(limit)
   if (!parts.kind) return limit.label

@@ -23,7 +23,7 @@ describe('MediaService.open', () => {
     })
 
   beforeEach(async () => {
-    base = await realpath(await mkdtemp(path.join(tmpdir(), 'kettu-media-')))
+    base = await realpath(await mkdtemp(path.join(tmpdir(), 'tutti-media-')))
     root = path.join(base, 'project')
     outside = path.join(base, 'shots')
     await mkdir(root)
@@ -172,7 +172,7 @@ describe('documents', () => {
   }
 
   beforeEach(async () => {
-    base = await realpath(await mkdtemp(path.join(tmpdir(), 'kettu-documents-')))
+    base = await realpath(await mkdtemp(path.join(tmpdir(), 'tutti-documents-')))
     root = path.join(base, 'project')
     outside = path.join(base, 'elsewhere')
     await mkdir(root)
@@ -292,7 +292,7 @@ describe('Word and Excel documents', () => {
     writeFile(path.join(folder, name), bytes)
 
   beforeEach(async () => {
-    base = await realpath(await mkdtemp(path.join(tmpdir(), 'kettu-office-')))
+    base = await realpath(await mkdtemp(path.join(tmpdir(), 'tutti-office-')))
     root = path.join(base, 'project')
     outside = path.join(base, 'elsewhere')
     await mkdir(root)

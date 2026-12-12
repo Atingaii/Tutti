@@ -143,7 +143,7 @@ export function revealSurface(
     if (!hasLocal) return
     if (!hasSessionSidePanel(panel) && sessionId) openBotBrowser(sessionId)
     else toggleSidePane(panel, 'browser', true)
-    void window.kettu.browser.selectTab(browserSessionId, id)
+    void window.tutti.browser.selectTab(browserSessionId, id)
   } else if (sessionId && hasSessionSidePanel(panel)) {
     toggleSidePane(panel, 'devices', true)
     selectDevice(sessionId, id)

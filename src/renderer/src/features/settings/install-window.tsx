@@ -125,7 +125,7 @@ function InstallDialog({
                 aria-label={t('harnesses.install.method')}
                 value={route?.id ?? null}
                 onValueChange={(id) => setPicked(id as InstallRoute['id'])}
-                className="kettu-sd__choices"
+                className="tutti-sd__choices"
               >
                 {routes.map((r, index) => (
                   <RadioGroupTile
@@ -163,19 +163,19 @@ function InstallDialog({
           {!offer && !offerError && <FactsLoading />}
           {offerError && <ControlError error={offerError} wrap />}
           {offer && routes.length === 0 && status.detail && (
-            <p className="kettu-sd__text" data-selectable="">
+            <p className="tutti-sd__text" data-selectable="">
               <WithCode text={status.detail} />
             </p>
           )}
           {route && <Facts route={route} />}
           {route?.command && <CommandField route={route} />}
           {route && route.id !== 'copy' && status.installNotice && (
-            <p className="kettu-sd__text" data-selectable="">
+            <p className="tutti-sd__text" data-selectable="">
               {status.installNotice}
             </p>
           )}
           {route && !route.details.needs.every((need) => need.ok) && (
-            <p className="kettu-sd__hint">{t('harnesses.install.needsFirst')}</p>
+            <p className="tutti-sd__hint">{t('harnesses.install.needsFirst')}</p>
           )}
           {guide && (
             <span>
@@ -305,7 +305,7 @@ function Need({ need }: { need: InstallNeed }) {
   const { t } = useTranslation('settings')
   const found = (need.kind === 'node' || need.kind === 'uv') && need.found
   return (
-    <span className="kettu-sd__need" data-ok={need.ok || undefined}>
+    <span className="tutti-sd__need" data-ok={need.ok || undefined}>
       <Icon icon={need.ok ? Tick02Icon : Cancel01Icon} size={14} />
       <span>{needName(t, need)}</span>
       {!need.ok && (
@@ -353,7 +353,7 @@ function Facts({ route }: { route: InstallRoute }) {
   if (details.needs.length > 0) {
     lines.push([
       t('harnesses.install.factNeeds'),
-      <span className="kettu-sd__needs">
+      <span className="tutti-sd__needs">
         {details.needs.map((need) => (
           <Need key={need.kind} need={need} />
         ))}
@@ -361,9 +361,9 @@ function Facts({ route }: { route: InstallRoute }) {
     ])
   }
   return (
-    <dl className="kettu-sd__facts">
+    <dl className="tutti-sd__facts">
       {lines.map(([name, value]) => (
-        <div key={name} className="kettu-sd__fact">
+        <div key={name} className="tutti-sd__fact">
           <dt>{name}</dt>
           <dd data-selectable="">{value}</dd>
         </div>
@@ -374,9 +374,9 @@ function Facts({ route }: { route: InstallRoute }) {
 
 function FactsLoading() {
   return (
-    <div className="kettu-sd__facts" aria-busy>
+    <div className="tutti-sd__facts" aria-busy>
       {[140, 90, 180, 220].map((width) => (
-        <div key={width} className="kettu-sd__fact">
+        <div key={width} className="tutti-sd__fact">
           <Skel width={56} className="self-center" />
           <Skel width={width} className="self-center" />
         </div>
@@ -401,7 +401,7 @@ function CommandField({ route }: { route: InstallRoute }) {
           label={t(archive ? 'common:actions.copy' : 'harnesses.install.copy')}
         />
       </div>
-      <span className="kettu-sd__hint">
+      <span className="tutti-sd__hint">
         {t(archive ? 'harnesses.install.downloadBody' : 'harnesses.install.ownTerminal')}
       </span>
     </SettingsField>
@@ -427,7 +427,7 @@ function ChooseElsewhere({ harness, onChosen }: { harness: HarnessId; onChosen: 
       >
         {t('agents.install.elsewhere')}
       </button>
-      {error && <p className="kettu-sd__error">{error}</p>}
+      {error && <p className="tutti-sd__error">{error}</p>}
     </>
   )
 }

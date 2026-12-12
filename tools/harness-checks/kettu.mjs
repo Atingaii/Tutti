@@ -1,4 +1,4 @@
-// Kettu's own catalog, installers, version order and the connections of the preferred interfaces,
+// Tutti's own catalog, installers, version order and the connections of the preferred interfaces,
 // loaded from the source through Vite's module runner, so a check installs, compares versions and
 // talks to a harness exactly as the app does and reads whatever layout the catalog has.
 
@@ -47,7 +47,7 @@ export async function loadKettu() {
 }
 
 /**
- * A script of Kettu's own that the app builds into a bundle of its own and runs as a process, such
+ * A script of Tutti's own that the app builds into a bundle of its own and runs as a process, such
  * as the one that loads Cline's SDK, built into `outDir`; the path to the bundle.
  */
 export async function bundle(file, outDir) {
@@ -71,7 +71,7 @@ export async function bundle(file, outDir) {
 }
 
 /**
- * The npm range of a harness's versions that Kettu's mapping accepts: the update range where the
+ * The npm range of a harness's versions that Tutti's mapping accepts: the update range where the
  * catalog gives one, else from its oldest version on, else any.
  */
 export function rangeOf(def, kettu) {
@@ -82,7 +82,7 @@ export function rangeOf(def, kettu) {
 }
 
 /**
- * The oldest version the catalog names for a harness, else the version Kettu bundles for one the
+ * The oldest version the catalog names for a harness, else the version Tutti bundles for one the
  * Registry does not list, which is the oldest that runs; null when there is neither.
  */
 export function oldestOf(def, kettu) {

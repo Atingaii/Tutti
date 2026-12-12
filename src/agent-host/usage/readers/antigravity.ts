@@ -1123,7 +1123,7 @@ export interface AntigravitySessionUsageSource {
 export interface ReadAntigravitySessionUsageOptions {
   agentId: AgentId
   sessionId: string
-  /** Kettu 已知的项目目录；为 null 时尝试从对应目录的 conversation_summaries.db 兜底。 */
+  /** Tutti 已知的项目目录；为 null 时尝试从对应目录的 conversation_summaries.db 兜底。 */
   project: string | null
   /** 对应账号的根目录（附加账号为 configDir，主账号为系统/宿主 home）。 */
   home: string

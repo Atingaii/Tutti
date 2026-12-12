@@ -1,5 +1,5 @@
 // What Claude Code answers about the account, its plan limits and a session's context, in
-// Kettu's terms. Claude Code works each out itself, without a request to the model.
+// Tutti's terms. Claude Code works each out itself, without a request to the model.
 
 import { isAbsolute, relative, sep } from 'node:path'
 import type { AgentAccount, ContextBreakdown, ContextList, PlanLimit } from '@shared/agent-host'

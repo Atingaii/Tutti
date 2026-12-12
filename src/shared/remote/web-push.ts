@@ -42,7 +42,7 @@ const MAX_ENDPOINT = 2048
 const MAX_SEALED_SECRETS = 512
 
 /**
- * The push services of the browsers Kettu supports: Chrome's, Firefox's, Safari's and Edge's. The
+ * The push services of the browsers Tutti supports: Chrome's, Firefox's, Safari's and Edge's. The
  * host posts to these alone, so a subscription cannot point it at any other address.
  */
 const PUSH_SERVICES = [

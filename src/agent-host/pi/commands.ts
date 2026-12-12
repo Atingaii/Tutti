@@ -36,7 +36,7 @@ export interface ParsedCommand {
   rest: string
 }
 
-/** The command of Kettu's own a prompt's text starts with; null for any other prompt. */
+/** The command of Tutti's own a prompt's text starts with; null for any other prompt. */
 export function parseCommand(text: string): ParsedCommand | null {
   const trimmed = text.trim()
   if (!trimmed.startsWith('/')) return null
@@ -45,7 +45,7 @@ export function parseCommand(text: string): ParsedCommand | null {
   return name ? { name, rest: trimmed.slice(1 + word.length).trim() } : null
 }
 
-/** The commands a session offers: pi's own first, then Kettu's for pi, each name once. */
+/** The commands a session offers: pi's own first, then Tutti's for pi, each name once. */
 export function commandList(listed: readonly PiCommandInfo[]): SlashCommand[] {
   const commands = new Map<string, SlashCommand>()
   for (const command of listed) {

@@ -1,5 +1,5 @@
 // How the agent manager starts an agent through its protocol. A process driver speaks over the
-// stdio of the one process Kettu spawns for the agent. A hosted driver runs inside the agent host
+// stdio of the one process Tutti spawns for the agent. A hosted driver runs inside the agent host
 // and spawns what it needs, such as a CLI per session, through `spawn`, which records each process
 // in the agent's process trees so that an idle stop, a restart, a quit or a crash stops it too.
 
@@ -46,7 +46,7 @@ export interface DriverContext {
   env?: Env
   /**
    * The agent's own folder, for a harness that takes it with a flag of its launch: its commands
-   * without the flag read it as their home folder, and Kettu reads the harness's files there.
+   * without the flag read it as their home folder, and Tutti reads the harness's files there.
    */
   home?: string
   /** 宿主操作系统平台，便于驱动执行与平台相关的进程控制。 */
@@ -102,9 +102,9 @@ export interface HostedContext extends DriverContext {
   currentCli?(started: string): Promise<string>
   /** The version the user's CLI printed when it was detected; null when it printed none. */
   cliVersion?: string | null
-  /** Kettu's own folder for the files a driver writes for the agent, such as an extension. */
+  /** Tutti's own folder for the files a driver writes for the agent, such as an extension. */
   kettuDir?: string
-  /** The program that runs a script of Kettu's own as Node.js; a test may leave it out. */
+  /** The program that runs a script of Tutti's own as Node.js; a test may leave it out. */
   nodeRuntime?: NodeRuntime
   /** The bundle of the process that runs Cline's SDK; null or absent without one. */
   clineHostPath?: string | null

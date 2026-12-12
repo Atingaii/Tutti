@@ -1,4 +1,4 @@
-// The files Kettu reads for a session's agent, such as the file an edit request would change: only
+// The files Tutti reads for a session's agent, such as the file an edit request would change: only
 // inside the folder the session works in, as the Files pane reads one, and never through a link
 // out of it.
 
@@ -19,7 +19,7 @@ describe('SessionFiles', () => {
   let folders: Record<string, string>
 
   beforeEach(async () => {
-    base = await realpath(await mkdtemp(path.join(tmpdir(), 'kettu-session-files-')))
+    base = await realpath(await mkdtemp(path.join(tmpdir(), 'tutti-session-files-')))
     project = path.join(base, 'project')
     outside = path.join(base, 'outside')
     await mkdir(path.join(project, 'src'), { recursive: true })

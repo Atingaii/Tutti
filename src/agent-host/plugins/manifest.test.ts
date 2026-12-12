@@ -10,7 +10,7 @@ const kettu = (entry: Record<string, unknown>): string =>
 const read = (text: string) => parseManifest(text, '0.3.0')
 
 describe('plugin.json', () => {
-  it('reads a minimal manifest, without an entry of Kettu', () => {
+  it('reads a minimal manifest, without an entry of Tutti', () => {
     expect(read(manifest({}))).toMatchObject({
       spec: '1.0.0',
       name: 'review-kit',
@@ -39,14 +39,14 @@ describe('plugin.json', () => {
     ['text that is not JSON', '{'],
     ['an array', '[]'],
     ['no $schema', JSON.stringify({ name: 'a' })],
-    ['a format version Kettu does not read', JSON.stringify({ $schema: 'x', name: 'a' })],
+    ['a format version Tutti does not read', JSON.stringify({ $schema: 'x', name: 'a' })],
     ['no name', JSON.stringify({ $schema: SCHEMA })],
     ['an uppercase name', manifest({ name: 'Review' })],
     ['a name with two hyphens in a row', manifest({ name: 'a--b' })],
     ['a version that is not a string', manifest({ version: 1 })],
     ['an author with an unknown field', manifest({ author: { name: 'B', twitter: 'b' } })],
     ['keywords that are not strings', manifest({ keywords: [1] })],
-    ['an entry of Kettu that is not an object', manifest({ extensions: { 'sh.kettu': 1 } })],
+    ['an entry of Tutti that is not an object', manifest({ extensions: { 'sh.kettu': 1 } })],
   ])('refuses %s', (_, text) => {
     expect(() => read(text)).toThrowError(expect.objectContaining({ code: 'invalid_params' }))
   })
@@ -123,7 +123,7 @@ describe('the sh.kettu entry', () => {
     })
   })
 
-  it('passes over a view field and an icon a later Kettu may add, with a warning', () => {
+  it('passes over a view field and an icon a later Tutti may add, with a warning', () => {
     const parsed = read(
       kettu({
         script: './main.js',
@@ -169,7 +169,7 @@ describe('the sh.kettu entry', () => {
     expect(parsed.warnings).toEqual([])
   })
 
-  it('passes over an action field and an icon a later Kettu may add, with a warning', () => {
+  it('passes over an action field and an icon a later Tutti may add, with a warning', () => {
     const parsed = read(
       kettu({
         script: './main.js',
@@ -199,7 +199,7 @@ describe('the sh.kettu entry', () => {
     expect(parsed.warnings).toEqual([])
   })
 
-  it('passes over a setting field a later Kettu may add, with a warning', () => {
+  it('passes over a setting field a later Tutti may add, with a warning', () => {
     const parsed = read(
       kettu({ settings: [{ key: 'a', type: 'string', title: 'A', placeholder: 'https://' }] }),
     )
@@ -370,7 +370,7 @@ describe('the sh.kettu entry', () => {
     expect(parsed.warnings[0]).toContain('color')
   })
 
-  it('refuses a package for another Kettu version, saying both', () => {
+  it('refuses a package for another Tutti version, saying both', () => {
     expect(() => read(kettu({ kettu: '>=9.0.0' }))).toThrowError(/>=9\.0\.0.*0\.3\.0/)
   })
 
@@ -540,7 +540,7 @@ describe('mention sources and kinds of link', () => {
     expect(parsed.warnings).toHaveLength(1)
   })
 
-  it('passes over a field and an icon a later Kettu may add, with a warning', () => {
+  it('passes over a field and an icon a later Tutti may add, with a warning', () => {
     const parsed = read(
       kettu({
         ...base,

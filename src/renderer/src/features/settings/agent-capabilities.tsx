@@ -102,7 +102,7 @@ function CapabilityRow({ item }: { item: ResolvedHarnessCapability }) {
 }
 
 /**
- * Collapsible checklist of Kettu integration completeness for an agent's underlying harness.
+ * Collapsible checklist of Tutti integration completeness for an agent's underlying harness.
  * Always keeps the summary counts visible in its header without crowding primary controls.
  */
 export function AgentCapabilitiesGroup({

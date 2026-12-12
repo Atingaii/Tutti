@@ -26,7 +26,7 @@ export interface CookieMeta {
   lastUsed: number
 }
 
-/** A cookie to write into Kettu's browser. */
+/** A cookie to write into Tutti's browser. */
 export interface BroughtCookie extends CookieMeta {
   value: string
 }

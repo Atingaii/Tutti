@@ -4,7 +4,7 @@ import type { AppIcon } from './settings'
 export const TRAY_ICON_STYLES = ['auto', 'brand', 'app-icon', 'white', 'black', 'color'] as const
 export type TrayIconStyle = (typeof TRAY_ICON_STYLES)[number]
 
-/** Default custom tint color (Kettu fox orange). */
+/** Default custom tint color (Tutti fox orange). */
 export const DEFAULT_TRAY_ICON_COLOR = '#FA5615'
 
 /** Curated custom tint presets shown in Settings > Appearance. */

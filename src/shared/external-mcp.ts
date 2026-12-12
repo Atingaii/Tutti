@@ -1,4 +1,4 @@
-// 对外开放 Kettu 内置 MCP 的共享契约：配置、状态、归属标识与端口校验常量。
+// 对外开放 Tutti 内置 MCP 的共享契约：配置、状态、归属标识与端口校验常量。
 
 /** 外部 MCP 客户端通过 `kettu mcp connect kettu` 连接时使用的保留服务器名。 */
 export const EXTERNAL_MCP_SERVER_NAME = 'kettu'
@@ -23,7 +23,7 @@ export const EXTERNAL_MCP_CLIENT_HEADER = 'x-kettu-client'
 
 /** 持久化在 settings.json 中 `mcp.kettu.external` 下的外部开放配置。 */
 export interface ExternalMcpSettings {
-  /** 总开关：是否允许本机外部 Agent 连接 Kettu 内置 MCP（默认关闭）。 */
+  /** 总开关：是否允许本机外部 Agent 连接 Tutti 内置 MCP（默认关闭）。 */
   enabled: boolean
   /** 本地 Streamable HTTP 端点开关（受总开关门控，默认开启）。 */
   httpEnabled: boolean

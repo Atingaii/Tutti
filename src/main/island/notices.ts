@@ -1,4 +1,4 @@
-// The island's notices under the sessions: Kettu's own update, the agents' updates and the
+// The island's notices under the sessions: Tutti's own update, the agents' updates and the
 // tightest plan limit window, each one line, with what a click on it does. The words are main's,
 // as everywhere on the island.
 
@@ -29,7 +29,7 @@ export interface BuiltNotices {
 /** The marks a notice about agents leads with, as many as the island stacks. */
 const MAX_MARKS = 3
 
-/** The update Kettu offers now, unless its notice was dismissed: downloaded, or a step of the user's. */
+/** The update Tutti offers now, unless its notice was dismissed: downloaded, or a step of the user's. */
 export function appUpdate(status: UpdateStatus | null): { version: string; ready: boolean } | null {
   if (!status) return null
   const { state } = status

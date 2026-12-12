@@ -7,7 +7,7 @@ import { sessionTitle, useSessionsStore } from '@renderer/stores/sessions'
 import { openSession } from '@renderer/stores/view'
 import { stopReasonText } from './turn-end'
 
-/** The session a message or report came from, while Kettu still holds it. */
+/** The session a message or report came from, while Tutti still holds it. */
 export function useSender(sessionId: string) {
   return useSessionsStore(
     useShallow((s) => {

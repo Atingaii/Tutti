@@ -344,7 +344,7 @@ function resultContent(
   return [{ type: 'markdown', markdown: fence ? fenced(cut(text)) : cut(text) }, ...pictures]
 }
 
-/** A reply's tokens in Kettu's totals, which count cached input apart from `input` as pi does. */
+/** A reply's tokens in Tutti's totals, which count cached input apart from `input` as pi does. */
 export function tokenTotals(usage: PiUsage | undefined): TokenTotals | null {
   if (!usage) return null
   const input = nonNegInt(usage.input) ?? 0
@@ -417,7 +417,7 @@ interface Reply {
   calls: Map<number, string>
 }
 
-/** One pi session's mapper: what Kettu shows of its events and of its stored entries. */
+/** One pi session's mapper: what Tutti shows of its events and of its stored entries. */
 export class SessionMapper {
   private readonly calls = new Map<string, Call>()
   private reply: Reply | null = null
@@ -1288,7 +1288,7 @@ export function activeBranch(entries: readonly PiEntry[], leafId: string | null)
 
 /**
  * The user message a fork that ends at a reply starts from: the first prompt after that reply on
- * the branch. The reply is found by its entry's time when Kettu named the entry after it, else as
+ * the branch. The reply is found by its entry's time when Tutti named the entry after it, else as
  * the `occurrence`-th reply with that text. Null when no prompt follows it, so the fork takes the
  * whole branch, or when the reply is not on the branch.
  */

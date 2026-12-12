@@ -18,7 +18,7 @@ export function showFileAction(path: string, projectPath: string | null, url: st
         openFile(projectPath, ref.path, null, { preview: true })
         return Promise.resolve()
       }
-      return window.kettu.media.reveal(url)
+      return window.tutti.media.reveal(url)
     },
   }
 }
@@ -31,7 +31,7 @@ export function revealFileAction(path: string, projectPath: string | null, url: 
   if (isWeb || (projectPath !== null && hostOfPath(projectPath) !== null)) {
     return showFileAction(path, projectPath, url)
   }
-  return { inFiles: false, show: (): Promise<void> => window.kettu.media.reveal(url) }
+  return { inFiles: false, show: (): Promise<void> => window.tutti.media.reveal(url) }
 }
 
 /** Whether a path a reply names is inside the session's project. */

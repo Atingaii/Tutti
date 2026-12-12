@@ -1,5 +1,5 @@
 // Agents' artifact writes in flight, as the viewers of each artifact see them: a streamed call's
-// place and text as its arguments arrive, and a whole call's place from when it reaches Kettu.
+// place and text as its arguments arrive, and a whole call's place from when it reaches Tutti.
 
 import type { ArtifactWriting } from '@shared/artifacts'
 import { CANVAS_FILE, parseCanvasDoc } from '@shared/canvas-doc'
@@ -98,7 +98,7 @@ export class ArtifactWriters {
   }
 
   /**
-   * A whole write call that reached Kettu's service, for an agent that does not stream its
+   * A whole write call that reached Tutti's service, for an agent that does not stream its
    * arguments: its place shows until the write lands, and goes when `settle(false)` says it failed.
    * A call whose arguments streamed already has its place.
    */

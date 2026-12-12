@@ -70,4 +70,5 @@ const api: ComputerOverlayApi = {
   resize: (width, height) => ipcRenderer.send(CHANNELS.resize, width, height),
 }
 
+contextBridge.exposeInMainWorld('tutti', api)
 contextBridge.exposeInMainWorld('kettu', api)

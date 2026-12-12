@@ -271,7 +271,7 @@ function ReviewChoices({
           )
         })}
         {failed && (
-          <p role="alert" className="kettu-sd__error">
+          <p role="alert" className="tutti-sd__error">
             {t('mcp.importFailed')}
           </p>
         )}
@@ -368,7 +368,7 @@ function AddInput({ close, onAdded }: { close(): void; onAdded(): void }) {
         className="font-mono"
       />
       {text && text === error && (
-        <p role="alert" className="kettu-sd__error">
+        <p role="alert" className="tutti-sd__error">
           {t('mcp.badInput')}
         </p>
       )}

@@ -1,5 +1,5 @@
-// The calls of the workflow tools of Kettu's MCP server, which the thread draws as cards: what they
-// asked and what Kettu answered, and the card a suggestion or a workflow to keep shows.
+// The calls of the workflow tools of Tutti's MCP server, which the thread draws as cards: what they
+// asked and what Tutti answered, and the card a suggestion or a workflow to keep shows.
 
 import type { SessionSummary } from '@shared/agent-host'
 import { isWorktreeUnreadable, type SessionWorktree } from '@shared/git'
@@ -35,7 +35,7 @@ function inputOf(entry: ToolEntry): Fields {
   }
 }
 
-/** What Kettu answered in words, as the agent read it. */
+/** What Tutti answered in words, as the agent read it. */
 export function resultText(entry: ToolEntry): string {
   return entry.content
     .flatMap((item) => (item.type === 'markdown' ? [item.markdown] : []))
@@ -43,7 +43,7 @@ export function resultText(entry: ToolEntry): string {
     .trim()
 }
 
-/** The lines of an answer that list what did not hold, as Kettu writes them. */
+/** The lines of an answer that list what did not hold, as Tutti writes them. */
 export function listedLines(answer: string): string[] {
   return answer
     .split('\n')
@@ -92,7 +92,7 @@ const isNext = (value: unknown): value is CheckNext =>
 export interface ReportCall {
   outcome: string | null
   accepted: boolean
-  /** Null where the harness passed on only Kettu's words. */
+  /** Null where the harness passed on only Tutti's words. */
   checks: CheckLine<ReportCheck>[] | null
   next: CheckNext | null
   answer: string

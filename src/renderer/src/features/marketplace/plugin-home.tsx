@@ -1,5 +1,5 @@
 // A plugin's one home: its page in the Marketplace, which its listing turns into once it is
-// installed. One page from top to bottom: the state Kettu judges and the line its script sets,
+// installed. One page from top to bottom: the state Tutti judges and the line its script sets,
 // its settings, the notices it is sent, its own views and actions, where else it shows up, what
 // its script may do, and Uninstall.
 
@@ -26,7 +26,7 @@ import {
   pluginItemId,
   pluginState,
   pluginViewRevision,
-  type InstalledKettuPlugin,
+  type InstalledTuttiPlugin,
   type PluginState,
 } from '@shared/plugins'
 import { Icon } from '@renderer/components/affect/app-shell'
@@ -129,7 +129,7 @@ function useLastSession(hostId: string | null): { sessionId: string; projectPath
 }
 
 /** Side panel, @ menu, replies, Search and agents: each place the plugin adds something. */
-function WhereSection({ plugin }: { plugin: InstalledKettuPlugin }) {
+function WhereSection({ plugin }: { plugin: InstalledTuttiPlugin }) {
   const { t } = useTranslation('marketplace')
   const scope = useHostScope()
   const agentName = useAgentName()
@@ -289,7 +289,7 @@ function WhereSection({ plugin }: { plugin: InstalledKettuPlugin }) {
 }
 
 /** The views the plugin draws on its own page, and its actions as buttons beside them. */
-export function StatusSection({ plugin }: { plugin: InstalledKettuPlugin }) {
+export function StatusSection({ plugin }: { plugin: InstalledTuttiPlugin }) {
   const { t } = useTranslation('marketplace')
   const scope = useHostScope()
   const locale = currentLocale()
@@ -347,7 +347,7 @@ function PluginBody({
   flash,
   onRemoved,
 }: {
-  plugin: InstalledKettuPlugin
+  plugin: InstalledTuttiPlugin
   /** The setting to put the caret in, the first missing one on landing. */
   focus: string | null
   flash: string | null
@@ -395,7 +395,7 @@ function PluginBody({
   )
   return (
     <FlashContext.Provider value={flash}>
-      <div className="k-mkt-body__main kettu-sd k-plug-home">
+      <div className="k-mkt-body__main tutti-sd k-plug-home">
         {contents.settings.length > 0 && (
           <section className="k-plug-sec" data-attention={attention || undefined}>
             <h3>{t('plugin.page.settings')}</h3>
@@ -585,7 +585,7 @@ function PluginCommandsAndRolesSection({
 }
 
 /** The line under the head: what the script says about itself, or why the script was stopped. */
-function StatusLine({ plugin, state }: { plugin: InstalledKettuPlugin; state: PluginState }) {
+function StatusLine({ plugin, state }: { plugin: InstalledTuttiPlugin; state: PluginState }) {
   const { t } = useTranslation('marketplace')
   if (state === 'error') {
     return (
@@ -619,7 +619,7 @@ interface Taken {
  * result does, and the first missing setting to focus, with a toast after an install.
  */
 function useLanding(
-  plugin: InstalledKettuPlugin | null,
+  plugin: InstalledTuttiPlugin | null,
   hostId: string | null,
 ): {
   focus: string | null

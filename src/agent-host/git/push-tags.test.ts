@@ -34,7 +34,7 @@ interface RepoFixture {
 
 async function createRepoFixture(options: { initialPush?: boolean } = {}): Promise<RepoFixture> {
   const { initialPush = true } = options
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'kettu-atomic-push-')))
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'tutti-atomic-push-')))
   const bare = path.join(root, 'remote.git')
   const local = path.join(root, 'local')
 

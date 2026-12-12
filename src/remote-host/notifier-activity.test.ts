@@ -66,7 +66,7 @@ describe('Notifier Live Activity 全状态调度', () => {
             agentId: 'claude-code',
             title: 'Build island',
             turnStartedAt: now - 30_000,
-            project: 'Kettu',
+            project: 'Tutti',
             plan: { done: 2, total: 5, current: 'Run tests' },
             parentId: null,
           },

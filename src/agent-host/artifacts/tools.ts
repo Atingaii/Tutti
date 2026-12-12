@@ -95,7 +95,7 @@ export class ToolError extends Error {
   }
 }
 
-/** 外部 MCP 客户端的上下文元数据（无对应的 Kettu 内部会话）。 */
+/** 外部 MCP 客户端的上下文元数据（无对应的 Tutti 内部会话）。 */
 export interface ExternalCallerInfo {
   /** 跨连接稳定的归属标识，写入外部创建会话的 `startedBy` 并用于严格归属校验。 */
   starterId: string
@@ -116,13 +116,13 @@ export interface Caller {
   folder?: string
   /** The call came from a subagent that runs under the session instead of being a session. */
   subagent?: boolean
-  /** 来自对外开放的 Kettu MCP 连接时存在；此时 `sessionId` 为连接级资源隔离 ID。 */
+  /** 来自对外开放的 Tutti MCP 连接时存在；此时 `sessionId` 为连接级资源隔离 ID。 */
   external?: ExternalCallerInfo
 }
 
 export interface ArtifactToolsDeps {
   store: ArtifactStore
-  /** A session's title, null for one without a title, or undefined for one Kettu forgot. */
+  /** A session's title, null for one without a title, or undefined for one Tutti forgot. */
   sessionTitle(sessionId: string): string | null | undefined
   /**
    * The session's running turn, compared by identity, so that what it reads or writes counts as
@@ -579,7 +579,7 @@ export const TOOLS: Tool[] = [
     title: 'List artifact types',
     description:
       'Lists the types an artifact can be made from, such as a document, a slide deck or a sheet, which ' +
-      "Kettu shows with a viewer of its own and exports, and the templates of the user's plugins, " +
+      "Tutti shows with a viewer of its own and exports, and the templates of the user's plugins, " +
       'each of a type and marked with its plugin; read_artifact_type explains one.',
     inputSchema: object({}),
     outputSchema: output({
@@ -725,7 +725,7 @@ TOOLS.push(
     title: 'Reply to artifact comment',
     description:
       'Replies in a comment thread on an artifact of this project, such as to say what you ' +
-      'changed for it. The user sees it in Kettu.',
+      'changed for it. The user sees it in Tutti.',
     inputSchema: object(
       { id: ID, thread: THREAD, text: { type: 'string', minLength: 1, maxLength: COMMENT_CHARS } },
       ['id', 'thread', 'text'],
@@ -1337,7 +1337,7 @@ export class ArtifactTools {
       case 'deleted':
         return new ToolError(
           'deleted',
-          `${artifact} was deleted. The user can restore it in Kettu.`,
+          `${artifact} was deleted. The user can restore it in Tutti.`,
         )
       case 'conflict': {
         const head = error.state?.version
@@ -1450,8 +1450,8 @@ export class ArtifactTools {
     if (!type && !sizes.has(ARTIFACT_ENTRY) && !sizes.has(CANVAS_FILE)) {
       throw invalid(
         base
-          ? `An artifact needs ${ARTIFACT_ENTRY}, the page Kettu opens, or a canvas's ${CANVAS_FILE}, so it cannot be removed.`
-          : `An artifact needs ${ARTIFACT_ENTRY}, the page Kettu opens, or a canvas's ${CANVAS_FILE}: give it in html or files.`,
+          ? `An artifact needs ${ARTIFACT_ENTRY}, the page Tutti opens, or a canvas's ${CANVAS_FILE}, so it cannot be removed.`
+          : `An artifact needs ${ARTIFACT_ENTRY}, the page Tutti opens, or a canvas's ${CANVAS_FILE}: give it in html or files.`,
       )
     }
     const doc = sizes.has(CANVAS_FILE) && !type ? await this.canvasDoc(base, sizes, changed) : null
@@ -1504,7 +1504,7 @@ export class ArtifactTools {
 
   /**
    * The canvas document the version would hold, checked: well formed, and every page's file among
-   * the version's files. One written in this draft is stored as Kettu writes it, with each page
+   * the version's files. One written in this draft is stored as Tutti writes it, with each page
    * placed.
    */
   private async canvasDoc(
@@ -1840,7 +1840,7 @@ export class ArtifactTools {
       // The latest version: a write lands on it when no file it writes changed since its base,
       // which the store checks.
       const base = await store.get(artifactId, this.projectReach(caller))
-      // A typed version keeps its format; Kettu moves it to a new one when it is opened.
+      // A typed version keeps its format; Tutti moves it to a new one when it is opened.
       if (base.type && input.html) {
         throw invalid(
           `${artifactId} is a ${base.type.name}, which has no ${ARTIFACT_ENTRY}: change ` +
@@ -2255,10 +2255,10 @@ export class ArtifactTools {
       return result(
         `Created ${id} version ${version} from the ${name} type` +
           `${template ? ` and the template ${template.id} of the plugin ${template.plugin}` : ''}` +
-          `${filesText(draft.files)}. Kettu shows it with its viewer; change it with ` +
+          `${filesText(draft.files)}. Tutti shows it with its viewer; change it with ` +
           `update_artifact.${placesText(id, places, 'Its places')}` +
           (projectFile
-            ? ` Kettu also saved it in the project as ${projectFile}, with its pictures under ` +
+            ? ` Tutti also saved it in the project as ${projectFile}, with its pictures under ` +
               `images/ beside it, and writes every new version of the artifact there; change ` +
               `the artifact, not that file.`
             : ''),

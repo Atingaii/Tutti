@@ -28,7 +28,8 @@ const GRANT_TTL = 15 * MINUTE
 const RELAY_TTL = 90_000
 const RELAY_GRACE = 300_000
 const BODY_LIMIT = 8 * 1024
-const COOKIE = '__Host-kettu-workspace'
+const COOKIE = '__Host-tutti-workspace'
+const OLD_COOKIE = '__Host-kettu-workspace'
 const CLIENT = 'kettu-daemon'
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 const MACHINE_PATH = /^DELETE \/api\/workspace\/machines\/([0-9a-f-]{36})$/
@@ -165,15 +166,20 @@ function cookieHash(request) {
   let token
   for (const field of (request.headers.cookie ?? '').split(';')) {
     const pair = field.trim()
-    if (!pair.startsWith(COOKIE + '=')) continue
+    const [key] = pair.split('=', 1)
+    if (key !== COOKIE && key !== OLD_COOKIE) continue
     if (token !== undefined) return null
-    token = pair.slice(COOKIE.length + 1)
+    token = pair.slice(key.length + 1)
   }
   return tokenDigest(token, '')
 }
 
-function sessionCookie(token, maxAge) {
-  return `${COOKIE}=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Strict`
+function sessionCookies(token, maxAge) {
+  const flags = 'HttpOnly; Secure; SameSite=Strict'
+  return [
+    `${COOKIE}=${token}; Path=/; Max-Age=${maxAge}; ${flags}`,
+    `${OLD_COOKIE}=; Path=/; Max-Age=0; ${flags}`,
+  ]
 }
 
 function readBody(request, timeoutMs) {
@@ -383,6 +389,7 @@ function grantSigner(db, now) {
 
 export function createAccountService({
   origin,
+  previousOrigin,
   store = ':memory:',
   verifySecret,
   nginxSocket,
@@ -400,13 +407,24 @@ export function createAccountService({
         ['127.0.0.1', 'localhost', '[::1]'].includes(publicOrigin.hostname)
       ))
   ) {
-    throw new Error('Set KETTU_WORKSPACE_ORIGIN to the exact public origin')
+    throw new Error('Set TUTTI_WORKSPACE_ORIGIN to the exact public origin')
+  }
+  const previous = previousOrigin ? URL.parse(previousOrigin) : null
+  if (
+    previousOrigin !== undefined &&
+    (!previous ||
+      previous.origin !== previousOrigin ||
+      previous.protocol !== 'https:' ||
+      publicOrigin.protocol !== 'https:' ||
+      previous.origin === origin)
+  ) {
+    throw new Error('The previous origin must be a distinct HTTPS origin')
   }
   if (typeof verifySecret !== 'string' || !/^[\x21-\x7e]{32,512}$/.test(verifySecret)) {
-    throw new Error('Set KETTU_RELAY_VERIFY_SECRET to at least 32 printable non-space characters')
+    throw new Error('Set TUTTI_RELAY_VERIFY_SECRET to at least 32 printable non-space characters')
   }
   if (nginxSocket !== undefined && !isAbsolute(nginxSocket)) {
-    throw new Error('KETTU_WORKSPACE_NGINX_SOCKET must be an absolute path')
+    throw new Error('TUTTI_WORKSPACE_NGINX_SOCKET must be an absolute path')
   }
   if (
     registration &&
@@ -583,8 +601,11 @@ export function createAccountService({
   function browser(request) {
     const hash = cookieHash(request)
     const row = hash && sessions.byToken.get(hash, now())
-    const expected = header(request, 'x-kettu-session')
-    if (!row || (expected !== undefined && expected !== row.id)) fail(401, 'unauthorized')
+    if (!row) fail(401, 'unauthorized')
+    for (const name of ['x-tutti-session', 'x-kettu-session']) {
+      if (request.headersDistinct[name] && header(request, name) !== row.id)
+        fail(401, 'unauthorized')
+    }
     return {
       account: profile({ id: row.accountId, email: row.email, username: row.username }),
       sessionId: row.id,
@@ -633,13 +654,13 @@ export function createAccountService({
       .digest()
   const codeTtl = 5 * MINUTE
   let checks = 0
-  async function requireChallenge(ip, token, purpose) {
+  async function requireChallenge(ip, token, purpose, hostname) {
     limitChallenge(ip, now())
     if (checks >= 8) fail(503, 'server_busy')
     checks++
     let valid
     try {
-      valid = await verifyChallenge(registration, token, ip, publicOrigin.hostname, purpose)
+      valid = await verifyChallenge(registration, token, ip, hostname, purpose)
     } catch {
       fail(503, 'challenge_unavailable')
     } finally {
@@ -648,12 +669,12 @@ export function createAccountService({
     if (!valid) fail(403, 'challenge_failed')
   }
 
-  async function sendCode({ ip, body, request, response }, purpose) {
+  async function sendCode({ ip, body, request, response, hostname }, purpose) {
     if (!registration) fail(503, 'registration_unavailable')
     const session = purpose === 'verify' ? browser(request) : null
     const email = mailbox(session ? session.account.email : body.email)
     if (!email) fail(400, 'invalid_email')
-    if (!session) await requireChallenge(ip, body.turnstile, purpose)
+    if (!session) await requireChallenge(ip, body.turnstile, purpose, hostname)
     if (response.destroyed) return {}
     const verified = mailboxes.verified.get(email)
     if (session && verified) fail(409, 'already_verified')
@@ -814,7 +835,7 @@ export function createAccountService({
       return true
     })
     if (!created) fail(409, 'account_exists')
-    response.setHeader('Set-Cookie', sessionCookie(token, SESSION_TTL / 1000))
+    response.setHeader('Set-Cookie', sessionCookies(token, SESSION_TTL / 1000))
     return { account, sessionId }
   }
 
@@ -888,12 +909,12 @@ export function createAccountService({
         sessions.removeOthers.run(account.id, sessionId)
         sessions.rotate.run(digest(token), now() + SESSION_TTL, sessionId)
       })
-      response.setHeader('Set-Cookie', sessionCookie(token, SESSION_TTL / 1000))
+      response.setHeader('Set-Cookie', sessionCookies(token, SESSION_TTL / 1000))
       return {}
     },
     'POST /api/workspace/logout'({ request, response }) {
       transaction(() => sessions.remove.run(browser(request).sessionId))
-      response.setHeader('Set-Cookie', sessionCookie('', 0))
+      response.setHeader('Set-Cookie', sessionCookies('', 0))
       return {}
     },
     'PUT /api/workspace/device-key'({ request, body: { key } }) {
@@ -1056,7 +1077,15 @@ export function createAccountService({
         const browserWrite = browserWrites[id && UUID.test(id) ? REVOKE_MACHINE : route]
         const run = browserWrite ?? routes[route]
         if (!run) fail(404, 'not_found')
-        if (browserWrite && header(request, 'origin') !== origin) fail(403, 'invalid_origin')
+        // During migration, old tabs keep their own cookies and challenge hostname.
+        // The trusted proxy sets Host to the literal name of the selected TLS site.
+        const host = header(request, 'host')
+        const site = previous && host === previous.host ? previous : publicOrigin
+        if (
+          browserWrite &&
+          ((previous && host !== site.host) || header(request, 'origin') !== site.origin)
+        )
+          fail(403, 'invalid_origin')
 
         const forwarded =
           nginxSocket && server.address() === nginxSocket ? header(request, 'x-real-ip') : undefined
@@ -1079,7 +1108,7 @@ export function createAccountService({
         }
         const format = request.url.startsWith('/api/oauth/') ? 'form' : 'json'
         const body = readOnly ? undefined : await parseBody(request, format, bodyTimeoutMs)
-        const result = await run({ request, response, body, ip, id })
+        const result = await run({ request, response, body, ip, id, hostname: site.hostname })
         if (!response.writableEnded) send(response, 200, result)
       } catch (error) {
         if (response.writableEnded) return
@@ -1097,17 +1126,20 @@ export function createAccountService({
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  const port = Number(process.env.KETTU_WORKSPACE_PORT ?? 8789)
+  const port = Number(process.env.TUTTI_WORKSPACE_PORT ?? process.env.KETTU_WORKSPACE_PORT ?? 8789)
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error('KETTU_WORKSPACE_PORT must be an integer between 1 and 65535')
+    throw new Error('TUTTI_WORKSPACE_PORT must be an integer between 1 and 65535')
   }
   // Only set this to a socket in a directory accessible to trusted Nginx workers.
   // Nginx must overwrite X-Real-IP with $remote_addr.
-  const nginxSocket = process.env.KETTU_WORKSPACE_NGINX_SOCKET
+  const nginxSocket =
+    process.env.TUTTI_WORKSPACE_NGINX_SOCKET ?? process.env.KETTU_WORKSPACE_NGINX_SOCKET
   const server = createAccountService({
-    origin: process.env.KETTU_WORKSPACE_ORIGIN,
-    store: process.env.KETTU_WORKSPACE_STORE ?? 'workspace.sqlite',
-    verifySecret: process.env.KETTU_RELAY_VERIFY_SECRET,
+    origin: process.env.TUTTI_WORKSPACE_ORIGIN ?? process.env.KETTU_WORKSPACE_ORIGIN,
+    previousOrigin: process.env.TUTTI_PREVIOUS_ORIGIN,
+    store:
+      process.env.TUTTI_WORKSPACE_STORE ?? process.env.KETTU_WORKSPACE_STORE ?? 'workspace.sqlite',
+    verifySecret: process.env.TUTTI_RELAY_VERIFY_SECRET ?? process.env.KETTU_RELAY_VERIFY_SECRET,
     nginxSocket,
     registration: process.env.TUTTI_MAIL_FROM
       ? {

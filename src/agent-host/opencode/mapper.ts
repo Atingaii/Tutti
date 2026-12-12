@@ -1,7 +1,7 @@
 // Turns the events of OpenCode's server into the patches and effects every protocol's mapper
 // produces. A session's replies and thoughts stream as deltas; a tool call comes as its input,
 // its call and its result. The same mapper reads a session's stored messages, for a history
-// Kettu does not have and for what a dropped event stream missed.
+// Tutti does not have and for what a dropped event stream missed.
 
 import path from 'node:path'
 import type {
@@ -14,7 +14,7 @@ import type {
   UserContent,
 } from '@shared/thread'
 import { addSpeedSample, latestTime, timeRequest } from '@shared/output-speed'
-import { callsOnlyRowless, listsOnlyRowless } from '../acp/kettu-calls'
+import { callsOnlyRowless, listsOnlyRowless } from '../acp/tutti-calls'
 import { replayedBlock } from '../acp/mapper'
 import { diffHunks, fenced } from '../codex/mapper'
 import { t } from '../i18n'
@@ -108,7 +108,7 @@ export function assistantMessageId(entryMessageId: string): string {
   return entryMessageId.replace(/\.\d+$/, '')
 }
 
-/** A step's tokens in Kettu's totals. OpenCode counts cached input and reasoning apart. */
+/** A step's tokens in Tutti's totals. OpenCode counts cached input and reasoning apart. */
 export function tokenTotals(tokens: TokenUsage | null | undefined): TokenTotals | null {
   if (!tokens) return null
   const read = tokens.cache?.read ?? 0
@@ -339,7 +339,7 @@ function planItems(todos: unknown): PlanItem[] | null {
   })
 }
 
-/** One OpenCode session's mapper, a subagent's included: what Kettu shows of its events. */
+/** One OpenCode session's mapper, a subagent's included: what Tutti shows of its events. */
 export class SessionMapper {
   private readonly calls = new Map<string, Call>()
   /** The entry of the compaction that runs, which its summary's deltas go to. */
@@ -351,7 +351,7 @@ export class SessionMapper {
   /** When the request that runs went out, and when its first token came. */
   private sentAt: number | null = null
   private firstOutputAt: number | null = null
-  /** A history Kettu did not write is being listed, in which a subagent's call is all it shows. */
+  /** A history Tutti did not write is being listed, in which a subagent's call is all it shows. */
   private listing = false
 
   constructor(private readonly cwd: string) {}
@@ -483,7 +483,7 @@ export class SessionMapper {
     return out
   }
 
-  /** A message Kettu writes as the agent's: what a command answered without a turn. */
+  /** A message Tutti writes as the agent's: what a command answered without a turn. */
   say(ctx: MapperContext, markdown: string): MapperOutput {
     const out = output()
     addEntry(ctx, out, {
@@ -500,7 +500,7 @@ export class SessionMapper {
   /**
    * Maps one stored message: each part becomes its entry, or brings the entry the thread has up
    * to what the message holds. The caller applies each message's output before mapping the next.
-   * `own` is for a thread Kettu wrote itself: it has the user's messages, and its subagents show
+   * `own` is for a thread Tutti wrote itself: it has the user's messages, and its subagents show
    * as sessions rather than as calls.
    */
   message(message: MessageInfo, ctx: MapperContext, own = false): MapperOutput {

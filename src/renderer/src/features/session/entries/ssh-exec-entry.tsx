@@ -333,7 +333,7 @@ function SshExecApprovalCard({
   )
 }
 
-/** Running state for canary_running and rolling phases using Kettu's 3x3 TurnDots. */
+/** Running state for canary_running and rolling phases using Tutti's 3x3 TurnDots. */
 function SshExecRunningCard({ entry, className }: { entry: Entry; className?: string }) {
   const { t } = useTranslation('session')
   const [expanded, setExpanded] = useState(false)

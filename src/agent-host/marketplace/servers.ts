@@ -1,6 +1,6 @@
 // The servers the Marketplace installed, as a session's agent gets them: those meant for its agent,
-// each under its own name. Kettu runs and forwards them, so an agent gets the server's path on
-// Kettu's loopback service with its session's token, or a bridge command when it speaks only stdio,
+// each under its own name. Tutti runs and forwards them, so an agent gets the server's path on
+// Tutti's loopback service with its session's token, or a bridge command when it speaks only stdio,
 // and never a key; a command set to run by each agent goes to it as before, its inputs filled from
 // the key store. The key store's values reach the host in memory from main.
 
@@ -146,15 +146,15 @@ export interface RouterAccess {
   /** The servers handed to the session, which its token may then reach. */
   allow(serverIds: readonly string[]): void
   /**
-   * Servers the session reaches only through Kettu's tool gateway, for an agent that drops
+   * Servers the session reaches only through Tutti's tool gateway, for an agent that drops
    * tools.
    */
   gate?(serverIds: readonly string[]): void
 }
 
 /**
- * For an agent that drops MCP tools past a budget of its own: a server whose tools Kettu knows to
- * be small is declared, up to a total, and every other one goes behind Kettu's tool gateway.
+ * For an agent that drops MCP tools past a budget of its own: a server whose tools Tutti knows to
+ * be small is declared, up to a total, and every other one goes behind Tutti's tool gateway.
  */
 export const GATED_SERVER_BYTES = 6_000
 export const DECLARED_LIBRARY_BYTES = 12_000
@@ -211,7 +211,7 @@ export function serverCommand(
 ): ServerCommand | string {
   const { spec } = server
   if (spec.type !== 'stdio') return `${server.name} is not a command`
-  if (spec.runtime === 'node' && !node) return `${server.name} needs Kettu's Node.js`
+  if (spec.runtime === 'node' && !node) return `${server.name} needs Tutti's Node.js`
   const values = filled(spec.env, keys.get(server.id), { env, platform })
   if (!values) return `${server.name} is missing a required value`
   const out: Record<string, string> = {}
@@ -293,9 +293,9 @@ export function endpointOf(spec: McpSpec): McpEndpoint {
  * stdio. A command set to run by each agent goes to it directly, as does any command when there
  * is no bridge for a stdio-only agent, which `fellBack` hears of. A server whose required input
  * has no value is left out, as is one that signs in while it is not connected; one whose name
- * another server already has, such as Kettu's own, gets a number after it. For an agent that
+ * another server already has, such as Tutti's own, gets a number after it. For an agent that
  * merges same-name servers, the agent's own copy of a server, or its server of the same name, is
- * turned off for the session instead, and Kettu's goes under a name its configuration lacks.
+ * turned off for the session instead, and Tutti's goes under a name its configuration lacks.
  */
 export function libraryServers(
   servers: readonly MarketServer[],
@@ -310,7 +310,7 @@ export function libraryServers(
     router?: RouterAccess | null
     /** The bridge program, when this build has one. */
     bridge?: string | null
-    /** Kettu's own Node.js, for the servers that run on it. */
+    /** Tutti's own Node.js, for the servers that run on it. */
     node?: NodeRuntime
     /**
      * For an agent that drops tools: the tools each server listed last, null when unknown, which
@@ -335,7 +335,7 @@ export function libraryServers(
      * unparsed entries) that cannot be reused when `mcpMergesSameName` is true.
      */
     reservedNames?: readonly string[]
-    /** The agent's own server of that name is another server, which Kettu's entry replaces. */
+    /** The agent's own server of that name is another server, which Tutti's entry replaces. */
     conflict?(server: MarketServer, own: string): void
     /** The session's project, which a server set to some projects only goes to when it names. */
     project?: string
@@ -362,7 +362,7 @@ export function libraryServers(
   }
   const nameOf = (server: MarketServer): Handed => {
     const print = mcpFingerprint(endpointOf(server.spec))
-    // An entry Kettu wrote for the agent's terminal runs the bridge to this very server.
+    // An entry Tutti wrote for the agent's terminal runs the bridge to this very server.
     const isIt = (item: OwnServer): boolean =>
       mcpFingerprint(item.endpoint) === print || bridgeTarget(item.endpoint) === server.name
     if (transports.mcpMergesSameName) {
@@ -388,7 +388,7 @@ export function libraryServers(
       return replaces.length > 0 ? { name, replaces } : { name }
     }
     // The same server under another name in the agent's own file is handed under that name, so
-    // the agent runs it once, as Kettu's. Prefer the library server's own name when both exist.
+    // the agent runs it once, as Tutti's. Prefer the library server's own name when both exist.
     const same =
       own.find((item) => item.name === server.name && isIt(item) && !used.has(item.name)) ??
       own.find((item) => isIt(item) && !used.has(item.name))

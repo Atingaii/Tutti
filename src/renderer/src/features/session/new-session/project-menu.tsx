@@ -174,7 +174,7 @@ export function ProjectMenu({
                   : t('newSession.project')
               }
               title={noProject || !project ? undefined : hostPath(project.path)}
-              className="ui-as-tray-link kettu-tray-link--project"
+              className="ui-as-tray-link tutti-tray-link--project"
             />
           ) : (
             <Button
@@ -205,7 +205,7 @@ export function ProjectMenu({
             fallback={chip ? 'folder-mark' : 'folder-glyph'}
           />
         )}
-        <span className={chip ? 'kettu-tray-link__text' : 'truncate text-foreground'}>
+        <span className={chip ? 'tutti-tray-link__text' : 'truncate text-foreground'}>
           {noProject
             ? t('newSession.noProject')
             : (project?.name ?? t('newSession.chooseProjectShort'))}
@@ -219,7 +219,7 @@ export function ProjectMenu({
           <span className="shrink-0 text-danger">{t('newSession.missing')}</span>
         )}
       </Trigger>
-      <ComboboxContent sideOffset={8} className="kettu-project-menu flex w-70 max-w-80 flex-col">
+      <ComboboxContent sideOffset={8} className="tutti-project-menu flex w-70 max-w-80 flex-col">
         <ComboboxInput
           className="shrink-0"
           showTrigger={false}
@@ -244,7 +244,7 @@ export function ProjectMenu({
                 <ComboboxCollection>
                   {(value: string) => (
                     <ComboboxItem key={value} value={value} disabled={scopeAway}>
-                      <Glyph icon={NO_PROJECT_ICON} className="kettu-menu-mark" />
+                      <Glyph icon={NO_PROJECT_ICON} className="tutti-menu-mark" />
                       {t('newSession.noProject')}
                     </ComboboxItem>
                   )}
@@ -273,7 +273,7 @@ export function ProjectMenu({
                             disabled={p.missing || scopeAway}
                             title={hostPath(path)}
                           >
-                            <span className="kettu-menu-mark">
+                            <span className="tutti-menu-mark">
                               <ProjectMark
                                 icon={p.icon}
                                 repo={isProjectRepository(p)}
@@ -307,7 +307,7 @@ export function ProjectMenu({
                 <ComboboxCollection>
                   {(value: string) => (
                     <ComboboxItem key={value} value={value} className="pr-2">
-                      <Glyph icon={FolderOpenIcon} className="kettu-menu-mark" />
+                      <Glyph icon={FolderOpenIcon} className="tutti-menu-mark" />
                       {label(value)}
                       {value === OPEN_PROJECT && (
                         <span className="ml-auto pl-4 text-xs text-muted-foreground tabular">
@@ -391,7 +391,7 @@ function HostProjects({
                   disabled={p.missing || away}
                   title={hostPath(path)}
                 >
-                  <span className="kettu-menu-mark">
+                  <span className="tutti-menu-mark">
                     <ProjectMark icon={p.icon} repo={isProjectRepository(p)} folderSize={17} />
                   </span>
                   <ProjectName name={p.name} hint={hints.get(path)} />

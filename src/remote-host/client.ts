@@ -265,7 +265,7 @@ export interface ClientRegions {
    * with a relay token or where the main relay takes none, else the main relay alone.
    */
   allowed(urls: string[]): string[]
-  /** Whether `url` is a verified official Kettu relay origin (domain or signed-list node). */
+  /** Whether `url` is a verified official Tutti relay origin (domain or signed-list node). */
   isOfficialUrl?(url: string): boolean
   /** The id the signed list gives the region at `url`, or null. */
   regionId?(url: string): string | null
@@ -281,7 +281,7 @@ export interface ClientRegions {
   setPreference?(next: RelayPreference): boolean
   /** Last measured device-to-own-relay RTT for `origin`, or null when unmeasured. */
   ownRtt?(origin: string): number | null
-  /** Measures device-to-own-relay RTT for self-hosted relays without sending Kettu tokens. */
+  /** Measures device-to-own-relay RTT for self-hosted relays without sending Tutti tokens. */
   measureOwnRelays?(relays: readonly RelayRegion[], all?: boolean): Promise<void>
   /** Forces a fresh RTT probe across all official regions and known own relays. */
   measureClientRelays?(ownRelays?: readonly RelayRegion[]): Promise<void>
@@ -295,13 +295,13 @@ export interface ClientRegions {
   }[]
 }
 
-/** The Kettu relay, as this computer reaches hosts through it. */
+/** The Tutti relay, as this computer reaches hosts through it. */
 export interface RelayClient {
   /** The main relay's origin, tried for every host on the relay. */
   main: string
   /**
    * What this computer gives the relays now: its relay token, or its access token where they
-   * take no other; null while it is signed in to no Kettu account.
+   * take no other; null while it is signed in to no Tutti account.
    */
   token(): string | null
   /** Opens a socket to a relay, through the pin of a region at an IP address. */
@@ -340,7 +340,7 @@ export interface HostClientOptions {
   /** This computer's name, which pairing suggests. */
   name(): string
   /**
-   * The Kettu account this computer is signed in to, which its hellos name; null or absent for
+   * The Tutti account this computer is signed in to, which its hellos name; null or absent for
    * none. Hosts of another account are folded away and not connected.
    */
   account?(): string | null
@@ -396,7 +396,7 @@ export interface HostClientOptions {
   networkCheckMs?: number | null
   /** Delay before comparing alternate paths after a relay or address update. */
   compareAfterMs?: number
-  /** Local ports owned by Kettu itself that browser forwards must never bind directly. */
+  /** Local ports owned by Tutti itself that browser forwards must never bind directly. */
   isForwardPortReserved?(port: number): boolean
   /** 客户端数据面零活跃流时的空闲回收超时（毫秒），默认 60 秒。 */
   dataLaneIdleMs?: number
@@ -827,7 +827,7 @@ class HostLink {
 
   /**
    * Tries at once a host not connected, a try under way given up for a fresh one, and asks the
-   * daemon of a host added over SSH for its port again: after its route changed, Kettu there was
+   * daemon of a host added over SSH for its port again: after its route changed, Tutti there was
    * updated, or the user asked. Settles once the try did.
    */
   async reconnectNow(): Promise<void> {
@@ -910,7 +910,7 @@ class HostLink {
   }
 
   /**
-   * The Kettu relay may no longer be used, as after signing out or turning Kettu cloud off: a
+   * The Tutti relay may no longer be used, as after signing out or turning Tutti cloud off: a
    * session through it ends, as does a try that may be dialing it, and the host is tried again
    * without it.
    */
@@ -2314,7 +2314,7 @@ function discoveryFailure(reason: ClosingReason | null): HostPairingFailure {
 }
 
 /**
- * Pairing with a host of the same Kettu account that the relay lists: the IK handshake with the
+ * Pairing with a host of the same Tutti account that the relay lists: the IK handshake with the
  * discovery prologue to the listed key, the code both screens show, and then both the host's
  * owner and this computer's user have to say yes.
  */
@@ -2520,7 +2520,7 @@ class SshAdding {
     const wanted = options.client.version
     const device: SshDevice = {
       publicKey: Buffer.from(options.key.publicKey).toString('base64'),
-      name: normalizeDeviceName(options.name()) ?? 'Kettu',
+      name: normalizeDeviceName(options.name()) ?? 'Tutti',
       kind: options.client.kind,
       platform: options.client.platform,
       model: isDeviceModel(model) ? model : '',
@@ -2851,7 +2851,7 @@ class SshManaging {
     const { report, run } = setup
     const info = report.host
     if (!info) {
-      // No Kettu at all there, so not this host's daemon.
+      // No Tutti at all there, so not this host's daemon.
       if (report.version === null) return failure('other_host')
       if (report.failed === NOT_RUNNING) return failure('ssh_not_running')
       return failure('ssh_failed', lastLines(run.stderr))
@@ -3245,7 +3245,7 @@ export class HostClient {
         officialEndpoints.push({ endpoint: { url, token }, rtt: null })
       }
     }
-    // Own relays NEVER receive Kettu account or relay tokens.
+    // Own relays NEVER receive Tutti account or relay tokens.
     const ownEndpoint: RelayEndpoint | null = own
       ? { url: own.url, ...(own.pin ? { pin: own.pin } : {}), token: null }
       : null
@@ -3565,7 +3565,7 @@ export class HostClient {
     }
   }
 
-  /** Whether a host's relay uses ONLY the owner's own relay rather than the Kettu relay. */
+  /** Whether a host's relay uses ONLY the owner's own relay rather than the Tutti relay. */
   isOwnRelay(relay: HostRelay): boolean {
     const main = this.options.relay?.main
     return main !== undefined && isOwnRelay(relay, main)
@@ -3573,7 +3573,7 @@ export class HostClient {
 
   /**
    * Whether a relay origin belongs to a host's own self-hosted relay: false for any domain under
-   * the Kettu relay or any verified official region, and true only when explicitly declared as
+   * the Tutti relay or any verified official region, and true only when explicitly declared as
    * `own` by a paired host (via stored `host.relay` or live `relay.own`).
    */
   ownRelayUrl(url: string): boolean {
@@ -3625,7 +3625,7 @@ export class HostClient {
     return this.options.hosts.list().map((host) => this.status(host))
   }
 
-  /** The Kettu account this computer is signed in to now, null for none. */
+  /** The Tutti account this computer is signed in to now, null for none. */
   account(): string | null {
     return this.options.account?.() ?? null
   }
@@ -3776,7 +3776,7 @@ export class HostClient {
     const account = this.account()
     if (account !== null) hello.account = account
     if (model === undefined) return hello
-    const name = normalizeDeviceName(this.options.name()) ?? 'Kettu'
+    const name = normalizeDeviceName(this.options.name()) ?? 'Tutti'
     return { ...hello, device: { name, model: isDeviceModel(model) ? model : '' } }
   }
 
@@ -4081,7 +4081,7 @@ export class HostClient {
    */
   async addReverseHost(host: ReverseHost): Promise<ReverseGrant | null> {
     if (this.stopped) return null
-    const name = normalizeDeviceName(this.options.name()) ?? 'Kettu'
+    const name = normalizeDeviceName(this.options.name()) ?? 'Tutti'
     const kept = await this.options.hosts.add({
       publicKey: host.publicKey,
       name: host.name,

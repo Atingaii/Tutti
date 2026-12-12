@@ -1,5 +1,5 @@
 // What the web client keeps in this browser, in IndexedDB: its device key and the host it paired
-// with, and in the hosted build its Kettu sign-in and each account's hosts. The key is stored as
+// with, and in the hosted build its Tutti sign-in and each account's hosts. The key is stored as
 // the channel's primitives made it, a non-extractable WebCrypto key where the page has WebCrypto,
 // which IndexedDB keeps without ever exposing its bytes.
 

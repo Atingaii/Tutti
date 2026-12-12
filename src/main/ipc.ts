@@ -1755,7 +1755,7 @@ export function registerIpcHandlers({
   handle('browser:set-session-engine', 2, (_, id, engine) => {
     const page = sessionId(id)
     if (browserViews.isReadOnly(page) && engine !== 'builtin') {
-      throw new Error('Isolated Bot sessions must use Kettu built-in browser')
+      throw new Error('Isolated Bot sessions must use Tutti built-in browser')
     }
     if (!(SESSION_BROWSER_ENGINES as readonly unknown[]).includes(engine)) {
       throw new Error('A session browser engine must be builtin, extension or autoconnect')

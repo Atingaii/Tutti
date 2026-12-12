@@ -247,7 +247,7 @@ describe('interruptible wait tools', () => {
   })
 })
 
-describe('replayed user messages with Kettu preambles', () => {
+describe('replayed user messages with Tutti preambles', () => {
   function runReplay(messages: StoredMessage[]) {
     let thread: ThreadState = threadFromSnapshot({
       session: {
@@ -295,7 +295,7 @@ describe('replayed user messages with Kettu preambles', () => {
 
   it('strips wire-only Bot context and internal preambles from replayed user blocks', () => {
     const botContext =
-      '<kettu-bot-context>\nYou are Kettu Bot "Dev Manager" (@dev).\n## Role instructions (ROLE.md)\nLead.\n</kettu-bot-context>'
+      '<kettu-bot-context>\nYou are Tutti Bot "Dev Manager" (@dev).\n## Role instructions (ROLE.md)\nLead.\n</kettu-bot-context>'
     const role = '<kettu-role name="Reviewer">\nReview carefully.\n</kettu-role>'
     const workspace = '<kettu-workspace>\n- kettu (primary cwd): /repo\n</kettu-workspace>'
 
@@ -318,7 +318,7 @@ describe('replayed user messages with Kettu preambles', () => {
         session_id: 'claude-1',
         parent_tool_use_id: null,
         message: {
-          content: `<kettu-guide>\nUse Kettu.\n</kettu-guide>\n\n${role}\n\n${workspace}\n\n${botContext}\n\nRun checks`,
+          content: `<kettu-guide>\nUse Tutti.\n</kettu-guide>\n\n${role}\n\n${workspace}\n\n${botContext}\n\nRun checks`,
         },
       },
       {

@@ -13,7 +13,7 @@ afterEach(() => {
 })
 
 function tempAccountFile(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-daemon-attach-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-daemon-attach-'))
   dirs.push(dir)
   return accountFile(dir)
 }

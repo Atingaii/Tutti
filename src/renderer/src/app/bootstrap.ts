@@ -95,7 +95,7 @@ import {
   marketPluginsChanged,
 } from '@renderer/stores/marketplace'
 import { marketPublishedChanged } from '@renderer/stores/market-published'
-import { loadKettuCommands } from '@renderer/stores/kettu-commands'
+import { loadKettuCommands } from '@renderer/stores/tutti-commands'
 import { loadPluginSurfaces, pluginSurfacesChanged } from '@renderer/stores/plugin-surfaces'
 import {
   loadHostSshForwards,
@@ -103,7 +103,7 @@ import {
   receiveSshLeases,
   receiveSshVault,
 } from '@renderer/stores/ssh-vault'
-import { loadKettuRoles } from '@renderer/stores/kettu-roles'
+import { loadKettuRoles } from '@renderer/stores/tutti-roles'
 import { loadPluginRefs } from '@renderer/stores/plugin-refs'
 import { memoryChanged } from '@renderer/stores/memory'
 import { findProjectForSession, projectFolders, useProjectsStore } from '@renderer/stores/projects'
@@ -502,7 +502,7 @@ export async function retryHostState(): Promise<void> {
   }
   if (state !== 'failed') return loadHostState()
   try {
-    await window.kettu.agents.restart()
+    await window.tutti.agents.restart()
   } catch (error) {
     useProjectsStore.setState({ error: errorMessage(error) })
   }
@@ -681,10 +681,10 @@ let wasDisconnected = false
 export function bootstrap(): Promise<unknown> {
   // Platform styles, such as the Windows scrollbars, key off these.
   document.documentElement.dataset.platform = platform
-  document.documentElement.dataset.client = window.kettu.client
-  const agents = window.kettu.agents
+  document.documentElement.dataset.client = window.tutti.client
+  const agents = window.tutti.agents
   agents.onEvent((event) => onHostEvent(event))
-  window.kettu.sshVault?.onChanged((snapshot) => receiveSshVault(null, snapshot))
+  window.tutti.sshVault?.onChanged((snapshot) => receiveSshVault(null, snapshot))
   agents.onConnection((state) => {
     useConnectionStore.setState({ agentHost: state })
     // The host keeps the session through the drop: nothing is read again.
@@ -767,8 +767,8 @@ export function bootstrap(): Promise<unknown> {
   })
   // What the desktop app's main does for its windows; the web client has none of it.
   if (!isWeb) {
-    window.kettu.app.onFullScreen?.(setWindowFullScreen)
-    window.kettu.app.onWindowFocus?.((focused) => setWindowBlurred(!focused))
+    window.tutti.app.onFullScreen?.(setWindowFullScreen)
+    window.tutti.app.onWindowFocus?.((focused) => setWindowBlurred(!focused))
     initDebug().catch((error: unknown) => console.error('Could not read debug mode', error))
   }
   if (!isWeb || isWorkspace) {
@@ -888,7 +888,7 @@ export function bootstrap(): Promise<unknown> {
 
   // 同步页面遮挡/隐藏态到 DOM 属性及主进程，驱动按窗口独立的流式补丁节流。
   followPageVisibility((hidden) => {
-    window.kettu.app?.setPageVisibility?.(hidden)
+    window.tutti.app?.setPageVisibility?.(hidden)
   })
   window.addEventListener('focus', () => {
     refreshShownProject()

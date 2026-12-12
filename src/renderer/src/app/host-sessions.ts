@@ -318,7 +318,7 @@ export function initHostSessions(handlers: HostSessionHandlers): void {
     ),
   )
 
-  window.kettu.hosts.onSession((hostId, change) => {
+  window.tutti.hosts.onSession((hostId, change) => {
     switch (change.kind) {
       case 'open':
         readAgents(hostId)

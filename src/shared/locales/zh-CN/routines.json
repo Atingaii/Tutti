@@ -9,10 +9,10 @@
     "descriptionOnline": "在当前在线电脑上按计划运行的智能体任务，只在你给的权限内行事。",
     "new": "新建定时任务",
     "emptyTitle": "还没有定时任务",
-    "emptyDescription": "定时任务在 Kettu 打开时按计划把提示词发给智能体，每次运行都在一个单独的会话里。",
+    "emptyDescription": "定时任务在 Tutti 打开时按计划把提示词发给智能体，每次运行都在一个单独的会话里。",
     "unreadableTitle": "无法读取你的定时任务",
     "unreadable": "routines.json 已另存为 {{backup}}，没有丢失任何内容。新建定时任务不受影响。",
-    "unreadableGone": "Kettu 以空列表开始。",
+    "unreadableGone": "Tutti 以空列表开始。",
     "loadFailed": "无法加载定时任务。",
     "retry": "重试",
     "open": "打开 {{name}}",
@@ -25,7 +25,7 @@
       "status": "状态",
       "name": "名称"
     },
-    "footnote": "定时任务只在 Kettu 打开时运行。智能体距离套餐限额不到 10% 时，定时任务会暂停。"
+    "footnote": "定时任务只在 Tutti 打开时运行。智能体距离套餐限额不到 10% 时，定时任务会暂停。"
   },
   "examples": {
     "heading": "从示例开始",
@@ -342,14 +342,14 @@
       "blocked": "不允许"
     },
     "caption": {
-      "claude-code": "Claude Code 在编辑和大多数命令前会询问，因此 Kettu 会逐条回应。",
+      "claude-code": "Claude Code 在编辑和大多数命令前会询问，因此 Tutti 会逐条回应。",
       "codex": "Codex 有自己的沙箱：选择“编辑项目”时，它也会在项目内不经询问地运行命令；离开项目或访问网络时会询问。",
-      "antigravity": "Google Antigravity 在默认模式下会在编辑、执行命令与调用 MCP 前询问，Kettu 会自动放行范围内的操作，超出范围的会询问你。",
-      "grok": "Grok 在默认模式下会在编辑与执行命令前询问，Kettu 会自动放行范围内的操作，超出范围的会询问你。",
-      "deepseek": "DeepSeek 在“仅读取”下使用只读模式，在“编辑”与“命令”下使用工作区写入模式，并由 Kettu 回应范围内的权限请求。",
-      "opencode": "OpenCode 只对它自己的权限设置标为“ask”的操作询问；默认什么都不问，所以 Kettu 无法把它限制在这个权限范围内。",
-      "pi": "Kettu 会通过扩展检查 Pi 的每次工具调用，范围内的自动放行，超出范围的会询问你（需要 Pi 1.0 或更高版本）。",
-      "other": "Kettu 会自动放行该智能体发出的范围内权限请求，超出范围的会询问你；该智能体不经询问直接执行的操作遵循其自身规则。"
+      "antigravity": "Google Antigravity 在默认模式下会在编辑、执行命令与调用 MCP 前询问，Tutti 会自动放行范围内的操作，超出范围的会询问你。",
+      "grok": "Grok 在默认模式下会在编辑与执行命令前询问，Tutti 会自动放行范围内的操作，超出范围的会询问你。",
+      "deepseek": "DeepSeek 在“仅读取”下使用只读模式，在“编辑”与“命令”下使用工作区写入模式，并由 Tutti 回应范围内的权限请求。",
+      "opencode": "OpenCode 只对它自己的权限设置标为“ask”的操作询问；默认什么都不问，所以 Tutti 无法把它限制在这个权限范围内。",
+      "pi": "Tutti 会通过扩展检查 Pi 的每次工具调用，范围内的自动放行，超出范围的会询问你（需要 Pi 1.0 或更高版本）。",
+      "other": "Tutti 会自动放行该智能体发出的范围内权限请求，超出范围的会询问你；该智能体不经询问直接执行的操作遵循其自身规则。"
     }
   },
   "limit": {

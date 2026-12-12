@@ -1,4 +1,4 @@
-// The HTTP interface of the Kettu account service that Kettu's clients speak: the OAuth 2.0
+// The HTTP interface of the Tutti account service that Tutti's clients speak: the OAuth 2.0
 // endpoints of its public clients (RFC 6749, 7009, 8252, 8628) and the account. Imports nothing of
 // Node.js, since the hosted web client speaks it too.
 
@@ -143,7 +143,7 @@ export interface AccountClient {
   name: string
   /** The system it said it runs, as "macOS 26.1". */
   os: string
-  /** The Kettu version it last reported, or null when unreported. */
+  /** The Tutti version it last reported, or null when unreported. */
   version?: string | null
   /** When it last used its sign-in, in Unix milliseconds. */
   lastUsedAt: number
@@ -607,7 +607,7 @@ export class AccountApi {
   }
 
   private unexpected(path: string): AccountServiceError {
-    return new AccountServiceError('server_error', `${path} gave an answer Kettu cannot read`, 200)
+    return new AccountServiceError('server_error', `${path} gave an answer Tutti cannot read`, 200)
   }
 }
 

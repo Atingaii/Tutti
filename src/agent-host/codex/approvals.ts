@@ -1,4 +1,4 @@
-// The requests `codex app-server` sends for the user to answer, as Kettu's permission requests:
+// The requests `codex app-server` sends for the user to answer, as Tutti's permission requests:
 // each option is a decision the request lists, under the option ids codex-acp used.
 
 import type {
@@ -496,7 +496,7 @@ export function isMcpToolCallApproval(params: McpServerElicitationRequestParams)
 
 /**
  * An MCP server's request: a form to fill in, a page to open, or a message to confirm. Null for a
- * form Kettu cannot show, and for a page that is not a web page, which are declined unasked.
+ * form Tutti cannot show, and for a page that is not a web page, which are declined unasked.
  */
 export function elicitationApproval(
   params: McpServerElicitationRequestParams,
@@ -680,7 +680,7 @@ function isEmptySchema(schema: unknown): boolean {
   )
 }
 
-/** What a request for a session Kettu does not have gets: never an approval. */
+/** What a request for a session Tutti does not have gets: never an approval. */
 export function refusal(method: string): unknown {
   switch (method) {
     case 'item/commandExecution/requestApproval':

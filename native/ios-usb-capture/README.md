@@ -54,7 +54,7 @@ and does nothing on other platforms.
 
 ## Permissions
 
-macOS counts the helper's capture against the app that started it: Kettu, or the terminal in
+macOS counts the helper's capture against the app that started it: Tutti, or the terminal in
 development. That app's Info.plist carries `NSCameraUsageDescription` and
 `NSMicrophoneUsageDescription`. Under the hardened runtime, it also needs the
 `com.apple.security.device.camera` and `com.apple.security.device.audio-input` entitlements, and the

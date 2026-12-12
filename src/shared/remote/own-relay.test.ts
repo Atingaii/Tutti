@@ -58,7 +58,7 @@ describe('the owner’s own relay', () => {
     for (const text of vectors.ownRelay.invalidLinks) expect(parseRelayLink(text)).toBeNull()
   })
 
-  it('takes no Kettu address and plain http only on this computer', () => {
+  it('takes no Tutti address and plain http only on this computer', () => {
     expect(ownRelayProblem(RELAY)).toBeNull()
     expect(ownRelayProblem('http://127.0.0.1:8798')).toBeNull()
     expect(ownRelayProblem('http://[::1]:8798')).toBeNull()
@@ -81,7 +81,7 @@ describe('the owner’s own relay', () => {
     expect(info?.version).toBe('dev')
   })
 
-  it('keeps a pin only for an https relay, and tells it from the Kettu relay', () => {
+  it('keeps a pin only for an https relay, and tells it from the Tutti relay', () => {
     const id = 'a'.repeat(26)
     expect(parseHostRelay({ id, urls: [RELAY], pin: PIN })?.pin).toBe(PIN)
     expect(parseHostRelay({ id, urls: ['http://127.0.0.1:8798'], pin: PIN })?.pin).toBeUndefined()
@@ -120,7 +120,7 @@ describe('the owner’s own relay', () => {
       enabled: true,
       own: { url: RELAY, pin: null, key: KEY },
     })
-    // Local mode: the Kettu relay is not used even while chosen, while the own relay stays active.
+    // Local mode: the Tutti relay is not used even while chosen, while the own relay stays active.
     expect(
       relayChoiceInit({ relay: true, ownRelayEnabled: true, ownRelay: own }, false, KEY),
     ).toEqual({

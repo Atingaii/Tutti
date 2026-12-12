@@ -257,7 +257,7 @@ describe('agy-context', () => {
     expect(cachedBusy.skills).toEqual([{ name: 'cli-skill', tokens: expect.any(Number) }])
   })
 
-  it('将本地 gen_metadata 的 10 类上下文构成映射为 Kettu ContextBreakdown 并拆分 MCP 工具', () => {
+  it('将本地 gen_metadata 的 10 类上下文构成映射为 Tutti ContextBreakdown 并拆分 MCP 工具', () => {
     const breakdown = mapAgyContextBreakdown(
       {
         model: 'gemini-4-neon',
@@ -697,7 +697,7 @@ function encodeGenData(opts: {
 
 describe('readAgyContextBreakdown', () => {
   it('returns null after CHECKPOINT until a post-compaction PLANNER_RESPONSE writes gen_metadata', async () => {
-    const home = await mkdtemp(path.join(os.tmpdir(), 'kettu-agy-ctx-'))
+    const home = await mkdtemp(path.join(os.tmpdir(), 'tutti-agy-ctx-'))
     tempDirs.push(home)
     const sessionId = '11111111-1111-1111-1111-111111111111'
     const dbFile = agyConversationDbFile(sessionId, home, DEFAULT_AGY_APP_DATA_DIR)!
@@ -771,7 +771,7 @@ describe('readAgyContextBreakdown', () => {
   })
 
   it('returns null when CHECKPOINT has null genMetadataIdx or when a newer PLANNER_RESPONSE lags on gen_metadata', async () => {
-    const home = await mkdtemp(path.join(os.tmpdir(), 'kettu-agy-ctx-legacy-'))
+    const home = await mkdtemp(path.join(os.tmpdir(), 'tutti-agy-ctx-legacy-'))
     tempDirs.push(home)
     const sessionId = '22222222-2222-2222-2222-222222222222'
     const dbFile = agyConversationDbFile(sessionId, home, DEFAULT_AGY_APP_DATA_DIR)!
@@ -813,7 +813,7 @@ describe('readAgyContextBreakdown', () => {
   })
 
   it('returns null when both legacy CHECKPOINT and post-compaction PLANNER_RESPONSE have NULL metadata, or when CHECKPOINT owns row N ahead of N+1', async () => {
-    const home = await mkdtemp(path.join(os.tmpdir(), 'kettu-agy-ctx-nullmeta-'))
+    const home = await mkdtemp(path.join(os.tmpdir(), 'tutti-agy-ctx-nullmeta-'))
     tempDirs.push(home)
     const legacyId = '33333333-3333-3333-3333-333333333333'
     const legacyDb = agyConversationDbFile(legacyId, home, DEFAULT_AGY_APP_DATA_DIR)!

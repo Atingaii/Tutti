@@ -10,7 +10,7 @@ let dir: string
 const stores: ProjectMcpAnswers[] = []
 
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(tmpdir(), 'kettu-project-mcp-'))
+  dir = await mkdtemp(path.join(tmpdir(), 'tutti-project-mcp-'))
 })
 
 afterEach(async () => {
@@ -140,7 +140,7 @@ describe("a folder's own MCP servers", () => {
     expect(store.allowed('/repo', db)).toBe(false)
   })
 
-  it('keep the answers on disk, in Kettu’s data and not in the project', async () => {
+  it('keep the answers on disk, in Tutti’s data and not in the project', async () => {
     const repo = path.join(dir, 'repo')
     await mkdir(repo)
     const store = await answers()

@@ -2,7 +2,7 @@
 // and which notices it gets, opening the plugin's page.
 
 import { useTranslation } from 'react-i18next'
-import { pluginState, type InstalledKettuPlugin } from '@shared/plugins'
+import { pluginState, type InstalledTuttiPlugin } from '@shared/plugins'
 import { pluginTitle } from '@renderer/features/marketplace/plugin-model'
 import { openPluginPage } from '@renderer/features/marketplace/plugin-landing'
 import { PluginStateMark } from '@renderer/features/marketplace/plugin-state'
@@ -16,7 +16,7 @@ export function PluginChannelRow({
   title,
   kinds,
 }: {
-  plugin: InstalledKettuPlugin
+  plugin: InstalledTuttiPlugin
   title: string
   kinds: string
 }) {

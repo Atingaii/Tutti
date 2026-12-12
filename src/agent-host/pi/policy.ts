@@ -1,7 +1,7 @@
-// Kettu-managed permission policy evaluator for Pi tool calls.
+// Tutti-managed permission policy evaluator for Pi tool calls.
 //
-// Evaluates each tool call intercepted by Kettu's Pi extension against the session's active
-// permission mode (`default`, `accept-edits`, `auto`, `plan`, `full-access`), reusing Kettu's shared
+// Evaluates each tool call intercepted by Tutti's Pi extension against the session's active
+// permission mode (`default`, `accept-edits`, `auto`, `plan`, `full-access`), reusing Tutti's shared
 // path/shell risk engine and session-scoped grants without restarting the Pi process.
 
 import { lstatSync, realpathSync } from 'node:fs'
@@ -35,7 +35,7 @@ export {
 }
 export type { AgyRiskLevel as PiRiskLevel, AgySessionGrantScope as PiSessionGrantScope }
 
-/** Outcome of evaluating one Pi tool call against Kettu's managed permission policy. */
+/** Outcome of evaluating one Pi tool call against Tutti's managed permission policy. */
 export type PiPolicyDecision =
   | { action: 'allow'; source: 'full_access' | 'auto' | 'session_grant' }
   | { action: 'deny'; reason: string }
@@ -55,7 +55,7 @@ export interface PiPolicyContext {
   readonly grants?: AgySessionGrants
   readonly additionalDirectories?: readonly string[]
   /**
-   * Installed skill root directories recognized by Kettu for this session (built-in, Marketplace,
+   * Installed skill root directories recognized by Tutti for this session (built-in, Marketplace,
    * plugin, and step skill roots passed via `--skill`). Read/search access inside these roots is
    * auto-allowed in `default` and `accept-edits` after `realpath` canonicalization, while writes
    * and sensitive paths remain guarded.
@@ -204,11 +204,11 @@ function isPiAuthPath(
 }
 
 /**
- * Returns the canonicalized (`realpath`) installed skill root directories recognized by Kettu for
+ * Returns the canonicalized (`realpath`) installed skill root directories recognized by Tutti for
  * this Pi session:
  * - Pi's user-level skill directory (`<piAgentDir>/skills`, default `<home>/.pi/agent/skills`)
  * - The shared user-level Agent Skills directory (`<home>/.agents/skills`)
- * - Session-scoped Kettu-managed, built-in, Marketplace, plugin, and step skill roots
+ * - Session-scoped Tutti-managed, built-in, Marketplace, plugin, and step skill roots
  *   (`ctx.skillRoots`) plus `<pluginDir>/skills` for any `ctx.localPlugins`.
  */
 function resolveInstalledSkillRoots(
@@ -318,7 +318,7 @@ function makeEvalContext(
 }
 
 /**
- * Evaluates a Pi tool call against Kettu's permission mode policy:
+ * Evaluates a Pi tool call against Tutti's permission mode policy:
  * - `full-access`: allows immediately with zero prompts.
  * - Enforced sessions (`routine` / `task` / `bot_work`) in `default`: never auto-allows here so
  *   the outer `withinScope` / `STEP_SCOPE` / `autoFix` rules remain authoritative.
@@ -326,7 +326,7 @@ function makeEvalContext(
  *   (after `realpath` canonicalization); asks for all edits, commands, other external accesses,
  *   and other tools.
  * - `accept-edits`: also allows non-sensitive, non-`.git` file writes/edits inside the workspace.
- * - `auto`: also allows safe shell commands (via Kettu's deterministic shell risk analyzer) and
+ * - `auto`: also allows safe shell commands (via Tutti's deterministic shell risk analyzer) and
  *   non-sensitive external reads, while prompting on deletions, sensitive paths, destructive
  *   commands, out-of-workspace writes, and unknown/third-party MCP tools.
  */
@@ -345,7 +345,7 @@ export function evaluatePiPermission(
   }
 
   // 2. Enforced sessions pinned to `default` (e.g. scope-gated routines or Bot work sessions)
-  // always defer to Kettu's outer `routineScope` / `STEP_SCOPE` / `autoFix` pipeline.
+  // always defer to Tutti's outer `routineScope` / `STEP_SCOPE` / `autoFix` pipeline.
   if (ctx.enforced && ctx.mode === 'default') {
     const risk = computeBaseRisk(payload, details, ctx)
     return {
@@ -517,7 +517,7 @@ export function evaluatePiPermission(
     return { action: 'ask', risk: 'safe', sessionGrant: null }
   }
 
-  // 6. Other tools: codemode, Kettu non-auto-allowed MCP tools, third-party MCP, custom extensions.
+  // 6. Other tools: codemode, Tutti non-auto-allowed MCP tools, third-party MCP, custom extensions.
   if (payload.toolName === 'codemode') {
     return { action: 'ask', risk: 'risky', sessionGrant: null }
   }

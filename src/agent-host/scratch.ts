@@ -12,7 +12,7 @@ const pad = (n: number) => String(n).padStart(2, '0')
 /** 自定义无项目会话根目录允许的最大字符长度。 */
 export const MAX_SCRATCH_ROOT_LENGTH = 4096
 
-/** Kettu 在自定义根目录下创建的单次无项目会话子目录命名格式。 */
+/** Tutti 在自定义根目录下创建的单次无项目会话子目录命名格式。 */
 const SCRATCH_FOLDER_NAME = /^scratch-\d{4}-\d{2}-\d{2}-[0-9a-f]{6}$/
 
 /** 无项目会话根目录安全校验失败原因码。 */

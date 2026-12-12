@@ -1,5 +1,5 @@
 // OMP (`omp acp`) ACP form elicitations: bridges OMP's native Plan mode approval (`propose`),
-// `ask` tool (`askDialog`), and extension UI dialogs (`select` / `confirm` / `input`) onto Kettu's
+// `ask` tool (`askDialog`), and extension UI dialogs (`select` / `confirm` / `input`) onto Tutti's
 // standard PlanCard and QuestionCard without requiring custom OMP CLI flags.
 
 import type * as acp from '@agentclientprotocol/sdk/unstable'
@@ -35,7 +35,7 @@ function stringList(value: unknown): string[] | null {
 
 /**
  * Extracts full plan markdown from an OMP `write` tool call targeting `local://*.md` while Plan
- * mode is active so Kettu's PlanCard displays the entire plan instead of OMP's 12-line preview.
+ * mode is active so Tutti's PlanCard displays the entire plan instead of OMP's 12-line preview.
  */
 export function extractOmpPlanWrite(update: acp.ToolCallUpdate): string | null {
   const raw = asRecord(update.rawInput)
@@ -136,7 +136,7 @@ export interface OmpPlanApprovalOutcome {
 }
 
 /**
- * Presents OMP's native plan proposal in Kettu's standard PlanCard, returning the ACP elicitation
+ * Presents OMP's native plan proposal in Tutti's standard PlanCard, returning the ACP elicitation
  * response together with the chosen build mode (on approval) or revision note (on Keep planning).
  */
 export async function promptOmpPlanApproval(
@@ -352,7 +352,7 @@ function askFallbackOptions(questions: readonly PendingQuestion[]): PermissionOp
 
 /**
  * Renders OMP's `askDialog` or single-value `select` / `confirm` / `input` form elicitation in
- * Kettu's QuestionCard or confirmation card. Returns null when the schema is unsupported.
+ * Tutti's QuestionCard or confirmation card. Returns null when the schema is unsupported.
  */
 export async function askOmpInCard(
   params: unknown,

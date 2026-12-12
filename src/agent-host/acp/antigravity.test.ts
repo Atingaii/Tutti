@@ -1,4 +1,4 @@
-// agy 1.5.9's ACP mode as Kettu reads it: what it takes without declaring, its plan, its titles,
+// agy 1.5.9's ACP mode as Tutti reads it: what it takes without declaring, its plan, its titles,
 // its tool calls and its hidden sessions, which may be opened and closed but never prompted.
 
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -255,7 +255,7 @@ describe("agy's /compact", () => {
 })
 
 describe("agy's tool calls", () => {
-  it('show commands, their output, files and diffs, and hide what Kettu shows itself', async () => {
+  it('show commands, their output, files and diffs, and hide what Tutti shows itself', async () => {
     const { connection } = connect('1.5.9', async (client, sessionId) => {
       for (const value of recorded) {
         await client.notify(methods.client.session.update, update(sessionId, value))
@@ -334,14 +334,14 @@ describe("agy's tool calls", () => {
       expect.objectContaining({ title: 'File .', toolKind: 'read', status: 'failed' }),
       expect.objectContaining({ title: 'File notes.txt', toolKind: 'edit', status: 'completed' }),
       // The plan shows in the top bar; a memory write that failed wrote nothing, so it keeps a row.
-      // Kettu's tools take the names Claude Code gives them.
+      // Tutti's tools take the names Claude Code gives them.
       expect.objectContaining({ title: 'mcp__kettu__remember', status: 'failed' }),
       expect.objectContaining({ title: 'mcp__kettu__list_sessions', status: 'completed' }),
     ])
     connection.close()
   })
 
-  it('keep the row of a Kettu call that asked for permission', async () => {
+  it('keep the row of a Tutti call that asked for permission', async () => {
     const call = recorded.find((value) => value.name === 'mcp_kettu_set_plan')!
     const { connection } = connect('1.5.9', async (client, sessionId) => {
       await client.notify(methods.client.session.update, update(sessionId, call))
@@ -574,7 +574,7 @@ describe("agy's plans in Plan mode", () => {
     await session.connection.prompt(sessionId, [{ type: 'text', text: 'Add add(a, b)' }])
 
     await vi.waitFor(() => expect(session.events).toHaveLength(1))
-    // 托管 Auto 模式下退出 Plan 时底层切回 default，由 Kettu 接管 Auto 审批；界面展示仍为 auto。
+    // 托管 Auto 模式下退出 Plan 时底层切回 default，由 Tutti 接管 Auto 审批；界面展示仍为 auto。
     expect(session.configs).toEqual([{ sessionId, configId: 'mode', value: 'default' }])
     expect(session.mode()).toBe('auto')
     expect(session.events).toEqual(['send [Approved] implementation_plan.md'])
@@ -605,7 +605,7 @@ describe("agy's plans in Plan mode", () => {
 })
 
 describe("agy's permission requests", () => {
-  it("allow Kettu's pre-approved tools once without a card, and ask for any other", async () => {
+  it("allow Tutti's pre-approved tools once without a card, and ask for any other", async () => {
     const [plan, remember, list] = requests
     const command = recorded[0]!
     const answers: unknown[] = []
@@ -624,7 +624,7 @@ describe("agy's permission requests", () => {
       await ask(command, plan!.options)
     })
     await connection.initialize('1.0.0')
-    // The set Claude Code and Codex are given for Kettu's service; here without the memory write.
+    // The set Claude Code and Codex are given for Tutti's service; here without the memory write.
     const { sessionId } = await connection.newSession('/tmp/agy-probe', {
       mcpServers: [
         {
@@ -657,7 +657,7 @@ describe("agy's permission requests", () => {
     connection.close()
   })
 
-  it('auto-allows reversible Kettu MCP tools and safe terminal_run in Auto mode while asking for irreversible ones', async () => {
+  it('auto-allows reversible Tutti MCP tools and safe terminal_run in Auto mode while asking for irreversible ones', async () => {
     const OPTIONS = [
       { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
       { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
@@ -737,7 +737,7 @@ describe("agy's permission requests", () => {
 
     // Default 模式下所有写/执行/外部工具都应询问。
     expect(await runInMode('default')).toEqual(calls.map((call) => call.toolCallId))
-    // Auto 模式下可回滚 Kettu 工具和安全 terminal_run 自动放行，不可逆与外部工具继续询问。
+    // Auto 模式下可回滚 Tutti 工具和安全 terminal_run 自动放行，不可逆与外部工具继续询问。
     expect(await runInMode('auto')).toEqual([
       'c-delete',
       'c-rm',
@@ -749,7 +749,7 @@ describe("agy's permission requests", () => {
   })
 })
 
-/** A call of Kettu's gateway as agy 1.5.14 sends it, every update repeating its name and input. */
+/** A call of Tutti's gateway as agy 1.5.14 sends it, every update repeating its name and input. */
 function gatewayCall(toolCallId: string, tool: string, args?: Record<string, unknown>) {
   const rawInput = { tool, ...(args ? { arguments: args } : {}), toolSummary: `Use ${tool}` }
   return {
@@ -764,7 +764,7 @@ function gatewayCall(toolCallId: string, tool: string, args?: Record<string, unk
   }
 }
 
-describe("agy's calls through Kettu's gateway", () => {
+describe("agy's calls through Tutti's gateway", () => {
   const OPTIONS = [
     { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
     { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
@@ -817,7 +817,7 @@ describe("agy's calls through Kettu's gateway", () => {
     ])
   })
 
-  it("ask for a lookup when Kettu's own server is not the session's", async () => {
+  it("ask for a lookup when Tutti's own server is not the session's", async () => {
     const { asked } = await run([gatewayCall('c1', 'device_tap')], [])
     expect(asked).toEqual(['c1'])
   })
@@ -1872,7 +1872,7 @@ describe("agy's full access", () => {
     sent.length = 0
 
     const auto = await connection.setConfigOption(sessionId, 'mode', 'auto')
-    // 重启退出完全访问后 agy 底层即位于 default，Kettu 直接托管 Auto，无需多余 set mode=auto。
+    // 重启退出完全访问后 agy 底层即位于 default，Tutti 直接托管 Auto，无需多余 set mode=auto。
     expect(agy.methods()).toEqual(['resume', 'set model=claude', 'set thought_level=low'])
     expect(
       (sent[0]!.params._meta as Record<string, unknown> | undefined)?.['sh.kettu/session-flag'],
@@ -2713,7 +2713,7 @@ describe("agy's full access", () => {
 })
 
 describe("agy's system prompt", () => {
-  const GUIDE = '<kettu-guide>\nYou are working in Kettu.\n</kettu-guide>'
+  const GUIDE = '<kettu-guide>\nYou are working in Tutti.\n</kettu-guide>'
 
   it('takes the guide and memory in its new session, not ahead of a prompt', async () => {
     const { connection, opened } = connect('1.5.9')
@@ -3343,7 +3343,7 @@ describe('agy 托管 Auto 模式、本会话总是允许与插件预检', () => 
     expect(agy.methods()).toEqual([])
     expect(valueOf(autoConfig, 'mode')).toBe('auto')
 
-    // 切换模型时 agy 回传底层 default，Kettu 必须保持对外展示为 auto。
+    // 切换模型时 agy 回传底层 default，Tutti 必须保持对外展示为 auto。
     const afterModel = await connection.setConfigOption(sessionId, 'model', 'claude')
     expect(agy.methods()).toEqual(['set model=claude'])
     expect(valueOf(afterModel, 'mode')).toBe('auto')
@@ -3364,7 +3364,7 @@ describe('agy 托管 Auto 模式、本会话总是允许与插件预检', () => 
     connection.close()
   })
 
-  it('当 agy 自身未返回 auto 选项（如企业账号/无沙箱环境）时，由 Kettu 补齐 auto 模式', async () => {
+  it('当 agy 自身未返回 auto 选项（如企业账号/无沙箱环境）时，由 Tutti 补齐 auto 模式', async () => {
     const app = agent({ name: 'agy-no-auto' })
       .onRequest(methods.agent.initialize, () => ({
         protocolVersion: 1,
@@ -5072,7 +5072,7 @@ describe('agy inline runtime warning interception', () => {
   })
 
   it('keeps real 512K window size across ACP 1M usage_updates and resets on model switch (#3310)', async () => {
-    const tempHome = await mkdtemp(path.join(os.tmpdir(), 'kettu-agy-win-'))
+    const tempHome = await mkdtemp(path.join(os.tmpdir(), 'tutti-agy-win-'))
     const convId = '33333333-3333-3333-3333-333333333333'
     const dbFile = agyConversationDbFile(convId, tempHome, DEFAULT_AGY_APP_DATA_DIR)!
     await mkdir(path.dirname(dbFile), { recursive: true })
@@ -5739,7 +5739,7 @@ describe("agy's steered /compact and error notices", () => {
     const os = await import('node:os')
     const path = await import('node:path')
     const { pathToFileURL } = await import('node:url')
-    const fakeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'kettu-agy-conn-log-'))
+    const fakeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'tutti-agy-conn-log-'))
     let logFile = ''
 
     try {
@@ -5772,8 +5772,8 @@ describe("agy's steered /compact and error notices", () => {
               title: 'Run run_command',
               status: 'in_progress',
               rawInput: {
-                CommandLine: 'xcodebuild -scheme Kettu build',
-                toolSummary: 'Build Kettu Release',
+                CommandLine: 'xcodebuild -scheme Tutti build',
+                toolSummary: 'Build Tutti Release',
                 NotificationTimeoutSeconds: 120,
                 WaitMsBeforeAsync: 500,
               },
@@ -6052,7 +6052,7 @@ describe("agy's steered /compact and error notices", () => {
     const fs = await import('node:fs/promises')
     const os = await import('node:os')
     const path = await import('node:path')
-    const fakeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'kettu-agy-stop-transcript-'))
+    const fakeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'tutti-agy-stop-transcript-'))
 
     try {
       const now = Date.now()
@@ -6164,7 +6164,7 @@ describe("agy's steered /compact and error notices", () => {
 
 describe('Antigravity /swarm 集成（状态同步、死文案剥离与 Worker 按需加载）', () => {
   it('同步磁盘 Swarm 快照到根会话 SessionView.swarm，并在流式与收尾阶段剥离 CLI 死文案', async () => {
-    const fakeHome = await mkdtemp(path.join(os.tmpdir(), 'kettu-agy-swarm-conn-'))
+    const fakeHome = await mkdtemp(path.join(os.tmpdir(), 'tutti-agy-swarm-conn-'))
     try {
       const { connection, opened } = connect(
         '1.5.26',

@@ -5,7 +5,7 @@ import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js'
 import type {
   AgentOptions,
   AgentStatus,
-  KettuRole,
+  TuttiRole,
   RoleSuggests,
   RunningWork,
   SessionSummary,
@@ -150,7 +150,7 @@ export interface BotDispatchBridgeResult {
   /** True when the Bot work session runs in the Bot's own workspace rather than a project. */
   workspace?: boolean
   branch: string | null
-  /** Whether Kettu scheduled/started this Bot work session in an isolated git worktree. */
+  /** Whether Tutti scheduled/started this Bot work session in an isolated git worktree. */
   worktree?: boolean
   error: string | null
   /** The earlier work it waits for while queued. */
@@ -158,7 +158,7 @@ export interface BotDispatchBridgeResult {
 }
 
 export interface SessionToolsDeps {
-  /** The session, or null for one Kettu does not list: a subagent, prepared or unknown. */
+  /** The session, or null for one Tutti does not list: a subagent, prepared or unknown. */
   info(sessionId: string): ToolSession | null
   /** The project's top-level sessions and their sub-sessions, newest first. */
   list(projectPath: string): ToolSession[]
@@ -278,12 +278,12 @@ export interface SessionToolsDeps {
   /** 宿主设置的默认 Agent（外部 MCP 未指定 agent 时用于兜底）。 */
   defaultAgent?(): AgentId | null
   /** The roles a session can start as. */
-  roles(): Promise<KettuRole[]>
+  roles(): Promise<TuttiRole[]>
   /** The role a reference names; null when none does. */
-  role(ref: string): Promise<KettuRole | null>
+  role(ref: string): Promise<TuttiRole | null>
   /** A session's permission mode, from memory or its stored thread. */
   mode(sessionId: string): Promise<ToolMode | null>
-  /** The rank the caller's mode holds the sessions it starts to; null when Kettu cannot rank it. */
+  /** The rank the caller's mode holds the sessions it starts to; null when Tutti cannot rank it. */
   starterRank(sessionId: string): ModeRank | null
   /**
    * Server-authoritative inheritance scope between `callerId` and the target project/host.
@@ -2323,7 +2323,7 @@ export class SessionTools {
         if (!this.deps.agentOptions(agentId)) {
           throw new SessionToolError(
             'not_allowed',
-            `Kettu could not read the models of ${name}: ${(error as Error).message.replace(/\.$/, '')}. ` +
+            `Tutti could not read the models of ${name}: ${(error as Error).message.replace(/\.$/, '')}. ` +
               'Leave model and effort out, or try again.',
           )
         }
@@ -2333,7 +2333,7 @@ export class SessionTools {
     if (!options) {
       throw new SessionToolError(
         'not_allowed',
-        `Kettu has not read the models of ${name} yet; it may need the user to sign in. ` +
+        `Tutti has not read the models of ${name} yet; it may need the user to sign in. ` +
           'Leave model and effort out.',
       )
     }
@@ -3087,7 +3087,7 @@ export class SessionTools {
       serviceTier: option(o, 'service_tier'),
     }
     const rawWantedMode = mode(o)
-    // 外部 MCP 无法接收 Kettu 内部回合完成回调，始终关闭 report 并指引外部按需查询。
+    // 外部 MCP 无法接收 Tutti 内部回合完成回调，始终关闭 report 并指引外部按需查询。
     const reported = external ? false : report(o)
     const named = roleRef(o)
     const projectParam = projectTargetArg(o)
@@ -3339,7 +3339,7 @@ export class SessionTools {
           : '') +
         loweredNote +
         (held
-          ? ' Kettu could not set every value it starts with, so its first message waits for ' +
+          ? ' Tutti could not set every value it starts with, so its first message waits for ' +
             'the user in that session, and no report comes until they send it.'
           : external
             ? ' Use get_session or read_session_history to check progress and read the reply.'
@@ -3554,12 +3554,12 @@ export class SessionTools {
       : ''
     const baseMessage =
       outcome.status === 'waiting_host'
-        ? `Target computer "${outcome.targetHostName}" is offline. Saved request ${outcome.requestId} for "${dispatchTitle}" on ${targetPlace} as waiting for the computer: it starts by itself once the computer is back online, or expires if it is not back within 24 hours, and the user is notified once at each. Kettu will report back when it finishes.`
+        ? `Target computer "${outcome.targetHostName}" is offline. Saved request ${outcome.requestId} for "${dispatchTitle}" on ${targetPlace} as waiting for the computer: it starts by itself once the computer is back online, or expires if it is not back within 24 hours, and the user is notified once at each. Tutti will report back when it finishes.`
         : outcome.status === 'queued' && outcome.waitsFor
-          ? `Queued request ${outcome.requestId} for "${dispatchTitle}" on ${outcome.targetHostName} / ${targetPlace}; it starts once request ${outcome.waitsFor} is done, and fails if that is not done. Kettu will report back when it finishes.`
+          ? `Queued request ${outcome.requestId} for "${dispatchTitle}" on ${outcome.targetHostName} / ${targetPlace}; it starts once request ${outcome.waitsFor} is done, and fails if that is not done. Tutti will report back when it finishes.`
           : outcome.status === 'queued'
             ? `Concurrency limit reached. Queued request ${outcome.requestId} for "${dispatchTitle}" on ${outcome.targetHostName} / ${targetPlace}.`
-            : `Started "${dispatchTitle}" (id: ${sessionId}, request: ${outcome.requestId}) on "${outcome.targetHostName}" / ${targetPlace}. Kettu will report back when it finishes.`
+            : `Started "${dispatchTitle}" (id: ${sessionId}, request: ${outcome.requestId}) on "${outcome.targetHostName}" / ${targetPlace}. Tutti will report back when it finishes.`
     return result(`${baseMessage}${worktreeNote}`, {
       id: sessionId,
       request_id: outcome.requestId,
@@ -3770,7 +3770,7 @@ export class SessionTools {
       `on "${remoteHost.name}"${whereProject}${modeText(resolvedMode)}. ` +
       (external
         ? 'Use get_session or read_session_history to check progress and read the reply.'
-        : 'Kettu will report back when its turn ends; do not poll in a loop.')
+        : 'Tutti will report back when its turn ends; do not poll in a loop.')
     return result(text, {
       ...infoOf(session, ownerId, undefined, resolvedMode, undefined, {
         hostId: remoteHost.hostId,
@@ -4313,7 +4313,7 @@ export function reportText(
       : 'the turn'
   if (stopReason === 'cancelled') {
     return (
-      `Kettu: ${turnLabel} you asked the ${agent} session ${sessionId} for was stopped (cancelled; partial/incomplete). ` +
+      `Tutti: ${turnLabel} you asked the ${agent} session ${sessionId} for was stopped (cancelled; partial/incomplete). ` +
       'Do not treat it as completed or start duplicate follow-up work unless needed; inspect with get_session if relevant.'
     )
   }
@@ -4326,7 +4326,7 @@ export function reportText(
           ? 'failed'
           : 'ended at a limit'
   return (
-    `Kettu: ${turnLabel} you asked the ${agent} session ${sessionId} for ${how}. ` +
+    `Tutti: ${turnLabel} you asked the ${agent} session ${sessionId} for ${how}. ` +
     'Read its reply with get_session.'
   )
 }
@@ -4338,7 +4338,7 @@ export function reportText(
 export function combineReportTexts(texts: readonly string[]): string {
   if (texts.length <= 1) return texts[0] ?? ''
   return [
-    `Kettu: ${texts.length} sessions you started have finished. Read their replies with get_session:`,
+    `Tutti: ${texts.length} sessions you started have finished. Read their replies with get_session:`,
     ...texts.map((text, index) => `${index + 1}. ${text}`),
   ].join('\n')
 }

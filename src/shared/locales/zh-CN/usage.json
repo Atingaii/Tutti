@@ -37,8 +37,8 @@
     "allHosts": "全部电脑",
     "scope": "来源",
     "scopes": {
-      "computer": "日志 + Kettu",
-      "kettu": "仅 Kettu"
+      "computer": "日志 + Tutti",
+      "kettu": "仅 Tutti"
     },
     "importing": "正在读取智能体的日志：{{done}} / {{total}}",
     "importingFrom": "{{agents}}，{{date}} 以来的日志。读完后页面就会填满。",
@@ -47,8 +47,8 @@
     "loading": "正在载入用量",
     "allAgents": "全部智能体",
     "scopeNotes": {
-      "computer": "Kettu 和各智能体自己的日志",
-      "kettu": "只算 Kettu 运行的轮次"
+      "computer": "Tutti 和各智能体自己的日志",
+      "kettu": "只算 Tutti 运行的轮次"
     },
     "computer": "电脑"
   },
@@ -306,17 +306,17 @@
   "noPrice": "无价格",
   "empty": {
     "title": "还没有用量",
-    "description": "从现在起，Kettu 会记下它运行的每一轮对话的 token。要算上安装前和在终端里的使用，可以从本机的智能体日志统计。",
-    "description_web": "从现在起，Kettu 会记下它运行的每一轮对话的 token。要算上安装前和在终端里的使用，可以从 {{host}} 上的智能体日志统计。",
+    "description": "从现在起，Tutti 会记下它运行的每一轮对话的 token。要算上安装前和在终端里的使用，可以从本机的智能体日志统计。",
+    "description_web": "从现在起，Tutti 会记下它运行的每一轮对话的 token。要算上安装前和在终端里的使用，可以从 {{host}} 上的智能体日志统计。",
     "fromComputer": "统计本机用量",
     "fromComputer_web": "统计 {{host}} 上的用量",
-    "waiting": "从现在起，Kettu 会记下它运行的每一轮对话的 token。"
+    "waiting": "从现在起，Tutti 会记下它运行的每一轮对话的 token。"
   },
   "error": {
     "title": "无法读取用量",
     "retry": "重试",
     "kept": "下面是上次读取到的数据。",
-    "unavailable": "无法读取用量数据库。请重启 Kettu；如果仍然无法读取，请报告问题。",
+    "unavailable": "无法读取用量数据库。请重启 Tutti；如果仍然无法读取，请报告问题。",
     "report": "报告问题"
   },
   "picker": {
@@ -359,8 +359,8 @@
     "fromComputer": {
       "name": "导入本机的外部用量",
       "name_web": "导入 {{host}} 上的外部用量",
-      "description": "智能体在 Kettu 会话中上报的用量会自动统计。开启后，还会从下方支持的本机日志中导入用量，不导入对话内容。",
-      "description_web": "智能体在 Kettu 会话中上报的用量会自动统计。开启后，还会导入 {{host}} 上的外部用量。支持的日志见下方，不导入对话内容。",
+      "description": "智能体在 Tutti 会话中上报的用量会自动统计。开启后，还会从下方支持的本机日志中导入用量，不导入对话内容。",
+      "description_web": "智能体在 Tutti 会话中上报的用量会自动统计。开启后，还会导入 {{host}} 上的外部用量。支持的日志见下方，不导入对话内容。",
       "keywords": "日志 历史 导入 token 统计 Claude Code Codex OpenCode Pi Google Antigravity Grok"
     },
     "notFound": "没有找到日志",
@@ -372,7 +372,7 @@
     "reimport": {
       "button": "重新导入…",
       "title": "重新导入 {{agent}} 的日志？",
-      "description": "Kettu 会清除从 {{agent}} 导入的数据，然后重新读取它的日志。智能体已经从日志中删除的历史无法恢复。",
+      "description": "Tutti 会清除从 {{agent}} 导入的数据，然后重新读取它的日志。智能体已经从日志中删除的历史无法恢复。",
       "confirm": "重新导入"
     },
     "sidebar": {
@@ -399,10 +399,10 @@
       "kmb": "K / M / B"
     },
     "clear": {
-      "name": "清除 Kettu 的记录",
-      "description": "删除 Kettu 自己统计的数据。智能体自己的日志不受影响。",
+      "name": "清除 Tutti 的记录",
+      "description": "删除 Tutti 自己统计的数据。智能体自己的日志不受影响。",
       "button": "清除…",
-      "title": "清除 Kettu 的用量记录？",
+      "title": "清除 Tutti 的用量记录？",
       "confirm": "清除记录"
     }
   },
@@ -452,7 +452,7 @@
     "prices": "费用按 {{date}} 的 API 价格估算",
     "unpriced": "{{tokens}} token 没有价格，未计入",
     "logs": "{{agents}} 按自己的日志统计",
-    "kettu": "{{agents}} 按 Kettu 的记录统计",
+    "kettu": "{{agents}} 按 Tutti 的记录统计",
     "zone": "时间按 {{zone}}"
   }
 }

@@ -65,7 +65,7 @@ export function resolveStartedScope(
   return sameProject(context.parentProject, context.targetProject) ? 'same-scope' : 'cross-scope'
 }
 
-// agy's own modes, then Kettu's full access over its `--dangerously-skip-permissions`.
+// agy's own modes, then Tutti's full access over its `--dangerously-skip-permissions`.
 const AGY_MODES = ['default', 'accept-edits', 'auto', 'plan', ANTIGRAVITY_FULL_ACCESS] as const
 type AgyMode = (typeof AGY_MODES)[number]
 const AGY_KEYS: Record<AgyMode, 'default' | 'acceptEdits' | 'auto' | 'plan' | 'fullAccess'> = {
@@ -98,14 +98,14 @@ export function isRanked(harness: HarnessId): harness is RankedHarness {
   return isRankedHarness(harness)
 }
 
-/** A mode's rank, or null for one Kettu does not know. */
+/** A mode's rank, or null for one Tutti does not know. */
 export function modeRank(harness: RankedHarness, mode: string): ModeRank | null {
   return permissionModeRank(harness, mode)
 }
 
 /**
- * The rank a starter's mode holds the sessions it starts to: planning, a missing mode and one Kettu
- * does not know count as asking. Null for a starter whose modes Kettu cannot rank.
+ * The rank a starter's mode holds the sessions it starts to: planning, a missing mode and one Tutti
+ * does not know count as asking. Null for a starter whose modes Tutti cannot rank.
  */
 export function starterRank(
   harness: HarnessId,
@@ -121,7 +121,7 @@ export function starterRank(
  * The widest rank a started session may have:
  * - Under `'same-scope'` with a ranked starter (`starter !== null`), the child inherits the
  *   parent's current effective rank directly (including Full access rank 4).
- * - Under `'same-scope'` with an unranked top-level owner starter (`starter === null`), Kettu
+ * - Under `'same-scope'` with an unranked top-level owner starter (`starter === null`), Tutti
  *   allows up to `FULL_ACCESS_RANK` (4) so the target agent's configured/requested mode can take
  *   effect without forcing an artificial Auto cap (still bounded by `allowFullAccess`).
  * - Under `'cross-scope'`, the child is bounded by the target agent's configured/default mode,
@@ -218,7 +218,7 @@ export interface ModeLabel {
   description: string
 }
 
-/** A mode's name and description, in English for agents; the id for a mode Kettu does not know. */
+/** A mode's name and description, in English for agents; the id for a mode Tutti does not know. */
 export function modeLabel(harness: RankedHarness, mode: string): ModeLabel {
   switch (harness) {
     case 'claude-code':

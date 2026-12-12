@@ -47,7 +47,7 @@ function threadsAt(folder: string): ThreadStore {
 }
 
 beforeEach(() => {
-  dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-artifact-tools-'))
+  dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-artifact-tools-'))
   work = path.join(dir, 'work')
   mkdirSync(path.join(work, 'assets'), { recursive: true })
   writeFileSync(path.join(work, 'app.js'), 'console.log(1)')
@@ -113,8 +113,8 @@ describe('the artifact tools', () => {
   })
 
   it.each([
-    ['_kettu/runtime.js', 'Kettu keeps'],
-    ['_kettuish.css', 'Kettu keeps'],
+    ['_kettu/runtime.js', 'Tutti keeps'],
+    ['_kettuish.css', 'Tutti keeps'],
     ['/abs.css', 'relative'],
     ['a/../b.css', '..'],
     ['a\\b.css', 'backslash'],
@@ -1016,7 +1016,7 @@ describe('where an agent is writing, as the viewers see it', () => {
     expect(told).toEqual([{ place, name: 'Rollout' }, null])
   })
 
-  it("places a whole call when it reaches Kettu, and takes a failed one's place away", async () => {
+  it("places a whole call when it reaches Tutti, and takes a failed one's place away", async () => {
     const id = await create({ html: '<p>hi</p>' })
     store.stopUsing('s1')
     await store.watch(id, 'port')

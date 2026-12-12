@@ -17,7 +17,7 @@ import { AnsweredAsk, QuestionCard } from './question-card'
 
 /**
  * An escalated request from one of a Bot's work sessions, rendered in the Bot's main chat using
- * Kettu's native permission, question, plan, or elicitation card under a link to the work session.
+ * Tutti's native permission, question, plan, or elicitation card under a link to the work session.
  */
 export const BotWorkRequestEntry = memo(function BotWorkRequestEntry({
   sessionId,

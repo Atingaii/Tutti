@@ -150,7 +150,7 @@ function createHarness(options: {
 }
 
 describe('multi-instance local log attribution and isolation (#4113)', () => {
-  it('attributes independent Claude Code and Codex added-instance logs separately without double counting Kettu turns', async () => {
+  it('attributes independent Claude Code and Codex added-instance logs separately without double counting Tutti turns', async () => {
     const root = tempDir()
     const home = path.join(root, 'home')
     const defaultClaude = path.join(home, '.claude')
@@ -211,7 +211,7 @@ describe('multi-instance local log attribution and isolation (#4113)', () => {
 
     try {
       await store.ready
-      // Simulate a Kettu turn recorded for the added Claude instance (same turn is also in its JSONL).
+      // Simulate a Tutti turn recorded for the added Claude instance (same turn is also in its JSONL).
       await store.write([
         {
           key: 'ob:sess-sandbox:turn-1:claude-sonnet-4-6',
@@ -270,7 +270,7 @@ describe('multi-instance local log attribution and isolation (#4113)', () => {
       )
       const byAgent = Object.fromEntries(computerSummary.days.map((d) => [d.agentId, d]))
       expect(byAgent['claude-code']).toMatchObject({ input: 1000, output: 200 })
-      // Both external TUI (3000) and Kettu turn (500) come from logs once, never double-counted with kettu source.
+      // Both external TUI (3000) and Tutti turn (500) come from logs once, never double-counted with kettu source.
       expect(byAgent['claude-code~sandbox']).toMatchObject({ input: 3500, output: 500 })
       expect(byAgent.codex).toMatchObject({ input: 2000, cacheRead: 500, output: 300 })
       expect(byAgent['codex~work']).toMatchObject({ input: 4000, cacheRead: 1000, output: 600 })
@@ -382,7 +382,7 @@ describe('canonical path normalization and cross-instance deduplication', () => 
 
     try {
       await store.ready
-      // Even if Kettu ran a turn using claude-code~dup (whose JSONL also landed in ~/.claude),
+      // Even if Tutti ran a turn using claude-code~dup (whose JSONL also landed in ~/.claude),
       // scope='computer' must not count both default log and claude-code~dup kettu.
       await store.write([
         {

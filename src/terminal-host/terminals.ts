@@ -175,7 +175,7 @@ interface Terminal {
   agentCommand: boolean // the command is an agent's, which runs: Enter follows it
   /** 是否经由受控主通道下发并允许自动回车执行（Agent 工具、回复代码块或已持久化项目脚本）。 */
   autoRun: boolean
-  /** 是否为 Kettu 发起的 Agent 登录命令终端（用于代理透传与 Windows 登录结束追踪）。 */
+  /** 是否为 Tutti 发起的 Agent 登录命令终端（用于代理透传与 Windows 登录结束追踪）。 */
   authCommand: boolean
   /** Windows 下是否正在通过进程表追踪登录命令子进程何时结束。 */
   watchWindowsBusy: boolean
@@ -296,7 +296,7 @@ export class TerminalManager {
     this.authCommands = new Set(commands)
   }
 
-  /** 更新 Kettu 代理设置，供后续创建的 Agent 登录终端透传环境变量。 */
+  /** 更新 Tutti 代理设置，供后续创建的 Agent 登录终端透传环境变量。 */
   setProxy(proxy: ProxySettings): void {
     this.proxy = proxy
   }
@@ -721,7 +721,7 @@ export class TerminalManager {
       if (liveAllAgents.length - evicted >= maxTotal) {
         return failure(
           'failed',
-          `Kettu already has ${maxTotal} active agent terminals across sessions. Close an unneeded terminal with terminal_stop (close: true) before opening another.`,
+          `Tutti already has ${maxTotal} active agent terminals across sessions. Close an unneeded terminal with terminal_stop (close: true) before opening another.`,
         )
       }
     }

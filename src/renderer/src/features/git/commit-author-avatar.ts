@@ -20,7 +20,7 @@ export interface AuthorAvatarPalette {
   color: string
 }
 
-// Reuses Kettu's eight curated semantic two-tone avatar palettes from tokens.css
+// Reuses Tutti's eight curated semantic two-tone avatar palettes from tokens.css
 // (defined for light, paper, and dark themes with accessible contrast).
 const AUTHOR_PALETTES: readonly AuthorAvatarPalette[] = [
   { id: 'fox', backgroundColor: 'var(--bot-avatar-fox-bg)', color: 'var(--bot-avatar-fox-fg)' },
@@ -310,7 +310,7 @@ const getServerAvatarSnapshot = (): null => null
 
 /**
  * Subscribes to the cached data: URL for a commit author email and kicks off a single
- * deduplicated main-process fetch via window.kettu.avatars.load when needed.
+ * deduplicated main-process fetch via window.tutti.avatars.load when needed.
  */
 export function useCommitAuthorAvatar(email: string | null | undefined): {
   url: string | null

@@ -1,4 +1,4 @@
-// Kettu's memory: what agents learned about the user and a project, kept by the host in two layers
+// Tutti's memory: what agents learned about the user and a project, kept by the host in two layers
 // and handed to every agent the same way, whatever its harness.
 
 import type { AgentId } from './agents'
@@ -67,7 +67,7 @@ export interface MemoryOverview {
   enabled: boolean
   global: MemoryEntry[]
   projects: MemoryProject[]
-  /** Entries in the agents' own memories, for projects Kettu knows, not imported yet. */
+  /** Entries in the agents' own memories, for projects Tutti knows, not imported yet. */
   importable: number
 }
 
@@ -96,7 +96,7 @@ export interface MemoryImportScan {
 
 export interface MemoryImportResult {
   imported: number
-  /** Entries already in Kettu's memory with the same title and body. */
+  /** Entries already in Tutti's memory with the same title and body. */
   skipped: number
   /** Of `imported`, those put in global memory. */
   global: number

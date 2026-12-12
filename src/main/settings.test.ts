@@ -53,7 +53,7 @@ import {
 let dir: string
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'kettu-settings-'))
+  dir = await mkdtemp(join(tmpdir(), 'tutti-settings-'))
 })
 
 afterEach(async () => {
@@ -541,7 +541,7 @@ describe('custom session title naming constraints setting (#3815)', () => {
 })
 
 describe('custom scratch session root setting (#4565)', () => {
-  const validRoot = join(tmpdir(), 'kettu-custom-scratch')
+  const validRoot = join(tmpdir(), 'tutti-custom-scratch')
 
   afterEach(() => {
     setLocale('en')
@@ -1111,7 +1111,7 @@ describe('removing what a plugin brought', () => {
   })
 })
 
-describe('items from the Kettu Marketplace in a patch', () => {
+describe('items from the Tutti Marketplace in a patch', () => {
   const skill = {
     id: 'kettu:abcdefgh23',
     name: 'greeter',
@@ -1169,7 +1169,7 @@ describe('items from the Kettu Marketplace in a patch', () => {
     expect(store.get().marketplace.mcp[0]).not.toHaveProperty('run')
   })
 
-  it('keeps a bundle’s server on Kettu’s Node.js with its inputs’ labels and kinds', () => {
+  it('keeps a bundle’s server on Tutti’s Node.js with its inputs’ labels and kinds', () => {
     const bundled = {
       ...server,
       spec: {
@@ -1243,7 +1243,7 @@ describe('items from the Kettu Marketplace in a patch', () => {
   })
 })
 
-describe('edits to the servers and skills Kettu keeps', () => {
+describe('edits to the servers and skills Tutti keeps', () => {
   const server = (id: string, name = id, over: Record<string, unknown> = {}) => ({
     id: `kettu:${id.padEnd(10, 'x')}`,
     name,
@@ -1730,7 +1730,7 @@ describe('the relay a host uses', () => {
       relay: false,
       ownRelayEnabled: false,
     })
-    // A Kettu address or plain http to another computer is never kept as the owner's relay.
+    // A Tutti address or plain http to another computer is never kept as the owner's relay.
     for (const url of ['https://relay.kettu.sh', 'http://203.0.113.7:8080']) {
       await save({ version: 1, remote: { relay: 'own', ownRelay: { url, pin: null } } })
       expect((await SettingsStore.load(dir)).get().remote).toMatchObject({
@@ -2610,7 +2610,7 @@ describe('host computerUse setting exposure to paired devices', () => {
   })
 
   it('migrates legacy remote.terminal=false to true on load and always allows devices in terminalSettings', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'kettu-settings-terminal-'))
+    const dir = await mkdtemp(join(tmpdir(), 'tutti-settings-terminal-'))
     try {
       const legacy = structuredClone(DEFAULT_SETTINGS)
       legacy.remote.terminal = false
@@ -3711,7 +3711,7 @@ describe('notification sound settings validation, merging, and legacy persistenc
   let dir: string
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'kettu-settings-sound-'))
+    dir = await mkdtemp(join(tmpdir(), 'tutti-settings-sound-'))
   })
 
   afterEach(async () => {
@@ -3959,7 +3959,7 @@ describe('renaming default and added agents', () => {
   })
 })
 
-describe('Kettu 内置 MCP 能力组与单工具裁剪配置校验与合并', () => {
+describe('Tutti 内置 MCP 能力组与单工具裁剪配置校验与合并', () => {
   it('按字段增量合并 mcp.kettu，改 disabledGroups/disabledTools 不覆盖 off，反之亦然', () => {
     const base = mergeSettings(
       DEFAULT_SETTINGS,

@@ -1,8 +1,8 @@
-import type { KettuCommand } from '@shared/agent-host'
+import type { TuttiCommand } from '@shared/agent-host'
 import { commandQualifier, type CommandSource, type SlashCommand } from '@shared/thread'
 
 /**
- * The slash list as the composer shows it: the app's own commands, the commands of Kettu's that
+ * The slash list as the composer shows it: the app's own commands, the commands of Tutti's that
  * plugins and the user's folder hold, then the agent's, each of its names once, since an older host
  * may send one twice. A name two of them share is listed for each: the agent's own as it is, a
  * file command with its source before it, as `plugin:command`, which is what the host runs; a
@@ -14,7 +14,7 @@ export function mergeCommands({
   agent,
 }: {
   builtin: readonly SlashCommand[]
-  kettu: readonly KettuCommand[]
+  kettu: readonly TuttiCommand[]
   agent: readonly SlashCommand[]
 }): SlashCommand[] {
   const builtinNames = new Set(builtin.map((command) => command.name))

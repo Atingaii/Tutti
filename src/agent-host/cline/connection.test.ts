@@ -1,5 +1,5 @@
 // The Cline connection against a stand-in for its host process that replays what the real one
-// sent (@cline/sdk 0.2.0), and the pieces it converts Kettu's prompts, servers and answers with.
+// sent (@cline/sdk 0.2.0), and the pieces it converts Tutti's prompts, servers and answers with.
 
 import { EventEmitter } from 'node:events'
 import { createInterface } from 'node:readline'
@@ -279,7 +279,7 @@ async function started(host = fakeHost()) {
 }
 
 describe('Cline connection', () => {
-  it("runs the SDK's process on Kettu's own runtime, from the installed package", async () => {
+  it("runs the SDK's process on Tutti's own runtime, from the installed package", async () => {
     const { init, spawned, logs } = await started()
     expect(spawned[0]).toMatchObject({
       command: '/app/kettu',
@@ -366,7 +366,7 @@ describe('Cline connection', () => {
     })
   })
 
-  it("keeps Kettu's paragraphs out of the instructions of a session that takes them ahead", async () => {
+  it("keeps Tutti's paragraphs out of the instructions of a session that takes them ahead", async () => {
     const { connection, host } = await started()
     await connection.resumeSession('1_cli', '/work/app', {
       promptAhead: true,

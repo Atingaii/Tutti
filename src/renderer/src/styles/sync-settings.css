@@ -1,5 +1,5 @@
 /* 端口隧道、文件收件箱与配置 E2EE 云同步设置页样式扩展。
-   严格复用 Kettu 主题颜色令牌（零颜色字面量），所有打开开关/勾选框沿用 Kettu 蓝（--switch-on），
+   严格复用 Tutti 主题颜色令牌（零颜色字面量），所有打开开关/勾选框沿用 Tutti 蓝（--switch-on），
    卡片与提示行严禁使用任何彩色左边框或左竖条。 */
 
 /* 状态元信息行与状态圆点 */
@@ -216,7 +216,7 @@
   color: var(--text-secondary);
 }
 
-/* 三大设置弹窗共用宽度与 Kettu 蓝勾选框令牌对齐 */
+/* 三大设置弹窗共用宽度与 Tutti 蓝勾选框令牌对齐 */
 .ks-dialog {
   --control-on: var(--switch-on);
   width: min(560px, calc(100vw - 48px));

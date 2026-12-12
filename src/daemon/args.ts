@@ -103,9 +103,9 @@ export type Command =
   | { kind: 'verbose'; on: boolean }
   /** `mcp connect`: the bridge's own command line, which `bin/kettu` hands it without Node.js. */
   | { kind: 'mcp'; args: string[] }
-  /** `mcp` / `mcp status`: 查看对外开放的 Kettu 内置 MCP 状态与接入信息。 */
+  /** `mcp` / `mcp status`: 查看对外开放的 Tutti 内置 MCP 状态与接入信息。 */
   | { kind: 'mcp-status' }
-  /** `mcp on|off|http on|http off|port <n|auto>`: 变更对外开放 Kettu 内置 MCP 配置。 */
+  /** `mcp on|off|http on|http off|port <n|auto>`: 变更对外开放 Tutti 内置 MCP 配置。 */
   | { kind: 'mcp-set'; patch: Partial<ExternalMcpSettings> }
   /** `mcp rotate-token`: 轮换本地 HTTP 端点的独立 Bearer Token。 */
   | { kind: 'mcp-rotate-token' }
@@ -126,7 +126,7 @@ export type Command =
 
 export const HELP = `Usage: kettu <command>
 
-Runs Kettu's hosts on this computer, for Kettu's clients to connect to.
+Runs Tutti's hosts on this computer, for Tutti's clients to connect to.
 
 Commands:
   run                          Run the daemon in the foreground
@@ -136,9 +136,9 @@ Commands:
   devices                      List the devices paired with this computer
   devices remove <id>          Remove a paired device and close its sessions
   hosts                        List the remote hosts this computer connects to
-  hosts discover               List online hosts of your Kettu account you can pair with
+  hosts discover               List online hosts of your Tutti account you can pair with
   hosts add <link|code>        Pair with a remote host using a pairing link or 8-character code
-  hosts pair <relay-id>        Pair with a discovered host of your Kettu account
+  hosts pair <relay-id>        Pair with a discovered host of your Tutti account
   hosts ssh <user@host[:port]> Add a remote machine over SSH
   hosts remove <id>            Remove a paired remote host and disconnect it
   pair [--link] [--yes]        Add a device: QR code, 8-character code, link, or live account approval
@@ -159,26 +159,26 @@ Commands:
   terminal off                 Stop it; devices' terminals close but keep running here
   relay status                 Say which relays devices reach this computer through
   relay use <link>             Check your own relay from the link it printed, then enable it
-  relay kettu [on|off]         Enable or disable the official Kettu relay
+  relay kettu [on|off]         Enable or disable the official Tutti relay
   relay own [on|off]           Enable or disable your own saved relay
-  relay off                    Turn off both the Kettu relay and your own relay
+  relay off                    Turn off both the Tutti relay and your own relay
   service install              Run the daemon as a service that starts with the computer
   service uninstall            Stop the service and remove it
   update [--force|-y]          Update to the latest release, and restart the service with it
-  login [--no-qr]              Sign in to a Kettu account, confirmed in a browser on any device
+  login [--no-qr]              Sign in to a Tutti account, confirmed in a browser on any device
   marketplace-login            Sign in to the public Marketplace on a workspace daemon
   marketplace-logout           End the public Marketplace sign-in on a workspace daemon
-  logout                       Sign out of the Kettu account
+  logout                       Sign out of the Tutti account
   report                       Save a problem report: the logs and settings, in a zip, and
-                               submit it to Kettu when signed in, for an id to put in an issue
+                               submit it to Tutti when signed in, for an id to put in an issue
   logs                         Show the logs, filtered by the options below
   verbose on                   Turn on detailed records for 24 hours; they hold prompts and code
   verbose off                  Turn detailed records off
-  ssh-setup [<request>]        Run by Kettu's desktop app when it adds this computer over SSH
-  mcp connect <server>         Connect an MCP client that speaks stdio to a server Kettu runs
-                               (pass "kettu" to connect to Kettu's own built-in MCP server)
-  mcp [status]                 Show external Kettu MCP status, stdio command, HTTP URL and token
-  mcp on|off                   Enable or disable Kettu's built-in MCP for external local agents
+  ssh-setup [<request>]        Run by Tutti's desktop app when it adds this computer over SSH
+  mcp connect <server>         Connect an MCP client that speaks stdio to a server Tutti runs
+                               (pass "kettu" to connect to Tutti's own built-in MCP server)
+  mcp [status]                 Show external Tutti MCP status, stdio command, HTTP URL and token
+  mcp on|off                   Enable or disable Tutti's built-in MCP for external local agents
   mcp http on|off              Enable or disable the local Streamable HTTP MCP endpoint
   mcp port <port|auto>         Set the local HTTP MCP port (1024-65535, or auto for random)
   mcp rotate-token             Rotate the bearer token for the local HTTP MCP endpoint
@@ -217,7 +217,7 @@ Options:
                                dumps, comma-separated; messages, verbose and dumps may hold
                                prompts, code and keys
   -o, --output <file>          kettu report: where to save the zip
-  --submit                     kettu report: submit it to Kettu too, without asking
+  --submit                     kettu report: submit it to Tutti too, without asking
   --process <name>             kettu logs: one process's records, such as daemon or agent-host
   --level <level>              kettu logs: this level and above: debug, info, warn or error
   --op <id>                    kettu logs: one action's records
@@ -806,7 +806,7 @@ function parseHosts(rest: string[]): Command {
     if (shortCode) {
       return { kind: 'hosts-add-code', code: shortCode }
     }
-    return { kind: 'usage', message: 'That is not a valid Kettu pairing link or 8-character code' }
+    return { kind: 'usage', message: 'That is not a valid Tutti pairing link or 8-character code' }
   }
   if (action === 'pair') {
     if (value === undefined) return { kind: 'usage', message: "Name the host's relay id to pair" }

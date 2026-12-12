@@ -56,7 +56,7 @@ export function BrowserFindBar({
 
   // Subscribe to Electron's found-in-page updates and main-initiated close (e.g. Escape in page).
   useEffect(() => {
-    return window.kettu.browser.onFindResult((result) => {
+    return window.tutti.browser.onFindResult((result) => {
       if (result.sessionId !== sessionId) return
       if (tabId && result.tabId !== tabId) return
       if (result.closed) {
@@ -106,10 +106,10 @@ export function BrowserFindBar({
     if (query.length === 0) {
       activeRequestId.current = 0
       pendingResults.current.clear()
-      void window.kettu.browser.stopFind(sessionId).catch(() => {})
+      void window.tutti.browser.stopFind(sessionId).catch(() => {})
       return
     }
-    void window.kettu.browser
+    void window.tutti.browser
       .find(sessionId, query, { forward: true, findNext: false, matchCase })
       .then((requestId) => {
         if (!live || seq !== searchSeq.current) return
@@ -128,7 +128,7 @@ export function BrowserFindBar({
     () => () => {
       activeRequestId.current = 0
       pendingResults.current.clear()
-      void window.kettu.browser.stopFind(sessionId).catch(() => {})
+      void window.tutti.browser.stopFind(sessionId).catch(() => {})
     },
     [sessionId],
   )
@@ -136,7 +136,7 @@ export function BrowserFindBar({
   const step = (forward: boolean): void => {
     if (query.length === 0) return
     const seq = ++searchSeq.current
-    void window.kettu.browser
+    void window.tutti.browser
       .find(sessionId, query, { forward, findNext: true, matchCase })
       .then((requestId) => {
         if (seq !== searchSeq.current) return
@@ -149,10 +149,10 @@ export function BrowserFindBar({
     searchSeq.current += 1
     activeRequestId.current = 0
     pendingResults.current.clear()
-    void window.kettu.browser.stopFind(sessionId).catch(() => {})
+    void window.tutti.browser.stopFind(sessionId).catch(() => {})
     onClose()
     requestAnimationFrame(() => {
-      void window.kettu.browser.focusPage(sessionId).catch(() => {})
+      void window.tutti.browser.focusPage(sessionId).catch(() => {})
     })
   }
 

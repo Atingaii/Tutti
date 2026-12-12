@@ -21,7 +21,7 @@ export function ModeSwitch({
   const label = (icon: typeof FlowIcon, text: string) => (
     <span className="flex items-center gap-1.25">
       <Glyph icon={icon} size={14} />
-      <span className="kettu-mode-switch__label">{text}</span>
+      <span className="tutti-mode-switch__label">{text}</span>
     </span>
   )
   return (
@@ -45,7 +45,7 @@ export function ModeSwitch({
         },
       ]}
       tooltipSide="bottom"
-      className="kettu-mode-switch mr-0.5 grid shrink-0 grid-cols-2 items-center data-[variant=segmented]:rounded-full"
+      className="tutti-mode-switch mr-0.5 grid shrink-0 grid-cols-2 items-center data-[variant=segmented]:rounded-full"
       itemClassName="flex h-6 items-center justify-center rounded-full px-2.5 leading-none"
       thumbClassName={() => 'rounded-full'}
     />

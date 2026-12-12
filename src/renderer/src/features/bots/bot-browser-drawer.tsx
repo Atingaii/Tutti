@@ -110,7 +110,7 @@ export function BotBrowserDrawer({
         current.tabs.length <= 1 &&
         activeBrowserControl(current)?.kind === 'you'
       if (closingLastTakenOver) markTakenOverBrowserTabClosing(sessionId)
-      void window.kettu.browser
+      void window.tutti.browser
         .closeTab(sessionId, tabId)
         .catch((error: unknown) => console.error('Could not close browser tab', error))
     },
@@ -118,7 +118,7 @@ export function BotBrowserDrawer({
   )
 
   const openNewTab = useCallback(() => {
-    void window.kettu.browser
+    void window.tutti.browser
       .newTab(sessionId)
       .catch((error: unknown) => console.error('Could not open browser tab', error))
   }, [sessionId])
@@ -246,7 +246,7 @@ export function BotBrowserDrawer({
                       aria-selected={selected}
                       className="kbp-browser__tab-btn"
                       title={tab.url ? `${label}\n${tab.url}` : label}
-                      onClick={() => void window.kettu.browser.selectTab(sessionId, tab.id)}
+                      onClick={() => void window.tutti.browser.selectTab(sessionId, tab.id)}
                     >
                       <SiteMark url={tab.url} />
                       <span className="kbp-browser__tab-label">{label}</span>

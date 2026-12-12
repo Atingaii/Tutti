@@ -12,7 +12,7 @@ const WEBP_BYTES = Buffer.from('RIFF\x24\x00\x00\x00WEBPVP8 ', 'latin1')
 const dirs: string[] = []
 
 async function tempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-codex-gen-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-codex-gen-'))
   dirs.push(dir)
   return dir
 }

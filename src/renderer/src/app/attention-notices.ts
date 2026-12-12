@@ -155,5 +155,5 @@ function titleOf(notice: AttentionNotice): string {
 
 /** Shows the turns main or the host sends this window while it is in front. */
 export function useAttentionNotices(): void {
-  useEffect(() => window.kettu.app.onAttention(noticeOf), [])
+  useEffect(() => window.tutti.app.onAttention(noticeOf), [])
 }

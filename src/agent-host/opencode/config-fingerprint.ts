@@ -1,4 +1,4 @@
-// Fast, metadata-only fingerprinting for OpenCode's user and project configuration files so Kettu
+// Fast, metadata-only fingerprinting for OpenCode's user and project configuration files so Tutti
 // detects newly added providers or models without reading or logging file contents.
 
 import { createHash } from 'node:crypto'

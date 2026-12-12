@@ -10,8 +10,8 @@ export function useIslandState(): IslandState {
   const [state, setState] = useState<IslandState>({ state: 'off' })
   useEffect(() => {
     let live = true
-    const stop = window.kettu.island.onChanged(setState)
-    void window.kettu.island.status().then((next) => {
+    const stop = window.tutti.island.onChanged(setState)
+    void window.tutti.island.status().then((next) => {
       if (live) setState(next)
     })
     return () => {
@@ -33,12 +33,12 @@ export function useDynamicIslandPlugin(): {
     let live = true
     const pick = (list: NativePluginRecord[]): NativePluginRecord | null =>
       list.find((item) => item.id === DYNAMIC_ISLAND_PLUGIN_ID) ?? null
-    const stop = window.kettu.nativePlugins.onChanged((snapshot) => {
+    const stop = window.tutti.nativePlugins.onChanged((snapshot) => {
       if (!live) return
       setPlugin(pick(snapshot.plugins))
       setLoaded(true)
     })
-    void window.kettu.nativePlugins
+    void window.tutti.nativePlugins
       .list()
       .then((list) => {
         if (!live) return

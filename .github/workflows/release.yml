@@ -413,7 +413,7 @@ jobs:
           draft="$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)"
           if [ -z "$draft" ]; then
             gh release create "$tag" release/* --draft --target "$GITHUB_SHA" \
-              --title "Kettu $VERSION" --notes "$NOTES"
+              --title "Tutti $VERSION" --notes "$NOTES"
           elif [ "$draft" = true ]; then
             gh release edit "$tag" --target "$GITHUB_SHA" --notes "$NOTES"
             gh release upload "$tag" release/* --clobber

@@ -128,7 +128,7 @@ describe('dispatchRemoteBotSession', () => {
       expect(res.ok).toBe(false)
       if (!res.ok) {
         expect(res.code).toBe('failed')
-        expect(res.message).toMatch(/upgrade kettu/i)
+        expect(res.message).toMatch(/upgrade Tutti/i)
         expect(res.message).toContain('Linux Build Box')
       }
     }
@@ -157,7 +157,7 @@ describe('dispatchRemoteBotSession', () => {
     expect(res.ok).toBe(false)
     if (!res.ok) {
       expect(res.code).toBe('failed')
-      expect(res.message).toMatch(/upgrade kettu/i)
+      expect(res.message).toMatch(/upgrade Tutti/i)
     }
   })
 
@@ -336,7 +336,7 @@ describe('dispatchRemoteBotSession', () => {
       }),
     )
 
-    // 远端抛出 tooManyRepos 时，应保留原始可选仓库报错，不能被误包成 "Upgrade Kettu" 提示。
+    // 远端抛出 tooManyRepos 时，应保留原始可选仓库报错，不能被误包成 "Upgrade Tutti" 提示。
     const tooManyMsg =
       'Select which repositories to include in this worktree (12 Git repositories found). Pass `repositories` to `start_session`.'
     const failHost = vi.fn(async () => {
@@ -354,7 +354,7 @@ describe('dispatchRemoteBotSession', () => {
     expect(errRes.ok).toBe(false)
     if (!errRes.ok) {
       expect(errRes.message).toContain('repositories')
-      expect(errRes.message).not.toContain('Upgrade Kettu')
+      expect(errRes.message).not.toContain('Upgrade Tutti')
     }
   })
 })

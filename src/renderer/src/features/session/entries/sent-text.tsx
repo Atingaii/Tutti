@@ -148,7 +148,7 @@ function UserQuoteBlock({ text }: { text: string }) {
 
 /**
  * Renders a sent user message synchronously without running the Markdown pipeline: plain text is
- * preserved verbatim with Kettu chips (`/command`, `/skill`, `@mentions`, and links), explicit
+ * preserved verbatim with Tutti chips (`/command`, `/skill`, `@mentions`, and links), explicit
  * fenced code blocks become monospace code cards, and standalone `> ` quote blocks render as quiet
  * left-ruled quote blocks.
  */

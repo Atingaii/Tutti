@@ -1,4 +1,4 @@
-// JSON-RPC 2.0 between Kettu and `codex app-server`, one message per line. Codex sends its own
+// JSON-RPC 2.0 between Tutti and `codex app-server`, one message per line. Codex sends its own
 // messages without the `jsonrpc` field; both forms are read.
 
 import { Readable, Writable } from 'node:stream'
@@ -199,7 +199,7 @@ export class RpcPeer {
 }
 
 export function methodNotFound(method: string): RpcError {
-  return new RpcError(METHOD_NOT_FOUND, `Kettu does not handle ${method}`)
+  return new RpcError(METHOD_NOT_FOUND, `Tutti does not handle ${method}`)
 }
 
 /** A request of the agent's app-server. */

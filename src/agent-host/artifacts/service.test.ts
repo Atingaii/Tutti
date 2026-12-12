@@ -55,8 +55,8 @@ describe('the servers a session attaches with', () => {
     for (const server of servers) expect(server.secret).toBe(true)
   })
 
-  // Allowed tools run without asking the user, so none may reach past Kettu's own data.
-  it("allow without asking only Kettu's safe read-only, thread, memory, session, workflow, Marketplace and settings tools, and gate reversible edits to Auto mode", async () => {
+  // Allowed tools run without asking the user, so none may reach past Tutti's own data.
+  it("allow without asking only Tutti's safe read-only, thread, memory, session, workflow, Marketplace and settings tools, and gate reversible edits to Auto mode", async () => {
     const service = await started()
     const process = { closed: new Promise<void>(() => {}) } as AgentProcess
     const expected = [
@@ -70,7 +70,7 @@ describe('the servers a session attaches with', () => {
       'read_artifact_type',
       'read_comments',
       'read_artifact_data',
-      // A terminal of the user's asks them in Kettu's own card before these reach it.
+      // A terminal of the user's asks them in Tutti's own card before these reach it.
       'terminal_list',
       'terminal_read',
       'terminal_wait',
@@ -81,7 +81,7 @@ describe('the servers a session attaches with', () => {
       'browser_wait_for',
       'browser_console_messages',
       'browser_network_requests',
-      // Uploading local files always asks the user in Kettu's own mandatory security card.
+      // Uploading local files always asks the user in Tutti's own mandatory security card.
       'browser_upload_file',
       'device_list',
       'device_snapshot',
@@ -114,26 +114,26 @@ describe('the servers a session attaches with', () => {
       'pick_step_agents',
       'marketplace_check',
       'marketplace_mine',
-      // Publishing, unlisting and deleting private listings ask the user in Kettu's own card before anything leaves.
+      // Publishing, unlisting and deleting private listings ask the user in Tutti's own card before anything leaves.
       'marketplace_publish',
       'marketplace_unlist',
       'marketplace_delete',
       'find_settings',
       'open_settings',
       'change_settings',
-      // Every change of a Routine asks the user in Kettu's own card, in every mode.
+      // Every change of a Routine asks the user in Tutti's own card, in every mode.
       'list_routines',
       'create_routine',
       'update_routine',
       'delete_routine',
       'run_routine',
-      // Adding and switching an MCP server ask the user in Kettu's own card, in every mode.
+      // Adding and switching an MCP server ask the user in Tutti's own card, in every mode.
       'list_mcp_servers',
       'read_mcp_server',
       'check_mcp_server',
       'add_mcp_server',
       'switch_mcp_servers',
-      // Every change of a Bot asks the user in Kettu's own card, in every mode.
+      // Every change of a Bot asks the user in Tutti's own card, in every mode.
       'list_bots',
       'request_bot_target_access',
       'register_project',
@@ -147,11 +147,11 @@ describe('the servers a session attaches with', () => {
       'delete_bot',
       // Declarative inline GenUI cards are pure safe UI and never execute arbitrary code.
       'render_ui',
-      // Decision cards always wait for the user's explicit choice in Kettu.
+      // Decision cards always wait for the user's explicit choice in Tutti.
       'request_decision',
-      // File access requests wait for the user's explicit choice in Kettu.
+      // File access requests wait for the user's explicit choice in Tutti.
       'request_file_access',
-      // Managed SSH tools gate access and commands through Kettu's own approval cards.
+      // Managed SSH tools gate access and commands through Tutti's own approval cards.
       'ssh_list_servers',
       'ssh_request_access',
       'ssh_read_file',
@@ -324,7 +324,7 @@ describe("the service's instructions", () => {
 
 describe('what an agent reads before it searches its tools', () => {
   // Claude Code and Codex put a server's prompt into their own instructions.
-  it("is Kettu's guide and the plan paragraph in the server's prompt", async () => {
+  it("is Tutti's guide and the plan paragraph in the server's prompt", async () => {
     const service = await everythingOn()
     const [server] = service.servers('s1', '/repo')
     const prompt = server?.type === 'http' ? server.prompt : undefined
@@ -544,8 +544,8 @@ describe('the next-message tool', () => {
 })
 
 describe('the Marketplace tools', () => {
-  // Publishing needs the host's Kettu account, so agents see the tools only while it is in use.
-  it('are listed only while the host is signed in with Kettu’s services on', () => {
+  // Publishing needs the host's Tutti account, so agents see the tools only while it is in use.
+  it('are listed only while the host is signed in with Tutti’s services on', () => {
     const signedIn = { current: false }
     const market = {
       get on() {
@@ -655,7 +655,7 @@ describe('an agent given the tiered list', () => {
     }
     const unknown = await viaTiered(service, { tool: 'no_such_tool', arguments: {} })
     expect(unknown.isError).toBe(true)
-    expect(texts(unknown)).toContain('no_such_tool is not a Kettu tool this session can use')
+    expect(texts(unknown)).toContain('no_such_tool is not a Tutti tool this session can use')
   })
 
   it('lets only a tiered entry run the gateway without the agent asking', async () => {
@@ -768,7 +768,7 @@ describe('an agent that drops tools past a budget of its own', () => {
     for (const tool of ['report_step', 'no_such_tool', GATEWAY_TOOL]) {
       const result = await viaGateway(service, { tool, arguments: {} })
       expect(result.isError).toBe(true)
-      expect(texts(result)).toContain(`${tool} is not a Kettu tool this session can use`)
+      expect(texts(result)).toContain(`${tool} is not a Tutti tool this session can use`)
     }
     const odd = await viaGateway(service, { tool: 'list_agents', arguments: [] })
     expect(odd.isError).toBe(true)
@@ -1090,7 +1090,7 @@ describe("a terminal's bridge", () => {
     expect(upgrades).toEqual([])
   })
 
-  it("never reaches Kettu's own tools with that key", async () => {
+  it("never reaches Tutti's own tools with that key", async () => {
     const { service } = await terminalService(() => null)
     const answer = await fetch(service.url!, {
       method: 'POST',
@@ -1100,7 +1100,7 @@ describe("a terminal's bridge", () => {
     expect(answer.status).toBe(401)
   })
 
-  it("answers with no tools inside Kettu's sessions and while the takeover is off", async () => {
+  it("answers with no tools inside Tutti's sessions and while the takeover is off", async () => {
     const caller = { key: 'k', sessionId: null, folder: '/', servers: new Set(['github']) }
     const { service, upgrades } = await terminalService((agent) =>
       agent === 'claude-code' ? caller : null,
@@ -1784,7 +1784,7 @@ describe('workflow step report_step exposure across FolderGrant, gateway/tiered,
         },
       )
       expect(userBlockedGateway.result?.isError).toBe(true)
-      expect(texts(userBlockedGateway.result!)).toContain('not a Kettu tool this session can use')
+      expect(texts(userBlockedGateway.result!)).toContain('not a Tutti tool this session can use')
 
       const stepBlockedTerminal = await postJsonRpc<CallToolResult>(
         stepSrv.url,
@@ -2261,7 +2261,7 @@ describe('browser_targets 与 browser_select_target 工具目录、审批门禁�
           return {
             error: {
               code: 'not_allowed' as const,
-              message: 'Isolated Bot work sessions are restricted to Kettu built-in browser.',
+              message: 'Isolated Bot work sessions are restricted to Tutti built-in browser.',
             },
           }
         }

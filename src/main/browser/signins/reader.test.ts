@@ -53,8 +53,8 @@ function chromeRoot(): string {
 }
 
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), 'kettu-signins-home-'))
-  tmp = mkdtempSync(join(tmpdir(), 'kettu-signins-tmp-'))
+  home = mkdtempSync(join(tmpdir(), 'tutti-signins-home-'))
+  tmp = mkdtempSync(join(tmpdir(), 'tutti-signins-tmp-'))
 })
 
 afterEach(() => {

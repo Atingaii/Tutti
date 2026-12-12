@@ -1,4 +1,4 @@
-// A plugin's view drawn with Kettu's own parts, in the desktop app and in the web client alike.
+// A plugin's view drawn with Tutti's own parts, in the desktop app and in the web client alike.
 // The plugin's script only gives data, which the host checks; nothing here runs plugin code, and
 // a view that fails shows its own error without touching the window around it.
 

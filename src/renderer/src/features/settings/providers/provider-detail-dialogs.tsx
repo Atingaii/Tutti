@@ -148,17 +148,17 @@ export function SyncModelsDialog({
             : t('providers.detail.testing')}
         </SettingsDialogHeader>
         <SettingsDialogBody>
-          {loading && !preview && <p className="kettu-sd__hint">{t('providers.detail.testing')}</p>}
+          {loading && !preview && <p className="tutti-sd__hint">{t('providers.detail.testing')}</p>}
           <ControlError error={loadError ?? error} wrap />
 
           {preview && preview.added.length > 0 && (
             <>
-              <p className="kettu-sd__label">
+              <p className="tutti-sd__label">
                 {t('providers.sync.addedGroup', { count: preview.added.length })}
               </p>
-              <div className="kettu-sd__list kmp-picks">
+              <div className="tutti-sd__list kmp-picks">
                 {preview.added.map((item) => (
-                  <label key={item.id} className="kettu-sd__row kmp-pick">
+                  <label key={item.id} className="tutti-sd__row kmp-pick">
                     <Checkbox
                       checked={addChecked.includes(item.id)}
                       onCheckedChange={(next) =>
@@ -184,12 +184,12 @@ export function SyncModelsDialog({
 
           {preview && preview.missing.length > 0 && (
             <>
-              <p className="kettu-sd__label kmp-gap">
+              <p className="tutti-sd__label kmp-gap">
                 {t('providers.sync.removedGroup', { count: preview.missing.length })}
               </p>
-              <div className="kettu-sd__list kmp-picks">
+              <div className="tutti-sd__list kmp-picks">
                 {preview.missing.map((modelId) => (
-                  <label key={modelId} className="kettu-sd__row kmp-pick">
+                  <label key={modelId} className="tutti-sd__row kmp-pick">
                     <Checkbox
                       checked={removeChecked.includes(modelId)}
                       onCheckedChange={(next) =>
@@ -208,7 +208,7 @@ export function SyncModelsDialog({
           )}
 
           {preview && preview.unchanged.length > 0 && (
-            <p className="kettu-sd__hint kmp-gap">
+            <p className="tutti-sd__hint kmp-gap">
               {t('providers.sync.unchanged', {
                 count: preview.unchanged.length,
                 models: formatNameList(preview.unchanged),
@@ -218,7 +218,7 @@ export function SyncModelsDialog({
         </SettingsDialogBody>
         <SettingsDialogFooter
           start={
-            <span role="status" className="kettu-sd__status">
+            <span role="status" className="tutti-sd__status">
               {t('providers.sync.noCost')}
             </span>
           }

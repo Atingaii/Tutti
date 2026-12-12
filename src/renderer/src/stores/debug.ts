@@ -15,6 +15,6 @@ export function confirmDebugRestart(open = true): void {
 }
 
 export async function initDebug(): Promise<void> {
-  window.kettu.debug.onChanged((status) => useDebugStore.setState({ status }))
-  useDebugStore.setState({ status: await window.kettu.debug.get() })
+  window.tutti.debug.onChanged((status) => useDebugStore.setState({ status }))
+  useDebugStore.setState({ status: await window.tutti.debug.get() })
 }

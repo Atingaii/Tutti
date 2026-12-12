@@ -402,8 +402,8 @@
    band they sit in, which leaves the band and the controls the same shade. */
 :root[data-client='desktop']:not([data-platform='darwin'])
   :is(
-    .kettu-settings-scrim,
-    .kettu-search-scrim,
+    .tutti-settings-scrim,
+    .tutti-search-scrim,
     [data-slot='dialog-overlay'],
     [data-slot='alert-dialog-overlay']
   ) {
@@ -460,7 +460,7 @@
   animation: attention-pulse var(--duration-slower) var(--ease-out-quart) 1;
 }
 
-/* The launch cover's fox breathes while Kettu starts: firmer and a little larger, then back. */
+/* The launch cover's fox breathes while Tutti starts: firmer and a little larger, then back. */
 @keyframes breathe {
   0%,
   100% {
@@ -496,11 +496,11 @@
 }
 
 /* 侧栏更新卡片不确定进度条的扫光轨道与滑块：隔离合成层并以 20fps 步进限帧，避免高刷屏整窗重绘。 */
-.kettu-update-sheen-track {
+.tutti-update-sheen-track {
   contain: layout paint style;
   isolation: isolate;
 }
-.kettu-update-sheen {
+.tutti-update-sheen {
   animation: sheen 1.4s steps(28, end) infinite;
   will-change: transform;
 }
@@ -539,7 +539,7 @@ span[data-slot='spinner'] {
     transform: scale(0.4) rotate(-90deg);
   }
 }
-.kettu-ring-in > svg {
+.tutti-ring-in > svg {
   animation: ring-in var(--duration-morph) var(--ease-out-quart) both;
 }
 
@@ -570,16 +570,16 @@ span[data-slot='spinner'] {
   .animate-attention,
   .animate-breathe,
   .shimmer,
-  .kettu-update-sheen,
+  .tutti-update-sheen,
   [data-caret],
   [data-sd-animate],
   [data-sd-animate-marker]::marker {
     animation: none !important;
   }
-  .kettu-update-sheen {
+  .tutti-update-sheen {
     opacity: 0.4;
   }
-  .kettu-update-sheen > span {
+  .tutti-update-sheen > span {
     width: 100%;
   }
   /* The jump button's dots hold their frame and change at once; it neither nudges nor shakes. */
@@ -589,7 +589,7 @@ span[data-slot='spinner'] {
   }
   [data-jump],
   [data-jump-dots],
-  .kettu-ring-in > svg {
+  .tutti-ring-in > svg {
     animation: none !important;
   }
   [data-slot='collapsible-content'] {
@@ -617,7 +617,7 @@ span[data-slot='spinner'] {
   & .animate-attention,
   & .animate-breathe,
   & .shimmer,
-  & .kettu-update-sheen,
+  & .tutti-update-sheen,
   & [data-caret],
   & [data-sd-animate],
   & [data-sd-animate-marker]::marker,
@@ -644,10 +644,10 @@ span[data-slot='spinner'] {
   & .ui-shm-text__glint {
     display: none !important;
   }
-  & .kettu-update-sheen {
+  & .tutti-update-sheen {
     opacity: 0.4;
   }
-  & .kettu-update-sheen > span {
+  & .tutti-update-sheen > span {
     width: 100%;
   }
   & [data-jump-dots] circle {
@@ -656,7 +656,7 @@ span[data-slot='spinner'] {
   }
   & [data-jump],
   & [data-jump-dots],
-  & .kettu-ring-in > svg {
+  & .tutti-ring-in > svg {
     animation: none !important;
   }
   & [data-slot='collapsible-content'] {
@@ -677,7 +677,7 @@ span[data-slot='spinner'] {
   & .animate-attention,
   & .animate-breathe,
   & .shimmer,
-  & .kettu-update-sheen,
+  & .tutti-update-sheen,
   & [data-caret],
   & [data-jump-dots] circle,
   & .ks-status__glint,
@@ -718,9 +718,9 @@ span[data-slot='spinner'] {
   & .ui-shm-text__glint,
   & .ui-shm-text__glint::after,
   & .ui-shm-text__glint > span,
-  & .kettu-host-mark__dot[data-state='connecting'],
-  & .kettu-limit__wave-front,
-  & .kettu-limit__wave-back,
+  & .tutti-host-mark__dot[data-state='connecting'],
+  & .tutti-limit__wave-front,
+  & .tutti-limit__wave-back,
   & .ctl-light__spin,
   & .kp-spin,
   & .kp-load::after,

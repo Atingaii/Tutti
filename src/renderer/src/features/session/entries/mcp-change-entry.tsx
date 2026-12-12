@@ -41,7 +41,7 @@ import { useSessionHost } from './session-host'
 import { useAnswering } from './use-answering'
 
 /**
- * An agent's addition of an MCP server to Kettu's library, or its switches of library servers:
+ * An agent's addition of an MCP server to Tutti's library, or its switches of library servers:
  * the card while it waits for the user, shaped and answered like a settings change, then one
  * muted line of what came of it.
  */

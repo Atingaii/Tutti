@@ -35,7 +35,7 @@ export function useNarrowWindow(): boolean {
 export const PHONE_WINDOW = '(max-width: 719px)'
 
 function isWebClient(): boolean {
-  return typeof window !== 'undefined' && window.kettu?.client === 'web'
+  return typeof window !== 'undefined' && window.tutti?.client === 'web'
 }
 
 /** Whether the web client is at a phone's width now, for code outside rendering. */

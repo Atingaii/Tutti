@@ -134,7 +134,7 @@ describe('global search helpers (#3519)', () => {
       const haystack = buildTaskSearchHaystack({
         title: 'Ship v2 release notes',
         workflowName: 'Release Pipeline',
-        project: 'Kettu',
+        project: 'Tutti',
         host: 'Build Box',
         branch: 'release/v2',
       })
@@ -146,7 +146,7 @@ describe('global search helpers (#3519)', () => {
       }
 
       expect(filterSearchEntries([entry], queryWords('release notes'))).toHaveLength(1)
-      expect(filterSearchEntries([entry], queryWords('kettu pipeline'))).toHaveLength(1)
+      expect(filterSearchEntries([entry], queryWords('tutti pipeline'))).toHaveLength(1)
       expect(filterSearchEntries([entry], queryWords('release/v2'))).toHaveLength(1)
       expect(filterSearchEntries([entry], queryWords('build box'))).toHaveLength(1)
     })

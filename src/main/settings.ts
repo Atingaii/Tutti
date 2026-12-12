@@ -42,7 +42,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** Reads only Kettu's indexes; a failed read must never erase evidence of an agent's use. */
+/** Reads only Tutti's indexes; a failed read must never erase evidence of an agent's use. */
 async function migrateAgentRegistration(
   settings: SettingsFile,
   userDataPath: string,
@@ -134,7 +134,7 @@ export class SettingsStore {
     if (!recorded) {
       loaded.settings.initialSetup = { done: true }
     }
-    // Likewise a file from before the onboarding belongs to someone who already uses Kettu.
+    // Likewise a file from before the onboarding belongs to someone who already uses Tutti.
     if (!(read.kind === 'ok' && isRecord(read.value) && 'onboarding' in read.value)) {
       loaded.settings.onboarding = { done: true, step: 'welcome' }
     }

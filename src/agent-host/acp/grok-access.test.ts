@@ -463,7 +463,7 @@ describe('AcpConnection 对 Grok 权限模式的托管', () => {
       auto_mode: false,
     })
 
-    // 切换模型时 Grok 响应只带 model 与 reasoning_effort，Kettu 须继续保留 bypassPermissions。
+    // 切换模型时 Grok 响应只带 model 与 reasoning_effort，Tutti 须继续保留 bypassPermissions。
     const modelCfg = await mock.connection.setConfigOption(s1.sessionId, 'model', 'grok-4.7')
     t1.setConfig(modelCfg)
     expect(mock.setConfigs).toEqual([

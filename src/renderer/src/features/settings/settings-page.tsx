@@ -125,7 +125,7 @@ function SettingsStyles() {
 /**
  * The modal's content, for whatever holds it: the section list and the shown section. It reads
  * and changes the view store itself, and its close button closes Settings. The element holding it
- * carries `ui-as kettu-settings`, which give it the box and the shell's variables.
+ * carries `ui-as tutti-settings`, which give it the box and the shell's variables.
  */
 export function SettingsContent({ titleId }: { titleId?: string }) {
   const cloudOff = useCloudOff()
@@ -366,10 +366,10 @@ function SettingsLayout({
       <nav
         aria-label={t('page.sections')}
         data-phone-view={phoneView}
-        className="kettu-settings__nav"
+        className="tutti-settings__nav"
       >
-        <div className="kettu-settings__head">
-          <h2 id={titleId} className="kettu-settings__title">
+        <div className="tutti-settings__head">
+          <h2 id={titleId} className="tutti-settings__title">
             {t('page.title')}
           </h2>
           {phone && (
@@ -384,9 +384,9 @@ function SettingsLayout({
           )}
         </div>
         <SettingsSearch value={query} onChange={setQuery} inputRef={search} />
-        <div className="kettu-settings__list">
+        <div className="tutti-settings__list">
           {groups.map((group, i) => (
-            <div key={i} className="kettu-settings__group">
+            <div key={i} className="tutti-settings__group">
               {picker && i === 1 && <HostPicker hostId={scope.hostId} />}
               {group.map((section) => {
                 const count = hits.find((h) => h.id === section.id)?.rows.length ?? 0
@@ -405,9 +405,9 @@ function SettingsLayout({
           ))}
         </div>
       </nav>
-      <div ref={scroller} data-phone-view={phoneView} className="kettu-settings__page">
+      <div ref={scroller} data-phone-view={phoneView} className="tutti-settings__page">
         {phone && phoneView === 'page' ? (
-          <div className="kettu-settings__bar">
+          <div className="tutti-settings__bar">
             {/* Back to the list of sections, or from an item's page to its section, whose own way
                 back above its title the bar takes the place of. */}
             <button type="button" onClick={settingsBack} className="k-back">
@@ -427,7 +427,7 @@ function SettingsLayout({
           !phone && (
             <button
               type="button"
-              className="ui-as-icon-btn kettu-settings__close"
+              className="ui-as-icon-btn tutti-settings__close"
               aria-label={t('page.close')}
               onClick={closeSettings}
             >
@@ -444,7 +444,7 @@ function SettingsLayout({
                   (searching ? 'results' : item ? `${page.id}/${item}` : page.id) +
                   (hostPage ? `@${scope.hostId ?? ''}` : '')
                 }
-                className="ui-as-page ui-sg ui-ss ui-sm ui-spf kettu-settings__body"
+                className="ui-as-page ui-sg ui-ss ui-sm ui-spf tutti-settings__body"
                 data-section={!searching && !item ? page.id : undefined}
               >
                 {workspacePage && <HostPicker hostId={scope.hostId} />}
@@ -525,7 +525,7 @@ function SettingsSearch({
 }) {
   const { t } = useTranslation('settings')
   return (
-    <label className="kettu-settings__search">
+    <label className="tutti-settings__search">
       <Icon icon={Search01Icon} size={14} />
       <input
         ref={inputRef}
@@ -545,7 +545,7 @@ function SettingsSearch({
         <button
           type="button"
           aria-label={t('page.clearSearch')}
-          className="kettu-settings__clear"
+          className="tutti-settings__clear"
           onClick={() => {
             onChange('')
             inputRef.current?.focus()
@@ -589,7 +589,7 @@ function NavRow({
           role="img"
           aria-label={section.mark}
           title={section.mark}
-          className="kettu-settings__dot"
+          className="tutti-settings__dot"
         />
       )}
       {count !== null && (

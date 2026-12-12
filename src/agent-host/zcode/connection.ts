@@ -58,7 +58,7 @@ const MIME_EXTENSIONS: Readonly<Record<string, string>> = {
 }
 
 interface SessionState {
-  /** Kettu 侧跟踪该会话的句柄 ID（首轮前为临时 ID，首轮后绑定 ZCode 返回的真实 sessionId）。 */
+  /** Tutti 侧跟踪该会话的句柄 ID（首轮前为临时 ID，首轮后绑定 ZCode 返回的真实 sessionId）。 */
   id: string
   /** ZCode 后端持久化的真实 sessionId，供后续回合通过 `--resume` 续聊。 */
   remoteSessionId: string | null
@@ -97,7 +97,7 @@ function modeConfigOption(current: ZCodeMode): ConfigOption {
   }
 }
 
-/** 将 Kettu PromptBlock 列表序列化为 ZCode `--prompt` 文本与临时图片附件。 */
+/** 将 Tutti PromptBlock 列表序列化为 ZCode `--prompt` 文本与临时图片附件。 */
 async function materializePrompt(
   blocks: readonly PromptBlock[],
 ): Promise<{ text: string; attachFiles: string[]; cleanup: () => Promise<void> }> {
@@ -147,7 +147,7 @@ async function materializePrompt(
   }
 }
 
-/** 基于 `zcode` 独立 CLI 的 Kettu Hosted AgentConnection 实现。 */
+/** 基于 `zcode` 独立 CLI 的 Tutti Hosted AgentConnection 实现。 */
 export class ZCodeConnection implements AgentConnection {
   readonly closed: Promise<void>
   readonly hiddenSessions = false

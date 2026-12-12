@@ -9,7 +9,7 @@ import type { ImportProviderPayload, ProviderLibraryPort } from './port'
 const tempDirs: string[] = []
 
 async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-migration-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-migration-'))
   tempDirs.push(dir)
   return dir
 }

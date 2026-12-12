@@ -1,5 +1,5 @@
-// A relay the owner runs on a server of their own, in place of the Kettu relay. A host signs in to
-// it with the relay's access key where the Kettu relay takes the account's token, and devices
+// A relay the owner runs on a server of their own, in place of the Tutti relay. A host signs in to
+// it with the relay's access key where the Tutti relay takes the account's token, and devices
 // connect to it with no token at all: the host still decides inside the channel who may connect.
 // The access key stays on the host. Imports nothing of Node.js, since browsers run it too.
 
@@ -53,7 +53,7 @@ export function isLoopbackOrigin(origin: string): boolean {
 export type OwnRelayAddressProblem =
   /** Not an http or https origin. */
   | 'address'
-  /** Under Kettu's own domains: that is the Kettu relay, the other choice. */
+  /** Under Tutti's own domains: that is the Tutti relay, the other choice. */
   | 'kettu'
   /** Plain http to a relay not on this computer, which would send the key in the clear. */
   | 'http'
@@ -120,11 +120,11 @@ export type OwnRelayProblem =
   | 'unreachable'
   /** Its certificate is not valid, or not the pinned one. */
   | 'certificate'
-  /** It answered, but not as a Kettu relay. */
+  /** It answered, but not as a Tutti relay. */
   | 'not_kettu'
-  /** A Kettu relay of another protocol. */
+  /** A Tutti relay of another protocol. */
   | 'protocol'
-  /** A Kettu relay that takes no access key, as Kettu's own does not. */
+  /** A Tutti relay that takes no access key, as Tutti's own does not. */
   | 'no_access_key'
   /** It refused the key. */
   | 'key_refused'
@@ -152,7 +152,7 @@ export interface OwnRelayCheckOptions {
 }
 
 /**
- * Checks a relay before a host uses it: an address it may use, a Kettu relay of protocol 1 that
+ * Checks a relay before a host uses it: an address it may use, a Tutti relay of protocol 1 that
  * takes access keys, reached with a valid certificate or the pinned one, and the key accepted by
  * a sign-in, which is closed again at once. The sign-in is a throwaway identity's, since one as
  * the host would replace the host's own connection to that relay.
@@ -238,8 +238,8 @@ async function trySignIn(
 }
 
 /**
- * What a host's relays are told from its settings: the official Kettu relay while enabled and
- * Kettu's services are on, and independently the owner's own relay when enabled with a key.
+ * What a host's relays are told from its settings: the official Tutti relay while enabled and
+ * Tutti's services are on, and independently the owner's own relay when enabled with a key.
  */
 export function relayChoiceInit(
   remote: {

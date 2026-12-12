@@ -81,7 +81,7 @@ export function LocalVideo({
   }
   const openExternal = (url: string) => {
     setError(null)
-    window.kettu.media.openExternal(url).catch((e: unknown) => setError(errorMessage(e)))
+    window.tutti.media.openExternal(url).catch((e: unknown) => setError(errorMessage(e)))
   }
 
   return (

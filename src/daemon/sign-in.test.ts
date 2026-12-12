@@ -42,7 +42,7 @@ describe('DaemonSignIn token refresh safety', () => {
   let file: string
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'kettu-daemon-signin-'))
+    dir = await mkdtemp(join(tmpdir(), 'tutti-daemon-signin-'))
     file = accountFile(dir)
     await writeAccount(file, {
       profile: { id: 'acct-1', email: 'me@example.com', name: null, avatarUrl: null },

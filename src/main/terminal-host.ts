@@ -51,7 +51,7 @@ export class TerminalHost {
       label: 'terminal-host',
       channel: 'terminal-host',
       modulePath: terminalHostPath,
-      serviceName: 'Kettu Terminal Host',
+      serviceName: 'Tutti Terminal Host',
       initMessage: () => ({
         type: 'terminal-host:init',
         platform: process.platform,

@@ -26,7 +26,7 @@ describe('buildNsisArgs', () => {
     const args = buildNsisArgs({
       isSilent: true,
       isForceRunAfter: true,
-      installDirectory: 'D:\\Program Files\\Kettu',
+      installDirectory: 'D:\\Program Files\\Tutti',
       packagePath: 'C:\\Users\\me\\AppData\\Local\\kettu-updater\\pending\\app-64.7z',
     })
     expect(args).toEqual([
@@ -34,7 +34,7 @@ describe('buildNsisArgs', () => {
       '/S',
       '--force-run',
       '--package-file=C:\\Users\\me\\AppData\\Local\\kettu-updater\\pending\\app-64.7z',
-      '/D=D:\\Program Files\\Kettu',
+      '/D=D:\\Program Files\\Tutti',
     ])
   })
 
@@ -43,9 +43,9 @@ describe('buildNsisArgs', () => {
       buildNsisArgs({
         isSilent: false,
         isForceRunAfter: false,
-        installDirectory: 'D:\\Apps\\Kettu\\\\',
+        installDirectory: 'D:\\Apps\\Tutti\\\\',
       }),
-    ).toEqual(['--updated', '/D=D:\\Apps\\Kettu'])
+    ).toEqual(['--updated', '/D=D:\\Apps\\Tutti'])
 
     expect(
       buildNsisArgs({
@@ -76,11 +76,11 @@ describe('runWindowsInstaller', () => {
     }
 
     const result = await runWindowsInstaller({
-      installerPath: 'C:\\Users\\me\\AppData\\Local\\kettu-updater\\pending\\Kettu-setup.exe',
+      installerPath: 'C:\\Users\\me\\AppData\\Local\\kettu-updater\\pending\\Tutti-setup.exe',
       isSilent: true,
       isForceRunAfter: true,
       isAdminRightsRequired: false,
-      installDirectory: 'D:\\Apps\\Kettu\\',
+      installDirectory: 'D:\\Apps\\Tutti\\',
       packagePath: 'C:\\Temp\\app.7z',
       canWriteDir: async () => true,
       spawn,
@@ -88,7 +88,7 @@ describe('runWindowsInstaller', () => {
 
     expect(result).toEqual({ kind: 'launched', elevated: false })
     expect(calls).toHaveLength(1)
-    expect(calls[0]!.args.at(-1)).toBe('/D=D:\\Apps\\Kettu')
+    expect(calls[0]!.args.at(-1)).toBe('/D=D:\\Apps\\Tutti')
   })
 
   it('falls back to elevate.exe when direct spawn requires elevation and reports UAC cancellation', async () => {
@@ -108,12 +108,12 @@ describe('runWindowsInstaller', () => {
     }
 
     const result = await runWindowsInstaller({
-      installerPath: 'C:\\Temp\\Kettu-setup.exe',
+      installerPath: 'C:\\Temp\\Tutti-setup.exe',
       isSilent: true,
       isForceRunAfter: true,
       isAdminRightsRequired: false,
-      installDirectory: 'D:\\Kettu',
-      resourcesPath: 'D:\\Kettu\\resources',
+      installDirectory: 'D:\\Tutti',
+      resourcesPath: 'D:\\Tutti\\resources',
       canWriteDir: async () => true,
       onAwaitingHostConfirmation,
       spawn,

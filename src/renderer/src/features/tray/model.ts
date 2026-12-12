@@ -52,7 +52,7 @@ export type RemoteTile =
   | { kind: 'failed' }
 
 /**
- * The tile's state from the host's report and the setting. With Kettu's cloud off, only the
+ * The tile's state from the host's report and the setting. With Tutti's cloud off, only the
  * owner's own relay counts.
  */
 export function remoteTile(

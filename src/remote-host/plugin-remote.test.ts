@@ -94,7 +94,7 @@ async function setupRemotePair(options?: {
   inboxConfig?: () => RemoteInboxSettings
   confirmInbox?: () => Promise<boolean>
 }) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-plugin-remote-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-plugin-remote-'))
   const logs: string[] = []
   const log = (level: string, message: string) => logs.push(`${level}: ${message}`)
 
@@ -431,7 +431,7 @@ describe('PluginRemoteBridge 端到端桥接与隔离', () => {
 
     // 3. 真实普通文件经 FileInbox 流式传输落盘并校验 SHA-256
     const srcFile = path.join(env.dir, 'artifact.bin')
-    const payload = Buffer.from('Kettu Tier2 streaming inbox payload '.repeat(500), 'utf8')
+    const payload = Buffer.from('Tutti Tier2 streaming inbox payload '.repeat(500), 'utf8')
     await writeFile(srcFile, payload)
     const expectedSha = createHash('sha256').update(payload).digest('hex')
 

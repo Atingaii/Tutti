@@ -54,7 +54,7 @@ export type RelayConnection =
   | { state: 'connected' }
   /** Waiting to try again after `error`. */
   | { state: 'retrying'; error: RelayHostError }
-  /** Replaced too often: another copy of Kettu signs in with this host's key. Waits for retry. */
+  /** Replaced too often: another copy of Tutti signs in with this host's key. Waits for retry. */
   | { state: 'conflict' }
   /** Refused the key or the token, or too many connections; tried again later. */
   | { state: 'refused'; error: RelayHostError }
@@ -519,7 +519,7 @@ class Control {
         (at) => now - at < this.timings.conflictWindowMs,
       )
       if (this.replacedAt.length >= this.timings.conflicts) {
-        this.options.log('warn', 'Another copy of Kettu signs in to the relay as this host')
+        this.options.log('warn', 'Another copy of Tutti signs in to the relay as this host')
         return this.set({ state: 'conflict' })
       }
       return this.wait({ state: 'retrying', error }, this.timings.refusedMs)
@@ -791,7 +791,7 @@ export class RelayHost {
     const { main } = this.options
     try {
       const info = parseRelayInfo(await this.options.fetchInfo(`${main}${relayInfoPath()}`))
-      if (!info) throw new Error('it is not a Kettu relay of this protocol')
+      if (!info) throw new Error('it is not a Tutti relay of this protocol')
       if (!this.stopped) {
         // A main relay that takes relay tokens gives its regions in the signed list, which the
         // plan brings with a relay token; the access token goes to the main relay alone.

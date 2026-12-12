@@ -1,6 +1,6 @@
 import { orderedBackLayers, type BackLayer } from '@renderer/stores/back-layers'
 
-/** State key stored in `history.state` to track Kettu's shallow mobile UI layer stack. */
+/** State key stored in `history.state` to track Tutti's shallow mobile UI layer stack. */
 export const MOBILE_HISTORY_STATE_KEY = '__kettuNav'
 
 const PENDING_BACK_TIMEOUT_MS = 800

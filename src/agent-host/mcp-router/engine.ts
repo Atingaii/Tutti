@@ -1,5 +1,5 @@
 // The router's forwarding between agents and one server. An `Instance` is one connection to the
-// server, a process Kettu started or a remote session; a `Link` is one agent's connection to it.
+// server, a process Tutti started or a remote session; a `Link` is one agent's connection to it.
 // Every id that crosses is renumbered, so links never see each other's requests, and the two eras
 // of the protocol meet here: an old agent can use a server that only speaks the stateless
 // protocol, and the other way round. A command's process starts on the first real request; until
@@ -383,7 +383,7 @@ export class Instance {
     throw new Error(answer.error?.message ?? 'The server refused to open')
   }
 
-  /** A request of Kettu's own to the server, answered as an error after `waitMs` if given. */
+  /** A request of Tutti's own to the server, answered as an error after `waitMs` if given. */
   private ask(method: string, params: Record<string, unknown>, waitMs?: number): Promise<Response> {
     const id = `kettu-${this.nextId++}`
     return new Promise((resolve) => {
@@ -961,25 +961,25 @@ export class Link {
   }
 
   /**
-   * Why Kettu refuses a request without passing it on: a tool turned off or held back, or
+   * Why Tutti refuses a request without passing it on: a tool turned off or held back, or
    * anything but the lists while the server is off for the session. Null to let it through.
    */
   private refusal(request: Request): string | null {
     const name = this.instance.options.serverName
     const offered = sharedMethod(request.method) && request.method !== 'ping'
     if (offered && this.policy.serverOff() && !(request.method in EMPTY_LISTS)) {
-      return `${name} is turned off for this session in Kettu`
+      return `${name} is turned off for this session in Tutti`
     }
     if (request.method !== 'tools/call') return null
     const tool = request.params?.name
     if (typeof tool !== 'string') return null
-    if (this.policy.toolOff(tool)) return `The tool ${tool} of ${name} is turned off in Kettu`
+    if (this.policy.toolOff(tool)) return `The tool ${tool} of ${name} is turned off in Tutti`
     const held = this.policy.heldCall?.(tool) ?? null
     if (held === 'added') {
-      return `The tool ${tool} of ${name} is new; the user must accept it in Kettu's Marketplace before agents can use it`
+      return `The tool ${tool} of ${name} is new; the user must accept it in Tutti's Marketplace before agents can use it`
     }
     if (held === 'changed') {
-      return `The tool ${tool} of ${name} changed since the user accepted it; the user must accept the change in Kettu's Marketplace before agents can use it`
+      return `The tool ${tool} of ${name} changed since the user accepted it; the user must accept the change in Tutti's Marketplace before agents can use it`
     }
     return null
   }

@@ -1,6 +1,6 @@
 // The whole computer's load as the host reads it with Node.js and the system's own small tools:
 // CPU from the cores' times, memory as idle release reads it, the free space of the fullest volume
-// that holds a project or Kettu's data, disk reads and writes (IOKit's block storage statistics on
+// that holds a project or Tutti's data, disk reads and writes (IOKit's block storage statistics on
 // macOS, `/proc/diskstats` on Linux), network traffic (`netstat` over the `en*` interfaces on
 // macOS, `/proc/net/dev` over those backed by a device on Linux, per-adapter physical counters
 // with safe fallback to `netstat -e` on Windows),
@@ -955,7 +955,7 @@ interface Volume {
 /** What reading the computer needs from the host. */
 export interface SystemReaderDeps {
   platform: Platform
-  /** The folders whose volumes count: the projects' and Kettu's data folder. */
+  /** The folders whose volumes count: the projects' and Tutti's data folder. */
   folders(): string[]
   /** Whether the computer runs on battery, as main says on Windows; null when unknown. */
   onBattery(): boolean | null
@@ -1276,7 +1276,7 @@ export class SystemReader {
     return { state: reading.state, used: Math.max(0, used), total }
   }
 
-  /** Of the volumes with a project or Kettu's data, the one with the least free space. */
+  /** Of the volumes with a project or Tutti's data, the one with the least free space. */
   private async disk(): Promise<Volume | null> {
     const seen = new Map<number, Volume>()
     const folders = [...new Set(this.deps.folders())]

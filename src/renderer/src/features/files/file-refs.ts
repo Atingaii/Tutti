@@ -52,7 +52,7 @@ const TILDE_HOME = /^~[\\/]/
 
 function platformForRoot(root: string): Platform | undefined {
   if (hostOfPath(root) !== null || typeof window === 'undefined') return undefined
-  return window.kettu?.hostPlatform?.()
+  return window.tutti?.hostPlatform?.()
 }
 
 /** The path a `file:` URI names on this computer; null for another host's or a malformed one. */

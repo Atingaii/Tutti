@@ -1,4 +1,4 @@
-// The Kettu icon: an orange fox's head on a rounded tile, as one SVG template. Its coordinates are
+// The Tutti icon: an orange fox's head on a rounded tile, as one SVG template. Its coordinates are
 // those of the 974 px tile the approved artwork was traced on; each framing scales them.
 
 const TILE = { x: 136.5, y: 139.75, size: 974 }
@@ -240,7 +240,7 @@ const mirrorOrigamiPts = (pts) =>
     })
     .join(' ')
 
-// Fourteen handcrafted origami facets anchored on the official Kettu fox silhouette in 0..100 tile
+// Fourteen handcrafted origami facets anchored on the official Tutti fox silhouette in 0..100 tile
 // space: faithful 7-part proportions with crisp paper ridges along the ears, forehead and cheeks.
 const ORIGAMI_FOX_POLYS = [
   { tone: 'earInnerL', pts: '20.0,19.0 34.4,24.8 43.8,36.4 33.0,41.4' },

@@ -106,9 +106,9 @@ export interface ArtifactStoreDeps {
   canvas?(portIds: Iterable<string>, event: CanvasEvent): void
   /** How long a canvas stays quiet before the user's changes on it become a version. */
   canvasQuietMs?: number
-  /** Initial active Kettu account id for ownership and isolation; null when signed out. */
+  /** Initial active Tutti account id for ownership and isolation; null when signed out. */
   initialAccountId?: string | null
-  /** Fired when the active Kettu account changes, after local watches and caches are cleared. */
+  /** Fired when the active Tutti account changes, after local watches and caches are cleared. */
   accountChanged?(): void
   now?: () => number
   purgeEveryMs?: number
@@ -209,13 +209,13 @@ export class ArtifactStore {
     })
   }
 
-  /** The Kettu account id currently scoping artifact visibility and ownership, or null. */
+  /** The Tutti account id currently scoping artifact visibility and ownership, or null. */
   account(): string | null {
     return this.currentAccountId
   }
 
   /**
-   * Switches the active Kettu account id. Immediately scopes all subsequent calls to the new
+   * Switches the active Tutti account id. Immediately scopes all subsequent calls to the new
    * account, clears in-memory diff/watch/canvas state from the previous account, and notifies
    * clients so lists and open views update without restarting.
    */
@@ -233,8 +233,8 @@ export class ArtifactStore {
   }
 
   /**
-   * Backfills reliable Kettu account ownership onto unowned artifacts (e.g. from legacy Kettu
-   * publish records or when an unowned local artifact is published to Kettu). Never overwrites
+   * Backfills reliable Tutti account ownership onto unowned artifacts (e.g. from legacy Tutti
+   * publish records or when an unowned local artifact is published to Tutti). Never overwrites
    * existing ownership.
    */
   async claimOwners(owners: readonly { id: string; accountId: string }[]): Promise<number> {
@@ -248,7 +248,7 @@ export class ArtifactStore {
     return (await this.claimOwners([{ id, accountId }])) > 0
   }
 
-  /** Opaque ids of artifacts owned by another Kettu account and hidden from the current account. */
+  /** Opaque ids of artifacts owned by another Tutti account and hidden from the current account. */
   hiddenIds(): Promise<string[]> {
     return this.call('hiddenIds', { accountId: this.currentAccountId })
   }

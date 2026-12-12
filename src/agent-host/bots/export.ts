@@ -1,5 +1,5 @@
 // A Bot's export before it is deleted: one zip of its definition, ROLE.md, chats, memory and space,
-// so what it knew is kept outside Kettu.
+// so what it knew is kept outside Tutti.
 
 import JSZip from 'jszip'
 import type { AgentId } from '@shared/agents'

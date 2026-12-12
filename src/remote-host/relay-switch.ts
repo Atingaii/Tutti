@@ -1,5 +1,5 @@
-// The host's relay exists only while Use the Kettu relay is on: off, it neither reads the region
-// list nor opens a socket, so a computer with Kettu's services off never reaches the relay.
+// The host's relay exists only while Use the Tutti relay is on: off, it neither reads the region
+// list nor opens a socket, so a computer with Tutti's services off never reaches the relay.
 
 import type { RelayHost } from '@shared/remote/relay-host'
 

@@ -35,7 +35,7 @@ export function BringSignInsRow() {
   )
 }
 
-/** A brought site: where it came from and when, and Remove, which signs Kettu's browser out. */
+/** A brought site: where it came from and when, and Remove, which signs Tutti's browser out. */
 export function BroughtSiteRow({ site }: { site: BroughtSite }) {
   const { t } = useTranslation('settings')
   const sources = useSignInsStore((s) => s.sources)
@@ -47,7 +47,7 @@ export function BroughtSiteRow({ site }: { site: BroughtSite }) {
   const remove = () => {
     setRemoving(true)
     setError(null)
-    window.kettu.signIns.remove(site.site).then(
+    window.tutti.signIns.remove(site.site).then(
       () => toast(t('browser.signIns.removed', { site: site.site })),
       (e: unknown) => {
         setRemoving(false)

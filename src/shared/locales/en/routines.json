@@ -9,10 +9,10 @@
     "descriptionOnline": "Agent tasks on online hosts that run on a schedule, inside the permissions you give them.",
     "new": "New routine",
     "emptyTitle": "No routines yet",
-    "emptyDescription": "A routine sends a prompt to an agent on a schedule, each run in a session of its own, while Kettu is open.",
+    "emptyDescription": "A routine sends a prompt to an agent on a schedule, each run in a session of its own, while Tutti is open.",
     "unreadableTitle": "Your routines could not be read",
     "unreadable": "routines.json was set aside as {{backup}}, so nothing is lost. New routines work as usual.",
-    "unreadableGone": "Kettu starts with an empty list.",
+    "unreadableGone": "Tutti starts with an empty list.",
     "loadFailed": "The routines could not be loaded.",
     "retry": "Try again",
     "open": "Open {{name}}",
@@ -25,7 +25,7 @@
       "status": "Status",
       "name": "Name"
     },
-    "footnote": "Routines only run while Kettu is open. A routine pauses when its agent is within 10% of a plan limit."
+    "footnote": "Routines only run while Tutti is open. A routine pauses when its agent is within 10% of a plan limit."
   },
   "examples": {
     "heading": "Start from an example",
@@ -343,14 +343,14 @@
       "blocked": "Not allowed"
     },
     "caption": {
-      "claude-code": "Claude Code asks before edits and most commands, so Kettu answers each.",
+      "claude-code": "Claude Code asks before edits and most commands, so Tutti answers each.",
       "codex": "Codex keeps its own sandbox: Edit the project also runs commands inside the project without asking; leaving the project or reaching the network asks.",
-      "antigravity": "Google Antigravity asks in its default mode for edits, commands and MCP calls, so Kettu answers inside this scope and asks for anything outside it.",
-      "grok": "Grok asks before edits and commands in its default mode, so Kettu answers inside this scope and asks for anything outside it.",
-      "deepseek": "DeepSeek uses read-only for Read and workspace-write for Edit and Commands, with Kettu answering permission requests inside this scope.",
-      "opencode": "OpenCode asks only for what its own permission settings mark “ask”; by default it asks nothing, so Kettu cannot hold it to this scope.",
-      "pi": "Kettu checks every Pi tool call through its extension, answering inside this scope and asking for anything outside it (requires Pi 1.0 or later).",
-      "other": "Kettu answers permission requests this agent sends inside this scope and asks you for anything outside it; actions the harness runs without asking follow its own rules."
+      "antigravity": "Google Antigravity asks in its default mode for edits, commands and MCP calls, so Tutti answers inside this scope and asks for anything outside it.",
+      "grok": "Grok asks before edits and commands in its default mode, so Tutti answers inside this scope and asks for anything outside it.",
+      "deepseek": "DeepSeek uses read-only for Read and workspace-write for Edit and Commands, with Tutti answering permission requests inside this scope.",
+      "opencode": "OpenCode asks only for what its own permission settings mark “ask”; by default it asks nothing, so Tutti cannot hold it to this scope.",
+      "pi": "Tutti checks every Pi tool call through its extension, answering inside this scope and asking for anything outside it (requires Pi 1.0 or later).",
+      "other": "Tutti answers permission requests this agent sends inside this scope and asks you for anything outside it; actions the harness runs without asking follow its own rules."
     }
   },
   "limit": {

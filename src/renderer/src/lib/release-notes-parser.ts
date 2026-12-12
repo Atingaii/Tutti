@@ -1,6 +1,6 @@
 // 解析 GitHub Release Markdown 说明，供应用内更新弹窗与更新日志详情弹窗使用：
 // 1) 双语发布说明自动匹配当前语言（支持 `<details>` 折叠中文及同级 `## What changed` / `## 中文`）。
-// 2) 将更新要点分层归类为「新增 / 改进 / 修复」（added / improved / fixed），兼容显式分节与 Kettu 真实无子标题双语格式。
+// 2) 将更新要点分层归类为「新增 / 改进 / 修复」（added / improved / fixed），兼容显式分节与 Tutti 真实无子标题双语格式。
 // 3) 清洗 PR 编号、关闭引用与贡献者致谢，为应用内视图生成一句话精简摘要；非结构化内容自动回退至 Markdown 渲染。
 
 import type { Locale } from '@shared/locale'
@@ -773,7 +773,7 @@ export function parseReleaseNotes(rawMarkdown: string, locale: Locale): ParsedRe
 
     const bullet = BULLET_LINE.exec(rawLine)
     if (bullet) {
-      // Kettu 真实双语发布说明在剥离 `## What changed` / `## 中文` 后直接呈现列表，归入 `auto` 智能分类。
+      // Tutti 真实双语发布说明在剥离 `## What changed` / `## 中文` 后直接呈现列表，归入 `auto` 智能分类。
       const itemSection: ReleaseChangeCategory | 'auto' = section === 'none' ? 'auto' : section
       const item = parseReleaseItem(bullet[1]!, `item-${parsedEntries.length}`, itemSection, locale)
       parsedEntries.push({ item, sectionCategory: itemSection, rawLine: bullet[1]! })

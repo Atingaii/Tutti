@@ -2,7 +2,7 @@
    严格遵守设计铁律：
    1. 零原始颜色字面量，全部使用 tokens.css 语义令牌并自动适配浅/暗双主题；
    2. 严禁任何卡片、消息行或成员行使用左侧彩色竖条；
-   3. 开关控件统一复用 Kettu 蓝开关组件（--control-on / --shell-switch-on）。 */
+   3. 开关控件统一复用 Tutti 蓝开关组件（--control-on / --shell-switch-on）。 */
 
 .ksw-root,
 .ksw-receipt,

@@ -11,8 +11,8 @@ import {
 import type { DirectAddress } from '@shared/remote/protocol'
 
 /**
- * The browser's links: for a code with the Kettu relay the hosted HTTPS web client's first, which
- * works on any network with the account, unless Kettu's cloud is off here; for one with the
+ * The browser's links: for a code with the Tutti relay the hosted HTTPS web client's first, which
+ * works on any network with the account, unless Tutti's cloud is off here; for one with the
  * owner's own relay that relay's web client, when it serves one; then cleartext `http://` LAN
  * addresses only when `directWeb` is explicitly enabled, with the ones this computer found first.
  */

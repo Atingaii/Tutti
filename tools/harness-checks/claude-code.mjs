@@ -1,6 +1,6 @@
 // Claude Code: a new Claude Agent SDK, installed without the CLI it brings as the app installs
 // it, runs the Claude Code CLI it names through `initialize`, which needs no sign-in; then
-// Kettu's own SDK types are checked against its declarations.
+// Tutti's own SDK types are checked against its declarations.
 
 import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -61,7 +61,7 @@ export const claudeCode = {
     )
     expect(
       Array.isArray(answer.models) && answer.models.length > 0 && answer.models.every(isModel),
-      `initialize listed no models Kettu can read: ${brief(answer.models)}`,
+      `initialize listed no models Tutti can read: ${brief(answer.models)}`,
     )
     expect(
       Array.isArray(answer.commands) && answer.commands.length > 0,
@@ -77,7 +77,7 @@ export const claudeCode = {
     const lacking = await lackingFields(sdk.dir)
     const lost = lacking.filter((field) => !known.lacking.includes(field))
     ctx.log.add(
-      `Kettu's SDK types: ${lacking.length} fields undeclared, ${known.lacking.length} of them ` +
+      `Tutti's SDK types: ${lacking.length} fields undeclared, ${known.lacking.length} of them ` +
         `already in ${known.version}`,
     )
     if (lost.length > 0) {

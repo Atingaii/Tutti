@@ -29,7 +29,7 @@ export interface OtherHost {
   /** Reported hostname when overridden by a local display name. */
   hostName?: string
   platform: Platform
-  /** Last known Kettu or daemon version reported by the host. */
+  /** Last known Tutti or daemon version reported by the host. */
   version?: string
   connection: HostConnection
   /** When a connection last opened or ended; while one is open, when it opened. */
@@ -102,7 +102,7 @@ export async function updateSshHost(id: string, version: string): Promise<void> 
   setSshUpdate(id, { state: 'updating', version })
   let result: SshManageResult
   try {
-    result = await window.kettu.hosts.updateSsh(id)
+    result = await window.tutti.hosts.updateSsh(id)
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
     result = { ok: false, reason: 'ssh_failed', detail }
@@ -387,7 +387,7 @@ function noteStatus(status: HostsStatus): void {
 
 /** Follows main's changes; called once at bootstrap. */
 export function initHosts(): void {
-  window.kettu.hosts.onChanged((status) => {
+  window.tutti.hosts.onChanged((status) => {
     noteStatus(status)
     if (isWeb || !status.hosts) return
     writeJson(
@@ -409,7 +409,7 @@ export async function loadHosts(): Promise<void> {
   // The web client reaches only the host that served it.
   if (isWeb) return
   try {
-    noteStatus(await window.kettu.hosts.status())
+    noteStatus(await window.tutti.hosts.status())
   } catch (error) {
     console.error('Could not read the hosts', error)
   }
@@ -426,7 +426,7 @@ export function loadDiscovered(): Promise<void> {
     rediscover = true
     return discovering
   }
-  discovering = window.kettu.hosts
+  discovering = window.tutti.hosts
     .discover()
     .catch((error: unknown): DiscoveredHosts => {
       console.error('Could not list the account hosts', error)

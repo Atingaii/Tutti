@@ -200,7 +200,7 @@ function AddModel({
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const text = query.trim()
-  // Only Claude Code's models are known to Kettu; other harnesses' ids are typed as they list them.
+  // Only Claude Code's models are known to Tutti; other harnesses' ids are typed as they list them.
   const suggestions: ModelChoice[] = claude
     ? KNOWN_CLAUDE_MODELS.filter(
         (model) =>

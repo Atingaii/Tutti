@@ -85,7 +85,7 @@ export function resolveBotWorkspacePath(
 }
 
 function isWebClient(): boolean {
-  return typeof window !== 'undefined' && window.kettu?.client === 'web'
+  return typeof window !== 'undefined' && window.tutti?.client === 'web'
 }
 
 function copyPathWithToast(hostFile: string): void {
@@ -97,7 +97,7 @@ function copyPathWithToast(hostFile: string): void {
 }
 
 function openExternalLocalFile(localPath: string): void {
-  const shell = typeof window !== 'undefined' ? window.kettu?.shell : undefined
+  const shell = typeof window !== 'undefined' ? window.tutti?.shell : undefined
   if (!shell?.openFile) return
   void shell
     .openFile(localPath)
@@ -105,7 +105,7 @@ function openExternalLocalFile(localPath: string): void {
 }
 
 function revealExternalLocalFolder(localPath: string): void {
-  const shell = typeof window !== 'undefined' ? window.kettu?.shell : undefined
+  const shell = typeof window !== 'undefined' ? window.tutti?.shell : undefined
   if (!shell?.showItem) return
   void shell
     .showItem(localPath)

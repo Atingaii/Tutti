@@ -1,5 +1,5 @@
 // Card 1: Session SSH Access Grant card (pending) and compact R1 settled line (with Revoke).
-// Built purely with Kettu-native UI primitives and semantic tokens from tokens.css.
+// Built purely with Tutti-native UI primitives and semantic tokens from tokens.css.
 
 import { memo, useEffect, useRef, useState } from 'react'
 import {

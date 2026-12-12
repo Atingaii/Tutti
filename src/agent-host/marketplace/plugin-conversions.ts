@@ -1,4 +1,4 @@
-// Turning a Claude Code or Codex plugin into a Kettu plugin to publish: from a folder, or from one
+// Turning a Claude Code or Codex plugin into a Tutti plugin to publish: from a folder, or from one
 // of the account's own listings of such a plugin, whose files the service still serves. What a
 // conversion left out is kept for the publish card of the folder it wrote.
 
@@ -46,12 +46,12 @@ export class PluginConverter {
     return this.made.get(this.keyOf(folder)) ?? null
   }
 
-  /** Writes a Kettu plugin next to a harness plugin's folder, which stays as it is. */
+  /** Writes a Tutti plugin next to a harness plugin's folder, which stays as it is. */
   async folder(source: string): Promise<PluginConverted> {
     return this.remember(await convertFolder(source, this.deps.appVersion))
   }
 
-  /** Writes a Kettu plugin from the files of a listing the account published as a harness plugin. */
+  /** Writes a Tutti plugin from the files of a listing the account published as a harness plugin. */
   async listing(id: string): Promise<PluginConverted> {
     try {
       const mine = await this.deps.call({ kind: 'mine' })

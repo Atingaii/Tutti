@@ -1,4 +1,4 @@
-// Pure project-centric MCP model: classifies Kettu-managed library servers for one project,
+// Pure project-centric MCP model: classifies Tutti-managed library servers for one project,
 // reverse-edits per-server `projects` scope rules, and merges them with project-declared servers
 // (`.mcp.json`, etc.) and `#4367` folder consent status.
 
@@ -34,7 +34,7 @@ export interface ProjectMcpOverview {
 }
 
 /**
- * Effective scope and status of a Kettu-managed library MCP server when viewed from one project:
+ * Effective scope and status of a Tutti-managed library MCP server when viewed from one project:
  * - `global`: active via all-projects (or `except` other projects) scope
  * - `only-this`: active and scoped solely to this project
  * - `only-selected`: active and scoped to a specific project list that includes this project
@@ -58,13 +58,13 @@ export interface ProjectManagedMcpItem {
 export interface ProjectMcpSummary {
   managed: ProjectManagedMcpItem[]
   declared: ProjectDeclaredMcpServer[]
-  /** Active Kettu-managed servers plus authorized project-declared servers. */
+  /** Active Tutti-managed servers plus authorized project-declared servers. */
   activeCount: number
   hasSkippedDeclared: boolean
   hasPendingDeclared: boolean
 }
 
-/** Classifies a Kettu-managed server's effective scope and active state for `projectPath`. */
+/** Classifies a Tutti-managed server's effective scope and active state for `projectPath`. */
 export function classifyManagedServerForProject(
   server: MarketServer,
   projectPath: string,
@@ -110,7 +110,7 @@ export function classifyManagedServerForProject(
 }
 
 /**
- * Reverse-edits a Kettu-managed server's `projects` scope rule so it is enabled or disabled for
+ * Reverse-edits a Tutti-managed server's `projects` scope rule so it is enabled or disabled for
  * `projectPath`, reusing the canonical `mcp-switch` transition rules:
  * - Global (`undefined`) -> off: `{ mode: 'except', paths: [projectPath] }`
  * - `except` -> on: removes `projectPath` (and drops `projects` when no exclusions remain)

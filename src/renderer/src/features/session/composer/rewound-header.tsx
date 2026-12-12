@@ -24,10 +24,10 @@ export function RewoundHeader({ sessionId, turns }: { sessionId: string; turns: 
       .finally(() => setBusy(false))
   }
   return (
-    <div className="kettu-rewound animate-in fade-in animation-duration-(--duration-fast) motion-reduce:animate-none">
+    <div className="tutti-rewound animate-in fade-in animation-duration-(--duration-fast) motion-reduce:animate-none">
       <Glyph icon={ArrowTurnBackwardIcon} size={14} />
       <span className="min-w-0 flex-1 truncate">{t('rewound.turns', { count: turns })}</span>
-      <button type="button" className="kettu-rewound__back" disabled={busy} onClick={putBack}>
+      <button type="button" className="tutti-rewound__back" disabled={busy} onClick={putBack}>
         {t('rewound.putBack')}
       </button>
     </div>

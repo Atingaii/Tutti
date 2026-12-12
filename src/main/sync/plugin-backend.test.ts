@@ -355,8 +355,8 @@ describe('第三方 syncBackend 插件端到端闭环（Free 账号免 Pro + 零
       })
     }
 
-    const dirA = await mkdtemp(join(tmpdir(), 'kettu-sync-plugin-a-'))
-    const dirB = await mkdtemp(join(tmpdir(), 'kettu-sync-plugin-b-'))
+    const dirA = await mkdtemp(join(tmpdir(), 'tutti-sync-plugin-a-'))
+    const dirB = await mkdtemp(join(tmpdir(), 'tutti-sync-plugin-b-'))
     tempDirs.push(dirA, dirB)
 
     const keyStoreA = new InMemorySyncKeyStore()

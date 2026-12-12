@@ -15,7 +15,7 @@ import { errorMessage, host } from '@renderer/lib/host'
 const REFRESH_MS = 400
 
 export interface ModelRequestsState {
-  /** Null until the first page arrives; false when the agent keeps no record Kettu reads. */
+  /** Null until the first page arrives; false when the agent keeps no record Tutti reads. */
   available: boolean | null
   source: RequestsSource | null
   turns: RequestTurn[]

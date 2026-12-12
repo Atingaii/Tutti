@@ -176,7 +176,7 @@ describe('外部 MCP 双通道服务（Streamable HTTP + stdio 桥接）', () =>
       'Kettu-Cwd': '/repo',
     })
     expect(res.status).toBe(403)
-    expect(res.body).toContain('External Kettu MCP is disabled')
+    expect(res.body).toContain('External Tutti MCP is disabled')
     res.socket.destroy()
   })
 
@@ -254,7 +254,7 @@ describe('外部 MCP 双通道服务（Streamable HTTP + stdio 桥接）', () =>
 
     // 3. 硬调被屏蔽工具必须被服务端拒绝
     await expect(client.callTool({ name: 'change_settings', arguments: {} })).rejects.toThrow(
-      /not available over external Kettu MCP/,
+      /not available over external Tutti MCP/,
     )
 
     // 4. 正常调用工具（list_skills）
@@ -289,7 +289,7 @@ describe('外部 MCP 双通道服务（Streamable HTTP + stdio 桥接）', () =>
     })
     await service.configureExternal({ enabled: true, httpEnabled: false, port: 0 }, null)
 
-    // Kettu 内部会话带 Kettu-Session 头重入时必须拦截，防止重复注入
+    // Tutti 内部会话带 Kettu-Session 头重入时必须拦截，防止重复注入
     const reentry = await connectBridge(service.listeningPort!, {
       Authorization: 'Bearer term-key',
       'Kettu-Cwd': '/repo',
@@ -521,7 +521,7 @@ describe('SessionTools 外部 MCP 归属隔离与无父会话编排', () => {
 
 describe('外部 MCP 私有令牌文件管理（0600 与轮换）', () => {
   it('创建 0600 权限令牌文件、支持轮换，并在权限过宽时拒绝读取', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-ext-token-'))
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-ext-token-'))
     tempDirs.push(dir)
 
     expect(await readExternalMcpToken(dir)).toBeNull()

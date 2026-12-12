@@ -1,4 +1,4 @@
-// 拉取 PR 作者、提交作者及 Kettu 账号头像。由于渲染进程 CSP 禁止加载远程图片，
+// 拉取 PR 作者、提交作者及 Tutti 账号头像。由于渲染进程 CSP 禁止加载远程图片，
 // 主进程仅从白名单头像主机拉取图片并以 data: URL 返回给渲染进程。
 
 import { createLogger, describeError } from './log'
@@ -145,7 +145,7 @@ function isOfficialAccountOrigin(url: URL, service: URL): boolean {
 }
 
 /**
- * 校验并规范化 Kettu 账号头像地址：支持受信任第三方头像域名（GitHub/Google/Gravatar）、
+ * 校验并规范化 Tutti 账号头像地址：支持受信任第三方头像域名（GitHub/Google/Gravatar）、
  * 账号服务绝对地址以及相对于 `base`（官方/账号域名基地址）的相对路径上传头像。
  */
 export function accountAvatarRequestUrl(raw: string, base: string): string | null {

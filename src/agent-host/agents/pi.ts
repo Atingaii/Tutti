@@ -1,7 +1,7 @@
 import type { AgentDefinition } from '../catalog'
 import type { AdapterCli } from '../installed-cli'
 
-// Pi runs as found, a `.cmd` shim on Windows included: npm installs it as a script, which Kettu
+// Pi runs as found, a `.cmd` shim on Windows included: npm installs it as a script, which Tutti
 // starts through the shell as it does any other.
 const PI_CLI: AdapterCli = {
   command: 'pi',
@@ -12,7 +12,7 @@ const PI_CLI: AdapterCli = {
   resolve: async (found) => ({ path: found, env: {} }),
 }
 
-// Only the user's own `pi` runs, in its RPC mode, with a process for each open session; Kettu
+// Only the user's own `pi` runs, in its RPC mode, with a process for each open session; Tutti
 // installs nothing beside it.
 export const PI: AgentDefinition = {
   id: 'pi',
@@ -29,6 +29,6 @@ export const PI: AgentDefinition = {
   // questions on a terminal, so it is not a route.
   installs: { npm: '@earendil-works/pi-coding-agent', ignoreScripts: true },
   cli: PI_CLI,
-  // Kettu's extension declares a core of its tools and leaves the rest to pi's tool_search.
+  // Tutti's extension declares a core of its tools and leaves the rest to pi's tool_search.
   defersMcpTools: true,
 }

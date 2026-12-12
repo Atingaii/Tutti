@@ -109,7 +109,7 @@ describe('Bot ROLE.md 解耦落盘与外部编辑冲突保护 (#4639)', () => {
   }
 
   beforeEach(async () => {
-    dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bot-role-guard-'))
+    dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bot-role-guard-'))
     events = []
     warnings = []
     dirtySessions = []

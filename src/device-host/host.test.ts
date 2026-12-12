@@ -341,7 +341,7 @@ let events: { port: string | null; event: DeviceEvent }[]
 const managers: DeviceManager[] = []
 
 beforeEach(async () => {
-  dataDir = await mkdtemp(path.join(tmpdir(), 'kettu-devices-'))
+  dataDir = await mkdtemp(path.join(tmpdir(), 'tutti-devices-'))
   events = []
   fake.devices = [{ ...EMULATOR }, { ...AVD }, { ...SIMULATOR }, { ...USERS_SIMULATOR }]
   fake.avds = new Map([[EMULATOR.target, 'Pixel_9']])

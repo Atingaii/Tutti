@@ -1,4 +1,4 @@
-// What the Cline mapper makes of the SDK's events, as @cline/sdk 0.2.0 sent them through Kettu's
+// What the Cline mapper makes of the SDK's events, as @cline/sdk 0.2.0 sent them through Tutti's
 // host process (cline 3.0.74), one recorded turn at a time.
 
 import { describe, expect, it } from 'vitest'
@@ -228,7 +228,7 @@ describe('Cline mapper', () => {
     expect(effects.filter((effect) => effect.kind === 'request')).toHaveLength(2)
   })
 
-  it("shows no row for Kettu's plan tool, which the host shows itself", () => {
+  it("shows no row for Tutti's plan tool, which the host shows itself", () => {
     const { entries } = run(['mcp'])
     expect(entries.map((entry) => entry.kind)).toEqual(['agent'])
   })

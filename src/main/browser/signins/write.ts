@@ -1,4 +1,4 @@
-// Writing brought cookies into the partition of Kettu's browser, and taking a site's out again.
+// Writing brought cookies into the partition of Tutti's browser, and taking a site's out again.
 // Only cookies of the sites the user chose are ever written, and none is logged.
 
 import type { Cookie, CookiesGetFilter, CookiesSetDetails } from 'electron'
@@ -66,7 +66,7 @@ export async function writeCookies(
   return { sites: [...sites].sort(), written, failed }
 }
 
-/** The cookies Kettu's browser has for a site and its subdomains, and no other site's. */
+/** The cookies Tutti's browser has for a site and its subdomains, and no other site's. */
 async function siteCookies(jar: CookieJar, site: string): Promise<Cookie[]> {
   // Electron's domain filter gives only the cookies a request to that host would carry, never a
   // subdomain's own, so every cookie is read and grouped by site here.
@@ -74,7 +74,7 @@ async function siteCookies(jar: CookieJar, site: string): Promise<Cookie[]> {
   return cookies.filter((cookie) => cookie.domain && siteOf(cookie.domain) === site)
 }
 
-/** Deletes every cookie Kettu's browser has for a site, so it is signed out there. */
+/** Deletes every cookie Tutti's browser has for a site, so it is signed out there. */
 export async function removeSiteCookies(jar: CookieJar, site: string): Promise<number> {
   let removed = 0
   for (const cookie of await siteCookies(jar, site)) {
@@ -87,7 +87,7 @@ export async function removeSiteCookies(jar: CookieJar, site: string): Promise<n
   return removed
 }
 
-/** The sites Kettu's browser holds any cookie of. */
+/** The sites Tutti's browser holds any cookie of. */
 export async function sitesWithCookies(jar: CookieJar): Promise<Set<string>> {
   const sites = new Set<string>()
   for (const cookie of await jar.get({})) {
@@ -97,7 +97,7 @@ export async function sitesWithCookies(jar: CookieJar): Promise<Set<string>> {
   return sites
 }
 
-/** Whether Kettu's browser holds what looks like a sign-in for a site. */
+/** Whether Tutti's browser holds what looks like a sign-in for a site. */
 export async function hasSignIn(
   jar: CookieJar,
   site: string,

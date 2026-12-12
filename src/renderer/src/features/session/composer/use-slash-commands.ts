@@ -1,10 +1,10 @@
 import { useEffect, useMemo } from 'react'
 import type { SlashCommand } from '@shared/thread'
-import { loadKettuCommands, useKettuCommands } from '@renderer/stores/kettu-commands'
+import { loadKettuCommands, useKettuCommands } from '@renderer/stores/tutti-commands'
 import { mergeCommands } from './slash-list'
 
 /**
- * The commands the composer lists: Kettu's own and the host's, with the agent's. `hostId` is the
+ * The commands the composer lists: Tutti's own and the host's, with the agent's. `hostId` is the
  * host the session is on, null being this computer.
  */
 export function useSlashCommands(

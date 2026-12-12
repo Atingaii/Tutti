@@ -1,4 +1,4 @@
-// Pi's session files, which Kettu finds by a session's id, lists for a folder and deletes. A file
+// Pi's session files, which Tutti finds by a session's id, lists for a folder and deletes. A file
 // is `<time>_<session id>.jsonl`, its first line the session's header, in a folder pi names after
 // the working directory. `pi --session` opens another folder's session only by its file, so a
 // session is resumed by the file found here.
@@ -129,7 +129,7 @@ async function placed(
 }
 
 /**
- * The folder pi keeps `cwd`'s sessions in by the user's own environment and settings, which Kettu
+ * The folder pi keeps `cwd`'s sessions in by the user's own environment and settings, which Tutti
  * passes as `--session-dir`: a project's `.pi/settings.json` would otherwise move them into the
  * repository, even in a folder pi does not trust.
  */

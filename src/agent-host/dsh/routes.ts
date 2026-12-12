@@ -1,7 +1,7 @@
 // The model routes of a DeepSeek Harness home. dsh keeps them as plugin config in a profile's
 // `cordis.patch.yml`: what the user sets up in its web page or its desktop app is in that
-// profile's file, and the `sdk` profile Kettu runs composes only its own file and the home's.
-// Kettu reads every profile's rows and hands them to its process as `--patch` rows, so a session
+// profile's file, and the `sdk` profile Tutti runs composes only its own file and the home's.
+// Tutti reads every profile's rows and hands them to its process as `--patch` rows, so a session
 // runs on any model the user configured in dsh. Its SDK wire has no call that lists models.
 
 import { readdir, readFile, stat } from 'node:fs/promises'
@@ -179,7 +179,7 @@ async function readText(file: string): Promise<string | null> {
 
 /**
  * The home's patch files from the least to the most telling: the other profiles by when they were
- * last changed, then the `sdk` profile Kettu runs, then the home's own file, which dsh puts over
+ * last changed, then the `sdk` profile Tutti runs, then the home's own file, which dsh puts over
  * every profile.
  */
 async function patchFiles(home: string): Promise<string[]> {

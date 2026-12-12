@@ -100,11 +100,11 @@ export function SearchDialog() {
   return (
     <Dialog open={open} onOpenChange={showSearch}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Backdrop className="kettu-search-scrim app-region-no-drag" />
+        <DialogPrimitive.Backdrop className="tutti-search-scrim app-region-no-drag" />
         <DialogPrimitive.Popup
           data-overlay-layer=""
           aria-label={t('nav.search')}
-          className="kettu-search-popup"
+          className="tutti-search-popup"
         >
           <DialogPrimitive.Title className="sr-only">{t('nav.search')}</DialogPrimitive.Title>
           {open && <SearchPalette />}
@@ -329,12 +329,12 @@ function SearchPalette() {
     (scope === 'artifacts' && !artifactsLoaded) ||
     (scope === 'bots' && !botsLoaded) ||
     (scope === 'tasks' && !tasksLoaded) ? (
-      <div className="kettu-search-empty">
+      <div className="tutti-search-empty">
         <span>{t('search.loading')}</span>
       </div>
     ) : asksConversations && conversations.searching ? (
       // A quick answer shows nothing in between; a slow one shows rows where the results will be.
-      <div className="kettu-search-empty" role="status">
+      <div className="tutti-search-empty" role="status">
         {conversations.slow &&
           (scope === 'conversations' ? (
             <ConversationSkeleton />
@@ -343,7 +343,7 @@ function SearchPalette() {
           ))}
       </div>
     ) : asksConversations && conversations.failures.length > 0 ? (
-      <div className="kettu-search-empty" role="alert">
+      <div className="tutti-search-empty" role="alert">
         <b>{t('search.failed')}</b>
         <span title={conversations.failures[0]}>{conversations.failures[0]}</span>
         <Button size="xs" variant="outline" className="mx-auto" onClick={conversations.retry}>
@@ -351,11 +351,11 @@ function SearchPalette() {
         </Button>
       </div>
     ) : scope === 'conversations' && (!trimmed || conversations.short) ? (
-      <div className="kettu-search-empty">
+      <div className="tutti-search-empty">
         <b>{t(trimmed ? 'search.minChars' : 'search.none.conversations')}</b>
       </div>
     ) : (
-      <div className="kettu-search-empty">
+      <div className="tutti-search-empty">
         <b>
           {trimmed
             ? t(scope === 'conversations' ? 'search.noConversation' : 'search.noMatch', {
@@ -376,7 +376,7 @@ function SearchPalette() {
           (archivedSessionMatches > 0 ||
             scope === 'conversations' ||
             (scope === 'all' && !conversations.short)) && (
-            <div className="kettu-search-empty__archived">
+            <div className="tutti-search-empty__archived">
               {archivedSessionMatches > 0 && (
                 <span>{t('search.archivedMatches', { count: archivedSessionMatches })}</span>
               )}
@@ -426,7 +426,7 @@ function SearchPalette() {
       type="button"
       tabIndex={-1}
       aria-pressed={includeArchived}
-      className="kettu-search-archived-toggle"
+      className="tutti-search-archived-toggle"
       data-active={includeArchived || undefined}
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => setIncludeArchived((on) => !on)}
@@ -438,7 +438,7 @@ function SearchPalette() {
 
   return (
     <CommandMenu
-      className="kettu-search"
+      className="tutti-search"
       groups={groups}
       autoFocus
       filter={false}
@@ -459,7 +459,7 @@ function SearchPalette() {
             {announcement}
           </span>
           {notes.map((note) => (
-            <span key={String(note)} className="kettu-search-note">
+            <span key={String(note)} className="tutti-search-note">
               {note}
             </span>
           ))}
@@ -539,7 +539,7 @@ function commandOf(entry: SearchEntry): Command {
             status={entry.status}
             size={20}
             surface="sidebar"
-            className="kettu-search-bot-avatar"
+            className="tutti-search-bot-avatar"
           />
         ),
       }
@@ -592,9 +592,9 @@ function commandOf(entry: SearchEntry): Command {
 /** Rows where the sessions found by what was said will be, while the hosts search. */
 function ConversationSkeleton() {
   return (
-    <div className="kettu-search-skeleton" aria-hidden>
+    <div className="tutti-search-skeleton" aria-hidden>
       {[0, 1, 2].map((row) => (
-        <div key={row} className="kettu-search-skeleton__row">
+        <div key={row} className="tutti-search-skeleton__row">
           <Skeleton className="size-4 rounded-full" />
           <div className="grid min-w-0 flex-1 gap-1.5">
             <Skeleton className="h-3 w-2/5" />

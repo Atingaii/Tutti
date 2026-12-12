@@ -1,4 +1,4 @@
-// The entry page a canvas document gets where its files leave Kettu: exported, opened in a browser
+// The entry page a canvas document gets where its files leave Tutti: exported, opened in a browser
 // or published. A version with its own entry page keeps it.
 
 import { readFile } from 'node:fs/promises'

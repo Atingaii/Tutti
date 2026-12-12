@@ -20,7 +20,7 @@ export function useFailedFrames(url: string | null): {
   useEffect(() => {
     if (!url || isWeb) return
     const origin = url.slice(0, -1)
-    return window.kettu.artifacts.onFrameFailed((event) => {
+    return window.tutti.artifacts.onFrameFailed((event) => {
       if (event.origin !== origin) return
       const at = URL.parse(event.url)
       const path = at ? parseServed(at.pathname, at.searchParams)?.path : null

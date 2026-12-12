@@ -7,7 +7,7 @@ import { ScratchFolders, validateScratchRootOnDisk, validateScratchRootPath } fr
 let dir: string
 
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(tmpdir(), 'kettu-scratch-test-'))
+  dir = await mkdtemp(path.join(tmpdir(), 'tutti-scratch-test-'))
 })
 
 afterEach(async () => {
@@ -72,9 +72,9 @@ describe('validateScratchRootPath', () => {
   })
 
   it('accepts dedicated subdirectories on POSIX and Windows', () => {
-    expect(validateScratchRootPath('/Users/alice/KettuScratch', posixOpts)).toBeNull()
+    expect(validateScratchRootPath('/Users/alice/TuttiScratch', posixOpts)).toBeNull()
     expect(validateScratchRootPath('/var/tmp/kettu/scratch', posixOpts)).toBeNull()
-    expect(validateScratchRootPath('C:\\Users\\Alice\\KettuScratch', winOpts)).toBeNull()
+    expect(validateScratchRootPath('C:\\Users\\Alice\\TuttiScratch', winOpts)).toBeNull()
     expect(validateScratchRootPath('D:\\Work\\Scratch', winOpts)).toBeNull()
     expect(validateScratchRootPath('\\\\server\\share\\kettu-scratch', winOpts)).toBeNull()
   })

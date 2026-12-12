@@ -9,7 +9,7 @@ import { StateRow, TrayButton } from './tray-state'
 import { TurnDots } from './turn-dots'
 
 /**
- * The tray's row for a session that was running when Kettu restarted, updated or exited. It never
+ * The tray's row for a session that was running when Tutti restarted, updated or exited. It never
  * runs on its own: the user continues or dismisses it.
  */
 export function InterruptedRow({

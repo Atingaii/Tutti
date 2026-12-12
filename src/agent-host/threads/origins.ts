@@ -1,5 +1,5 @@
 // Who sent a message other than the user at this computer, which the agent's own history never
-// says: Kettu keeps it apart from the thread, so a thread rebuilt from that history gets it back.
+// says: Tutti keeps it apart from the thread, so a thread rebuilt from that history gets it back.
 
 import {
   parseFromChannel,
@@ -11,10 +11,10 @@ import {
 
 type UserEntry = Extract<ThreadEntry, { kind: 'user' }>
 
-/** Another session, a paired device, a card's answer, Kettu itself or a Bot's chat channel. */
+/** Another session, a paired device, a card's answer, Tutti itself or a Bot's chat channel. */
 export type MessageOrigin = Pick<UserEntry, 'from' | 'device' | 'approval' | 'kettu' | 'channel'>
 
-/** A message Kettu marked, as its store keeps it: the text it was sent with and its origin. */
+/** A message Tutti marked, as its store keeps it: the text it was sent with and its origin. */
 export interface StoredOrigin {
   text: string
   origin: MessageOrigin
@@ -44,9 +44,9 @@ const cleaned = (text: string): string => text.replace(/\r\n/g, '\n').trim()
 
 /**
  * The origins to put back on a rebuilt thread's messages, by entry id. Each message takes the next
- * kept origin, in order, whose text it is, or ends with after a blank line, since Kettu's guide or
+ * kept origin, in order, whose text it is, or ends with after a blank line, since Tutti's guide or
  * carried context may have gone to the agent ahead of it. A message that matches none, such as one
- * written outside Kettu, stays the user's.
+ * written outside Tutti, stays the user's.
  */
 export function restoredOrigins(
   entries: readonly ThreadEntry[],

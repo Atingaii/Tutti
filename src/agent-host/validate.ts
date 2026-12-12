@@ -2250,10 +2250,10 @@ function marketRead(params: unknown): { refresh?: boolean; cached?: boolean } {
   }
 }
 
-// What a report to the Kettu Marketplace says at most, as the service takes it.
+// What a report to the Tutti Marketplace says at most, as the service takes it.
 const REPORT_CHARS = 2_000
 
-/** A server Kettu keeps: a registry name, `manual:` and a UUID, or `kettu:` and a listing id. */
+/** A server Tutti keeps: a registry name, `manual:` and a UUID, or `kettu:` and a listing id. */
 function mcpChoices(params: unknown): { choices: McpImportChoice[] } {
   const { choices } = fields(params)
   if (!Array.isArray(choices) || choices.length === 0 || choices.length > 100) {
@@ -2314,7 +2314,7 @@ function marketServerId(o: Fields): string {
     !/^manual:[0-9a-f-]{36}$/.test(id) &&
     !(id.startsWith('kettu:') && LISTING_ID.test(id.slice('kettu:'.length)))
   ) {
-    throw invalidParams('serverId is not a server Kettu keeps')
+    throw invalidParams('serverId is not a server Tutti keeps')
   }
   return id
 }
@@ -2359,10 +2359,10 @@ function probeHeaders(raw: unknown): { name: string; value: string }[] {
   })
 }
 
-/** A listing of the Kettu Marketplace, by its opaque id. */
+/** A listing of the Tutti Marketplace, by its opaque id. */
 function listingId(o: Fields): string {
   const id = string(o, 'id', ID_CHARS)
-  if (!LISTING_ID.test(id)) throw invalidParams('id is not a listing of the Kettu Marketplace')
+  if (!LISTING_ID.test(id)) throw invalidParams('id is not a listing of the Tutti Marketplace')
   return id
 }
 

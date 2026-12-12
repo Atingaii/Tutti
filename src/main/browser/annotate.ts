@@ -13,7 +13,7 @@ import {
 /** CDP runtime binding name used inside the isolated annotation world. */
 export const ANNOTATE_BINDING = '__kettuAnnotateReport'
 
-/** Isolated world name so page scripts never see or collide with Kettu's annotation runtime. */
+/** Isolated world name so page scripts never see or collide with Tutti's annotation runtime. */
 export const ANNOTATE_WORLD = 'kettu-annotate'
 
 /** Input types whose values must never be captured into annotations. */

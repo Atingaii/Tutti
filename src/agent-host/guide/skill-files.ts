@@ -1,4 +1,4 @@
-// Kettu's own skills on disk: the skills of the features that are on, together in one folder named
+// Tutti's own skills on disk: the skills of the features that are on, together in one folder named
 // for their texts, kept while an agent may still read it.
 
 import { randomUUID } from 'node:crypto'

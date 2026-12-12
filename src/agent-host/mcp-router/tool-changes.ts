@@ -1,7 +1,7 @@
 // The tool definitions each library server's user accepted, and what the server lists now. A
 // server that changes a tool's description or parameters after it was added, or lists a new one,
 // could steer an agent before the user sees it, so for a server from an untrusted source the
-// router holds such tools back until the user accepts them. The first list Kettu sees of a server,
+// router holds such tools back until the user accepts them. The first list Tutti sees of a server,
 // on adding it or after an upgrade, counts as accepted. Kept in the host's state, one entry per
 // server, removed with the server.
 
@@ -217,7 +217,7 @@ export function toolDigest(tool: McpToolDefinition): string {
   return createHash('sha256').update(canonicalJson(shape)).digest('hex')
 }
 
-/** A listed tool as Kettu keeps it, or null for one without a name. */
+/** A listed tool as Tutti keeps it, or null for one without a name. */
 export function definitionOf(tool: unknown): McpToolDefinition | null {
   if (!isRecord(tool) || typeof tool.name !== 'string' || tool.name === '') return null
   return {
@@ -251,7 +251,7 @@ function bytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value))
 }
 
-/** The file's servers, each dropped on its own when it is not what Kettu wrote. */
+/** The file's servers, each dropped on its own when it is not what Tutti wrote. */
 export function parseToolsFile(data: Record<string, unknown>): ToolsFile | string {
   if (!isRecord(data.servers)) return 'servers is not an object'
   const servers: ToolsFile['servers'] = {}
@@ -400,7 +400,7 @@ export class ToolChanges {
     return { serverId, guard, added, changed, removed, since: entry.since ?? this.now() }
   }
 
-  /** What the server listed last, or null before Kettu saw it list anything. */
+  /** What the server listed last, or null before Tutti saw it list anything. */
   latest(serverId: string): McpToolDefinition[] | null {
     const entry = this.data.servers[serverId]
     return entry ? Object.values(entry.latest) : null

@@ -15,7 +15,7 @@ import { i18nOptions, isLocale } from '@shared/locale'
 import en from '@shared/locales/en/viewers.json'
 import zhCN from '@shared/locales/zh-CN/viewers.json'
 
-/** The config the served page holds; the page was served by Kettu, so it is trusted as written. */
+/** The config the served page holds; the page was served by Tutti, so it is trusted as written. */
 export function readConfig(): ViewerConfig | null {
   const element = document.getElementById(VIEWER_CONFIG_ID)
   try {

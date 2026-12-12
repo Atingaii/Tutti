@@ -1,5 +1,5 @@
 // Pure policy and semver comparison helpers for automatically keeping connected SSH host daemons
-// updated alongside Kettu Desktop.
+// updated alongside Tutti Desktop.
 
 import type { HostInfo } from './remote/host-admin'
 import type { HostStatus } from './remote/hosts'
@@ -163,7 +163,7 @@ export function isValidRemoteDaemonVersion(version: string | null | undefined): 
 }
 
 /**
- * Whether a remote SSH daemon version is strictly older than the running Kettu Desktop release.
+ * Whether a remote SSH daemon version is strictly older than the running Tutti Desktop release.
  * Returns false if either version is invalid, `0.0.0`, or if the desktop build is a prerelease.
  */
 export function isSshDaemonStrictlyOlder(
@@ -190,7 +190,7 @@ export function isRemoteStatusInFlight(status: UpdateStatus | null): boolean {
 }
 
 /**
- * Evaluates whether a connected SSH host should be automatically updated to match Kettu Desktop,
+ * Evaluates whether a connected SSH host should be automatically updated to match Tutti Desktop,
  * choosing native remote `AdminUpdates` (`whenIdle`-capable) over the legacy SSH installer whenever
  * advertised by the remote daemon.
  */

@@ -228,7 +228,7 @@ export function ConnectPhoneButton() {
     setEnabling(true)
     setError(null)
     try {
-      await window.kettu.settings.update({ remote: { enabled: true } })
+      await window.tutti.settings.update({ remote: { enabled: true } })
     } catch (err) {
       setError(errorMessage(err))
       setEnabling(false)
@@ -274,15 +274,15 @@ export function ConnectPhoneButton() {
               </SettingsDialogHeader>
               <SettingsDialogBody>
                 {starting && (
-                  <div role="status" className="kettu-sd__waiting">
+                  <div role="status" className="tutti-sd__waiting">
                     <TurnDots phase="working" className="size-3.5" />
-                    <span className="kettu-sd__waiting-text">
+                    <span className="tutti-sd__waiting-text">
                       {t('hosts.connectPhone.starting')}
                     </span>
                   </div>
                 )}
-                {failed && <p className="kettu-sd__error">{t('hosts.connectPhone.failed')}</p>}
-                {error && <p className="kettu-sd__error">{error}</p>}
+                {failed && <p className="tutti-sd__error">{t('hosts.connectPhone.failed')}</p>}
+                {error && <p className="tutti-sd__error">{error}</p>}
               </SettingsDialogBody>
               <SettingsDialogFooter>
                 <DialogClose render={<SetButton size="md" variant="ghost" />}>
@@ -388,7 +388,7 @@ export function HostState({
   const now = useNow()
   const { state } = host.connection
   const text = connectionText(t, host, now)
-  // A host that cannot be used until Kettu is updated says so as a warning.
+  // A host that cannot be used until Tutti is updated says so as a warning.
   if (state === 'stopped') {
     return (
       <Pill tone="warning" className={className}>
@@ -437,7 +437,7 @@ export function SelfRow({ self }: { self: HostsStatus['self'] }) {
     const next = nextLocalHostName(customName, systemName, draft)
     if (!next.changed) return null
     try {
-      await window.kettu.settings.update({ remote: { name: next.value } })
+      await window.tutti.settings.update({ remote: { name: next.value } })
       return null
     } catch (err) {
       return errorMessage(err)
@@ -500,7 +500,7 @@ export function HostRow({ host }: { host: HostStatus }) {
   const saveDisplayName = async (draft: string): Promise<string | null> => {
     const next = nextHostDisplayName(host.displayName, host.name, draft)
     if (!next.changed) return null
-    return changeHost(t, host, () => window.kettu.hosts.setDisplayName(host.id, next.value))
+    return changeHost(t, host, () => window.tutti.hosts.setDisplayName(host.id, next.value))
   }
   return (
     <ItemRow
@@ -532,7 +532,7 @@ export function HostRow({ host }: { host: HostStatus }) {
 }
 
 /**
- * The known hosts of another Kettu account than the one signed in to, folded into one row: they
+ * The known hosts of another Tutti account than the one signed in to, folded into one row: they
  * stay kept, and come back once this computer signs in to that account again.
  */
 export function OtherAccountHosts({ count }: { count: number }) {
@@ -562,7 +562,7 @@ export function AutoUpdateSshDaemonsSwitch({ label }: { label: string }) {
   const [error, setError] = useState<string | null>(null)
   const toggle = (next: boolean): void => {
     setError(null)
-    window.kettu.settings
+    window.tutti.settings
       .update({ remote: { autoUpdateSshDaemons: next } })
       .catch((err: unknown) => setError(errorMessage(err)))
   }

@@ -45,7 +45,7 @@ describe('requestComputerPermission', () => {
     electronMock.desktopCapturer.getSources.mockImplementation(async () => {
       order.push('getSources')
       // Electron on macOS rejects getSources() immediately when CGRequestScreenCaptureAccess()
-      // returns false after registering Kettu in TCC.
+      // returns false after registering Tutti in TCC.
       throw new Error('Failed to get sources.')
     })
     electronMock.shell.openExternal.mockImplementation(async () => {

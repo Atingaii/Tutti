@@ -28,7 +28,7 @@ import {
 
 const OFFICIAL_BACKEND: ConfigSyncBackendOption = {
   id: OFFICIAL_SYNC_BACKEND_ID,
-  name: 'Kettu Cloud',
+  name: 'Tutti Cloud',
   kind: 'official',
   requiresPro: false,
 }
@@ -186,11 +186,11 @@ describe('配置云同步设置页三态推导与多后端选择（Free/Pro 全�
     })
     expect(
       buildSyncBackendOptions(multiState, {
-        officialOption: 'Kettu Cloud（官方）',
+        officialOption: 'Tutti Cloud（官方）',
         ownRelayOption: '自建 Relay',
       }),
     ).toEqual([
-      { value: OFFICIAL_SYNC_BACKEND_ID, label: 'Kettu Cloud（官方）' },
+      { value: OFFICIAL_SYNC_BACKEND_ID, label: 'Tutti Cloud（官方）' },
       {
         value: OWN_RELAY_SYNC_BACKEND_ID,
         label: '自建 Relay',
@@ -226,12 +226,12 @@ describe('配置云同步设置页三态推导与多后端选择（Free/Pro 全�
       expect(shouldShowOnboardingBackendRow(signedOutState)).toBe(true)
 
       const options = buildSyncBackendOptions(signedOutState, {
-        officialOption: 'Kettu Cloud（官方）',
+        officialOption: 'Tutti Cloud（官方）',
         ownRelayOption: '自建 Relay',
         ownRelayUnavailableHints: hints,
       })
       expect(options).toEqual([
-        { value: OFFICIAL_SYNC_BACKEND_ID, label: 'Kettu Cloud（官方）' },
+        { value: OFFICIAL_SYNC_BACKEND_ID, label: 'Tutti Cloud（官方）' },
         {
           value: OWN_RELAY_SYNC_BACKEND_ID,
           label: '自建 Relay',

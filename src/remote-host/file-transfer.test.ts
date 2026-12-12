@@ -36,7 +36,7 @@ afterEach(async () => {
 })
 
 async function setupFileTransferEnv() {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-file-transfer-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-file-transfer-'))
   const log = () => {}
   const hostDir = path.join(dir, 'host')
   const clientDir = path.join(dir, 'client')

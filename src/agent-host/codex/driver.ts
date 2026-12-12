@@ -1,4 +1,4 @@
-// `codex app-server` over the stdio of the one process Kettu runs for Codex.
+// `codex app-server` over the stdio of the one process Tutti runs for Codex.
 
 import type { Platform } from '@shared/platform'
 import type { ProcessDriver } from '../driver'

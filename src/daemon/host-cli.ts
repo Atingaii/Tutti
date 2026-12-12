@@ -24,26 +24,26 @@ const FAILURES: Record<HostPairingFailure, string> = {
   void: 'The pairing code expired or was cancelled.',
   rejected: 'The host owner turned down this computer.',
   unreachable: 'Could not reach the host.',
-  wrong_account: 'This computer is signed in to another Kettu account than the host.',
-  signed_out: 'Sign in with `kettu login` to reach this host through the Kettu relay.',
-  update_client: 'Update Kettu on this computer to connect to this host.',
-  update_host: 'Update Kettu on that host to connect to it.',
+  wrong_account: 'This computer is signed in to another Tutti account than the host.',
+  signed_out: 'Sign in with `kettu login` to reach this host through the Tutti relay.',
+  update_client: 'Update Tutti on this computer to connect to this host.',
+  update_host: 'Update Tutti on that host to connect to it.',
   busy: 'The host is answering another pairing request right now; try again shortly.',
   cooling_down: 'The host paused new account pairing requests after repeated rejections.',
   host_offline: 'The host is offline or not discoverable right now.',
-  other_account: 'The host is signed in to another Kettu account.',
+  other_account: 'The host is signed in to another Tutti account.',
   other_host: 'That pairing link belongs to a different host.',
   device_limit:
-    'Your Kettu plan has reached its device limit. Remove an unused device or upgrade your plan before adding another host.',
+    'Your Tutti plan has reached its device limit. Remove an unused device or upgrade your plan before adding another host.',
   ssh_missing: 'No ssh command was found on this computer.',
   ssh_unreachable: 'Could not reach the SSH server.',
   ssh_auth: 'SSH authentication failed; load your key into ssh-agent or pass --identity.',
   ssh_host_unknown: 'Unknown SSH host key; run ssh once in a terminal to verify its fingerprint.',
   ssh_host_changed: 'The SSH host key changed; check your known_hosts before retrying.',
   ssh_forwarding: 'The SSH server refused TCP forwarding.',
-  ssh_unsupported: 'That machine platform is not supported by the Kettu daemon.',
-  ssh_install: 'Installing or updating the Kettu daemon over SSH failed.',
-  ssh_not_running: 'Kettu is installed there, but the daemon is not running.',
+  ssh_unsupported: 'That machine platform is not supported by the Tutti daemon.',
+  ssh_install: 'Installing or updating the Tutti daemon over SSH failed.',
+  ssh_not_running: 'Tutti is installed there, but the daemon is not running.',
   ssh_failed: 'Adding the host over SSH failed.',
 }
 
@@ -120,7 +120,7 @@ export function hostsReport(hosts: RemoteHostStatus[]): string {
 export function discoveredHostsReport(result: DiscoveredHosts): string {
   if (result.state === 'signed_out') {
     return (
-      'Not signed in to a Kettu account and no self-hosted relay is configured.\n' +
+      'Not signed in to a Tutti account and no self-hosted relay is configured.\n' +
       'Run `kettu login` or configure your own relay with `kettu relay use <link>` first.\n'
     )
   }
@@ -160,9 +160,9 @@ function sshStepLine(step: SshStep): string {
     case 'connecting':
       return 'Connecting over SSH…'
     case 'installing':
-      return `Installing Kettu ${step.version} on the remote machine…`
+      return `Installing Tutti ${step.version} on the remote machine…`
     case 'updating':
-      return `Updating Kettu from ${step.from} to ${step.to}…`
+      return `Updating Tutti from ${step.from} to ${step.to}…`
     case 'adding':
       return 'Registering this computer on the remote daemon…'
     case 'opening':

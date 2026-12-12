@@ -1,4 +1,4 @@
-// Kettu's `request_file_access` MCP tool service: handles macOS privacy-protected path requests,
+// Tutti's `request_file_access` MCP tool service: handles macOS privacy-protected path requests,
 // tracks per-turn declined paths, polls Full Disk Access from a fresh child process every 1.5s,
 // and coordinates single-file attachment copies and 5-minute timeouts.
 
@@ -204,7 +204,7 @@ export class FileAccessTools {
     if (!this.deps.isDesktopApp) {
       return resultPayload(
         'not_applicable',
-        'Interactive macOS file access prompts are only available in the Kettu desktop app, not in the macOS daemon.',
+        'Interactive macOS file access prompts are only available in the Tutti desktop app, not in the macOS daemon.',
         { reason: 'daemon' },
       )
     }
@@ -237,7 +237,7 @@ export class FileAccessTools {
     if (initialStatus === 'granted') {
       return resultPayload(
         'granted',
-        'Full Disk Access is already enabled for Kettu. Retry accessing the path(s).',
+        'Full Disk Access is already enabled for Tutti. Retry accessing the path(s).',
       )
     }
 
@@ -307,7 +307,7 @@ export class FileAccessTools {
     return this.settle(requestId, { outcome: 'declined' }, true)
   }
 
-  /** Called after the user picked a single file and Kettu copied it into session attachments. */
+  /** Called after the user picked a single file and Tutti copied it into session attachments. */
   completeCopied(requestId: number, copied: FileAccessCopiedFile[]): boolean {
     if (copied.length === 0) return false
     return this.settle(requestId, { outcome: 'copied', copied }, false)
@@ -342,7 +342,7 @@ export class FileAccessTools {
     this.declinedInTurn.delete(sessionId)
   }
 
-  /** Returns pending waits as reopen-recovery items before Kettu quits to reopen. */
+  /** Returns pending waits as reopen-recovery items before Tutti quits to reopen. */
   pendingReopenItems(): FileAccessReopenItem[] {
     const items: FileAccessReopenItem[] = []
     for (const wait of this.waits.values()) {
@@ -434,7 +434,7 @@ export class FileAccessTools {
     if (info.outcome === 'granted') {
       return resultPayload(
         'granted',
-        'Full Disk Access is now enabled for Kettu. Retry accessing the original path(s).',
+        'Full Disk Access is now enabled for Tutti. Retry accessing the original path(s).',
       )
     }
     if (info.outcome === 'copied' && info.copied && info.copied.length > 0) {

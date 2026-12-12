@@ -320,7 +320,7 @@ export class HostedRelay {
         .map((url) => ({ endpoint: { url }, rtt: null })),
     ]
     const own = this.ownRelays.get(hostId) ?? null
-    // Browser own-relay endpoints strictly carry `token: null` so Kettu tokens are never leaked.
+    // Browser own-relay endpoints strictly carry `token: null` so Tutti tokens are never leaked.
     const ownEndpoint: RelayEndpoint | null = own ? { url: own.url, token: null } : null
     const pref = this.preference()
     if (pref.kind === 'own' && ownEndpoint && ownEndpoint.url === pref.origin) {

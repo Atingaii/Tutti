@@ -14,7 +14,7 @@ export interface ChangeRowMenuInput {
 export interface ChangeRowMenuModel {
   /** Absolute local path to open in an editor or reveal in the file manager, else null. */
   localTarget: string | null
-  /** Project-relative path to open in Kettu's Files pane, else null. */
+  /** Project-relative path to open in Tutti's Files pane, else null. */
   filesTarget: string | null
   /** Path string copied by "Copy path". */
   copyPath: string

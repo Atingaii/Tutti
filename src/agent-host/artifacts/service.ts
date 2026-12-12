@@ -66,8 +66,8 @@ import {
   isBuiltinToolDisabled,
   KETTU_BUILTIN_GROUPS,
   type BuiltinMcpFilter,
-  type KettuBuiltinGroup,
-} from '@shared/kettu-builtin'
+  type TuttiBuiltinGroup,
+} from '@shared/tutti-builtin'
 import type { MarketServer } from '@shared/marketplace'
 import {
   isMarketToolName,
@@ -268,7 +268,7 @@ const INFRA_TOOLS: ReadonlySet<string> = new Set([
   FILE_ACCESS_TOOL,
 ])
 
-/** The group each of Kettu's tools is listed in on its server's page in the Marketplace. */
+/** The group each of Tutti's tools is listed in on its server's page in the Marketplace. */
 const TOOL_GROUPS: ReadonlyMap<string, McpToolGroup> = new Map(
   (
     [
@@ -301,7 +301,7 @@ const TOOL_GROUPS: ReadonlyMap<string, McpToolGroup> = new Map(
 /**
  * The tools a tiered list holds behind the gateway: those of Bots, Routines, the Marketplace, MCP
  * servers and settings, which act only when the user asks. Each already runs without the agent's
- * own ask, since each that changes something waits for Kettu's card, so the gateway does too.
+ * own ask, since each that changes something waits for Tutti's card, so the gateway does too.
  */
 const TIERED_TOOLS: ReadonlySet<string> = new Set([
   ...MARKET_AUTO_ALLOW,
@@ -344,7 +344,7 @@ const ASKING_TOOLS: ReadonlySet<string> = new Set([
 
 /**
  * 对外开放给本机外部 Agent 时必须屏蔽的工具集合：
- * 包括强绑定 Kettu 会话审批卡片的 `ASKING_TOOLS`、纯会话内 UI 工具、工作流步骤工具、
+ * 包括强绑定 Tutti 会话审批卡片的 `ASKING_TOOLS`、纯会话内 UI 工具、工作流步骤工具、
  * Bot 内部专用工具、无审批租约的 SSH 读取以及依赖用户活跃回合的桌面操控工具。
  */
 const EXTERNAL_EXCLUDED_TOOLS: ReadonlySet<string> = new Set([
@@ -377,14 +377,14 @@ const EXTERNAL_HTTP_SESSIONS_LIMIT = 32
 /** 外部 MCP 协议的简明能力与安全边界说明，写入 initialize instructions。 */
 function externalInstructions(flags: GuideFlags): string {
   const notes = [
-    'You are connected to Kettu over its local external MCP server.',
-    'You can orchestrate coding agents on this computer and paired hosts (list_targets, list_agents, start_session, send_message, get_session, read_session_history, list_sessions, stop_session, rename_session, archive_session, unarchive_session), read/write artifacts and project memory, and drive Kettu browser/devices/terminals when available.',
+    'You are connected to Tutti over its local external MCP server.',
+    'You can orchestrate coding agents on this computer and paired hosts (list_targets, list_agents, start_session, send_message, get_session, read_session_history, list_sessions, stop_session, rename_session, archive_session, unarchive_session), read/write artifacts and project memory, and drive Tutti browser/devices/terminals when available.',
     'Ownership boundary: send_message, stop_session, rename_session, archive_session, and unarchive_session apply only to sessions started through external MCP — never to existing user sessions.',
     'External MCP callers do not receive push completion callbacks; poll progress with get_session or read_session_history.',
     'Call read_kettu_guide with a topic name before using specialized tools.',
   ]
   if (!flags.memory) {
-    notes.push('Memory is currently turned off in Kettu settings.')
+    notes.push('Memory is currently turned off in Tutti settings.')
   }
   return notes.join(' ')
 }
@@ -420,7 +420,7 @@ export interface ArtifactServiceDeps extends ArtifactToolsDeps {
   sessions: SessionToolsDeps
   /**
    * The session in memory that a call of `process` names, a subagent's counting as the session
-   * it runs under; null for an id Kettu does not have.
+   * it runs under; null for an id Tutti does not have.
    */
   sessionOf(process: AgentProcess, id: string): string | null
   /** A call of the session's, or of a subagent of it, wrote to an artifact. */
@@ -446,7 +446,7 @@ export interface ArtifactServiceDeps extends ArtifactToolsDeps {
    * it are listed; without it none is.
    */
   suggest?: SuggestToolsDeps
-  /** Kettu's memory behind the memory tools, listed only while it is on; without it none. */
+  /** Tutti's memory behind the memory tools, listed only while it is on; without it none. */
   memory?: MemoryToolsDeps
   /** Whether the agent's session `id` is a subagent that runs under a session of its own. */
   subagentCall?(process: AgentProcess, id: string): boolean
@@ -463,11 +463,11 @@ export interface ArtifactServiceDeps extends ArtifactToolsDeps {
   /** 可选覆盖 `report_step` 的服务端执行期限（毫秒），默认 `DEFAULT_REPORT_TIMEOUT_MS`。 */
   reportStepTimeoutMs?: number
   /**
-   * The Marketplace tools, listed only while the host is signed in to a Kettu account with Kettu's
+   * The Marketplace tools, listed only while the host is signed in to a Tutti account with Tutti's
    * services on; without them none.
    */
   market?: MarketTools
-  /** Kettu's settings tools; without them the service lists none. */
+  /** Tutti's settings tools; without them the service lists none. */
   settings?: SettingsTools
   /** The Routine tools of the host's Routines; without them the service lists none. */
   routines?: RoutineTools
@@ -491,7 +491,7 @@ export interface ArtifactServiceDeps extends ArtifactToolsDeps {
   router?: Pick<McpRouter, 'handle' | 'upgrade' | 'upgradeEmpty' | 'forget' | 'tools' | 'call'>
   /**
    * The bridges started from agents' own files in a terminal: the key of the connect file, which
-   * reaches the library's servers over the bridge alone, never Kettu's own tools; and who such a
+   * reaches the library's servers over the bridge alone, never Tutti's own tools; and who such a
    * bridge stands for, or null to answer it as a server with no tools.
    */
   terminal?: {
@@ -500,7 +500,7 @@ export interface ArtifactServiceDeps extends ArtifactToolsDeps {
   }
   /** The library's servers by id, for the gateway's calls to the ones behind it. */
   libraryServer?(serverId: string): MarketServer | null
-  /** 对外开放 Kettu 内置 MCP 时的项目目录解析与连接断开资源清理回调。 */
+  /** 对外开放 Tutti 内置 MCP 时的项目目录解析与连接断开资源清理回调。 */
   external?: {
     /** 将外部客户端传入的工作目录/项目头解析为 `{ project, folder }`。 */
     resolveContext(rawDir: string | null): { project: string; folder: string }
@@ -527,17 +527,17 @@ interface SessionGrant {
   token: string
   project: string
   sessionId: string
-  /** Reaches Kettu's own server too, not only the library's: Kettu's server is on for its agent. */
+  /** Reaches Tutti's own server too, not only the library's: Tutti's server is on for its agent. */
   own: boolean
   /** Lists the core tools and the gateway to the rest, for an agent that drops tools. */
   gateway: boolean
   /** Lists all but the tiered groups and a gateway to those, for an agent that declares all. */
   tiered: boolean
-  /** Its agent loads Kettu's skills, which say what the server's instructions would. */
+  /** Its agent loads Tutti's skills, which say what the server's instructions would. */
   skills: boolean
   /** Lists the next-message tool, for an agent that suggests by it. */
   suggests: boolean
-  /** Lists Kettu's `set_plan` tool; false for agents that update plans via a built-in tool. */
+  /** Lists Tutti's `set_plan` tool; false for agents that update plans via a built-in tool. */
   plan: boolean
   /** The library servers handed to the session, which the token reaches, by id. */
   servers: Set<string>
@@ -648,7 +648,7 @@ function entry(
           ? [{ name: 'X-Kettu-Tools-Revision', value: String(toolsRevision) }]
           : []),
       ],
-      // Kettu 内置安全只读及自带内部确认卡的工具：在所有模式下自动放行，不重复弹出 Agent 权限卡。
+      // Tutti 内置安全只读及自带内部确认卡的工具：在所有模式下自动放行，不重复弹出 Agent 权限卡。
       autoAllow: [
         ...(plan ? [PLAN_TOOL] : []),
         ...(suggestMode === 'marker' ? [] : [SUGGEST_TOOL]),
@@ -727,7 +727,7 @@ export class ArtifactService {
   private readonly folders = new Map<AgentProcess, Map<string, string>>()
   /** Live stateful MCP sessions by `mcp-session-id`, for server-initiated notifications. */
   private readonly mcpSessions = new Map<string, McpHttpSession>()
-  /** 对外开放 Kettu MCP 配置、独立 HTTP 服务与连接状态。 */
+  /** 对外开放 Tutti MCP 配置、独立 HTTP 服务与连接状态。 */
   private externalConfig: ExternalMcpSettings = { ...DEFAULT_EXTERNAL_MCP_SETTINGS }
   private externalToken: string | null = null
   private externalServer: http.Server | null = null
@@ -888,8 +888,8 @@ export class ArtifactService {
   }
 
   /**
-   * 同步更新对外开放 Kettu MCP 配置与本地 HTTP 令牌；
-   * 仅操作独立外部 HTTP 端点与外部连接，绝不中断任何内部 Kettu 会话。
+   * 同步更新对外开放 Tutti MCP 配置与本地 HTTP 令牌；
+   * 仅操作独立外部 HTTP 端点与外部连接，绝不中断任何内部 Tutti 会话。
    */
   async configureExternal(
     settings: ExternalMcpSettings,
@@ -1051,7 +1051,7 @@ export class ArtifactService {
   }
 
   /**
-   * 通知指定 Kettu 会话所关联授权下的所有活跃有状态 MCP 会话刷新工具列表（例如工作流步骤绑定或状态切换时）。
+   * 通知指定 Tutti 会话所关联授权下的所有活跃有状态 MCP 会话刷新工具列表（例如工作流步骤绑定或状态切换时）。
    */
   async notifySessionToolsChanged(sessionId: string): Promise<void> {
     const key = this.sessions.get(sessionId)
@@ -1114,12 +1114,12 @@ export class ArtifactService {
     return this.startError
   }
 
-  /** Whether Kettu's memory is on, which lists its tools and their instructions. */
+  /** Whether Tutti's memory is on, which lists its tools and their instructions. */
   private get memoryOn(): boolean {
     return this.memoryTools !== null && this.deps.memory?.service.enabled === true
   }
 
-  /** Whether the host's Kettu account is signed in with Kettu's services on, for the Marketplace. */
+  /** Whether the host's Tutti account is signed in with Tutti's services on, for the Marketplace. */
   private get marketOn(): boolean {
     return this.deps.market?.on === true
   }
@@ -1153,12 +1153,12 @@ export class ArtifactService {
   }
 
   /** 计算当前实际关闭的内置能力组集合（含显式整组关闭以及组内工具已被单工具项全关的分组）。 */
-  private effectiveDisabledGroups(): KettuBuiltinGroup[] {
+  private effectiveDisabledGroups(): TuttiBuiltinGroup[] {
     const filter = this.deps.builtinFilter?.()
-    const explicit = new Set<KettuBuiltinGroup>(filter?.disabledGroups ?? [])
+    const explicit = new Set<TuttiBuiltinGroup>(filter?.disabledGroups ?? [])
     if (filter?.disabledTools?.length) {
       const disabledTools = new Set(filter.disabledTools)
-      const byGroup = new Map<KettuBuiltinGroup, string[]>()
+      const byGroup = new Map<TuttiBuiltinGroup, string[]>()
       for (const tool of this.availableTools(undefined, undefined, false)) {
         if (INFRA_TOOLS.has(tool.name) || this.deps.plugins?.has(tool.name)) continue
         const group = TOOL_GROUPS.get(tool.name)
@@ -1203,7 +1203,7 @@ export class ArtifactService {
 
   /**
    * The paragraph that goes into an agent's own instructions, or ahead of its first prompt: where
-   * Kettu's tools are, and the skills or the guide's topics that say when to use them.
+   * Tutti's tools are, and the skills or the guide's topics that say when to use them.
    */
   guidePrompt(
     skills: boolean,
@@ -1438,8 +1438,8 @@ export class ArtifactService {
    * made at its first attach and kept while it stays in memory, since Codex ignores new servers
    * when it resumes a session it still holds open. Empty while the service is not running.
    * `listing` says how the tools are listed (see `ToolListing`); `suggests` selects tool, marker,
-   * or disabled next-message suggestions; `plan` controls whether Kettu's `set_plan` tool and
-   * prompt are exposed; `skills`, that the agent loads Kettu's skills, shortens the instructions.
+   * or disabled next-message suggestions; `plan` controls whether Tutti's `set_plan` tool and
+   * prompt are exposed; `skills`, that the agent loads Tutti's skills, shortens the instructions.
    */
   servers(
     sessionId: string,
@@ -1761,7 +1761,7 @@ export class ArtifactService {
     return this.grantEntryOf(header)?.grant ?? null
   }
 
-  /** Who a router request is from, by its token; null for a token Kettu does not have. */
+  /** Who a router request is from, by its token; null for a token Tutti does not have. */
   private routerCaller(header: string | undefined): RouterCaller | null {
     const grant = this.grantOf(header)
     return grant ? this.routerCallerOf(grant) : null
@@ -1780,7 +1780,7 @@ export class ArtifactService {
 
   /**
    * The bridge's connection to a server, checked as every request is before it becomes a stream:
-   * no page's `Origin`, this host's `Host`, a token Kettu gave out.
+   * no page's `Origin`, this host's `Host`, a token Tutti gave out.
    */
   private upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): void {
     const deny = (status: number, message: string): void => {
@@ -1810,16 +1810,16 @@ export class ArtifactService {
           return null
         }
       }
-      // 保留名 `kettu`：直连对外开放的 Kettu 内置 MCP，不再经第三方 MCP router 转发。
+      // 保留名 `kettu`：直连对外开放的 Tutti 内置 MCP，不再经第三方 MCP router 转发。
       if (name === EXTERNAL_MCP_SERVER_NAME) {
         if (req.headers[BRIDGE_SESSION_HEADER] !== undefined) {
           if (this.deps.router) return this.deps.router.upgradeEmpty(socket, head, name)
-          return deny(403, 'Kettu is already provided inside Kettu sessions')
+          return deny(403, 'Tutti is already provided inside Tutti sessions')
         }
         if (!this.externalConfig.enabled) {
           return deny(
             403,
-            'External Kettu MCP is disabled. Enable it in Kettu (Marketplace -> Installed -> Kettu) or run `kettu mcp on`.',
+            'External Tutti MCP is disabled. Enable it in Tutti (Marketplace -> Installed -> Tutti) or run `kettu mcp on`.',
           )
         }
         void this.upgradeExternalBridge(
@@ -1832,7 +1832,7 @@ export class ArtifactService {
       }
       const router = this.deps.router
       if (!router) return deny(404, 'Not found')
-      // A copy of an entry Kettu wrote, started inside one of Kettu's own sessions, which already
+      // A copy of an entry Tutti wrote, started inside one of Tutti's own sessions, which already
       // has the server through its own token.
       if (req.headers[BRIDGE_SESSION_HEADER] !== undefined) {
         return router.upgradeEmpty(socket, head, name)
@@ -1847,7 +1847,7 @@ export class ArtifactService {
     const router = this.deps.router
     if (!router) return deny(404, 'Not found')
     const caller = this.routerCaller(req.headers.authorization)
-    if (!caller) return deny(401, 'Kettu does not know this token; reconnect the server')
+    if (!caller) return deny(401, 'Tutti does not know this token; reconnect the server')
     router.upgrade(socket, head, caller, name)
   }
 
@@ -1927,7 +1927,7 @@ export class ArtifactService {
     const path = (req.url ?? '').split('?')[0]!
     if (path !== SERVICE_PATH) return refuse(res, 404, 'Not found')
     if (!this.externalConfig.enabled || !this.externalConfig.httpEnabled) {
-      return refuse(res, 403, 'External Kettu MCP HTTP endpoint is disabled')
+      return refuse(res, 403, 'External Tutti MCP HTTP endpoint is disabled')
     }
     if (!this.isExternalToken(req.headers.authorization)) {
       return refuse(res, 401, 'A valid external MCP bearer token is required', {
@@ -2178,7 +2178,7 @@ export class ArtifactService {
   private externalMcpServer(sdk: Sdk, caller: Caller): Server {
     const { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } = sdk
     const server = new sdk.Server(
-      { name: SERVICE_NAME, title: 'Kettu', version: this.deps.appVersion },
+      { name: SERVICE_NAME, title: 'Tutti', version: this.deps.appVersion },
       {
         capabilities: { tools: { listChanged: true } },
         instructions: externalInstructions(this.guideFlags),
@@ -2189,7 +2189,7 @@ export class ArtifactService {
     }))
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       if (!this.externalConfig.enabled) {
-        throw new McpError(ErrorCode.InvalidRequest, 'External Kettu MCP has been turned off.')
+        throw new McpError(ErrorCode.InvalidRequest, 'External Tutti MCP has been turned off.')
       }
       const flags = this.guideFlags
       const { name, arguments: input } = request.params
@@ -2197,7 +2197,7 @@ export class ArtifactService {
       if (!allowed.has(name)) {
         throw new McpError(
           ErrorCode.MethodNotFound,
-          `Tool "${name}" is not available over external Kettu MCP.`,
+          `Tool "${name}" is not available over external Tutti MCP.`,
         )
       }
       const signal = this.combineRequestSignal(extra.signal)
@@ -2229,7 +2229,7 @@ export class ArtifactService {
       return refuse(res, 401, 'A session token is required', { 'WWW-Authenticate': 'Bearer' })
     }
     const { key: grantKey, grant } = entry
-    if (!grant.own) return refuse(res, 403, "Kettu's own server is off for this agent")
+    if (!grant.own) return refuse(res, 403, "Tutti's own server is off for this agent")
     const sessionId = req.headers['mcp-session-id']
     if (typeof sessionId === 'string') {
       const held = this.mcpSessions.get(sessionId)
@@ -2390,7 +2390,7 @@ export class ArtifactService {
       tiered: grant.tiered,
     })
     const server = new sdk.Server(
-      { name: SERVICE_NAME, title: 'Kettu', version: this.deps.appVersion },
+      { name: SERVICE_NAME, title: 'Tutti', version: this.deps.appVersion },
       { capabilities: { tools: { listChanged: true } }, instructions },
     )
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -2577,7 +2577,7 @@ export class ArtifactService {
     return { content: [{ type: 'text', text }], structuredContent: { topic, text } }
   }
 
-  /** Runs one of Kettu's tools for the caller. */
+  /** Runs one of Tutti's tools for the caller. */
   private async callTool(
     sdk: Sdk,
     grant: Grant | null,
@@ -2594,12 +2594,12 @@ export class ArtifactService {
         content: [
           {
             type: 'text',
-            text: `Tool "${name}" is disabled in Kettu built-in MCP settings.`,
+            text: `Tool "${name}" is disabled in Tutti built-in MCP settings.`,
           },
         ],
         structuredContent: {
           code: 'disabled',
-          message: `Tool "${name}" is disabled in Kettu built-in MCP settings.`,
+          message: `Tool "${name}" is disabled in Tutti built-in MCP settings.`,
         },
         isError: true,
       }

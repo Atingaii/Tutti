@@ -229,12 +229,12 @@ export function QuitConfirm() {
   const keep = useRef<HTMLButtonElement>(null)
   const wait = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    const offAsk = window.kettu.app.onConfirmQuit((next) => {
+    const offAsk = window.tutti.app.onConfirmQuit((next) => {
       setSaveFailed(false)
       setNow(Date.now())
       setRequest(next)
     })
-    const offResolved = window.kettu.app.onConfirmQuitResolved((id) => {
+    const offResolved = window.tutti.app.onConfirmQuitResolved((id) => {
       setRequest((current) => (current?.id === id ? null : current))
     })
     return () => {
@@ -251,7 +251,7 @@ export function QuitConfirm() {
 
   const answer = (value: boolean | 'background' | 'when-idle') => {
     if (!request) return
-    void window.kettu.app.respondQuit(request.id, value)
+    void window.tutti.app.respondQuit(request.id, value)
     setRequest(null)
   }
 

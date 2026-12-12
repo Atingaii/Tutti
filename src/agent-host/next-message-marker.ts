@@ -397,7 +397,7 @@ export class AgySuggestionStripper {
 
   /**
    * Flushes held text at an entry boundary (tool call, thought, messageId switch, background wait,
-   * or steered turn). Strips a complete or clearly partial Kettu marker so it never leaks, and
+   * or steered turn). Strips a complete or clearly partial Tutti marker so it never leaks, and
    * resets state for the next message block.
    */
   flushBoundary(): { text: string; marker: MarkerOutcome | null } {

@@ -164,7 +164,7 @@ async function confirmServiceRestart(
       fetchBusyWork: (excludePids) => callControl(socket, 'busy.get', { excludePids }, 5_000),
       terminal: {
         write: out,
-        error: (message) => void process.stderr.write(`kettu: ${message}\n`),
+        error: (message) => void process.stderr.write(`Tutti: ${message}\n`),
         interactive: process.stdin.isTTY === true,
         ask: (question) => questions.ask(question),
       },
@@ -196,7 +196,7 @@ function relayPairingWarning(relay: RelayReport): string | null {
   if (relay.own) return null
   if (relay.state === 'signed_out') {
     return (
-      'Note: this computer is not signed in to a Kettu account and has no relay configured.\n' +
+      'Note: this computer is not signed in to a Tutti account and has no relay configured.\n' +
       'This pairing code only works on the same local network or VPN.\n' +
       'To connect from a phone over the internet, press Ctrl-C and run `kettu login` first.'
     )
@@ -323,7 +323,7 @@ async function direct(
             client,
             {
               write: out,
-              error: (message) => void process.stderr.write(`kettu: ${message}\n`),
+              error: (message) => void process.stderr.write(`Tutti: ${message}\n`),
               interactive: process.stdin.isTTY === true,
               ask: (question) => questions.ask(question),
             },
@@ -356,10 +356,10 @@ async function direct(
   }
 }
 
-/** 格式化输出对外开放 Kettu 内置 MCP 的状态与接入指引（stdio 桥接与本地 HTTP 端点）。 */
+/** 格式化输出对外开放 Tutti 内置 MCP 的状态与接入指引（stdio 桥接与本地 HTTP 端点）。 */
 function externalMcpReport(status: ExternalMcpStatus): string {
   const lines: string[] = []
-  lines.push(`External Kettu MCP: ${status.enabled ? 'on' : 'off'}`)
+  lines.push(`External Tutti MCP: ${status.enabled ? 'on' : 'off'}`)
   lines.push(`Tools exposed: ${status.toolCount} (active connections: ${status.activeConnections})`)
   if (!status.enabled) {
     lines.push('Run `kettu mcp on` to enable external local agents to connect.')
@@ -447,12 +447,12 @@ async function terminal(
 /** What a check of the owner's relay that did not pass says, by its problem. */
 const RELAY_PROBLEMS: Record<OwnRelayProblem, string> = {
   address: 'That is not a relay address. Paste the link the relay printed.',
-  kettu: 'That is the Kettu relay. Run kettu relay kettu to use it.',
+  kettu: 'That is the Tutti relay. Run kettu relay kettu to use it.',
   http: 'Use https. Only a relay on this computer itself may use http.',
   key: 'The link has no access key. On the relay, kettu-relay link prints the link with its key.',
   unreachable: 'Cannot reach the relay. Check that it runs and that its port is open.',
   certificate: 'The relay showed a certificate that is not valid, or not the pinned one.',
-  not_kettu: 'That address does not answer as a Kettu relay.',
+  not_kettu: 'That address does not answer as a Tutti relay.',
   protocol: 'That relay speaks another protocol. Update the relay or this computer.',
   no_access_key: 'That relay takes no access key, so it is not a relay of your own.',
   key_refused:
@@ -463,11 +463,11 @@ const RELAY_PROBLEMS: Record<OwnRelayProblem, string> = {
 function relayLine(report: RelayReport): string {
   const lines: string[] = []
   if (report.state === 'signed_out') {
-    lines.push('The Kettu relay, once this computer is signed in: run kettu login.')
+    lines.push('The Tutti relay, once this computer is signed in: run kettu login.')
   } else if (report.state === 'on') {
     const state = report.relays[0]?.connection.state ?? 'connecting'
     const connected = report.relays.some(({ connection }) => connection.state === 'connected')
-    lines.push(`The Kettu relay: ${connected ? 'connected' : state}.`)
+    lines.push(`The Tutti relay: ${connected ? 'connected' : state}.`)
   }
   if (report.own) {
     const { url, rtt, version, pinned, connection } = report.own
@@ -495,7 +495,7 @@ async function relay(
     if (command.kind === 'relay-use') {
       const result = await callControl(socket, 'relay.use', { link: command.link }, 60_000)
       if (!result.ok) {
-        process.stderr.write(`kettu: ${RELAY_PROBLEMS[result.problem]}\n`)
+        process.stderr.write(`Tutti: ${RELAY_PROBLEMS[result.problem]}\n`)
         return 1
       }
       out(
@@ -602,7 +602,7 @@ const NOT_SUBMITTED: Record<ReportSubmitFailure, string> = {
     'Too many reports were submitted today; attach the saved file to an issue, or submit it tomorrow',
   unauthorized: 'The sign-in has ended; run kettu login, then kettu report again',
   signed_out: 'Not signed in; run kettu login, then kettu report again',
-  network: 'Could not reach Kettu; check the connection and run kettu report --submit again',
+  network: 'Could not reach Tutti; check the connection and run kettu report --submit again',
   failed: 'The report could not be submitted',
 }
 
@@ -650,7 +650,7 @@ async function report(
       if (error instanceof ControlError) throw new Failure(error.message)
       if (!(error instanceof NotRunning)) throw error
       process.stderr.write(
-        'kettu: the daemon is not running, so the report holds the logs and settings alone\n',
+        'Tutti: the daemon is not running, so the report holds the logs and settings alone\n',
       )
       scratch = await mkdtemp(path.join(os.tmpdir(), 'kettu-report-'))
       from = scratch
@@ -694,11 +694,11 @@ async function report(
     let submit = command.submit
     if (!submit && questions) {
       if (!(await signIn.signedIn())) {
-        out('To submit reports to Kettu and get an id for an issue, sign in with kettu login.\n')
+        out('To submit reports to Tutti and get an id for an issue, sign in with kettu login.\n')
         return 0
       }
       const answer = await questions.ask(
-        'Submit it to Kettu too, for an id to put in an issue? [y/N] ',
+        'Submit it to Tutti too, for an id to put in an issue? [y/N] ',
       )
       submit = /^y(es)?$/i.test(answer?.trim() ?? '')
     }
@@ -735,7 +735,7 @@ function daemonSignIn(data: string, proxy: ProxySettings): DaemonSignIn {
     ),
     accountFile(data),
     NO_SYSTEM_ENCRYPTION,
-    (message) => void process.stderr.write(`kettu: ${message}\n`),
+    (message) => void process.stderr.write(`Tutti: ${message}\n`),
   )
 }
 
@@ -822,7 +822,7 @@ async function account(
           nodeSystemReleaseForRun(),
           loadAccountDeviceId(
             data,
-            (message) => void process.stderr.write(`kettu: ${message}\n`),
+            (message) => void process.stderr.write(`Tutti: ${message}\n`),
           ).catch(() => undefined),
         ])
         return clientInfo({
@@ -836,7 +836,7 @@ async function account(
         })
       },
       write: out,
-      error: (message: string) => void process.stderr.write(`kettu: ${message}\n`),
+      error: (message: string) => void process.stderr.write(`Tutti: ${message}\n`),
       signal: stop.signal,
       live: process.stdout.isTTY === true,
       noQr,
@@ -852,7 +852,7 @@ async function account(
 async function statusAccount(data: string, workspace: boolean): Promise<string> {
   const stored = await readAccount(
     workspace ? workspaceAccountFile(data) : accountFile(data),
-    (message) => process.stderr.write(`kettu: ${message}\n`),
+    (message) => process.stderr.write(`Tutti: ${message}\n`),
   )
   if (workspace && !stored)
     return 'workspace disconnected; join again with a command from My computers'
@@ -989,7 +989,7 @@ async function run(command: Exclude<Command, { kind: 'help' | 'version' | 'usage
         data,
         command.origin,
         process.stdin,
-        (message) => process.stderr.write(`kettu: ${message}\n`),
+        (message) => process.stderr.write(`Tutti: ${message}\n`),
         proxiedFetch(() => proxy, process.env),
       ).catch((error: unknown) => {
         throw new Failure(error instanceof Error ? error.message : 'Registration failed')
@@ -1059,7 +1059,7 @@ async function run(command: Exclude<Command, { kind: 'help' | 'version' | 'usage
       const running = await statusOf(socket)
       if (running && !running.service) {
         throw new Failure(
-          `A Kettu daemon runs in the foreground on this data folder (pid ${running.pid}); ` +
+          `A Tutti daemon runs in the foreground on this data folder (pid ${running.pid}); ` +
             'stop it before installing the service',
         )
       }
@@ -1109,7 +1109,7 @@ async function run(command: Exclude<Command, { kind: 'help' | 'version' | 'usage
         `Installed ${installed.file}\nThe daemon is running (pid ${started.pid}); its log: ${logs}\n`,
       )
       if (installed.warning) {
-        process.stderr.write(`kettu: ${installed.warning}\n`)
+        process.stderr.write(`Tutti: ${installed.warning}\n`)
         return 1
       }
       return 0
@@ -1119,7 +1119,7 @@ async function run(command: Exclude<Command, { kind: 'help' | 'version' | 'usage
       const running = await statusOf(socket)
       if (running && !running.service) {
         throw new Failure(
-          `A Kettu daemon runs in the foreground on this data folder (pid ${running.pid}); ` +
+          `A Tutti daemon runs in the foreground on this data folder (pid ${running.pid}); ` +
             `stop it and start it again with kettu run${command.debug ? ' --debug' : ''}`,
         )
       }
@@ -1225,7 +1225,7 @@ function mcpBridge(args: string[]): Promise<number> {
   return new Promise((resolve) => {
     const child = spawn(bridge, args, { stdio: 'inherit' })
     child.on('error', (error) => {
-      process.stderr.write(`kettu: the MCP bridge cannot run: ${error.message}\n`)
+      process.stderr.write(`Tutti: the MCP bridge cannot run: ${error.message}\n`)
       resolve(1)
     })
     child.on('exit', (code) => resolve(code ?? 1))
@@ -1243,12 +1243,12 @@ async function main(argv: string[]): Promise<number> {
     return 0
   }
   if (command.kind === 'usage') {
-    process.stderr.write(`kettu: ${command.message}. Run kettu --help for usage.\n`)
+    process.stderr.write(`Tutti: ${command.message}. Run kettu --help for usage.\n`)
     return 2
   }
   if (command.kind === 'mcp') return mcpBridge(command.args)
   if (!SUPPORTED.includes(process.platform)) {
-    process.stderr.write('kettu: the daemon runs on macOS and Linux\n')
+    process.stderr.write('Tutti: the daemon runs on macOS and Linux\n')
     return 1
   }
   try {
@@ -1260,7 +1260,7 @@ async function main(argv: string[]): Promise<number> {
       error instanceof ServiceError ||
       error instanceof UpdateError
     process.stderr.write(
-      `kettu: ${known ? (error as Error).message : ((error as Error)?.stack ?? String(error))}\n`,
+      `Tutti: ${known ? (error as Error).message : ((error as Error)?.stack ?? String(error))}\n`,
     )
     return error instanceof Failure ? error.code : 1
   }
@@ -1496,13 +1496,13 @@ async function remoteHosts(
       if (!settings.cloud.enabled) {
         client.close()
         throw new Failure(
-          'Short pairing codes require Kettu cloud services; paste the full pairing link instead.',
+          'Short pairing codes require Tutti cloud services; paste the full pairing link instead.',
         )
       }
       const shortConfig = shortPairingConfig(settings.proxy)
       if (!shortConfig) {
         client.close()
-        throw new Failure('The Kettu account service URL is invalid.')
+        throw new Failure('The Tutti account service URL is invalid.')
       }
       const redeemed = await redeemShortPairingCode({
         base: shortConfig.base,
@@ -1521,7 +1521,7 @@ async function remoteHosts(
           not_found:
             'That pairing code is invalid, expired, or has already been used. Run `kettu pair` on the host for a new code.',
           rate_limited: 'Too many pairing code attempts; wait a moment and try again.',
-          unreachable: 'Could not reach Kettu to look up that pairing code. Check your connection.',
+          unreachable: 'Could not reach Tutti to look up that pairing code. Check your connection.',
         } as const
         throw new Failure(messages[redeemed.reason])
       }

@@ -1,16 +1,16 @@
 {
-  "name": "kettu",
-  "productName": "Kettu",
+  "name": "tutti",
+  "productName": "Tutti",
   "desktopName": "kettu.desktop",
   "version": "0.0.0",
   "private": true,
-  "description": "A beautifully crafted desktop workbench for terminal coding agents.",
+  "description": "A web workspace for coding agents running on your Linux machines.",
   "author": "Amigoer",
   "license": "AGPL-3.0-only",
-  "homepage": "https://github.com/KettuAI/Kettu",
+  "homepage": "https://tutti.sparkon.cn",
   "repository": {
     "type": "git",
-    "url": "https://github.com/KettuAI/Kettu.git"
+    "url": "https://github.com/Atingaii/Tutti.git"
   },
   "main": "./out/main/index.js",
   "packageManager": "pnpm@10.11.1",
@@ -21,6 +21,7 @@
     "dev": "vite build -c vite.viewers.config.mts && electron-vite dev",
     "dev:web": "vite -c vite.web.config.mts",
     "dev:web:hosted": "vite build -c vite.viewers.config.mts && vite -c vite.web.config.mts --mode hosted",
+    "build:workspace": "TUTTI_DAEMON_BUILD_VERSION=0.1.63 vite build -c vite.daemon.config.mts && vite build -c vite.viewers.config.mts && TUTTI_DAEMON_BUILD_VERSION=0.1.63 vite build -c vite.web.config.mts --mode workspace",
     "build:web:hosted": "vite build -c vite.viewers.config.mts && vite build -c vite.web.config.mts --mode hosted",
     "dev:web:relay": "vite build -c vite.viewers.config.mts && vite -c vite.web.config.mts --mode relay",
     "build:web:relay": "vite build -c vite.viewers.config.mts && vite build -c vite.web.config.mts --mode relay",

@@ -20,7 +20,7 @@ import { useHostLabel } from './host-label'
 import { isRunning } from './session-menu-model'
 
 /**
- * Asks before the host removes a project: its sessions, archived ones included, leave Kettu and
+ * Asks before the host removes a project: its sessions, archived ones included, leave Tutti and
  * running ones stop first, while its folder stays.
  */
 export function RemoveProjectDialog({

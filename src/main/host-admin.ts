@@ -289,7 +289,7 @@ export interface HostAdminDeps {
   restart(process: 'agent' | 'terminal'): void
   /** Null where the host publishes nothing, as under the daemon. */
   sharing: AdminSharing | null
-  /** Null where Kettu is not updated from Settings, as under the daemon. */
+  /** Null where Tutti is not updated from Settings, as under the daemon. */
   updates: AdminUpdates | null
   /** 查询当前宿主上受重启/更新影响的活跃会话、内置终端与服务 cgroup 后台进程。 */
   runningWork?: () => Promise<RunningWork>
@@ -357,7 +357,7 @@ export interface HostAdminDeps {
    * clients can manage relays, discoverability, and device pairing. Never enabled on desktop hosts.
    */
   allowWebRemoteAdmin?: boolean
-  /** Kettu's cloud services have no switch on this host, as under the daemon, so they stay on. */
+  /** Tutti's cloud services have no switch on this host, as under the daemon, so they stay on. */
   cloudAlwaysOn?: boolean
   /** Tells every owner's device but `except`, or only `deviceId`. */
   send(event: HostAdminEvent, deviceId: string | null, except?: string): void

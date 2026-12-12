@@ -51,7 +51,7 @@ export const FILE_TARGETS: Readonly<Partial<Record<HarnessId, FileTarget>>> = {
   },
 }
 
-/** A value as the file holds it: a number in the setting's unit, or text Kettu shows as written. */
+/** A value as the file holds it: a number in the setting's unit, or text Tutti shows as written. */
 export type HeldValue = { value: number } | { other: string } | null
 
 /** The unit's value from what the file holds; text such as OpenCode's `"15%"` is shown as is. */

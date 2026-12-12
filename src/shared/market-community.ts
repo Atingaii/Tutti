@@ -1,4 +1,4 @@
-// Installing from the Kettu Marketplace: what the host lists of it, a listing's page, and where an
+// Installing from the Tutti Marketplace: what the host lists of it, a listing's page, and where an
 // installed item stands with its listing. Skills and MCP servers from it are kept like any other,
 // with ids of `kettu:` and the listing's id; workflows go into the workflow library, which records the
 // listing and version.
@@ -267,7 +267,7 @@ export interface CommunityItem {
   /** 运行时分层等级（云端可选返回）。 */
   runtimeTier?: MarketRuntimeTier
   visibility: ListingVisibility
-  /** Published by Kettu's own publisher. */
+  /** Published by Tutti's own publisher. */
   official: boolean
   version: string | null
   /** Null for an Only me listing, whose installs are not counted for anyone to see. */
@@ -283,7 +283,7 @@ export interface CommunityItem {
 }
 
 export interface CommunityDirectory {
-  /** False while the host is not signed in to a Kettu account with Kettu's services on. */
+  /** False while the host is not signed in to a Tutti account with Tutti's services on. */
   signedIn: boolean
   /** Public listings, most installed first. */
   items: CommunityItem[]
@@ -300,7 +300,7 @@ export type CommunityListing =
   | {
       state: 'listed'
       listing: MarketListing
-      /** An MCP server's spec, as it would be installed; null when Kettu cannot run it. */
+      /** An MCP server's spec, as it would be installed; null when Tutti cannot run it. */
       server: CatalogServer | null
       /** An MCP server's bundle, installed in two steps; null when it has none. */
       bundle: BundleRef | null
@@ -326,9 +326,9 @@ export type CommunityStanding =
   | { state: 'unknown'; error: string }
 
 export interface CommunityInstalled {
-  /** Always empty: clients from before Kettu stopped installing harness plugins require the field. */
+  /** Always empty: clients from before Tutti stopped installing harness plugins require the field. */
   plugins: never[]
-  /** By listing id, for every skill, workflow and MCP server installed from the Kettu Marketplace. */
+  /** By listing id, for every skill, workflow and MCP server installed from the Tutti Marketplace. */
   standings: Record<string, CommunityStanding>
 }
 

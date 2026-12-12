@@ -1,60 +1,24 @@
-# Contributing to Kettu
+# Contributing to Tutti
 
-Thanks for helping shape Kettu.
+Tutti connects a browser to coding agents on Linux. The supported release is the [web workspace](https://tutti.sparkon.cn). Shared desktop code is also in this repository.
 
-## How to contribute
+## Report a problem or suggest a feature
 
-Kettu takes issues from outside, not code: fixes and features are written by the project, and pull requests are opened by collaborators only. The code is under the [AGPL-3.0](./LICENSE) with the [additional permission](./LICENSE-EXCEPTION) for affectUI, and a contribution comes under the same terms.
+Use the [issue forms](https://github.com/Atingaii/Tutti/issues/new/choose). Include the browser, the Linux distribution, the version shown in Settings > About and a short reproduction. For problems involving multiple computers, say which one ran each step. Remove account addresses, enrollment commands, session contents and secrets from logs and screenshots.
 
-- **Bugs and ideas**: open an issue through the [issue forms](https://github.com/KettuAI/Kettu/issues/new/choose), in any language. A screenshot helps.
-- **Security problems**: follow [SECURITY.md](./SECURITY.md); never post them in a public issue.
+Report security issues through [private vulnerability reporting](./SECURITY.md). Discuss substantial changes in an issue before starting work. Contributions use the [project license](./LICENSE) and the [affectUI permission](./LICENSE-EXCEPTION).
 
-## Run from source
+## Build the Web and Linux workspace
 
-You need Node.js 22.13 or later and pnpm 10:
+Use Node.js 22.13 or newer and the pnpm version in `package.json`. On Linux, install a C++ toolchain, Python 3 and make for native dependencies.
 
-```bash
-pnpm install
-pnpm dev
+```sh
+pnpm install --frozen-lockfile
+pnpm build:workspace
+node --test tools/workspace/account-service.test.mjs
 ```
 
-`pnpm dev` keeps its data in its own folder, `Kettu Dev`, so it never touches the sessions of an installed Kettu. To run several worktrees at once, give each one a folder of its own with `KETTU_USER_DATA`, such as `KETTU_USER_DATA=/tmp/kettu-feature-x pnpm dev`; a second run on the same folder quits.
-
-Debug mode, which an installed Kettu starts with `--debug`, starts in development with `KETTU_DEBUG=1 pnpm dev`, or `KETTU_DEBUG=<port>` for its DevTools port, since Electron hands `--debug` to Node.js there. A debug run opens the renderer's Chrome DevTools Protocol port and main's and every host's Node.js inspector on `127.0.0.1`, lists them in `debug-ports.json` in the logs folder and in Settings › Advanced, and shows a mark in the window's corner. `REMOTE_DEBUGGING_PORT` alone stays a plain development port, without the mark.
-
-Development builds also list a **Fake agent**, which needs no account or network and plays scripted scenarios such as a long answer, a burst of tool calls or three approvals at once. Type `/` in its composer to see them; they are written in [`tools/fake-agent/scenarios.ts`](./tools/fake-agent/scenarios.ts).
-
-Computer use runs Cua Driver's `cua-driver` program, which is not an npm package: `pnpm fetch:cua-driver` downloads the pinned release for your platform into `resources/cua-driver/` and checks its SHA-256. Without it, Settings › Computer use says the build has no driver. The Fake agent's `/computer` scenario calls the `computer_*` tools, for trying the checks, cards and label without a model: calls separated by `;` run in turn, and `wait <ms>` holds the turn between them, such as `/computer computer_get_window_state {"pid": 123, "window_id": 4} ; wait 20000`. Turn computer use off in Settings to see the setup card.
-
-On macOS the Dynamic Island runs a native helper, which `node native/island/build.mjs out/helpers` builds where a development run looks for it; without it, Settings › Notifications says the build has none and notifications show as before. `KETTU_ISLAND_DEBUG=log pnpm dev` has the helper log every row and request it receives; [its README](./native/island/README.md) lists the other development options.
-
-| Command                                               | What it does                                         |
-| ----------------------------------------------------- | ---------------------------------------------------- |
-| `pnpm dev`                                            | Start the app in development mode with hot reload    |
-| `pnpm dev:web`                                        | Serve the web client with hot reload                 |
-| `pnpm test`                                           | Run the core tests                                   |
-| `pnpm lint` / `pnpm typecheck` / `pnpm format`        | Lint, type-check and format the code                 |
-| `pnpm build`                                          | Type-check and build the app into `out/`             |
-| `pnpm package`                                        | Build an unpacked app into `dist/` for local testing |
-| `pnpm dist:mac` / `pnpm dist:win` / `pnpm dist:linux` | Build installers for each platform                   |
-
-Packaging on macOS also needs Xcode 26 or later, whose `actool` compiles the app icon.
-
-`pnpm build` also builds the daemon into `out/daemon/`: the `kettu` CLI and the hosts it runs under Node.js, without Electron. Give it a data folder of its own and run it in the foreground, such as `KETTU_DAEMON_DATA=/tmp/kettu-daemon node out/daemon/main.cjs run`; `status` with the same folder asks the running daemon, `direct` shows the port and the addresses devices connect to directly, which `direct port`, `direct add` and `direct remove` change, `terminal` says whether devices may use the terminal, which `terminal on` and `terminal off` change, and `KETTU_FAKE_AGENT=tools/fake-agent/main.ts` adds the Fake agent. `kettu service install` sets up a real system service, so never run it on a contributor's computer.
-
-It builds the web client into `out/web/` as well, which the app and the daemon serve on the direct port while remote access is on: a browser pairs from the link in Settings › Remote access › Add device › Browser or from `kettu pair`. `pnpm dev:web` serves it with hot reload; `KETTU_WEB_HOST=http://localhost:<direct port> pnpm dev:web` passes its channel on to a running host.
-
-The hosted web client is the same page built with `--mode hosted`: it signs in to a Kettu account as the OAuth client `kettu-web` and reaches its hosts through the Kettu relay, from any network. `pnpm build:web:hosted` builds it into `out/web-hosted/`, which a release ships as `kettu-web.tar.gz` with `kettu-web-sha256sums.txt`, and `pnpm dev:web:hosted` serves it with hot reload. `KETTU_ACCOUNT_URL` and `KETTU_RELAY_URL`, set when it is built or served, point it at local copies of the account service and the relay, which need its origin as the web client's; a host signed in to the same account with `KETTU_RELAY_URL` set the same way pairs with it from Add device.
-
-Settings › Account and `kettu login` sign in to a Kettu account on `https://www.kettu.sh`, whose pages and `/api/` speak OAuth 2.0 for native apps: the app through the system browser and a loopback redirect, the daemon with a device code. `KETTU_ACCOUNT_URL` points either at another copy of the site and its API, such as `KETTU_ACCOUNT_URL=http://localhost:4321` for one running locally.
-
-A host signed in to a Kettu account notifies its paired iOS devices that ask for it through the push gateway at `https://push.kettu.sh`: each notification is sealed to the device's key and the request signed with the host's, as `src/shared/remote/push.ts` describes. `KETTU_PUSH_URL` points the app or the daemon at another gateway, such as one running locally.
-
-After `pnpm build`, `node tools/daemon/package.mjs --out dist/daemon` packages the daemon for this computer as a release does: the pinned Node.js, the daemon, the web client, node-pty as this checkout built it, and `bin/kettu`; `--node <folder>` takes an unpacked Node.js release instead of downloading it. `tools/daemon/install.sh`, which `https://kettu.sh/install` serves, installs a release's package from `https://download.kettu.sh`, or from GitHub's releases when that fails. `KETTU_RELEASES_URL` points it at one other place laid out as GitHub's releases instead, such as a `file://` folder whose `download/v<version>/` holds the package and `kettu-daemon-sha256sums.txt`, for `HOME=<folder> sh tools/daemon/install.sh --version <version> --no-service`; `kettu update` reads the same variable, from a server laid out that way. It and the desktop app's install over SSH check the release key's signatures of `install.sh` and `kettu-daemon-sha256sums.txt`, the `.sig` files a release uploads beside them, and hand the script the verified checksums in `KETTU_CHECKSUMS`, which it then uses in place of downloading them, so such a server needs those files too; run directly, the script trusts the checksums it downloads.
-
-`tools/daemon/Dockerfile` builds the daemon's image from a published release's package, checked against its checksums: `docker build --build-arg VERSION=<version> -f tools/daemon/Dockerfile tools/daemon`, with `--build-arg RELEASES_URL=<place>` for a place other than GitHub's releases. `.github/workflows/docker.yml` does it when a release is published, for amd64 and arm64, runs the daemon in the amd64 image before pushing anything, and pushes to `ghcr.io/kettuai/kettu` as `<version>`, `<major>.<minor>` and, for the newest release, `latest`; run it by hand with a version to publish an earlier release again. The image sets `KETTU_DIRECT_PORT=4567`, which the daemon applies to its direct connections at every start; the daemon picks a random port otherwise.
-
-What is planned next is in the [roadmap](./ROADMAP.md).
+The browser bundle is in `out/web-workspace` and the Linux daemon in `out/daemon`. The [deployment guide](./tools/workspace/README.md) covers the account service, relay, signed installer, email, Turnstile and HTTPS. Use an isolated database, disposable signing keys and a test mailbox for development.
 
 ## Project work
 

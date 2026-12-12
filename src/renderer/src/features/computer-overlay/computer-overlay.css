@@ -10,7 +10,7 @@ html[data-overlay] body {
 .kco-target {
   position: absolute;
 }
-/* The real window stands on any wallpaper, so its light reaches wider than one in Kettu. */
+/* The real window stands on any wallpaper, so its light reaches wider than one in Tutti. */
 .kco-target[data-wide] .ctl-light[data-place='outside'] {
   --ctl-light-w: 13px;
 }

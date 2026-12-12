@@ -179,7 +179,7 @@ const SOURCES: ReadonlySet<unknown> = new Set([
 /** Where a workflow a plugin brought came from. */
 export type PluginOrigin = Extract<WorkflowOrigin, { kind: 'plugin' }>
 
-/** Where a workflow from the Kettu Marketplace came from. */
+/** Where a workflow from the Tutti Marketplace came from. */
 export type CommunityOrigin = Extract<WorkflowOrigin, { kind: 'community' }>
 
 /** Parses the file; an entry or pin that does not read is dropped alone. */
@@ -192,7 +192,7 @@ export function parseWorkflowsFile(data: Record<string, unknown>): WorkflowsFile
     if (
       !SOURCES.has(raw.source) ||
       origin === undefined ||
-      // Only a listing's install is the Kettu Marketplace's, and it always names its listing.
+      // Only a listing's install is the Tutti Marketplace's, and it always names its listing.
       (raw.source === 'community') !== (origin?.kind === 'community') ||
       (raw.source === 'plugin') !== (origin?.kind === 'plugin') ||
       typeof raw.addedAt !== 'number' ||
@@ -622,7 +622,7 @@ export class WorkflowLibrary {
     return { entry, text, problems: entry.problems }
   }
 
-  /** The Kettu Marketplace's listings the library has a workflow of. */
+  /** The Tutti Marketplace's listings the library has a workflow of. */
   listingIds(): string[] {
     return Object.values(this.data.entries).flatMap((record) =>
       record.origin?.kind === 'community' ? [record.origin.listingId] : [],

@@ -133,7 +133,7 @@ export function TransferTray() {
                       title={t('transfer.reveal')}
                       aria-label={t('transfer.reveal')}
                       onClick={() => {
-                        if (item.savedPath) void window.kettu.shell.showItem(item.savedPath)
+                        if (item.savedPath) void window.tutti.shell.showItem(item.savedPath)
                       }}
                     >
                       <HugeiconsIcon

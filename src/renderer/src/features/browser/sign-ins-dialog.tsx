@@ -53,7 +53,7 @@ export function SignInsDialog() {
   const [shown, setShown] = useState(dialog)
   if (dialog && dialog !== shown) setShown(dialog)
   const close = () => {
-    void window.kettu.signIns.cancel().catch(() => {})
+    void window.tutti.signIns.cancel().catch(() => {})
     closeSignInsDialog()
   }
   return (
@@ -168,7 +168,7 @@ function BringAll({ onClose }: { onClose: () => void }) {
     setSites(null)
     setSitesError(null)
     const asked = choice
-    window.kettu.signIns.sites(asked).then(
+    window.tutti.signIns.sites(asked).then(
       (list) => {
         setSites({ choice: asked, list })
         setPicked(new Set(list.filter((site) => site.group === 'recent').map((site) => site.site)))
@@ -181,7 +181,7 @@ function BringAll({ onClose }: { onClose: () => void }) {
     if (!choice || picked.size === 0) return
     setStep('import')
     setOutcome(null)
-    window.kettu.signIns.bring({ ...choice, sites: [...picked] }).then(
+    window.tutti.signIns.bring({ ...choice, sites: [...picked] }).then(
       (result) => {
         if (result.ok || result.reason !== 'cancelled') setOutcome(result)
         else setStep('sites')
@@ -297,7 +297,7 @@ function BringAll({ onClose }: { onClose: () => void }) {
           <Button
             size="sm"
             variant="outline"
-            onClick={() => void window.kettu.signIns.cancel().catch(() => {})}
+            onClick={() => void window.tutti.signIns.cancel().catch(() => {})}
           >
             {t('signIns.actions.cancel')}
           </Button>
@@ -679,7 +679,7 @@ function SiteRow({
   )
 }
 
-/** macOS's prompt drawn beside what to do in it, while Kettu waits for the answer. */
+/** macOS's prompt drawn beside what to do in it, while Tutti waits for the answer. */
 function Unlock({
   browser,
   name,
@@ -771,14 +771,14 @@ function BringOne({
 
   useEffect(() => {
     let cancelled = false
-    window.kettu.signIns
+    window.tutti.signIns
       .bring({ browser: offer.browser, profile: offer.profile, sites: [offer.site] })
       .then(
         (result) => {
           if (cancelled) return
           if (result.ok && result.sites.length > 0) {
             toast(t('signIns.signedIn', { site: offer.site, browser }))
-            if (sessionId) void window.kettu.browser.reload(sessionId).catch(() => {})
+            if (sessionId) void window.tutti.browser.reload(sessionId).catch(() => {})
             closeSignInsDialog()
           } else if (result.ok || result.reason !== 'cancelled') setOutcome(result)
         },

@@ -1,4 +1,4 @@
-// Where Kettu finds Pi's session files: by the session's id, wherever pi put the file.
+// Where Tutti finds Pi's session files: by the session's id, wherever pi put the file.
 
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -21,7 +21,7 @@ afterEach(async () => {
 })
 
 async function folders(): Promise<PiFolders & { root: string }> {
-  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'kettu-pi-files-')))
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tutti-pi-files-')))
   dirs.push(root)
   return {
     root,

@@ -32,7 +32,7 @@ export function PlainTile({ children }: { children: ReactNode }) {
 
 /**
  * An item's tile: 40 px in a row, 64 px at the top of its page, 20 px in a section's
- * "and N more". `quiet` is for what an agent keeps itself, which Kettu
+ * "and N more". `quiet` is for what an agent keeps itself, which Tutti
  * only shows: its glyph on a plain tile.
  */
 export function ItemTile({

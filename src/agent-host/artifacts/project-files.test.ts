@@ -270,7 +270,7 @@ describe('Office files', () => {
     )
   })
 
-  it('asks before replacing a file changed outside Kettu since it was opened', async () => {
+  it('asks before replacing a file changed outside Tutti since it was opened', async () => {
     const { project, store, newVersion, open } = await setup({ type: 'sheet' })
     const file = path.join(project, 'budget.xlsx')
     await writeFile(file, 'original')
@@ -284,13 +284,13 @@ describe('Office files', () => {
     expect(await readFile(file, 'utf8')).toBe('edited in Excel')
     expect(await store.saveBack({ id: ID, version: 2, replace: true })).toBe('budget.xlsx')
     expect(await readFile(file, 'utf8')).toBe('xlsx v2')
-    // Kettu's own write is the file it now knows.
+    // Tutti's own write is the file it now knows.
     await newVersion('ignored')
     await store.saveBack({ id: ID, version: 3 })
     expect(await readFile(file, 'utf8')).toBe('xlsx v3')
   })
 
-  it('counts a file deleted outside Kettu as changed', async () => {
+  it('counts a file deleted outside Tutti as changed', async () => {
     const { project, store, open } = await setup({ type: 'sheet' })
     await writeFile(path.join(project, 'budget.xlsx'), 'original')
     await open('budget.xlsx', false)
@@ -300,7 +300,7 @@ describe('Office files', () => {
     })
   })
 
-  it('stops syncing rather than replace a file changed outside Kettu', async () => {
+  it('stops syncing rather than replace a file changed outside Tutti', async () => {
     const { project, store, newVersion, open, stopped } = await setup({ type: 'slides' })
     const file = path.join(project, 'q4.pptx')
     await writeFile(file, 'original')

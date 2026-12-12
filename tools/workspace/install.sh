@@ -221,6 +221,9 @@ chmod 700 "$work/kettu-workspace"
 ln -s "$package" "$work/current"
 mv -Tf "$work/current" "$base/current"
 mv -f "$work/kettu-workspace" "$HOME/.local/bin/kettu-workspace"
+if [ ! -e "$HOME/.local/bin/tutti-workspace" ] && [ ! -L "$HOME/.local/bin/tutti-workspace" ]; then
+  ln -s kettu-workspace "$HOME/.local/bin/tutti-workspace"
+fi
 
 install_updater() {
   [ -n "$update_key" ] || return 0
@@ -262,7 +265,7 @@ UNIT
 step 6 'Waiting for the computer to come online...'
 for delay in 0 1 2 3 4 5; do
   sleep "$delay"
-  if "$package/bin/kettu" relay 2>/dev/null | grep -Fxq 'The Kettu relay: connected.'; then
+  if "$package/bin/kettu" relay 2>/dev/null | grep -Eq '^The (Tutti|Kettu) relay: connected\.$'; then
     install_updater
     printf '%s\n' 'Computer online. Return to your Tutti workspace.'
     exit 0
@@ -277,5 +280,5 @@ if "$automatic" && [ "$previous" != "$package" ] && [ -x "$previous/bin/kettu" ]
 fi
 install_updater
 printf '%s\n' 'Registered but still offline. The service will keep retrying.' \
-  'Check your network and service proxy settings, then run ~/.local/bin/kettu-workspace relay.' >&2
+  'Check your network and service proxy settings, then run ~/.local/bin/tutti-workspace relay.' >&2
 exit 1

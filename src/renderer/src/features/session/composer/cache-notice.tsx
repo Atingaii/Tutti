@@ -44,7 +44,7 @@ export function CacheNotice({
       animate={{ opacity: 1, y: 0 }}
       exit={fadeExit}
       transition={glide}
-      className="kettu-cache-notice"
+      className="tutti-cache-notice"
     >
       <Glyph icon={Timer02Icon} className="mt-0.5 size-4 shrink-0 text-warning" />
       <div className="min-w-0 flex-1">
@@ -55,7 +55,7 @@ export function CacheNotice({
           })}
         </p>
         {onDisable && (
-          <div className="kettu-cache-notice__actions">
+          <div className="tutti-cache-notice__actions">
             <Button variant="ghost" size="xs" onClick={onDisable}>
               {t('usage.cache.dontShowAgain')}
             </Button>
@@ -104,7 +104,7 @@ export function CacheDropNotice({
       animate={{ opacity: 1, y: 0 }}
       exit={fadeExit}
       transition={glide}
-      className="kettu-cache-notice"
+      className="tutti-cache-notice"
     >
       <Glyph
         icon={drop.reason === 'expired' ? Timer02Icon : Database02Icon}
@@ -173,7 +173,7 @@ export function ProviderSwitchNotice({
       animate={{ opacity: 1, y: 0 }}
       exit={fadeExit}
       transition={glide}
-      className="kettu-cache-notice kmp-switch"
+      className="tutti-cache-notice kmp-switch"
     >
       <Glyph icon={RefreshIcon} className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1">
@@ -226,7 +226,7 @@ export function ProviderDownNotice({
       animate={{ opacity: 1, y: 0 }}
       exit={fadeExit}
       transition={glide}
-      className="kettu-cache-notice kmp-switch"
+      className="tutti-cache-notice kmp-switch"
       data-tone="warn"
     >
       <Glyph icon={Alert02Icon} className="mt-0.5 size-4 shrink-0" />

@@ -1,5 +1,5 @@
-// Kettu's harness compatibility manifest, which its download service signs: per harness, rules by
-// Kettu version that name the version to recommend, the versions that work and those that do
+// Tutti's harness compatibility manifest, which its download service signs: per harness, rules by
+// Tutti version that name the version to recommend, the versions that work and those that do
 // not. It holds only versions, ranges and hashes; what a harness is and where it comes from stay
 // in the catalog. Ranges are npm's, matched as node-semver does with pre-releases included, the
 // same way the service builds them.
@@ -17,13 +17,13 @@ export const MANIFEST_URL = 'https://download.kettu.sh/harnesses.json'
 /** A signature under either key is accepted, so the key can be replaced without stranding anyone. */
 export const MANIFEST_KEYS: readonly string[] = [KEYS.harnesses.current, KEYS.harnesses.next]
 
-/** The manifest as the service signs it, and as Kettu bundles and keeps it. */
+/** The manifest as the service signs it, and as Tutti bundles and keeps it. */
 export interface SignedManifest {
   payload: string // base64url of the document's JSON
   signature: string // base64url of the Ed25519 signature over the payload's bytes
 }
 
-/** One rule of a harness, for the Kettu versions in `kettu`. */
+/** One rule of a harness, for the Tutti versions in `kettu`. */
 export interface HarnessRule {
   kettu: string
   /** The versions that work, as a range; any when not given. */
@@ -121,7 +121,7 @@ function readDocument(document: unknown): HarnessManifest | string {
 }
 
 /**
- * The manifest in a signed envelope, as the service sends it and Kettu keeps it, when its
+ * The manifest in a signed envelope, as the service sends it and Tutti keeps it, when its
  * signature holds under one of `keys` and its sequence is not below `minSequence`.
  */
 export function verifyManifest(
@@ -177,7 +177,7 @@ export function parseManifest(
   return verifyManifest(envelope, minSequence, keys)
 }
 
-/** The rule of the harness that applies to this version of Kettu: the first whose range holds it. */
+/** The rule of the harness that applies to this version of Tutti: the first whose range holds it. */
 export function ruleFor(
   manifest: HarnessManifest | null,
   harnessId: string,

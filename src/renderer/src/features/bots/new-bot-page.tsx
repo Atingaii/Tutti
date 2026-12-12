@@ -245,7 +245,7 @@ export default function NewBotPage({
       <TopBar>{null}</TopBar>
       <div className="kbn-scroll">
         <form
-          className="kbn kettu-sd"
+          className="kbn tutti-sd"
           onSubmit={(e) => {
             e.preventDefault()
             void create()

@@ -1109,7 +1109,7 @@ export function showSending(
 /**
  * A message a person sent from this client: unmarked from a local window, or carrying `device`
  * when this is the web client (matching this browser's device id once welcomed) or the session lives
- * on another host. Excludes agent-to-agent (`from`), card approvals, and Kettu system messages, and
+ * on another host. Excludes agent-to-agent (`from`), card approvals, and Tutti system messages, and
  * includes `steered` echoes so an optimistic sending entry never leaks if a host delivers a
  * follow-up as steered.
  */

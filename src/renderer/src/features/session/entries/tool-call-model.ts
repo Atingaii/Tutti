@@ -48,7 +48,7 @@ export const KIND_GLYPH: Record<ToolKind, IconSvgElement> = {
   other: Wrench01Icon,
 }
 
-/** Kettu's memory, wherever a write to it shows. */
+/** Tutti's memory, wherever a write to it shows. */
 export const MEMORY_GLYPH = Notebook01Icon
 
 export const toolCallStatus = (status: ToolEntry['status']): ToolCallStatus =>

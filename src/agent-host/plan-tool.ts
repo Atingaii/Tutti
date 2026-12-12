@@ -14,7 +14,7 @@ import { SERVICE_NAME } from './service-name'
 import { versionAtLeast } from './versions'
 
 export const PLAN_TOOL = 'set_plan'
-/** First agy version whose built-in `update_steps` tool replaces Kettu's `set_plan` MCP tool. */
+/** First agy version whose built-in `update_steps` tool replaces Tutti's `set_plan` MCP tool. */
 export const AGY_BUILTIN_PLAN_VERSION = '1.5.18'
 export const MAX_STEPS = 20
 export const STEP_CHARS = 60
@@ -22,8 +22,8 @@ export const PLAN_CALLS_PER_MINUTE = 60
 const MINUTE_MS = 60_000
 
 /**
- * Whether the agent updates Kettu's plan through a built-in step tool (agy's `update_steps` since
- * 1.5.18) rather than Kettu's `set_plan` MCP tool. Falls back to `set_plan` for older or unknown
+ * Whether the agent updates Tutti's plan through a built-in step tool (agy's `update_steps` since
+ * 1.5.18) rather than Tutti's `set_plan` MCP tool. Falls back to `set_plan` for older or unknown
  * versions and for all other harnesses.
  */
 export function usesBuiltInPlan(agentId: AgentId, version: string | null | undefined): boolean {
@@ -106,7 +106,7 @@ export function isPlanToolName(name: string): boolean {
 }
 
 /**
- * Kettu's memory writes, whose row or card in the thread is their display once they succeed; a
+ * Tutti's memory writes, whose row or card in the thread is their display once they succeed; a
  * call that fails wrote nothing, so it shows as a failed row instead.
  */
 const MEMORY_WRITE_TOOLS: ReadonlySet<string> = new Set([
@@ -116,7 +116,7 @@ const MEMORY_WRITE_TOOLS: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Kettu's tools whose calls show no row: the plan, the next-message suggestion, the drafted report
+ * Tutti's tools whose calls show no row: the plan, the next-message suggestion, the drafted report
  * and memory writes.
  */
 const ROWLESS_TOOLS: ReadonlySet<string> = new Set([
@@ -149,7 +149,7 @@ export function isRowWhenFailed(server: string, tool: string): boolean {
 }
 
 export interface PlanToolsDeps {
-  /** Writes the plan into the session's thread; false for a session Kettu holds no thread for. */
+  /** Writes the plan into the session's thread; false for a session Tutti holds no thread for. */
   set(sessionId: string, items: PlanItem[]): boolean
   now?(): number
 }

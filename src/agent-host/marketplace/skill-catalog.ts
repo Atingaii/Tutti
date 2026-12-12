@@ -186,7 +186,7 @@ export function listedSkillDirs(tarball: Tarball, spec: SkillRepositorySpec): st
   return dirs.filter((dir, i) => !dirs.slice(0, i).some((outer) => dir.startsWith(`${outer}/`)))
 }
 
-/** A skill's name and description from its SKILL.md, or why it is not one Kettu keeps. */
+/** A skill's name and description from its SKILL.md, or why it is not one Tutti keeps. */
 export function skillFields(text: string, fallback: string): { name: string; description: string } {
   const fields = frontmatter(text)
   const name = (fields.name ?? fallback).trim()

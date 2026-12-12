@@ -42,7 +42,7 @@ export interface EmptyComposerQueueSendInput extends QueueSendNowShortcutSetting
 
 /**
  * Whether a queued entry can be sent immediately via its explicit row-level Send now button.
- * Any non-empty queued item — including child session completion reports (`from.ended`), Kettu
+ * Any non-empty queued item — including child session completion reports (`from.ended`), Tutti
  * internal reminders (`kettu`), and card approval answers (`approval`) — is supported by
  * `sessions.sendNow`.
  */
@@ -52,7 +52,7 @@ export function canSendQueuedPromptNow(item: QueuedPrompt): boolean {
 
 /**
  * Whether a queued entry is eligible for automatic selection by the empty-composer Send now
- * shortcut (`Mod+Enter`). Child session completion reports (`from.ended`), Kettu internal
+ * shortcut (`Mod+Enter`). Child session completion reports (`from.ended`), Tutti internal
  * reminders (`kettu`), card approval answers (`approval`), and empty entries are skipped so the
  * shortcut targets user/peer prompts rather than system notifications.
  */

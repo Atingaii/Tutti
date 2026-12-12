@@ -173,7 +173,7 @@ describe('detectSignIn', () => {
     const { fetcher: own } = fakeFetch({ [`POST ${github}`]: unauthorized })
     expect(await detectSignIn(github, {}, own)).toEqual({ flow: 'device' })
 
-    // A server elsewhere that names GitHub as its authorization server never gets Kettu's app.
+    // A server elsewhere that names GitHub as its authorization server never gets Tutti's app.
     const { fetcher, calls } = fakeFetch({
       [`POST ${MCP}`]: () =>
         new Response('', {
@@ -205,7 +205,7 @@ describe('detectSignIn', () => {
 })
 
 describe('browserLogin', () => {
-  it('discovers, registers Kettu, and exchanges the code with PKCE for the resource', async () => {
+  it('discovers, registers Tutti, and exchanges the code with PKCE for the resource', async () => {
     const { fetcher, seen } = authorizationServer()
     const asked = await probe(MCP, {}, fetcher)
     if (asked.kind !== 'oauth') throw new Error('expected a sign-in')
@@ -221,7 +221,7 @@ describe('browserLogin', () => {
       resource: MCP,
     })
     expect(seen.registration).toMatchObject({
-      client_name: 'Kettu',
+      client_name: 'Tutti',
       token_endpoint_auth_method: 'none',
       application_type: 'native',
       redirect_uris: [redirect],
@@ -683,7 +683,7 @@ describe('deviceLogin', () => {
     expect(isCancelled(await cancelled.done.catch((error: unknown) => error))).toBe(true)
   })
 
-  it('refuses a service Kettu has no app with', async () => {
+  it('refuses a service Tutti has no app with', async () => {
     const { fetcher } = fakeFetch({
       [`GET ${PRM}`]: () => json({ resource: MCP, authorization_servers: [AS] }),
     })

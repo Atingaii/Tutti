@@ -1,6 +1,6 @@
 import { McpConfirmation, McpRunPreview } from './mcp-confirmation'
 // What Install asks before it runs: the agents that get the server, and a field for each value
-// it needs, a password field for a secret. Kettu keeps the server and hands it to those agents
+// it needs, a password field for a secret. Tutti keeps the server and hands it to those agents
 // when their sessions start.
 
 import { useState, type FormEvent } from 'react'
@@ -166,7 +166,7 @@ export function CatalogInstallConfirmation({
       onOpenChange={setOpen}
       title={t('install.title', { name: server.title })}
     >
-      <div className="kettu-sd__body">
+      <div className="tutti-sd__body">
         <InstallForm
           server={server}
           onDone={(agents, values) => {

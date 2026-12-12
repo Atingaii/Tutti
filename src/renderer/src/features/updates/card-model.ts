@@ -58,7 +58,7 @@ export type UpdateCard =
   /** `updated`: the others of its batch that installed. */
   | { kind: 'failed'; failure: HarnessFailure; updated: number }
   | { kind: 'waiting'; item: HarnessItem; batch: BatchItem[] }
-  /** `updated`: the harnesses a batch just installed, said under Kettu's own update. */
+  /** `updated`: the harnesses a batch just installed, said under Tutti's own update. */
   | { kind: 'one'; item: UpdateItem; updated: number }
   | { kind: 'several'; items: UpdateItem[] }
   /** Every update of the batch installed, said for a moment. */
@@ -101,7 +101,7 @@ function runningCounts(input: UpdatesInput): Partial<Record<HarnessId, number>> 
   return counts
 }
 
-/** Every update in the review list's order: Kettu first, then the harnesses used most. */
+/** Every update in the review list's order: Tutti first, then the harnesses used most. */
 export function updateItems(input: UpdatesInput): UpdateItem[] {
   const { offers } = harnessUpdates(input.statuses, input.taskErrors)
   const running = runningCounts(input)
@@ -204,7 +204,7 @@ export function updateCard(input: UpdatesInput): UpdateCard | null {
   // "Updated to" only says what happened, so it gives way to anything still to do.
   const todo = shown.filter((item) => item.kind !== 'app' || item.notice.kind !== 'updated')
   if (batch.length > 0 && updated === batch.length) {
-    // Kettu's own update is the batch's last step, as only it restarts.
+    // Tutti's own update is the batch's last step, as only it restarts.
     if (todo.length === 1 && todo[0]!.kind === 'app') {
       return { kind: 'one', item: todo[0]!, updated }
     }
@@ -245,12 +245,12 @@ export function harnessRowNote(item: HarnessItem): string {
   return i18n.t('updates:review.background')
 }
 
-/** An update's name: Kettu, or the harness's. */
+/** An update's name: Tutti, or the harness's. */
 export function itemName(item: UpdateItem): string {
   return item.kind === 'app' ? productName : item.offer.name
 }
 
-/** The subtitle of the several-updates card, their names: "Kettu, Claude Code, Codex". */
+/** The subtitle of the several-updates card, their names: "Tutti, Claude Code, Codex". */
 export function severalNote(items: readonly UpdateItem[]): string {
   return items.map(itemName).join(i18n.t('sidebar:footer.listSeparator'))
 }

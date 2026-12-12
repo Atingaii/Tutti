@@ -1,4 +1,4 @@
-// Kettu 内置 MCP 服务的 20 个浏览器工具定义、参数校验、审批门禁与主进程转发封装。
+// Tutti 内置 MCP 服务的 20 个浏览器工具定义、参数校验、审批门禁与主进程转发封装。
 
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -159,7 +159,7 @@ function sizeText(name: keyof typeof PAGE_SIZES): string {
 
 /**
  * The tools that only read a page, which run without the agent's own permission prompt: they read
- * the agent's own tabs, and on a tab the user opened Kettu asks them in its own card instead.
+ * the agent's own tabs, and on a tab the user opened Tutti asks them in its own card instead.
  */
 export const BROWSER_READ_TOOLS: readonly BrowserToolName[] = [
   'browser_targets',
@@ -170,10 +170,10 @@ export const BROWSER_READ_TOOLS: readonly BrowserToolName[] = [
   'browser_network_requests',
 ]
 
-/** 自带 Kettu 强制安全审批卡的浏览器工具（在所有权限模式下均走 Kettu 审批卡把关，不叠加 Agent 通用权限卡）。 */
+/** 自带 Tutti 强制安全审批卡的浏览器工具（在所有权限模式下均走 Tutti 审批卡把关，不叠加 Agent 通用权限卡）。 */
 export const BROWSER_ASKING_TOOLS: readonly BrowserToolName[] = ['browser_upload_file']
 
-/** 仅在 Auto 模式下自动放行的本地浏览器调试工具（导航仅限本地开发服务，用户标签页与首次跨 Profile 切换另由 Kettu 授权卡把关）。 */
+/** 仅在 Auto 模式下自动放行的本地浏览器调试工具（导航仅限本地开发服务，用户标签页与首次跨 Profile 切换另由 Tutti 授权卡把关）。 */
 export const BROWSER_AUTO_MODE_TOOLS: readonly BrowserToolName[] = [
   'browser_select_target',
   'browser_navigate',
@@ -215,7 +215,7 @@ const CURRENT_BROWSER_TARGET = object(
     },
     browserName: {
       type: ['string', 'null'],
-      description: 'Browser display name (e.g. Google Chrome), or null for Kettu built-in.',
+      description: 'Browser display name (e.g. Google Chrome), or null for Tutti built-in.',
     },
     mode: {
       type: 'string',
@@ -251,7 +251,7 @@ const EXTERNAL_BROWSER_TARGET = object(
     },
     extensionVersion: {
       type: ['string', 'null'],
-      description: 'Connected Kettu Browser Extension version, or null for Chrome direct.',
+      description: 'Connected Tutti Browser Extension version, or null for Chrome direct.',
     },
     online: {
       type: 'boolean',
@@ -263,7 +263,7 @@ const EXTERNAL_BROWSER_TARGET = object(
     },
     activeTabs: {
       type: 'integer',
-      description: 'Number of active Kettu-attached or Kettu-grouped tabs in this target.',
+      description: 'Number of active Tutti-attached or Tutti-grouped tabs in this target.',
     },
     current: {
       type: 'boolean',
@@ -309,7 +309,7 @@ export const BROWSER_TOOLS: Tool[] = [
     title: 'Browser targets',
     description:
       'Lists this session’s effective browser engine, currently bound target, whether this session ' +
-      'is an isolated Bot work session restricted to Kettu’s built-in browser, and all connected ' +
+      'is an isolated Bot work session restricted to Tutti’s built-in browser, and all connected ' +
       'external desktop browser profiles (Chrome, Edge, Brave, Arc, Vivaldi, Chromium via extension ' +
       'or Chrome direct) with their IDs, profile names, connection mode, extension version, online ' +
       'status, default external target flag and active tab count.',
@@ -323,12 +323,12 @@ export const BROWSER_TOOLS: Tool[] = [
       defaultEngine: {
         type: 'string',
         enum: [...BROWSER_ENGINE_ENUM],
-        description: 'Global default browser engine configured in Kettu Settings.',
+        description: 'Global default browser engine configured in Tutti Settings.',
       },
       isolated: {
         type: 'boolean',
         description:
-          'True when this is an isolated Bot work session restricted to Kettu built-in browser.',
+          'True when this is an isolated Bot work session restricted to Tutti built-in browser.',
       },
       currentTarget: CURRENT_BROWSER_TARGET,
       targets: {
@@ -345,10 +345,10 @@ export const BROWSER_TOOLS: Tool[] = [
     description:
       'Switches this session’s bound browser target to a connected external desktop browser ' +
       'profile (matched by target ID, profile name or display name from browser_targets), back to ' +
-      'Kettu’s built-in browser ("builtin"), to the global default external target ("default"), or ' +
+      'Tutti’s built-in browser ("builtin"), to the global default external target ("default"), or ' +
       'to Chrome direct ("autoconnect"). The first switch to another external browser profile in a ' +
       'session asks the user to confirm unless in Full access; isolated Bot work sessions stay ' +
-      'locked to Kettu’s built-in browser and cannot switch to external targets.',
+      'locked to Tutti’s built-in browser and cannot switch to external targets.',
     inputSchema: object(
       {
         target: {
@@ -375,7 +375,7 @@ export const BROWSER_TOOLS: Tool[] = [
       isolated: {
         type: 'boolean',
         description:
-          'True when this is an isolated Bot work session restricted to Kettu built-in browser.',
+          'True when this is an isolated Bot work session restricted to Tutti built-in browser.',
       },
       currentTarget: CURRENT_BROWSER_TARGET,
     }),
@@ -385,7 +385,7 @@ export const BROWSER_TOOLS: Tool[] = [
     name: 'browser_navigate',
     title: 'Navigate',
     description:
-      'Opens a URL in the session browser (Kettu built-in, or the user’s connected desktop ' +
+      'Opens a URL in the session browser (Tutti built-in, or the user’s connected desktop ' +
       'Chrome/Edge when Desktop extension or Chrome direct is active) and returns the page with ' +
       'a snapshot. Local dev servers (localhost, 127.0.0.1, [::1], *.localhost, *.test) open ' +
       'immediately; external sites ask the user to allow the origin once. After you change a web ' +
@@ -538,7 +538,7 @@ export const BROWSER_TOOLS: Tool[] = [
     title: 'Upload file',
     description:
       'Attaches one or more local files on this computer to a file input (<input type="file">) ' +
-      'in Kettu’s built-in browser or Chrome direct (autoconnect) via CDP DOM.setFileInputFiles. ' +
+      'in Tutti’s built-in browser or Chrome direct (autoconnect) via CDP DOM.setFileInputFiles. ' +
       'Locate the input by snapshot ref or CSS selector (use selector for hidden inputs not in ' +
       'the snapshot). Every upload requires explicit user approval in a confirmation card showing ' +
       'the target site and local file list. Desktop extension mode and cross-host browsers do not ' +

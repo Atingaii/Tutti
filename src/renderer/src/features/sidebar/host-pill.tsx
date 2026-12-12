@@ -20,15 +20,15 @@ export function RemoteHostPill({
       data-host-pill=""
       title={host.name}
       className={cn(
-        'kettu-host-pill kettu-host-pill--remote',
-        host.away && 'kettu-host-pill--away',
+        'tutti-host-pill tutti-host-pill--remote',
+        host.away && 'tutti-host-pill--away',
         className,
       )}
     >
-      <span className="kettu-host-pill__icon" data-logo={logo ?? undefined} aria-hidden="true">
+      <span className="tutti-host-pill__icon" data-logo={logo ?? undefined} aria-hidden="true">
         <HostIcon platform={host.platform} className="size-[10.5px]" />
       </span>
-      <span className="kettu-host-pill__name">{host.name}</span>
+      <span className="tutti-host-pill__name">{host.name}</span>
     </span>
   )
 }

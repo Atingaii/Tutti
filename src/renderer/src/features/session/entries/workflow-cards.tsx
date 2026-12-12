@@ -47,8 +47,8 @@ import {
 } from './workflow-tools'
 
 /**
- * A call of one of Kettu's workflow tools, once it ended, as its card: a suggestion to start a task
- * or a workflow to keep, a workflow refused, and a step's report or pick with what Kettu checked.
+ * A call of one of Tutti's workflow tools, once it ended, as its card: a suggestion to start a task
+ * or a workflow to keep, a workflow refused, and a step's report or pick with what Tutti checked.
  */
 export const WorkflowToolCard = memo(function WorkflowToolCard({
   ref,
@@ -468,8 +468,8 @@ function CheckItem({ ok, children }: { ok: boolean; children: ReactNode }) {
 }
 
 /**
- * What Kettu checked, each line ok or what did not hold; without the checks, as an agent's harness
- * may pass on only Kettu's words, the lines those words list as not holding.
+ * What Tutti checked, each line ok or what did not hold; without the checks, as an agent's harness
+ * may pass on only Tutti's words, the lines those words list as not holding.
  */
 function CheckList({
   lines,
@@ -491,7 +491,7 @@ function CheckList({
   )
 }
 
-/** What happens next, as Kettu decided it; without that, a refusal's retry and nothing else. */
+/** What happens next, as Tutti decided it; without that, a refusal's retry and nothing else. */
 function NextLine({
   next,
   accepted,
@@ -548,7 +548,7 @@ function NextLine({
   return <p className="text-meta text-primary">{text}</p>
 }
 
-/** Kettu's answer as the agent read it, such as the facts a pick is made from. */
+/** Tutti's answer as the agent read it, such as the facts a pick is made from. */
 function Details({ answer, forceOpenNonce = 0 }: { answer: string; forceOpenNonce?: number }) {
   const { t } = useTranslation('session')
   const [open, setOpen] = useState(forceOpenNonce > 0)

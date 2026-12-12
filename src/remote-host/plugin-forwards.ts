@@ -30,7 +30,7 @@ export type PluginForwardOpenDataStreamFn = (
 
 export interface PluginForwardsManagerOptions {
   openDataStream: PluginForwardOpenDataStreamFn
-  /** 判断目标本地端口是否为 Kettu 内部保留端口，防止插件占用内部服务端口。 */
+  /** 判断目标本地端口是否为 Tutti 内部保留端口，防止插件占用内部服务端口。 */
   isBlockedLocalPort?: (port: number) => boolean
   /** 查询插件友好展示名称，供设置页活跃隧道摘要展示。 */
   pluginNameOf?: (pluginId: string) => string
@@ -265,7 +265,7 @@ export class PluginForwardsManager {
       if (this.options.isBlockedLocalPort?.(requestedLocalPort)) {
         throw new PortRequestError({
           code: 'forbidden',
-          message: `Local port ${requestedLocalPort} is reserved by Kettu`,
+          message: `Local port ${requestedLocalPort} is reserved by Tutti`,
         })
       }
     }

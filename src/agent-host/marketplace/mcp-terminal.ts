@@ -1,8 +1,8 @@
-// An agent's CLI in a terminal, or an app, using Kettu's MCP library: with the user's consent, per
-// agent or app, Kettu imports its own servers, backs its file up and puts one bridge entry per server
+// An agent's CLI in a terminal, or an app, using Tutti's MCP library: with the user's consent, per
+// agent or app, Tutti imports its own servers, backs its file up and puts one bridge entry per server
 // in it.
 // It keeps a record of what it wrote, with a digest of each entry, and changes only those keys:
-// an entry changed outside Kettu is the user's to decide on and is never written back unasked.
+// an entry changed outside Tutti is the user's to decide on and is never written back unasked.
 // Backups and the entries an agent had before are sealed with a key kept in the key store, since
 // they may hold the keys the file had written in it.
 
@@ -100,7 +100,7 @@ interface BackupRecord {
   first: boolean
   /** Each file as it was, by its sealed copy, or null when it did not exist. */
   files: { path: string; blob: string | null }[]
-  /** What Kettu's record held then, so restoring the files restores it too. */
+  /** What Tutti's record held then, so restoring the files restores it too. */
   entries: Record<string, Entry>
   tools: string[]
   kept: string[]
@@ -112,11 +112,11 @@ interface Target {
   file: string
   since: number
   entries: Record<string, Entry>
-  /** Names the user kept the file's own version of, which Kettu does not write. */
+  /** Names the user kept the file's own version of, which Tutti does not write. */
   kept: string[]
-  /** What Kettu wrote into the agent's own tool setting. */
+  /** What Tutti wrote into the agent's own tool setting. */
   tools: string[]
-  /** The sealed copy of the entries Kettu replaced, by name, as they were. */
+  /** The sealed copy of the entries Tutti replaced, by name, as they were. */
   originals: string | null
   backups: BackupRecord[]
 }
@@ -269,7 +269,7 @@ export interface McpTerminalDeps {
   changed(): void
 }
 
-/** One read of an agent's or app's file, with what Kettu's record makes of it. */
+/** One read of an agent's or app's file, with what Tutti's record makes of it. */
 interface Reading {
   owner: TerminalOwner
   file: McpConfigFile
@@ -321,7 +321,7 @@ export class McpTerminal {
     await this.deps.ledger.flush()
   }
 
-  /** Whether an agent's terminal uses Kettu's servers now, as the bridge asks on each connect. */
+  /** Whether an agent's terminal uses Tutti's servers now, as the bridge asks on each connect. */
   isOn(targetId: string): boolean {
     return this.ledger?.agents[targetId]?.on === true
   }
@@ -376,7 +376,7 @@ export class McpTerminal {
       : await this.fileOf(id)
   }
 
-  /** The tool setting outside the entries; apps have none Kettu writes, so the router filters. */
+  /** The tool setting outside the entries; apps have none Tutti writes, so the router filters. */
   private toolSetting(reading: Reading): ToolSetting | null {
     const { owner } = reading
     if (owner.app) return null
@@ -425,7 +425,7 @@ export class McpTerminal {
     )
   }
 
-  /** Entries Kettu wrote that changed or went away outside Kettu, which it leaves alone. */
+  /** Entries Tutti wrote that changed or went away outside Tutti, which it leaves alone. */
   private drift(reading: Reading, target: Target): McpTerminalDrift[] {
     const out: McpTerminalDrift[] = []
     for (const [name, entry] of Object.entries(target.entries)) {
@@ -447,10 +447,10 @@ export class McpTerminal {
   }
 
   /**
-   * What Kettu's entries should be now: each server for the agent once, under the name its entry
+   * What Tutti's entries should be now: each server for the agent once, under the name its entry
    * has, an entry of the agent's own that is the same server replaced, the one an entry replaced
    * put back once its server no longer goes here, and no entry the user kept or changed outside
-   * Kettu touched.
+   * Tutti touched.
    */
   private compute(
     reading: Reading,
@@ -507,7 +507,7 @@ export class McpTerminal {
     for (const [name, raw] of Object.entries(reading.servers)) {
       if (name in target.entries || kept.has(name)) continue
       if (isBridgeEntry(raw)) {
-        // Kettu's own entry from a write its record missed: it is taken back as Kettu's.
+        // Tutti's own entry from a write its record missed: it is taken back as Tutti's.
         const entry = object(raw)
         const words = Array.isArray(entry?.command)
           ? (entry.command as unknown[]).slice(1)
@@ -546,7 +546,7 @@ export class McpTerminal {
     )
   }
 
-  /** The tool setting's file with Kettu's items set to `ours`, or null when nothing changes. */
+  /** The tool setting's file with Tutti's items set to `ours`, or null when nothing changes. */
   private async toolEdit(
     setting: ToolSetting,
     previous: readonly string[],
@@ -590,7 +590,7 @@ export class McpTerminal {
   /**
    * Writes the files after a backup of each, the record after them: a write the record missed is
    * found again by its bridge entry, while a record of a write that never happened would read as
-   * entries removed outside Kettu.
+   * entries removed outside Tutti.
    */
   private async write(
     targetId: McpTerminalTarget,
@@ -720,7 +720,7 @@ export class McpTerminal {
   }
 
   /**
-   * The rows of Terminal and apps: every agent and installed app on this computer, with what Kettu
+   * The rows of Terminal and apps: every agent and installed app on this computer, with what Tutti
    * did. An app reading the same file as an agent before it is that agent's row, not one of its own.
    */
   rows(): Promise<McpTerminalRow[]> {
@@ -787,7 +787,7 @@ export class McpTerminal {
   ): Promise<McpTerminalPlan & { own: Own[]; owner: TerminalOwner }> {
     const launch = this.deps.launch()
     if (!launch) throw new Error('This build has no MCP bridge')
-    if (!this.deps.key()) throw new Error('Kettu cannot keep a sealed backup on this computer now')
+    if (!this.deps.key()) throw new Error('Tutti cannot keep a sealed backup on this computer now')
     const reading = await this.read(targetId)
     await this.notShared(reading)
     const library = this.deps.library()
@@ -879,7 +879,7 @@ export class McpTerminal {
       if (other && path.resolve(other.path) === file) {
         throw new Error(
           owner.app
-            ? `${MCP_TERMINAL_APPS[owner.app]} uses this same file through Kettu; turn it off there first`
+            ? `${MCP_TERMINAL_APPS[owner.app]} uses this same file through Tutti; turn it off there first`
             : 'An agent reads this same file; turn it on for that agent',
         )
       }
@@ -1020,7 +1020,7 @@ export class McpTerminal {
     })
   }
 
-  /** Turns it off: Kettu's entries go, the agent's own come back as they were, keys included. */
+  /** Turns it off: Tutti's entries go, the agent's own come back as they were, keys included. */
   turnOff(targetId: McpTerminalTarget): Promise<void> {
     return this.run(async () => {
       const target = (await this.load()).agents[targetId]
@@ -1093,7 +1093,7 @@ export class McpTerminal {
     await this.dropBlob(target.originals)
   }
 
-  /** The entries Kettu wrote that changed outside Kettu. */
+  /** The entries Tutti wrote that changed outside Tutti. */
   drifts(targetId: McpTerminalTarget): Promise<McpTerminalDrift[]> {
     return this.run(async () => {
       const target = (await this.load()).agents[targetId]
@@ -1102,7 +1102,7 @@ export class McpTerminal {
     })
   }
 
-  /** The user's choice for each changed entry: keep the file's, or put Kettu's back. */
+  /** The user's choice for each changed entry: keep the file's, or put Tutti's back. */
   resolve(targetId: McpTerminalTarget, choices: Record<string, McpTerminalChoice>): Promise<void> {
     return this.run(async () => {
       const ledger = await this.load()
@@ -1189,7 +1189,7 @@ export class McpTerminal {
     )
   }
 
-  /** The names of the entries Kettu wrote into an agent's file, for its own sessions. */
+  /** The names of the entries Tutti wrote into an agent's file, for its own sessions. */
   written(targetId: McpTerminalTarget): string[] {
     return Object.keys(this.ledger?.agents[targetId]?.entries ?? {})
   }
@@ -1239,7 +1239,8 @@ export function bridgeDataArg(
     const xdg = env.XDG_CONFIG_HOME
     base = xdg && p.isAbsolute(xdg) ? xdg : p.join(home, '.config')
   }
-  if (base && p.resolve(base, 'Kettu') === p.resolve(dataPath)) return null
+  if (base && ['Tutti', 'Kettu'].some((name) => p.resolve(base, name) === p.resolve(dataPath)))
+    return null
   return dataPath
 }
 

@@ -31,7 +31,7 @@ import { createDaemonNativePlugins, DAEMON_NATIVE_PLUGINS_DIR } from './native-p
 const tempDirs: string[] = []
 
 async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'kettu-daemon-native-'))
+  const dir = await mkdtemp(join(tmpdir(), 'tutti-daemon-native-'))
   tempDirs.push(dir)
   return dir
 }

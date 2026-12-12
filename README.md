@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://kettu.sparkon.cn/login">Open Tutti</a> ·
+  <a href="https://tutti.sparkon.cn/login">Open Tutti</a> ·
   <a href="./README.zh-CN.md">简体中文</a> ·
   <a href="./tools/workspace/README.md">Self-hosting guide</a>
 </p>
@@ -29,12 +29,12 @@ Each machine keeps its own files, agent credentials and conversation history. **
 
 This release supports a **web client and a Linux background service**. Tutti has no desktop or mobile app release.
 
-1. [Create an account](https://kettu.sparkon.cn/register) with your email, the code sent to your inbox and a password. A username is optional. Sign in with either your email or username and the same password.
+1. [Create an account](https://tutti.sparkon.cn/register) with your email, the code sent to your inbox and a password. A username is optional. Sign in with either your email or username and the same password.
 2. Open **Settings → Hosts** and generate a one-time command under **Add computer**. Run it as your regular user on the Linux machine that will run your agents. Keep the command private.
 3. Once the computer is online, select it in **New session**. Check **Settings → Harnesses** for installed tools such as Codex or Claude Code. Sign in to the agent on that machine if needed.
 4. Repeat the second step for each additional computer. Use the account menu to review the list or revoke access.
 
-You can draft a task and adjust browser preferences before connecting a computer. If you joined with only an email, set a username once in **My account**. [Password recovery](https://kettu.sparkon.cn/forgot-password) uses your verified email.
+You can draft a task and adjust browser preferences before connecting a computer. If you joined with only an email, set a username once in **My account**. [Password recovery](https://tutti.sparkon.cn/forgot-password) uses your verified email.
 
 ## Working across machines
 
@@ -52,13 +52,13 @@ You can draft a task and adjust browser preferences before connecting a computer
 
 Use an x86-64 or ARM64 Linux host with systemd user services. The installer uses `curl`, `openssl`, `sha256sum`, `flock`, `tar`, `systemctl` and `loginctl`. It needs permission to keep the user service running after logout.
 
-| On the computer                                            | Location or command                                  |
-| ---------------------------------------------------------- | ---------------------------------------------------- |
-| Installation                                               | `~/.local/share/tutti/`                              |
-| Session data and workspace state                           | `~/.local/share/tutti/data/`                         |
-| Default working directories for sessions without a project | `~/.local/share/tutti/data/scratch/`                 |
-| Service status                                             | `systemctl --user status kettu-workspace.service`    |
-| Recent logs                                                | `journalctl --user -u kettu-workspace.service -n 50` |
+| On the computer                                            | Location or command                   |
+| ---------------------------------------------------------- | ------------------------------------- |
+| Installation                                               | `~/.local/share/tutti/`               |
+| Session data and workspace state                           | `~/.local/share/tutti/data/`          |
+| Default working directories for sessions without a project | `~/.local/share/tutti/data/scratch/`  |
+| Service status                                             | `~/.local/bin/tutti-workspace status` |
+| Connection status                                          | `~/.local/bin/tutti-workspace relay`  |
 
 The service keeps its original name for compatibility. Signed installations check for Tutti updates hourly and defer restarting a busy machine. Agent CLI updates are managed separately.
 
@@ -70,4 +70,4 @@ Start with the [deployment guide](./tools/workspace/README.md) for the workspace
 
 ## Origin and licenses
 
-Tutti is based on [Kettu v0.1.63](https://github.com/KettuAI/Kettu/tree/v0.1.63) by Amigoer and contributors. The code is licensed under [AGPL-3.0-only](./LICENSE) with the [affectUI exception](./LICENSE-EXCEPTION). The [plugin API](./packages/plugin-api/LICENSE) and [Winkfold avatars](./src/renderer/web/workspace-public/assets/winkfold/NOTICE.txt) have separate license notices.
+Tutti is based on [the upstream project](./NOTICE) by Amigoer and contributors. The code is licensed under [AGPL-3.0-only](./LICENSE) with the [affectUI exception](./LICENSE-EXCEPTION). The [plugin API](./packages/plugin-api/LICENSE) and [Winkfold avatars](./src/renderer/web/workspace-public/assets/winkfold/NOTICE.txt) have separate license notices.

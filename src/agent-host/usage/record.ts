@@ -1,4 +1,4 @@
-// Kettu's own record: a turn's rows, one per model, from what its agent reported.
+// Tutti's own record: a turn's rows, one per model, from what its agent reported.
 
 import type { AgentId, TokenTotals, TurnModelUsage, TurnUsage } from '@shared/thread'
 import { turnModelTotalTokens } from '@shared/turn-usage'
@@ -9,7 +9,7 @@ import { estimateRowCost, normalizeModel, PRICES, type UsageRow } from './model'
 const REASONING_APART: ReadonlySet<AgentId> = new Set(['opencode'])
 
 export interface RecordedTurn {
-  /** Kettu's session id. */
+  /** Tutti's session id. */
   sessionId: string
   acpSessionId: string
   agentId: AgentId
@@ -68,7 +68,7 @@ export function recordRows(turn: RecordedTurn): UsageRow[] {
 }
 
 /**
- * Extracts `turnEntryId` from a Kettu usage key (`ob:<sessionId>:<turnEntryId>:<model>`) using
+ * Extracts `turnEntryId` from a Tutti usage key (`ob:<sessionId>:<turnEntryId>:<model>`) using
  * the stored model column so colons inside entry IDs (e.g. `e:4`) or model names remain intact.
  */
 export function parseTurnEntryId(key: string, sessionId: string, model: string): string | null {

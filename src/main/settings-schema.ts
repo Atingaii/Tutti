@@ -1,8 +1,8 @@
 import {
   isKettuBuiltinGroup,
   KETTU_BUILTIN_GROUPS,
-  type KettuBuiltinGroup,
-} from '@shared/kettu-builtin'
+  type TuttiBuiltinGroup,
+} from '@shared/tutti-builtin'
 import type { McpConfigSource } from '@shared/mcp-discovery'
 // Pure validation and merging of settings.json and of the renderer's patches.
 
@@ -917,17 +917,17 @@ function checkExternalMcp(value: unknown, path: string): string | null {
   return null
 }
 
-function parseDisabledGroups(raw: unknown, path: string): KettuBuiltinGroup[] | string {
+function parseDisabledGroups(raw: unknown, path: string): TuttiBuiltinGroup[] | string {
   if (!Array.isArray(raw)) return `"${path}" must be an array`
   if (raw.length > KETTU_BUILTIN_GROUPS.length) {
     return `"${path}" must hold at most ${KETTU_BUILTIN_GROUPS.length} groups`
   }
-  const seen = new Set<KettuBuiltinGroup>()
-  const out: KettuBuiltinGroup[] = []
+  const seen = new Set<TuttiBuiltinGroup>()
+  const out: TuttiBuiltinGroup[] = []
   for (let i = 0; i < raw.length; i++) {
     const item = raw[i]
     if (!isKettuBuiltinGroup(item)) {
-      return `"${path}[${i}]" must be a known Kettu built-in group`
+      return `"${path}[${i}]" must be a known Tutti built-in group`
     }
     if (!seen.has(item)) {
       seen.add(item)
@@ -993,7 +993,7 @@ const MAX_INPUT_DESCRIPTION = 1000
 // The registry's own pattern for a server's name.
 const REGISTRY_NAME = /^[A-Za-z0-9.-]+\/[A-Za-z0-9._-]+$/
 const MANUAL_ID = /^manual:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-// A listing of the Kettu Marketplace, as a kept server's or skill's id.
+// A listing of the Tutti Marketplace, as a kept server's or skill's id.
 const KETTU_ID = /^kettu:[a-z2-7]{10}$/
 // Where a skill from it came from: `@<publisher>/<slug>`.
 const KETTU_ORIGIN = /^@[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?\/[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/
@@ -2036,7 +2036,7 @@ export function validateSettingsPatch(raw: unknown): SettingsPatch {
 }
 
 /**
- * Devices reach the computer only while Kettu runs, so remote access keeps it in the background.
+ * Devices reach the computer only while Tutti runs, so remote access keeps it in the background.
  * Without the relay they reach it only directly, so direct connections stay on then; with it they
  * keep the owner's choice, and the hosts hold them on while this computer is not signed in.
  */

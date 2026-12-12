@@ -1,4 +1,4 @@
-/* Marketplace › Published, one of the account's listings and Kettu's own server's page, from the
+/* Marketplace › Published, one of the account's listings and Tutti's own server's page, from the
    hi-fi on the directory's classes. Colors come from the shell's variables and the theme's
    tokens. */
 
@@ -683,7 +683,7 @@
   color: var(--muted);
 }
 
-/* Kettu's own server */
+/* Tutti's own server */
 /* Lists of rows that hold long unbroken text keep to their column instead of widening it */
 .k-mkt-list.k-pub-groups,
 .k-mkt-list.k-pub-needs,
@@ -968,7 +968,7 @@
 }
 
 /* Dialogs: a folder's check and confirmation, the publisher name and a version's files */
-.k-pub-dialog.kettu-sd {
+.k-pub-dialog.tutti-sd {
   max-width: min(600px, calc(100% - 64px));
 }
 /* The dialog's buttons stay in view; a long card scrolls under its header. */
@@ -1043,7 +1043,7 @@
   color: var(--ink);
 }
 
-/* 内置 Kettu MCP 两级能力组与单工具开关布局 */
+/* 内置 Tutti MCP 两级能力组与单工具开关布局 */
 .k-pub-head-act {
   flex-direction: column;
   align-items: flex-end;

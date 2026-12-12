@@ -34,7 +34,7 @@ export function useNativePlugins(): {
 
   const refresh = useCallback(async () => {
     try {
-      const next = await window.kettu.nativePlugins.list()
+      const next = await window.tutti.nativePlugins.list()
       setPlugins(next)
       setError(null)
     } catch (err) {
@@ -46,13 +46,13 @@ export function useNativePlugins(): {
 
   useEffect(() => {
     let live = true
-    const stop = window.kettu.nativePlugins.onChanged((snapshot) => {
+    const stop = window.tutti.nativePlugins.onChanged((snapshot) => {
       if (!live) return
       setPlugins(snapshot.plugins)
       setLoading(false)
       setError(null)
     })
-    void window.kettu.nativePlugins
+    void window.tutti.nativePlugins
       .list()
       .then((next) => {
         if (!live) return

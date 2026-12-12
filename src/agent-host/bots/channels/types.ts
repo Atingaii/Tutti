@@ -8,7 +8,7 @@ export interface ChannelQuotedMessage {
   text: string
 }
 
-/** A file sent with a channel message, which Kettu keeps in the Bot's space. */
+/** A file sent with a channel message, which Tutti keeps in the Bot's space. */
 export interface ChannelInboundFile {
   name: string
   bytes: Uint8Array

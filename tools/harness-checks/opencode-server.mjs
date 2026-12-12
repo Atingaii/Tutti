@@ -1,5 +1,5 @@
-// OpenCode's own server, its preferred interface: Kettu runs the user's own `opencode`, so the
-// check installs a version from npm as a user may, and Kettu's own connection starts
+// OpenCode's own server, its preferred interface: Tutti runs the user's own `opencode`, so the
+// check installs a version from npm as a user may, and Tutti's own connection starts
 // `opencode serve --stdio` on it, reads a folder's models and agents, and makes and deletes a
 // session, none of which needs a sign-in; a prompt, and any model, would need one.
 

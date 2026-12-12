@@ -47,7 +47,7 @@ const SWARM_TOOL_NAMES: ReadonlySet<string> = new Set([
 const OPTIONAL_OVERVIEW_FILES = ['plan.json', 'overview.json', 'pane.json'] as const
 const SUMMARY_MAX_CHARS = 100
 
-/** 外部提供的成员运行态回调结果（通常结合 Kettu 正在运行的 prompt 与 SQLite/AgySubagents 状态）。 */
+/** 外部提供的成员运行态回调结果（通常结合 Tutti 正在运行的 prompt 与 SQLite/AgySubagents 状态）。 */
 export interface AgySwarmMemberRuntime {
   running: boolean
   killed?: boolean
@@ -1081,7 +1081,7 @@ export class AgySwarm {
 const DEAD_CLI_HINT_RE =
   /(?<![A-Za-z0-9_])[ \t]*(?:[*_]{1,2})?(?:(?:Run|Use|Type|Open)\s+`?\/swarm\s+board`?(?:\s*\([^)\n]*\))?\s*(?:to\s+(?:open|view|watch|see|inspect|launch)\s+the\s+(?:live\s+)?(?:swarm\s+)?board)?|Press\s+`?alt\+s`?\s+to\s+(?:open|view|watch|see|inspect|launch)\s+the\s+(?:live\s+)?(?:swarm\s+)?board)[.。!]?(?:[*_]{1,2})?/gi
 
-/** 匹配无法在 Kettu 打开的 `sidecar://` Swarm Board Markdown 链接。 */
+/** 匹配无法在 Tutti 打开的 `sidecar://` Swarm Board Markdown 链接。 */
 const SIDECAR_SWARM_MD_LINK_RE =
   /\[[^\]\n]*\]\(\s*sidecar:\/\/[^)\s\n]*(?:swarm|board)[^)\s\n]*\s*\)|\[[^\]\n]*(?:swarm|board)[^\]\n]*\]\(\s*sidecar:\/\/[^)\s\n]+\s*\)/gi
 
@@ -1147,7 +1147,7 @@ function stripDeadHintFromLine(rawLine: string): {
 
 /**
  * 精准剥离 Antigravity Coordinator 回复中的 CLI 死文案（如 `Run /swarm board (default shortcut alt+s) to open the live board.`
- * 及其轻微变体）与无法在 Kettu 打开的 `sidecar://` swarm board 链接。
+ * 及其轻微变体）与无法在 Tutti 打开的 `sidecar://` swarm board 链接。
  *
  * 严格跳过 CommonMark 围栏代码块（```` ``` ```` 与 `~~~`），绝不误删正常正文或示例代码。
  */

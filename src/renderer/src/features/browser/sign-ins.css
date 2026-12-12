@@ -344,7 +344,7 @@
   text-align: center;
 }
 
-/* A site's tile: its icon when Kettu's browser has one, else its first letter. */
+/* A site's tile: its icon when Tutti's browser has one, else its first letter. */
 .ksi-tile {
   display: grid;
   flex: none;

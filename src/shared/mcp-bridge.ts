@@ -1,4 +1,4 @@
-// The bridge program that carries a stdio-only MCP client to a server Kettu runs: shipped with
+// The bridge program that carries a stdio-only MCP client to a server Tutti runs: shipped with
 // the desktop app and the daemon among their helpers, built from native/mcp-bridge.
 
 import type { Platform } from './platform'

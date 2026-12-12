@@ -11,14 +11,14 @@ export function HostChip({ hostId }: { hostId: string | null }) {
       <TooltipTrigger
         render={
           <span
-            className="ui-as-tray-link kettu-tray-link--host"
+            className="ui-as-tray-link tutti-tray-link--host"
             data-static=""
             data-remote={hostId ? '' : undefined}
           />
         }
       >
         <HostIcon platform={host.platform} className="size-3.5" />
-        <span className="kettu-tray-link__text">{host.name}</span>
+        <span className="tutti-tray-link__text">{host.name}</span>
       </TooltipTrigger>
       <TooltipContent>{host.name}</TooltipContent>
     </Tooltip>

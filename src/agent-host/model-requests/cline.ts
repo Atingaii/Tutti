@@ -51,7 +51,7 @@ export function clineMessagesFile(env: Env, home: string, sessionId: string): st
 }
 
 /**
- * The user's own words of a message, without the mode tag Cline wraps them in and what Kettu
+ * The user's own words of a message, without the mode tag Cline wraps them in and what Tutti
  * sends ahead of them in its own tags.
  */
 function userText(text: string): string {

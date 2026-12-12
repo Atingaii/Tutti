@@ -250,7 +250,7 @@ export function notifyJoined(
 }
 
 /**
- * A notice of Kettu's own, such as its update, as an OS notification while no window is focused;
+ * A notice of Tutti's own, such as its update, as an OS notification while no window is focused;
  * a newer one of the same key replaces it, and its click does `open`.
  */
 export function notifyNotice(

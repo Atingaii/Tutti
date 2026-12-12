@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next'
 import type { CommandSource } from '@shared/thread'
 
 /**
- * Where a command comes from as the list names it: its plugin, Yours or Kettu; null for the
+ * Where a command comes from as the list names it: its plugin, Yours or Tutti; null for the
  * agent's own, which the list marks with the agent's own mark.
  */
 export function commandSourceName(

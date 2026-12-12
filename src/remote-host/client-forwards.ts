@@ -35,7 +35,7 @@ export interface ClientForwardsOptions {
   sendBytes(stream: number, data: Uint8Array): Promise<void> | null
   /** The id of a stream this side opens, shared with the link's uploads: odd, above the last. */
   nextStream(): number
-  /** Local ports owned by Kettu itself that a forward must never bind directly. */
+  /** Local ports owned by Tutti itself that a forward must never bind directly. */
   isPortReserved?(port: number): boolean
   /**
    * Probes whether anything on this machine already accepts loopback connections on `port`.

@@ -89,7 +89,7 @@ import { compareVersions } from './versions'
 
 /** The router's flag that starts each session's process in the session's folder. */
 export const FOLDER_PER_SESSION = '--folder-per-session'
-/** The router's flag naming the flag a session's process may start with when Kettu asks. */
+/** The router's flag naming the flag a session's process may start with when Tutti asks. */
 const SESSION_FLAG = '--session-flag='
 /** The router's flag naming a value flag (`--flag <value>`) a session's process may start with. */
 const SESSION_ARG = '--session-arg='
@@ -106,7 +106,7 @@ export type LaunchKind =
       perSession?: true
       library?: true
       /**
-       * Not in the Registry as Kettu installs it: the bundled version is the oldest that runs, and
+       * Not in the Registry as Tutti installs it: the bundled version is the oldest that runs, and
        * npm's newer ones are offered as updates.
        */
       fromVendor?: true
@@ -118,7 +118,7 @@ export type LaunchKind =
       env?: Record<string, string>
       /**
        * The command the package installs for people to run in a terminal. The user's own install
-       * of it runs in place of Kettu's, with `args`, when its version is within `updates` and from
+       * of it runs in place of Tutti's, with `args`, when its version is within `updates` and from
        * `minimum`, and the compatibility manifest does not hold it back.
        */
       command?: string
@@ -127,7 +127,7 @@ export type LaunchKind =
     }
   // With `perSession`, through the session router, which starts each session's process in the
   // session's own folder, for a program that runs everything in the folder it started in, and
-  // with `sessionFlag` / `sessionArgs` added for a session Kettu asks for them, once the
+  // with `sessionFlag` / `sessionArgs` added for a session Tutti asks for them, once the
   // program's help lists them.
   | {
       kind: 'binary'
@@ -142,7 +142,7 @@ export type LaunchKind =
   // A script run with Electron's own Node.js, so it needs no Node.js on the machine.
   | { kind: 'node-script'; script: string }
 
-/** How Kettu talks to an agent; each protocol has its driver in `drivers.ts`. */
+/** How Tutti talks to an agent; each protocol has its driver in `drivers.ts`. */
 export type AgentProtocol =
   | 'acp'
   | 'acp-folders'
@@ -178,7 +178,7 @@ export interface AgentDefinition {
   /**
    * The environment that turns a folder's own config off for every session of its process, which
    * `acp-folders` runs it with until the user lets a folder's own settings apply; or what writes
-   * the files it names into Kettu's folder `dir` for the agent, before each start.
+   * the files it names into Tutti's folder `dir` for the agent, before each start.
    */
   folderConfigOff?:
     | Readonly<Record<string, string>>
@@ -201,7 +201,7 @@ export interface AgentDefinition {
   reportsAccount?: boolean
   /**
    * Accounts its vendor moved to another harness, which it now refuses: the refusal's words, where
-   * they went, who it is still for, and Kettu's message in place of the refusal, since signing in
+   * they went, who it is still for, and Tutti's message in place of the refusal, since signing in
    * again never helps.
    */
   movedAccounts?: MovedAccounts
@@ -217,17 +217,17 @@ export interface AgentDefinition {
    */
   mcpServersByName?: boolean
   /**
-   * Drops MCP tools past a budget of its own and cannot call a dropped one, so Kettu's server
+   * Drops MCP tools past a budget of its own and cannot call a dropped one, so Tutti's server
    * lists it only its core tools and a gateway that runs the rest.
    */
   toolGateway?: boolean
   /**
-   * Declares MCP tools to its model only as it needs them, so Kettu's server lists it all of its
+   * Declares MCP tools to its model only as it needs them, so Tutti's server lists it all of its
    * tools. Any other agent without `toolGateway` declares every tool it is given, and gets all but
    * those that act only when the user asks, with a gateway to those.
    */
   defersMcpTools?: boolean
-  /** How Kettu can install the harness's program for the user, by its vendor's routes. */
+  /** How Tutti can install the harness's program for the user, by its vendor's routes. */
   installs?: BinaryInstalls
   /** The user's own CLI that runs: the SDK's for Claude Code, the program itself for Codex. */
   cli?: AdapterCli
@@ -245,7 +245,7 @@ export interface AgentDefinition {
    * project's own, relative to its folder, and `listCommand` lists them in a session.
    */
   mcpConfig?: { project: string; listCommand?: string }
-  /** What Kettu knows of the models it lists, for an agent that picks who does a workflow step. */
+  /** What Tutti knows of the models it lists, for an agent that picks who does a workflow step. */
   modelNotes?: readonly ModelNote[]
   /**
    * Shares its sign-in and session history with the vendor's own apps, so signing out and deleting
@@ -253,7 +253,7 @@ export interface AgentDefinition {
    */
   sharesSignIn?: true
   /**
-   * A sign-in method that reads a key Kettu keeps from `variable`: shown as a key, and run once the
+   * A sign-in method that reads a key Tutti keeps from `variable`: shown as a key, and run once the
    * key is set, since the agent switches to the key only through `authenticate`.
    */
   keySignIn?: { method: string; variable: string }
@@ -266,7 +266,7 @@ export interface AgentDefinition {
 }
 
 /**
- * A model Kettu knows: matched by a model's id or menu value, ranked from 1 (smallest) up within
+ * A model Tutti knows: matched by a model's id or menu value, ranked from 1 (smallest) up within
  * its harness, with its API price when confirmed and a line on when it fits.
  */
 export interface ModelNote {
@@ -464,11 +464,11 @@ export interface LaunchSpec {
   program?: string
   /** The user's own CLI this launch passes to the SDK, or runs itself. */
   cli?: string
-  /** The version of Kettu's own install it runs: a package, a release archive or a uvx package. */
+  /** The version of Tutti's own install it runs: a package, a release archive or a uvx package. */
   version?: string
 }
 
-/** Kettu's own files a driver writes for an agent, such as Pi's extension, beside the installs. */
+/** Tutti's own files a driver writes for an agent, such as Pi's extension, beside the installs. */
 export const EXTENSIONS_FOLDER = '.extensions'
 
 /** Where a package agent's version lives once installed, before detection says more. */
@@ -566,11 +566,11 @@ export type Detection =
       adapter: AdapterPlan | null
       /**
        * The user's CLI that runs: for a harness with a `cli`, or the user's own program that runs
-       * in place of what Kettu installs, the one picked in Settings included.
+       * in place of what Tutti installs, the one picked in Settings included.
        */
       cli?: InstalledCli
       /**
-       * Kettu's own install of a registry release that a start runs: a release archive and its
+       * Tutti's own install of a registry release that a start runs: a release archive and its
        * folder, or a uvx package's version, which uv keeps. Absent when the user's program runs.
        */
       release?: { version: string; dir: string | null }
@@ -600,8 +600,8 @@ export function binaryProgramOf(def: AgentDefinition, detection: Detection | nul
 
 /**
  * Whether detection found the user's own program: their CLI, or a binary outside `kettuDir`, where
- * Kettu keeps the programs it installs. One that is found but cannot run, such as a CLI too old or
- * a package harness's program at a version Kettu does not run, counts.
+ * Tutti keeps the programs it installs. One that is found but cannot run, such as a CLI too old or
+ * a package harness's program at a version Tutti does not run, counts.
  */
 export function userProgramFound(
   def: AgentDefinition,
@@ -680,7 +680,7 @@ export interface DetectContext {
   node: NodeProbe
   /** `<userData>/agents`, where package agents and release archives are installed. */
   adaptersDir: string
-  /** Which version of Kettu's own install a start runs; null for a harness Kettu never installs. */
+  /** Which version of Tutti's own install a start runs; null for a harness Tutti never installs. */
   versions: VersionChoice | null
   /** The compatibility manifest's rule for the harness, which the user's own program must pass. */
   manifestRule?: HarnessRule | null
@@ -692,7 +692,7 @@ export interface DetectContext {
   isFile?(file: string): Promise<boolean>
   realpath?(file: string): Promise<string>
   installed?(agentId: AgentId, packageName: string): Promise<InstalledAdapter[]>
-  /** The release archives Kettu has installed; read from disk when not given. */
+  /** The release archives Tutti has installed; read from disk when not given. */
   installedArchives?(agentId: AgentId): Promise<InstalledArchive[]>
   /** The uvx version an update recorded; read from disk when not given. */
   uvxVersion?(agentId: AgentId): Promise<string | null>
@@ -710,7 +710,7 @@ async function isFile(file: string): Promise<boolean> {
 }
 
 /**
- * A binary agent whose program was found, from PATH, the chosen binary or Kettu's install, which
+ * A binary agent whose program was found, from PATH, the chosen binary or Tutti's install, which
  * names its `version`.
  */
 function binaryDetection(
@@ -945,7 +945,7 @@ function chosenEnv(def: AgentDefinition): Record<string, string> {
   return { ...def.env, ...(def.launch.kind === 'package' ? def.launch.env : {}) }
 }
 
-/** A detection that runs the user's own program, in place of what Kettu installs. */
+/** A detection that runs the user's own program, in place of what Tutti installs. */
 function ownProgramDetection(
   def: AgentDefinition,
   launch: Extract<LaunchKind, { kind: 'package' | 'uvx' }>,
@@ -996,7 +996,7 @@ function ownProgramDetection(
   }
 }
 
-/** The versions of a package harness's own program Kettu runs, as an npm range; null for any. */
+/** The versions of a package harness's own program Tutti runs, as an npm range; null for any. */
 export function programRange(launch: PackageLaunch): string | null {
   const bounds = [launch.updates, launch.minimum && `>=${launch.minimum}`].filter(Boolean)
   return bounds.length > 0 ? bounds.join(' ') : null
@@ -1112,9 +1112,9 @@ function nodeMissing(
 
 /**
  * Finds what an agent needs without starting it, so it can run at startup and on demand. Before
- * what Kettu installs, a package or uvx harness runs the program picked in Settings, whatever its
+ * what Tutti installs, a package or uvx harness runs the program picked in Settings, whatever its
  * version, or for Claude Code passes it to the SDK; then a package harness runs the user's own
- * install of its command when Kettu runs its version.
+ * install of its command when Tutti runs its version.
  */
 export async function detectAgent(def: AgentDefinition, ctx: DetectContext): Promise<Detection> {
   const { launch } = def
@@ -1137,7 +1137,7 @@ export async function detectAgent(def: AgentDefinition, ctx: DetectContext): Pro
   return detectInstall(def, ctx)
 }
 
-/** Finds Kettu's own install of the harness, or its program on PATH. */
+/** Finds Tutti's own install of the harness, or its program on PATH. */
 async function detectInstall(def: AgentDefinition, ctx: DetectContext): Promise<Detection> {
   const choice = ctx.versions
   const display = displayCommand(
@@ -1374,7 +1374,7 @@ async function detectInstall(def: AgentDefinition, ctx: DetectContext): Promise<
       }
       if (desktopMatch) return chosenDesktopApp(def, desktopMatch)
       // The user's own copy wins, so their sign-in and configuration stay; without one,
-      // Kettu's archive install runs: the version wanted, else the one that ran before.
+      // Tutti's archive install runs: the version wanted, else the one that ran before.
       if (def.installs?.archive && choice) {
         const installs = await (
           ctx.installedArchives ?? ((id) => listArchiveInstalls(ctx.adaptersDir, id))
@@ -1426,7 +1426,7 @@ async function detectInstall(def: AgentDefinition, ctx: DetectContext): Promise<
           }
         }
       }
-      // uv keeps what it fetched; only a version Kettu installed or previously ran counts as
+      // uv keeps what it fetched; only a version Tutti installed or previously ran counts as
       // installed, so having uv on PATH never marks uvx harnesses as installed by default.
       const fetched = await (ctx.uvxVersion ?? ((id) => readUvxVersion(ctx.adaptersDir, id)))(
         def.id,

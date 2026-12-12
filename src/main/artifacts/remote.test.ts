@@ -35,7 +35,7 @@ function remoteIn(folder: string, maxBytes?: number): RemoteArtifacts {
 const fileCalls = () => calls.filter((c) => c.method === 'artifacts.file')
 
 beforeEach(() => {
-  dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-remote-'))
+  dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-remote-'))
   calls = []
   answer = ({ hostId, method, params }) => {
     if (method === 'artifacts.read') {

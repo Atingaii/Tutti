@@ -238,7 +238,7 @@
   color: var(--shell-muted);
 }
 
-:is(.kettu-settings, .kettu-sd) .k-about > .k-row:has(.kstar-about) {
+:is(.tutti-settings, .tutti-sd) .k-about > .k-row:has(.kstar-about) {
   display: flex;
   gap: 8px;
 }

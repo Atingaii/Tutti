@@ -34,7 +34,7 @@ export function ModeSwitchStrip({
       exit={fadeExit}
       role="status"
       aria-live="polite"
-      className="kettu-switch flex w-full animate-in flex-wrap items-center gap-x-2.5 gap-y-1.5 fade-in animation-duration-(--duration-fast)"
+      className="tutti-switch flex w-full animate-in flex-wrap items-center gap-x-2.5 gap-y-1.5 fade-in animation-duration-(--duration-fast)"
     >
       <Glyph
         icon={MODE_GLYPH[look]}

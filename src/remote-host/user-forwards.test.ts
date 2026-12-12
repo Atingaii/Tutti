@@ -89,7 +89,7 @@ async function startTcpServer(
 }
 
 async function setupEnv(serviceOptions: Partial<UserForwardsServiceOptions> = {}) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-user-forwards-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-user-forwards-'))
   const log = () => {}
   const hostDir = path.join(dir, 'host')
   const clientDir = path.join(dir, 'client')
@@ -235,7 +235,7 @@ describe('受控回环端口转发安全边界与代理生命周期 (core:forwar
     }
   })
 
-  it('显式拦截被屏蔽的 Kettu 内部 MCP 端口', async () => {
+  it('显式拦截被屏蔽的 Tutti 内部 MCP 端口', async () => {
     const mcpServer = await startTcpServer((socket) => socket.end('secret-mcp'))
     const env = await setupEnv({
       allowUserForwards: () => true,

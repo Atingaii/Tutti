@@ -304,7 +304,7 @@ export class FakeRelayServer {
       const publicKey = decodeRelayBytes(message.publicKey)!
       const signature = decodeRelayBytes(message.signature)!
       const text = signInText(this.origin, id, nonce)
-      // The owner's relay takes its key and no account's token; Kettu's takes no key.
+      // The owner's relay takes its key and no account's token; Tutti's takes no key.
       const account =
         this.accessKey === null
           ? this.accounts.get(message.token)

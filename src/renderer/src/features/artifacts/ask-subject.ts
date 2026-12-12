@@ -36,7 +36,7 @@ export async function elementPicture(input: {
   const height = union
     ? Math.min(8_000, Math.max(input.height, union.y + union.height + 80))
     : input.height
-  const image = await window.kettu.artifacts
+  const image = await window.tutti.artifacts
     .pageImage(
       artifactRefOf(input.artifactId),
       input.version,

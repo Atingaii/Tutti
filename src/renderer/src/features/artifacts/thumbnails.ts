@@ -108,7 +108,7 @@ async function render(artifact: ThumbnailOf): Promise<Thumbnail> {
       if (!layout) return { state: 'failed' }
     } else if (version === artifact.version) layout = thumbnailLayout(parseCanvas(html))
   }
-  const src = await window.kettu.artifacts.thumbnail(
+  const src = await window.tutti.artifacts.thumbnail(
     artifactRefOf(artifact.id),
     artifact.version,
     layout,
@@ -210,7 +210,7 @@ export function usePartThumbnail(
   useEffect(() => {
     if (!inView) return
     ask(key, id, async () => {
-      const src = await window.kettu.artifacts.partThumbnail(ref, version, part)
+      const src = await window.tutti.artifacts.partThumbnail(ref, version, part)
       return src ? { state: 'ready', src, pages: null } : { state: 'failed' }
     })
     return () => drop(key)

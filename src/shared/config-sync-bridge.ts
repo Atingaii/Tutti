@@ -5,7 +5,7 @@
 import type { AgentId, HarnessId } from './agents'
 import type { Bot, BotAvatar } from './bots'
 import type { MemorySource } from './memory'
-import type { InstalledKettuPlugin, PluginSettingValue } from './plugins'
+import type { InstalledTuttiPlugin, PluginSettingValue } from './plugins'
 import type { ProjectIcon } from './project-icon'
 import type { ProjectScript } from './project-scripts'
 import type {
@@ -69,7 +69,7 @@ export interface HostSyncCustomSkillItem {
 }
 
 /** 附带原生二进制/本地命令特征标记的已安装插件快照（供主进程 S6 门禁识别）。 */
-export interface HostSyncInstalledPlugin extends InstalledKettuPlugin {
+export interface HostSyncInstalledPlugin extends InstalledTuttiPlugin {
   /** 插件包内是否包含原生二进制或本地 stdio MCP 命令。 */
   hasNativeBinary?: boolean
 }

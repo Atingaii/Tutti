@@ -1,4 +1,4 @@
-// What the Marketplace draws of Kettu's plugins: the tags of what a package holds, the row of an
+// What the Marketplace draws of Tutti's plugins: the tags of what a package holds, the row of an
 // installed one, its controls and page, and the "From <plugin>" mark on the skills, servers and
 // workflows it brought.
 
@@ -15,7 +15,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { PLUGIN_FORMAT, pluginState } from '@shared/plugins'
-import type { InstalledKettuPlugin, PluginContents } from '@shared/plugins'
+import type { InstalledTuttiPlugin, PluginContents } from '@shared/plugins'
 import { communityName, type CommunityItem } from '@shared/market-community'
 import type { MarketListing } from '@shared/market-publish'
 import { Dropdown, Icon } from '@renderer/components/affect/app-shell'
@@ -100,7 +100,7 @@ export function PluginTags({ tags, limit }: { tags: PluginTag[]; limit?: number 
 }
 
 /** "<version> asks for more", the mark of an update that waits for the user. */
-function AsksForMore({ plugin }: { plugin: InstalledKettuPlugin }) {
+function AsksForMore({ plugin }: { plugin: InstalledTuttiPlugin }) {
   const { t } = useTranslation('marketplace')
   const version = plugin.held?.version
   return (
@@ -112,11 +112,11 @@ function AsksForMore({ plugin }: { plugin: InstalledKettuPlugin }) {
 }
 
 /**
- * A plugin's row in Installed: the state Kettu judges first, the line its script sets, its version
+ * A plugin's row in Installed: the state Tutti judges first, the line its script sets, its version
  * and the agents its tools go to; Set up while a setting it needs is empty, Review update for an
  * update that asks for more; a folder's Dev tag, path and Reload. The row opens its page.
  */
-export function PluginInstalledRow({ plugin }: { plugin: InstalledKettuPlugin }) {
+export function PluginInstalledRow({ plugin }: { plugin: InstalledTuttiPlugin }) {
   const { t } = useTranslation('marketplace')
   const scope = useHostScope()
   const [updating, setUpdating] = useState(false)
@@ -211,7 +211,7 @@ export function PluginControls({
   plugin,
   onRemoved,
 }: {
-  plugin: InstalledKettuPlugin
+  plugin: InstalledTuttiPlugin
   onRemoved: () => void
 }) {
   const { t } = useTranslation('marketplace')
@@ -471,7 +471,7 @@ export function PluginInstalledSide({
   plugin,
   publisher,
 }: {
-  plugin: InstalledKettuPlugin
+  plugin: InstalledTuttiPlugin
   publisher: string
 }) {
   const { t } = useTranslation('marketplace')
@@ -492,7 +492,7 @@ function SideRow({ label, value }: { label: string; value: ReactNode }) {
  * where it is from, its license, whether it runs a script and the format it is in.
  */
 function installedSide(
-  plugin: InstalledKettuPlugin,
+  plugin: InstalledTuttiPlugin,
   publisher: string,
   t: ReturnType<typeof useTranslation<'marketplace'>>['t'],
 ): { label: string; value: ReactNode }[] {

@@ -31,7 +31,7 @@ export interface AccountCommandDeps {
   cipher: IdentityCipher
   clientInfo: () => Promise<ClientInfo>
   write: (text: string) => void
-  /** A line for standard error, without the `kettu: ` prefix. */
+  /** A line for standard error, without the `Tutti: ` prefix. */
   error: (message: string) => void
   /** Stops a login that waits, as Ctrl-C does. */
   signal: AbortSignal
@@ -216,7 +216,7 @@ export function createDaemonAccountAttacher(deps: {
         ...(await sealToken(params.refreshToken, deps.cipher)),
       })
       await deps.account.reload()
-      deps.log.info(`Attached Kettu account ${params.account.id} via paired device`)
+      deps.log.info(`Attached Tutti account ${params.account.id} via paired device`)
       return { status: 'attached', accountId: params.account.id, clientId: null }
     })
     queue = run.then(

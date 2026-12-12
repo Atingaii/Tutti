@@ -312,7 +312,7 @@ export class McpDiscoveryService {
     const files = this.deps.files()
     await this.watchFiles(files)
     const read = await readMcpConfigs(files)
-    // Kettu's own entries, written for an agent's terminal, are the library's already.
+    // Tutti's own entries, written for an agent's terminal, are the library's already.
     const configured = read.configured.filter(({ spec }) => !isBridgeSpec(spec))
     const errors = read.errors
 

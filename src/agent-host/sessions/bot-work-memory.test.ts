@@ -74,7 +74,7 @@ describe('SessionManager bot_work memory prompt assembly (#4951)', () => {
   const managers: SessionManager[] = []
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(tmpdir(), 'kettu-bot-work-memory-'))
+    tmpDir = await mkdtemp(path.join(tmpdir(), 'tutti-bot-work-memory-'))
     registeredProject = path.join(tmpDir, 'project-alpha')
     extraFolder = path.join(tmpDir, 'extra-notes')
     scratchDir = path.join(tmpDir, 'scratch-job')
@@ -198,7 +198,7 @@ describe('SessionManager bot_work memory prompt assembly (#4951)', () => {
         library: () => [],
         detached: () => {},
         turnEnded: () => {},
-        guide: () => 'Kettu guide.',
+        guide: () => 'Tutti guide.',
       } as never,
       file: sessionsFile(tmpDir, () => {}),
       returned: returnedFile(tmpDir, () => {}),

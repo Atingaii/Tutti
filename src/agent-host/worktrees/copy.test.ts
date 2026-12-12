@@ -72,7 +72,7 @@ describe('copyLocalFiles', () => {
   }
 
   beforeAll(async () => {
-    dir = await realpath(await mkdtemp(path.join(tmpdir(), 'kettu-copy-')))
+    dir = await realpath(await mkdtemp(path.join(tmpdir(), 'tutti-copy-')))
     project = path.join(dir, 'project')
     worktree = path.join(dir, 'worktree')
     outside = path.join(dir, 'outside')

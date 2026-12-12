@@ -14,7 +14,7 @@ export function useLoginItemStatus(): LoginItemStatus | null {
   useEffect(() => {
     if (isWeb || !active) return
     let live = true
-    window.kettu.loginItem.getStatus().then(
+    window.tutti.loginItem.getStatus().then(
       (next) => {
         if (live) setStatus(next)
       },

@@ -133,13 +133,13 @@ describe('what started a chat turn', () => {
       user('u2', { channel: fromTg({ messageId: 'm-2' }), steered: true, at: 200 }),
     ])
     expect(merged).toMatchObject({ kind: 'channel', channel: { messageId: 'm-2' }, at: 100 })
-    // A turn of its own the owner typed in Kettu stays in Kettu, even after channel turns.
+    // A turn of its own the owner typed in Tutti stays in Tutti, even after channel turns.
     expect(chatTurnOrigin([user('u1', { channel: fromTg() }), user('u2')])).toMatchObject({
       kind: 'kettu',
     })
   })
 
-  it('tells a report of handed-out work from the owner typing in Kettu', () => {
+  it('tells a report of handed-out work from the owner typing in Tutti', () => {
     const report = user('r1', {
       from: {
         sessionId: 'work-1',
@@ -156,10 +156,10 @@ describe('what goes back to a channel', () => {
   it('sends a reply whole when it fits, else its start and where the rest is', () => {
     expect(channelReplyText('  short  ', 'summary', 'more')).toBe('short')
     const long = 'x'.repeat(5_000)
-    const cut = channelReplyText(long, 'summary', 'Rest in Kettu.')
+    const cut = channelReplyText(long, 'summary', 'Rest in Tutti.')
     expect(cut.length).toBeLessThanOrEqual(1_200)
-    expect(cut.endsWith('Rest in Kettu.')).toBe(true)
-    expect(channelReplyText(long, 'full', 'Rest in Kettu.').length).toBeLessThanOrEqual(3_800)
+    expect(cut.endsWith('Rest in Tutti.')).toBe(true)
+    expect(channelReplyText(long, 'full', 'Rest in Tutti.').length).toBeLessThanOrEqual(3_800)
   })
 
   it('quotes in a private chat only an older message or one that was itself a reply', () => {
@@ -325,7 +325,7 @@ describe('channel chats of a Bot', () => {
   }
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-channel-chats-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-channel-chats-'))
     seq = 0
     now = 1_000_000
     delivered = []
@@ -411,7 +411,7 @@ describe('channel chats of a Bot', () => {
     expect(sent.at(-1)?.sessionId).toBe(open[0]!.sessionId)
   })
 
-  it('sends a reply back for a channel turn and a report, never for a turn typed in Kettu', async () => {
+  it('sends a reply back for a channel turn and a report, never for a turn typed in Tutti', async () => {
     const { botId, say } = await botWithTelegram()
     await say('fix the build')
     const chat = (await chatsOf(botId)).find((item) => item.kind === 'channel')!
@@ -431,7 +431,7 @@ describe('channel chats of a Bot', () => {
     })
     expect([...entries.values()].at(-1)).toMatchObject({ state: 'sent', by: 'auto' })
 
-    turns.set(sessionId, { origin: { kind: 'kettu', at: now }, reply: 'Only for Kettu.' })
+    turns.set(sessionId, { origin: { kind: 'kettu', at: now }, reply: 'Only for Tutti.' })
     await turnEnds(sessionId)
     expect(delivered).toHaveLength(1)
 
@@ -615,7 +615,7 @@ describe('channel chats of a Bot', () => {
     })
   })
 
-  it('sends nothing to a group whose entry keeps replies in Kettu', async () => {
+  it('sends nothing to a group whose entry keeps replies in Tutti', async () => {
     const { botId, chat } = await joinedGroup()
     await manager.bindChannel(botId, TG_KEY, { replyMode: 'kettu_only' })
     const sessionId = chat.sessionId!

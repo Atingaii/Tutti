@@ -1,4 +1,4 @@
-// Runs tasks through their workflows. A step's agent reports through Kettu's tools and only this engine
+// Runs tasks through their workflows. A step's agent reports through Tutti's tools and only this engine
 // moves a task: it follows only the arrows the workflow draws, never skips a step, checks that what a
 // step hands in is there, and never judges the content. Who does a step is pinned by the user or
 // picked by the agent that hands off to it; the engine only checks that a pick holds.
@@ -140,7 +140,7 @@ export interface TaskStepStart {
   /** Task-level permission policy resolved at task start, applied safely to this step's harness. */
   permission?: TaskPermissionPolicy | null
   prompt: string
-  /** Fallback first prompt when the session attaches without Kettu's MCP server. */
+  /** Fallback first prompt when the session attaches without Tutti's MCP server. */
   fallbackPrompt?: string
   title: string
   task: SessionTaskRef
@@ -148,7 +148,7 @@ export interface TaskStepStart {
   role?: string
 }
 
-/** How a Kettu-originated prompt to a step session was handled. */
+/** How a Tutti-originated prompt to a step session was handled. */
 export type StepSendDelivery = 'sent' | 'steered' | 'queued' | 'dropped'
 
 export interface StepSendOptions {
@@ -163,7 +163,7 @@ export interface StepSendOptions {
 export interface TaskSessions {
   createStep(params: TaskStepStart): Promise<SessionSummary>
   /**
-   * Sends a message from Kettu, or queues it while the session works; a queued one goes out only
+   * Sends a message from Tutti, or queues it while the session works; a queued one goes out only
    * if `due`, asked when its turn comes, still says so. Returns how it was delivered when known.
    */
   send(
@@ -183,7 +183,7 @@ export interface TaskSessions {
   hasPending?(sessionId: string): boolean
   delete(sessionId: string): Promise<void>
   has(sessionId: string): boolean
-  /** Whether a step session lacks Kettu MCP and reports via a fenced JSON block. */
+  /** Whether a step session lacks Tutti MCP and reports via a fenced JSON block. */
   usesStructuredReport?(sessionId: string): boolean
 }
 
@@ -378,7 +378,7 @@ export interface TaskSessionHooks {
   sessionCreated(sessionId: string, ref: SessionTaskRef): void
   /**
    * A turn of the session started; `byUser` when the user's own message started it rather than
-   * Kettu or a card answer.
+   * Tutti or a card answer.
    */
   turnStarted(sessionId: string, turn: { byUser: boolean }): void
   /**
@@ -2920,7 +2920,7 @@ export class TaskEngine implements TaskSessionHooks {
     })
   }
 
-  /** Parses and validates a fenced `kettu-step-report` reply for a local step without Kettu MCP. */
+  /** Parses and validates a fenced `kettu-step-report` reply for a local step without Tutti MCP. */
   private async settleLocalStructuredTurn(
     taskId: string,
     roundId: string,
@@ -3474,7 +3474,7 @@ export class TaskEngine implements TaskSessionHooks {
       return
     }
     try {
-      const coordinatorName = remote.selfHostName() || remote.selfHostId() || 'Kettu'
+      const coordinatorName = remote.selfHostName() || remote.selfHostId() || 'Tutti'
       const where = {
         hostName,
         coordinatorName,

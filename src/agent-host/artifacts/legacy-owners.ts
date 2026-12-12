@@ -1,6 +1,6 @@
 // Reliable legacy artifact ownership from `published-artifacts.json`: older versions kept no
-// `owner_account_id` in `threads.db`, so Kettu publish records are the only trustworthy record of
-// which Kettu account owns an existing artifact. Purely local artifacts without a Kettu publish
+// `owner_account_id` in `threads.db`, so Tutti publish records are the only trustworthy record of
+// which Tutti account owns an existing artifact. Purely local artifacts without a Tutti publish
 // record stay unowned (`null`) and are never claimed automatically.
 
 import { readFile } from 'node:fs/promises'
@@ -20,7 +20,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * Extracts reliable `(artifactId, accountId)` ownership pairs from a parsed
- * `published-artifacts.json` payload. Only v2/v3 Kettu publish records carry a verified Kettu
+ * `published-artifacts.json` payload. Only v2/v3 Tutti publish records carry a verified Tutti
  * account id; Cloudflare records and invalid entries are ignored.
  */
 export function parseLegacyKettuOwners(raw: unknown): LegacyArtifactOwner[] {
@@ -41,7 +41,7 @@ export function parseLegacyKettuOwners(raw: unknown): LegacyArtifactOwner[] {
 }
 
 /**
- * Reads reliable legacy Kettu artifact ownership from `<userDataPath>/published-artifacts.json`
+ * Reads reliable legacy Tutti artifact ownership from `<userDataPath>/published-artifacts.json`
  * without modifying or quarantining the file. Returns an empty list when absent or unreadable.
  */
 export async function readLegacyKettuOwners(userDataPath: string): Promise<LegacyArtifactOwner[]> {

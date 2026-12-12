@@ -323,7 +323,7 @@ export function PlanRing() {
   }
 
   return (
-    <span className="kettu-plan-ring">
+    <span className="tutti-plan-ring">
       <HoverCard
         open={hoverOpen && !open}
         onOpenChange={(next) => setHoverOpen(open ? false : next)}
@@ -339,8 +339,8 @@ export function PlanRing() {
               aria-haspopup="dialog"
               onClick={toggle}
               className={cn(
-                'ui-as-icon-btn ui-as-user-action kettu-plan-ring__button',
-                balance && 'kettu-plan-ring__button--amount',
+                'ui-as-icon-btn ui-as-user-action tutti-plan-ring__button',
+                balance && 'tutti-plan-ring__button--amount',
               )}
             />
           }
@@ -351,7 +351,7 @@ export function PlanRing() {
               <span>{balanceText(balance, units)}</span>
             </span>
           ) : (
-            <span className="kettu-plan-ring__wrap">
+            <span className="tutti-plan-ring__wrap">
               <AgentDotWrap color={cardDot} size={20}>
                 <PlanRings
                   rings={[...windows].reverse().map((w) => ({
@@ -365,7 +365,7 @@ export function PlanRing() {
                   className="size-5"
                 />
               </AgentDotWrap>
-              {secondaryNote && <span aria-hidden className="kettu-plan-ring__pool-dot" />}
+              {secondaryNote && <span aria-hidden className="tutti-plan-ring__pool-dot" />}
             </span>
           )}
         </HoverCardTrigger>
@@ -384,7 +384,7 @@ export function PlanRing() {
         open={open}
         onClose={() => setOpen(false)}
         side="top"
-        className="ui-as-user-pop kettu-plan-ring__pop"
+        className="ui-as-user-pop tutti-plan-ring__pop"
       >
         {open && <PlanPopover currentKey={card.key} close={() => setOpen(false)} />}
       </Popover>
@@ -472,11 +472,11 @@ function PlanPopover({ currentKey, close }: { currentKey: string | null; close: 
       role="dialog"
       aria-label={t('account.limits')}
       onKeyDown={onKeyDown}
-      className="kettu-plan-pop"
+      className="tutti-plan-pop"
     >
-      <div className="kettu-plan-pop__head">
+      <div className="tutti-plan-pop__head">
         <span>{t('account.limits')}</span>
-        <span className="kettu-plan-pop__host">
+        <span className="tutti-plan-pop__host">
           {windowHost.kind === 'all'
             ? t(hostFilter === ONLINE_HOSTS ? 'hosts.online' : 'hosts.all')
             : hostName(windowHost.hostId)}
@@ -491,7 +491,7 @@ function PlanPopover({ currentKey, close }: { currentKey: string | null; close: 
       <span role="status" className="sr-only">
         {announcement}
       </span>
-      <div className="kettu-plan-pop__well scroll-fade-y">
+      <div className="tutti-plan-pop__well scroll-fade-y">
         <DragDropProvider
           sensors={PLAN_CARD_SENSORS}
           onDragStart={() => setDraggedCards(shown)}
@@ -512,7 +512,7 @@ function PlanPopover({ currentKey, close }: { currentKey: string | null; close: 
           </div>
         </DragDropProvider>
       </div>
-      <button type="button" onClick={open} className="kettu-plan-pop__row">
+      <button type="button" onClick={open} className="tutti-plan-pop__row">
         <Icon icon={PieChartIcon} size={16} />
         <span className="min-w-0 flex-1 truncate">{t('account.openUsage')}</span>
         <Icon icon={ArrowRight01Icon} size={14} />

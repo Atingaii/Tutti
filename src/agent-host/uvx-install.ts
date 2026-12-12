@@ -1,4 +1,4 @@
-// The version of a uvx harness the user updated to, which uv keeps in its own cache: Kettu records
+// The version of a uvx harness the user updated to, which uv keeps in its own cache: Tutti records
 // it once uv has fetched it, and a start runs it while it is newer than the pinned version.
 
 import { randomBytes } from 'node:crypto'

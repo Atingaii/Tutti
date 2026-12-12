@@ -44,7 +44,7 @@ export function useAuthor(): (author: string | null) => string {
   }
 }
 
-/** A version's note as the interface says it: Kettu's own notes in words, an agent's as written. */
+/** A version's note as the interface says it: Tutti's own notes in words, an agent's as written. */
 export function versionNote(note: string | null, t: TFunction<'artifacts'>): string | null {
   return note === CANVAS_SPLIT_NOTE ? t('history.converted') : note
 }

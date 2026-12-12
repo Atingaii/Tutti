@@ -510,7 +510,7 @@ export const SessionRow = memo(function SessionRow({
             data-session-bot-tag=""
             title={t('row.botWorkTooltip', { bot: botBadgeLabel })}
             className={cn(
-              'kettu-bot-tag inline-flex h-4.25 max-w-20 shrink-0 items-center gap-0.75 rounded px-1.25 text-caption leading-none text-tertiary',
+              'tutti-bot-tag inline-flex h-4.25 max-w-20 shrink-0 items-center gap-0.75 rounded px-1.25 text-caption leading-none text-tertiary',
               current ? 'bg-surface' : 'bg-subtle',
             )}
           >
@@ -535,7 +535,7 @@ export const SessionRow = memo(function SessionRow({
             data-session-draft-tag=""
             title={t('row.draftTooltip')}
             className={cn(
-              'kettu-draft-tag inline-flex h-4.25 shrink-0 items-center rounded px-1.25 text-caption leading-none text-tertiary',
+              'tutti-draft-tag inline-flex h-4.25 shrink-0 items-center rounded px-1.25 text-caption leading-none text-tertiary',
               current ? 'bg-surface' : 'bg-subtle',
             )}
           >
@@ -549,7 +549,7 @@ export const SessionRow = memo(function SessionRow({
             role="img"
             aria-label={t('row.pinnedInProject')}
             title={t('row.pinnedInProject')}
-            className="kettu-project-pin-mark grid size-3.5 shrink-0 place-items-center"
+            className="tutti-project-pin-mark grid size-3.5 shrink-0 place-items-center"
           >
             <Glyph icon={PinIcon} size={11.5} />
           </span>
@@ -579,8 +579,8 @@ export const SessionRow = memo(function SessionRow({
       // The other panes' rows take the current row's fill.
       className={cn(
         'ui-as-side__item ui-as-chat-row__link data-multi-selected:bg-(--row-picked)!',
-        context && 'kettu-activity-row__link',
-        inSplit && 'kettu-row-in-view',
+        context && 'tutti-activity-row__link',
+        inSplit && 'tutti-row-in-view',
         away && 'text-(--faint)!',
       )}
       data-sidebar-row=""
@@ -667,13 +667,13 @@ export const SessionRow = memo(function SessionRow({
           <span
             className={cn(
               'kettu-activity-row__context pl-6 text-[11.5px] leading-4 text-(--faint)',
-              contextIcon ? 'kettu-activity-row__context--rich' : 'truncate',
+              contextIcon ? 'tutti-activity-row__context--rich' : 'truncate',
             )}
             title={context}
           >
             {contextIcon ? (
               <>
-                <span className="kettu-activity-row__context-icon" aria-hidden>
+                <span className="tutti-activity-row__context-icon" aria-hidden>
                   {contextIcon}
                 </span>
                 <span className="truncate">{context}</span>
@@ -720,7 +720,7 @@ export const SessionRow = memo(function SessionRow({
       : t('row.pin')
   return (
     <motion.li
-      className={cn('flex flex-col', reorderGroup && 'kettu-sort-row')}
+      className={cn('flex flex-col', reorderGroup && 'tutti-sort-row')}
       data-sort-row-id={reorderGroup ? summary.id : undefined}
       data-sort-section={reorderGroup && projectPinned ? 'project-pinned' : undefined}
       data-indent={reorderGroup && indent ? '' : undefined}

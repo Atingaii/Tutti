@@ -135,7 +135,7 @@ function newer(a: string, b: string): boolean {
 
 /**
  * Which copy of the harness's program runs, or would once it can: the one picked in Settings, the
- * user's own with how it was installed, or Kettu's. Null while there is none.
+ * user's own with how it was installed, or Tutti's. Null while there is none.
  */
 export function programCopy(status: AgentStatus): string | null {
   const t = i18n.t.bind(i18n)

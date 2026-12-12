@@ -468,7 +468,7 @@ export function takeTerminalEvent(event: TerminalEvent): void {
 }
 
 export function initTerminals(): void {
-  const api = window.kettu.terminals
+  const api = window.tutti.terminals
   api.onEvent(takeTerminalEvent)
   api.onConnection((connection) => {
     const was = useTerminalsStore.getState().connection
@@ -854,7 +854,7 @@ export async function replaceStale(id: string): Promise<void> {
   // This computer's host that crashed too often stays down until asked to start again.
   if (connection === 'failed' && terminalHost(id) === null) {
     try {
-      await window.kettu.terminals.restart()
+      await window.tutti.terminals.restart()
     } catch (error) {
       setError([terminalPanel(old)], error)
       return

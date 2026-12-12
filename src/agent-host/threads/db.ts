@@ -279,7 +279,7 @@ const WORKFLOW_TASKS = `
   ) STRICT, WITHOUT ROWID;
 `
 
-// Who sent each message Kettu marked as not the user's, in the order they were added, so a thread
+// Who sent each message Tutti marked as not the user's, in the order they were added, so a thread
 // rebuilt from the agent's own history gets them back. They do not reference threads, so writing a
 // thread whole keeps them. The messages stored before the table came are its first rows, read
 // through the kind index so a large database reads only its user messages, not every entry.
@@ -357,9 +357,9 @@ const TOKENS_APART =
   cacheApart('threads', 'session_json', '$.usage.tokens') +
   cacheApart('routine_runs', 'json', '$.usage')
 
-// The Kettu account owning each artifact, or NULL for purely local unowned artifacts. Existing
+// The Tutti account owning each artifact, or NULL for purely local unowned artifacts. Existing
 // rows start NULL so unowned local artifacts are never claimed by whichever account signs in next;
-// reliable legacy Kettu publish ownership is backfilled from published-artifacts.json at startup.
+// reliable legacy Tutti publish ownership is backfilled from published-artifacts.json at startup.
 const ARTIFACT_OWNER = `
   ALTER TABLE artifacts ADD COLUMN owner_account_id TEXT;
   CREATE INDEX artifacts_by_owner ON artifacts (owner_account_id);
@@ -1745,7 +1745,7 @@ export class ThreadDb {
     }, null)
   }
 
-  /** Who sent the messages Kettu marked in a session, in the order they were added. */
+  /** Who sent the messages Tutti marked in a session, in the order they were added. */
   origins(sessionId: string): StoredOrigin[] {
     return this.guard((sql) => {
       const out: StoredOrigin[] = []
@@ -1765,7 +1765,7 @@ export class ThreadDb {
     }, [])
   }
 
-  /** Keeps who sent a message Kettu marked, after the session's others. */
+  /** Keeps who sent a message Tutti marked, after the session's others. */
   putOrigin(sessionId: string, origin: StoredOrigin): void {
     this.guard((sql) => {
       sql.putOrigin.run(sessionId, origin.text, JSON.stringify(origin.origin), sessionId)
@@ -2938,9 +2938,9 @@ export class ThreadDb {
   }
 
   /**
-   * Assigns reliable Kettu account ownership to unowned artifacts without overwriting existing
-   * owners. Used for legacy backfill from Kettu publish records and when an unowned local artifact
-   * is published to Kettu.
+   * Assigns reliable Tutti account ownership to unowned artifacts without overwriting existing
+   * owners. Used for legacy backfill from Tutti publish records and when an unowned local artifact
+   * is published to Tutti.
    */
   claimArtifactOwners(owners: readonly { id: string; accountId: string }[]): { changed: number } {
     if (owners.length === 0) return { changed: 0 }

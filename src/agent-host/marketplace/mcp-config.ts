@@ -303,7 +303,7 @@ export function parseMcpConfig(
 /**
  * Every MCP server name declared in `text` for `file.layout`, including entries that are disabled
  * or fail `configuredMcp` validation. Agents that deep-merge `mcp_servers` by name (such as Codex)
- * still reject or merge into these keys when Kettu injects a server under the same name.
+ * still reject or merge into these keys when Tutti injects a server under the same name.
  */
 export function parseConfiguredMcpNames(text: string, file: McpConfigFile): string[] {
   let config: Dictionary

@@ -1,6 +1,6 @@
 // A session's conversation as a Markdown file: the messages and replies as written, each tool call
 // as one line the way the thread names it, and attachments by their names. Tool output, thoughts
-// and Kettu's own records stay out.
+// and Tutti's own records stay out.
 
 import {
   sessionReportFrom,
@@ -141,7 +141,7 @@ export function exportItems(entries: readonly ThreadEntry[], context: ExportCont
   for (const entry of entries) {
     switch (entry.kind) {
       case 'user': {
-        // Card answers, Kettu event notices/dividers, and session reports are thread records.
+        // Card answers, Tutti event notices/dividers, and session reports are thread records.
         if (entry.approval || entry.from?.event || sessionReportFrom(entry)) break
         const heading = entry.kettu
           ? words.kettu

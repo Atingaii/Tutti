@@ -89,7 +89,7 @@ export interface LinkConfirmProps {
 /** Where a link drawn in this place may open. */
 function useLinkContext(): { sessionId: string | null; context: LinkContext } {
   const sessionId = useLinkSessionId()
-  // Kettu's browser runs in the desktop app only.
+  // Tutti's browser runs in the desktop app only.
   return { sessionId, context: { session: sessionId !== null && !isWeb } }
 }
 
@@ -389,7 +389,7 @@ function OuterWebLink({
     else openLinkIn(url, destination, sessionId)
   }
   const prefs = () => useSettingsStore.getState().settings.thread
-  // Known once opened from Kettu in either place, as the dialog's "First visit" reads it.
+  // Known once opened from Tutti in either place, as the dialog's "First visit" reads it.
   const known = () => iconFor(useSiteIconsStore.getState().sites, url) !== undefined
   const openTo = (destination: LinkDestination) =>
     run(planLinkOpenIn(url, prefs(), context, known(), destination))

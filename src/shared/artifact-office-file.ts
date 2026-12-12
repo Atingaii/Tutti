@@ -39,7 +39,7 @@ export interface ArtifactOfficeFile {
   sync: boolean
   /** Saving back asks before it replaces the file. */
   ask: boolean
-  /** Why syncing stopped on its own: the file changed outside Kettu. Cleared when it starts again. */
+  /** Why syncing stopped on its own: the file changed outside Tutti. Cleared when it starts again. */
   stopped?: 'changed'
 }
 

@@ -1,5 +1,5 @@
-// Kettu's notices as the channels of plugins hear of them. A notice goes where the user sent its
-// kind, after Kettu's own has gone: a plugin hears of it as an event that waits in the plugin's
+// Tutti's notices as the channels of plugins hear of them. A notice goes where the user sent its
+// kind, after Tutti's own has gone: a plugin hears of it as an event that waits in the plugin's
 // queue and is held to the call's time limit, so a slow or stuck script never delays anything. A
 // notice's own words name the session and what it says, so a plugin without `sessions.content`
 // hears only a plain title for the kind. A channel whose plugin may relay answers is told what a

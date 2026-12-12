@@ -33,7 +33,7 @@ export interface PluginSessionsDeps {
   list(): SessionSummary[]
   /** `limit` of a session's turns ending before turn `before`, numbered from its first. */
   turns(sessionId: string, before: number | undefined, limit: number): Promise<HistoryPage>
-  /** The session as the tools see it; null for one Kettu does not list. */
+  /** The session as the tools see it; null for one Tutti does not list. */
   info(sessionId: string): ToolSession | null
   /** The summary of a session that exists. */
   summary(sessionId: string): SessionSummary

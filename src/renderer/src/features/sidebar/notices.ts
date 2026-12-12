@@ -26,7 +26,7 @@ export interface Notices {
   signIn: AgentStatus[]
   /** The sign-in that ends first, of those that end soon or probably ended and are not dismissed. */
   signInEnd: SignInEndCard | null
-  /** The one update card, for Kettu and the harnesses alike. */
+  /** The one update card, for Tutti and the harnesses alike. */
   update: UpdateCard | null
   /** Active multi-host fleet update label when remote clients or harnesses participate. */
   fleetLabel?: string | null

@@ -318,7 +318,7 @@ export class JsonFile<T> {
     this.backupPath = backup
     log(
       'error',
-      `${path.basename(file)} could not be read (${reason}); it was moved to ${path.basename(backup)} and Kettu started from an empty state`,
+      `${path.basename(file)} could not be read (${reason}); it was moved to ${path.basename(backup)} and Tutti started from an empty state`,
     )
     return this.options.empty()
   }
@@ -446,7 +446,7 @@ export interface ProjectRecord {
 }
 
 /**
- * The worktree Kettu made for a session. `removed`: Kettu removed the folder and kept the branch,
+ * The worktree Tutti made for a session. `removed`: Tutti removed the folder and kept the branch,
  * or removed both; a record that does not read keeps the session read-only as `branch`.
  */
 export interface WorktreeRecord {
@@ -505,7 +505,7 @@ export interface SessionRecord {
   origin: 'user' | 'subagent' | 'routine' | 'task' | 'bot_main' | 'bot_work'
   routine?: RoutineRef // a routine's run, when origin is 'routine'
   task?: SessionTaskRef // a workflow step's session, when origin is 'task'
-  /** Persisted session-scoped auto-allow for Kettu-gated Pi workflow step sessions across revivals. */
+  /** Persisted session-scoped auto-allow for Tutti-gated Pi workflow step sessions across revivals. */
   sessionAlwaysAllow?: true
   /** 标记用户在个人 Bot 对话中已自由选用原生权限模式，恢复会话时不再被旧作用域覆盖。 */
   botModeChosen?: true
@@ -555,16 +555,16 @@ export interface SessionRecord {
   carry?: PendingCarry
   /** The worktree it works in; absent when it works in its project's folder. */
   worktree?: WorktreeRecord
-  /** A worktree its agent made for a subagent, which Kettu shows and never removes. */
+  /** A worktree its agent made for a subagent, which Tutti shows and never removes. */
   agentWorktree?: { path: string; branch: string | null }
   /**
-   * The agent's own session that got Kettu's guide and memory ahead of a prompt, for an agent that
+   * The agent's own session that got Tutti's guide and memory ahead of a prompt, for an agent that
    * takes them no other way; cleared when that session's context is compacted, so the next prompt
    * carries them.
    */
   memorySentTo?: string
   /**
-   * The agent's own session whose creation carried Kettu's guide and memory in its system prompt,
+   * The agent's own session whose creation carried Tutti's guide and memory in its system prompt,
    * which that session keeps: nothing of theirs goes ahead of its prompts.
    */
   systemPromptSentTo?: string
@@ -579,17 +579,17 @@ export interface SessionRecord {
    */
   suggestRoute?: 'marker' | 'tool' | 'off'
   /**
-   * How its agent's own session last ran outside Kettu, as in a terminal: its first attach here
+   * How its agent's own session last ran outside Tutti, as in a terminal: its first attach here
    * takes the same values, so the prompt cache that run left still matches; cleared once taken.
    */
   outside?: OutsideValues
   /**
-   * The last message of its agent's own session that a program outside Kettu wrote and its thread
+   * The last message of its agent's own session that a program outside Tutti wrote and its thread
    * already holds, so a thread is rebuilt only when that program wrote more.
    */
   outsideTail?: string
   /**
-   * Its agent's own session recorded its instructions outside Kettu, which it then keeps: Kettu's
+   * Its agent's own session recorded its instructions outside Tutti, which it then keeps: Tutti's
    * guide and memory go ahead of its prompts instead.
    */
   instructionsAhead?: true
@@ -602,22 +602,22 @@ export interface SessionRecord {
   /** The latest takeover's carry and the prompt it went with, for an edit from that prompt. */
   carried?: { entryId: string; carry: PendingCarry }
   /**
-   * The skills and MCP servers commands of Kettu's named that its agent is not handed anyway, by
+   * The skills and MCP servers commands of Tutti's named that its agent is not handed anyway, by
    * the names the Marketplace keeps them under: every attach of the session gets them.
    */
   commandTools?: { skills: string[]; mcp: string[] }
   /**
    * The role the session started as: its instructions go to every agent that runs it, the way
-   * Kettu's guide does, so they are kept whole, whatever becomes of the role's file.
+   * Tutti's guide does, so they are kept whole, whatever becomes of the role's file.
    */
   role?: SessionRole
-  /** The prompt Kettu's guide and memory last went ahead of, by its entry id. */
+  /** The prompt Tutti's guide and memory last went ahead of, by its entry id. */
   memorySentAt?: string
   /** Its agent said the conversation cannot be cut, as for an older Codex thread. */
   noRewind?: true
   /** Native branch leaf id selected inside the session (Pi), kept across reopen/reconnect. */
   branchLeafId?: string | null
-  /** Brought into Kettu via `sessions.import`, so its history comes from the agent on first open. */
+  /** Brought into Tutti via `sessions.import`, so its history comes from the agent on first open. */
   imported?: true
   /** Entry ids of non-blocking decision cards still waiting for an answer while not live. */
   waitingDecisions?: string[]
@@ -658,7 +658,7 @@ export interface PromptPrefixSnapshot {
   systemPromptAppend?: string | null
 }
 
-/** The values of the last request a session made outside Kettu, as its agent recorded them. */
+/** The values of the last request a session made outside Tutti, as its agent recorded them. */
 export interface OutsideValues {
   /** The model id, with a context suffix such as `[1m]`. */
   model?: string
@@ -701,7 +701,7 @@ export interface SessionsFile {
 export interface AgentsFile {
   version: 1
   /**
-   * `apiKey`: Kettu handed the agent's harness an API key, which only it keeps. `signIn`: the
+   * `apiKey`: Tutti handed the agent's harness an API key, which only it keeps. `signIn`: the
    * sign-in method the agent's last answer showed, for one that names it only that way.
    */
   agents: Partial<
@@ -726,7 +726,7 @@ export interface RememberedInit {
 /**
  * What the last update check found for each harness: the newest package adapter (and the CLI it
  * carries) and/or the newest version of the user's own program. Whether that is an update follows
- * from what is installed, so it is not stored. Beside it, which version of Kettu's own install
+ * from what is installed, so it is not stored. Beside it, which version of Tutti's own install
  * runs, and what moved it.
  */
 export interface AgentUpdatesFile {
@@ -749,7 +749,7 @@ export interface AgentUpdatesFile {
         skipped?: AgentUpdate
         /** The version of the user's CLI whose notice the user dismissed. */
         skippedCli?: string
-        /** The version of Kettu's own install that last started and answered. */
+        /** The version of Tutti's own install that last started and answered. */
         ran?: string
         /** With automatic updates off, the version the user last moved to. */
         stay?: string
@@ -772,7 +772,7 @@ export interface AgentUpdatesFile {
 }
 
 /**
- * Kettu's harness compatibility manifest as last read, in the envelope it came in, so it is
+ * Tutti's harness compatibility manifest as last read, in the envelope it came in, so it is
  * verified again before it is used; empty while none was.
  */
 export interface HarnessManifestFile {
@@ -783,7 +783,7 @@ export interface HarnessManifestFile {
   signature: string
 }
 
-/** The ACP Registry's listing as last read, cut to what Kettu reads, for a start offline. */
+/** The ACP Registry's listing as last read, cut to what Tutti reads, for a start offline. */
 export interface RegistryListingFile {
   version: 1
   /** When it was read; 0 while none was. */

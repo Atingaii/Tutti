@@ -42,7 +42,7 @@ describe('resolveBotMcpToolTarget', () => {
     ).toEqual({ server: 'linear', tool: 'get_issue' })
   })
 
-  it('ignores non-MCP built-in tools and Kettu built-in tools', () => {
+  it('ignores non-MCP built-in tools and Tutti built-in tools', () => {
     expect(
       resolveBotMcpToolTarget({
         title: 'Bash',
@@ -68,7 +68,7 @@ describe('resolveBotMcpToolTarget', () => {
     ).toBeNull()
   })
 
-  it('unwraps Kettu gateway forwarding for concrete third-party MCP tools', () => {
+  it('unwraps Tutti gateway forwarding for concrete third-party MCP tools', () => {
     expect(
       resolveBotMcpToolTarget({
         mcpTool: {

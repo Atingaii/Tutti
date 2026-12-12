@@ -49,7 +49,7 @@ function sampleDevice(overrides: Partial<PairingDevice> = {}): PairingDevice {
 }
 
 async function startControl(overrides: Partial<ControlHandlers>): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-pair-yes-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-pair-yes-'))
   const socketPath = path.join(dir, 'control.sock')
   const stub = async () => {
     throw new Error('unexpected call')
@@ -402,7 +402,7 @@ describe('pairDevice 非交互 --yes 模式与二维码保留', () => {
     expect(output).toContain(terminalQr(link))
     expect(output).toContain('automatically approve it because --yes is set')
     expect(output).toContain(
-      "Ada's iPhone (iOS app · iPhone 17 Pro · iOS) on your Kettu account asks to be added.",
+      "Ada's iPhone (iOS app · iPhone 17 Pro · iOS) on your Tutti account asks to be added.",
     )
     expect(output).toContain('Verification code: 314 159')
     expect(output).toContain("Auto-approving Ada's iPhone (--yes).")

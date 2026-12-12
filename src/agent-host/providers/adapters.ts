@@ -119,7 +119,7 @@ export interface DshProviderLaunchPayload {
   models: DshProviderLaunchModel[]
 }
 
-/** 启动或打开 Kettu 托管会话时应用到智能体适配器的覆盖配置。 */
+/** 启动或打开 Tutti 托管会话时应用到智能体适配器的覆盖配置。 */
 export interface SessionProviderLaunchSpec {
   /** 合并到智能体进程环境的变量。 */
   env: Record<string, string>
@@ -350,7 +350,7 @@ export function buildOpenCodeProviderEntry(params: {
 }
 
 /**
- * 为显式选用模型服务商的 Kettu 会话构建纯静态直连覆盖参数。
+ * 为显式选用模型服务商的 Tutti 会话构建纯静态直连覆盖参数。
  * 严格遵循服务商声明的 `authKind`（bearer / x-api-key / none）与 `headers`，
  * 完整保留本机反代（如 Magpie / CLIProxy）令牌，绝不覆盖未选服务商的普通会话。
  */
@@ -663,7 +663,7 @@ export function buildOfficialClaudeIsolationEnv(
   return clear
 }
 
-/** 将 Kettu 托管的 OpenCode provider 条目无损合并进 `OPENCODE_CONFIG_CONTENT`（保留 skills 等其它键）。 */
+/** 将 Tutti 托管的 OpenCode provider 条目无损合并进 `OPENCODE_CONFIG_CONTENT`（保留 skills 等其它键）。 */
 export function mergeOpenCodeConfigContent(
   existingContent: string | undefined,
   entries: readonly { providerKey: string; config: Record<string, unknown> }[],
@@ -887,7 +887,7 @@ export async function writeTerminalProviderConfig(
 }
 
 /**
- * 仅移除 Kettu 写入的终端服务商配置项，保留用户其它配置与注释；修改前自动加密备份。
+ * 仅移除 Tutti 写入的终端服务商配置项，保留用户其它配置与注释；修改前自动加密备份。
  */
 export async function clearTerminalProviderConfig(params: TerminalClearParams): Promise<boolean> {
   const file = terminalConfigPath(params)

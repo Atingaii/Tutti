@@ -214,7 +214,7 @@ export function codexProjectMcpPaths(
 
 /**
  * The project MCP files `harness` itself starts servers from for a session in `cwd`, which it must
- * not start once Kettu runs them; none for a harness Kettu does not hold them for this way.
+ * not start once Tutti runs them; none for a harness Tutti does not hold them for this way.
  */
 export function harnessProjectMcpPaths(
   harness: HarnessId,

@@ -1,6 +1,6 @@
-// The ACP v2 mapper: turns ACP v2 protocol updates and descriptors into Kettu's neutral
+// The ACP v2 mapper: turns ACP v2 protocol updates and descriptors into Tutti's neutral
 // session patches and effects. Together with v2/connection.ts, this isolates ACP v2 wire shapes
-// from Kettu's shared thread model and UI.
+// from Tutti's shared thread model and UI.
 
 import * as acp from '@agentclientprotocol/sdk/experimental/v2/unstable'
 import type {
@@ -238,7 +238,7 @@ function diffLocations(diff: acp.Diff): ToolEntry['locations'] {
 
 /**
  * Renders an ACP v2 structured `Diff` (`changes` + optional `patch`) into a markdown ToolContent
- * item compatible with Kettu's current thread model.
+ * item compatible with Tutti's current thread model.
  */
 export function mapV2Diff(diff: acp.Diff): ToolContent {
   const sections: string[] = []
@@ -1229,7 +1229,7 @@ export function mapV2SessionUpdate(
   out.effects.push({
     kind: 'ignored',
     variant: String(update.sessionUpdate),
-    detail: 'not shown by Kettu',
+    detail: 'not shown by Tutti',
   })
   return out
 }
@@ -1253,7 +1253,7 @@ export function mapV2PermissionOptions(
 
 /**
  * Maps an ACP v2 `session/request_permission` payload (which separates prompt copy from an
- * optional `tool_call` or `command` subject) into the tool entry Kettu anchors the card on.
+ * optional `tool_call` or `command` subject) into the tool entry Tutti anchors the card on.
  */
 export function mapV2PermissionRequest(
   params: acp.RequestPermissionRequest,

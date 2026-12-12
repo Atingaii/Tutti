@@ -19,7 +19,7 @@ afterEach(() => {
 })
 
 function tempFile(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-search-index-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-search-index-'))
   dirs.push(dir)
   return path.join(dir, INDEX_FILE)
 }

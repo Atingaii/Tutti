@@ -31,7 +31,7 @@ const projectRefreshByTransferId = new Map<string, string>()
 export function startTransferListener(): () => void {
   listenerRefs += 1
   if (!stopListening) {
-    stopListening = window.kettu.remote.onTransferEvent((item) => {
+    stopListening = window.tutti.remote.onTransferEvent((item) => {
       upsertTransfer(item)
       if (item.state === 'done') {
         const projectPath = projectRefreshByTransferId.get(item.id)
@@ -85,7 +85,7 @@ export function clearCompletedTransfers(): void {
 
 export async function cancelTransfer(id: string): Promise<void> {
   try {
-    await window.kettu.remote.cancelTransfer(id)
+    await window.tutti.remote.cancelTransfer(id)
   } catch (error) {
     toast(i18n.t('files:transfer.failed', { error: errorMessage(error) }))
   }
@@ -118,7 +118,7 @@ export async function downloadProjectFile(
   const hostId = transferHostIdOf(projectPath)
   if (!hostId) return
   try {
-    await window.kettu.remote.downloadFile({
+    await window.tutti.remote.downloadFile({
       hostId,
       path: relativePath,
       projectPath: hostPath(projectPath),
@@ -143,7 +143,7 @@ export async function downloadProjectArchive(
       ? `${nameOf(relativePaths[0]!) || 'archive'}.zip`
       : `${nameOf(hostPath(projectPath)) || 'files'}.zip`)
   try {
-    await window.kettu.remote.downloadArchive({
+    await window.tutti.remote.downloadArchive({
       hostId,
       paths: relativePaths,
       projectPath: hostPath(projectPath),
@@ -162,7 +162,7 @@ export async function uploadProjectFiles(
   const hostId = hostOfPath(projectPath)
   if (isWeb || !hostId) return
   try {
-    const res = await window.kettu.remote.uploadFile({
+    const res = await window.tutti.remote.uploadFile({
       hostId,
       projectPath: hostPath(projectPath),
       ...(targetRelativeDir ? { targetDir: targetRelativeDir } : {}),
@@ -184,7 +184,7 @@ export async function downloadHostFile(
   suggestedName?: string,
 ): Promise<void> {
   try {
-    await window.kettu.remote.downloadFile({
+    await window.tutti.remote.downloadFile({
       hostId,
       path: absolutePath,
       suggestedName: suggestedName ?? nameOf(absolutePath),
@@ -207,7 +207,7 @@ export async function downloadHostArchive(
       ? `${nameOf(absolutePaths[0]!) || 'archive'}.zip`
       : 'kettu-archive.zip')
   try {
-    await window.kettu.remote.downloadArchive({
+    await window.tutti.remote.downloadArchive({
       hostId,
       paths: absolutePaths,
       archiveName: baseName,
@@ -227,7 +227,7 @@ export async function uploadHostFiles(
 ): Promise<{ transferIds: string[] } | null> {
   if (isWeb) return null
   try {
-    return await window.kettu.remote.uploadFile({
+    return await window.tutti.remote.uploadFile({
       hostId,
       ...(targetDir ? { targetDir } : {}),
     })

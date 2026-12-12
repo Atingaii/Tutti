@@ -1,9 +1,9 @@
-// Kettu's own slash commands: the files of the plugins that are on and of the user's folder, read
+// Tutti's own slash commands: the files of the plugins that are on and of the user's folder, read
 // for the list, and expanded into the plain message an agent gets, whichever agent it is.
 
 import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
-import type { KettuCommand } from '@shared/agent-host'
+import type { TuttiCommand } from '@shared/agent-host'
 import type { MarketCommandItem } from '@shared/marketplace'
 import { PLUGIN_ITEM_NAME, type PluginResource } from '@shared/plugins'
 import { commandQualifier, type CommandOrigin, type CommandRun } from '@shared/thread'
@@ -135,7 +135,7 @@ export class CommandsService {
   }
 
   /** The commands for the slash list. */
-  async list(): Promise<KettuCommand[]> {
+  async list(): Promise<TuttiCommand[]> {
     return (await this.entries()).map(({ name, origin, definition }) => {
       const hint = inputHint(definition)
       return {
@@ -163,7 +163,7 @@ export class CommandsService {
   }
 
   /**
-   * The message a text that starts with one of Kettu's commands expands to; null when it starts
+   * The message a text that starts with one of Tutti's commands expands to; null when it starts
    * with none, or with a name the agent has itself (`agentOwn`), which it takes as typed. Throws
    * when the command cannot go: an argument it needs has no value, or a skill or MCP server it
    * names is not installed or is turned off.

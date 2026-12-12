@@ -31,7 +31,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** One declared parameter, or null when it is not one Kettu can show. */
+/** One declared parameter, or null when it is not one Tutti can show. */
 function paramOf(name: string, value: unknown): PageParam | null {
   if (!NAME.test(name) || !isRecord(value)) return null
   const label =
@@ -86,7 +86,7 @@ function paramOf(name: string, value: unknown): PageParam | null {
   }
 }
 
-/** The parameters a declaration's JSON holds, those Kettu can show, in their written order. */
+/** The parameters a declaration's JSON holds, those Tutti can show, in their written order. */
 export function parseParams(json: string): PageParam[] {
   let raw: unknown
   try {

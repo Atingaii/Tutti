@@ -25,7 +25,7 @@ import { AccessCard, type AccessDecision } from './access-card'
 import { MEMORY_GLYPH, stepFacts, useToolCallLabels } from './tool-call-model'
 
 /**
- * An agent's write to Kettu's memory: a direct project or Bot write as a step of the work around
+ * An agent's write to Tutti's memory: a direct project or Bot write as a step of the work around
  * it, and a proposed global or confirmation-gated Bot write as the permission card, which neither
  * holds the turn nor marks the session waiting.
  */

@@ -12,7 +12,7 @@ import { mergePresetIntoProvider, parseProviderManifest, verifyProviderManifest 
 const tempDirs: string[] = []
 
 async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-providers-test-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-providers-test-'))
   tempDirs.push(dir)
   return dir
 }

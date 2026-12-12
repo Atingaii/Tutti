@@ -2621,7 +2621,7 @@ export function closeArtifact(): void {
 
 /**
  * Closes any open artifact viewer or side-panel artifact tab belonging to `hidden` (e.g. after
- * switching Kettu accounts or restoring persisted panels under another account).
+ * switching Tutti accounts or restoring persisted panels under another account).
  */
 export function closeHiddenArtifacts(hidden: ReadonlySet<string>): void {
   if (hidden.size === 0) return

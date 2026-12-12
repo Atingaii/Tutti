@@ -357,7 +357,7 @@ export function hostAt<M extends HostMethod>(
   params: HostParams<M>,
 ): Promise<HostResult<M>> {
   if (hostId === null) {
-    return window.kettu.agents.request(method, params).then((result) => {
+    return window.tutti.agents.request(method, params).then((result) => {
       if (
         (method === 'bots.workspaceList' || method === 'bots.spaceList') &&
         typeof result === 'object' &&
@@ -371,7 +371,7 @@ export function hostAt<M extends HostMethod>(
       return result
     })
   }
-  return window.kettu.hosts
+  return window.tutti.hosts
     .request(hostId, method, toHost(method, params, 0))
     .then((result) => fromHost(hostId, method, result) as HostResult<M>)
 }
@@ -387,7 +387,7 @@ async function showOnHosts(sessionIds: string[]): Promise<void> {
   showing = new Set(
     [...byHost].filter(([id, ids]) => id !== null && ids.length > 0).map(([id]) => id!),
   )
-  const local = window.kettu.agents.request('sessions.show', { sessionIds: byHost.get(null)! })
+  const local = window.tutti.agents.request('sessions.show', { sessionIds: byHost.get(null)! })
   for (const [hostId, ids] of byHost) {
     if (hostId !== null) void hostAt(hostId, 'sessions.show', { sessionIds: ids }).catch(() => {})
   }
@@ -811,8 +811,8 @@ export function terminalsAt<M extends TerminalMethod>(
   method: M,
   params: TerminalParams<M>,
 ): Promise<TerminalResult<M>> {
-  if (hostId === null) return window.kettu.terminals.request(method, params)
-  return window.kettu.hosts.request(hostId, method, toHost(method, params, 0)).then((result) => {
+  if (hostId === null) return window.tutti.terminals.request(method, params)
+  return window.tutti.hosts.request(hostId, method, toHost(method, params, 0)).then((result) => {
     learnTerminals(hostId, result)
     return result as TerminalResult<M>
   })
@@ -834,8 +834,8 @@ export function notifyTerminal<M extends TerminalMethod>(
       : typeof projectPath === 'string'
         ? pathHost(projectPath)
         : null
-  if (hostId === null && window.kettu.terminals.notify) {
-    window.kettu.terminals.notify(method, params)
+  if (hostId === null && window.tutti.terminals.notify) {
+    window.tutti.terminals.notify(method, params)
     return
   }
   void terminalsAt(hostId, method, params).catch(() => undefined)

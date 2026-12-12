@@ -1,6 +1,6 @@
 // Entry of the sign-ins worker, a worker_threads thread of main that reads the user's browsers
 // off main's event loop. Main builds it with `?modulePath`, starts one for each request and ends
-// it once answered. Cookie values go back to main alone, which writes them into Kettu's browser.
+// it once answered. Cookie values go back to main alone, which writes them into Tutti's browser.
 
 import { parentPort, workerData } from 'node:worker_threads'
 import { fileKeySource, keychainKeySource } from './keychain'

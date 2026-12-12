@@ -14,7 +14,7 @@ const RELAY_ERRORS: Record<string, string> = {
   too_many: 'too many connections',
   unreachable: 'it cannot be reached',
   no_answer: 'it stopped answering',
-  replaced: 'another copy of Kettu signed in as this computer',
+  replaced: 'another copy of Tutti signed in as this computer',
 }
 
 function relayLine({ connection }: RelayStatus): string {
@@ -25,7 +25,7 @@ function relayLine({ connection }: RelayStatus): string {
       return 'connected'
     case 'conflict':
       return (
-        'stopped: another copy of Kettu signs in as this computer; ' +
+        'stopped: another copy of Tutti signs in as this computer; ' +
         'Retry in Settings › Remote access, or restart the daemon'
       )
     case 'retrying':
@@ -37,11 +37,11 @@ function relayLine({ connection }: RelayStatus): string {
 /** The rows `kettu status` shows for the relay: one per region while it is used. */
 function relayRows(relay: RelayReport | undefined): [string, string][] {
   if (!relay) return []
-  if (relay.state === 'off') return [['Kettu relay', 'off, devices connect directly']]
+  if (relay.state === 'off') return [['Tutti relay', 'off, devices connect directly']]
   if (relay.state === 'signed_out') {
-    return [['Kettu relay', 'not signed in; kettu login reaches this computer from anywhere']]
+    return [['Tutti relay', 'not signed in; kettu login reaches this computer from anywhere']]
   }
-  if (relay.relays.length === 0) return [['Kettu relay', 'starting']]
+  if (relay.relays.length === 0) return [['Tutti relay', 'starting']]
   return relay.relays.map((entry) => [`Relay ${entry.id}`, relayLine(entry)])
 }
 
@@ -93,7 +93,7 @@ export function runningReport(status: DaemonStatus, account: string): string {
       : status.remoteHosts.total === 0
         ? '0'
         : `${status.remoteHosts.online} online / ${status.remoteHosts.total} total`
-  return `Kettu daemon ${status.version} ${state} (pid ${status.pid})
+  return `Tutti daemon ${status.version} ${state} (pid ${status.pid})
 ${rows([
   ['Data folder', status.dataPath],
   ['Private key', key],
@@ -124,7 +124,7 @@ ${debug.file ? `They are also listed in ${debug.file}.\n` : ''}`
 }
 
 export function stoppedReport(version: string, dataPath: string, account: string): string {
-  return `Kettu daemon is not running
+  return `Tutti daemon is not running
 ${rows([
   ['Version', version],
   ['Data folder', dataPath],
@@ -172,7 +172,7 @@ export function requestReport(
   const request = pending?.event.request
   if (!pending || request?.state !== 'confirm') {
     return (
-      'No device of your Kettu account asks to be added.\n' +
+      'No device of your Tutti account asks to be added.\n' +
       'Run `kettu requests --watch` (or `kettu pair`) to wait for incoming requests.\n'
     )
   }

@@ -452,7 +452,7 @@ export class DualAcpConnection implements AgentConnection {
       }
     }
 
-    const v1Info = { name: 'Kettu', title: 'Kettu', version: appVersion }
+    const v1Info = { name: 'Tutti', title: 'Tutti', version: appVersion }
     const v1Caps = v1ClientCapabilities(this.hooks.agentId)
     const v2Caps = v2ClientCapabilities(this.hooks.agentId)
 

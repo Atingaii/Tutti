@@ -2,7 +2,7 @@
 // rows, from Set up at its first missing setting, and from an install, which lands there.
 
 import { create } from 'zustand'
-import type { InstalledKettuPlugin } from '@shared/plugins'
+import type { InstalledTuttiPlugin } from '@shared/plugins'
 import type { CatalogSection } from '@shared/settings-catalog'
 import { openHostSettingsRow } from '@renderer/features/settings/host-sections'
 import {
@@ -95,7 +95,7 @@ export function openPluginPage(
  * Where an install lands: on the plugin's page. A listing installed from its own page stays there,
  * since that page turns into the plugin's; any other install opens it.
  */
-export function landOnPlugin(plugin: InstalledKettuPlugin, hostId?: string | null): void {
+export function landOnPlugin(plugin: InstalledTuttiPlugin, hostId?: string | null): void {
   land(plugin.id, hostId, { setup: true, installed: true })
   const main = useViewStore.getState().main
   const tab = main.kind === 'marketplace' ? (main.tab ?? 'installed') : 'installed'

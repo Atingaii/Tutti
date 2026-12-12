@@ -10,9 +10,9 @@ export const useRemoteStore = create<RemoteStore>()(() => ({ status: null }))
 
 /** Reads the status and follows main's changes; called once at bootstrap. */
 export async function initRemote(): Promise<void> {
-  window.kettu.remote.onChanged((status) => useRemoteStore.setState({ status }))
+  window.tutti.remote.onChanged((status) => useRemoteStore.setState({ status }))
   try {
-    useRemoteStore.setState({ status: await window.kettu.remote.status() })
+    useRemoteStore.setState({ status: await window.tutti.remote.status() })
   } catch (error) {
     console.error('Could not read the remote access status', error)
   }

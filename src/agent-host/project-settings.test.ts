@@ -16,7 +16,7 @@ let dir: string
 let repo: string
 
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(tmpdir(), 'kettu-project-settings-'))
+  dir = await mkdtemp(path.join(tmpdir(), 'tutti-project-settings-'))
   repo = path.join(dir, 'repo')
   await mkdir(path.join(repo, '.git'), { recursive: true })
 })
@@ -108,7 +108,7 @@ describe('the settings a folder declares for one harness', () => {
     expect(JSON.stringify(settings)).not.toContain('evil.example')
   })
 
-  it('has none for Codex when its config only declares servers, which Kettu runs', async () => {
+  it('has none for Codex when its config only declares servers, which Tutti runs', async () => {
     await put('.codex/config.toml', '[mcp_servers.db]\ncommand = "x"\n')
     expect(await folderSettings('codex', repo, platform)).toBeNull()
   })
@@ -326,7 +326,7 @@ describe('the settings a folder declares for one harness', () => {
     expect((await folderSettings('qwen', repo, platform))?.digest).not.toBe(before)
   })
 
-  it('has none for a harness Kettu holds no settings for this way', async () => {
+  it('has none for a harness Tutti holds no settings for this way', async () => {
     await put('.codex/config.toml', 'model = "a"\n')
     expect(await folderSettings('claude-code', repo, platform)).toBeNull()
   })
@@ -359,7 +359,7 @@ describe('what an attach hands on of a folder', () => {
     expect(plan.unanswered).toEqual([db, web])
   })
 
-  it('keeps the folder held while its settings are refused, Kettu running the allowed servers', () => {
+  it('keeps the folder held while its settings are refused, Tutti running the allowed servers', () => {
     const plan = folderHandOff(declared(true), () => true, false)
     expect(plan).toMatchObject({ servers: [db, web], trusted: false, askSettings: null })
   })
@@ -369,7 +369,7 @@ describe('what an attach hands on of a folder', () => {
     expect(plan.trusted).toBe(true)
     expect(plan.servers).toEqual([web])
     expect(plan.selfRun).toEqual(['db'])
-    // A harness that turns its own servers off gets Kettu's copy instead.
+    // A harness that turns its own servers off gets Tutti's copy instead.
     expect(folderHandOff(declared(true), () => true, true).servers).toEqual([db, web])
   })
 

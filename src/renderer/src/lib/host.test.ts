@@ -924,7 +924,7 @@ describe('remote Bot memory and workspace routing', () => {
 
     // Remote workspace BotRequest also teaches the raw workspace path.
     const botFromReq = 'bot-ws-req-1'
-    const wsFromReq = 'C:\\Users\\Ops\\AppData\\Roaming\\Kettu\\bots\\bot-ws-req-1\\workspace'
+    const wsFromReq = 'C:\\Users\\Ops\\AppData\\Roaming\\Tutti\\bots\\bot-ws-req-1\\workspace'
     fromHost(HOST_A, 'bots.list', {
       bots: [{ id: botFromReq, handle: 'ops', mainSessionId: null }],
       requests: [
@@ -941,14 +941,14 @@ describe('remote Bot memory and workspace routing', () => {
     })
     expect(
       routeOf('files.read', {
-        projectPath: 'c:/users/ops/appdata/roaming/kettu/bots/bot-ws-req-1/workspace/sub',
+        projectPath: 'c:/users/ops/appdata/roaming/tutti/bots/bot-ws-req-1/workspace/sub',
         path: 'out.md',
       }),
     ).toBe(HOST_A)
 
     // Local Bot workspaces stay local even if a remote host claims the same path.
     const localBot = 'bot-ws-local-1'
-    const localWs = '/Users/me/Library/Application Support/Kettu/bots/bot-ws-local-1/workspace'
+    const localWs = '/Users/me/Library/Application Support/Tutti/bots/bot-ws-local-1/workspace'
     learnBotWorkspaceHost(localBot, localWs, null)
     learnBotWorkspaceHost('bot-spoofed', localWs, HOST_B)
     expect(routeOf('files.list', { projectPath: localWs })).toBeNull()

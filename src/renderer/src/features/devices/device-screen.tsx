@@ -71,7 +71,7 @@ function send(
   input: DeviceInput,
   failed: (reason: unknown) => void,
 ): void {
-  void window.kettu.devices.request('devices.input', { deviceId, sessionId, input }).catch(failed)
+  void window.tutti.devices.request('devices.input', { deviceId, sessionId, input }).catch(failed)
 }
 
 /**
@@ -184,7 +184,7 @@ export function DeviceScreen({
     const loadFrame = (): void => {
       if (framed) return
       framed = true
-      window.kettu.devices
+      window.tutti.devices
         .request('devices.frame', { deviceId: id, sessionId })
         .then((result) => {
           if (!closed) setFrame(result.frame)
@@ -213,7 +213,7 @@ export function DeviceScreen({
       setTimeout(() => {
         ackQueued = false
         if (!closed) {
-          void window.kettu.devices
+          void window.tutti.devices
             .request('devices.ack', { deviceId: id, sessionId, seq: ackSeq })
             .catch(() => undefined)
         }
@@ -248,7 +248,7 @@ export function DeviceScreen({
       waitingKey = true
     }
 
-    const unsubscribe = window.kettu.devices.onEvent((event) => {
+    const unsubscribe = window.tutti.devices.onEvent((event) => {
       if (!('deviceId' in event) || event.deviceId !== id) return
       if (event.type === 'device.act') {
         setActs((last) => ({ count: last.count + 1, at: event.at }))
@@ -305,7 +305,7 @@ export function DeviceScreen({
     let stills: ReturnType<typeof setInterval> | null = null
     if (!canDecode) {
       const still = (): void => {
-        void window.kettu.devices
+        void window.tutti.devices
           .request('devices.screenshot', { deviceId: id, sessionId })
           .then(async ({ png }) => {
             if (closed) return
@@ -334,7 +334,7 @@ export function DeviceScreen({
     }
 
     const watch = (): void => {
-      window.kettu.devices
+      window.tutti.devices
         .request('devices.watch', { deviceId: id, sessionId })
         .then((result) => {
           if (result.screen) {
@@ -350,7 +350,7 @@ export function DeviceScreen({
     watch()
     // A device host that restarted knows no watcher: watch again once its port is back.
     let lost = false
-    const stopConnection = window.kettu.devices.onConnection((connection) => {
+    const stopConnection = window.tutti.devices.onConnection((connection) => {
       if (connection !== 'connected') lost = true
       else if (lost) {
         lost = false
@@ -358,7 +358,7 @@ export function DeviceScreen({
         watch()
       }
     })
-    const stopRestarted = window.kettu.devices.onEvent((event) => {
+    const stopRestarted = window.tutti.devices.onEvent((event) => {
       if (event.type === 'devices.restarted') {
         waitingKey = true
         watch()
@@ -371,7 +371,7 @@ export function DeviceScreen({
       stopConnection()
       stopRestarted()
       decoder?.close()
-      void window.kettu.devices
+      void window.tutti.devices
         .request('devices.unwatch', { deviceId: id, sessionId })
         .catch(() => undefined)
     }

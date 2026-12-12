@@ -265,7 +265,7 @@ afterEach(async () => {
 })
 
 async function tempDir(): Promise<string> {
-  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'kettu-pi-rpc-')))
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tutti-pi-rpc-')))
   dirs.push(dir)
   return dir
 }
@@ -403,7 +403,7 @@ describe('starting a session', () => {
     )
   })
 
-  it("runs the user's pi in RPC mode with Kettu's extension, and takes pi's id for it", async () => {
+  it("runs the user's pi in RPC mode with Tutti's extension, and takes pi's id for it", async () => {
     const { connection, spawned, cwd } = await connect()
     const opened = await connection.newSession(cwd, { mcpServers: [KETTU] })
     expect(opened.sessionId).toBe('pi-session-1')
@@ -534,7 +534,7 @@ describe('starting a session', () => {
     await expect(connection.newSession(cwd)).rejects.toThrow(/settings\.json is not valid JSON/)
   })
 
-  it('opens a session for Kettu itself without saving it, and narrows no folder', async () => {
+  it('opens a session for Tutti itself without saving it, and narrows no folder', async () => {
     const { connection, spawned, cwd } = await connect()
     const opened = await connection.newSession(cwd, { hidden: 'options' })
     expect(spawned[0]!.options.args).toContain('--no-session')
@@ -769,7 +769,7 @@ describe('options', () => {
     await expect(connection.setConfigOption(sessionId, 'mode', 'x')).rejects.toThrow()
   })
 
-  it("keeps the models to the scope Kettu's extension reports, and follows a later level", async () => {
+  it("keeps the models to the scope Tutti's extension reports, and follows a later level", async () => {
     const { connection, spawned, cwd } = await connect({
       script: (pi) => {
         // The extension reports the scope as the session starts, before pi answers a command.
@@ -1144,7 +1144,7 @@ describe("an extension's dialogs", () => {
   })
 })
 
-describe("Kettu's own commands for pi", () => {
+describe("Tutti's own commands for pi", () => {
   it("run through pi's RPC instead of going to the model", async () => {
     const { connection, spawned, cwd } = await connect()
     const { sessionId } = await connection.newSession(cwd)
@@ -1355,7 +1355,7 @@ describe('native session branches', () => {
         .map((e) => (e.content[0]?.type === 'text' ? e.content[0].text : '')),
     ).toEqual(['Shared start', 'Branch A prompt'])
 
-    // Close and reopen: Pi reloads the JSONL tail ('a2b') by default, so Kettu navigates back to 'a2a'.
+    // Close and reopen: Pi reloads the JSONL tail ('a2b') by default, so Tutti navigates back to 'a2a'.
     await setup.connection.closeSession('pi-session-1')
     seen.target.apply({ patches: [{ op: 'thread.reset' }], effects: [] })
     await setup.connection.loadSession('pi-session-1', setup.cwd, { branchLeafId: 'a2a' })
@@ -1370,7 +1370,7 @@ describe('native session branches', () => {
     ).toEqual(['Shared start', 'Branch A prompt'])
   })
 
-  it('falls back to Kettu extension tree navigation when Pi lacks top-level navigate_tree RPC', async () => {
+  it('falls back to Tutti extension tree navigation when Pi lacks top-level navigate_tree RPC', async () => {
     const entries = branchedEntries()
     let activeLeaf: string | null = 'a2b'
     const setup = await connect({
@@ -1723,7 +1723,7 @@ describe('extension status and widgets (#1837)', () => {
     })
   })
 
-  it('aborts a hanging hidden side fork via signal, skips Kettu extension, and keeps parent session untouched', async () => {
+  it('aborts a hanging hidden side fork via signal, skips Tutti extension, and keeps parent session untouched', async () => {
     const setup = await connect({
       script: (pi, index) => {
         if (index === 0) {
@@ -1752,7 +1752,7 @@ describe('extension status and widgets (#1837)', () => {
     await vi.waitFor(() => expect(spawned).toHaveLength(2))
     expect(spawned[1]!.options.args).toContain('--fork')
     expect(spawned[1]!.options.args).toContain(source)
-    // Hidden side forks do not need Kettu's extension.
+    // Hidden side forks do not need Tutti's extension.
     expect(spawned[1]!.options.args).not.toContain('-e')
 
     controller.abort(new Error('cancelled suggestion'))
@@ -1846,7 +1846,7 @@ describe('extension status and widgets (#1837)', () => {
     const seenParent = watch()
     connection.register('pi-parent', seenParent.target)
 
-    // 1. Suggestion fork passes --no-extensions and omits Kettu's extension (-e).
+    // 1. Suggestion fork passes --no-extensions and omits Tutti's extension (-e).
     const suggestFork = await connection.forkSession('pi-parent', cwd, { hidden: 'suggest' })
     expect(spawned[1]!.options.args).toContain('--no-extensions')
     expect(spawned[1]!.options.args).not.toContain('-e')
@@ -2234,7 +2234,7 @@ describe('Pi enforced permission gate for Routines and workflow steps', () => {
       }),
     )
 
-    // Full access immediately allows even destructive bash commands at Kettu's gate without asking.
+    // Full access immediately allows even destructive bash commands at Tutti's gate without asking.
     await connection.setConfigOption(opened.sessionId, 'mode', 'full-access')
     sendGate('req-full', 'c-full-1', 'bash', { command: 'rm -rf dist' })
     await vi.waitFor(() =>

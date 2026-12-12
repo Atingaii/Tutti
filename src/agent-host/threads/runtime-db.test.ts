@@ -12,7 +12,7 @@ const dirs: string[] = []
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 
 function tempFile(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-runtime-db-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-runtime-db-'))
   dirs.push(dir)
   return path.join(dir, 'state', 'threads.db')
 }

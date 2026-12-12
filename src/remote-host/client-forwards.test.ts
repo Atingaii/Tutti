@@ -235,7 +235,7 @@ describe('ClientForwards port binding and lifecycle', () => {
     expect(forwarded).not.toBe(local.port)
   })
 
-  it('skips privileged (< 1024) and reserved Kettu internal ports and uses an ephemeral port', async () => {
+  it('skips privileged (< 1024) and reserved Tutti internal ports and uses an ephemeral port', async () => {
     const probePort = vi.fn(async () => false)
     const reserved = await freePort()
     const perCallReserved = await freePort()

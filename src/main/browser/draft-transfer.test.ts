@@ -198,7 +198,7 @@ describe('draft browser context lifecycle & atomic transfer (#4907)', () => {
   })
 
   async function setup() {
-    const dir = await mkdtemp(join(tmpdir(), 'kettu-draft-browser-'))
+    const dir = await mkdtemp(join(tmpdir(), 'tutti-draft-browser-'))
     cleanups.push(() => rm(dir, { recursive: true, force: true }))
     const origins = await BrowserOriginStore.load(dir)
     const hostWindow = new FakeBrowserWindow()

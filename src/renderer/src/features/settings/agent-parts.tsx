@@ -240,7 +240,7 @@ export function SignInNotice({
   /** True after the user cleared local expired credentials and is picking a sign-in method. */
   credentialsCleared?: boolean
   onTerminal?: (command: string) => void
-  /** Opens Kettu's in-app Google OAuth login dialog for Google Antigravity. */
+  /** Opens Tutti's in-app Google OAuth login dialog for Google Antigravity. */
   onAgyLogin?: () => void
   onAuthenticate: (methodId: string) => void
   /** Explicitly clears expired local credentials for this agent before re-signing in. */

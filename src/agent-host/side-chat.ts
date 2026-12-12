@@ -82,7 +82,7 @@ export const SIDE_INSTRUCTIONS = [
     'come from you. Run a command only to read something new, and answer from the history when ' +
     'it already says.',
   'Answer it directly and briefly. Do not modify files, git state or any other state, do not ' +
-    'start or message subagents or sessions, and do not call Kettu tools. If answering needs more ' +
+    'start or message subagents or sessions, and do not call Tutti tools. If answering needs more ' +
     'than reading, say so and suggest asking in the main conversation.',
 ].join('\n')
 
@@ -104,7 +104,7 @@ export function sidePromptBlocks(
 
 /** For a hidden session given carried context instead of the session's own history. */
 export const HIDDEN_INSTRUCTIONS = [
-  "Kettu asks you a side question about one of the user's sessions with a coding agent. You are " +
+  "Tutti asks you a side question about one of the user's sessions with a coding agent. You are " +
     'not that agent and do not take the session over.',
   'Answer from the conversation below, directly and briefly, without tools. If answering needs ' +
     'reading files or running commands, say so and suggest asking in the session itself.',
@@ -495,7 +495,7 @@ async function useLowestEffort(
 }
 
 export interface HiddenAnswerRequest {
-  /** The folder the hidden session runs in: Kettu's own, never the project's. */
+  /** The folder the hidden session runs in: Tutti's own, never the project's. */
   dir: string
   prompt: string
   /** Optional image blocks attached to the side question. */

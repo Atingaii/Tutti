@@ -43,7 +43,7 @@ export interface RemoteStatus {
   service?: true
   /** Direct connections, as the remote host last reported them; `off` while it is not running. */
   direct: DirectStatus
-  /** The Kettu relay; absent from older daemons. */
+  /** The Tutti relay; absent from older daemons. */
   relay?: RelayReport
   /**
    * The last four characters of the access key kept for the owner's own relay, whichever relay is
@@ -51,14 +51,14 @@ export interface RemoteStatus {
    */
   ownRelayKeyEnd?: string | null
   /**
-   * The Kettu account the host is signed in to, null for none: a device last seen with another
+   * The Tutti account the host is signed in to, null for none: a device last seen with another
    * cannot connect. Absent from older hosts.
    */
   account?: string | null
 }
 
 /**
- * Relay status as Settings shows it: `state` tracks the official Kettu relay (`off`, `signed_out`,
+ * Relay status as Settings shows it: `state` tracks the official Tutti relay (`off`, `signed_out`,
  * or `on` with `relays`), while `own` carries the owner's own relay independently whenever active.
  */
 export type RelayReport =
@@ -91,11 +91,11 @@ export interface OwnRelayReport {
   connection?: RelayConnection
 }
 
-/** The relay part of a host's report: the official Kettu relay and/or the owner's own relay. */
+/** The relay part of a host's report: the official Tutti relay and/or the owner's own relay. */
 export function relayReport(options: {
   official: boolean
   ownEnabled: boolean
-  /** The Kettu relay may be used here: Kettu's services are on. */
+  /** The Tutti relay may be used here: Tutti's services are on. */
   cloud: boolean
   signedIn: boolean
   relays: RelayStatus[]

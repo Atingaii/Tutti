@@ -4,7 +4,7 @@ import type { SlashCommand } from '@shared/thread'
 const NONE: SlashCommand[] = []
 
 /**
- * Kettu 内置本地命令（绝不发送给底层模型）：
+ * Tutti 内置本地命令（绝不发送给底层模型）：
  * - `/btw`：在有侧聊的会话中发起侧聊提问；
  * - `/swarm board`：在已存在 Swarm 的会话（含 Worker 子会话）中本地打开右侧 Swarm 面板。
  */

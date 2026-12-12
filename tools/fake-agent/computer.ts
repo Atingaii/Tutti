@@ -1,4 +1,4 @@
-// The computer scenario: calls of Kettu's computer use tools, each shown as a tool call, then what
+// The computer scenario: calls of Tutti's computer use tools, each shown as a tool call, then what
 // they answered. It lets a run try computer use's checks, cards and label without a model.
 
 import type { Scenario } from './turn.ts'
@@ -73,7 +73,7 @@ export const computer: Scenario = async (turn) => {
     return 'end_turn'
   }
   if (!server) {
-    await say(turn, 'This session has no Kettu service.')
+    await say(turn, 'This session has no Tutti service.')
     return 'end_turn'
   }
   const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([

@@ -30,7 +30,7 @@ export function SwitchRows({
   const line = useSwitchLine(agent)
   if (options.length === 0) return null
   return (
-    <div className={cn('kettu-switch-rows', className)} data-mm-line="">
+    <div className={cn('tutti-switch-rows', className)} data-mm-line="">
       {options.map((o) => {
         const on = valueOf(o)
         const locked = lockedNow(o, running)
@@ -38,7 +38,7 @@ export function SwitchRows({
         const said = line(o, running)
         const name: ReactNode =
           ultra && on ? (
-            <ShimmerText className="kettu-ultra-text" duration={2.4}>
+            <ShimmerText className="tutti-ultra-text" duration={2.4}>
               {o.name}
             </ShimmerText>
           ) : (
@@ -51,7 +51,7 @@ export function SwitchRows({
             role="switch"
             aria-checked={on}
             aria-disabled={locked || undefined}
-            className="kettu-switch-row"
+            className="tutti-switch-row"
             data-kind={isFast(o) ? 'fast' : ultra ? 'ultra' : undefined}
             data-on={on ? '' : undefined}
             data-disabled={locked ? '' : undefined}
@@ -60,15 +60,15 @@ export function SwitchRows({
               if (!locked) onFlip(o, !on)
             }}
           >
-            <span className="kettu-switch-row__icon">
+            <span className="tutti-switch-row__icon">
               <Glyph
                 icon={isFast(o) ? FlashIcon : ultra ? WorkflowSquare01Icon : Settings02Icon}
                 size={16}
               />
             </span>
-            <span className="kettu-switch-row__text">
-              <span className="kettu-switch-row__name">{name}</span>
-              {said && <span className="kettu-switch-row__line">{said}</span>}
+            <span className="tutti-switch-row__text">
+              <span className="tutti-switch-row__name">{name}</span>
+              {said && <span className="tutti-switch-row__line">{said}</span>}
             </span>
             <Switch
               size="sm"

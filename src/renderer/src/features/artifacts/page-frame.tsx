@@ -77,7 +77,7 @@ export function PageFrame({
 
   useEffect(
     () =>
-      window.kettu.artifacts.onBlocked((event) => {
+      window.tutti.artifacts.onBlocked((event) => {
         if (event.origin !== origin) return
         setBlocked(event.url)
         // The page's own frame left for an error page; it comes back, though its state is gone.
@@ -93,7 +93,7 @@ export function PageFrame({
   const follows = !!onNavigated
   useEffect(() => {
     if (!follows) return
-    return window.kettu.artifacts.onNavigated((event) => {
+    return window.tutti.artifacts.onNavigated((event) => {
       if (event.origin !== origin) return
       const at = URL.parse(event.url)
       const path = at ? parseServed(at.pathname, at.searchParams)?.path : null

@@ -15,7 +15,7 @@ let base: string
 let project: string
 
 beforeEach(() => {
-  base = mkdtempSync(path.join(os.tmpdir(), 'kettu-files-cap-'))
+  base = mkdtempSync(path.join(os.tmpdir(), 'tutti-files-cap-'))
   project = path.join(base, 'project')
   mkdirSync(path.join(project, 'src'), { recursive: true })
   mkdirSync(path.join(project, '.git'))

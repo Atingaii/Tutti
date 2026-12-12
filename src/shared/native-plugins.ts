@@ -32,7 +32,7 @@ export interface NativePluginLocaleText {
 
 /** 原生插件二进制的多线路下载地址。 */
 export interface NativePluginDownloadUrls {
-  /** Kettu 下载服务 / CNB 加速镜像地址（自动线路优先使用）。 */
+  /** Tutti 下载服务 / CNB 加速镜像地址（自动线路优先使用）。 */
   mirror?: string
   /** GitHub Release 官方地址（回退线路及仅 GitHub / 本地模式专用）。 */
   github?: string
@@ -104,9 +104,9 @@ export interface NativePluginManifestEntry {
   locales?: Record<string, NativePluginLocaleText>
 }
 
-/** 随 Kettu 发版生成并经发布私钥 Ed25519 签名的原生插件发版清单。 */
+/** 随 Tutti 发版生成并经发布私钥 Ed25519 签名的原生插件发版清单。 */
 export interface SignedReleaseManifest {
-  /** 对应的 Kettu 应用版本号；应用仅信任匹配版本的清单。 */
+  /** 对应的 Tutti 应用版本号；应用仅信任匹配版本的清单。 */
   kettuVersion: string
   /** 发版时间（ISO-8601 字符串）。 */
   releasedAt: string

@@ -22,7 +22,7 @@ export type PairFailure =
   | 'own_relay'
   /** A relay's own page: the code does not go through this relay. */
   | 'other_relay'
-  /** The host is signed in to another Kettu account than the one the hello named. */
+  /** The host is signed in to another Tutti account than the one the hello named. */
   | 'other_account'
 
 export type PairProgress =
@@ -43,7 +43,7 @@ export interface PairOptions {
   key: KeyPair
   client: Hello['client']
   device: NonNullable<Hello['device']>
-  /** The Kettu account the device is signed in to, which the host checks; none when absent. */
+  /** The Tutti account the device is signed in to, which the host checks; none when absent. */
   account?: string | null
   /** Why a failed dial failed, when the dial can say; else it counts as unreachable. */
   dialFailure?(error: unknown): PairFailure | null

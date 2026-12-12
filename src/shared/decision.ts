@@ -456,7 +456,7 @@ export function buildDecisionFallbackMarkdown(
   return lines.join('\n')
 }
 
-/** Formats the follow-up message Kettu sends to the session once an answer commits. */
+/** Formats the follow-up message Tutti sends to the session once an answer commits. */
 export function formatDecisionResumePrompt(
   entry: {
     id: string

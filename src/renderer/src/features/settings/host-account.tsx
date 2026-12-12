@@ -321,7 +321,7 @@ export function AccountPairFlow({
   const close = (): void => {
     const pairId = pairing.current
     pairing.current = null
-    if (pairId !== null) void window.kettu.hosts.closePairing(pairId)
+    if (pairId !== null) void window.tutti.hosts.closePairing(pairId)
   }
 
   /** The dialog closed: the pairing ends, and an answer still on its way to main is let go. */
@@ -333,10 +333,10 @@ export function AccountPairFlow({
   const pair = (): void => {
     close()
     const run = ++attempt.current
-    window.kettu.hosts.pairDiscovered(host.relayId, {}).then(
+    window.tutti.hosts.pairDiscovered(host.relayId, {}).then(
       (started) => {
         if (run !== attempt.current) {
-          if (started.kind === 'pairing') void window.kettu.hosts.closePairing(started.pairId)
+          if (started.kind === 'pairing') void window.tutti.hosts.closePairing(started.pairId)
           return
         }
         if (started.kind !== 'pairing') {
@@ -357,7 +357,7 @@ export function AccountPairFlow({
 
   useEffect(() => {
     if (!open) return
-    const off = window.kettu.hosts.onPairing(({ pairId, pairing: state }) => {
+    const off = window.tutti.hosts.onPairing(({ pairId, pairing: state }) => {
       if (pairId === pairing.current) take(state)
       else early.current.set(pairId, [...(early.current.get(pairId) ?? []), state])
     })
@@ -388,14 +388,14 @@ export function AccountPairFlow({
     if (pairId === null || step.kind !== 'compare') return
     setStep({ ...step, matched: true })
     // Pairing requests are strictly one-way; bidirectional access requires an explicit request from each computer.
-    window.kettu.hosts.matchPairing(pairId, true, false).catch(() => {
+    window.tutti.hosts.matchPairing(pairId, true, false).catch(() => {
       if (pairing.current === pairId) setStep({ kind: 'failed', reason: 'unreachable' })
     })
   }
 
   const cancel = (): void => {
     const pairId = pairing.current
-    if (pairId !== null) void window.kettu.hosts.matchPairing(pairId, false).catch(() => {})
+    if (pairId !== null) void window.tutti.hosts.matchPairing(pairId, false).catch(() => {})
     abandon()
     if (onBack) onBack()
     else onDone(null)
@@ -427,7 +427,7 @@ export function AccountPairFlow({
       <SettingsDialogHeader title={t('hosts.account.pair.title', { name })} />
       <SettingsDialogBody>
         {failure ? (
-          <p role="alert" className="kettu-sd__error" data-selectable="">
+          <p role="alert" className="tutti-sd__error" data-selectable="">
             {failure === 'unavailable'
               ? t('hosts.keyFailed')
               : OWN_TEXT.has(failure)
@@ -439,22 +439,22 @@ export function AccountPairFlow({
         ) : (
           <>
             <PairCode code={code} />
-            <div className="kettu-sd__pair-text">
+            <div className="tutti-sd__pair-text">
               {step.kind === 'connecting' ? (
                 <p>{t('hosts.account.pair.intro', { name })}</p>
               ) : matched ? (
                 <>
                   <p>{t('hosts.account.pair.matched', { name })}</p>
                   {isHeadless && (
-                    <p className="kettu-sd__hint">{t('hosts.account.pair.daemonHint')}</p>
+                    <p className="tutti-sd__hint">{t('hosts.account.pair.daemonHint')}</p>
                   )}
                 </>
               ) : (
                 <>
                   <p>{t('hosts.account.pair.check', { name })}</p>
-                  <p className="kettu-sd__hint">{t('hosts.account.pair.differs')}</p>
+                  <p className="tutti-sd__hint">{t('hosts.account.pair.differs')}</p>
                   {isHeadless && (
-                    <p className="kettu-sd__hint">{t('hosts.account.pair.daemonHint')}</p>
+                    <p className="tutti-sd__hint">{t('hosts.account.pair.daemonHint')}</p>
                   )}
                 </>
               )}
@@ -465,7 +465,7 @@ export function AccountPairFlow({
       <SettingsDialogFooter
         start={
           status && (
-            <span role="status" className="kettu-sd__status">
+            <span role="status" className="tutti-sd__status">
               <TurnDots phase="working" className="size-3" />
               {status}
             </span>
@@ -569,19 +569,19 @@ export function AccountPairAllFlow({
     if (!open) return
     let live = true
     const started = pairIds.current
-    const off = window.kettu.hosts.onPairing(({ pairId, pairing: state }) => {
+    const off = window.tutti.hosts.onPairing(({ pairId, pairing: state }) => {
       const relayId = started.get(pairId)
       if (relayId) update(relayId, state)
       else early.current.set(pairId, [...(early.current.get(pairId) ?? []), state])
     })
     for (const { relayId } of hosts) {
-      window.kettu.hosts.pairDiscovered(relayId, { group }).then(
+      window.tutti.hosts.pairDiscovered(relayId, { group }).then(
         (begun) => {
           if (begun.kind !== 'pairing') {
             const reason = begun.kind === 'unavailable' ? 'unavailable' : 'host_offline'
             return update(relayId, { state: 'failed', reason: reason as HostPairingFailure })
           }
-          if (!live) return void window.kettu.hosts.closePairing(begun.pairId)
+          if (!live) return void window.tutti.hosts.closePairing(begun.pairId)
           started.set(begun.pairId, relayId)
           setBatch((now) =>
             now.map((entry) =>
@@ -598,7 +598,7 @@ export function AccountPairAllFlow({
     return () => {
       live = false
       off()
-      for (const pairId of started.keys()) void window.kettu.hosts.closePairing(pairId)
+      for (const pairId of started.keys()) void window.tutti.hosts.closePairing(pairId)
       started.clear()
     }
     // One batch for each opening; the handlers reach only refs and state setters.
@@ -642,7 +642,7 @@ export function AccountPairAllFlow({
     if (pairId === null || step.kind !== 'compare' || step.matched) return
     update(entry.host.relayId, { state: 'compare', code: step.code, matched: true })
     // Pairing requests are strictly one-way; bidirectional access requires an explicit request from each computer.
-    window.kettu.hosts.matchPairing(pairId, true, false).catch(() => {
+    window.tutti.hosts.matchPairing(pairId, true, false).catch(() => {
       update(entry.host.relayId, { state: 'failed', reason: 'unreachable' })
     })
   }
@@ -651,7 +651,7 @@ export function AccountPairAllFlow({
   }
   const cancel = (): void => {
     for (const entry of batch) {
-      if (entry.pairId !== null) void window.kettu.hosts.matchPairing(entry.pairId, false, false)
+      if (entry.pairId !== null) void window.tutti.hosts.matchPairing(entry.pairId, false, false)
     }
     if (onBack) onBack()
     else onDone(null)
@@ -679,7 +679,7 @@ export function AccountPairAllFlow({
         {active && (
           <>
             <PairCode code={shownCode} />
-            <div className="kettu-sd__pair-text">
+            <div className="tutti-sd__pair-text">
               <p>
                 {shownCode === null
                   ? t('hosts.account.pairAll.intro')
@@ -688,18 +688,18 @@ export function AccountPairAllFlow({
                     : t('hosts.account.pairAll.check')}
               </p>
               {shownCode !== null && hasHeadless && (
-                <p className="kettu-sd__hint">{t('hosts.account.pair.daemonHint')}</p>
+                <p className="tutti-sd__hint">{t('hosts.account.pair.daemonHint')}</p>
               )}
             </div>
           </>
         )}
-        <section aria-labelledby={active ? 'pair-all-each' : undefined} className="kettu-sd__field">
+        <section aria-labelledby={active ? 'pair-all-each' : undefined} className="tutti-sd__field">
           {active && (
-            <h3 id="pair-all-each" className="kettu-sd__label">
+            <h3 id="pair-all-each" className="tutti-sd__label">
               {t('hosts.account.pairAll.each')}
             </h3>
           )}
-          <ul className="kettu-sd__list kettu-sd__account">
+          <ul className="tutti-sd__list tutti-sd__account">
             {batch.map((entry) => (
               <BatchRow key={entry.host.relayId} entry={entry} onMatch={() => matchOne(entry)} />
             ))}
@@ -709,7 +709,7 @@ export function AccountPairAllFlow({
       <SettingsDialogFooter
         start={
           status && (
-            <span role="status" className="kettu-sd__status">
+            <span role="status" className="tutti-sd__status">
               <TurnDots phase="working" className="size-3" />
               {status}
             </span>
@@ -757,12 +757,12 @@ function BatchRow({ entry, onMatch }: { entry: BatchHost; onMatch: () => void })
             )
           : t('hosts.account.pairAll.state.connecting')
   return (
-    <li className="kettu-sd__row">
+    <li className="tutti-sd__row">
       <DeviceTile icon={<HostIcon platform={host.platform} />} />
       <span className="ui-sg-label">
         <b className="k-name">{host.name}</b>
         {line && (
-          <small className={step.kind === 'compare' ? 'kettu-sd__each-code' : undefined}>
+          <small className={step.kind === 'compare' ? 'tutti-sd__each-code' : undefined}>
             {line}
           </small>
         )}
@@ -792,7 +792,7 @@ export function PairCode({ code }: { code: string | null }) {
   const { t } = useTranslation('settings')
   if (code === null) {
     return (
-      <div className="kettu-sd__code" data-pending="">
+      <div className="tutti-sd__code" data-pending="">
         <TurnDots phase="working" className="size-3.5" />
       </div>
     )
@@ -801,7 +801,7 @@ export function PairCode({ code }: { code: string | null }) {
     <div
       role="img"
       aria-label={t('hosts.account.codeLabel', { code: [...code].join(' ') })}
-      className="kettu-sd__code"
+      className="tutti-sd__code"
     >
       <span aria-hidden>{code.slice(0, 3)}</span>
       <span aria-hidden>{code.slice(3)}</span>

@@ -17,10 +17,10 @@ import {
   type ToolKind,
 } from './thread'
 
-/** Kettu-synthesized option id for session-scoped "Always allow in this session". */
+/** Tutti-synthesized option id for session-scoped "Always allow in this session". */
 export const KETTU_ALLOW_SESSION_OPTION_ID = '__kettu_allow_session__'
 
-/** Kettu-synthesized option id for Bot-scoped persistent MCP tool authorization ("Always allow for this Bot"). */
+/** Tutti-synthesized option id for Bot-scoped persistent MCP tool authorization ("Always allow for this Bot"). */
 export const KETTU_ALLOW_BOT_MCP_OPTION_ID = '__kettu_allow_bot_mcp__'
 
 /** Cross-harness workflow permission tiers ordered narrow to wide (matching ModeRank 1..4). */
@@ -52,7 +52,7 @@ export type ModeRank = 1 | 2 | 3 | 4
 /** The rank of Full access modes across all ranked harnesses. */
 export const FULL_ACCESS_RANK: ModeRank = 4
 
-/** Harnesses whose permission modes Kettu ranks on a shared 1..4 scale. */
+/** Harnesses whose permission modes Tutti ranks on a shared 1..4 scale. */
 export type RankedHarness =
   'claude-code' | 'codex' | 'deepseek' | 'antigravity' | 'grok' | 'pi' | 'omp'
 
@@ -184,7 +184,7 @@ export function normalizeModeAlias(harness: RankedHarness, value: string): strin
   return widestAllowedRankedMode(harness, WORKFLOW_MODE_RANKS[tier], false, null) ?? trimmed
 }
 
-/** A mode's rank on `harness`, or null when Kettu does not rank that mode id. */
+/** A mode's rank on `harness`, or null when Tutti does not rank that mode id. */
 export function permissionModeRank(harness: RankedHarness, mode: string): ModeRank | null {
   return Object.hasOwn(MODE_RANKS[harness], mode) ? MODE_RANKS[harness][mode]! : null
 }
@@ -575,7 +575,7 @@ export function resolveWorkflowStepPermission(input: {
 }
 
 /**
- * Determines whether Kettu can safely offer "Always allow in this session" on a pending tool
+ * Determines whether Tutti can safely offer "Always allow in this session" on a pending tool
  * permission request that lacks a protocol-provided `allow_always` option, strictly respecting
  * session scope boundaries and real harness capabilities.
  */
@@ -630,7 +630,7 @@ export function resolveSessionAlwaysAllowAction(input: {
   const option = config.find((o) => o.id === modeId && o.type === 'select')
   if (!option) {
     // Legacy or minimal Pi workflow step sessions without a live mode config option still enforce
-    // tool permissions in-process through Kettu's gate, so fall back to the session gate allow.
+    // tool permissions in-process through Tutti's gate, so fall back to the session gate allow.
     return harness === 'pi' && origin === 'task' ? { kind: 'gate' } : null
   }
   if (option.idleOnly || typeof option.value !== 'string') return null

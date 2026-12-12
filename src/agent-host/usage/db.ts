@@ -1,4 +1,4 @@
-// The usage database: Kettu's record and the imported log rows, summed per quarter hour.
+// The usage database: Tutti's record and the imported log rows, summed per quarter hour.
 // node:sqlite is synchronous, so this runs in the usage worker, never on the host's event loop.
 
 import { existsSync, mkdirSync, renameSync } from 'node:fs'
@@ -81,7 +81,7 @@ const SCHEMA = `
   CREATE INDEX cursors_by_agent ON cursors (agent_id);
 `
 
-/** Kettu's buckets summed again from its rows on the pre-v4 schema (used by upgrades 1 and 2). */
+/** Tutti's buckets summed again from its rows on the pre-v4 schema (used by upgrades 1 and 2). */
 const KETTU_BUCKETS_V3 = `
   DELETE FROM buckets WHERE source = 'kettu';
   INSERT INTO buckets (quarter, source, agent_id, model, project, rows, input, output, reasoning,
@@ -94,7 +94,7 @@ const KETTU_BUCKETS_V3 = `
 `
 
 // Version 1 kept no split of the cache writes and no turns. Claude Code's rows are dropped, since
-// its reader is the one that fills the hour's cache writes, and Kettu's buckets are rebuilt
+// its reader is the one that fills the hour's cache writes, and Tutti's buckets are rebuilt
 // from its rows so their turns match.
 const UPGRADE_1 = `
   ALTER TABLE usage ADD COLUMN cache_write_1h INTEGER NOT NULL DEFAULT 0;
@@ -112,7 +112,7 @@ const UPGRADE_1 = `
 `
 
 /**
- * The harnesses whose input held the cache in Kettu's record before version 3: Pi, DeepSeek
+ * The harnesses whose input held the cache in Tutti's record before version 3: Pi, DeepSeek
  * Harness and Cline through their own interfaces, and the ACP agents that count it in their input.
  */
 const CACHE_IN_INPUT = ['pi', 'deepseek', 'cline', 'gemini', 'mistral-vibe', 'qoder', 'qoder-cn']
@@ -1196,7 +1196,7 @@ export class UsageDb {
   }
 
   /**
-   * Returns per-turn usage breakdowns recorded by Kettu for one session, keyed by `turnEntryId`.
+   * Returns per-turn usage breakdowns recorded by Tutti for one session, keyed by `turnEntryId`.
    * Uses a primary-key prefix range scan (`ob:<sessionId>:`) for fast hydration of legacy threads.
    * 传入可选 `turnEntryIds` 时在 SQL 层按对应主键范围精准裁剪，不传则保持全量查询行为。
    */
@@ -1275,7 +1275,7 @@ export class UsageDb {
     }, undefined)
   }
 
-  /** Deletes Kettu's own record; the imported logs stay. */
+  /** Deletes Tutti's own record; the imported logs stay. */
   clearRecord(): void {
     this.guard((sql, db) => {
       this.transaction(db, () => {

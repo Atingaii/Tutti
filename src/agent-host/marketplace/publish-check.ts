@@ -1,4 +1,4 @@
-// The check a folder goes through before it is published to the Kettu Marketplace, the same as the
+// The check a folder goes through before it is published to the Tutti Marketplace, the same as the
 // service's: what it is, its name, description and version, the files that would upload, what the
 // install adds and runs, and every problem that keeps it from being published. Nothing here
 // uploads; a folder with a problem never does.
@@ -58,14 +58,14 @@ export interface FolderCheck {
   server: Record<string, unknown> | null
   adds: PublishAdds[]
   runs: string[]
-  /** For a Kettu plugin: what its package holds, as the plugin reader reads it. */
+  /** For a Tutti plugin: what its package holds, as the plugin reader reads it. */
   plugin: PluginContents | null
   /**
-   * For a Kettu plugin: whether the Marketplace would show its icon, and why not. It never keeps a
+   * For a Tutti plugin: whether the Marketplace would show its icon, and why not. It never keeps a
    * version from publishing; one without an icon shows the puzzle glyph.
    */
   icon: IconNote | null
-  /** The harness whose plugin this folder is, which converts into a Kettu plugin. */
+  /** The harness whose plugin this folder is, which converts into a Tutti plugin. */
   convertible: ConvertFrom | null
   /** What would upload. */
   files: CheckedFile[]
@@ -508,7 +508,7 @@ export function iconNote(files: readonly Pick<CheckedFile, 'path' | 'data'>[]): 
   }
 }
 
-/** A Kettu plugin: its package read by the plugin reader, so it publishes as it installs. */
+/** A Tutti plugin: its package read by the plugin reader, so it publishes as it installs. */
 function readPlugin(check: FolderCheck, appVersion: string): void {
   const manifest = check.files.find((file) => file.path === MANIFEST_FILE)
   // Past the limits the walk stopped before reaching it; that problem is said already.
@@ -584,7 +584,7 @@ function scan(check: FolderCheck, files: readonly CheckedFile[]): void {
 }
 
 /**
- * Checks the folder or MCP bundle at `target`, an absolute path. `appVersion` is the Kettu version
+ * Checks the folder or MCP bundle at `target`, an absolute path. `appVersion` is the Tutti version
  * a plugin's own range is checked against.
  */
 export async function checkFolder(target: string, appVersion: string): Promise<FolderCheck> {
@@ -675,7 +675,7 @@ export async function checkFolder(target: string, appVersion: string): Promise<F
     check.kind = 'mcp-server'
     check.manifest = SERVER_FILE
     const manifestFile = await readSmall(at(SERVER_FILE), SERVER_FILE, check.problems)
-    // Only a bundle beside it uploads; the program a server.json names is not Kettu's to host.
+    // Only a bundle beside it uploads; the program a server.json names is not Tutti's to host.
     const bundles = (await readdir(target, { withFileTypes: true })).filter(
       (entry) => entry.isFile() && entry.name.endsWith(BUNDLE),
     )

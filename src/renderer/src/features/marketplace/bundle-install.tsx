@@ -380,7 +380,7 @@ export function BundleInstallButton({ listing }: { listing: MarketListing }) {
         title={t('install.title', { name })}
       >
         {plan && (
-          <div className="kettu-sd__body">
+          <div className="tutti-sd__body">
             {plan.blocked ? (
               <Blocked plan={plan} />
             ) : (
@@ -506,7 +506,7 @@ export function LocalBundleInstallDialog({
       title={plan ? t('install.title', { name: plan.name }) : ''}
     >
       {plan && (
-        <div className="kettu-sd__body">
+        <div className="tutti-sd__body">
           {plan.blocked ? (
             <Blocked plan={plan} />
           ) : (

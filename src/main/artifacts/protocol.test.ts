@@ -32,7 +32,7 @@ function file(name: string, bytes: string | Buffer): ArtifactContentFile {
 }
 
 beforeEach(() => {
-  dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-protocol-'))
+  dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-protocol-'))
   asked = []
   picks = []
   strict = false

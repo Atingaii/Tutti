@@ -527,7 +527,7 @@ describe('resolveSessionAlwaysAllowAction (#3312)', () => {
       }),
     ).toBeNull()
 
-    // Pi with its Kettu-managed mode option upgrades in place like other ranked harnesses.
+    // Pi with its Tutti-managed mode option upgrades in place like other ranked harnesses.
     expect(
       resolveSessionAlwaysAllowAction({
         agentId: 'pi',

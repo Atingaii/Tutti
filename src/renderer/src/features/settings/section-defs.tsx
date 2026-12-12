@@ -139,8 +139,8 @@ import {
 import { ClientRelayNodesSummary } from './client-relay-nodes'
 import {
   AutoPublishSwitch,
-  KettuSharingAccount,
-  KettuStorage,
+  TuttiSharingAccount,
+  TuttiStorage,
   NoSharing,
   PublishedRow,
   SharingAccount,
@@ -248,7 +248,7 @@ export function useGeneralSection(): SectionDef {
   const { t } = useTranslation('settings')
   const input = group('input', t('general.groups.input'))
   const sendKey = useSettingsStore((s) => s.settings.general.sendKey)
-  // Devices reach the computer only while Kettu runs, so remote access holds it on.
+  // Devices reach the computer only while Tutti runs, so remote access holds it on.
   const remoteOn = useSettingsStore((s) => s.settings.remote.enabled)
   const sessions = group('sessions', t('general.groups.sessions'), {
     note: remoteOn && <GroupNote>{t('general.background.lockedByRemote')}</GroupNote>,
@@ -827,7 +827,7 @@ export function useNotificationsSection(): SectionDef {
       render: () => <NotificationPreview />,
     },
     ...preferences.rows,
-    // Kettu's own update and the agents' plan limits are the desktop app's to say.
+    // Tutti's own update and the agents' plan limits are the desktop app's to say.
     ...(isWeb
       ? []
       : [
@@ -1197,7 +1197,7 @@ export function useHarnessesSection(): SectionDef {
   const harnesses = useAgentsStore(useShallow((s) => harnessStatuses(s.order, s.byId)))
   const environment = useAgentsStore((s) => s.environment)
   // Installed: its program is on the machine, too old or waiting for Node.js included, with any
-  // package Kettu adds for it.
+  // package Tutti adds for it.
   const installed = harnesses.filter(isHarnessInstalled)
   const missing = harnesses.filter((h) => !installed.includes(h))
   const groups = {
@@ -1397,7 +1397,7 @@ export function useBrowserSection(): SectionDef {
   const [allBrought, setAllBrought] = useState(false)
   const signIns = group('sign-ins', t('browser.groups.signIns'))
   const shownBrought = allBrought ? (brought ?? []) : (brought ?? []).slice(0, BROUGHT_SHOWN)
-  // Kettu's browser, which sign-ins are brought into, runs in the desktop app alone.
+  // Tutti's browser, which sign-ins are brought into, runs in the desktop app alone.
   const signInRows: RowDef[] = isWeb
     ? []
     : [
@@ -1507,7 +1507,7 @@ export function useAboutSection(): SectionDef {
   const { t } = useTranslation('settings')
   const status = useUpdatesStore((s) => s.status)
   const info = useAppInfo()
-  // A host whose Kettu Settings cannot update, as the daemon's, says so in the row.
+  // A host whose Tutti Settings cannot update, as the daemon's, says so in the row.
   const updatable = useHostHas('updates')
   const githubOnly = useGitHubOnly()
   const cloudOffHere = useCloudOffHere()
@@ -1560,15 +1560,19 @@ export function useAboutSection(): SectionDef {
             },
           ] satisfies RowDef[])),
       { id: 'issues', setting: 'about.issues', group: contact, render: () => <NewIssue /> },
-      {
-        id: 'email',
-        setting: 'about.email',
-        rich: <ContactEmailText />,
-        group: contact,
-        render: () => <CopyContactEmail />,
-      },
-      { id: 'x', setting: 'about.x', group: contact, render: () => <FollowOnX /> },
-      { id: 'wechat', setting: 'about.wechat', group: contact, render: () => <JoinWeChat /> },
+      ...(isWorkspace
+        ? []
+        : ([
+            {
+              id: 'email',
+              setting: 'about.email',
+              rich: <ContactEmailText />,
+              group: contact,
+              render: () => <CopyContactEmail />,
+            },
+            { id: 'x', setting: 'about.x', group: contact, render: () => <FollowOnX /> },
+            { id: 'wechat', setting: 'about.wechat', group: contact, render: () => <JoinWeChat /> },
+          ] satisfies RowDef[])),
       {
         id: 'github',
         setting: 'about.github',
@@ -1864,9 +1868,9 @@ function useDesktopHostsSection(): SectionDef {
           nodes={relayNodes}
           preference={relayPreference}
           onSelect={async (next) => {
-            await window.kettu.settings.update({ remote: { relayPreference: next } })
+            await window.tutti.settings.update({ remote: { relayPreference: next } })
           }}
-          onMeasure={() => window.kettu.hosts.measureRelays()}
+          onMeasure={() => window.tutti.hosts.measureRelays()}
         />
       ),
     })
@@ -1952,7 +1956,7 @@ export function useSharingSection(): SectionDef {
     }
   }
   const rows: RowDef[] = []
-  // Self-hosted, nothing publishes to Kettu, so only the own Cloudflare account and the pages show.
+  // Self-hosted, nothing publishes to Tutti, so only the own Cloudflare account and the pages show.
   if (!cloudOff) {
     const kettuGroup = group('kettu', t('sharing.groups.kettu'))
     const full = blocked.filter((entry) => entry.reason === 'storage_full').length
@@ -1965,7 +1969,7 @@ export function useSharingSection(): SectionDef {
         description: kettu ? null : undefined,
         group: kettuGroup,
         layout: 'custom',
-        render: () => <KettuSharingAccount />,
+        render: () => <TuttiSharingAccount />,
       },
       {
         id: 'auto',
@@ -1984,7 +1988,7 @@ export function useSharingSection(): SectionDef {
         id: 'kettu-storage',
         setting: 'sharing.kettu-storage',
         group: kettuGroup,
-        render: () => <KettuStorage />,
+        render: () => <TuttiStorage />,
       })
     }
   }
@@ -2030,7 +2034,7 @@ export function useSharingSection(): SectionDef {
       render: () => <p className="ui-ss-empty">{t('sharing.published.empty')}</p>,
     })
   }
-  // The pages sit between the Kettu account and Cloudflare; self-hosted, they follow Cloudflare.
+  // The pages sit between the Tutti account and Cloudflare; self-hosted, they follow Cloudflare.
   if (cloudOff) rows.push(cloudflare, ...published)
   else rows.push(...published, cloudflare)
   return { ...base, rows }
@@ -2059,7 +2063,7 @@ function useConsents() {
       )
     }
     load()
-    const off = window.kettu.agents.onEvent((event) => {
+    const off = window.tutti.agents.onEvent((event) => {
       if (event.type === 'artifacts.consentsChanged') load()
     })
     return () => {

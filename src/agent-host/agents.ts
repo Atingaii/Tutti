@@ -470,7 +470,7 @@ export interface AgentRuntime {
   readonly agentId: AgentId
   readonly connection: AgentConnection
   readonly init: AgentInit
-  /** Whether Kettu's MCP server is on for this process, from the settings as it started. */
+  /** Whether Tutti's MCP server is on for this process, from the settings as it started. */
   readonly kettu: boolean
 }
 
@@ -546,9 +546,9 @@ export interface AgentManagerDeps extends DriverOverrides {
   fetchLatest?(options: LatestOptions): Promise<LatestFound>
   /** Reads a vendor's official HTTP release version endpoint for standalone/script installs. */
   fetchProgramLatest?(options: ProgramLatestOptions): Promise<string>
-  /** Reads the ACP Registry's listing, whose versions the harnesses Kettu installs follow. */
+  /** Reads the ACP Registry's listing, whose versions the harnesses Tutti installs follow. */
   fetchRegistry?(options: RegistryFetchOptions): Promise<RegistryAgents>
-  /** Reads the body of Kettu's harness compatibility manifest from its download service. */
+  /** Reads the body of Tutti's harness compatibility manifest from its download service. */
   fetchManifest?(options: ManifestFetchOptions): Promise<string>
   /** The keys the manifest's signature is checked against; the bundled ones by default. */
   manifestKeys?: readonly string[]
@@ -606,7 +606,7 @@ class Harness {
   adapterNote: string | null = null
   /** The install whose older siblings were last deleted, once it first initialized. */
   cleanedDir: string | null = null
-  /** The version of Kettu's own install that last started and answered. */
+  /** The version of Tutti's own install that last started and answered. */
   ran: string | null = null
   /** With automatic updates off, the version the user last moved to, which a start runs. */
   stay: string | null = null
@@ -652,7 +652,7 @@ class Harness {
   binaryVersionFailure: string | null = null
   /** The program's install routes, found at detection. */
   installPlans: InstallPlan[] = []
-  /** The size of each version of Kettu's own package, without its dependencies, as npm gave it. */
+  /** The size of each version of Tutti's own package, without its dependencies, as npm gave it. */
   sizes = new Map<string, number>()
   /** An install or update the user asked for, which runs beside the agents' own lifecycle. */
   task: Omit<AgentTask, 'progress'> | null = null
@@ -739,7 +739,7 @@ class Slot {
   balanceReadAt = 0
   limits = new Map<string, PlanLimit>()
   balances: ProviderBalance[] = []
-  /** Kettu handed the harness an API key for this agent, which it never reads back. */
+  /** Tutti handed the harness an API key for this agent, which it never reads back. */
   apiKey = false
   /** The capabilities of the last `initialize`, from this run or an earlier one. */
   initRecord: RememberedInit | null = null
@@ -792,7 +792,7 @@ class Slot {
   openCodeRuntimeProjectFingerprints = new Map<string, string | null>()
   /** True when OpenCode config changed while active user sessions prevented restarting its runtime. */
   openCodeRestartPending = false
-  /** True when OpenCode credentials changed via Kettu and cached options must be re-read. */
+  /** True when OpenCode credentials changed via Tutti and cached options must be re-read. */
   openCodeOptionsDirty = false
   /** Config probe key already queried on the current runtime while active user sessions stayed open. */
   openCodeProbedFingerprint: string | null = null
@@ -936,7 +936,7 @@ function rememberedEntry(slot: Slot): AgentsFile['agents'][AgentId] | null {
 /**
  * The harness's program as its page names it, which one picked in Settings replaces: a binary
  * harness's command, the user's CLI an SDK runs, an npm package's command, which is looked for on
- * PATH, or the package Kettu runs, which is not.
+ * PATH, or the package Tutti runs, which is not.
  */
 function programOf(def: AgentDefinition): AgentStatus['program'] {
   const { launch } = def
@@ -1425,7 +1425,7 @@ export class AgentManager {
     return this.slots.get(agentId)?.def.toolGateway ?? false
   }
 
-  /** How Kettu's server lists its tools to the agent, by how its harness declares MCP tools. */
+  /** How Tutti's server lists its tools to the agent, by how its harness declares MCP tools. */
   toolListing(agentId: AgentId): ToolListing {
     const def = this.slots.get(agentId)?.def
     if (def?.toolGateway) return 'core'
@@ -1848,7 +1848,7 @@ export class AgentManager {
       if (next.downloadService) void this.readListing()
       else void this.followTargets()
     }
-    // A rename or a switch for Kettu's server shows in the status; the switch changes what a
+    // A rename or a switch for Tutti's server shows in the status; the switch changes what a
     // start gets, and waits for the next one.
     for (const slot of this.slots.values()) this.emit(slot)
     if (this.openCodeWatchEnabled && !this.stopped) this.syncOpenCodeWatchers()
@@ -1924,7 +1924,7 @@ export class AgentManager {
       )
     }
     if (!detection.spec && !installsOnStart(h.def, detection.adapter)) {
-      // Kettu's own copy is gone, and a start no longer installs it unasked.
+      // Tutti's own copy is gone, and a start no longer installs it unasked.
       throw new HostError('agent_unavailable', t('agent.notInstalled', { agent: slot.name }), {
         agentId,
         state: 'not-installed',
@@ -2001,7 +2001,7 @@ export class AgentManager {
 
   /**
    * The version of the program a start runs: as detection read it from the user's program, or of
-   * Kettu's own install of a package, which the `spec` it launches names. Null while unknown.
+   * Tutti's own install of a package, which the `spec` it launches names. Null while unknown.
    */
   private programVersion(h: Harness, spec: LaunchSpec | null = null): string | null {
     const detection = h.detection
@@ -2029,7 +2029,7 @@ export class AgentManager {
   }
 
   /**
-   * When a version of Kettu's own install that never ran fails to start, the install a start runs
+   * When a version of Tutti's own install that never ran fails to start, the install a start runs
    * without it runs instead, and that version is not taken again until the target moves on. Null
    * when no other install is there, so the start fails as any other.
    */
@@ -2057,7 +2057,7 @@ export class AgentManager {
   }
 
   /**
-   * Notes the version of Kettu's own install a start ran, once it answered. A version that failed
+   * Notes the version of Tutti's own install a start ran, once it answered. A version that failed
    * before is forgiven once it or a newer one runs.
    */
   private ranVersion(slot: Slot): void {
@@ -2071,8 +2071,8 @@ export class AgentManager {
 
   /** The environment the agent's process starts in. */
   private startEnv(slot: Slot): Env {
-    // Tells the bridge of an entry Kettu wrote into the agent's own file that this is one of
-    // Kettu's sessions, which hands the server itself.
+    // Tells the bridge of an entry Tutti wrote into the agent's own file that this is one of
+    // Tutti's sessions, which hands the server itself.
     const base = { ...this.deps.env.agentEnv(slot.id), KETTU_MCP_SESSION: '1' }
     const launchEnv = this.deps.launchEnv?.(slot.id, base) ?? base
     if (slot.def.id === 'antigravity') {
@@ -2732,7 +2732,7 @@ export class AgentManager {
   }
 
   /**
-   * Removes what Kettu installed for the harness, and asks the harness's own installer to remove
+   * Removes what Tutti installed for the harness, and asks the harness's own installer to remove
    * the user's program when asked. Agents and their sessions are handled by the settings change
    * that follows; external configuration and user-installed programs are never deleted here.
    */
@@ -2754,7 +2754,7 @@ export class AgentManager {
       slot.init = null
       slot.initRecord = null
     }
-    this.deps.diagnostics.event(h.def.id, 'uninstall', 'removed what Kettu installed')
+    this.deps.diagnostics.event(h.def.id, 'uninstall', 'removed what Tutti installed')
     h.latest = null
     h.skipped = null
     h.cliSkipped = null
@@ -2930,15 +2930,15 @@ export class AgentManager {
     return read.sequence >= bundled.sequence ? read : bundled
   }
 
-  /** The manifest's rule for the harness at this version of Kettu; null when it has none. */
+  /** The manifest's rule for the harness at this version of Tutti; null when it has none. */
   private rule(h: Harness): HarnessRule | null {
     return ruleFor(this.manifest(), h.def.id, this.deps.appVersion)
   }
 
   /**
    * The rule for the user's own program: a harness that runs it as its program, whose versions the
-   * manifest names, one whose own program runs in place of Kettu's install of it, or a harness
-   * whose user CLI carries its own manifest key beside Kettu's package (such as `claude-cli`
+   * manifest names, one whose own program runs in place of Tutti's install of it, or a harness
+   * whose user CLI carries its own manifest key beside Tutti's package (such as `claude-cli`
    * beside `claude-code`'s SDK).
    */
   private programRule(h: Harness): HarnessRule | null {
@@ -2951,7 +2951,7 @@ export class AgentManager {
     return this.replacesInstall(h) ? this.rule(h) : null
   }
 
-  /** Whether the user's own program runs in place of what Kettu installs for the harness. */
+  /** Whether the user's own program runs in place of what Tutti installs for the harness. */
   private replacesInstall(h: Harness): boolean {
     const detection = h.detection
     const { kind } = h.def.launch
@@ -2965,7 +2965,7 @@ export class AgentManager {
 
   /**
    * The versions of the user's own program the harness runs, as an npm range, which an update of
-   * it stays within: a package harness's, while that program runs in place of Kettu's install.
+   * it stays within: a package harness's, while that program runs in place of Tutti's install.
    * Null for any version.
    */
   private ownRange(h: Harness): string | null {
@@ -2974,7 +2974,7 @@ export class AgentManager {
   }
 
   /**
-   * Whether Kettu's own install of the harness moves to a target version: it follows the Registry,
+   * Whether Tutti's own install of the harness moves to a target version: it follows the Registry,
    * or the manifest recommends a version of it. The others keep their bundled version and their
    * vendor's updates.
    */
@@ -3015,7 +3015,7 @@ export class AgentManager {
    * the version the user moved to or the one that ran last; for a harness without a target, the
    * bundled version and up. An SDK whose target needs a newer CLI than the user's runs as one
    * without a target, and keeps the one that ran while that is not known. Null for a harness
-   * Kettu never installs.
+   * Tutti never installs.
    */
   private versionChoice(h: Harness): VersionChoice | null {
     const { def } = h
@@ -3055,7 +3055,7 @@ export class AgentManager {
   }
 
   /**
-   * The version of Kettu's own install a start runs: a package, a release archive or a uvx
+   * The version of Tutti's own install a start runs: a package, a release archive or a uvx
    * package; null while the user's own program runs or nothing is installed.
    */
   private ownVersion(h: Harness): string | null {
@@ -3139,9 +3139,9 @@ export class AgentManager {
 
   /**
    * The user's own program of a binary harness that detection named no CLI for: one with an npm
-   * route but no `cli` of its own, such as Kilo Code's, whose updates Kettu reads from npm, or one
+   * route but no `cli` of its own, such as Kilo Code's, whose updates Tutti reads from npm, or one
    * Homebrew installed, whose updates Homebrew tells, or one with a `cli` whose program was picked
-   * in Settings, which runs as it is. It shows as the harness's CLI. Null while Kettu's own install
+   * in Settings, which runs as it is. It shows as the harness's CLI. Null while Tutti's own install
    * runs, since that one updates through the registry, or while none was found. `reported` is the
    * version the running agent named, for when the program was not asked.
    */
@@ -3186,7 +3186,7 @@ export class AgentManager {
 
   /**
    * The user's own program, when the manifest says its version does not work; null when it works,
-   * its version is not known, or Kettu's own install runs instead.
+   * its version is not known, or Tutti's own install runs instead.
    */
   private versionWarning(h: Harness): AgentStatus['versionWarning'] {
     const rule = this.programRule(h)
@@ -3202,7 +3202,7 @@ export class AgentManager {
 
   /**
    * What an earlier run's update check found, so an update shows without the network, and which
-   * version of Kettu's own install runs.
+   * version of Tutti's own install runs.
    */
   restoreUpdates(file: AgentUpdatesFile): void {
     for (const [harnessId, entry] of Object.entries(file.agents) as [
@@ -3249,7 +3249,7 @@ export class AgentManager {
   }
 
   /**
-   * Kettu's own package for it, the user's program, which npm or Homebrew publishes, or Kettu's
+   * Tutti's own package for it, the user's program, which npm or Homebrew publishes, or Tutti's
    * install of a registry release is checked. A binary harness's archive counts only while it
    * runs, since the user's own program keeps its own updates; before detection, it may.
    */
@@ -3260,7 +3260,7 @@ export class AgentManager {
     return this.targeted(h) && (h.detection === null || !!this.release(h))
   }
 
-  /** Kettu's install of the harness's target release that a start runs; null for the others. */
+  /** Tutti's install of the harness's target release that a start runs; null for the others. */
   private release(h: Harness): { version: string; dir: string | null } | null {
     const detection = h.detection
     if (!this.targeted(h) || detection?.state !== 'available') return null
@@ -3303,8 +3303,8 @@ export class AgentManager {
   }
 
   /**
-   * Removes the registry's ACP server Kettu once downloaded to read Google Antigravity's plan
-   * limits, with its session's record, from Kettu's own folder.
+   * Removes the registry's ACP server Tutti once downloaded to read Google Antigravity's plan
+   * limits, with its session's record, from Tutti's own folder.
    */
   async removeAntigravityUsageServer(): Promise<void> {
     const folder = path.join(this.deps.adaptersDir, 'antigravity')
@@ -3379,9 +3379,9 @@ export class AgentManager {
   }
 
   /**
-   * The harnesses the daily check asks about: a vendor's own package of Kettu's without a target
+   * The harnesses the daily check asks about: a vendor's own package of Tutti's without a target
    * whose npm was found, and those whose user's program is installed in a way that tells its newer
-   * versions. The others Kettu installs follow their target.
+   * versions. The others Tutti installs follow their target.
    */
   private checkable(): Harness[] {
     return [...this.harnesses.values()].filter((h) => {
@@ -3459,7 +3459,7 @@ export class AgentManager {
       await this.detectAll()
       if (this.stopped) return { checked: 0, failures: [] }
       const now = Date.now()
-      // Re-detect local CLIs before fetching remote versions so upgrades done outside Kettu are
+      // Re-detect local CLIs before fetching remote versions so upgrades done outside Tutti are
       // reflected instead of comparing against the startup cache.
       if (all) {
         await this.refreshHarnesses([...this.harnesses.values()], true)
@@ -3650,7 +3650,7 @@ export class AgentManager {
   }
 
   /**
-   * Moves each harness Kettu installs to its target from its next start: at once when that version
+   * Moves each harness Tutti installs to its target from its next start: at once when that version
    * is installed, as the one before it is after a withdrawal, else once its automatic update has
    * installed it. A version that failed to start is tried again only once the target moved on
    * from it. The others show what the manifest says of the user's own program.
@@ -3916,7 +3916,7 @@ export class AgentManager {
     )
   }
 
-  /** Whether Kettu's own install of `version` is on disk already, such as the one kept before. */
+  /** Whether Tutti's own install of `version` is on disk already, such as the one kept before. */
   private async hasInstall(h: Harness, version: string): Promise<boolean> {
     const { launch, id } = h.def
     const root = this.deps.adaptersDir
@@ -4309,7 +4309,7 @@ export class AgentManager {
   /**
    * Installs a harness that is missing: the user's own program by one of its routes, or a package
    * harness's pinned adapter now, without starting it. A package harness's vendor route, when one
-   * is picked, installs the user's own program, which then runs in place of Kettu's. Resolves when
+   * is picked, installs the user's own program, which then runs in place of Tutti's. Resolves when
    * done or cancelled.
    */
   async install(agentId: AgentId, method?: AgentInstallMethod['id']): Promise<void> {
@@ -4335,7 +4335,7 @@ export class AgentManager {
   }
 
   /**
-   * What each way of installing the harness brings, for the install window: Kettu's own copy of
+   * What each way of installing the harness brings, for the install window: Tutti's own copy of
    * its npm or uvx package first, then its vendor's routes and the Registry's archive.
    */
   async installOffer(agentId: AgentId): Promise<InstallOffer> {
@@ -4416,7 +4416,7 @@ export class AgentManager {
     return read
   }
 
-  /** Fetches Kettu's copy of a uvx harness into uv's cache and records its version on disk. */
+  /** Fetches Tutti's copy of a uvx harness into uv's cache and records its version on disk. */
   private async installUvx(h: Harness): Promise<void> {
     const { launch } = h.def
     const agent = h.def.name
@@ -4490,7 +4490,7 @@ export class AgentManager {
     )
   }
 
-  /** Installs Kettu's copy of a package harness when the user asks, which a start waits for. */
+  /** Installs Tutti's copy of a package harness when the user asks, which a start waits for. */
   private async installNow(h: Harness): Promise<void> {
     const home = this.home(h)
     const agentId = home.id
@@ -4693,7 +4693,7 @@ export class AgentManager {
 
   /**
    * Whether detection found the harness's program to run: for a package harness, the user's own,
-   * since one without it is available only to install Kettu's.
+   * since one without it is available only to install Tutti's.
    */
   private programRuns(h: Harness): boolean {
     const detection = h.detection
@@ -6665,7 +6665,7 @@ export class AgentManager {
 
   /**
    * The method a `sharesSignIn` agent is signed in with, its own files read again; it may have
-   * changed outside Kettu, in its terminal sign-in or its app.
+   * changed outside Tutti, in its terminal sign-in or its app.
    */
   private async readSignInMethod(slot: Slot): Promise<string | null> {
     return (await this.syncAntigravityIdentity(slot)).method
@@ -6814,7 +6814,7 @@ export class AgentManager {
   }
 
   /**
-   * Google Antigravity's sign-in from what agy showed and the key Kettu holds for it: agy writes
+   * Google Antigravity's sign-in from what agy showed and the key Tutti holds for it: agy writes
    * its auth state file only when an ACP client calls `authenticate`, so a sign-in in its app or
    * terminal leaves none.
    */
@@ -7251,7 +7251,7 @@ export class AgentManager {
 
   /**
    * Runs the agent's report in a hidden session; null when the agent cannot run one. A report
-   * Kettu cannot read is a failed read, whose error never quotes the agent's reply.
+   * Tutti cannot read is a failed read, whose error never quotes the agent's reply.
    */
   private async reportLimits(
     slot: Slot,
@@ -7287,7 +7287,7 @@ export class AgentManager {
     if (usage) return { usage, now }
     // No hidden session ran the report, which `runReport` logged.
     if (!runtime.connection.hiddenSessions) return null
-    log(`${slot.name}: ${report.command} gave no report Kettu can read`)
+    log(`${slot.name}: ${report.command} gave no report Tutti can read`)
     throw new HostError(
       'agent_error',
       t('agent.unreadableLimits', { agent: slot.name, command: report.command }),
@@ -8507,7 +8507,7 @@ export class AgentManager {
     const agentId = slot.id
     if (slot.def.id === 'opencode') return this.refreshProviders(slot, force)
     if (slot.def.id === 'deepseek') {
-      // A model route set up in dsh's own pages tells Kettu nothing.
+      // A model route set up in dsh's own pages tells Tutti nothing.
       if (force && slot.signIn === 'required') await this.checkSignIn(slot)
       return this.refreshBalance(slot, force)
     }
@@ -8745,7 +8745,7 @@ export class AgentManager {
 
   /**
    * Asks a signed-out agent that reports no account whether it still is, in a hidden session: a
-   * sign-in made in its terminal or files, such as Pi's providers, tells Kettu nothing otherwise.
+   * sign-in made in its terminal or files, such as Pi's providers, tells Tutti nothing otherwise.
    */
   private async checkSignIn(slot: Slot): Promise<'verified' | 'unsupported'> {
     await this.detectAll()
@@ -8908,7 +8908,7 @@ export class AgentManager {
   /**
    * Asks DeepSeek for the balance of the sign-in the agent's dsh home holds: an API key's at its
    * API, an account's at its platform. The credential is read for this one request and never kept.
-   * The route is read again here too, since dsh tells Kettu nothing when the user signs in in its
+   * The route is read again here too, since dsh tells Tutti nothing when the user signs in in its
    * own page or a terminal.
    */
   private async readBalance(slot: Slot): Promise<void> {
@@ -9301,7 +9301,7 @@ export class AgentManager {
     await this.hooks.accountChanged(agentId)
   }
 
-  /** Whether Kettu supports explicit local credential cleanup for this slot right now. */
+  /** Whether Tutti supports explicit local credential cleanup for this slot right now. */
   private canClearCredentials(slot: Slot): boolean {
     return slot.credentialExpired && slot.def.id === 'codebuddy' && !signsInWithKeyOnly(slot.id)
   }
@@ -9495,7 +9495,7 @@ export class AgentManager {
   }
 
   /**
-   * The agent's own folder, which Kettu sets in its harness's variable or flag: an added agent's,
+   * The agent's own folder, which Tutti sets in its harness's variable or flag: an added agent's,
    * or one a default agent was given before agents could be added; null at the harness's default.
    */
   private chosenFolder(slot: Slot): string | null {
@@ -9522,7 +9522,7 @@ export class AgentManager {
     return [flag.flag, paths.join(home, flag.under)]
   }
 
-  /** Whether Kettu's MCP server is on for this agent, from the settings. */
+  /** Whether Tutti's MCP server is on for this agent, from the settings. */
   private kettuOn(agentId: AgentId): boolean {
     return !this.deps.settings().mcp.kettu.off.includes(agentId)
   }
@@ -9670,7 +9670,7 @@ export class AgentManager {
   }
 
   /**
-   * Signs in with the key Kettu keeps once it changed: the agent reads it from its environment
+   * Signs in with the key Tutti keeps once it changed: the agent reads it from its environment
    * only when asked to sign in with it. A failure is logged and leaves the sign-in to the user.
    */
   private async signInWithKey(
@@ -10073,7 +10073,7 @@ export class AgentManager {
       authMethods.splice(0, authMethods.length, ...(terminal ? [terminal] : []), ...kept)
     }
     if (slot.def.id === 'qwen' && this.has(agentId)) {
-      // Kettu's own copy runs as node and its script, which stays; only the launch words go.
+      // Tutti's own copy runs as node and its script, which stays; only the launch words go.
       const launched = slot.def.launch.kind === 'package' ? (slot.def.launch.args ?? []) : []
       authMethods.push({
         id: 'qwen-terminal-login',
@@ -10296,7 +10296,7 @@ export class AgentManager {
       state: slot.state,
       // A running process reports the version it started on; once stopped, the binary's current
       // version on disk takes over so external upgrades show without waiting for another start.
-      // Kettu's own install names its release when the program reports no version of its own.
+      // Tutti's own install names its release when the program reports no version of its own.
       version: resolvedVersion,
       // None runs while the user's own program runs in its place.
       package:
@@ -10389,7 +10389,7 @@ export class AgentManager {
       failedVersion: h.failed
         ? { version: h.failed.version, reason: h.failed.reason, runs: this.ownVersion(h) }
         : null,
-      // Skipped when every update on offer was dismissed: Kettu's package's and the CLI's.
+      // Skipped when every update on offer was dismissed: Tutti's package's and the CLI's.
       updateSkipped:
         (!update || sameUpdate(update, h.skipped)) &&
         (!cliVersion || cliVersion === h.cliSkipped) &&
@@ -10474,7 +10474,7 @@ export class AgentManager {
 
   /**
    * When the harness's versions were last checked: npm/Homebrew/HTTP check, or for one running
-   * Kettu's own install with a target, the last read of the Registry's listing or the manifest;
+   * Tutti's own install with a target, the last read of the Registry's listing or the manifest;
    * null for a harness whose own installer updates it without a checkable source.
    */
   private checkedAt(h: Harness): number | null {
@@ -10491,9 +10491,9 @@ export class AgentManager {
     return Math.max(read, programChecked)
   }
 
-  /** How Kettu's own install follows its target, for its page; null for the other harnesses. */
+  /** How Tutti's own install follows its target, for its page; null for the other harnesses. */
   private automaticStatus(h: Harness): AgentStatus['automatic'] {
-    // The user's own program, found in place of Kettu's install, keeps its own updates.
+    // The user's own program, found in place of Tutti's install, keeps its own updates.
     const theirs =
       (h.def.launch.kind === 'binary' && h.detection?.state === 'available' && !this.release(h)) ||
       this.replacesInstall(h)

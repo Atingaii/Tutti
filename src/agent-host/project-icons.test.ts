@@ -157,7 +157,7 @@ describe('ProjectIconCache and repo logo detection', () => {
   let root: string
 
   beforeEach(async () => {
-    root = await mkdtemp(path.join(os.tmpdir(), 'kettu-project-icons-'))
+    root = await mkdtemp(path.join(os.tmpdir(), 'tutti-project-icons-'))
   })
 
   afterEach(async () => {

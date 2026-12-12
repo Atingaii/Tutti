@@ -5,7 +5,7 @@ import { otherHosts, useHostsStore } from '@renderer/stores/hosts'
 import { useSessionsStore } from '@renderer/stores/sessions'
 import { useViewStore } from '@renderer/stores/view'
 
-/** The window's title: Kettu, with the other host the session in front is on before it. */
+/** The window's title: Tutti, with the other host the session in front is on before it. */
 export function windowTitle(): string {
   const { main, settings } = useViewStore.getState()
   if (settings.open || main.kind !== 'session') return productName

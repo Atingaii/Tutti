@@ -78,7 +78,7 @@ export function SessionPlace({
       <HostChip hostId={hostOfPath(projectPath)} />
       <Tooltip>
         <TooltipTrigger
-          render={<span className="ui-as-tray-link kettu-tray-link--project" data-static="" />}
+          render={<span className="ui-as-tray-link tutti-tray-link--project" data-static="" />}
         >
           {worktree ? (
             <Glyph icon={WORKTREE_ICON} size={13} />
@@ -92,7 +92,7 @@ export function SessionPlace({
               folderSize={17}
             />
           )}
-          <span className="kettu-tray-link__text">{label}</span>
+          <span className="tutti-tray-link__text">{label}</span>
         </TooltipTrigger>
         <TooltipContent>
           {worktree ? (
@@ -183,13 +183,13 @@ export function BotChatLevelMenu({
         render={
           <button
             type="button"
-            className="ui-as-tray-link kettu-tray-link--level"
+            className="ui-as-tray-link tutti-tray-link--level"
             aria-label={t('chats.levelTitle')}
           />
         }
       >
         <Glyph icon={Shield01Icon} size={13} />
-        <span className="kettu-tray-link__text">{t(`grants.levels.${level}`)}</span>
+        <span className="tutti-tray-link__text">{t(`grants.levels.${level}`)}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" sideOffset={6} className="w-80">
         <DropdownMenuGroup>

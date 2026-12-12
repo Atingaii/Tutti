@@ -42,7 +42,7 @@ describe('BotStorage sweepTemp 体积配额与热保护', () => {
   let tempDir: string
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(tmpdir(), 'kettu-bot-temp-quota-'))
+    tmpDir = await mkdtemp(path.join(tmpdir(), 'tutti-bot-temp-quota-'))
     storage = new BotStorage(tmpDir, () => {})
     root = await storage.ensureWorkspace(BOT)
     tempDir = path.join(root, 'tmp')

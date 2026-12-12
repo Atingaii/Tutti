@@ -1,4 +1,4 @@
-// A device of the same Kettu account asks to be added, in whatever desktop window is open: to this
+// A device of the same Tutti account asks to be added, in whatever desktop window is open: to this
 // computer's own host, or to another host this computer connects to. Its owner compares the code
 // and adds it or not; the first answer anywhere counts. Requests of one batch from hosts this
 // computer may all use are asked as one, under the batch's combined code. Web clients never approve
@@ -52,8 +52,8 @@ const keyOf = (hostId: string | null, requestId: number): string =>
 
 function answerOn(entry: DiscoveryEntry, add: boolean, name: string): Promise<'gone' | null> {
   const { hostId, requestId } = entry
-  if (hostId === null) return window.kettu.remote.answerDiscovery(requestId, add, name)
-  return window.kettu.hosts.request(hostId, 'remote.answerDiscovery', {
+  if (hostId === null) return window.tutti.remote.answerDiscovery(requestId, add, name)
+  return window.tutti.hosts.request(hostId, 'remote.answerDiscovery', {
     requestId,
     add,
     name,
@@ -136,9 +136,9 @@ export function DiscoveryRequestDialog() {
       toast(t('remote.joined.toast', { name: device.name, host }), action, { duration: 10_000 })
     }
     // Web clients never approve discovery requests; native desktop windows approve both local and remote hosts.
-    const offOwn = isWeb ? () => {} : window.kettu.remote.onDiscovery((event) => take(null, event))
+    const offOwn = isWeb ? () => {} : window.tutti.remote.onDiscovery((event) => take(null, event))
     if (!isWeb) {
-      window.kettu.remote
+      window.tutti.remote
         .pendingDiscovery()
         .then((pending) => {
           if (live && pending) take(null, pending)
@@ -147,7 +147,7 @@ export function DiscoveryRequestDialog() {
     }
     let ownHostName: string | null = null
     if (isWeb) {
-      window.kettu.remote
+      window.tutti.remote
         .status()
         .then((status) => {
           if (!live) return
@@ -155,7 +155,7 @@ export function DiscoveryRequestDialog() {
         })
         .catch(() => {})
     }
-    const offJoined = window.kettu.remote.onDeviceJoined(({ device }) =>
+    const offJoined = window.tutti.remote.onDeviceJoined(({ device }) =>
       joined(null, device, ownHostName ?? ''),
     )
     const offHosts = isWeb
@@ -164,7 +164,7 @@ export function DiscoveryRequestDialog() {
           discovery: take,
           joined: (hostId, { device }) => joined(hostId, device, hostNamed(hostId) ?? ''),
           opened: (hostId) => {
-            window.kettu.hosts
+            window.tutti.hosts
               .request(hostId, 'remote.pendingDiscovery', undefined)
               .then((pending) => {
                 if (live && pending) take(hostId, pending as DiscoveryRequestEvent)
@@ -326,7 +326,7 @@ function DiscoveryConfirm({
         {body}
       </SettingsDialogHeader>
       <SettingsDialogBody>
-        <div className="k-inset kettu-sd__row kettu-sd__device">
+        <div className="k-inset tutti-sd__row tutti-sd__device">
           <DeviceTile large icon={<DeviceIcon device={device} />} />
           <span className="ui-sg-label">
             <b className="k-name">{device.name}</b>
@@ -337,9 +337,9 @@ function DiscoveryConfirm({
             </small>
           </span>
         </div>
-        <div className="kettu-sd__stack kettu-sd__compare">
+        <div className="tutti-sd__stack tutti-sd__compare">
           <PairCode code={code} />
-          <p className="kettu-sd__hint">
+          <p className="tutti-sd__hint">
             {group
               ? t('remote.discovery.groupCheck', { name: device.name })
               : t('remote.discovery.check', { name: device.name })}
@@ -350,7 +350,7 @@ function DiscoveryConfirm({
           htmlFor="discovery-name"
           hint={
             error ? (
-              <span role="alert" className="kettu-sd__error">
+              <span role="alert" className="tutti-sd__error">
                 {error}
               </span>
             ) : (
@@ -374,7 +374,7 @@ function DiscoveryConfirm({
         start={
           (approved || answering) && !confirmed ? (
             // Owner approved first: wait until the device confirms the verification code.
-            <span role="status" className="kettu-sd__status">
+            <span role="status" className="tutti-sd__status">
               <LoadingDots decorative className="size-3" />
               {t('remote.discovery.waiting', { name: device.name })}
             </span>

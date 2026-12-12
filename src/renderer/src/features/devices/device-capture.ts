@@ -31,14 +31,14 @@ export function canRecord(): boolean {
 }
 
 async function keep(device: DeviceInfo, kind: DeviceCaptureKind, data: ArrayBuffer): Promise<void> {
-  const path = await window.kettu.devices.saveCapture(device.name, kind, data)
+  const path = await window.tutti.devices.saveCapture(device.name, kind, data)
   const what = kind === 'png' ? 'capture.screenshotSaved' : 'capture.recordingSaved'
   toast(
     i18n.t(`devices:${what}`),
     path
       ? {
           label: i18n.t('devices:capture.show'),
-          onClick: () => void window.kettu.shell.showItem(path),
+          onClick: () => void window.tutti.shell.showItem(path),
         }
       : undefined,
   )
@@ -46,7 +46,7 @@ async function keep(device: DeviceInfo, kind: DeviceCaptureKind, data: ArrayBuff
 
 export async function saveScreenshot(device: DeviceInfo, sessionId: string): Promise<void> {
   try {
-    const { png } = await window.kettu.devices.request('devices.screenshot', {
+    const { png } = await window.tutti.devices.request('devices.screenshot', {
       deviceId: device.id,
       sessionId,
     })

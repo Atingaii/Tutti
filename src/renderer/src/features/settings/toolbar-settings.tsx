@@ -335,7 +335,7 @@ function ToolbarPreview({
     const side = root.querySelector<HTMLElement>('.k-tb-preview__side')
     const tools = root.querySelector<HTMLElement>('.ui-as-corner__tools')
     const head = root.querySelector<HTMLElement>('.k-tb-preview__head')
-    const acts = head?.querySelector<HTMLElement>('.kettu-side-head-actions') ?? null
+    const acts = head?.querySelector<HTMLElement>('.tutti-side-head-actions') ?? null
     if (!side || !tools || !head) return
 
     const leftIds = leftKey ? (leftKey.split(',') as ToolbarItem[]) : []
@@ -461,7 +461,7 @@ function ToolbarPreview({
           </span>
         </div>
         <div className="k-tb-preview__head">
-          <div className="kettu-side-head-actions">
+          <div className="tutti-side-head-actions">
             {folded.length > 0 && (
               <span data-toolbar-more="" className="ui-as-icon-btn relative">
                 <Icon icon={MoreHorizontalIcon} size={16} />

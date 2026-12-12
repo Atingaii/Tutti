@@ -1,4 +1,4 @@
-// Renderer Zustand store for Kettu Bots: the Bots of this computer and of every host it connects
+// Renderer Zustand store for Tutti Bots: the Bots of this computer and of every host it connects
 // to, each kept with its home host, their work ledger, target host snapshots, the plugin Bot
 // channels of this computer and of the hosts Bots live on, custom avatar cache, and bots.* RPC
 // wrappers.
@@ -355,7 +355,7 @@ interface BotsStore {
   copyAsMySession(sessionId: string, botId?: string | null): Promise<SessionSummary>
   configureChannel(channelKey: string, config: Partial<BotChannelConfig>): Promise<BotChannelView>
   bindChannel(botId: string, channelKey: string, binding: BotChannelBindingPatch): Promise<BotView>
-  /** Sends a group reply kept for the owner, with their own copy when given, or keeps it in Kettu. */
+  /** Sends a group reply kept for the owner, with their own copy when given, or keeps it in Tutti. */
   answerChannelReply(
     botId: string,
     replyId: string,
@@ -737,7 +737,7 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
     try {
       const res = await hostAt(home, 'bots.listTargets', undefined)
       // Lazy-load `./hosts` so importing `stores/bots` in Node unit tests does not pull in
-      // `@renderer/lib/platform` (which reads `window.kettu.platform` at module load).
+      // `@renderer/lib/platform` (which reads `window.tutti.platform` at module load).
       const { resolveHostLabel } = await import('./hosts')
       const targets = res.targets.map((target) => ({
         ...target,
@@ -799,7 +799,7 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
 
   async exportBot(botId) {
     const { fileName, bytes } = await host('bots.export', { botId })
-    const saved = await window.kettu.dialogs.exportBot(fileName, bytes)
+    const saved = await window.tutti.dialogs.exportBot(fileName, bytes)
     return saved !== false
   },
 

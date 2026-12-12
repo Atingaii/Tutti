@@ -49,7 +49,7 @@ export function mainRelayOrigin(relayNodes?: ClientRelayNodes | null): string | 
 }
 
 /**
- * The relays configured for a non-SSH host, whether it is online or offline: the Kettu relay,
+ * The relays configured for a non-SSH host, whether it is online or offline: the Tutti relay,
  * the owner's own relay, both alongside each other, or none (direct only).
  */
 export function configuredRelay(
@@ -161,7 +161,7 @@ export function hostRouteBadge(
   }
 }
 
-/** Whether a non-SSH host has both official Kettu relay and self-hosted own relay configured. */
+/** Whether a non-SSH host has both official Tutti relay and self-hosted own relay configured. */
 export function hostHasDualRelay(
   host: Pick<HostStatus, 'ssh' | 'relay' | 'connection'>,
   mainRelayUrl?: string | null,
@@ -177,7 +177,7 @@ export function hostRelayRouteLabel(t: TFunction<'settings'>, route: HostRelayRo
 
 const SEP = ' \u00b7 '
 
-/** Whether a remote host's reported Kettu/daemon version is strictly older than this computer's. */
+/** Whether a remote host's reported Tutti daemon version is strictly older than this computer's. */
 export function isOlderHostVersion(
   hostVersion: string | null | undefined,
   selfVersion: string | null | undefined,
@@ -188,7 +188,7 @@ export function isOlderHostVersion(
   return compareVersions(remote, local) < 0
 }
 
-/** Formatted Kettu version string for a host, or null when no version is known. */
+/** Formatted Tutti version string for a host, or null when no version is known. */
 export function hostVersionText(
   t: TFunction<'settings'>,
   version: string | null | undefined,
@@ -277,7 +277,7 @@ export function connectionText(
       return t('hosts.state.connecting')
     case 'offline':
       // Every relay saying the host is not signed in is as offline as no answer at all, and so
-      // is any relay reason while this computer keeps off Kettu's cloud.
+      // is any relay reason while this computer keeps off Tutti's cloud.
       if (connection.relay && connection.relay !== 'host_offline' && !cloudOff()) {
         return t(`hosts.state.relay.${connection.relay}`)
       }
@@ -303,7 +303,7 @@ export async function changeHost(
   }
 }
 
-/** The line under the host's name: its system, Kettu's version, and the page's address. */
+/** The line under the host's name: its system, Tutti's version, and the page's address. */
 export function webHostLine(t: TFunction<'settings'>, host: WebHost): string {
   return [
     host.platform && platformName(host.platform),

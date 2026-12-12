@@ -100,7 +100,7 @@ function meta(row: Row): CookieMeta {
   }
 }
 
-// Cookies of a container or a partition belong to that context alone, which Kettu has none of.
+// Cookies of a container or a partition belong to that context alone, which Tutti has none of.
 const SELECT = `SELECT host, name, value, path, expiry, isSecure, isHttpOnly, sameSite, lastAccessed
   FROM moz_cookies WHERE originAttributes = ''`
 

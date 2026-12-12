@@ -51,7 +51,7 @@ function assistantEntry(id: string, parentId: string | null, text: string, ts: s
 
 describe('parsePiSessionJsonl and readPiSessionEntries', () => {
   it('parses multi-branch Pi JSONL files, skipping headers and malformed lines', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-pi-branches-'))
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-pi-branches-'))
     dirs.push(dir)
     const file = path.join(dir, 'session.jsonl')
     const lines = [

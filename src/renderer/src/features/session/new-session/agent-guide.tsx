@@ -57,17 +57,17 @@ export function AgentGuide({ statuses, bare }: { statuses: AgentStatus[]; bare?:
   return (
     <section className="kettu-guide" aria-label={t('newSession.guide.title')}>
       {!bare && (
-        <header className="kettu-guide__head">
+        <header className="tutti-guide__head">
           <b>{t('newSession.guide.title')}</b>
           <span>{t('newSession.guide.hint')}</span>
         </header>
       )}
-      <ul className="kettu-guide__rows">
+      <ul className="tutti-guide__rows">
         {statuses.map((status) => (
           <GuideRow key={status.id} status={status} />
         ))}
       </ul>
-      <footer className="kettu-guide__foot">
+      <footer className="tutti-guide__foot">
         <Button variant="ghost" size="sm" disabled={detecting} onClick={() => void redetect()}>
           <Icon icon={RefreshIcon} size={14} />
           {t('newSession.guide.redetect')}
@@ -101,11 +101,11 @@ function GuideRow({ status }: { status: AgentStatus }) {
   }
 
   return (
-    <li className="kettu-guide__row">
-      <span className="kettu-guide__tile">
+    <li className="tutti-guide__row">
+      <span className="tutti-guide__tile">
         <AgentTile agent={status.id} size={20} />
       </span>
-      <span className="kettu-guide__name">
+      <span className="tutti-guide__name">
         <b>{status.harnessName}</b>
         <small data-error={reason ? '' : undefined} title={reason ?? undefined}>
           {reason ??
@@ -118,7 +118,7 @@ function GuideRow({ status }: { status: AgentStatus }) {
         </small>
       </span>
       {running ? (
-        <span className="kettu-guide__busy">
+        <span className="tutti-guide__busy">
           <RingSpinner />
           {ts(task?.kind === 'update' ? 'agents.update.updating' : 'agents.install.installing')}
         </span>
@@ -127,7 +127,7 @@ function GuideRow({ status }: { status: AgentStatus }) {
           {ts(reason ? 'agents.update.failed' : 'agents.update.button')}
         </Button>
       ) : hasProgram(status) ? (
-        <span className="kettu-guide__busy">{t('newSession.guide.found')}</span>
+        <span className="tutti-guide__busy">{t('newSession.guide.found')}</span>
       ) : (
         <Button variant="outline" size="xs" onClick={install}>
           {reason ? ts('agents.install.failed') : ts('agents.install.button')}

@@ -9,7 +9,7 @@ let dir: string
 const stores: ProjectHooksAnswers[] = []
 
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(tmpdir(), 'kettu-project-hooks-'))
+  dir = await mkdtemp(path.join(tmpdir(), 'tutti-project-hooks-'))
 })
 
 afterEach(async () => {

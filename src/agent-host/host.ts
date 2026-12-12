@@ -59,7 +59,7 @@ import {
 import type { PluginSyncBackendCall } from '@shared/plugin-sync'
 import { PLUGIN_THEMES_FILE } from '@shared/plugin-themes'
 import type { AgentToPluginHost, PluginDeadline } from '@shared/plugin-host'
-import { pluginText, type InstalledKettuPlugin } from '@shared/plugins'
+import { pluginText, type InstalledTuttiPlugin } from '@shared/plugins'
 import { toolId, type CatalogPlugin } from '@shared/settings-catalog'
 import { writeReport } from '@shared/log/report-bundle'
 import { parseReportRequest } from '@shared/report'
@@ -521,7 +521,7 @@ function fromDevice(device: PortDevice | null): FromDevice | undefined {
   return device ? { id: device.id, name: device.name } : undefined
 }
 
-/** The user's own writes to Kettu's memory, from Settings, name no agent or session. */
+/** The user's own writes to Tutti's memory, from Settings, name no agent or session. */
 const BY_USER: MemorySource = { agentId: null, sessionId: null }
 
 const MEMORY_ERRORS: Record<MemoryErrorCode, PortErrorCode> = {
@@ -544,7 +544,7 @@ const PLUGIN_REMOTE_TIMEOUT_MS = 30_000
 /** 插件流式文件发送（`remote.inbox.send`）调用超时（毫秒）。 */
 const PLUGIN_REMOTE_INBOX_SEND_TIMEOUT_MS = 120_000
 
-/** The address of Kettu's connector service, which development may point elsewhere. */
+/** The address of Tutti's connector service, which development may point elsewhere. */
 function connectorUrl(): string {
   return (
     process.env.KETTU_CONNECTORS_URL?.trim().replace(/\/+$/, '') || 'https://connectors.kettu.sh'
@@ -641,7 +641,7 @@ export interface HostOptions {
   harnessesDir?: string
   /** Reads a session's prompt cache lifetime; Claude Code's transcripts by default. */
   cacheTtl?: CacheTtlReader
-  /** Reads Claude Code sessions run outside Kettu; tests pass their own. */
+  /** Reads Claude Code sessions run outside Tutti; tests pass their own. */
   outside?: OutsideReader
   /** The desktop app's computer use; the daemon has none. */
   computer?: ComputerHostOptions | null
@@ -649,9 +649,9 @@ export interface HostOptions {
   revealPath?: (targetPath: string, isDirectory: boolean) => Promise<boolean>
   /** 可选：测试或宿主注入的系统默认浏览器打开回调；默认经 `host:open-browser` 发往主进程。 */
   openBrowser?: (url: string) => Promise<boolean>
-  /** What the host's requests to Kettu's download service say they are: the app or the daemon. */
+  /** What the host's requests to Tutti's download service say they are: the app or the daemon. */
   userAgent?: string
-  /** Initial active Kettu account id for artifact ownership and isolation; null when signed out. */
+  /** Initial active Tutti account id for artifact ownership and isolation; null when signed out. */
   accountId?: string | null
   /** Whether the parent process answers `host:resolve-proxy` for OS system proxy lookups. */
   canResolveSystemProxy?: boolean
@@ -669,7 +669,7 @@ export interface HostOptions {
 export interface ComputerHostOptions {
   /** The `cua-driver` program in the app's resources, which may be missing in a checkout. */
   driverPath: string
-  /** Kettu's own process and app ids, which computer use never touches. */
+  /** Tutti's own process and app ids, which computer use never touches. */
   selfPid: number
   selfIds: string[]
 }
@@ -680,7 +680,7 @@ async function isDirectory(folder: string): Promise<boolean> {
 }
 
 /**
- * Kettu used to install harness packages beside its own data, where uninstalling the app could
+ * Tutti used to install harness packages beside its own data, where uninstalling the app could
  * take them along. Moves that folder to the user's home once; a folder on another volume is
  * copied instead.
  */
@@ -782,13 +782,13 @@ export class AgentHost {
   readonly attachments: Attachments
   /** Every session's thread, read a page at a time, in a worker of its own. */
   readonly threads: ThreadStore | null
-  /** Kettu's record and the agents' logs, in a worker of its own. */
+  /** Tutti's record and the agents' logs, in a worker of its own. */
   readonly usage: UsageManager
   /** Every project's artifacts, kept in the thread database and the data folder. */
   readonly artifacts: ArtifactStore
   /** The `kettu` MCP server, through which the sessions' agents reach the artifacts. */
   readonly artifactService: ArtifactService
-  /** Kettu's memory of the user and of each project, which every session is handed. */
+  /** Tutti's memory of the user and of each project, which every session is handed. */
   readonly memory: MemoryService
   /** The artifacts' own data, which their pages and the agents read and write. */
   private readonly artifactData: ArtifactData
@@ -862,7 +862,7 @@ export class AgentHost {
   /** The values of the Marketplace servers' inputs from main, held only in memory. */
   private marketKeys: MarketKeys = new Map()
   /**
-   * Servers of a folder's own files the user let start, which Kettu runs as it does the library's,
+   * Servers of a folder's own files the user let start, which Tutti runs as it does the library's,
    * by id, with the values their files give; kept in memory only, and read again at each attach.
    */
   private readonly projectServers = new Map<string, MarketServer>()
@@ -909,9 +909,9 @@ export class AgentHost {
   private nextBotChannelSecretCall = 1
   private readonly providerKeyCalls = new Map<number, (error: string | null) => void>()
   private nextProviderKeyCall = 1
-  /** The Kettu account signed in on this host, null for none; webhook entries need one. */
+  /** The Tutti account signed in on this host, null for none; webhook entries need one. */
   private accountId: string | null = null
-  /** Brings the calls to the Bots' webhook entries from Kettu's connector service. */
+  /** Brings the calls to the Bots' webhook entries from Tutti's connector service. */
   private readonly webhookConnector: WebhookConnector
   private webhookRoute: HostSettings['webhookRoute'] = undefined
   private webhookHost: Promise<string> | null = null
@@ -932,23 +932,23 @@ export class AgentHost {
   private mcpCommand: string | null = null
   /** The sign-ins sent to main that no push has carried back yet, by server id. */
   private readonly unkept = new Map<string, { state: string | null; pushes: number }>()
-  /** The plugins Claude Code and Codex agents have of their own, which Kettu only lists. */
+  /** The plugins Claude Code and Codex agents have of their own, which Tutti only lists. */
   private readonly ownPlugins: OwnPluginsService
-  /** The skills catalog, the skills Kettu keeps, and what each agent gets of them. */
+  /** The skills catalog, the skills Tutti keeps, and what each agent gets of them. */
   private readonly marketSkills: MarketSkillsService
   /** E2EE 云同步在 agent-host 侧的 5 域读写桥接协调器。 */
   private readonly syncBridge: AgentHostSyncBridge
   /** 按 Agent 可选开启的终端 CLI Skills 目录受管软链同步服务。 */
   private readonly skillTerminal: SkillTerminalService
-  /** The Kettu Marketplace's listings and the downloads of their files. */
+  /** The Tutti Marketplace's listings and the downloads of their files. */
   private readonly marketCommunity: MarketCommunityService
   private readonly marketBundles: MarketBundlesService
   private readonly plugins: PluginsService
-  /** Kettu's own slash commands: the plugins' and the user's own. */
+  /** Tutti's own slash commands: the plugins' and the user's own. */
   private readonly commands: CommandsService
-  /** Kettu's own roles: the plugins' and the user's own. */
+  /** Tutti's own roles: the plugins' and the user's own. */
   private readonly roles: RolesService
-  /** The host's Kettu account from main, while signed in with Kettu's services on. */
+  /** The host's Tutti account from main, while signed in with Tutti's services on. */
   private marketAccount: MarketAccount | null = null
   /** Marketplace API calls awaiting main's answer. */
   private readonly marketCalls = new Map<number, (answer: MarketCallAnswer) => void>()
@@ -989,10 +989,10 @@ export class AgentHost {
   /** Settings calls awaiting main's or the daemon's answer. */
   private readonly settingsCalls = new Map<number, (answer: SettingsCallAnswer) => void>()
   private nextSettingsCall = 1
-  /** The settings tools of Kettu's MCP service. */
+  /** The settings tools of Tutti's MCP service. */
   private readonly settingsTools: SettingsTools
   private readonly routineTools: RoutineTools
-  /** The MCP library tools of Kettu's MCP service. */
+  /** The MCP library tools of Tutti's MCP service. */
   private readonly mcpTools: McpTools
   /** Long-lived cross-computer Bot coordinator and MCP tool group. */
   readonly bots: BotManager
@@ -1024,7 +1024,7 @@ export class AgentHost {
   private sshSecrets: SshSecretsPush = { byId: {}, plainText: false }
   /** What was put off or refused, to publish later. */
   private readonly publishDrafts: PublishDrafts
-  /** The Marketplace tools of Kettu's MCP service. */
+  /** The Marketplace tools of Tutti's MCP service. */
   private readonly marketTools: MarketTools
   private readonly pluginConverter: PluginConverter
   /** What each plugin's script keeps for itself, in its own folder. */
@@ -1041,7 +1041,7 @@ export class AgentHost {
   /** The same two for bodies read as bytes: link card images and `network.download`. */
   private readonly pluginBinaryTransport: BinaryHttpTransport
   private readonly pluginCustomBinaryTransport: BinaryHttpTransport
-  /** What plugins downloaded with `network.download`, until they hand it to Kettu. */
+  /** What plugins downloaded with `network.download`, until they hand it to Tutti. */
   private readonly pluginFiles = new PluginFiles()
   /** Safe image validator/proxy shared by plugin link cards and default web link previews. */
   private readonly cardImages: CardImageProxy
@@ -1153,7 +1153,7 @@ export class AgentHost {
     hookReply: (pluginId: string, name: string, payload: unknown, deadline?: PluginDeadline) =>
       this.pluginHost.hookReply(pluginId, name, payload, deadline),
   }
-  /** The tools of the plugins that are on, which Kettu's MCP service lists. */
+  /** The tools of the plugins that are on, which Tutti's MCP service lists. */
   private readonly pluginTools = new PluginTools({
     installed: () => this.plugins.tools(),
     agentOf: (sessionId) => this.sessions.sessionAgent(sessionId),
@@ -1176,14 +1176,14 @@ export class AgentHost {
   private lastPluginTools = ''
   private pluginSecretsLoaded = false
   private readonly pendingPluginSecrets = new Map<string, number>()
-  /** Kettu's own events as the plugins that name them hear of them. */
+  /** Tutti's own events as the plugins that name them hear of them. */
   private readonly pluginHooks = new PluginHooks({
     client: this.pluginHost,
     refs: this.pluginRefs,
     title: (pluginId) => this.plugins.titleOf(pluginId),
     log: (level, message) => writeLog(level, 'plugins', message),
   })
-  /** Kettu's notices as the channels of plugins hear of them, and the answers relayed from there. */
+  /** Tutti's notices as the channels of plugins hear of them, and the answers relayed from there. */
   private readonly pluginChannels = new PluginChannels({
     routes: () => this.plugins.channelRoutes(),
     deliver: (pluginId, channel, notice) =>
@@ -2564,7 +2564,7 @@ export class AgentHost {
     })
     this.system = new SystemReader({
       platform,
-      // The volumes that hold a project, the worktrees or Kettu's data.
+      // The volumes that hold a project, the worktrees or Tutti's data.
       folders: () => [
         options.userDataPath,
         ...this.projects.paths(),
@@ -2645,7 +2645,7 @@ export class AgentHost {
         this.hub.broadcast({ type: 'projectConfig.consentsChanged', ...change }),
       folderDeclared: async (cwd, agentId) => {
         // Grok loads a repository's own servers only where the user trusts it in Grok, by its
-        // root. Kettu never grants that trust, which Grok would keep for good, so it runs the ones
+        // root. Tutti never grants that trust, which Grok would keep for good, so it runs the ones
         // the user allows, and none Grok starts itself in a repository the user trusted.
         const grokDeclared = async (agent: AgentId, folder: string): Promise<FolderDeclared> => {
           const root = (await projectRoots(folder, platform))[0] ?? folder
@@ -2694,7 +2694,7 @@ export class AgentHost {
         const harness = harnessOf(agentId)
         if (harness === 'grok') return grokDeclared(agentId, cwd)
         if (harness === 'gemini') {
-          // Its own folder trust holds the folder; Kettu only keeps its `.env` from where it is
+          // Its own folder trust holds the folder; Tutti only keeps its `.env` from where it is
           // not trusted.
           const variable = (name: string) => this.env.get(name, agentId)
           const gemini = path.join(home, '.gemini')
@@ -2717,7 +2717,7 @@ export class AgentHost {
             ownTrust,
           }
         }
-        // The other harnesses start what their own files declare, so Kettu running them too
+        // The other harnesses start what their own files declare, so Tutti running them too
         // would start them twice.
         if (!FOLDER_HELD_HARNESSES.has(harness)) {
           return {
@@ -2751,7 +2751,7 @@ export class AgentHost {
           harnessDigests: servers
             .filter((server) => server.files.some((file) => relative.has(file)))
             .map((server) => server.digest),
-          // OpenCode and Kilo Code have no way to turn one of a folder's servers off that Kettu
+          // OpenCode and Kilo Code have no way to turn one of a folder's servers off that Tutti
           // checked.
           turnsOff: harness !== 'opencode' && harness !== 'kilo',
         }
@@ -4713,7 +4713,7 @@ export class AgentHost {
     if (gone.length > 0) await this.sessions.agentsRemoved(gone)
   }
 
-  /** `host:market-account`: the Kettu account the Marketplace tools publish with, or none. */
+  /** `host:market-account`: the Tutti account the Marketplace tools publish with, or none. */
   setMarketAccount(account: unknown): void {
     const value = account as Record<string, unknown> | null
     const before = this.marketAccount
@@ -4752,7 +4752,7 @@ export class AgentHost {
     }
   }
 
-  /** `host:account`: updates the active Kettu account scoping artifact ownership and isolation. */
+  /** `host:account`: updates the active Tutti account scoping artifact ownership and isolation. */
   setAccount(accountId: string | null): void {
     this.artifacts.setAccount(accountId)
     if (accountId === this.accountId) return
@@ -4763,7 +4763,7 @@ export class AgentHost {
     })
   }
 
-  /** `host:artifact-claim-owner`: binds Kettu account ownership onto an unowned local artifact. */
+  /** `host:artifact-claim-owner`: binds Tutti account ownership onto an unowned local artifact. */
   claimArtifactOwner(id: string, accountId: string): void {
     void this.artifacts.claimOwner(id, accountId).catch((error: unknown) => {
       this.diagnostics.log(
@@ -4774,7 +4774,7 @@ export class AgentHost {
   }
 
   /**
-   * A feature that decides Kettu's own skills and guide was turned on or off: Claude Code's
+   * A feature that decides Tutti's own skills and guide was turned on or off: Claude Code's
    * plugins follow, and the prepared sessions, which started with the old ones, are replaced.
    */
   private async ownSkillsChanged(): Promise<void> {
@@ -4783,7 +4783,7 @@ export class AgentHost {
   }
 
   /**
-   * The Marketplace entry a workflow names a tool by, as its card shows it: a Kettu Marketplace
+   * The Marketplace entry a workflow names a tool by, as its card shows it: a Tutti Marketplace
    * listing, an MCP Registry server or a skill of the catalog; null when there is none.
    */
   private async marketTool(kind: 'mcp' | 'skill', ref: string): Promise<SuggestedTool | null> {
@@ -4842,7 +4842,7 @@ export class AgentHost {
 
   /**
    * Installs a tool a workflow card's Start names, for every agent as the Marketplace installs by
-   * default, or turns on the one Kettu keeps off. The change is an edit of the list its owner
+   * default, or turns on the one Tutti keeps off. The change is an edit of the list its owner
    * holds, so it never writes over another install made meanwhile.
    */
   private async installMarketTool(tool: SuggestedTool): Promise<void> {
@@ -5182,7 +5182,7 @@ export class AgentHost {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         if (!this.fileAccessReopenCalls.delete(callId)) return
-        resolve({ ok: false, error: 'Timed out waiting to reopen Kettu' })
+        resolve({ ok: false, error: 'Timed out waiting to reopen Tutti' })
       }, 10_000)
       timer.unref?.()
       this.fileAccessReopenCalls.set(callId, (res) => {
@@ -5262,7 +5262,7 @@ export class AgentHost {
         account && account.kind !== 'none'
           ? [account.label, account.email].filter(Boolean).join(' · ') || null
           : null
-      // Only whether a key is set; its value stays where Kettu keeps it.
+      // Only whether a key is set; its value stays where Tutti keeps it.
       facts[`agents.api-key:${status.id}`] = status.apiKey ? status.apiKey.set : null
       if (takesStartMode(status.id)) {
         const option = this.agentOptions
@@ -5441,7 +5441,7 @@ export class AgentHost {
     return entries.map(({ server }) => server.id)
   }
 
-  /** A takeover call, its failures told apart: a file that changed, or one Kettu cannot write. */
+  /** A takeover call, its failures told apart: a file that changed, or one Tutti cannot write. */
   private async mcpTerminalCall<T>(run: () => Promise<T>): Promise<T> {
     try {
       return await run()
@@ -5698,7 +5698,7 @@ export class AgentHost {
     await Promise.allSettled(tasks)
   }
 
-  /** 汇总对外开放 Kettu MCP 的当前状态与连接配置，供界面与 CLI 展示。 */
+  /** 汇总对外开放 Tutti MCP 的当前状态与连接配置，供界面与 CLI 展示。 */
   private async externalMcpStatus(): Promise<ExternalMcpStatus> {
     await this.externalMcpSyncChain
     const config = resolveExternalMcpSettings(this.settings.mcp.kettu.external)
@@ -6224,7 +6224,7 @@ export class AgentHost {
     if (handed.how === 'agent') {
       throw new HostError(
         'conflict',
-        'The agent runs this server itself, so Kettu cannot change it',
+        'The agent runs this server itself, so Tutti cannot change it',
       )
     }
     if (action === 'reconnect') return this.mcpRouter.reconnect(sessionId, serverId)
@@ -6301,7 +6301,7 @@ export class AgentHost {
   }
 
   /**
-   * The skills and servers from the Kettu Marketplace that the settings now keep, or keep at
+   * The skills and servers from the Tutti Marketplace that the settings now keep, or keep at
    * another version, are counted once each as an install or an update.
    */
   private countCommunity(
@@ -6439,7 +6439,7 @@ export class AgentHost {
     pluginId: string,
     key: string,
     value: string | null,
-  ): Promise<InstalledKettuPlugin> {
+  ): Promise<InstalledTuttiPlugin> {
     if (!this.plugins.declaresSecret(pluginId, key)) {
       throw new HostError('invalid_params', t('plugins.noSecret', { key }))
     }
@@ -6836,7 +6836,7 @@ export class AgentHost {
   }
 
   /**
-   * The agent Kettu asks on its own account about `project`, null for No project: the agent new
+   * The agent Tutti asks on its own account about `project`, null for No project: the agent new
    * sessions start with, else the one its latest session used; null when it is gone or off.
    */
   private preferredAgent(project: string | null): AgentId | null {
@@ -7478,7 +7478,7 @@ export class AgentHost {
 
   /** `host:browser-origin-ask`: main's page waits for a new origin, which the thread shows. */
   browserOriginAsked(requestId: number, sessionId: string, origin: string): void {
-    // 外部 MCP 没有 Kettu 会话线程承载域名审批卡，立即拒绝未预授权的外部站点，避免卡死超时。
+    // 外部 MCP 没有 Tutti 会话线程承载域名审批卡，立即拒绝未预授权的外部站点，避免卡死超时。
     if (isExternalStarter(sessionId)) {
       this.options.send({
         type: 'host:browser-origin-decide',
@@ -7825,13 +7825,13 @@ export class AgentHost {
     this.browserCalls.clear()
     for (const resolve of this.deviceCalls.values()) {
       resolve({
-        error: { code: 'unavailable', message: 'Kettu stopped before the device answered.' },
+        error: { code: 'unavailable', message: 'Tutti stopped before the device answered.' },
       })
     }
     this.deviceCalls.clear()
     for (const resolve of this.terminalCalls.values()) {
       resolve({
-        error: { code: 'unavailable', message: 'Kettu stopped before the terminal answered.' },
+        error: { code: 'unavailable', message: 'Tutti stopped before the terminal answered.' },
       })
     }
     this.terminalCalls.clear()
@@ -7839,7 +7839,7 @@ export class AgentHost {
       resolve({
         ok: false,
         code: 'offline',
-        message: 'Kettu stopped before the remote host answered.',
+        message: 'Tutti stopped before the remote host answered.',
       })
     }
     this.botRemoteCalls.clear()
@@ -7847,7 +7847,7 @@ export class AgentHost {
       resolve({
         ok: false,
         code: 'offline',
-        message: 'Kettu stopped before the remote host answered.',
+        message: 'Tutti stopped before the remote host answered.',
       })
     }
     this.hostBridgeCalls.clear()
@@ -7855,19 +7855,19 @@ export class AgentHost {
       resolve({
         ok: false,
         code: 'unavailable',
-        message: 'Kettu stopped before the remote host answered.',
+        message: 'Tutti stopped before the remote host answered.',
       })
     }
     this.pluginRemoteCalls.clear()
     for (const resolve of this.marketCalls.values()) {
       resolve({
-        error: { code: 'network', status: null, message: 'Kettu stopped before it answered.' },
+        error: { code: 'network', status: null, message: 'Tutti stopped before it answered.' },
       })
     }
     this.marketCalls.clear()
     for (const resolve of this.mcpInstallCalls.values()) resolve('The host stopped.')
     this.mcpInstallCalls.clear()
-    for (const resolve of this.trashCalls.values()) resolve('Kettu stopped before it answered.')
+    for (const resolve of this.trashCalls.values()) resolve('Tutti stopped before it answered.')
     this.trashCalls.clear()
     for (const resolve of this.revealCalls.values()) resolve(false)
     this.revealCalls.clear()
@@ -7886,16 +7886,16 @@ export class AgentHost {
     for (const resolve of this.proxyCalls.values()) resolve(null)
     this.proxyCalls.clear()
     for (const resolve of this.pluginSecretCalls.values())
-      resolve('Kettu stopped before it answered.')
+      resolve('Tutti stopped before it answered.')
     this.pluginSecretCalls.clear()
     for (const resolve of this.botChannelSecretCalls.values())
-      resolve('Kettu stopped before it answered.')
+      resolve('Tutti stopped before it answered.')
     this.botChannelSecretCalls.clear()
     for (const resolve of this.botWebhookSecretCalls.values())
-      resolve('Kettu stopped before it answered.')
+      resolve('Tutti stopped before it answered.')
     this.botWebhookSecretCalls.clear()
     for (const resolve of this.providerKeyCalls.values())
-      resolve('Kettu stopped before it answered.')
+      resolve('Tutti stopped before it answered.')
     this.providerKeyCalls.clear()
   }
 
@@ -8104,14 +8104,14 @@ export class AgentHost {
     return run(canonical)
   }
 
-  /** For Settings › MCP servers: Kettu's own server and where each agent keeps its own. */
+  /** For Settings › MCP servers: Tutti's own server and where each agent keeps its own. */
   private async mcpStatus(): Promise<McpStatus> {
     const service = this.artifactService
     return {
       servers: [
         {
           name: SERVICE_NAME,
-          title: 'Kettu',
+          title: 'Tutti',
           builtIn: true,
           running: service.listeningPort !== null,
           error: service.error,

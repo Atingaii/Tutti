@@ -153,7 +153,7 @@ async function setup(
   given: readonly MarketServer[] = servers,
   tools?: ToolChanges,
 ) {
-  const dir = await mkdtemp(path.join(tmpdir(), 'kettu-router-'))
+  const dir = await mkdtemp(path.join(tmpdir(), 'tutti-router-'))
   closers.push(() => rm(dir, { recursive: true, force: true }))
   const script = path.join(dir, 'echo.cjs')
   await writeFile(script, COMMAND_SERVER)
@@ -295,7 +295,7 @@ describe('the bridge connection', () => {
     expect(keyed).toBe('true')
   })
 
-  it('refuses a token Kettu did not give, a page, another host and a server not given', async () => {
+  it('refuses a token Tutti did not give, a page, another host and a server not given', async () => {
     const other = { ...echo, id: 'manual:other', name: 'other' }
     const { access } = await setup([echo, other], {}, [echo])
     const status = async (name: string, headers: Record<string, string>) =>
@@ -316,7 +316,7 @@ describe('what an agent may use of a server', () => {
     const client = await agentClient(`${access.origin}${serverPath(echo.id)}`, access.token)
     expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['where'])
     await expect(client.callTool({ name: 'erase', arguments: {} })).rejects.toThrow(
-      /turned off in Kettu/,
+      /turned off in Tutti/,
     )
     expect(calls.map((call) => [call.outcome.tool, call.outcome.result])).toEqual([
       ['erase', 'refused'],
@@ -494,7 +494,7 @@ describe('a remote Streamable HTTP server', () => {
 })
 
 describe('a remote server that needs sign-in', () => {
-  it('answers the agent with an error that says to sign in in Kettu, never an HTTP 401', async () => {
+  it('answers the agent with an error that says to sign in in Tutti, never an HTTP 401', async () => {
     const remote = await streamableServer('fresh')
     const notes: MarketServer = {
       id: 'com.example/notes',
@@ -524,7 +524,7 @@ describe('a remote server that needs sign-in', () => {
     })
     expect(answer.status).not.toBe(401)
     expect(await answer.text()).toContain(
-      "notes needs sign-in; sign in to it in Kettu's Marketplace",
+      "notes needs sign-in; sign in to it in Tutti's Marketplace",
     )
     expect(remote.seen).toHaveLength(0)
   })
@@ -652,7 +652,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 `
 
   async function setupDynamic(server: MarketServer, options: { holdNotify?: boolean } = {}) {
-    const dir = await mkdtemp(path.join(tmpdir(), 'kettu-router-dynamic-'))
+    const dir = await mkdtemp(path.join(tmpdir(), 'tutti-router-dynamic-'))
     closers.push(() => rm(dir, { recursive: true, force: true }))
     const script = path.join(dir, 'dynamic.cjs')
     await writeFile(script, DYNAMIC_SERVER)

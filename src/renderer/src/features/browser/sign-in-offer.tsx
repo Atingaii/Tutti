@@ -17,7 +17,7 @@ import { shortBrowserName } from './sign-in-text'
 
 /**
  * In the address field: the sign-in one of the user's browsers has for the page's site, when
- * Kettu's browser has none there. Hidden while an agent drives the page.
+ * Tutti's browser has none there. Hidden while an agent drives the page.
  */
 export function SignInChip({
   url,

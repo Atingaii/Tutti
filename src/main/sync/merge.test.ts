@@ -17,7 +17,7 @@ import {
 const tempDirs: string[] = []
 
 async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'kettu-sync-merge-'))
+  const dir = await mkdtemp(join(tmpdir(), 'tutti-sync-merge-'))
   tempDirs.push(dir)
   return dir
 }

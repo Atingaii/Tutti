@@ -17,7 +17,7 @@ import type { OptionValues } from '@renderer/stores/agent-options'
  * What an agent needs before New session can start it, by the checks Settings > Harnesses lists
  * it with. `adapter` is a package agent whose adapter is not installed yet, and `install` one
  * missing from the machine: neither can be chosen until Settings > Harnesses installs it. `update`
- * is the user's own program, found but older than Kettu needs: it cannot start until it is
+ * is the user's own program, found but older than Tutti needs: it cannot start until it is
  * updated. `blocked` is a harness on the machine that cannot run for something else, such as
  * Node.js or a program that does not answer: it cannot start until that is fixed. `setup` is an
  * agent with the user's own program but not yet its adapter: the user installed the agent, so it

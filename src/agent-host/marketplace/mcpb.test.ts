@@ -253,7 +253,7 @@ describe('unpackBundle', () => {
 })
 
 describe('readManifest', () => {
-  it('refuses a manifest missing what Kettu needs', () => {
+  it('refuses a manifest missing what Tutti needs', () => {
     expect(() => manifest({ manifest_version: '9.9' })).toThrow(/manifest_version/)
     expect(() => manifest({ name: undefined })).toThrow(/name/)
     expect(() => manifest({}, { type: 'ruby' })).toThrow(/server.type/)
@@ -282,7 +282,7 @@ describe('readManifest', () => {
 })
 
 describe('planBundle', () => {
-  it('runs a node bundle on Kettu’s Node.js, its paths inside its folder', async () => {
+  it('runs a node bundle on Tutti’s Node.js, its paths inside its folder', async () => {
     const setup = await planBundle(manifest(), context())
     expect(setup).toMatchObject({
       command: 'node',

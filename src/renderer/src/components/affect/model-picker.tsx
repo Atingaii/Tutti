@@ -44,24 +44,24 @@ export type PickerModel = {
   latencyMs?: number;
   /** Price per million output tokens, in dollars */
   pricePerM?: number;
-  /** Kettu: the heading More models shows the model under, such as its provider */
+  /** Tutti: the heading More models shows the model under, such as its provider */
   group?: string;
-  /** Kettu: 分组列表标题右侧展示的余额或状态文本 */
+  /** Tutti: 分组列表标题右侧展示的余额或状态文本 */
   groupMeta?: string;
-  /** Kettu: groupMeta 的警示色调（例如本机反代未运行） */
+  /** Tutti: groupMeta 的警示色调（例如本机反代未运行） */
   groupMetaTone?: "warn";
-  /** Kettu: 模型描述下方的额外提示行（例如跨服务商交接提示） */
+  /** Tutti: 模型描述下方的额外提示行（例如跨服务商交接提示） */
   note?: ReactNode;
-  /** Kettu: 悬停或聚焦该模型行时底部展示的自定义说明 */
+  /** Tutti: 悬停或聚焦该模型行时底部展示的自定义说明 */
   caption?: string;
-  /** Kettu: the name its row shows; the trigger and the row's tooltip keep `name` */
+  /** Tutti: the name its row shows; the trigger and the row's tooltip keep `name` */
   short?: string;
 };
 
-// Kettu: an agent's own levels, such as max, so any id
+// Tutti: an agent's own levels, such as max, so any id
 export type ModelEffort = string;
 
-/** Kettu: a switch of the agent's own in place of Extended thinking and Web search */
+/** Tutti: a switch of the agent's own in place of Extended thinking and Web search */
 export type PickerToggle = {
   id: string;
   label: string;
@@ -72,15 +72,15 @@ export type PickerToggle = {
   disabled?: boolean;
   /** Unfolds the switch's icon next to the model name while on, like the thinking bulb */
   flag?: boolean;
-  /** Kettu: shows "· label" on the trigger while on, unfolding and folding away like a flag */
+  /** Tutti: shows "· label" on the trigger while on, unfolding and folding away like a flag */
   indicator?: boolean;
-  /** Kettu: the label as the row and the trigger show it while on, such as words with a light running through them */
+  /** Tutti: the label as the row and the trigger show it while on, such as words with a light running through them */
   onLabel?: ReactNode;
-  /** Kettu: a background for the menu while the switch is on, such as a glow rising from its bottom edge; it fades in and out */
+  /** Tutti: a background for the menu while the switch is on, such as a glow rising from its bottom edge; it fades in and out */
   effect?: ReactNode;
 };
 
-/** Kettu: one option inside a segmented setting row, such as Standard / Fast / Ultrafast */
+/** Tutti: one option inside a segmented setting row, such as Standard / Fast / Ultrafast */
 export type PickerSelectChoice = {
   id: string;
   label: string;
@@ -94,7 +94,7 @@ export type PickerSelectChoice = {
   tone?: "accent" | "intense";
 };
 
-/** Kettu: a segmented setting row in the model settings section, such as Speed tiers */
+/** Tutti: a segmented setting row in the model settings section, such as Speed tiers */
 export type PickerSelect = {
   id: string;
   label: string;
@@ -105,7 +105,7 @@ export type PickerSelect = {
   disabled?: boolean;
 };
 
-/** Kettu: a row under the switches that does something else, such as Switch agent; the picker closes first */
+/** Tutti: a row under the switches that does something else, such as Switch agent; the picker closes first */
 export type PickerAction = {
   id: string;
   label: string;
@@ -116,7 +116,7 @@ export type PickerAction = {
   onSelect: () => void;
 };
 
-/** Kettu: the words the picker shows and says, translated */
+/** Tutti: the words the picker shows and says, translated */
 export type PickerLabels = {
   model: string;
   settings: string;
@@ -171,53 +171,53 @@ export type ModelPickerProps = {
   /** Which edge of the trigger the menu lines up with */
   align?: "start" | "end";
   /** Whether the menu opens below or above the trigger – above suits a composer at the bottom of the screen */
-  /** Kettu: when that side has too little room and the other has more, it opens on the other side */
+  /** Tutti: when that side has too little room and the other has more, it opens on the other side */
   side?: "bottom" | "top";
   className?: string;
-  /** Kettu: the agent's levels; the effort control then shows without thinking and the trigger names the level */
+  /** Tutti: the agent's levels; the effort control then shows without thinking and the trigger names the level */
   /** `trigger: false` keeps a level off the trigger, such as the agent's default */
   efforts?: { id: string; label: string; trigger?: false }[];
   effortLabel?: string;
-  /** Kettu: what the last row says while the effort control is pointed at */
+  /** Tutti: what the last row says while the effort control is pointed at */
   effortHint?: string;
-  /** Kettu: short note shown in place of the effort control when the chosen model lacks effort levels */
+  /** Tutti: short note shown in place of the effort control when the chosen model lacks effort levels */
   effortUnavailable?: string;
-  /** Kettu: footer caption shown while pointing at the unavailable effort row */
+  /** Tutti: footer caption shown while pointing at the unavailable effort row */
   effortUnavailableHint?: string;
-  /** Kettu: your own effort control in place of the levels */
+  /** Tutti: your own effort control in place of the levels */
   effortSlot?: ReactNode;
-  /** Kettu: the agent's switches in place of Extended thinking and Web search */
+  /** Tutti: the agent's switches in place of Extended thinking and Web search */
   toggles?: PickerToggle[];
   onToggle?: (id: string, on: boolean) => void;
-  /** Kettu: segmented settings of the agent's own, such as Speed tiers */
+  /** Tutti: segmented settings of the agent's own, such as Speed tiers */
   selects?: PickerSelect[];
-  /** Kettu: rows after the switches that act rather than choose */
+  /** Tutti: rows after the switches that act rather than choose */
   actions?: PickerAction[];
-  /** Kettu: models behind a More models row, in a card beside the menu with a search field */
+  /** Tutti: models behind a More models row, in a card beside the menu with a search field */
   more?: PickerModel[];
-  /** Kettu: whether a model of More models matches the search, in place of its name containing it */
+  /** Tutti: whether a model of More models matches the search, in place of its name containing it */
   moreFilter?: (model: PickerModel, query: string) => boolean;
-  /** Kettu: a quiet line at the foot of the More models card, such as where the list comes from */
+  /** Tutti: a quiet line at the foot of the More models card, such as where the list comes from */
   moreNote?: ReactNode;
-  /** Kettu: something before the glyph on the trigger, such as a warning dot */
+  /** Tutti: something before the glyph on the trigger, such as a warning dot */
   triggerLead?: ReactNode;
-  /** Kettu: 触发器上覆盖已选模型图标的自定义图标（如多厂商 Agent 固定展示自身标志），下拉列表仍保留各模型图标 */
+  /** Tutti: 触发器上覆盖已选模型图标的自定义图标（如多厂商 Agent 固定展示自身标志），下拉列表仍保留各模型图标 */
   triggerGlyph?: ReactNode;
-  /** Kettu: omit the chosen model's glyph on the trigger while keeping glyphs inside the menu */
+  /** Tutti: omit the chosen model's glyph on the trigger while keeping glyphs inside the menu */
   hideTriggerGlyph?: boolean;
-  /** Kettu: the trigger's accessible name in place of "Model: …" */
+  /** Tutti: the trigger's accessible name in place of "Model: …" */
   triggerLabel?: string;
-  /** Kettu: what the trigger shows in place of the chosen model's glyph, name and details */
+  /** Tutti: what the trigger shows in place of the chosen model's glyph, name and details */
   trigger?: ReactNode;
-  /** Kettu: a column at the menu's left, such as the agents whose models it lists */
+  /** Tutti: a column at the menu's left, such as the agents whose models it lists */
   rail?: ReactNode;
-  /** Kettu: the card's heading in place of "Model" and the strength columns */
+  /** Tutti: the card's heading in place of "Model" and the strength columns */
   head?: ReactNode;
-  /** Kettu: the models are being read; the list holds placeholders and the last row says this */
+  /** Tutti: the models are being read; the list holds placeholders and the last row says this */
   busy?: string;
-  /** Kettu: what the last row says while no row or control is pointed at */
+  /** Tutti: what the last row says while no row or control is pointed at */
   idleCaption?: string;
-  /** Kettu: 是否在主模型列表内联渲染服务商分组标题 */
+  /** Tutti: 是否在主模型列表内联渲染服务商分组标题 */
   grouped?: boolean;
   labels?: Partial<PickerLabels>;
 };
@@ -364,7 +364,7 @@ function Glyph({ model }: { model: PickerModel }) {
   );
 }
 
-/** Kettu: where the menu can show – the window, narrowed by any ancestor that clips, such as a pane of a split view or a screen's scroller. */
+/** Tutti: where the menu can show – the window, narrowed by any ancestor that clips, such as a pane of a split view or a screen's scroller. */
 function shownBounds(el: Element | null): { left: number; right: number; top: number; bottom: number } {
   let left = 0;
   let right = document.documentElement.clientWidth;
@@ -385,7 +385,7 @@ function shownBounds(el: Element | null): { left: number; right: number; top: nu
   return { left, right, top, bottom };
 }
 
-/** Kettu: right of the menu when the More models card fits there, else the side with more room. */
+/** Tutti: right of the menu when the More models card fits there, else the side with more room. */
 function flySideFor(menuLeft: number, menuRight: number, start: number, end: number, width: number): "right" | "left" {
   const right = end - 12 - (menuRight + 6);
   const left = menuLeft - 6 - (start + 12);
@@ -460,7 +460,7 @@ const Option = memo(function Option({ model: m, index: i, optionId, selected, ac
   );
 });
 
-/** Kettu: one segmented setting row (e.g. Speed tiers) with a sliding thumb and arrow-key support */
+/** Tutti: one segmented setting row (e.g. Speed tiers) with a sliding thumb and arrow-key support */
 function PickerSelectRow({
   select,
   uid,
@@ -627,13 +627,13 @@ export function ModelPicker({
   moreNote,
 }: ModelPickerProps) {
   const labels = { ...defaultLabels, ...ownLabels };
-  // Kettu: More models open in a second card beside the menu, with a search field
+  // Tutti: More models open in a second card beside the menu, with a search field
   const [flyOpen, setFlyOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [flyActive, setFlyActive] = useState(0);
   const q = query.trim().toLowerCase();
   const shownMore = more.filter((m) => (moreFilter ? moreFilter(m, q) : m.name.toLowerCase().includes(q)));
-  // Kettu: an agent's own levels, or none for an agent without them
+  // Tutti: an agent's own levels, or none for an agent without them
   const levels: { id: string; label: string; trigger?: false }[] = efforts ?? EFFORTS;
   const ownEffort = efforts !== undefined && efforts.length > 0;
   // The levels' ids, so the thumb is measured again when they change but not on every render
@@ -657,9 +657,9 @@ export function ModelPicker({
   const isOpen = open ?? innerOpen;
   useComposerMenuOpen(isOpen);
 
-  // Kettu: the chosen model may be one of More models; then no row of the list is checked
+  // Tutti: the chosen model may be one of More models; then no row of the list is checked
   const chosen = models.concat(more).find((m) => m.id === chosenId) ?? models[0];
-  // Kettu: a value no row holds, such as another agent's model, checks no row
+  // Tutti: a value no row holds, such as another agent's model, checks no row
   const chosenIndex = models.findIndex((m) => m.id === chosenId);
   const startIndex = Math.max(0, chosenIndex);
 
@@ -667,7 +667,7 @@ export function ModelPicker({
   const [active, setActive] = useState(startIndex);
   const [pointing, setPointing] = useState(false);
   /** A switch under the pointer or the focus – the last row then talks about it */
-  /** Kettu: also `toggle:<id>`, `action:<id>` and `effort` */
+  /** Tutti: also `toggle:<id>`, `action:<id>` and `effort` */
   const [hint, setHint] = useState<string | null>(null);
 
   const lit = models[pointing ? active : chosenIndex] ?? chosen;
@@ -701,7 +701,7 @@ export function ModelPicker({
     wasOpen.current = isOpen;
   }, [isOpen, startIndex]);
 
-  // Kettu: another list, as another agent's models, starts on its chosen row with More models shut
+  // Tutti: another list, as another agent's models, starts on its chosen row with More models shut
   const modelIds = models.map((m) => m.id).join("\n");
   const listedIds = useRef(modelIds);
   useEffect(() => {
@@ -716,11 +716,11 @@ export function ModelPicker({
   // Near the edge of the screen the menu slides in just enough to stay whole
   const popRef = useRef<HTMLDivElement>(null);
   const [shift, setShift] = useState(0);
-  // Kettu: the side the menu opens on, and the height it may take when neither side has room for all of it
+  // Tutti: the side the menu opens on, and the height it may take when neither side has room for all of it
   const [placedSide, setPlacedSide] = useState(side);
   const [room, setRoom] = useState<number | null>(null);
   const [lift, setLift] = useState(0);
-  // Kettu: a switch's effect shows while the menu is open and the switch is on, and stays a moment to fade out
+  // Tutti: a switch's effect shows while the menu is open and the switch is on, and stays a moment to fade out
   const glowId = isOpen ? toggles?.find((t) => t.effect && t.on)?.id : undefined;
   const [glow, setGlow] = useState<{ id: string; leaving?: boolean } | null>(null);
   useEffect(() => {
@@ -799,7 +799,7 @@ export function ModelPicker({
   };
   const pick = (index: number) => pickModel(models[index]);
 
-  /* ---------- Kettu: the More models card ---------- */
+  /* ---------- Tutti: the More models card ---------- */
 
   const moreRef = useRef<HTMLDivElement>(null);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
@@ -1096,7 +1096,7 @@ export function ModelPicker({
             <span className="ui-mdpc__name" title={chosen?.name}>
               <Swap id={chosen?.id ?? "none"}>{chosen?.name ?? labels.choose}</Swap>
             </span>
-            {/* Kettu: a switch's icon unfolds like the bulb while it is on */}
+            {/* Tutti: a switch's icon unfolds like the bulb while it is on */}
             {toggles
               ?.filter((t) => t.flag)
               .map((t) => (
@@ -1104,7 +1104,7 @@ export function ModelPicker({
                   <span>{t.icon ?? <ThinkIcon />}</span>
                 </span>
               ))}
-            {/* Kettu: a concise badge for an active segmented choice, such as Fast or Ultrafast */}
+            {/* Tutti: a concise badge for an active segmented choice, such as Fast or Ultrafast */}
             {selects?.map((s) => {
               const activeChoice = s.choices.find((c) => c.id === s.value && c.trigger);
               return (
@@ -1123,13 +1123,13 @@ export function ModelPicker({
                 </span>
               );
             })}
-            {/* Kettu: the agent's level in use, so it is never a guess */}
+            {/* Tutti: the agent's level in use, so it is never a guess */}
             {ownEffort && levels.find((x) => x.id === effortNow && x.trigger !== false)?.label && (
               <span className="ui-mdpc__detail">
                 <Swap id={effortNow}>{levels.find((x) => x.id === effortNow)?.label}</Swap>
               </span>
             )}
-            {/* Kettu: a switch the agent marks shows its name while on */}
+            {/* Tutti: a switch the agent marks shows its name while on */}
             {toggles
               ?.filter((t) => t.indicator)
               .map((t) => (
@@ -1174,7 +1174,7 @@ export function ModelPicker({
           {!grouped && (
             <div className="ui-mdpc__head" aria-hidden="true">
               {head ?? <span>{labels.model}</span>}
-              {/* Kettu: no model rated, no columns – and no "Varies" on every row */}
+              {/* Tutti: no model rated, no columns – and no "Varies" on every row */}
               {!head && anyRated && (
                 <span className="ui-mdpc__cols">
                   {STRENGTHS.map((s) => (
@@ -1186,7 +1186,7 @@ export function ModelPicker({
           )}
 
           {models.length === 0 && !busy && <div className="ui-mdpc__empty">{labels.noModels}</div>}
-          {/* Kettu: placeholders in the rows' place while the models are read */}
+          {/* Tutti: placeholders in the rows' place while the models are read */}
           {busy && (
             <div className="ui-mdpc__list" aria-busy="true">
               {[96, 128, 80].map((w) => (
@@ -1274,7 +1274,7 @@ export function ModelPicker({
           )}
 
           {toggles || selects ? (
-            // Kettu: the agent's effort, segmented settings and switches in the same rows, and actions after them
+            // Tutti: the agent's effort, segmented settings and switches in the same rows, and actions after them
             <div className="ui-mdpc__settings">
               {effortSlot ? (
                 <div
@@ -1750,7 +1750,7 @@ const css = /* css */ `
 }
 :where(.dark, [data-theme="dark"]) .ui-mdpc__glyph { background: #2a2a2d; }
 
-/* ----- Kettu ----- */
+/* ----- Tutti ----- */
 /* The list of models never scrolls; only a window too short for the whole menu scrolls the menu above its last row */
 .ui-mdpc__pop { display: flex; flex-direction: column; max-height: var(--ui-mdpc-room, none); }
 .ui-mdpc__card { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }

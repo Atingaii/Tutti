@@ -197,7 +197,7 @@ export class FakeAppServer {
 
   private defaults(): void {
     this.on('initialize', () => ({
-      userAgent: 'Kettu/0.166.0 (Mac OS 27.0.1; arm64) unknown (Kettu; 0.0.0-test)',
+      userAgent: 'Kettu/0.166.0 (Mac OS 27.0.1; arm64) unknown (Tutti; 0.0.0-test)',
       codexHome: '/home/.codex',
       platformFamily: 'unix',
       platformOs: 'macos',

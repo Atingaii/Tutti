@@ -1,4 +1,4 @@
-// A Kettu plugin's icon: `assets/icon.png`, `.webp` or `.jpg` in its package, told apart by its
+// A Tutti plugin's icon: `assets/icon.png`, `.webp` or `.jpg` in its package, told apart by its
 // bytes rather than its name. One the Marketplace shows is square, 256 to 1024 px a side and at
 // most 512 KB. SVG is never read, since it can carry scripts.
 
@@ -100,7 +100,7 @@ function jpegSize(data: Uint8Array): { width: number; height: number } | null {
   return null
 }
 
-/** The size the image's header gives, in pixels; null when it gives none Kettu reads. */
+/** The size the image's header gives, in pixels; null when it gives none Tutti reads. */
 export function iconSize(
   data: Uint8Array,
   type: MarketIconType,
@@ -135,7 +135,7 @@ export function checkIcon(data: Uint8Array, type: MarketIconType): IconCheck {
     return {
       ok: false,
       reason: isMarkup(data)
-        ? 'is an SVG or other markup file, which Kettu does not read as an icon'
+        ? 'is an SVG or other markup file, which Tutti does not read as an icon'
         : 'is not a PNG, WebP or JPEG image',
     }
   }
@@ -144,7 +144,7 @@ export function checkIcon(data: Uint8Array, type: MarketIconType): IconCheck {
   }
   const size = iconSize(data, found)
   if (!size)
-    return { ok: false, reason: `has no size Kettu can read in its ${NAMES[found]} header` }
+    return { ok: false, reason: `has no size Tutti can read in its ${NAMES[found]} header` }
   const { width, height } = size
   if (width !== height) return { ok: false, reason: `is ${width} x ${height} px, not square` }
   if (width < min || width > max) {

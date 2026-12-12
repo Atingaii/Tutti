@@ -53,7 +53,7 @@ export async function readRelayFeatures(origin: string): Promise<string[]> {
   })
   if (!response.ok) throw new Error(`it answered ${response.status}`)
   const info = parseRelayInfo(await response.json())
-  if (!info) throw new Error('it is not a Kettu relay of this protocol')
+  if (!info) throw new Error('it is not a Tutti relay of this protocol')
   return info.features
 }
 

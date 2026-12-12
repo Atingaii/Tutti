@@ -22,9 +22,9 @@ const MAX_DECLINED = 10_000
 const MAX_TOKEN_CHARS = 16_384
 const SUBDOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const WORKER = /^ob-[a-z2-7]{16}$/
-/** A page's id at Kettu's sharing service: 10 lowercase base32 characters, or 20 for older pages. */
+/** A page's id at Tutti's sharing service: 10 lowercase base32 characters, or 20 for older pages. */
 export const KETTU_PAGE = /^(?:[a-z2-7]{10}|[a-z2-7]{20})$/
-/** A Kettu account's id as the account service gives it. */
+/** A Tutti account's id as the account service gives it. */
 export const KETTU_ACCOUNT = /^[A-Za-z0-9-]{1,64}$/
 const MAX_URL_CHARS = 2_048
 const MAX_EMAIL_CHARS = 320
@@ -58,7 +58,7 @@ export interface StoredAccount {
 }
 
 /**
- * One published artifact: where it lives, what the target knows it by (Kettu's page id or the
+ * One published artifact: where it lives, what the target knows it by (Tutti's page id or the
  * Cloudflare Worker's name), the version it shows and the account it was published with.
  */
 export interface PublishedPage {
@@ -68,14 +68,14 @@ export interface PublishedPage {
   url: string
   version: number
   publishedAt: number
-  /** The Kettu account's id, or the Cloudflare account's. */
+  /** The Tutti account's id, or the Cloudflare account's. */
   accountId: string
-  /** The Kettu account's email when it was published, to name it once another one signs in. */
+  /** The Tutti account's email when it was published, to name it once another one signs in. */
   accountEmail: string | null
   /**
-   * The Kettu account that owns the underlying artifact, when published to a non-Kettu target such
+   * The Tutti account that owns the underlying artifact, when published to a non-Kettu target such
    * as Cloudflare; null or absent for purely local unowned artifacts (and redundant for `kettu`
-   * pages, where `accountId` is the owning Kettu account).
+   * pages, where `accountId` is the owning Tutti account).
    */
   ownerAccountId?: string | null
   /** As the service last said, kept to show it offline; public on Cloudflare. */
@@ -84,7 +84,7 @@ export interface PublishedPage {
   code: string | null
 }
 
-/** Publishing to Kettu on its own, as the file keeps it. */
+/** Publishing to Tutti on its own, as the file keeps it. */
 export interface AutoState {
   /** The switch in Settings › Sharing. */
   enabled: boolean
@@ -94,7 +94,7 @@ export interface AutoState {
   chosen: boolean
   /** Artifacts made at or after this are published on their own; null while signed out. */
   since: number | null
-  /** The Kettu account `since` is for. */
+  /** The Tutti account `since` is for. */
   accountId: string | null
   /** Artifacts the user unpublished: they stay unpublished until published by hand. */
   declined: string[]

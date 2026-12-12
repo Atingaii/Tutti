@@ -7,7 +7,7 @@
 
 import { harnessOf, type AgentId, type HarnessId } from './agents'
 
-/** Fixed ordered checklist of Kettu integration capabilities shared by every harness. */
+/** Fixed ordered checklist of Tutti integration capabilities shared by every harness. */
 export const HARNESS_CAPABILITY_IDS = [
   'steering',
   'rewind',
@@ -30,7 +30,7 @@ export type CapabilitySupport = 'supported' | 'partial' | 'unavailable'
 /**
  * Verified cause of a partial or unavailable capability:
  * - 'upstream': the harness, vendor, or protocol does not expose or permit it
- * - 'kettu': Kettu has not wired this integration yet
+ * - 'kettu': Tutti has not wired this integration yet
  */
 export type CapabilityGapReason = 'upstream' | 'kettu'
 
@@ -368,7 +368,7 @@ export const HARNESS_CAPABILITIES: Readonly<Record<HarnessId, HarnessCapabilityM
   sigit: acpProfile(LIMITS_PROVIDER_MANAGED),
   vtcode: acpProfile(LIMITS_PROVIDER_MANAGED),
 
-  // ACP harnesses whose plan limits Kettu has not wired yet (`limitsReason: 'not-yet-supported'`).
+  // ACP harnesses whose plan limits Tutti has not wired yet (`limitsReason: 'not-yet-supported'`).
   agoragentic: acpProfile(LIMITS_NOT_YET_SUPPORTED),
   amp: acpProfile(LIMITS_NOT_YET_SUPPORTED),
   autohand: acpProfile(LIMITS_NOT_YET_SUPPORTED),

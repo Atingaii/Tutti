@@ -18,7 +18,7 @@ function makeItem(overrides: Partial<CommunityItem> = {}): CommunityItem {
     slug: 'telegram-bot',
     name: 'Telegram Bot',
     kind: 'agent-plugin',
-    description: 'Bidirectional Telegram Bot channel for Kettu Bots over direct long polling.',
+    description: 'Bidirectional Telegram Bot channel for Tutti Bots over direct long polling.',
     visibility: 'public',
     official: true,
     version: '1.0.0',
@@ -35,9 +35,9 @@ function makeListing(overrides: Partial<MarketListing> = {}): MarketListing {
     slug: 'telegram-bot',
     name: 'Telegram Bot',
     kind: 'agent-plugin',
-    description: 'Bidirectional Telegram Bot channel for Kettu Bots over direct long polling.',
+    description: 'Bidirectional Telegram Bot channel for Tutti Bots over direct long polling.',
     about:
-      'Bidirectional Telegram Bot channel for Kettu Bots over direct long polling without exposing a public port.',
+      'Bidirectional Telegram Bot channel for Tutti Bots over direct long polling without exposing a public port.',
     visibility: 'public',
     official: true,
     version: '1.0.0',
@@ -55,7 +55,7 @@ describe('communityName & communityDescription localization', () => {
       locales: {
         'zh-CN': {
           title: 'Telegram 机器人',
-          description: '通过本机直连长轮询接入 Kettu Bots。',
+          description: '通过本机直连长轮询接入 Tutti Bots。',
         },
         zh: {
           title: 'Telegram 通用中文',
@@ -69,7 +69,7 @@ describe('communityName & communityDescription localization', () => {
     })
 
     expect(communityName(item, 'zh-CN')).toBe('Telegram 机器人')
-    expect(communityDescription(item, 'zh-CN')).toBe('通过本机直连长轮询接入 Kettu Bots。')
+    expect(communityDescription(item, 'zh-CN')).toBe('通过本机直连长轮询接入 Tutti Bots。')
     expect(communityName(item, 'zh_cn')).toBe('Telegram 机器人')
 
     expect(communityName(item, 'zh-TW')).toBe('Telegram 通用中文')
@@ -88,11 +88,11 @@ describe('communityName & communityDescription localization', () => {
 
     expect(communityName(item, 'zh-CN')).toBe('Telegram 机器人')
     expect(communityDescription(item, 'zh-CN')).toBe(
-      'Bidirectional Telegram Bot channel for Kettu Bots over direct long polling.',
+      'Bidirectional Telegram Bot channel for Tutti Bots over direct long polling.',
     )
     expect(communityName(item, 'constructor')).toBe('Telegram Bot')
     expect(communityDescription(item, 'toString')).toBe(
-      'Bidirectional Telegram Bot channel for Kettu Bots over direct long polling.',
+      'Bidirectional Telegram Bot channel for Tutti Bots over direct long polling.',
     )
 
     const empty = makeItem({ description: '  ' })
@@ -154,21 +154,21 @@ describe('resolveCommunityAbout & communityAbout (#4709)', () => {
       locales: {
         'zh-CN': {
           title: 'Telegram Bot',
-          description: '通过本机直连长轮询，把 Telegram 接入 Kettu Bots。',
+          description: '通过本机直连长轮询，把 Telegram 接入 Tutti Bots。',
           about: '   ',
         },
       },
     })
 
     expect(resolveCommunityAbout(listing, 'zh-CN')).toEqual({
-      text: 'Bidirectional Telegram Bot channel for Kettu Bots over direct long polling without exposing a public port.',
+      text: 'Bidirectional Telegram Bot channel for Tutti Bots over direct long polling without exposing a public port.',
       source: 'raw',
       englishFallback: true,
     })
 
     // 英文界面下绝不展示 EN 回退标记
     expect(resolveCommunityAbout(listing, 'en')).toEqual({
-      text: 'Bidirectional Telegram Bot channel for Kettu Bots over direct long polling without exposing a public port.',
+      text: 'Bidirectional Telegram Bot channel for Tutti Bots over direct long polling without exposing a public port.',
       source: 'raw',
       englishFallback: false,
     })
@@ -176,22 +176,22 @@ describe('resolveCommunityAbout & communityAbout (#4709)', () => {
 
   it('中文作者直接填写的中文原始 about 不误标为 EN，夹杂少量中文示例的英文仍标为 EN', () => {
     const chineseOriginal = makeListing({
-      about: 'Kettu MCP 插件，支持 GitHub / Slack / Discord 通知与双向消息审批。',
+      about: 'Tutti MCP 插件，支持 GitHub / Slack / Discord 通知与双向消息审批。',
       locales: undefined,
     })
     expect(resolveCommunityAbout(chineseOriginal, 'zh-CN')).toEqual({
-      text: 'Kettu MCP 插件，支持 GitHub / Slack / Discord 通知与双向消息审批。',
+      text: 'Tutti MCP 插件，支持 GitHub / Slack / Discord 通知与双向消息审批。',
       source: 'raw',
       englishFallback: false,
     })
 
     const englishWithHint = makeListing({
       about:
-        'Connect GitHub issues and pull requests to Kettu Bots. Supports Chinese (中文) labels.',
+        'Connect GitHub issues and pull requests to Tutti Bots. Supports Chinese (中文) labels.',
       locales: undefined,
     })
     expect(resolveCommunityAbout(englishWithHint, 'zh-CN')).toEqual({
-      text: 'Connect GitHub issues and pull requests to Kettu Bots. Supports Chinese (中文) labels.',
+      text: 'Connect GitHub issues and pull requests to Tutti Bots. Supports Chinese (中文) labels.',
       source: 'raw',
       englishFallback: true,
     })

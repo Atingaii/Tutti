@@ -56,7 +56,7 @@ export function Added({
     if (!valid || busy) return
     if (updated || trimmed === host.deviceName) return onDone()
     setBusy(true)
-    const failed = await changeHost(t, host, () => window.kettu.hosts.rename(host.id, trimmed))
+    const failed = await changeHost(t, host, () => window.tutti.hosts.rename(host.id, trimmed))
     if (!failed) return onDone()
     setError(failed)
     setBusy(false)
@@ -77,7 +77,7 @@ export function Added({
         }
       />
       <SettingsDialogBody>
-        <div className="k-inset kettu-sd__row">
+        <div className="k-inset tutti-sd__row">
           <DeviceTile large icon={<HostIcon platform={host.platform} />} />
           <span className="ui-sg-label">
             <b className="k-row-title">
@@ -88,7 +88,7 @@ export function Added({
           </span>
         </div>
         {updated ? (
-          <p className="kettu-sd__text">{t('hosts.add.updatedBody', { name: displayName })}</p>
+          <p className="tutti-sd__text">{t('hosts.add.updatedBody', { name: displayName })}</p>
         ) : (
           <div className="k-inset k-inset--callout k-inset--info">
             <Icon icon={Shield01Icon} size={16} />
@@ -109,7 +109,7 @@ export function Added({
             htmlFor="host-device-name"
             hint={
               error ? (
-                <span className="kettu-sd__error">{error}</span>
+                <span className="tutti-sd__error">{error}</span>
               ) : (
                 t('hosts.add.nameHint', { name: displayName })
               )

@@ -824,7 +824,7 @@
   color: var(--danger);
   overflow-wrap: anywhere;
 }
-/* Why Kettu's server does not run, under its row */
+/* Why Tutti's server does not run, under its row */
 .k-mkt-problem-note {
   display: flex;
   align-items: flex-start;
@@ -857,7 +857,7 @@
 .k-mkt-scroll .ui-as-int-section > .ui-as-empty {
   margin-top: 12px;
 }
-/* The agents' switches for Kettu's own server, in its popover */
+/* The agents' switches for Tutti's own server, in its popover */
 .k-mkt-switches {
   display: grid;
   gap: 2px;
@@ -970,23 +970,23 @@
 }
 
 /* Dialogs: a value of a server added by hand, and Clear in a key's field */
-.kettu-sd .k-mkt-values__label {
+.tutti-sd .k-mkt-values__label {
   font-size: 13px;
   line-height: 18px;
   font-weight: 500;
   color: var(--ink);
 }
-.kettu-sd .k-mkt-value {
+.tutti-sd .k-mkt-value {
   display: grid;
   gap: 4px;
 }
-.kettu-sd .k-mkt-value__fields {
+.tutti-sd .k-mkt-value__fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
 }
-.kettu-sd .k-mkt-value__secret {
+.tutti-sd .k-mkt-value__secret {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -994,7 +994,7 @@
   color: var(--text);
   white-space: nowrap;
 }
-.kettu-sd .k-mkt-clear {
+.tutti-sd .k-mkt-clear {
   padding: 2px 6px;
   border-radius: 6px;
   font-size: 12px;
@@ -1005,11 +1005,11 @@
     background-color 140ms ease,
     color 140ms ease;
 }
-.kettu-sd .k-mkt-clear:hover {
+.tutti-sd .k-mkt-clear:hover {
   background: var(--hover);
   color: var(--ink);
 }
-.kettu-sd .k-mkt-clear:focus-visible {
+.tutti-sd .k-mkt-clear:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -2207,7 +2207,7 @@
   font-size: var(--text-hint);
 }
 
-.k-mcp-dialog.kettu-sd {
+.k-mcp-dialog.tutti-sd {
   display: flex;
   flex-direction: column;
   max-width: min(42rem, calc(100% - 2rem));
@@ -2220,12 +2220,12 @@
   min-height: 0;
 }
 
-.k-mcp-dialog .kettu-sd__head,
-.k-mcp-dialog .kettu-sd__foot {
+.k-mcp-dialog .tutti-sd__head,
+.k-mcp-dialog .tutti-sd__foot {
   flex: none;
 }
 
-.k-mcp-dialog .kettu-sd__body {
+.k-mcp-dialog .tutti-sd__body {
   min-height: 0;
   overflow: auto;
 }

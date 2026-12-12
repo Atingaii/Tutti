@@ -376,7 +376,7 @@ describe('BotManager chats', () => {
   let h: ReturnType<typeof makeHarness>
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bot-chats-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bot-chats-'))
     h = makeHarness(tmpDir)
   })
 

@@ -25,7 +25,7 @@ describe('createValidators', () => {
     rejects(() => posix['agents.list']({ extra: 1 }))
   })
 
-  it('takes no repository or anything else for a star, which is always Kettu’s own', () => {
+  it('takes no repository or anything else for a star, which is always Tutti’s own', () => {
     for (const method of ['star.state', 'star.add', 'star.dismiss', 'star.opened'] as const) {
       expect(posix[method](undefined)).toBeUndefined()
       rejects(() => posix[method]({ repository: 'someone/else' }))
@@ -487,7 +487,7 @@ describe('createValidators', () => {
     rejects(() => posix['market.mcpTerminalPlan']({ agentId: 'codex' }))
   })
 
-  it('checks the connection methods: servers Kettu keeps and logins of Connect', () => {
+  it('checks the connection methods: servers Tutti keeps and logins of Connect', () => {
     expect(posix['market.connect']({ serverId: 'app.linear/linear' })).toEqual({
       serverId: 'app.linear/linear',
     })
@@ -699,7 +699,7 @@ describe('createValidators', () => {
     rejects(() => add({ kind: 'kettu', id: 'ABCDEFGH23' }))
   })
 
-  it('checks the Kettu Marketplace’s requests', () => {
+  it('checks the Tutti Marketplace’s requests', () => {
     expect(posix['market.community'](undefined)).toEqual({})
     expect(
       posix['market.community']({ q: ' notes ', kind: 'skill', cursor: 'c1', refresh: true }),
@@ -2683,9 +2683,9 @@ describe('computer use requests', () => {
   })
 
   it('validates git.searchReferences repository owner, repo name, and bounded query', () => {
-    expect(posix['git.searchReferences']({ owner: 'KettuAI', repo: 'Kettu', query: '' })).toEqual({
+    expect(posix['git.searchReferences']({ owner: 'KettuAI', repo: 'Tutti', query: '' })).toEqual({
       owner: 'KettuAI',
-      repo: 'Kettu',
+      repo: 'Tutti',
       query: '',
     })
     expect(
@@ -2696,12 +2696,12 @@ describe('computer use requests', () => {
       query: '2600',
     })
     rejects(() => posix['git.searchReferences']({}))
-    rejects(() => posix['git.searchReferences']({ owner: '-bad', repo: 'Kettu', query: '' }))
+    rejects(() => posix['git.searchReferences']({ owner: '-bad', repo: 'Tutti', query: '' }))
     rejects(() => posix['git.searchReferences']({ owner: 'KettuAI', repo: '..', query: '' }))
     rejects(() => posix['git.searchReferences']({ owner: 'KettuAI', repo: 'a/b', query: '' }))
-    rejects(() => posix['git.searchReferences']({ owner: 'KettuAI', repo: 'Kettu', query: 'a\0b' }))
+    rejects(() => posix['git.searchReferences']({ owner: 'KettuAI', repo: 'Tutti', query: 'a\0b' }))
     rejects(() =>
-      posix['git.searchReferences']({ owner: 'KettuAI', repo: 'Kettu', query: 'x'.repeat(121) }),
+      posix['git.searchReferences']({ owner: 'KettuAI', repo: 'Tutti', query: 'x'.repeat(121) }),
     )
   })
 

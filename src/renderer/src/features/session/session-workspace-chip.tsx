@@ -230,7 +230,7 @@ export function SessionWorkspacePopoverContent({
   useEffect(() => {
     if (!model.canOpenExternal) return
     let cancelled = false
-    window.kettu.editors.list().then(
+    window.tutti.editors.list().then(
       (next) => {
         if (!cancelled) {
           setEditorList(next)
@@ -257,11 +257,11 @@ export function SessionWorkspacePopoverContent({
   const openWithTarget = async (target: WorkspaceOpenTarget) => {
     try {
       if (target.kind === 'file-manager') {
-        await window.kettu.shell.showItem(model.targetFolder)
+        await window.tutti.shell.showItem(model.targetFolder)
         writePreferredOpenTarget(FILE_MANAGER_TARGET_ID)
         setPreferredTargetId(FILE_MANAGER_TARGET_ID)
       } else {
-        await window.kettu.editors.open(target.app.id, model.targetFolder)
+        await window.tutti.editors.open(target.app.id, model.targetFolder)
         writePreferredOpenTarget(target.app.id)
         setPreferredTargetId(target.app.id)
         setEditorList((prev) => (prev ? { ...prev, last: target.app.id } : prev))
@@ -275,7 +275,7 @@ export function SessionWorkspacePopoverContent({
 
   const chooseCustomApp = async () => {
     try {
-      const picked = await window.kettu.editors.choose(model.targetFolder)
+      const picked = await window.tutti.editors.choose(model.targetFolder)
       if (!picked) return
       writePreferredOpenTarget(picked.id)
       setPreferredTargetId(picked.id)

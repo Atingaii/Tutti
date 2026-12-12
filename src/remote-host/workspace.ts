@@ -240,7 +240,7 @@ export class WorkspaceTrust {
               platform: 'linux',
               version: 'unknown',
               addresses: [],
-              deviceName: 'Kettu',
+              deviceName: 'Tutti',
               account,
               relay: { id: computer.relayId, urls: [binding.origin] },
               relayRoute: 'official',

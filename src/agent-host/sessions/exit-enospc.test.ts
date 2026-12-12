@@ -38,7 +38,7 @@ let managers: SessionManager[] = []
 let unsubscribes: (() => void)[] = []
 
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(tmpdir(), 'kettu-exit-enospc-'))
+  dir = await mkdtemp(path.join(tmpdir(), 'tutti-exit-enospc-'))
   managers = []
   unsubscribes = []
   setLocale('en')

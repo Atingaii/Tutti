@@ -1,5 +1,5 @@
 // A package's `mcp.json`: the format's portable MCP servers, each with an explicit `type`, and
-// the server Kettu keeps for each once the package has a folder on the host. A file that does not
+// the server Tutti keeps for each once the package has a folder on the host. A file that does not
 // fit turns MCP off for the package, and an entry that does not fit is left out alone.
 
 import path from 'node:path'
@@ -179,7 +179,7 @@ export function expand(text: string, root: string, data: string): string {
 }
 
 /**
- * The server Kettu keeps for a package's server, once the package is in `root` with `data` as
+ * The server Tutti keeps for a package's server, once the package is in `root` with `data` as
  * its own folder: a bundled program by its path there, and both folders in its environment.
  */
 export function serverSpec(portable: PortableServer, root: string, data: string): McpSpec {

@@ -194,7 +194,7 @@ const consumedConfirmations = new Map<string, number>()
 const immediateRestartHosts = new Set<string>()
 const autoRestartedVersions = new Map<string, string>()
 const stalledRestartSignatures = new Map<string, string>()
-/** Remote hosts whose ready Kettu restart is held while a harness update installs on that host. */
+/** Remote hosts whose ready Tutti restart is held while a harness update installs on that host. */
 const deferredRemoteRestarts = new Set<string>()
 let sshAutoAttempts: Record<string, SshAutoUpdateAttempt> = readSshAutoAttempts()
 const sshAutoLaunching = new Set<string>()
@@ -593,7 +593,7 @@ function adminCall<M extends HostAdminMethod>(
   method: M,
   ...params: HostAdminParams<M> extends undefined ? [] : [HostAdminParams<M>]
 ): Promise<HostAdminResult<M>> {
-  return window.kettu.hosts.request(hostId, method, params[0]) as Promise<HostAdminResult<M>>
+  return window.tutti.hosts.request(hostId, method, params[0]) as Promise<HostAdminResult<M>>
 }
 
 function setPending(key: string, label: string | null): void {
@@ -1149,7 +1149,7 @@ async function launchLegacySshAutoUpdate(
 
 /**
  * Evaluates connected SSH hosts (or one specific host) and triggers safe automatic daemon updates
- * whenever `remote.autoUpdateSshDaemons` is enabled and the remote daemon trails Kettu Desktop.
+ * whenever `remote.autoUpdateSshDaemons` is enabled and the remote daemon trails Tutti Desktop.
  */
 export async function evaluateAutoUpdateSshHosts(onlyHostId?: string): Promise<void> {
   if (isWeb) return
@@ -1319,7 +1319,7 @@ export function resetFleetCompleted(): void {
   })
 }
 
-/** Checks for Kettu client and harness updates across this computer and every online remote host. */
+/** Checks for Tutti client and harness updates across this computer and every online remote host. */
 export async function checkAllFleetUpdates(): Promise<void> {
   if (isWeb) return
   if (useFleetUpdatesStore.getState().checkingAll) return
@@ -1449,7 +1449,7 @@ export async function updateFleetNode(
     if (localStatus.state.kind === 'available' || localStatus.state.kind === 'error') {
       setPending(SELF_KEY, 'downloading')
       try {
-        await window.kettu.updates.download()
+        await window.tutti.updates.download()
       } catch (error) {
         setLocalError(SELF_KEY, errorMessage(error))
       } finally {
@@ -1516,7 +1516,7 @@ export async function startFleetUpdateAll(): Promise<void> {
 }
 
 /**
- * Starts a coordinated fleet update covering every triggerable Kettu client AND every triggerable
+ * Starts a coordinated fleet update covering every triggerable Tutti client AND every triggerable
  * harness across this computer and all online remote hosts. Prompts once for any self-managed CLI
  * update commands before launching.
  */
@@ -1667,7 +1667,7 @@ export async function cancelFleetNode(hostId: string | null): Promise<void> {
   setPending(key, 'cancelling')
   try {
     if (hostId === null) {
-      await window.kettu.updates.cancel()
+      await window.tutti.updates.cancel()
     } else {
       const prevConfirmation = useFleetUpdatesStore.getState().remoteStatuses[hostId]?.confirmation
       const next = await adminCall(hostId, 'updates.cancel')
@@ -1747,9 +1747,9 @@ export async function retryAllFailedFleetNodes(): Promise<void> {
 export async function reconnectFleetNode(hostId: string): Promise<void> {
   const host = useHostsStore.getState().status?.hosts?.find((h) => h.id === hostId)
   if (host?.ssh) {
-    await window.kettu.hosts.reconnect(hostId).catch(() => {})
+    await window.tutti.hosts.reconnect(hostId).catch(() => {})
   } else {
-    await window.kettu.hosts.retry().catch(() => {})
+    await window.tutti.hosts.retry().catch(() => {})
   }
   await syncRemoteHostUpdates(hostId, { settleSameVersionRestart: true })
 }
@@ -1986,7 +1986,7 @@ export interface FleetSidebarState {
   combined: FleetCombinedView
 }
 
-/** Combined reactive view across Kettu client updates and cross-host harness updates. */
+/** Combined reactive view across Tutti client updates and cross-host harness updates. */
 export function useFleetCombinedView(): FleetSidebarState {
   const summary = useFleetSummary()
   const harnesses = useFleetHarnessSummary()
@@ -2003,7 +2003,7 @@ export function useFleetCombinedView(): FleetSidebarState {
 
 /**
  * Returns the active fleet state when the sidebar should render the multi-host update card
- * instead of the single-host UpdateCard (at least one remote host participates in a Kettu client
+ * instead of the single-host UpdateCard (at least one remote host participates in a Tutti client
  * or harness update offer/batch, and the offer has not been dismissed for this combined key).
  */
 export function useFleetSidebarSummary(): FleetSidebarState | null {

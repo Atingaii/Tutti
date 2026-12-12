@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { CommandRun } from '@shared/thread'
 
 /**
- * Under a message that starts with one of Kettu's commands: where the command comes from, and
+ * Under a message that starts with one of Tutti's commands: where the command comes from, and
  * what was sent to the agent in its place, which opens from the line.
  */
 export function SentCommandNote({ command }: { command: CommandRun }) {

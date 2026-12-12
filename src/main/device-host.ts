@@ -36,7 +36,7 @@ export class DeviceHost {
       label: 'device-host',
       channel: 'device-host',
       modulePath: deviceHostPath,
-      serviceName: 'Kettu Device Host',
+      serviceName: 'Tutti Device Host',
       initMessage: () => ({
         type: 'device-host:init',
         platform: process.platform,

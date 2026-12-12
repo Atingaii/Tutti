@@ -347,7 +347,7 @@ export interface UpdaterDeps {
 }
 
 /**
- * Checks Kettu's download service and GitHub's releases through electron-updater, which loads only
+ * Checks Tutti's download service and GitHub's releases through electron-updater, which loads only
  * after the window shows.
  */
 export class Updater {
@@ -1892,7 +1892,7 @@ export class Updater {
     })
   }
 
-  /** GitHub only, as chosen or because Kettu's services are off on this computer. */
+  /** GitHub only, as chosen or because Tutti's services are off on this computer. */
   private sourceChoice(): SourceChoice {
     const { cloud, updates } = this.deps.settings()
     return cloud.enabled ? updates.source : 'github'

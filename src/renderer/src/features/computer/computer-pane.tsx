@@ -61,7 +61,7 @@ function useWindowCapture(windowId: number | null): { capture: Capture; retry: (
     let live = true
     let stream: MediaStream | null = null
     const fail = async () => {
-      const status = await window.kettu.computer.status().catch(() => null)
+      const status = await window.tutti.computer.status().catch(() => null)
       if (!live) return
       const recording = status?.screenRecording ?? null
       setCapture({ state: 'failed', permission: recording !== null && recording !== 'granted' })
@@ -273,7 +273,7 @@ export default function ComputerPane({ panel }: { panel: string }) {
         <button
           type="button"
           className="kp-btn"
-          onClick={() => void window.kettu.computer.requestPermission('screen-recording')}
+          onClick={() => void window.tutti.computer.requestPermission('screen-recording')}
         >
           {t('computerPane.allow')}
         </button>

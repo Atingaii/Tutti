@@ -1,6 +1,6 @@
 // Asking a plugin's script about what a mention source offers, what a mentioned item adds to a
 // message, and what card a link shows: the host wakes the plugin for the source or the link, asks
-// its listeners within a deadline Kettu never waits past, checks the answer against the format and
+// its listeners within a deadline Tutti never waits past, checks the answer against the format and
 // gives either the data or why there is none. Nothing here throws for what a plugin does.
 
 import {

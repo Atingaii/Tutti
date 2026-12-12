@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { DefaultBrowser, SiteIconEvent, SiteIconMap } from '@shared/ipc'
 
 interface SiteIconsStore {
-  /** The icon of each site opened from Kettu, by origin; null for one without. */
+  /** The icon of each site opened from Tutti, by origin; null for one without. */
   sites: SiteIconMap
   /** Icons loaded for links' sites, which the sites were not opened for, by origin. */
   linked: SiteIconMap
@@ -36,12 +36,12 @@ let started = false
 /** Reads the icons and the default browser once, then follows the icons main records. */
 export function loadSiteIcons(): void {
   if (started) return
-  if (typeof window === 'undefined' || !window.kettu?.browser) return
+  if (typeof window === 'undefined' || !window.tutti?.browser) return
   started = true
   // Events that come before the first read are applied on top of it.
   const early: SiteIconEvent[] = []
   let loaded = false
-  window.kettu.browser.onSiteIcon((event) => {
+  window.tutti.browser.onSiteIcon((event) => {
     if (event.kind === 'cleared') askedAt.clear()
     if (!loaded) early.push(event)
     else
@@ -50,7 +50,7 @@ export function loadSiteIcons(): void {
         linked: applyLinked(s.linked, event),
       }))
   })
-  void window.kettu.browser
+  void window.tutti.browser
     .siteIcons()
     .catch(() => ({}))
     .then((sites) => {
@@ -60,7 +60,7 @@ export function loadSiteIcons(): void {
         linked: early.reduce(applyLinked, {}),
       })
     })
-  void window.kettu.app
+  void window.tutti.app
     .defaultBrowser()
     .catch(() => ({ name: null, icon: null }))
     .then((browser) => useSiteIconsStore.setState({ browser }))
@@ -90,13 +90,13 @@ const askedAt = new Map<string, number>()
 const ASK_GAP_MS = 30_000
 
 /**
- * Asks for a link's site icon when Kettu has none for it, so a link shows the site's icon before
+ * Asks for a link's site icon when Tutti has none for it, so a link shows the site's icon before
  * its page has opened, and asks again, at most once per `ASK_GAP_MS`, for a link that shows
  * without one, so a failed load is tried again. The site stays unopened; main keeps to public
  * sites and to its own wait after a failure.
  */
 export function requestSiteIcon(url: string): void {
-  if (typeof window === 'undefined' || !window.kettu?.browser) return
+  if (typeof window === 'undefined' || !window.tutti?.browser) return
   const parsed = URL.parse(url)
   if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) return
   const last = askedAt.get(parsed.origin)
@@ -104,7 +104,7 @@ export function requestSiteIcon(url: string): void {
   const { sites, linked } = useSiteIconsStore.getState()
   if (iconFor(sites, url) || iconFor(linked, url)) return
   askedAt.set(parsed.origin, Date.now())
-  void window.kettu.browser.loadSiteIcon(url).catch(() => {})
+  void window.tutti.browser.loadSiteIcon(url).catch(() => {})
 }
 
 export function useDefaultBrowser(): DefaultBrowser {

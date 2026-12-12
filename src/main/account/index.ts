@@ -1,4 +1,4 @@
-// The desktop app's Kettu account: signing in through the system browser with a loopback redirect
+// The desktop app's Tutti account: signing in through the system browser with a loopback redirect
 // and PKCE (RFC 8252), refreshing tokens when needed, and signing out. Main alone holds the tokens:
 // the access token only in memory, the refresh token as `store.ts` keeps it.
 
@@ -72,9 +72,9 @@ export interface AccountOptions {
   avatar: (url: string) => Promise<string | null>
   /** 清理底层头像失败/404 退避缓存并中止挂起请求，便于刷新恢复、切代理或重连时立即重试。 */
   resetAvatarRetry?: () => void
-  /** What the browser shows when the sign-in failed after it came back to Kettu. */
+  /** What the browser shows when the sign-in failed after it came back to Tutti. */
   failureText: () => string
-  /** Whether Kettu's services are on for this computer; while off, nothing here reaches them. */
+  /** Whether Tutti's services are on for this computer; while off, nothing here reaches them. */
   cloud: () => boolean
   changed: (status: AccountStatus) => void
   log: Logger
@@ -141,10 +141,10 @@ interface ReportedClientState {
   os: string | null
 }
 
-/** A call that needs the Kettu account found the client signed out, or the service ended it. */
+/** A call that needs the Tutti account found the client signed out, or the service ended it. */
 export class NotSignedIn extends Error {
   constructor() {
-    super('Not signed in to a Kettu account')
+    super('Not signed in to a Tutti account')
     this.name = 'NotSignedIn'
   }
 }
@@ -341,7 +341,7 @@ export class Account {
       return this.status()
     }
     if (!this.options.cloud()) {
-      this.options.log.info('Ignored sign-in: Kettu cloud services are off')
+      this.options.log.info('Ignored sign-in: Tutti cloud services are off')
       return this.status()
     }
     if (this.startingSignIn) return this.status()
@@ -444,7 +444,7 @@ export class Account {
 
   /**
    * Signs out at the service, then forgets the sign-in here, even when the service is away; with
-   * Kettu's services off, here alone.
+   * Tutti's services off, here alone.
    */
   async signOut(): Promise<AccountStatus> {
     if (this.signingIn) {
@@ -471,7 +471,7 @@ export class Account {
   }
 
   /**
-   * An access token to send to Kettu's services and when to stop using it, refreshed when needed
+   * An access token to send to Tutti's services and when to stop using it, refreshed when needed
    * (or when `refused` matches the cached access token); null while signed out, or when none can
    * be had now, as without the network. A sign-in the service ended signs out here, which
    * `changed` reports.
@@ -641,7 +641,7 @@ export class Account {
     verifier: string,
   ): Promise<void> {
     if (this.signingIn?.loopback !== loopback) return
-    // Kettu's services were turned off while the browser had the sign-in page.
+    // Tutti's services were turned off while the browser had the sign-in page.
     if (!this.options.cloud()) {
       this.cancelSignIn()
       return
@@ -814,7 +814,7 @@ export class Account {
 
   /** The access token, refreshed when it expired or is the one the service just refused. */
   private accessToken(refused: string | null): Promise<string> {
-    // Not even a token held from before: it is sent only to Kettu's services.
+    // Not even a token held from before: it is sent only to Tutti's services.
     if (!this.options.cloud()) return Promise.reject(new SignedOut())
     const access = this.access
     if (access && access.token !== refused && access.expiresAt > this.now()) {

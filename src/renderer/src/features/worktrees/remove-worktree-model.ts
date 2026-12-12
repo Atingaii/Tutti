@@ -27,7 +27,7 @@ export const useWorktreeRemoval = create<{ question: RemovalQuestion | null; bus
   () => ({ question: null, busy: false }),
 )
 
-/** A worktree Kettu made that is still on disk, or should be: not yet removed by Kettu. */
+/** A worktree Tutti made that is still on disk, or should be: not yet removed by Tutti. */
 export function hasLiveWorktree(summary: Pick<SessionSummary, 'worktree'>): boolean {
   const worktree = summary.worktree
   return (

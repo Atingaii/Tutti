@@ -165,7 +165,7 @@ function OpenKettuWidget({ size, editing }: { size: TrayWidgetSize; editing: boo
         <span className="tray-sw-icon">
           <Glyph icon={ComputerIcon} size={16} />
         </span>
-        <span className="tray-mini-label">Kettu</span>
+        <span className="tray-mini-label">Tutti</span>
       </button>
     )
   }

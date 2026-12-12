@@ -162,7 +162,7 @@ export function ListingPage({
 }
 
 /**
- * A listing of the Kettu Marketplace; once its workflow is in the library, that workflow's page,
+ * A listing of the Tutti Marketplace; once its workflow is in the library, that workflow's page,
  * and once its plugin is installed, the plugin's page in its place.
  */
 function CommunityPage({ id, tab, back }: { id: string; tab: MarketplaceTab; back: () => void }) {

@@ -59,8 +59,8 @@ import {
 import { AddHostBody, AddHostDialog, type AddHostStep } from './host-add'
 import {
   ChangeSshAddress,
-  KettuRow,
-  KettuUpdateFailure,
+  TuttiRow,
+  TuttiUpdateFailure,
   ReconnectNow,
   RemoveSshHost,
 } from './host-ssh-manage'
@@ -157,7 +157,7 @@ function HostPageBody({ host, onAddAgain }: { host: HostStatus; onAddAgain: () =
   const saveDisplayName = async (draft: string): Promise<string | null> => {
     const next = nextHostDisplayName(host.displayName, host.name, draft)
     if (!next.changed) return null
-    return changeHost(t, host, () => window.kettu.hosts.setDisplayName(host.id, next.value))
+    return changeHost(t, host, () => window.tutti.hosts.setDisplayName(host.id, next.value))
   }
   return (
     <>
@@ -193,7 +193,7 @@ function HostPageBody({ host, onAddAgain }: { host: HostStatus; onAddAgain: () =
           <GroupLabel group={{ id: 'connection', label: t('hosts.page.connection') }} />
           <RowGroup>
             {sshHost ? (
-              // The SSH address has a row of its own, and so does Kettu's version there.
+              // The SSH address has a row of its own, and so does Tutti's version there.
               <>
                 <RowFrame
                   text={<RowText name={t('hosts.page.route')} description={routeName(t, host)} />}
@@ -219,7 +219,7 @@ function HostPageBody({ host, onAddAgain }: { host: HostStatus; onAddAgain: () =
                 >
                   <ChangeSshAddress host={sshHost} />
                 </RowFrame>
-                {version && <KettuRow host={sshHost} version={version} />}
+                {version && <TuttiRow host={sshHost} version={version} />}
               </>
             ) : (
               <>
@@ -280,7 +280,7 @@ function HostPageBody({ host, onAddAgain }: { host: HostStatus; onAddAgain: () =
               </>
             )}
           </RowGroup>
-          {sshHost && <KettuUpdateFailure host={sshHost} />}
+          {sshHost && <TuttiUpdateFailure host={sshHost} />}
           <GroupNote>
             {host.ssh
               ? t('hosts.page.sshNote', { name, target: host.ssh.target })
@@ -436,7 +436,7 @@ function PairRemoteDaemonSection({ host }: { host: HostStatus }) {
   )
 }
 
-/** Why a host is not connected for good, or until one side's Kettu is updated. */
+/** Why a host is not connected for good, or until one side's Tutti is updated. */
 function StoppedNotice({ host, onAddAgain }: { host: HostStatus; onAddAgain: () => void }) {
   const { t } = useTranslation('settings')
   if (host.connection.state !== 'stopped') return null
@@ -471,7 +471,7 @@ function DeviceNameField({ host }: { host: HostStatus }) {
     const next = draft.trim()
     setDraft(null)
     if (next === '' || next === host.deviceName || [...next].length > DEVICE_NAME_CHARS) return
-    void changeHost(t, host, () => window.kettu.hosts.rename(host.id, next)).then(setError)
+    void changeHost(t, host, () => window.tutti.hosts.rename(host.id, next)).then(setError)
   }
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
     if (isComposing(event)) return
@@ -525,7 +525,7 @@ function HostRelayPreferenceRow({ host }: { host: HostStatus }) {
   const choose = async (next: HostRelayRoute): Promise<void> => {
     setError(null)
     setOptimistic(next)
-    const failed = await changeHost(t, host, () => window.kettu.hosts.setRelayRoute(host.id, next))
+    const failed = await changeHost(t, host, () => window.tutti.hosts.setRelayRoute(host.id, next))
     if (failed) {
       setOptimistic(null)
       setError(failed)
@@ -661,12 +661,12 @@ function UpdateHostRelayFlow({
   const closeCurrent = (): void => {
     const pairId = pairRef.current
     pairRef.current = null
-    if (pairId !== null) void window.kettu.hosts.closePairing(pairId)
+    if (pairId !== null) void window.tutti.hosts.closePairing(pairId)
   }
 
   useEffect(() => {
     if (!open) return
-    const off = window.kettu.hosts.onPairing(({ pairId, pairing: state }) => {
+    const off = window.tutti.hosts.onPairing(({ pairId, pairing: state }) => {
       if (pairId === pairRef.current) take(state)
       else early.current.set(pairId, [...(early.current.get(pairId) ?? []), state])
     })
@@ -693,10 +693,10 @@ function UpdateHostRelayFlow({
     setLink(shortCode ?? trimmed)
     setStep({ kind: 'connecting' })
     const startPair = (resolvedLink: string): void => {
-      window.kettu.hosts.pair(resolvedLink, host.id).then(
+      window.tutti.hosts.pair(resolvedLink, host.id).then(
         (started) => {
           if (run !== attempt.current) {
-            if (started.kind === 'pairing') void window.kettu.hosts.closePairing(started.pairId)
+            if (started.kind === 'pairing') void window.tutti.hosts.closePairing(started.pairId)
             return
           }
           if (started.kind === 'invalid') return setStep({ kind: 'paste', invalid: true })
@@ -715,7 +715,7 @@ function UpdateHostRelayFlow({
       startPair(directLink)
       return
     }
-    window.kettu.remote.redeemShortCode(shortCode!).then(
+    window.tutti.remote.redeemShortCode(shortCode!).then(
       (redeemed) => {
         if (run !== attempt.current) return
         if (!redeemed.ok) {
@@ -800,7 +800,7 @@ function EditAddresses({ host }: { host: HostStatus }) {
   const save = async (): Promise<void> => {
     setBusy(true)
     setError(null)
-    const failed = await changeHost(t, host, () => window.kettu.hosts.setAddresses(host.id, list))
+    const failed = await changeHost(t, host, () => window.tutti.hosts.setAddresses(host.id, list))
     setBusy(false)
     if (failed) setError(failed)
     else setOpen(false)
@@ -826,11 +826,11 @@ function EditAddresses({ host }: { host: HostStatus }) {
           </SettingsDialogHeader>
           <SettingsDialogBody>
             {list.length > 0 && (
-              <ul className="kettu-sd__list">
+              <ul className="tutti-sd__list">
                 {list.map((address) => {
                   const shown = addressText(address)
                   return (
-                    <li key={addressKey(address)} className="kettu-sd__address">
+                    <li key={addressKey(address)} className="tutti-sd__address">
                       <span data-selectable="" className="k-mono k-name">
                         {shown}
                       </span>
@@ -845,7 +845,7 @@ function EditAddresses({ host }: { host: HostStatus }) {
               </ul>
             )}
             {!full && (
-              <form className="kettu-sd__inline" onSubmit={add}>
+              <form className="tutti-sd__inline" onSubmit={add}>
                 <input
                   value={draft}
                   autoFocus
@@ -868,7 +868,7 @@ function EditAddresses({ host }: { host: HostStatus }) {
               </form>
             )}
             {problem && (
-              <p id={errorId} className="kettu-sd__error">
+              <p id={errorId} className="tutti-sd__error">
                 {problem === 'repeat' ? (
                   t('remote.direct.own.repeat')
                 ) : (
@@ -883,7 +883,7 @@ function EditAddresses({ host }: { host: HostStatus }) {
                 )}
               </p>
             )}
-            {error && <p className="kettu-sd__error">{error}</p>}
+            {error && <p className="tutti-sd__error">{error}</p>}
           </SettingsDialogBody>
           <SettingsDialogFooter>
             <DialogClose render={<SetButton size="md" variant="ghost" />}>
@@ -913,7 +913,7 @@ function RemoveHost({ host }: { host: HostStatus }) {
   const remove = async (): Promise<void> => {
     setBusy(true)
     setError(null)
-    const failed = await changeHost(t, host, () => window.kettu.hosts.remove(host.id))
+    const failed = await changeHost(t, host, () => window.tutti.hosts.remove(host.id))
     if (failed) {
       setError(failed)
       setBusy(false)

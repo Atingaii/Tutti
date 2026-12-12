@@ -58,8 +58,8 @@ export function followUninstalledPluginThemes(): void {
 
 /** Loads the themes and follows every change; the first render waits for it. */
 export async function initThemes(): Promise<void> {
-  window.kettu.themes.onChanged(receiveThemes)
-  receiveThemes(await window.kettu.themes.get())
+  window.tutti.themes.onChanged(receiveThemes)
+  receiveThemes(await window.tutti.themes.get())
 }
 
 /**

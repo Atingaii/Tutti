@@ -19,7 +19,7 @@ const describeUnix = describe.skipIf(process.platform === 'win32')
 let dir = ''
 
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-daemon-key-'))
+  dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-daemon-key-'))
 })
 
 afterEach(() => rm(dir, { recursive: true, force: true }))

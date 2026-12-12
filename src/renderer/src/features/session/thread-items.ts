@@ -35,7 +35,7 @@ export function shareSignatureSlot(previous: ThreadState, next: ThreadState): vo
 // One character per entry, so the thread re-renders only when its shape changes, not on every
 // streamed token: u user, s user message steered into a running turn, a agent, h thought, g
 // groupable lookup, t other tool, w tool waiting for permission, r tool whose request was answered,
-// p compaction, n plan, which the thread leaves out for the top bar, v a message Kettu sent as a
+// p compaction, n plan, which the thread leaves out for the top bar, v a message Tutti sent as a
 // card's answer, which the thread leaves out as the card shows it, x a finished write to an
 // artifact, which the thread leaves out as its artifact's card stands for it, e normal turn end,
 // E abnormal turn end (cancelled, token limit, refusal), m an agent's direct write to project or
@@ -68,7 +68,7 @@ const HIDDEN = /[nvx]/g
 
 /**
  * The entries and their signature without the ones the thread does not draw: the plans, which
- * only the top bar shows, the messages Kettu sent as a card's answer, and the finished writes to
+ * only the top bar shows, the messages Tutti sent as a card's answer, and the finished writes to
  * artifacts, whose cards show them.
  */
 export function withoutHidden(
@@ -99,7 +99,7 @@ function charOf(entry: ThreadEntry | undefined): string {
     return 'o'
   }
   if (entry.permission) return 'w'
-  // A call of Kettu's workflow tools that ended is a card of its own, like a question.
+  // A call of Tutti's workflow tools that ended is a card of its own, like a question.
   if (workflowCardOf(entry)) return 'o'
   // A write to an artifact that succeeded is its card; a failed one stays a step.
   if (entry.status === 'completed' && isArtifactWrite(entry)) return 'x'

@@ -85,7 +85,7 @@ export interface TurnChangeDiffAction {
 
 export interface TurnChangeOpenFileAction {
   kind: 'open-file'
-  /** Relative path to open in Kettu's right-hand Files panel preview. */
+  /** Relative path to open in Tutti's right-hand Files panel preview. */
   path: string
   /** External workspace root when the file lives in an added folder outside `projectPath`. */
   root?: string
@@ -536,7 +536,7 @@ function resolveFirstOpenFileAction<T extends TurnChangeRef>(
  * single `TurnChangeRepoGroup` according to its Git capability:
  * - Git-capable groups keep Git Diff Review + Commit (when allowed and committable files exist).
  * - Non-Git groups hide Commit completely and route the primary action to opening the first
- *   non-deleted changed file in Kettu's right-hand Files panel preview.
+ *   non-deleted changed file in Tutti's right-hand Files panel preview.
  */
 export function resolveTurnChangeGroupActions<T extends TurnChangeRef>({
   group,

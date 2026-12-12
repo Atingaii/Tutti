@@ -1,5 +1,5 @@
 // Remark plugin for SentMarkdown: unlinks auto-linked addresses and GitHub short references back
-// to text so `findChips` turns them into Kettu chips consistently with the composer and SentText.
+// to text so `findChips` turns them into Tutti chips consistently with the composer and SentText.
 
 import { qualifiedGitHubRefUrl, schemelessGitHubUrl, type GitHubRepository } from '@shared/git'
 import { findChips, splitLines, type Chip, type ChipContext } from '../composer/chips'

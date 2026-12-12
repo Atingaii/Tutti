@@ -1,4 +1,4 @@
-// Pairing with a host of the same Kettu account end to end: the host on the test relay with its
+// Pairing with a host of the same Tutti account end to end: the host on the test relay with its
 // profile, this computer's client listing it and pairing with it through the relay.
 
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -48,7 +48,7 @@ afterEach(async () => {
 })
 
 function tempDir(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-account-pairing-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-account-pairing-'))
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
@@ -57,7 +57,7 @@ const base64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base6
 
 /**
  * `reverse`: the host is a desktop app, whose own client takes the laptop's host. `laptopRelay`:
- * the relay the laptop's own host serves through, the Kettu relay unless given.
+ * the relay the laptop's own host serves through, the Tutti relay unless given.
  */
 async function setup(
   laptopToken = 'laptop-token',
@@ -710,7 +710,7 @@ describe('pairing with a host of the account through the relay', () => {
       .poll(() => relays.relay(OWN).hosts.get(relayId)?.profile?.name, POLL)
       .toBe('HomeNAS')
 
-    // 未登录任何官方 Kettu 账号（token = null, account = null），仅凭自建中继配置即可发现并完成 6 位码配对。
+    // 未登录任何官方 Tutti 账号（token = null, account = null），仅凭自建中继配置即可发现并完成 6 位码配对。
     const unauthorizedCalls: string[] = []
     const states: HostPairingState[] = []
     const clientHosts = await HostStore.load(tempDir(), log)

@@ -1,4 +1,4 @@
-// Installing a harness from Kettu: the install window every surface's Install opens first, the
+// Installing a harness from Tutti: the install window every surface's Install opens first, the
 // route the window's Install takes and the agent it gives the harness after.
 
 import { create } from 'zustand'
@@ -65,7 +65,7 @@ export function addDefaultAgents(
   return patch
 }
 
-/** A harness installed from Kettu gets its default agent, unless it has one already. */
+/** A harness installed from Tutti gets its default agent, unless it has one already. */
 async function registerInstalled(
   agents: AgentsStoreHook,
   settings: SettingsHook,
@@ -105,7 +105,7 @@ async function takeBack(
 /**
  * Installs by the route the user picked in the install window, or for a retry the route the
  * failed install took, first taking the harness back if it was uninstalled, and gives it its
- * default agent once it is installed. `copy` and no route install Kettu's own copy of a package,
+ * default agent once it is installed. `copy` and no route install Tutti's own copy of a package,
  * or a program by the route the host prefers.
  */
 export async function startInstall(
@@ -133,7 +133,7 @@ export const useInstallWindow = create<{
 }>(() => ({ target: null, mounted: false }))
 
 /**
- * The Install of every surface. A harness uninstalled from Kettu whose program is still on the
+ * The Install of every surface. A harness uninstalled from Tutti whose program is still on the
  * machine comes back at once; anything else opens the install window, which says what an install
  * brings before it runs.
  */
@@ -155,14 +155,14 @@ export function closeInstall(): void {
   useInstallWindow.setState({ target: null })
 }
 
-/** The harness of an agent whose copy Kettu installs is missing, and whether it installs now. */
+/** The harness of an agent whose copy Tutti installs is missing, and whether it installs now. */
 export interface MissingCopy {
   harness: HarnessId
   installing: boolean
 }
 
 /**
- * The harness whose copy Kettu installs is missing for the agent on this computer, which a start
+ * The harness whose copy Tutti installs is missing for the agent on this computer, which a start
  * does not install by itself, and whether an install of it runs; null otherwise. Claude Code's SDK
  * installs on its first start.
  */

@@ -102,7 +102,7 @@ export function ChipView({
   )
 }
 
-/** The site's icon where Kettu's browser recorded one, which is never fetched for a chip. */
+/** The site's icon where Tutti's browser recorded one, which is never fetched for a chip. */
 function SiteIcon({ url }: { url: string }) {
   const icon = useSiteIcon(url)
   useEffect(loadSiteIcons, [])

@@ -589,7 +589,7 @@ export default function ArtifactViewer(place: ViewerPlace) {
         ? clampSize(page.width, page.height)
         : clampSize(rect?.width ?? 1280, rect?.height ?? 800)
       const name = page && pageName ? `${title} - ${pageName(index!)}` : title
-      window.kettu.artifacts
+      window.tutti.artifacts
         .png(
           artifactRefOf(id),
           shown.version,
@@ -928,7 +928,7 @@ export default function ArtifactViewer(place: ViewerPlace) {
                   label: t('viewer.offline.retryNow'),
                   quiet: true,
                   run: () =>
-                    void window.kettu.hosts
+                    void window.tutti.hosts
                       .reconnect(remoteHost)
                       .catch((error: unknown) =>
                         console.error(`Could not reach ${remoteHost}`, error),
@@ -1561,7 +1561,7 @@ export default function ArtifactViewer(place: ViewerPlace) {
               isWeb
                 ? null
                 : () =>
-                    void window.kettu.artifacts
+                    void window.tutti.artifacts
                       .openExternal(artifactRefOf(id), shown.version)
                       .catch((error: unknown) => console.error(`Could not open ${id}`, error))
             }
@@ -1844,7 +1844,7 @@ export default function ArtifactViewer(place: ViewerPlace) {
   const webBrowser =
     !isWeb && shown
       ? () =>
-          void window.kettu.artifacts
+          void window.tutti.artifacts
             .openExternal(artifactRefOf(id), shown.version)
             .catch((error: unknown) => console.error(`Could not open ${id}`, error))
       : null

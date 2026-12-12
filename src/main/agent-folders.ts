@@ -1,5 +1,5 @@
 // The agents a user adds beside a harness's default one, each with a configuration folder of its
-// own: one Kettu makes under the user's home folder, or one picked in the folder dialog or typed
+// own: one Tutti makes under the user's home folder, or one picked in the folder dialog or typed
 // on a device. A folder belongs to one agent, and an agent keeps its folder; only main, or the
 // daemon, writes the paths into the settings.
 
@@ -47,16 +47,16 @@ export class AgentFolders {
 
   constructor(
     private readonly settings: SettingsStore,
-    /** `<home>/.kettu/agents`, where Kettu makes the folders of the agents it creates. */
+    /** `<home>/.kettu/agents`, where Tutti makes the folders of the agents it creates. */
     private readonly root: string,
-    /** Moves a folder Kettu made out of the way: to the trash, or where the daemon keeps them. */
+    /** Moves a folder Tutti made out of the way: to the trash, or where the daemon keeps them. */
     private readonly trash: (folder: string) => Promise<void>,
     private readonly log: (message: string) => void = (message) => console.warn(message),
     private readonly homeDir: string = os.homedir(),
   ) {}
 
   /**
-   * Moves the folders Kettu made while they lived beside its own data, once: they belong to the
+   * Moves the folders Tutti made while they lived beside its own data, once: they belong to the
    * user and must outlive the app. A folder on another volume is copied.
    */
   async moveCreatedAgents(legacyRoot: string): Promise<void> {
@@ -143,7 +143,7 @@ export class AgentFolders {
       }
     }
     if (harness === 'zcode') {
-      // 为 Kettu 新增的 ZCode 多账号隔离目录预初始化受管 0600 私有密钥文件，避免与桌面端 OS Keychain 冲突。
+      // 为 Tutti 新增的 ZCode 多账号隔离目录预初始化受管 0600 私有密钥文件，避免与桌面端 OS Keychain 冲突。
       const v2Dir = join(configDir, '.zcode', 'v2')
       const sourceFile = join(v2Dir, 'credential-source')
       const credFile = join(v2Dir, 'credentials.json')
@@ -201,7 +201,7 @@ export class AgentFolders {
   }
 
   /**
-   * Removes an added agent. Its folder moves to the trash only when Kettu made it and the user
+   * Removes an added agent. Its folder moves to the trash only when Tutti made it and the user
    * chose so; a folder the user picked stays as it is.
    */
   async remove(agentId: unknown, trash: unknown): Promise<void> {
@@ -243,7 +243,7 @@ export class AgentFolders {
       }
     }
     if (harness === 'claude-code' && wanted === (await resolved(this.root))) {
-      throw new SettingsError(t('agents.folderTaken', { agent: 'Kettu' }))
+      throw new SettingsError(t('agents.folderTaken', { agent: 'Tutti' }))
     }
     // An Antigravity agent's files go in `.gemini` of its folder, the default agent's in the home's.
     if (harness === 'antigravity' && wanted === (await resolved(this.homeDir))) {

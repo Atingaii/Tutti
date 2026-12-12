@@ -1,4 +1,4 @@
-// Artifact types: what Kettu shows with a viewer of its own, the content an artifact made from one
+// Artifact types: what Tutti shows with a viewer of its own, the content an artifact made from one
 // holds, and the page served in place of its entry, alike for the host and the clients.
 
 import { ARTIFACT_RESERVED } from './artifact-files'
@@ -80,7 +80,7 @@ export interface ExportedFile {
 export const VIEWER_PREFIX = `${ARTIFACT_RESERVED}/viewer/`
 
 /**
- * The viewer of each format a type has had, by its built entry's name. Kettu keeps the old ones,
+ * The viewer of each format a type has had, by its built entry's name. Tutti keeps the old ones,
  * so an artifact whose content could not be moved to a new format still shows.
  */
 export const VIEWER_ENTRIES: Readonly<Record<ArtifactTypeName, Readonly<Record<number, string>>>> =

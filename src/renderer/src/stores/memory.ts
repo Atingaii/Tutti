@@ -7,7 +7,7 @@ interface MemoryStore {
   project: Record<string, string>
 }
 
-/** Kettu's memory as the window follows it: a page that shows a host's reads again on a change. */
+/** Tutti's memory as the window follows it: a page that shows a host's reads again on a change. */
 export const useMemoryStore = create<MemoryStore>()(() => ({ changes: {}, project: {} }))
 
 const keyOf = (hostId: string | null): string => hostId ?? ''

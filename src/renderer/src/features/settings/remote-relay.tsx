@@ -29,7 +29,7 @@ import { useWebRemoteAdmin } from './remote-web-admin'
 import { errorGroup, relayInUse } from './relay-text'
 import { useApply } from './use-apply'
 
-/** Retry, after the relay could not be reached or another copy of Kettu took its place. */
+/** Retry, after the relay could not be reached or another copy of Tutti took its place. */
 export function RetryRelay() {
   const { api } = useHostScope()
   const { t } = useTranslation('settings')
@@ -106,7 +106,7 @@ export function RelaySignIn() {
 
 /**
  * 允许同账号设备或同一自建中继上的设备发现这台电脑并请求添加；
- * 只要官方 Kettu 中继（云服务开启时）或自建中继任一开启即可生效。
+ * 只要官方 Tutti 中继（云服务开启时）或自建中继任一开启即可生效。
  */
 export function DiscoverableSwitch({ label }: { label: string }) {
   const { hostId, useSettingsStore } = useHostScope()
@@ -266,7 +266,7 @@ export function DirectSwitch({ label }: { label: string }) {
   const enabled = useSettingsStore((s) => s.settings.remote.direct.enabled)
   const cloudOff = useCloudOffHere()
   const own = useSettingsStore((s) => s.settings.remote.ownRelayEnabled)
-  // Local mode keeps the owner's own relay, so only the Kettu relay is off there.
+  // Local mode keeps the owner's own relay, so only the Tutti relay is off there.
   const free = useRemoteStore((s) => relayInUse(s.status)) && (!cloudOff || own)
   const [apply, error] = useApply()
   if (readOnly) return <RemoteBooleanPill value={!free || enabled} />

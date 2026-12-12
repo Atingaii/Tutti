@@ -1,10 +1,10 @@
-// agy's sub-agents as Kettu's. agy 1.5.15 starts one with `invoke_subagent`, whose call ends at once
+// agy's sub-agents as Tutti's. agy 1.5.15 starts one with `invoke_subagent`, whose call ends at once
 // and says nothing of the child over ACP, even to a client that declares `subagents`; the turn that
 // started it stays open until the child reports back with `send_message`. agy keeps each child in
 // its conversation store under the parent's session id, with its run status. A `session/load` of a
 // running child on the parent's own process streams the child's updates from then on and asks a
 // question it waits on again, tied to the child's session; of a finished child, it replays it. So
-// Kettu reads the store while a session's turn starts or messages sub-agents and while its children
+// Tutti reads the store while a session's turn starts or messages sub-agents and while its children
 // run, shows each child it finds as a sub-agent, and loads it in the parent's process.
 
 import os from 'node:os'
@@ -30,7 +30,7 @@ export const AGY_SUBAGENTS_VERSION = '1.5.15'
 // router reads it.
 export const PARENT_SESSION_META = 'sh.kettu/parent-session'
 
-/** Whether Kettu follows agy's sub-agents: a version they were measured on. */
+/** Whether Tutti follows agy's sub-agents: a version they were measured on. */
 export function followsSubagents(version: string | null): boolean {
   return version !== null && compareVersions(version, AGY_SUBAGENTS_VERSION) >= 0
 }
@@ -293,9 +293,9 @@ interface Known {
 
 /** What the tracker needs of the connection. */
 export interface SubagentHost {
-  /** The thread of a session Kettu shows, or undefined. */
+  /** The thread of a session Tutti shows, or undefined. */
   target(sessionId: string): SessionTarget | undefined
-  /** Whether Kettu's prompt in the session runs. */
+  /** Whether Tutti's prompt in the session runs. */
   prompting(sessionId: string): boolean
   /**
    * 查询宿主是否已记录指定历史子代理（即使该子代理已从活跃内存卸载）。
@@ -307,7 +307,7 @@ export interface SubagentHost {
   prepareLive?(childId: string, parentId: string): Promise<void>
   /**
    * Opens a child in its parent's process, which replays it and streams it from then on; `quiet`
-   * leaves out the replay, of a child whose thread Kettu has.
+   * leaves out the replay, of a child whose thread Tutti has.
    */
   load(childId: string, parentId: string, quiet: boolean): Promise<void>
   /** The sub-agents under a session all stopped running. */
@@ -866,7 +866,7 @@ export class AgySubagents {
             : null
     const title = swarmMember ? `@${swarmMember.name}` : (call?.role ?? text(row.title) ?? agent)
     const description = swarmMember ? swarmDescription : call?.prompt ? oneLine(call.prompt) : null
-    // What is not known is left out, so a child Kettu shows from before keeps its name.
+    // What is not known is left out, so a child Tutti shows from before keeps its name.
     parent.apply(
       subagent(row.id, {
         ...(title !== null ? { title } : {}),
@@ -880,7 +880,7 @@ export class AgySubagents {
     this.host.childStateChanged?.(row.parentId, row.id)
     const child = this.host.target(row.id)
     if (!child) return true
-    // A child whose thread Kettu kept, as after its parent was let go, is not replayed into it.
+    // A child whose thread Tutti kept, as after its parent was let go, is not replayed into it.
     const kept = child.context().thread.order.length > 0
     // 仅对运行中的子代理，或本轮刚发起但 300ms 轮询前已极速完结的全新子代理发 session/load；
     // 其余历史已完成子代理（含 replay 全量恢复）绝不灌入父 agy 进程，改为用户点开时按需独立懒加载。

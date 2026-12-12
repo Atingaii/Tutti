@@ -25,7 +25,7 @@ export const ZCODE_OAUTH_BIGMODEL = 'zcode-oauth-bigmodel'
 export const ZCODE_TERMINAL_ZAI = 'zcode-terminal-zai'
 export const ZCODE_TERMINAL_BIGMODEL = 'zcode-terminal-bigmodel'
 
-/** Kettu 支持向发起端透传浏览器授权链接的 ZCode 认证方法列表。 */
+/** Tutti 支持向发起端透传浏览器授权链接的 ZCode 认证方法列表。 */
 export const ZCODE_PAGE_SIGN_INS: readonly string[] = [ZCODE_OAUTH_ZAI, ZCODE_OAUTH_BIGMODEL]
 
 const AUTH_URL_RE = /https?:\/\/[^\s"'<>]+/i
@@ -38,7 +38,7 @@ const LOGOUT_TIMEOUT_MS = 30_000
 
 export type ZCodeLoginProvider = 'zai' | 'bigmodel'
 
-/** 构建 ZCode 声明给 Kettu 的登录方式列表（托管 OAuth 优先，保留终端命令回退）。 */
+/** 构建 ZCode 声明给 Tutti 的登录方式列表（托管 OAuth 优先，保留终端命令回退）。 */
 export function zcodeAuthMethods(): AuthMethodInfo[] {
   return [
     {
@@ -176,10 +176,10 @@ export interface RunZCodeLoginOutcome {
 
 /**
  * 以宿主托管模式执行 `zcode login <zai|bigmodel> --json --no-browser`：
- * 1. 若为 Kettu 独立多账号隔离目录，先确保 0600 受管 credential-secret 就绪；
+ * 1. 若为 Tutti 独立多账号隔离目录，先确保 0600 受管 credential-secret 就绪；
  * 2. 注入 ZCODE_HTTP_PROXY / ZCODE_NO_PROXY 等防清洗网络变量；
  * 3. 实时捕获 stderr 授权 URL 并通过 `client.openLink(url)` 交由发起端打开浏览器；
- * 4. 登录完成后解析 stdout JSON，将非敏感用户元数据写入 Kettu 缓存并关联当前修订摘要。
+ * 4. 登录完成后解析 stdout JSON，将非敏感用户元数据写入 Tutti 缓存并关联当前修订摘要。
  */
 export async function runZCodeOAuthLogin(
   options: RunZCodeLoginOptions,
@@ -316,7 +316,7 @@ export interface RunZCodeLogoutOptions {
   timeoutMs?: number
 }
 
-/** 执行 `zcode logout --json` 并同步清理 Kettu 账号缓存。 */
+/** 执行 `zcode logout --json` 并同步清理 Tutti 账号缓存。 */
 export async function runZCodeLogout(options: RunZCodeLogoutOptions): Promise<void> {
   const home = options.home ?? os.homedir()
   const env = applyZCodeEnvCompat(options.env, options.platform)

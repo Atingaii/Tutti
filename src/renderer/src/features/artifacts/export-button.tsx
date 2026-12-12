@@ -108,7 +108,7 @@ export function ArtifactExport({
         disabled: blocked,
         onSelect: () =>
           exportWith(title, () =>
-            window.kettu.artifacts.exportAs(
+            window.tutti.artifacts.exportAs(
               artifactRefOf(id),
               version,
               format,
@@ -208,7 +208,7 @@ export function ArtifactExport({
       shortcut: noFolder ? undefined : t('export.fileCount', { count: files }),
       disabled: noFolder,
       onSelect: () =>
-        exportWith(title, () => window.kettu.artifacts.export(artifactRefOf(id), version)),
+        exportWith(title, () => window.tutti.artifacts.export(artifactRefOf(id), version)),
     })
     if (onDownloadPng) {
       items.push({

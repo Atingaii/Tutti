@@ -202,7 +202,7 @@ export function WorkflowLaunchCard({
               chooseWorkflowSelection(projectPath, { kind: 'ai' })
               onSelectChange?.()
             }}
-            className="kettu-wf-starter-card flex items-start gap-3 rounded-[13px] bg-surface px-3.5 py-3 text-left shadow-(--thread-card-shadow) transition-all hover:-translate-y-0.5 hover:shadow-(--thread-float-shadow)"
+            className="tutti-wf-starter-card flex items-start gap-3 rounded-[13px] bg-surface px-3.5 py-3 text-left shadow-(--thread-card-shadow) transition-all hover:-translate-y-0.5 hover:shadow-(--thread-float-shadow)"
           >
             <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-[9px] bg-[color-mix(in_srgb,var(--agent-violet)_12%,transparent)] text-(--agent-violet)">
               <Glyph icon={SparklesIcon} size={15} />
@@ -234,7 +234,7 @@ export function WorkflowLaunchCard({
                   chooseWorkflowSelection(projectPath, { kind: 'library', workflowId: entry.id })
                   onSelectChange?.()
                 }}
-                className="kettu-wf-starter-card flex items-start gap-3 rounded-[13px] bg-surface px-3.5 py-3 text-left shadow-(--thread-card-shadow) transition-all hover:-translate-y-0.5 hover:shadow-(--thread-float-shadow)"
+                className="tutti-wf-starter-card flex items-start gap-3 rounded-[13px] bg-surface px-3.5 py-3 text-left shadow-(--thread-card-shadow) transition-all hover:-translate-y-0.5 hover:shadow-(--thread-float-shadow)"
               >
                 <span
                   className={cn(
@@ -270,7 +270,7 @@ export function WorkflowLaunchCard({
             <button
               type="button"
               onClick={() => openMarketplace({ tab: 'workflow', hostId })}
-              className="kettu-wf-starter-card flex items-start gap-3 rounded-[13px] bg-surface px-3.5 py-3 text-left shadow-(--thread-card-shadow) transition-all hover:-translate-y-0.5 hover:shadow-(--thread-float-shadow)"
+              className="tutti-wf-starter-card flex items-start gap-3 rounded-[13px] bg-surface px-3.5 py-3 text-left shadow-(--thread-card-shadow) transition-all hover:-translate-y-0.5 hover:shadow-(--thread-float-shadow)"
             >
               <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-[9px] bg-subtle text-icon">
                 <Glyph icon={Store01Icon} size={15} />
@@ -322,7 +322,7 @@ export function WorkflowLaunchCard({
       { key: 'allowParallel', icon: ComputerIcon, labelKey: 'newSession.workflow.aiPrefParallel' },
     ] as const
     return (
-      <div className="kettu-wf-blueprint mt-3.5 flex w-full flex-col items-center gap-3 rounded-2xl px-4 py-4 text-center">
+      <div className="tutti-wf-blueprint mt-3.5 flex w-full flex-col items-center gap-3 rounded-2xl px-4 py-4 text-center">
         <div className="flex flex-wrap items-center justify-center gap-2 text-tertiary">
           <span className="inline-flex items-center gap-1.5 rounded-xl bg-surface px-3 py-1.5 text-small font-medium text-primary shadow-(--thread-card-shadow)">
             <Glyph icon={SparklesIcon} size={12} className="text-(--agent-violet)" />
@@ -369,7 +369,7 @@ export function WorkflowLaunchCard({
   // ==================== 态② - 已选工作流 / 市场模板：P1 精工竖版执行蓝图 ====================
   if (marketLoading) {
     return (
-      <div className="kettu-wf-blueprint mt-3.5 flex w-full flex-col items-center gap-3 rounded-2xl p-6">
+      <div className="tutti-wf-blueprint mt-3.5 flex w-full flex-col items-center gap-3 rounded-2xl p-6">
         <Skeleton className="h-16 w-[360px] max-w-full rounded-xl" />
         <Skeleton className="h-16 w-[360px] max-w-full rounded-xl" />
         <Skeleton className="h-16 w-[360px] max-w-full rounded-xl" />

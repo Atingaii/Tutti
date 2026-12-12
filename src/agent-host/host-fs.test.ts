@@ -13,7 +13,7 @@ afterEach(async () => {
 })
 
 async function createHarness() {
-  const home = await mkdtemp(path.join(os.tmpdir(), 'kettu-host-fs-'))
+  const home = await mkdtemp(path.join(os.tmpdir(), 'tutti-host-fs-'))
   tempDirs.push(home)
   await mkdir(path.join(home, 'Downloads'), { recursive: true })
   await mkdir(path.join(home, 'Documents'), { recursive: true })

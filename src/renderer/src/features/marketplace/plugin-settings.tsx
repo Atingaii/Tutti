@@ -5,7 +5,7 @@
 import { useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { PLUGIN_NOTICE_KINDS, type PluginNoticeKind } from '@shared/plugin-channels'
-import type { InstalledKettuPlugin, PluginSetting, PluginSettingValue } from '@shared/plugins'
+import type { InstalledTuttiPlugin, PluginSetting, PluginSettingValue } from '@shared/plugins'
 import {
   ControlError,
   Pill,
@@ -19,7 +19,7 @@ import { errorMessage } from '@renderer/lib/host'
 import { useHostScope, type HostScope } from '@renderer/stores/host-scope'
 import { settingRow } from './plugin-model'
 
-type Channel = NonNullable<InstalledKettuPlugin['contents']['channels']>[number]
+type Channel = NonNullable<InstalledTuttiPlugin['contents']['channels']>[number]
 
 const isComposing = (event: KeyboardEvent<HTMLInputElement>): boolean =>
   event.nativeEvent.isComposing || event.keyCode === 229
@@ -27,7 +27,7 @@ const isComposing = (event: KeyboardEvent<HTMLInputElement>): boolean =>
 /** Runs one change on the host and keeps the plugin it answers with; the error when it fails. */
 async function put(
   scope: HostScope,
-  run: () => Promise<InstalledKettuPlugin>,
+  run: () => Promise<InstalledTuttiPlugin>,
 ): Promise<string | null> {
   try {
     scope.useMarketplaceStore.getState().putPlugin(await run())
@@ -43,7 +43,7 @@ export function PluginSettingRow({
   setting,
   focus = false,
 }: {
-  plugin: InstalledKettuPlugin
+  plugin: InstalledTuttiPlugin
   setting: PluginSetting
   focus?: boolean
 }) {
@@ -160,7 +160,7 @@ function SecretField({
   setting,
   focus,
 }: {
-  plugin: InstalledKettuPlugin
+  plugin: InstalledTuttiPlugin
   setting: PluginSetting
   focus: boolean
 }) {
@@ -243,7 +243,7 @@ export function ChannelRows({
   plugin,
   channel,
 }: {
-  plugin: InstalledKettuPlugin
+  plugin: InstalledTuttiPlugin
   channel: Channel
 }) {
   const { t } = useTranslation('settings')

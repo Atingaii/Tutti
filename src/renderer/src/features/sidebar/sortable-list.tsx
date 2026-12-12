@@ -277,7 +277,7 @@ export function SortableGroup({
     <Tag
       ref={ref}
       aria-label={label}
-      className={className ?? 'kettu-side-sortable'}
+      className={className ?? 'tutti-side-sortable'}
       data-dragging={isDragging || undefined}
     >
       {children(handleRef)}

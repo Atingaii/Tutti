@@ -72,7 +72,7 @@ async function writeTree(dir: string, files: Files): Promise<void> {
 let root: string
 
 beforeEach(async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), 'kettu-plugins-'))
+  root = await mkdtemp(path.join(os.tmpdir(), 'tutti-plugins-'))
 })
 
 afterEach(async () => {
@@ -83,7 +83,7 @@ afterEach(async () => {
 async function host(data: PluginsFile = emptyPluginsFile()) {
   const settings = { skills: [] as MarketSkill[], servers: [] as MarketServer[] }
   let saved = structuredClone(data)
-  // What the Kettu Marketplace lists under the one listing, as the service would download it.
+  // What the Tutti Marketplace lists under the one listing, as the service would download it.
   const market = { version: '1.0.0', files: packageFiles() }
   const counted: string[] = []
   // What the host is told of a plugin's settings and removal, and the secrets its store holds.
@@ -230,7 +230,7 @@ describe('inspecting a plugin', () => {
     await expect(h.plugins.install(plan.token)).rejects.toMatchObject({ code: 'not_found' })
   })
 
-  it('installs the rest of a package whose skill has the name of one Kettu keeps, and says so', async () => {
+  it('installs the rest of a package whose skill has the name of one Tutti keeps, and says so', async () => {
     const h = await host()
     const mine: MarketSkill = {
       id: 'local:11111111-1111-4111-8111-111111111111',
@@ -348,7 +348,7 @@ describe('installing a plugin', () => {
     }
   })
 
-  it('gives a server a name no other server Kettu keeps has', async () => {
+  it('gives a server a name no other server Tutti keeps has', async () => {
     const h = await host()
     h.settings.servers.push({
       id: 'manual:11111111-1111-4111-8111-111111111111',
@@ -483,7 +483,7 @@ describe('updating a plugin', () => {
     }
   }
 
-  it('installs from the Kettu Marketplace at the listing version', async () => {
+  it('installs from the Tutti Marketplace at the listing version', async () => {
     const { h, plugin } = await installed()
     expect(plugin).toMatchObject({
       development: false,
@@ -814,7 +814,7 @@ describe('the plugins file', () => {
   })
 })
 
-describe('a Claude Code plugin converted to a Kettu plugin', () => {
+describe('a Claude Code plugin converted to a Tutti plugin', () => {
   it('passes the publish check, and what would upload installs from a folder and from the Marketplace', async () => {
     const h = await host()
     const source = path.join(root, 'release-tools')
@@ -971,7 +971,7 @@ describe("a plugin's tools, settings and storage", () => {
     expect(h.plugins.settingValue(plugin.id, 'mode')).toBe('fast')
   })
 
-  it('keeps the one line its script sets, which never changes the state Kettu judges', async () => {
+  it('keeps the one line its script sets, which never changes the state Tutti judges', async () => {
     const h = await host()
     const required = SETTINGS.map((item) =>
       item.key === 'name' ? { ...item, required: true } : item,

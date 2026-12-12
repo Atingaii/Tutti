@@ -1,6 +1,6 @@
-/** The version of Kettu the web client was built with, set by its build. */
+/** The version of Tutti the web client was built with, set by its build. */
 declare const __KETTU_VERSION__: string
-/** The hosted build, which signs in to a Kettu account and reaches its hosts through the relay. */
+/** The hosted build, which signs in to a Tutti account and reaches its hosts through the relay. */
 declare const __KETTU_HOSTED__: boolean
 /** The build a relay the owner runs serves, which reaches hosts through that relay, the origin. */
 declare const __KETTU_RELAY_BUILD__: boolean

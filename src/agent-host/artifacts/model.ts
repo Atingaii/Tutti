@@ -17,7 +17,7 @@ export interface ArtifactRecord {
   deletedAt: number | null
   /** The newest version its owner had open in a viewer; null until they open it. */
   seen: number | null
-  /** The Kettu account id owning this artifact, or null for an unowned purely local artifact. */
+  /** The Tutti account id owning this artifact, or null for an unowned purely local artifact. */
   ownerAccountId: string | null
 }
 
@@ -95,7 +95,7 @@ export interface ArtifactCalls {
       declaration?: Declaration
       /** Made from a type, whose content the caller checked. */
       type?: ArtifactTypeInfo | null
-      /** The Kettu account id owning this artifact, or null when created while signed out. */
+      /** The Tutti account id owning this artifact, or null when created while signed out. */
       ownerAccountId?: string | null
     }
     result: { version: number }
@@ -236,7 +236,7 @@ export interface ArtifactCalls {
     }
     result: null
   }
-  /** Assigns reliable Kettu account ownership to unowned artifacts without overwriting existing owners. */
+  /** Assigns reliable Tutti account ownership to unowned artifacts without overwriting existing owners. */
   claimOwners: {
     params: { owners: { id: string; accountId: string }[] }
     result: { changed: number }

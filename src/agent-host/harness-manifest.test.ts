@@ -90,10 +90,10 @@ describe('the signed harness manifest', () => {
   })
 })
 
-describe('the rule for this version of Kettu', () => {
+describe('the rule for this version of Tutti', () => {
   const manifest = verified(DOCUMENT)
 
-  it('is the first whose Kettu range holds it, pre-releases included', () => {
+  it('is the first whose Tutti range holds it, pre-releases included', () => {
     expect(ruleFor(manifest, 'codex', '0.1.8')?.supported).toBe('>=0.160.0 <0.170.0')
     expect(ruleFor(manifest, 'codex', '0.1.9')?.supported).toBe('>=0.160.0')
     expect(ruleFor(manifest, 'codex', '0.1.9-beta.1')?.supported).toBe('>=0.160.0 <0.170.0')

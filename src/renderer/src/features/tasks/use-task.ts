@@ -56,7 +56,7 @@ export function useTaskSessions(taskId: string, sessionIds: string, when = true)
 
 /**
  * The title a step's session shows beside its task's crumb: the step's name while the session
- * keeps the name Kettu gave it, which repeats the task's; the user's own name once renamed.
+ * keeps the name Tutti gave it, which repeats the task's; the user's own name once renamed.
  */
 export function useStepSessionTitle(summary: SessionSummary): string | null {
   const ref = summary.task

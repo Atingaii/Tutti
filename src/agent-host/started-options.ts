@@ -8,7 +8,7 @@ import type { AgentId, ConfigOption } from '@shared/thread'
 import { fallbackClaudeEffortOption, isKnownUnsupportedClaudeModel } from './claude/config'
 import { modelOption } from './workflow/host-agents'
 
-/** A model an agent offers; `efforts` is null when Kettu has not yet seen the ones it offers. */
+/** A model an agent offers; `efforts` is null when Tutti has not yet seen the ones it offers. */
 export interface OfferedModel {
   id: string
   name: string
@@ -29,7 +29,7 @@ export interface OfferedUnrankedModes {
 }
 
 export interface Offered {
-  /** Null when the agent offers no choice of model, or Kettu has not read its options. */
+  /** Null when the agent offers no choice of model, or Tutti has not read its options. */
   models: OfferedModel[] | null
   /** The efforts of an agent that offers no choice of model; null for none. */
   efforts: string[] | null

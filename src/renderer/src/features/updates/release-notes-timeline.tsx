@@ -2,7 +2,7 @@
 // 同时服务于重启更新弹窗（compact）与更新日志详情弹窗（detailed）：
 // - 按版本号倒序展示区间内各版本，默认展开最新 1~2 版，其余较早版本折叠可点击展开；
 // - 每版独立附带跳转 GitHub Release 的「详情」外链；
-// - 严格遵循 Kettu 中性表面与语义柔和标签风格，不使用左侧彩色竖条。
+// - 严格遵循 Tutti 中性表面与语义柔和标签风格，不使用左侧彩色竖条。
 
 import { useMemo, type ComponentProps } from 'react'
 import { ArrowDown01Icon, ArrowUpRight01Icon } from '@hugeicons/core-free-icons'

@@ -8,9 +8,9 @@ const STOP_WAIT_MS = 3_000
 const POLL_MS = 50
 
 /**
- * The serve-sims in `ps -ww -axo pid=,ppid=,command=` output that this copy of Kettu started for
+ * The serve-sims in `ps -ww -axo pid=,ppid=,command=` output that this copy of Tutti started for
  * `udid` and whose device host is gone: launchd (pid 1) took them over. A live device host's
- * serve-sim, this Kettu's or another's, is its child, and the user's own runs another script.
+ * serve-sim, this Tutti's or another's, is its child, and the user's own runs another script.
  */
 export function orphanedServeSims(ps: string, script: string, udid: string): number[] {
   const launch = ` ${script} ${udid} --require-token `

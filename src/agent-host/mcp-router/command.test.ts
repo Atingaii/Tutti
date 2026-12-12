@@ -47,7 +47,7 @@ async function gone(pid: number, ms = 5_000): Promise<boolean> {
 let dir: string
 let trees: AgentTrees
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(tmpdir(), 'kettu-command-'))
+  dir = await mkdtemp(path.join(tmpdir(), 'tutti-command-'))
   await writeFile(path.join(dir, 'server.cjs'), SERVER)
   trees = new AgentTrees({
     file: agentProcessesFile(dir, () => {}),

@@ -1,4 +1,4 @@
-// Masks secrets in text bound for a log file: values Kettu knows, common secret shapes, and the
+// Masks secrets in text bound for a log file: values Tutti knows, common secret shapes, and the
 // home folder, so a log can be shared without leaking keys or the user's name.
 
 export const REDACTED = '<redacted>'
@@ -37,7 +37,7 @@ export interface RedactorOptions {
   /** The user's home folder, written as `~`. */
   home?: string
   platform?: NodeJS.Platform
-  /** Values to mask wherever they appear, such as tokens Kettu holds. */
+  /** Values to mask wherever they appear, such as tokens Tutti holds. */
   secrets?: () => Iterable<string>
 }
 

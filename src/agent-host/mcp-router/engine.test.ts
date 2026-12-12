@@ -250,7 +250,7 @@ describe('ids and requests between links', () => {
     expect(b.client.answer(9)).toMatchObject({ result: { content: [{ text: 'called second' }] } })
     const ids = opened[0]!.requests('tools/call').map((request) => request.id)
     expect(new Set(ids).size).toBe(2)
-    // A shared process opens as Kettu, never as one session's agent.
+    // A shared process opens as Tutti, never as one session's agent.
     expect(opened[0]!.requests('initialize')[0]!.params).toMatchObject({
       clientInfo: { name: 'kettu' },
       capabilities: {},

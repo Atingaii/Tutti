@@ -74,7 +74,7 @@ export function attachHeldBubbleDismiss({
 }
 
 /**
- * The input an agent's turn held back on a surface Kettu draws itself: each one bobs the pill, and
+ * The input an agent's turn held back on a surface Tutti draws itself: each one bobs the pill, and
  * one with a point shows the bubble there for a moment. `held` takes the point in the pixels of
  * the box the bubble sits in, or null for a key.
  */

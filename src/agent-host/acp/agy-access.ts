@@ -1,7 +1,7 @@
 // agy 的模式托管与完全访问（`--dangerously-skip-permissions`）：
 // 1. 完全访问通过会话路由器带参数重启进程实现，底层 agy 保持 default；
-// 2. Auto 模式同样由 Kettu 托管：底层 agy 保持 default，使所有文件修改、命令执行与 MCP 调用
-//    均经过 Kettu 的风险引擎（agy-auto-policy），既消除高频误拦，又能真正拦截工作区内删核心文件与改 .env。
+// 2. Auto 模式同样由 Tutti 托管：底层 agy 保持 default，使所有文件修改、命令执行与 MCP 调用
+//    均经过 Tutti 的风险引擎（agy-auto-policy），既消除高频误拦，又能真正拦截工作区内删核心文件与改 .env。
 
 import { ANTIGRAVITY_FULL_ACCESS } from '@shared/agents'
 import { isConfigValue, type ConfigOption, type PendingConfig } from '@shared/thread'
@@ -12,9 +12,9 @@ import { isValidAgyModelId } from './agy-model'
 
 export const FULL_ACCESS = ANTIGRAVITY_FULL_ACCESS
 export const FULL_ACCESS_VERSION = '1.5.9'
-/** Kettu 托管 Auto 模式的对外模式值。 */
+/** Tutti 托管 Auto 模式的对外模式值。 */
 export const AUTO_MODE = 'auto'
-/** 托管 Auto 与完全访问时 agy 底层保持的模式：确保 Plan 模式不会继续只做计划，且 Auto 下每次操作均发给 Kettu 评估。 */
+/** 托管 Auto 与完全访问时 agy 底层保持的模式：确保 Plan 模式不会继续只做计划，且 Auto 下每次操作均发给 Tutti 评估。 */
 export const HELD_MODE = 'default'
 /**
  * Where the session router names the flag `agy acp --help` lists in `initialize`'s answer, and
@@ -32,7 +32,7 @@ export function offersFullAccess(version: string | null, meta: unknown): boolean
 export interface AgyModeOptions {
   /** 当前是否处于完全访问（`--dangerously-skip-permissions`）。 */
   full: boolean
-  /** 当前是否处于 Kettu 托管的 Auto 模式（底层 agy 运行在 default）。 */
+  /** 当前是否处于 Tutti 托管的 Auto 模式（底层 agy 运行在 default）。 */
   managedAuto?: boolean
   /** 是否在模式菜单末尾附加完全访问选项。 */
   includeFull?: boolean
@@ -67,7 +67,7 @@ function localizeModeChoice(
 /**
  * Formats agy's config options for the UI according to the current managed mode state:
  * - localizes known mode choices using `antigravity.mode.*` host translations;
- * - inserts Kettu-managed Auto when agy omits it, and appends Full access when supported;
+ * - inserts Tutti-managed Auto when agy omits it, and appends Full access when supported;
  * - overrides the reported value when Full access or managed Auto is active;
  * - attaches or clears any pending mode switch state.
  */
@@ -81,7 +81,7 @@ export function withAgyModes(
     const choices = (option.choices ?? [])
       .filter((choice) => choice.value !== FULL_ACCESS)
       .map(localizeModeChoice)
-    // Add Kettu-managed Auto when agy omits it (e.g. enterprise accounts or no terminal sandbox).
+    // Add Tutti-managed Auto when agy omits it (e.g. enterprise accounts or no terminal sandbox).
     if (!choices.some((choice) => choice.value === AUTO_MODE)) {
       const insertAt = choices.findIndex((choice) => choice.value === 'plan')
       const autoChoice = {

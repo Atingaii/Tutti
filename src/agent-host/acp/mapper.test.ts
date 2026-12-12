@@ -452,7 +452,7 @@ describe('user message chunks', () => {
   })
 })
 
-describe("Kettu's memory in a replay", () => {
+describe("Tutti's memory in a replay", () => {
   const index = '<kettu-memory>\nKettu keeps this memory.\n- [run] How to run\n</kettu-memory>'
 
   it('leaves the memory index sent ahead of a prompt out of its user message', () => {
@@ -485,8 +485,8 @@ describe("Kettu's memory in a replay", () => {
     ])
   })
 
-  it("leaves Kettu's guide sent ahead of a prompt out of its user message, with or without memory", () => {
-    const guide = '<kettu-guide>\nYou are working in Kettu.\n</kettu-guide>'
+  it("leaves Tutti's guide sent ahead of a prompt out of its user message, with or without memory", () => {
+    const guide = '<kettu-guide>\nYou are working in Tutti.\n</kettu-guide>'
     const { entries } = run(
       [
         {
@@ -1170,9 +1170,9 @@ describe('session-level updates', () => {
   })
 })
 
-describe("Kettu's memory in an agent's title", () => {
+describe("Tutti's memory in an agent's title", () => {
   const index = '<kettu-memory>\nKettu keeps this memory.\n- [run] How to run\n</kettu-memory>'
-  const guide = '<kettu-guide>\nYou are working in Kettu.\n</kettu-guide>'
+  const guide = '<kettu-guide>\nYou are working in Tutti.\n</kettu-guide>'
   const titled = (title: string | null) =>
     run(
       [
@@ -1198,7 +1198,7 @@ describe("Kettu's memory in an agent's title", () => {
     for (const title of [
       '<kettu-memory>',
       '<kettu-guide>',
-      '<kettu-memory> Kettu keeps this memory. - [run] How to run…',
+      '<kettu-memory> Tutti keeps this memory. - [run] How to run…',
       `${guide}\n\n<kettu-memory>\nKettu keeps`,
       index,
     ]) {
@@ -1219,24 +1219,24 @@ describe("Kettu's memory in an agent's title", () => {
     expect(titled(null).effects).toEqual([{ kind: 'title', title: null }])
   })
 
-  it('ignores LLM-summarized preamble titles like "Kettu Memory Guide" (#4276)', () => {
-    const { thread, effects } = titled('Kettu Memory Guide')
+  it('ignores LLM-summarized preamble titles like "Tutti Memory Guide" (#4276)', () => {
+    const { thread, effects } = titled('Tutti Memory Guide')
     expect(thread.session.title).toBeNull()
     expect(effects).toEqual([])
 
-    // 若用户本人的第一条消息提到了 Kettu，则不误杀。
+    // 若用户本人的第一条消息提到了 Tutti，则不误杀。
     const genuine = run(
       [
         {
           sessionUpdate: 'user_message_chunk',
-          content: { type: 'text', text: 'Revise Kettu memory guide' },
+          content: { type: 'text', text: 'Revise Tutti memory guide' },
         },
-        { sessionUpdate: 'session_info_update', title: 'Kettu Memory Guide' },
+        { sessionUpdate: 'session_info_update', title: 'Tutti Memory Guide' },
       ],
       { replaying: true },
     )
-    expect(genuine.thread.session.title).toBe('Kettu Memory Guide')
-    expect(genuine.effects).toEqual([{ kind: 'title', title: 'Kettu Memory Guide' }])
+    expect(genuine.thread.session.title).toBe('Tutti Memory Guide')
+    expect(genuine.effects).toEqual([{ kind: 'title', title: 'Tutti Memory Guide' }])
   })
 })
 

@@ -1,5 +1,5 @@
-// Kettu's plugins: one package in the Agent Plugins format, installed once on the host, whose
-// items every agent can use. Kettu's own content sits under the format's client namespace
+// Tutti's plugins: one package in the Agent Plugins format, installed once on the host, whose
+// items every agent can use. Tutti's own content sits under the format's client namespace
 // `sh.kettu`: that entry of the manifest's `extensions`, and the top-level `sh.kettu/` folder.
 
 import type { AgentId } from './agents'
@@ -29,7 +29,7 @@ export const PLUGIN_TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 
 /** What a plugin's tool is called by its own script: letters, digits and `_`, 24 characters at most. */
 export const PLUGIN_TOOL_NAME = /^[a-z][a-z0-9_]{0,23}$/
-/** A tool as Kettu's MCP service lists it: the plugin's short name, `__`, then the tool's name. */
+/** A tool as Tutti's MCP service lists it: the plugin's short name, `__`, then the tool's name. */
 const PLUGIN_TOOL_LISTED = /^[a-z0-9_]{1,24}__[a-z][a-z0-9_]{0,23}$/
 export const PLUGIN_TOOL_LIMITS = {
   tools: 16,
@@ -115,7 +115,7 @@ export function domainCovers(domain: string, host: string): boolean {
 }
 
 /**
- * Kettu's own events a manifest may name under `events`, each with the permission a plugin needs
+ * Tutti's own events a manifest may name under `events`, each with the permission a plugin needs
  * to receive it. `session.beforeSend` and `session.permissionRequested` are hooks that may act;
  * every other one is only told.
  */
@@ -223,7 +223,7 @@ export function describePermission(permission: string): PluginPermissionInfo | n
 export type PluginSource =
   | { kind: 'local'; path: string } // a folder on the host with a plugin.json; in development
   | { kind: 'github'; url: string } // a repository or one folder in it, on github.com
-  | { kind: 'kettu'; id: string } // a listing of the Kettu Marketplace, at its current version
+  | { kind: 'kettu'; id: string } // a listing of the Tutti Marketplace, at its current version
 
 /** The kinds of item the `sh.kettu/` folder holds, by its subfolder's name. */
 export const PLUGIN_FOLDERS = ['commands', 'roles', 'workflows', 'themes', 'templates'] as const
@@ -345,7 +345,7 @@ export function checkSetting(
   }
 }
 
-/** One argument of a plugin's tool: the part of JSON Schema Kettu checks a call against. */
+/** One argument of a plugin's tool: the part of JSON Schema Tutti checks a call against. */
 export interface PluginToolArgument {
   type: 'string' | 'number' | 'integer' | 'boolean'
   description?: string
@@ -373,7 +373,7 @@ export interface PluginTool {
   inputSchema: PluginToolSchema
 }
 
-/** The name a plugin's tool has on Kettu's MCP service: its plugin's short name, `__`, its own. */
+/** The name a plugin's tool has on Tutti's MCP service: its plugin's short name, `__`, its own. */
 export function pluginToolName(pluginName: string, tool: string): string {
   const short = pluginName
     .toLowerCase()
@@ -384,7 +384,7 @@ export function pluginToolName(pluginName: string, tool: string): string {
   return `${short || 'plugin'}__${tool}`
 }
 
-/** Whether a tool name has the shape of a plugin's tool on Kettu's MCP service. */
+/** Whether a tool name has the shape of a plugin's tool on Tutti's MCP service. */
 export function isPluginToolName(name: string): boolean {
   return PLUGIN_TOOL_LISTED.test(name)
 }
@@ -434,9 +434,9 @@ export interface PluginContents {
   /** The `sh.kettu` entry's titles and descriptions by language; empty without any. */
   titles: PluginTexts
   descriptions: PluginTexts
-  /** The Kettu versions the package says it supports, as a semver range; null when it says none. */
+  /** The Tutti versions the package says it supports, as a semver range; null when it says none. */
   kettu: string | null
-  /** The icon as a data URL; null without one Kettu shows. */
+  /** The icon as a data URL; null without one Tutti shows. */
   icon: string | null
   skills: PluginSkill[]
   servers: PluginServer[]
@@ -468,7 +468,7 @@ export interface PluginContents {
   botChannels?: PluginBotChannelDecl[]
   /** 可插拔 E2EE 云同步存储后端声明；未声明或旧版宿主中缺省/为 null。 */
   syncBackend?: PluginSyncBackendDecl | null
-  /** Portable hooks in the package, which never run in Kettu. */
+  /** Portable hooks in the package, which never run in Tutti. */
   hooks: boolean
   /** What was reported and left out: unknown manifest fields, items that do not read. */
   warnings: string[]
@@ -488,7 +488,7 @@ export interface PluginPlan {
   skipped?: PluginSkippedSkill[]
 }
 
-/** A skill of a plugin left out, since a skill Kettu keeps from elsewhere has its name. */
+/** A skill of a plugin left out, since a skill Tutti keeps from elsewhere has its name. */
 export interface PluginSkippedSkill {
   name: string
   /** Where the skill of that name came from, as the skills list shows it. */
@@ -509,7 +509,7 @@ export interface PluginHeldUpdate {
 }
 
 /** A plugin installed on the host. */
-export interface InstalledKettuPlugin {
+export interface InstalledTuttiPlugin {
   id: string
   source: PluginSource
   /** Added from a folder: only on this host, changed by Reload. */
@@ -550,7 +550,7 @@ export interface InstalledKettuPlugin {
 }
 
 /**
- * How an installed plugin stands, as Kettu judges it: `needsSetup` while a required setting is
+ * How an installed plugin stands, as Tutti judges it: `needsSetup` while a required setting is
  * empty, `error` once its script was stopped for crashing too often. A script's own status line
  * never changes it.
  */
@@ -558,7 +558,7 @@ export type PluginState = 'ready' | 'needsSetup' | 'off' | 'error'
 
 /** The required settings that are empty: a text with nothing but spaces, a secret not set. */
 export function missingSettings(
-  plugin: Pick<InstalledKettuPlugin, 'contents' | 'values' | 'secretsSet'>,
+  plugin: Pick<InstalledTuttiPlugin, 'contents' | 'values' | 'secretsSet'>,
 ): PluginSetting[] {
   return plugin.contents.settings.filter((setting) => {
     if (!setting.required) return false
@@ -569,7 +569,7 @@ export function missingSettings(
   })
 }
 
-export function pluginState(plugin: InstalledKettuPlugin): PluginState {
+export function pluginState(plugin: InstalledTuttiPlugin): PluginState {
   if (!plugin.enabled) return 'off'
   if (plugin.scriptState === 'disabled') return 'error'
   return missingSettings(plugin).length > 0 ? 'needsSetup' : 'ready'
@@ -581,7 +581,7 @@ export function pluginState(plugin: InstalledKettuPlugin): PluginState {
  * against an older host that did not bump `updatedAt` on setting changes.
  */
 export function pluginViewRevision(
-  plugin: Pick<InstalledKettuPlugin, 'updatedAt' | 'enabled' | 'values' | 'secretsSet'>,
+  plugin: Pick<InstalledTuttiPlugin, 'updatedAt' | 'enabled' | 'values' | 'secretsSet'>,
 ): string {
   const values = Object.entries(plugin.values ?? {}).sort(([a], [b]) => a.localeCompare(b))
   const secrets = [...(plugin.secretsSet ?? [])].sort()
@@ -589,7 +589,7 @@ export function pluginViewRevision(
 }
 
 /**
- * The status line a script sets, as Kettu keeps it: one line of at most `PLUGIN_STATUS_CHARS`
+ * The status line a script sets, as Tutti keeps it: one line of at most `PLUGIN_STATUS_CHARS`
  * characters with its spaces and control characters folded, or null to clear it. Throws for
  * anything else, so a script learns why.
  */

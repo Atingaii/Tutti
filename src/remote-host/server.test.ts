@@ -64,7 +64,7 @@ async function setup(
     admin?: RemoteServerOptions['admin']
     /** Whether the host has its signing key, and so sends notifications. */
     push?: boolean
-    /** The Kettu account the host is signed in to; none when absent. */
+    /** The Tutti account the host is signed in to; none when absent. */
     account?: string
     /** The host's signed-in client id at the account service. */
     clientId?: string | null

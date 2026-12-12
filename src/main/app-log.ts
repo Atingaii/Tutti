@@ -30,7 +30,7 @@ let verboseUntil: number | null = null
 let verboseTimer: NodeJS.Timeout | null = null
 let lastExit: number | null = null
 let noticeClosed = false
-// Set once Kettu enters an irreversible clean exit or OS shutdown, so the next run does not
+// Set once Tutti enters an irreversible clean exit or OS shutdown, so the next run does not
 // report an unexpected end even if the OS or an installer terminates the process before exit.
 let quitCleanly = false
 // Set between Windows WM_QUERYENDSESSION and either WM_ENDSESSION(TRUE) or cancellation.
@@ -142,9 +142,9 @@ export function openAppLog(ownUserData: string | null, debug: boolean): void {
     prune: true,
   })
   logProcessFailures({ rejections: true })
-  // Dumps stay on this computer; Kettu sends nothing anywhere by itself.
+  // Dumps stay on this computer; Tutti sends nothing anywhere by itself.
   crashReporter.start({ uploadToServer: false, compress: true })
-  log.info(`Kettu ${app.getVersion()} on ${process.platform} ${process.arch}`, {
+  log.info(`Tutti ${app.getVersion()} on ${process.platform} ${process.arch}`, {
     electron: process.versions.electron,
     packaged: app.isPackaged,
     verbose: verboseRun,

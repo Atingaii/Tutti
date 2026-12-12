@@ -1,4 +1,4 @@
-// ZCode `--output-format stream-json` 事件流到 Kettu ThreadState 补丁的映射测试。
+// ZCode `--output-format stream-json` 事件流到 Tutti ThreadState 补丁的映射测试。
 
 import { describe, expect, it } from 'vitest'
 import { applyPatches, threadFromSnapshot, type ThreadState } from '@shared/thread'

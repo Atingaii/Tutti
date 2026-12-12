@@ -22,7 +22,7 @@ export const PINNED_PAIRING_VERSION = 3
 /**
  * The version of a code carrying both official relays and a self-hosted own relay: 4 encodes the
  * official relay origins (0..4) followed by the own relay origin and optional certificate pin, so
- * clients never send Kettu tokens to the own relay while still racing both transports.
+ * clients never send Tutti tokens to the own relay while still racing both transports.
  */
 export const DUAL_RELAY_PAIRING_VERSION = 4
 
@@ -340,7 +340,7 @@ export function parsePairingLink(link: string): PairingPayload | null {
 /** The path of the web client's pairing page on a host, the code in its fragment. */
 export const BROWSER_PAIRING_PATH = '/pair'
 
-/** The hosted web client, which reaches hosts through the Kettu relay from any network. */
+/** The hosted web client, which reaches hosts through the Tutti relay from any network. */
 export const HOSTED_WEB_URL = 'https://app.kettu.sh'
 
 /** The link a browser opens a code with on any network: the hosted web client, for a relay code. */

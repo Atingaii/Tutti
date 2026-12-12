@@ -8,7 +8,7 @@ export type RendererEntry = { kind: 'dev-server'; url: string } | { kind: 'file'
 
 /**
  * The renderer's pages: the main window's, the menu bar panel's, the page overlay's, and computer
- * use's overlay, the light and the label drawn over the desktop while Kettu is in the background.
+ * use's overlay, the light and the label drawn over the desktop while Tutti is in the background.
  */
 export type RendererPage = 'index' | 'tray' | 'overlay' | 'computer-overlay'
 

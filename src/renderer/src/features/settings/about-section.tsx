@@ -45,7 +45,7 @@ import { useApply } from './use-apply'
 import { useCloudOffHere } from './use-cloud-off-here'
 import { useGitHubOnly } from './use-github-only'
 
-const SOURCE_URL = 'https://github.com/KettuAI/Kettu'
+const SOURCE_URL = 'https://github.com/Atingaii/Tutti'
 const NEW_ISSUE_URL = `${SOURCE_URL}/issues/new/choose`
 const CONTACT_EMAIL = 'hello@kettu.sh'
 const X_URL = 'https://x.com/KettuAI'
@@ -54,7 +54,7 @@ const WECHAT_URL = 'https://www.kettu.sh/community/'
 const WECHAT_URL_ZH = 'https://www.kettu.sh/zh-CN/community/'
 
 /**
- * The top of the About page: its title, then a card with Kettu's icon, name, line, version and
+ * The top of the About page: its title, then a card with Tutti's icon, name, line, version and
  * system, which a bug report asks for, and the way to the repository.
  */
 export function AboutHero({ info }: { info: AppInfo | null }) {
@@ -280,7 +280,7 @@ export function UpdateRow({ status }: { status: UpdateStatus | null }) {
             'about',
             status.current !== state.version ? status.current : null,
           )}
-          <SetButton variant="primary" onClick={() => run(window.kettu.updates.download)}>
+          <SetButton variant="primary" onClick={() => run(window.tutti.updates.download)}>
             {state.mode === 'link' ? t('about.updates.download') : t('about.updates.update')}
           </SetButton>
         </>
@@ -334,7 +334,7 @@ export function UpdateRow({ status }: { status: UpdateStatus | null }) {
   )
 }
 
-/** The updates row on a host whose Kettu is not updated from Settings, as the daemon's. */
+/** The updates row on a host whose Tutti is not updated from Settings, as the daemon's. */
 export function NoUpdates() {
   const { t } = useTranslation('settings')
   const onHost = useHostContext()
@@ -388,7 +388,7 @@ type SourceChoice = SettingsFile['updates']['source']
 
 /**
  * Where updates come from. A list rather than a switch, so more sources can join it; Local mode
- * holds it on GitHub only, since Kettu's services are off.
+ * holds it on GitHub only, since Tutti's services are off.
  */
 export function DownloadSource() {
   const { t } = useTranslation('settings')

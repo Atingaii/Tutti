@@ -434,7 +434,7 @@ interface ReasoningParts {
   announced: boolean
 }
 
-/** One Codex thread's mapper: what Kettu shows of its items, live and replayed. */
+/** One Codex thread's mapper: what Tutti shows of its items, live and replayed. */
 export class ThreadMapper {
   /** What each running command printed so far. */
   private readonly outputs = new Map<string, string>()
@@ -573,7 +573,7 @@ export class ThreadMapper {
     return out
   }
 
-  /** A message Kettu writes as the agent's, such as the answer to a command. */
+  /** A message Tutti writes as the agent's, such as the answer to a command. */
   say(ctx: MapperContext, markdown: string): MapperOutput {
     const out = output()
     addEntry(ctx, out, {
@@ -727,7 +727,7 @@ export class ThreadMapper {
         out.effects.push({
           kind: 'ignored',
           variant: `item ${(item as { type: string }).type}`,
-          detail: 'not shown by Kettu',
+          detail: 'not shown by Tutti',
         })
     }
   }
@@ -1204,7 +1204,7 @@ function replayedInput(
   switch (input.type) {
     case 'text': {
       const text = withoutAhead(unwrapSubagentNotification(input.text))
-      // A text block holding only Kettu's wire-only preamble adds no user bubble content.
+      // A text block holding only Tutti's wire-only preamble adds no user bubble content.
       if (text === '' && input.text !== '') return []
       return parseReplayedText(text, entryId, existing, out) ?? [{ type: 'text', text }]
     }

@@ -25,14 +25,14 @@ async function ensurePreviewTunnel(
   if (existing) {
     try {
       const tunnel = await existing
-      const live = await window.kettu.remote.listTunnels(hostId)
+      const live = await window.tutti.remote.listTunnels(hostId)
       if (live.some((item) => item.id === tunnel.id)) return tunnel
     } catch {
       // Stale or closed tunnel; open a fresh one below.
     }
     previewTunnels.delete(key)
   }
-  const opened = window.kettu.remote.openTunnel({ hostId, remotePort }).catch((error) => {
+  const opened = window.tutti.remote.openTunnel({ hostId, remotePort }).catch((error) => {
     previewTunnels.delete(key)
     throw error
   })
@@ -89,11 +89,11 @@ export async function previewHtml(sessionId: string, path: string): Promise<void
       revealSurface(sessionId, 'page', open.id)
       return
     }
-    if (!(await window.kettu.browser.newTab(sessionId))) {
+    if (!(await window.tutti.browser.newTab(sessionId))) {
       toast(i18n.t('files:htmlPreview.tooManyTabs'))
       return
     }
-    await window.kettu.browser.navigate(sessionId, url)
+    await window.tutti.browser.navigate(sessionId, url)
     if (!hasSessionSidePanel(sessionId)) openBotBrowser(sessionId)
     else toggleSidePane(sessionId, 'browser', true)
   } catch (error) {

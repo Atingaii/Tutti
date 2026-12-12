@@ -1,4 +1,4 @@
-import type { KettuBuiltinGroup } from './kettu-builtin'
+import type { TuttiBuiltinGroup } from './tutti-builtin'
 import type { McpCheck, McpDiscovery, McpDiscoveryRow, McpImportChoice } from './mcp-discovery'
 import type {
   McpTerminalBackup,
@@ -215,7 +215,7 @@ import type {
   PluginViewParams,
   PluginViewResult,
 } from './plugin-views'
-import type { InstalledKettuPlugin, PluginPlan, PluginResource, PluginSource } from './plugins'
+import type { InstalledTuttiPlugin, PluginPlan, PluginResource, PluginSource } from './plugins'
 import type { MediaAuthorization, MediaOpenResult } from './media'
 import type {
   McpCallQuery,
@@ -579,7 +579,7 @@ export interface AgentUpdate {
   cliVersion: string | null // the CLI that install carries, such as Claude Code or Codex
 }
 
-/** An install or update Kettu runs for an agent at the user's request. */
+/** An install or update Tutti runs for an agent at the user's request. */
 export interface AgentTask {
   kind: 'install' | 'update'
   state: 'running' | 'failed'
@@ -590,9 +590,9 @@ export interface AgentTask {
 }
 
 /**
- * Why Kettu's own install of a harness moved to another version: the ACP Registry lists it, Kettu's
+ * Why Tutti's own install of a harness moved to another version: the ACP Registry lists it, Tutti's
  * compatibility manifest recommends it, the manifest says the one before does not work, or this
- * build of Kettu bundles it.
+ * build of Tutti bundles it.
  */
 export type VersionMoveReason = 'registry' | 'manifest' | 'broken' | 'bundled'
 
@@ -600,14 +600,14 @@ export type VersionMoveReason = 'registry' | 'manifest' | 'broken' | 'bundled'
 export interface AgentCli {
   command: string // looked up on PATH, such as claude
   installed: InstalledCli | null // null: none found
-  // How it was installed, read from where it lives; null when Kettu cannot tell.
+  // How it was installed, read from where it lives; null when Tutti cannot tell.
   method: ProgramMethod | null
   // A newer version, from the daily check, and the command that updates it the way it was
   // installed; null when up to date, unchecked, or the way is unknown.
   update: { version: string; command: string } | null
   // Whether its newer versions can be read, by how it was installed; absent on older hosts.
   checkable?: boolean
-  // A newer version found by the last check, even when Kettu cannot run an update command for how
+  // A newer version found by the last check, even when Tutti cannot run an update command for how
   // the program was installed; null when current or unchecked, absent on older hosts.
   newerVersion?: string | null
 }
@@ -640,14 +640,14 @@ export type HarnessReason =
   | { kind: 'no-version' }
 
 /**
- * Why the user's own program of a harness Kettu also installs does not run: its version is outside
- * `range`, the npm range of versions Kettu runs; Kettu's compatibility manifest says it does not
+ * Why the user's own program of a harness Tutti also installs does not run: its version is outside
+ * `range`, the npm range of versions Tutti runs; Tutti's compatibility manifest says it does not
  * work; or it cannot be run or asked its version (`detail`, in the user's terms).
  */
 export type UnusedProgramReason =
   { kind: 'range'; range: string } | { kind: 'manifest' } | { kind: 'unusable'; detail: string }
 
-/** A way Kettu can install a harness's program, such as OpenCode, in the order it prefers them. */
+/** A way Tutti can install a harness's program, such as OpenCode, in the order it prefers them. */
 export interface AgentInstallMethod {
   id: 'brew' | 'npm' | 'script' | 'winget' | 'archive'
   label: string // what the page shows for the route: its command, or the archive's file name
@@ -656,7 +656,7 @@ export interface AgentInstallMethod {
 }
 
 /**
- * How the user's own program was installed: a route Kettu installs by, or a global install of
+ * How the user's own program was installed: a route Tutti installs by, or a global install of
  * another package manager, which updates and removes it with its own commands.
  */
 export type ProgramMethod = AgentInstallMethod['id'] | 'pnpm' | 'bun' | 'yarn'
@@ -698,7 +698,7 @@ export interface InstallDetails {
 /** A way the install window offers to install a harness. */
 export interface InstallRoute {
   /**
-   * `copy` is Kettu's own install of the harness's npm or uvx package, which `agents.install` takes
+   * `copy` is Tutti's own install of the harness's npm or uvx package, which `agents.install` takes
    * without a method; the others are its methods.
    */
   id: 'copy' | AgentInstallMethod['id']
@@ -749,21 +749,21 @@ export interface AgentStatus {
   harnessName: string
   isDefault: boolean
   registered?: boolean // absent on older hosts; catalog entries are not necessarily agents
-  uninstalled?: boolean // removed from Kettu; Install brings it back
+  uninstalled?: boolean // removed from Tutti; Install brings it back
   /** The command that removes the user's own program, when its install route has one. */
   uninstallCommand?: string | null
   hidden: boolean // a default agent hidden from the agent menu
   disabled?: boolean // turned off in Settings: never starts; absent on older hosts
   color?: AgentColor // an added agent's dot on its mark; absent for a harness's default agent
-  // Whether Kettu handed this agent's harness an API key; null for a harness that takes none.
+  // Whether Tutti handed this agent's harness an API key; null for a harness that takes none.
   apiKey: { set: boolean; providers: boolean } | null
   state: AgentState
   // From `initialize`, a binary agent's `--version`, or the `requires` program's (Pi's `pi`); for
-  // Kettu's own install of a program that reports none, the release it installed.
+  // Tutti's own install of a program that reports none, the release it installed.
   version: string | null
   // The adapter a start runs, the version it wants until one is installed; `isCli` for a package
   // that is the agent's CLI itself, which runs with no adapter, and `isSdk` for the agent's SDK,
-  // which Kettu loads itself and which runs the agent's CLI.
+  // which Tutti loads itself and which runs the agent's CLI.
   package: {
     name: string
     version: string
@@ -771,7 +771,7 @@ export interface AgentStatus {
     isCli?: true
     isSdk?: true
   } | null
-  // Kettu's own install that a start runs, a release archive or a uvx package, and its version;
+  // Tutti's own install that a start runs, a release archive or a uvx package, and its version;
   // `registry` when the ACP Registry lists its updates. Null while the user's own program runs or
   // nothing is installed, and absent on older hosts.
   release?: { version: string; registry: boolean } | null
@@ -831,10 +831,10 @@ export interface AgentStatus {
   binaryOverride: string | null // the program picked in Settings, if any
   binaryCommand: string | null // the command a binary agent's launch runs; null for the others
   // The harness's program as its page names it, which one picked in Settings replaces; `onPath`
-  // when Kettu looks for the user's own on PATH first. Null for a harness that runs none of its
+  // when Tutti looks for the user's own on PATH first. Null for a harness that runs none of its
   // own, and absent on older hosts.
   program?: { command: string; onPath: boolean } | null
-  // The user's own program of a harness Kettu installs too, found but not run, and why: Kettu's
+  // The user's own program of a harness Tutti installs too, found but not run, and why: Tutti's
   // own install runs instead, or Install is offered. Null when there is none, and absent on older
   // hosts.
   unusedProgram?: {
@@ -843,14 +843,14 @@ export interface AgentStatus {
     version: string | null
     why: UnusedProgramReason
   } | null
-  // Where that program was found: on PATH, the one picked in Settings or Kettu's install; null
+  // Where that program was found: on PATH, the one picked in Settings or Tutti's install; null
   // while none was, and for the others.
   binaryPath?: string | null
   update: AgentUpdate | null // from the last update check; null when up to date or unchecked
-  // When that check finished; null for a binary agent unless Kettu installed it from the registry
+  // When that check finished; null for a binary agent unless Tutti installed it from the registry
   updateCheckedAt: number | null
-  // How Kettu's own install of a harness follows the version it is given, from the ACP Registry or
-  // Kettu's compatibility manifest (`follows`): whether it updates by itself, its last move, when
+  // How Tutti's own install of a harness follows the version it is given, from the ACP Registry or
+  // Tutti's compatibility manifest (`follows`): whether it updates by itself, its last move, when
   // and why (`withdrawn` when it went back to an older version), whether the update on offer
   // goes back to an older version, and why, and whether it is an archive without a SHA-256 for
   // this platform (`noChecksum`), which only installs by hand. Null for the other harnesses, and
@@ -869,8 +869,8 @@ export interface AgentStatus {
     follows?: 'registry' | 'kettu'
     noChecksum?: true
   } | null
-  // The user's own program is a version Kettu's compatibility manifest says does not work:
-  // `broken` when it names it, else it is outside `supported`; `recommended` is the version Kettu
+  // The user's own program is a version Tutti's compatibility manifest says does not work:
+  // `broken` when it names it, else it is outside `supported`; `recommended` is the version Tutti
   // checked last. Null when it is fine or not known, and absent on older hosts.
   versionWarning?: {
     version: string
@@ -878,7 +878,7 @@ export interface AgentStatus {
     supported: string | null
     recommended: string | null
   } | null
-  // A new version of Kettu's own install that failed to start, why, and the version that runs in
+  // A new version of Tutti's own install that failed to start, why, and the version that runs in
   // its place; null when none did, and absent on older hosts.
   failedVersion?: { version: string; reason: string; runs: string | null } | null
   updateSkipped: boolean // the user dismissed this update in the sidebar's notice
@@ -886,9 +886,9 @@ export interface AgentStatus {
   installMethods: AgentInstallMethod[] // a binary agent's ways to install; empty for the others
   cli: AgentCli | null // the user's own program a harness runs; null for the others
   // The configuration folder a start uses and the one the running process uses (null while none
-  // runs); null for an agent whose folder cannot be chosen. `created`: Kettu made it.
+  // runs); null for an agent whose folder cannot be chosen. `created`: Tutti made it.
   configDir: { runs: string; active: string | null; created: boolean } | null
-  // Whether a start gets Kettu's MCP server, and whether the running process got it (null
+  // Whether a start gets Tutti's MCP server, and whether the running process got it (null
   // while none runs).
   kettuServer: { runs: boolean; active: boolean | null }
   // Whether a session of the agent gets the skills turned on for it; absent on older hosts.
@@ -1043,11 +1043,11 @@ export interface AgentConfigItem {
   path: string
   exists: boolean
   env: string | null // the variable that moved it, such as CLAUDE_CONFIG_DIR; null at the default
-  chosen: boolean // the agent's own folder, set by Kettu, whose env is then null
+  chosen: boolean // the agent's own folder, set by Tutti, whose env is then null
 }
 
-/** Kettu 内置 MCP 工具在市场详情页上的能力分组。 */
-export type McpToolGroup = KettuBuiltinGroup | 'plugins'
+/** Tutti 内置 MCP 工具在市场详情页上的能力分组。 */
+export type McpToolGroup = TuttiBuiltinGroup | 'plugins'
 
 export interface McpToolSummary {
   name: string
@@ -1074,21 +1074,21 @@ export interface McpToolSummary {
 /**
  * A folder checked for Marketplace › Published's From a folder: what the confirmation shows, as a
  * session's card does, and what keeps it from being published. `ask` is null when the folder is
- * nothing Kettu can publish.
+ * nothing Tutti can publish.
  */
 export interface PublishPlan {
   ask: MarketPublishAsk | null
   problems: MarketProblem[]
-  /** The folder is a plugin of this harness, which converts into a Kettu plugin. */
+  /** The folder is a plugin of this harness, which converts into a Tutti plugin. */
   convertible?: ConvertFrom
 }
 
-/** For Marketplace › Installed: Kettu's own server, and where each agent keeps its own servers. */
+/** For Marketplace › Installed: Tutti's own server, and where each agent keeps its own servers. */
 export interface McpStatus {
   servers: {
     name: string // as agents know it: kettu
-    title: string // Kettu
-    builtIn: boolean // Kettu's own; the only server today
+    title: string // Tutti
+    builtIn: boolean // Tutti's own; the only server today
     running: boolean // it listens on 127.0.0.1
     error: string | null // why it does not, from its last try
     tools: McpToolSummary[] // as tools/list answers them, first sentence each
@@ -1098,11 +1098,11 @@ export interface McpStatus {
     path: string // that file, found as the agent finds it
     exists: boolean
     env: string | null // the variable that moved it, such as CLAUDE_CONFIG_DIR; null at the default
-    chosen: boolean // in the agent's own folder, set by Kettu, whose env is then null
+    chosen: boolean // in the agent's own folder, set by Tutti, whose env is then null
     project: string // a project's own file, relative to its folder, such as .mcp.json
     listCommand: string | null // what lists them with their status in a session, /mcp, or null
   }[]
-  /** 对外开放给本机其他 Agent 的 Kettu 内置 MCP 实时状态与连接信息。 */
+  /** 对外开放给本机其他 Agent 的 Tutti 内置 MCP 实时状态与连接信息。 */
   external?: ExternalMcpStatus
 }
 
@@ -1443,7 +1443,7 @@ export interface LastTurn {
   /** The window that stopped it, for `limit`. */
   limit?: LastTurnLimit
   /**
-   * When Kettu sends the session a message to carry on once the window has reset, in ms since the
+   * When Tutti sends the session a message to carry on once the window has reset, in ms since the
    * epoch; null once the user chose not to, absent when none is planned.
    */
   continuesAt?: number | null
@@ -1613,7 +1613,7 @@ export interface SessionOutputs {
 
 /**
  * Why a prepared session starts with another value than the one chosen: the agent does not offer
- * it, refused it, or a change outside Kettu replaced a remembered one. Names, not values.
+ * it, refused it, or a change outside Tutti replaced a remembered one. Names, not values.
  */
 export interface StartNotice {
   reason: 'not_offered' | 'refused' | 'replaced'
@@ -1625,8 +1625,8 @@ export interface StartNotice {
   actual: string | boolean | null // null when the session has no such option
 }
 
-/** One of Kettu's commands that a file holds, a plugin's or the user's own. */
-export interface KettuCommand {
+/** One of Tutti's commands that a file holds, a plugin's or the user's own. */
+export interface TuttiCommand {
   /** The command's own name, as its file names it. */
   name: string
   description: string
@@ -1644,8 +1644,8 @@ export interface RoleSuggests {
   effort?: string
 }
 
-/** One of Kettu's roles that a file holds, a plugin's or the user's own. */
-export interface KettuRole {
+/** One of Tutti's roles that a file holds, a plugin's or the user's own. */
+export interface TuttiRole {
   /** What names it where a session starts as it: its own name, qualified when two share it. */
   ref: string
   title: string
@@ -1673,11 +1673,11 @@ export interface ImportableSession {
   imported: boolean // already in the session index
   /** Original working directory the agent recorded for this session, when known. */
   cwd?: string | null
-  /** Kettu project path this session is already imported under, when already in Kettu. */
+  /** Tutti project path this session is already imported under, when already in Tutti. */
   importedProjectPath?: string | null
   /** Its prompt cache as its last request left it, for a Claude Code session used in the last hour. */
   cache?: PromptCache | null
-  /** A Claude Code process outside Kettu, such as a terminal, still has it open. */
+  /** A Claude Code process outside Tutti, such as a terminal, still has it open. */
   held?: boolean
 }
 
@@ -1776,7 +1776,7 @@ export interface HostContract {
   'agents.update': { params: { agentId: AgentId }; result: void }
   // Updates the user's own program (Claude Code, Codex, OpenCode) the way it was installed.
   'agents.updateCli': { params: { agentId: AgentId }; result: void }
-  // Hands the agent's harness an API key to keep; Kettu keeps no copy and never reads it back.
+  // Hands the agent's harness an API key to keep; Tutti keeps no copy and never reads it back.
   'agents.setApiKey': {
     params: { agentId: AgentId; key: string; baseUrl?: string; model?: string }
     result: void
@@ -1788,7 +1788,7 @@ export interface HostContract {
   }
   // What each way of installing the harness brings, for the install window before it runs.
   'agents.installOffer': { params: { agentId: AgentId }; result: InstallOffer }
-  // Removes Kettu's copy for the harness, and its own program too when asked.
+  // Removes Tutti's copy for the harness, and its own program too when asked.
   'agents.uninstall': {
     params: { agentId: AgentId; removeProgram?: boolean }
     result: { command: string | null; error: string | null }
@@ -1858,19 +1858,19 @@ export interface HostContract {
     }
     result: { draft: string | null; agent: string | null; fallbackFrom?: string | null }
   }
-  // For Marketplace › Installed: Kettu's own server and each agent's own file.
+  // For Marketplace › Installed: Tutti's own server and each agent's own file.
   // Neither starts an agent, and neither reads an agent's configuration file.
   'mcp.status': { params: void; result: McpStatus }
-  // Listens again when Kettu's MCP server does not, then sends main its port.
+  // Listens again when Tutti's MCP server does not, then sends main its port.
   'mcp.retry': { params: void; result: McpStatus }
-  // 轮换对外开放 Kettu MCP 本地 HTTP 端点的 Bearer Token，立即踢掉旧令牌会话。
+  // 轮换对外开放 Tutti MCP 本地 HTTP 端点的 Bearer Token，立即踢掉旧令牌会话。
   'mcp.rotateExternalToken': { params: void; result: McpStatus }
   // The Marketplace's catalog of MCP servers from the registry, cached for a day; refresh skips the
   // cache, and cached answers from it however old, unless there is none.
   'market.catalog': { params: { refresh?: boolean; cached?: boolean }; result: MarketCatalog }
   // The registry's servers whose name has `query` in it, for the Marketplace's search.
   'market.search': { params: { query: string }; result: MarketSearch }
-  // Which inputs of the servers Kettu keeps have a value; never the values.
+  // Which inputs of the servers Tutti keeps have a value; never the values.
   'market.keys': { params: void; result: MarketKeyState }
   'market.discoverMcp': { params: void; result: McpDiscovery }
   'market.dismissMcpNotice': { params: { id: string }; result: void }
@@ -1897,14 +1897,14 @@ export interface HostContract {
   'market.addMcp': { params: { choices: McpImportChoice[] }; result: string[] }
   'market.checkMcp': { params: { serverId: string }; result: void }
   'market.mcpChecks': { params: void; result: Record<string, McpCheck> }
-  // Signs in to a server Kettu keeps that uses OAuth; it must already be in the settings. The window
+  // Signs in to a server Tutti keeps that uses OAuth; it must already be in the settings. The window
   // opens the browser page or shows the code; `market.connectionChanged` tells how it ended.
   // 当远程设备或远端桌面传入 `openOnHost: true` 时，由宿主机尝试在本地浏览器打开授权页并返回 `openedOnHost`。
   'market.connect': { params: { serverId: string; openOnHost?: boolean }; result: ConnectStart }
   // 重新在宿主机浏览器中打开进行中的 OAuth 浏览器登录页（仅允许按活跃 loginId 查询，不接受外部 URL）。
   'market.openConnect': { params: { loginId: string }; result: { opened: boolean } }
   // How a URL the user is adding by hand signs in, asked with the headers they typed: an OAuth flow
-  // Kettu can do, or null when it needs none or offers none Kettu can do.
+  // Tutti can do, or null when it needs none or offers none Tutti can do.
   'market.detectSignIn': {
     params: { url: string; headers: { name: string; value: string }[] }
     result: { oauth: McpOAuth | null }
@@ -1937,7 +1937,7 @@ export interface HostContract {
   'market.mcpToolDiff': { params: { serverId: string }; result: McpToolDiff[] }
   // Accepts these tools as the server lists them now; agents then list its tools again.
   'market.acceptMcpTools': { params: { serverId: string; names: string[] }; result: void }
-  // The plugins each Claude Code and Codex agent has of its own, which Kettu only lists.
+  // The plugins each Claude Code and Codex agent has of its own, which Tutti only lists.
   'market.ownPlugins': { params: { refresh?: boolean }; result: AgentOwnPlugins }
   // The skills catalog and each agent's own skills.
   'market.skills': { params: { refresh?: boolean; cached?: boolean }; result: MarketSkills }
@@ -1957,7 +1957,7 @@ export interface HostContract {
   'market.reloadSkill': { params: { id: string }; result: MarketSkill }
   // 预检本地技能文件夹（解析 SKILL.md、文件清单与同名冲突），不落盘。
   'market.previewLocalSkill': { params: { path: string }; result: LocalSkillPreview }
-  // 从外部 Agent 目录一键导入技能到 Kettu 托管库，支持同名冲突检查、覆盖或重命名。
+  // 从外部 Agent 目录一键导入技能到 Tutti 托管库，支持同名冲突检查、覆盖或重命名。
   'market.importExternalSkill': {
     params: {
       path: string
@@ -1969,7 +1969,7 @@ export interface HostContract {
   }
   // 批量检查已安装托管技能（catalog / github / kettu）的上游更新。
   'market.checkSkillUpdates': { params: { ids?: string[] }; result: SkillUpdatesResult }
-  // 读取 Kettu 内置 kettu-* 技能列表、启停状态及文件内容。
+  // 读取 Tutti 内置 kettu-* 技能列表、启停状态及文件内容。
   'market.builtinSkills': { params: void; result: BuiltinSkillsResult }
   // 列出当前主机各 Agent 终端 CLI 目录的受管 Skills 软链同步状态。
   'market.skillTerminal': { params: void; result: SkillTerminalRow[] }
@@ -2006,7 +2006,7 @@ export interface HostContract {
   // What was put off or refused, newest first, kept on the host to publish later.
   'market.publishDrafts': { params: void; result: { drafts: PublishDraft[] } }
   'market.discardPublishDraft': { params: { id: string }; result: void }
-  // The Kettu Marketplace's public listings and the account's own Only me ones, matching `q` and
+  // The Tutti Marketplace's public listings and the account's own Only me ones, matching `q` and
   // of `kind` when given, read again after a few minutes or on `refresh`. Reads no file of any.
   'market.community': {
     params: {
@@ -2025,7 +2025,7 @@ export interface HostContract {
   // A workflow listing's flow for its page, before it is added: only the current version's
   // `workflow.yaml` is read, checked and parsed; nothing is kept on the host or run.
   'market.communityWorkflow': { params: { id: string }; result: CommunityWorkflow }
-  // Where every item installed from the Kettu Marketplace stands with its listing.
+  // Where every item installed from the Tutti Marketplace stands with its listing.
   'market.communityInstalled': { params: { refresh?: boolean }; result: CommunityInstalled }
   // Downloads a workflow listing's current version, checks every file and the workflow, and writes
   // it into the workflow library; approve=true 时直接一步完成批准。
@@ -2045,7 +2045,7 @@ export interface HostContract {
     result: CatalogServer
   }
   'market.bundleCancel': { params: { token: string }; result: void }
-  // Marketplace › Published: the host's Kettu account while it is signed in with Kettu's services
+  // Marketplace › Published: the host's Tutti account while it is signed in with Tutti's services
   // on, which alone shows the tab; then what it published, its drafts and where each came from.
   'market.account': { params: void; result: { account: MarketAccount | null } }
   'market.published': { params: void; result: MarketPublished }
@@ -2058,7 +2058,7 @@ export interface HostContract {
   // a session's card does; a draft's own notes, visibility and session go with it.
   'market.checkFolder': { params: { path: string; draftId?: string }; result: PublishPlan }
   // A Claude Code or Codex plugin's folder, or one of the account's own listings of such a plugin,
-  // written as a Kettu plugin into a new folder; the original is not changed.
+  // written as a Tutti plugin into a new folder; the original is not changed.
   'market.convertFolder': { params: { path: string }; result: PluginConverted }
   'market.convertListing': { params: { id: string }; result: PluginConverted }
   'market.publishFolder': {
@@ -2402,7 +2402,7 @@ export interface HostContract {
     params: { botId: string; channelKey: string; chatId: string }
     result: { ok: true }
   }
-  /** Sends a group reply kept for the owner, with the owner's copy when given, or keeps it in Kettu. */
+  /** Sends a group reply kept for the owner, with the owner's copy when given, or keeps it in Tutti. */
   'bots.channelReplyAnswer': {
     params: { botId: string; replyId: string; action: 'send' | 'keep'; text?: string }
     result: BotView
@@ -2490,56 +2490,56 @@ export interface HostContract {
     params: { botId: string; sessionId: string; entryId: string; decision: MemoryDecision }
     result: void
   }
-  // Kettu's plugins: packages in the Agent Plugins format, installed on the host. See plugins.
-  'plugins.list': { params: void; result: { plugins: InstalledKettuPlugin[] } }
+  // Tutti's plugins: packages in the Agent Plugins format, installed on the host. See plugins.
+  'plugins.list': { params: void; result: { plugins: InstalledTuttiPlugin[] } }
   // Reads a package from its source and says what it holds and would run. Nothing is installed
   // and nothing of it runs; the answer's token names the package for plugins.install.
   'plugins.inspect': { params: { source: PluginSource }; result: PluginPlan }
   // Installs the package an inspection showed, once the user confirmed it: its skills and MCP
   // servers go into settings.marketplace marked with the plugin, its workflows into the library.
-  'plugins.install': { params: { token: string }; result: InstalledKettuPlugin }
+  'plugins.install': { params: { token: string }; result: InstalledTuttiPlugin }
   'plugins.discard': { params: { token: string }; result: void }
   // Removes the plugin with every item it brought.
   'plugins.uninstall': { params: { pluginId: string }; result: void }
   'plugins.setEnabled': {
     params: { pluginId: string; enabled: boolean }
-    result: InstalledKettuPlugin
+    result: InstalledTuttiPlugin
   }
   // Sets a setting the plugin declares, other than a secret, to a value its declaration takes.
   'plugins.setSetting': {
     params: { pluginId: string; key: string; value: string | boolean }
-    result: InstalledKettuPlugin
+    result: InstalledTuttiPlugin
   }
   // Sets a secret the plugin declares, or with null clears it. The host keeps it in the system's
   // key store and never gives it back: the plugin's `secretsSet` only says it is set.
   'plugins.setSecret': {
     params: { pluginId: string; key: string; value: string | null }
-    result: InstalledKettuPlugin
+    result: InstalledTuttiPlugin
   }
   // Picks which kinds of notice go to one of the plugin's declared channels, in place of what it
   // had; none turns the channel off.
   'plugins.setChannelKinds': {
     params: { pluginId: string; channel: string; kinds: PluginNoticeKind[] }
-    result: InstalledKettuPlugin
+    result: InstalledTuttiPlugin
   }
-  // Picks the agents the plugin's tools go to on Kettu's MCP service, in place of what it had.
+  // Picks the agents the plugin's tools go to on Tutti's MCP service, in place of what it had.
   'plugins.setToolAgents': {
     params: { pluginId: string; agents: 'all' | AgentId[] }
-    result: InstalledKettuPlugin
+    result: InstalledTuttiPlugin
   }
   // Copies a development plugin's folder again, in place of the copy installed.
-  'plugins.reload': { params: { pluginId: string }; result: InstalledKettuPlugin }
+  'plugins.reload': { params: { pluginId: string }; result: InstalledTuttiPlugin }
   // Looks for newer versions, of one plugin or all: a newer one is installed and the one before
   // kept, but one that adds a script or asks for more permissions waits as the plugin's `held`.
   'plugins.checkUpdates': {
     params: { pluginId?: string }
-    result: { plugins: InstalledKettuPlugin[] }
+    result: { plugins: InstalledTuttiPlugin[] }
   }
   // The user's answer to an update that waits: install it, or stay on the version in place.
-  'plugins.applyUpdate': { params: { pluginId: string }; result: InstalledKettuPlugin }
-  'plugins.declineUpdate': { params: { pluginId: string }; result: InstalledKettuPlugin }
+  'plugins.applyUpdate': { params: { pluginId: string }; result: InstalledTuttiPlugin }
+  'plugins.declineUpdate': { params: { pluginId: string }; result: InstalledTuttiPlugin }
   // Goes back to the version before the last update.
-  'plugins.rollBack': { params: { pluginId: string }; result: InstalledKettuPlugin }
+  'plugins.rollBack': { params: { pluginId: string }; result: InstalledTuttiPlugin }
   // A view of a plugin that is on, as its script gives it now. A script that fails, hangs or
   // answers badly gives `ok: false` with why, never an error, so one view alone shows it.
   'plugins.viewData': {
@@ -2580,10 +2580,10 @@ export interface HostContract {
     params: { kind: 'commands' | 'roles' | 'themes' | 'templates' }
     result: { items: PluginResource[] }
   }
-  // Kettu's commands that the plugins that are on and the user's own folder hold, for the slash list.
-  'commands.list': { params: void; result: { commands: KettuCommand[] } }
-  // Kettu's roles that the plugins that are on and the user's own folder hold, for New session.
-  'roles.list': { params: void; result: { roles: KettuRole[] } }
+  // Tutti's commands that the plugins that are on and the user's own folder hold, for the slash list.
+  'commands.list': { params: void; result: { commands: TuttiCommand[] } }
+  // Tutti's roles that the plugins that are on and the user's own folder hold, for New session.
+  'roles.list': { params: void; result: { roles: TuttiRole[] } }
   // Workflows: the user's library. See workflow; an older host also sends the ones it shipped with.
   'workflows.list': { params: void; result: WireWorkflowEntry[] }
   'workflows.read': {
@@ -2785,7 +2785,7 @@ export interface HostContract {
   }
   'sessions.outline': { params: { sessionId: string }; result: { entries: OutlineEntry[] } }
   // The session's requests to its model, read from the agent's own record of the session: the
-  // newest page, or the one before `before`. Null when Kettu cannot read this agent's record.
+  // newest page, or the one before `before`. Null when Tutti cannot read this agent's record.
   'sessions.modelRequests': {
     params: { sessionId: string; before?: string }
     result: ModelRequestsPage | null
@@ -2877,7 +2877,7 @@ export interface HostContract {
     params: { sessionId: string; switchAgent?: RetrySwitchAgentParams }
     result: void
   }
-  // Drops the continuation Kettu planned after the plan window that stopped the last turn resets.
+  // Drops the continuation Tutti planned after the plan window that stopped the last turn resets.
   'sessions.cancelContinue': { params: { sessionId: string }; result: void }
   // Explicitly resumes a session interrupted by a host restart, update, or crash.
   'sessions.resumeInterrupted': { params: { sessionId: string }; result: { resumed: boolean } }
@@ -3308,7 +3308,7 @@ export interface HostContract {
   'autofix.toggle': { params: AutoFixToggleParams; result: AutoFixWatch }
   'autofix.retry': { params: AutoFixRetryParams; result: AutoFixWatch }
   'autofix.snapshot': { params: AutoFixSnapshotParams | void; result: AutoFixWatch[] }
-  // Kettu's own repository through this host's gh; the repository is fixed, never a parameter.
+  // Tutti's own repository through this host's gh; the repository is fixed, never a parameter.
   'star.state': { params: void; result: GitHubStarState }
   // Stars it on the user's click; false when gh could not, and the client opens the page instead.
   'star.add': { params: void; result: boolean }
@@ -3405,7 +3405,7 @@ export interface HostContract {
     result: void
   }
   // The address at which the agent host serves an HTML file of the session's folder, read-only on
-  // the loopback address, for Kettu's browser (or a paired desktop client forwarding that port).
+  // the loopback address, for Tutti's browser (or a paired desktop client forwarding that port).
   'files.preview': { params: { sessionId: string; path: string }; result: string }
   // Host-wide filesystem browsing and editing outside project roots (for local windows and paired
   // owner devices). Paths may be absolute or `~`/`~/...`.
@@ -3463,7 +3463,7 @@ export interface HostContract {
   'usage.clearRecord': { params: void; result: void }
   // Every artifact, newest first, or those in Recently deleted, the latest deletion first.
   'artifacts.list': { params: { deleted?: boolean }; result: ArtifactSummary[] }
-  // Opaque ids of artifacts owned by another Kettu account and hidden from the current account.
+  // Opaque ids of artifacts owned by another Tutti account and hidden from the current account.
   'artifacts.hidden': { params: void; result: string[] }
   // The latest version without `version`.
   'artifacts.read': { params: { id: string; version?: number }; result: ArtifactContent }
@@ -3519,7 +3519,7 @@ export interface HostContract {
   }
   // A version written over the `officeFile` it was opened from, in that file's format; `sync` and
   // `ask` change how later saves go where given. The answer is the path written. A file changed
-  // outside Kettu since it was opened or last written is `conflict` unless `replace`.
+  // outside Tutti since it was opened or last written is `conflict` unless `replace`.
   'artifacts.saveBack': {
     params: { id: string; version: number; sync?: boolean; ask?: boolean; replace?: boolean }
     result: { path: string }
@@ -3821,7 +3821,7 @@ export interface HostContract {
   'memory.moveToGlobal': { params: { project: string; id: string }; result: MemoryEntry }
   // Off: no index and no memory tools, and each harness keeps its own memory as it had it.
   'memory.setEnabled': { params: { enabled: boolean }; result: void }
-  // What the agents' own memories hold for projects Kettu knows, not yet imported.
+  // What the agents' own memories hold for projects Tutti knows, not yet imported.
   'memory.importScan': { params: void; result: MemoryImportScan }
   // Copies those sources into their projects' memory; `global` names the entries the user ticked
   // to go to global memory instead. The originals stay as they are.
@@ -4008,7 +4008,7 @@ export type DeviceResult<M extends HostMethod> = HostContract[M] extends { devic
   : HostResult<M>
 
 /**
- * The methods that managed Claude Code's and Codex's plugins, which Kettu no longer does. A host
+ * The methods that managed Claude Code's and Codex's plugins, which Tutti no longer does. A host
  * answers them with an error that says so.
  */
 export const REMOVED_PLUGIN_METHODS = [
@@ -4672,7 +4672,7 @@ export type HostEvent =
   // To the windows showing a session: its agent's open_settings, Settings at a row.
   | { type: 'settings.open'; section: CatalogSection; item: string | null; row: string }
   | { type: 'plugins.changed' } // an installed plugin changed; a page showing them reads again
-  | { type: 'memory.changed' } // Kettu's memory or its switch changed; a page showing it reads again
+  | { type: 'memory.changed' } // Tutti's memory or its switch changed; a page showing it reads again
   // A server's sign-in changed; `loginId` and `error` close a Connect the window started.
   | {
       type: 'market.connectionChanged'
@@ -4689,7 +4689,7 @@ export type HostEvent =
   | { type: 'artifacts.version'; id: string; version: number }
   // To every port: the owner's seen version of the artifact moved, as `artifacts.seen` recorded it.
   | { type: 'artifacts.seen'; id: string; version: number }
-  // Syncing an Office file stopped on its own: the file changed outside Kettu
+  // Syncing an Office file stopped on its own: the file changed outside Tutti
   | { type: 'artifacts.syncStopped'; id: string; path: string }
   // To every port: where agents write the artifact now, null once none does. Hearing it does not
   // count as showing the artifact.

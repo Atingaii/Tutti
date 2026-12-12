@@ -1,6 +1,6 @@
 // 主机侧受控回环端口转发（core:forward）与只读回环端口发现（core:ports）：
 // - 默认关闭，仅当主机设置 `remote.allowUserForwards === true` 时放行；
-// - 仅允许连接字面量 `127.0.0.1` 与 `::1`，显式屏蔽 Kettu 内部 MCP 等保留端口；
+// - 仅允许连接字面量 `127.0.0.1` 与 `::1`，显式屏蔽 Tutti 内部 MCP 等保留端口；
 // - 单设备并发上限 64 条、双方向零字节空闲超时自动断开、严格遵循 MuxStream 单流信用背压与 TCP 半关闭；
 // - 端口发现仅返回回环 TCP 监听器的 `{ host, port, process? }`，绝不暴露命令行参数或环境变量。
 
@@ -56,7 +56,7 @@ export interface UserForwardsServiceOptions {
   allowUserForwards: () => boolean
   /** 是否允许转发局域网内非回环主机地址（默认关闭）。 */
   allowLanForwards?: () => boolean
-  /** 判断目标端口是否属于 Kettu 内部屏蔽端口（例如内部 MCP 服务端口或直连监听端口）。 */
+  /** 判断目标端口是否属于 Tutti 内部屏蔽端口（例如内部 MCP 服务端口或直连监听端口）。 */
   isBlockedPort?: (port: number) => boolean
   /** 单设备最大并发转发隧道数，默认 `MAX_USER_FORWARDS_PER_DEVICE`（64）。 */
   maxPerDevice?: number

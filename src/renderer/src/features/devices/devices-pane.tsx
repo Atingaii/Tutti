@@ -413,7 +413,7 @@ function Stage({
                       onClick={() =>
                         control?.kind === 'agent'
                           ? held()
-                          : void window.kettu.devices
+                          : void window.tutti.devices
                               .request('devices.input', {
                                 deviceId: device.id,
                                 sessionId,
@@ -454,7 +454,7 @@ function MoreMenu({
   const read = (): void => {
     if (!usable || !running) return setAppearance(null)
     setAppearance(undefined)
-    window.kettu.devices
+    window.tutti.devices
       .request('devices.appearance', { deviceId: device.id, sessionId })
       .then((result) => setAppearance(result.appearance))
       .catch(() => setAppearance(null))
@@ -463,7 +463,7 @@ function MoreMenu({
     if (!usable) return
     const before = appearance
     setAppearance(next)
-    window.kettu.devices
+    window.tutti.devices
       .request('devices.setAppearance', { deviceId: device.id, sessionId, appearance: next })
       .catch((error: unknown) => {
         setAppearance(before)

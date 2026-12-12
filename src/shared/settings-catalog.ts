@@ -1,6 +1,6 @@
 // Every row of the Settings page as data: where it is, the catalog keys of its words, how its value
 // reads and changes, and what agents may do with it. The page draws its rows' words from here, and
-// Kettu's settings tools read the same entries, so a row added to the page is one agents see.
+// Tutti's settings tools read the same entries, so a row added to the page is one agents see.
 
 import { isFullAccessMode } from './agents'
 import { AUTOFIX_FAILURES_MAX, AUTOFIX_FAILURES_MIN } from './autofix'
@@ -150,7 +150,7 @@ export interface CatalogContext {
   platform: Platform
   /** The settings' owner is the desktop app, so its window's and computer's rows apply. */
   desktop: boolean
-  /** Kettu's cloud services are on. */
+  /** Tutti's cloud services are on. */
   cloud: boolean
   /** The agents of the host, for the rows of each agent's page and the default agent's choice. */
   agents: readonly { id: AgentId; name: string; harnessId: HarnessId }[]

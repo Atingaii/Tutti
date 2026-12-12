@@ -5,7 +5,7 @@
 // 1. 服务端原生支持按会话精确隔离的扩展通知 `_x.ai/yolo_mode_changed`（`yolo_mode` / `auto_mode`），
 //    无需重启进程即可即时切换询问、自动分类器与完全访问（always-approve）；
 // 2. 服务端原生支持标准 ACP `session/set_mode` 的 `plan` 与 `default` 切换计划模式。
-// 本模块将四档权限模式组装为标准 `mode` 配置项，供 Kettu 桌面端、移动端、Bot 与 Workflow 统一驱动。
+// 本模块将四档权限模式组装为标准 `mode` 配置项，供 Tutti 桌面端、移动端、Bot 与 Workflow 统一驱动。
 
 import { isFullAccessMode } from '@shared/agents'
 import type { ConfigOption } from '@shared/thread'
@@ -20,12 +20,12 @@ export const GROK_AUTO_MODE = 'auto'
 /** Grok 原生只读计划模式（经 `session/set_mode("plan")` 切换）。 */
 export const GROK_PLAN_MODE = 'plan'
 /**
- * Grok 完全访问模式 ID：与 Grok CLI `--permission-mode bypassPermissions` 以及 Kettu
+ * Grok 完全访问模式 ID：与 Grok CLI `--permission-mode bypassPermissions` 以及 Tutti
  * `FULL_ACCESS_MODES` / 移动端客户端识别集合对齐，无需额外特例即可跨端识别。
  */
 export const GROK_FULL_ACCESS_MODE = 'bypassPermissions'
 
-/** Kettu 为 Grok 提供的权限模式列表，顺序与菜单展示一致。 */
+/** Tutti 为 Grok 提供的权限模式列表，顺序与菜单展示一致。 */
 export const GROK_MODES = [
   GROK_DEFAULT_MODE,
   GROK_AUTO_MODE,
@@ -47,14 +47,14 @@ export interface GrokYoloNotificationParams {
   auto_mode: boolean
 }
 
-/** 判断字符串是否为 Kettu 托管的 Grok 权限模式值。 */
+/** 判断字符串是否为 Tutti 托管的 Grok 权限模式值。 */
 export function isGrokMode(value: string): value is GrokMode {
   return (GROK_MODES as readonly string[]).includes(value)
 }
 
 /**
  * 检查上游 Grok 是否已自行暴露包含完全访问选项的原生 `mode` 配置项。
- * 若未来新版 Grok 在 ACP 响应中原生提供完整权限模式列表，Kettu 直接尊重上游选项不再覆盖。
+ * 若未来新版 Grok 在 ACP 响应中原生提供完整权限模式列表，Tutti 直接尊重上游选项不再覆盖。
  */
 export function hasNativeGrokFullMode(config: readonly ConfigOption[]): boolean {
   return config.some(
@@ -83,7 +83,7 @@ export function grokModeOption(current: GrokMode): ConfigOption {
 }
 
 /**
- * 将 Kettu 托管的 Grok 权限模式合并到会话配置列表中。
+ * 将 Tutti 托管的 Grok 权限模式合并到会话配置列表中。
  * 保留模型、推理强度等其余配置项；是否由上游原生托管由调用方通过 `hasNativeGrokFullMode` 提前判定。
  */
 export function withGrokMode(config: readonly ConfigOption[], current: GrokMode): ConfigOption[] {

@@ -1,5 +1,5 @@
 // A Bot chat's reply to its channel: a line once it went back, or, in a group that shows the owner
-// replies first, the card with the reply waiting to be sent, kept in Kettu or changed first. Like
+// replies first, the card with the reply waiting to be sent, kept in Tutti or changed first. Like
 // the other cards that wait, it takes Esc (keep, or stop changing it) and Enter (send).
 
 import { memo, useEffect, useRef, useState } from 'react'

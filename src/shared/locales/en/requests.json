@@ -10,7 +10,7 @@
     "cline": "Cline's session file",
     "antigravity": "Antigravity's session file",
     "pi": "Pi's session file",
-    "acp": "messages since Kettu started"
+    "acp": "messages since Tutti started"
   },
   "totals": {
     "requests": "Requests",
@@ -100,15 +100,15 @@
   },
   "unavailable": {
     "title": "Not available for this agent yet",
-    "text": "Kettu can't read this agent's record of its sessions yet."
+    "text": "Tutti can't read this agent's record of its sessions yet."
   },
   "error": {
     "title": "Couldn't read the requests",
     "retry": "Retry"
   },
   "acp": {
-    "note": "This agent speaks ACP, which reports each turn rather than each request to the model, and rarely any tokens. Kettu shows the messages it exchanged since it started; earlier turns are not kept.",
-    "empty": "Turns show here as Kettu exchanges messages with the agent, from now on.",
+    "note": "This agent speaks ACP, which reports each turn rather than each request to the model, and rarely any tokens. Tutti shows the messages it exchanged since it started; earlier turns are not kept.",
+    "empty": "Turns show here as Tutti exchanges messages with the agent, from now on.",
     "turns": "Turns",
     "messages": "Messages",
     "tools": "Tools",
@@ -120,8 +120,8 @@
     "groups_one": "Messages · {{count}}",
     "groups_other": "Messages · {{count}}",
     "grouped": "grouped by kind",
-    "raw": "JSON-RPC as Kettu exchanged it",
-    "summary_one": "{{count}} turn · messages since Kettu started",
-    "summary_other": "{{count}} turns · messages since Kettu started"
+    "raw": "JSON-RPC as Tutti exchanged it",
+    "summary_one": "{{count}} turn · messages since Tutti started",
+    "summary_other": "{{count}} turns · messages since Tutti started"
   }
 }

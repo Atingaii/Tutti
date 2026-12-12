@@ -281,7 +281,7 @@ describe('Managed SSH engine, policy gate and MCP tools (in-memory SSHD)', () =>
     const { pair: targetPair, key: targetKey } = generateEd25519Key()
     const targetFingerprint = formatHostKeyFingerprint(targetKey.getPublicSSH())
 
-    const dir = await mkdtemp(join(tmpdir(), 'kettu-agent-'))
+    const dir = await mkdtemp(join(tmpdir(), 'tutti-agent-'))
     closers.push(() => rm(dir, { recursive: true, force: true }))
     const agentSocketPath =
       process.platform === 'win32'

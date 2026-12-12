@@ -251,7 +251,7 @@ export function RepoSwitcher({
     }
     setPickingFolder(true)
     try {
-      const picked = await window.kettu.dialogs.chooseRepository(hostPath(projectPath))
+      const picked = await window.tutti.dialogs.chooseRepository(hostPath(projectPath))
       if (!picked) return
       await addChosenFolder(picked)
     } catch (error) {

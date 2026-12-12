@@ -100,7 +100,7 @@ export interface RemoteRegionsOptions {
   accessToken(): string | null
   /** The relay token now; null where the relays take the access token. */
   relayToken(): string | null
-  /** Whether Use the Kettu relay is on. */
+  /** Whether Use the Tutti relay is on. */
   relayOn(): boolean
   /** The regions the host signs in to, null for those `GET /v1` lists. */
   plan(regions: RelayRegion[] | null): void
@@ -300,7 +300,7 @@ export class RemoteRegions {
     return [{ id: 'main', url: this.options.main }, ...listed]
   }
 
-  /** The tokens or Use the Kettu relay changed: starts or stops reading, and picks again. */
+  /** The tokens or Use the Tutti relay changed: starts or stops reading, and picks again. */
   update(): void {
     if (this.stopped) return
     const active = this.options.accessToken() !== null
@@ -530,13 +530,13 @@ export class RemoteRegions {
     ).map(({ node }) => node)
   }
 
-  /** Whether `region` belongs to Kettu's official relays (excluded from stats when self-hosted). */
+  /** Whether `region` belongs to Tutti's official relays (excluded from stats when self-hosted). */
   private isOfficialRegion(region: RelayRegion): boolean {
     if (region.id === 'own') return false
     return this.isOfficialUrl(region.url)
   }
 
-  /** Whether `url` is a verified official Kettu relay origin (domain or verified signed-list node). */
+  /** Whether `url` is a verified official Tutti relay origin (domain or verified signed-list node). */
   isOfficialUrl(url: string): boolean {
     return (
       url === this.options.main ||

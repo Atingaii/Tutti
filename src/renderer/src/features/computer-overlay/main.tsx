@@ -8,7 +8,7 @@ import { initSettings } from '@renderer/stores/settings'
 import { initThemes } from '@renderer/stores/themes'
 import { OverlayRoot } from './overlay-root'
 
-document.documentElement.dataset.overlay = (window.kettu as unknown as ComputerOverlayApi).part
+document.documentElement.dataset.overlay = (window.tutti as unknown as ComputerOverlayApi).part
 // As the window does, the first render waits for the language, the text size and the colors.
 Promise.all([initSettings(), initThemes()])
   .then(() =>

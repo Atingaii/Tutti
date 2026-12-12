@@ -14,7 +14,7 @@ import {
 const temps: string[] = []
 
 async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-config-backup-test-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-config-backup-test-'))
   temps.push(dir)
   return dir
 }

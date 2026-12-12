@@ -18,7 +18,7 @@ afterEach(async () => {
 })
 
 async function makeDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-agy-sqlite-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-agy-sqlite-'))
   dirs.push(dir)
   return dir
 }

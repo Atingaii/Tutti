@@ -1,4 +1,4 @@
-// The tagged framing serve-sim's `stream.avcc` uses and Kettu's device helpers speak over stdio:
+// The tagged framing serve-sim's `stream.avcc` uses and Tutti's device helpers speak over stdio:
 // each message is a 4-byte big-endian length, then that many bytes, a tag byte and its payload.
 
 /** No message on these streams comes near this; a longer length means the stream is broken. */

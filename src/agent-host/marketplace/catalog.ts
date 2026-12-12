@@ -72,7 +72,7 @@ export const LISTINGS: Readonly<Record<string, Listing>> = {
 }
 
 /**
- * Whether `server` is a curated registry entry whose spec Kettu explicitly routes to a fixed local
+ * Whether `server` is a curated registry entry whose spec Tutti explicitly routes to a fixed local
  * HTTP endpoint (such as Figma Desktop's local MCP server). Only exact id/URL matches are trusted
  * so untrusted registry entries still stay restricted to public HTTPS addresses.
  */

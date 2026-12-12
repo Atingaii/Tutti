@@ -626,7 +626,7 @@ export function HostFileBrowserDialog({
                       <button
                         type="button"
                         className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs text-foreground hover:bg-muted"
-                        onClick={() => void window.kettu.shell.showItem(selected.path)}
+                        onClick={() => void window.tutti.shell.showItem(selected.path)}
                       >
                         <HugeiconsIcon
                           icon={FolderOpenIcon}

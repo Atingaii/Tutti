@@ -98,11 +98,11 @@ export function noteAuthor(
 const VISITORS_EVERY_MS = 30_000
 
 /**
- * How many people look at the artifact's page on Kettu now, asked while it is shown and `asking`;
+ * How many people look at the artifact's page on Tutti now, asked while it is shown and `asking`;
  * null when it is not published there or nobody can say.
  */
 export function useVisitors(id: string, asking = true): number | null {
-  // When the artifact's host turned Kettu cloud off, nothing asks Kettu's service.
+  // When the artifact's host turned Tutti cloud off, nothing asks Tutti's service.
   const cloudOff = useHostCloudOff(artifactHost(id))
   const published = artifactSharing(id).useSharingStore(
     (s) =>

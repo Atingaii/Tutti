@@ -1,4 +1,4 @@
-// The skill tools of Kettu's MCP service, for a session whose agent loads no skill folders: one
+// The skill tools of Tutti's MCP service, for a session whose agent loads no skill folders: one
 // lists the skills the session was given, one reads a skill's SKILL.md and says where its folder is.
 
 import { lstat, readFile } from 'node:fs/promises'
@@ -13,16 +13,16 @@ export const LIST_SKILLS = 'list_skills'
 export const READ_SKILL = 'read_skill'
 export const SKILL_TOOL_NAMES = [LIST_SKILLS, READ_SKILL] as const
 
-/** The harnesses that load the skill folders Kettu hands them. */
+/** The harnesses that load the skill folders Tutti hands them. */
 const FOLDER_HARNESSES: ReadonlySet<string> = new Set(['claude-code', 'codex', 'opencode', 'pi'])
 
-/** How an agent gets the skills Kettu keeps: folders it loads itself, or Kettu's skill tools. */
+/** How an agent gets the skills Tutti keeps: folders it loads itself, or Tutti's skill tools. */
 export function skillRoute(agentId: AgentId): 'folder' | 'tools' {
   return FOLDER_HARNESSES.has(harnessOf(agentId)) ? 'folder' : 'tools'
 }
 
 /**
- * Whether the agent gets the skills turned on for it. The skill tools are on Kettu's server, so an
+ * Whether the agent gets the skills turned on for it. The skill tools are on Tutti's server, so an
  * agent that reads skills with them gets none while that server is off for it.
  */
 export function takesSkills(agentId: AgentId, kettuOn: boolean): boolean {

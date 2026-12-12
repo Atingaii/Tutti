@@ -109,14 +109,14 @@ export function EffortDial({
     const svg = svgRef.current
     if (!root || !dial || !svg || n === 0) return
     const q = <T extends Element>(s: string) => svg.querySelector<T>(s)!
-    const tickEls = [...svg.querySelectorAll<SVGElement>('.kettu-dial__tick')]
-    const names = [...svg.querySelectorAll<SVGTextElement>('.kettu-dial__name')]
-    const face = q<SVGCircleElement>('.kettu-dial__face')
-    const rim = q<SVGCircleElement>('.kettu-dial__rim')
-    const lens = q<SVGEllipseElement>('.kettu-dial__lens')
-    const mark = q<SVGGElement>('.kettu-dial__mark')
+    const tickEls = [...svg.querySelectorAll<SVGElement>('.tutti-dial__tick')]
+    const names = [...svg.querySelectorAll<SVGTextElement>('.tutti-dial__name')]
+    const face = q<SVGCircleElement>('.tutti-dial__face')
+    const rim = q<SVGCircleElement>('.tutti-dial__rim')
+    const lens = q<SVGEllipseElement>('.tutti-dial__lens')
+    const mark = q<SVGGElement>('.tutti-dial__mark')
     const lines = [...mark.querySelectorAll('line')]
-    const tri = q<SVGPathElement>('.kettu-dial__tri')
+    const tri = q<SVGPathElement>('.tutti-dial__tri')
     const first = auto ? 1 : 0
 
     const d = {
@@ -438,15 +438,15 @@ export function EffortDial({
     <div
       {...rest}
       ref={rootRef}
-      className={cn('kettu-dial', className)}
+      className={cn('tutti-dial', className)}
       data-disabled={disabled ? '' : undefined}
     >
-      <span className="kettu-dial__label" id={`${uid}-label`}>
+      <span className="tutti-dial__label" id={`${uid}-label`}>
         {label}
       </span>
       <div
         ref={dialRef}
-        className="kettu-dial__dial"
+        className="tutti-dial__dial"
         role="slider"
         tabIndex={disabled ? -1 : 0}
         aria-labelledby={`${uid}-label`}
@@ -455,7 +455,7 @@ export function EffortDial({
         aria-disabled={disabled || undefined}
         data-mm-nav=""
       >
-        <svg ref={svgRef} className="kettu-dial__svg" height={H} aria-hidden>
+        <svg ref={svgRef} className="tutti-dial__svg" height={H} aria-hidden>
           <defs>
             <linearGradient
               id={`${uid}-face`}
@@ -465,18 +465,18 @@ export function EffortDial({
               y1={TOP}
               y2={H}
             >
-              <stop offset="0" className="kettu-dial__face-top" />
-              <stop offset="1" className="kettu-dial__face-bottom" />
+              <stop offset="0" className="tutti-dial__face-top" />
+              <stop offset="1" className="tutti-dial__face-bottom" />
             </linearGradient>
             <radialGradient id={`${uid}-lens`}>
-              <stop offset="0" className="kettu-dial__lens-in" />
-              <stop offset="1" className="kettu-dial__lens-out" />
+              <stop offset="0" className="tutti-dial__lens-in" />
+              <stop offset="1" className="tutti-dial__lens-out" />
             </radialGradient>
           </defs>
-          <circle className="kettu-dial__face" fill={`url(#${uid}-face)`} />
-          <circle className="kettu-dial__rim" />
+          <circle className="tutti-dial__face" fill={`url(#${uid}-face)`} />
+          <circle className="tutti-dial__rim" />
           <ellipse
-            className="kettu-dial__lens"
+            className="tutti-dial__lens"
             cy="18"
             rx="44"
             ry="26"
@@ -484,12 +484,12 @@ export function EffortDial({
           />
           {ticks.map((t, k) =>
             t.round ? (
-              <circle key={k} className="kettu-dial__tick kettu-dial__tick--auto" />
+              <circle key={k} className="tutti-dial__tick tutti-dial__tick--auto" />
             ) : (
               <line
                 key={k}
                 className={
-                  t.major ? 'kettu-dial__tick kettu-dial__tick--major' : 'kettu-dial__tick'
+                  t.major ? 'tutti-dial__tick tutti-dial__tick--major' : 'tutti-dial__tick'
                 }
               />
             ),
@@ -498,17 +498,17 @@ export function EffortDial({
             <text
               key={s.value}
               className={
-                s.isDefault ? 'kettu-dial__name kettu-dial__name--auto' : 'kettu-dial__name'
+                s.isDefault ? 'tutti-dial__name tutti-dial__name--auto' : 'tutti-dial__name'
               }
               textAnchor="middle"
             >
               {s.name}
             </text>
           ))}
-          <g className="kettu-dial__mark">
-            <line className="kettu-dial__halo" />
-            <line className="kettu-dial__line" />
-            <path className="kettu-dial__tri" />
+          <g className="tutti-dial__mark">
+            <line className="tutti-dial__halo" />
+            <line className="tutti-dial__line" />
+            <path className="tutti-dial__tri" />
           </g>
         </svg>
       </div>

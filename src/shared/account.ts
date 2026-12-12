@@ -1,11 +1,11 @@
-// The Kettu account a client signs in to for the project's cloud services. Signing in is optional:
+// The Tutti account a client signs in to for the project's cloud services. Signing in is optional:
 // everything else works without it.
 
 /** Why the client is signed out although nobody signed it out here. */
 export type SignedOutReason =
   /** This computer was signed out from the account page. */
   | 'account-page'
-  /** Kettu's support team ended this computer's sign-in. */
+  /** Tutti's support team ended this computer's sign-in. */
   | 'admin'
   | 'disabled'
   /** A token was used twice, so the service signed the client out to protect the account. */

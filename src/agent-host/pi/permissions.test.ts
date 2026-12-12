@@ -23,7 +23,7 @@ afterEach(async () => {
 })
 
 async function makeWorkspace() {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'kettu-pi-perm-'))
+  const root = await mkdtemp(path.join(os.tmpdir(), 'tutti-pi-perm-'))
   dirs.push(root)
   const project = path.join(root, 'project')
   const outside = path.join(root, 'outside')

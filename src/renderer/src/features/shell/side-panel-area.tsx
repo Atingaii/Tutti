@@ -804,7 +804,7 @@ export function SidePanelArea({
       elementRef={areaRef}
       defaultLayout={layout.defaultLayout}
       onLayoutChanged={onLayoutChanged}
-      className="kettu-pane-area relative"
+      className="tutti-pane-area relative"
       data-glide={glide ?? undefined}
       style={SHEET_PANEL}
     >

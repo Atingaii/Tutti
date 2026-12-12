@@ -1444,7 +1444,7 @@ describe('entryMessageId', () => {
 
 describe('stripLegacyBotContext', () => {
   const blockA =
-    '<kettu-bot-context>\nYou are Kettu Bot "Dev Manager" (@dev).\n## Role instructions (ROLE.md)\nLead.\n</kettu-bot-context>'
+    '<kettu-bot-context>\nYou are Tutti Bot "Dev Manager" (@dev).\n## Role instructions (ROLE.md)\nLead.\n</kettu-bot-context>'
   const blockB = '<kettu-bot-context>\nRefreshed context\n</kettu-bot-context>'
 
   it('strips leading whitespace, one or more blocks, and trailing blank lines without hurting body text', () => {
@@ -1617,7 +1617,7 @@ describe("a Bot's message origin", () => {
   })
 })
 
-describe("Kettu's event on a message origin", () => {
+describe("Tutti's event on a message origin", () => {
   it('keeps a known event and caps its label', () => {
     expect(
       parseFromSession({

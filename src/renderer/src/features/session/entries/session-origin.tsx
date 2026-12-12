@@ -21,7 +21,7 @@ import type {
   FromKettuEvent,
   FromSession,
   FromSessionEnded,
-  KettuDividerEvent,
+  TuttiDividerEvent,
   StopReason,
   UserContent,
 } from '@shared/thread'
@@ -120,10 +120,10 @@ export function FromBotCard({ bot, children }: { bot: FromBot; children: ReactNo
 }
 
 /**
- * A message Kettu itself wrote to the agent, such as a workflow step's prompt or reminder: the same
- * right-aligned quoted card on the input side, headed by Kettu's own mark.
+ * A message Tutti itself wrote to the agent, such as a workflow step's prompt or reminder: the same
+ * right-aligned quoted card on the input side, headed by Tutti's own mark.
  */
-export function KettuCard({ children }: { children: ReactNode }) {
+export function TuttiCard({ children }: { children: ReactNode }) {
   const { t } = useTranslation('session')
   return (
     <figure className="ks-from">
@@ -137,15 +137,15 @@ export function KettuCard({ children }: { children: ReactNode }) {
 }
 
 /**
- * Full-width divider for Kettu's resume and retry prompts: shares the compaction divider's fading
+ * Full-width divider for Tutti's resume and retry prompts: shares the compaction divider's fading
  * rules, pill trigger, and expandable card holding the exact prompt text sent to the agent.
  */
-export function KettuResumeDivider({
+export function TuttiResumeDivider({
   event,
   content,
   className,
 }: {
-  event: KettuDividerEvent
+  event: TuttiDividerEvent
   content: readonly UserContent[]
   className?: string
 }) {
@@ -222,17 +222,17 @@ export function KettuResumeDivider({
 }
 
 /**
- * Something Kettu told the agent that nobody said, such as a work session's request waking the chat
+ * Something Tutti told the agent that nobody said, such as a work session's request waking the chat
  * that handed the work out, or the prompt that resumes cut-off work: a muted event line drawn from
  * the event's fields, while the agent still gets the full text.
  */
-export function KettuEventLine({
+export function TuttiEventLine({
   from,
   event,
   className,
 }: {
   from: FromSession
-  event: Exclude<FromKettuEvent, KettuDividerEvent>
+  event: Exclude<FromKettuEvent, TuttiDividerEvent>
   className?: string
 }) {
   const { t } = useTranslation('session')
@@ -324,7 +324,7 @@ export function KettuEventLine({
 }
 
 /**
- * Kettu's report that a turn the session asked for ended: an event line like the thread's other
+ * Tutti's report that a turn the session asked for ended: an event line like the thread's other
  * ones, since it is not something anyone said. It is drawn from the report's fields, never from
  * the sentence the agent was sent.
  */

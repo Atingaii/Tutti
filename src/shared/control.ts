@@ -368,7 +368,7 @@ export class SurfaceControls {
   }
 }
 
-// The overlay over a surface Kettu draws natively, such as a browser page: a transparent page of
+// The overlay over a surface Tutti draws natively, such as a browser page: a transparent page of
 // the app's own that holds back the user's clicks and keys while the agent has the surface, and
 // draws the pill, the bubble, the agent's pointer and the light. Main and the overlay's page speak
 // over the overlay's own channel; the page gets nothing else.
@@ -505,7 +505,7 @@ export const OVERLAY_CHANNELS = {
   themesChanged: 'control-overlay:themes-changed',
 } as const
 
-/** What the overlay's preload exposes as `window.kettu`: the reads it shares and its channel. */
+/** What the overlay's preload exposes as `window.tutti`: the reads it shares and its channel. */
 export interface ControlOverlayApi {
   platform: string
   client: 'desktop'

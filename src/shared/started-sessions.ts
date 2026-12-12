@@ -1,4 +1,4 @@
-// How far an agent's sessions may go starting sessions of their own through Kettu's session tools:
+// How far an agent's sessions may go starting sessions of their own through Tutti's session tools:
 // a host's optional guardrails, unlimited by default and configurable in Settings › Agents.
 
 /**

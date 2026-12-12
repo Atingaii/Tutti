@@ -1,4 +1,4 @@
-// What a kept MCP server's page shows of it as Kettu runs it: the instances running and who gets
+// What a kept MCP server's page shows of it as Tutti runs it: the instances running and who gets
 // it on Overview, then its tools, its recent calls and its processes' logs, each in a tab.
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'

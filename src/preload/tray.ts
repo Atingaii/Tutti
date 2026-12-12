@@ -1,5 +1,5 @@
 // The menu bar panel's preload: the few reads the panel shares with the window and its own calls,
-// exposed as window.kettu so the shared settings, theme and language code runs unchanged.
+// exposed as window.tutti so the shared settings, theme and language code runs unchanged.
 
 import { contextBridge } from 'electron'
 import type { HostEvent } from '@shared/agent-host'
@@ -81,4 +81,5 @@ const api: TrayPanelApi = {
   },
 }
 
+contextBridge.exposeInMainWorld('tutti', api)
 contextBridge.exposeInMainWorld('kettu', api)

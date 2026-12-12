@@ -276,7 +276,7 @@ describe('MarketTools (#4609)', () => {
   })
 
   it('reports package limits in marketplace_check and surfaces held findings in marketplace_publish', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-mkt-check-'))
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-mkt-check-'))
     tempDirs.push(dir)
     await writeFile(
       path.join(dir, 'SKILL.md'),

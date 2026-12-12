@@ -1,6 +1,6 @@
 // Cline through its SDK: one process for the Agent, which loads `@cline/sdk` from the `cline`
-// package Kettu installed and serves every session of the Agent, spoken to over newline-delimited
-// JSON-RPC on its stdio. A session is in Cline's own store under the id Kettu holds, as its ACP
+// package Tutti installed and serves every session of the Agent, spoken to over newline-delimited
+// JSON-RPC on its stdio. A session is in Cline's own store under the id Tutti holds, as its ACP
 // mode keeps it, so one made over ACP carries on here with its history.
 
 import type { ChildProcess } from 'node:child_process'
@@ -71,7 +71,7 @@ const OTHER_ANSWER = 'other'
 const COMPACT = 'compact'
 const COMPACT_PROMPT = /^\/compact(?:\s|$)/
 
-/** Kettu's words for a refusal the SDK's process names by reason, which cannot translate. */
+/** Tutti's words for a refusal the SDK's process names by reason, which cannot translate. */
 function refusalText(data: unknown): string | null {
   const reason = (data as { reason?: unknown } | null | undefined)?.reason
   if (reason === 'signIn') return t('cline.signInFirst')
@@ -82,7 +82,7 @@ function refusalText(data: unknown): string | null {
   return null
 }
 
-/** The commands a session offers: Cline's SDK lists none, so only the one Kettu runs. */
+/** The commands a session offers: Cline's SDK lists none, so only the one Tutti runs. */
 function commandList(): SlashCommand[] {
   return [{ name: COMPACT, description: t('cline.compact.command') }]
 }
@@ -129,7 +129,7 @@ function compileCacheDir(binEntry: string): string {
   return path.join(path.dirname(binEntry), '..', '..', '.cache', 'kettu-compile')
 }
 
-/** Kettu's prompt as Cline takes it: text, images as data URLs and files by path. */
+/** Tutti's prompt as Cline takes it: text, images as data URLs and files by path. */
 export function promptParts(blocks: readonly PromptBlock[]): Omit<PromptParams, 'sessionId'> {
   const text: string[] = []
   const images: string[] = []
@@ -178,7 +178,7 @@ function fileOf(uri: string): string | null {
   }
 }
 
-/** Kettu's MCP servers as the SDK registers them. */
+/** Tutti's MCP servers as the SDK registers them. */
 export function mcpServers(servers: readonly McpServer[]): ClineMcpServer[] {
   return servers.map((server): ClineMcpServer => {
     if (server.type === 'stdio') {
@@ -201,7 +201,7 @@ export function mcpServers(servers: readonly McpServer[]): ClineMcpServer[] {
   })
 }
 
-/** What goes into the session's own instructions: each server's paragraph, Kettu's memory, the role. */
+/** What goes into the session's own instructions: each server's paragraph, Tutti's memory, the role. */
 function instructions(options: SessionOptions): string | null {
   if (options.promptAhead) return null
   const parts = [
@@ -311,7 +311,7 @@ export class ClineConnection implements AgentConnection {
     const { nodeRuntime, clineHostPath, env, spec } = this.context
     const bin = this.binEntry
     if (!nodeRuntime || !clineHostPath || !bin) {
-      throw new ClineSdkUnavailable('Kettu has no process to run the SDK in')
+      throw new ClineSdkUnavailable('Tutti has no process to run the SDK in')
     }
     // What only starts the process is named to it, to keep from the commands the agent runs: an
     // Electron app one of them starts would otherwise run as Node.js.
@@ -787,7 +787,7 @@ export class ClineConnection implements AgentConnection {
         this.signIn?.openLink((params as OpenUrlParams).url)
         return {}
       default:
-        throw new RpcError(-32601, `Kettu does not answer ${method}`)
+        throw new RpcError(-32601, `Tutti does not answer ${method}`)
     }
   }
 

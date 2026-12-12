@@ -1,6 +1,6 @@
 // 一次性迁移旧版按智能体独立填写的 API Key 配置（Claude Code settings.json env 与
 // Codex config.toml / auth.json）至统一静态模型服务商库与智能体绑定。
-// 仅迁移曾由 Kettu 旧版表单标记写入的智能体，绝不改写任何用户既有配置文件。
+// 仅迁移曾由 Tutti 旧版表单标记写入的智能体，绝不改写任何用户既有配置文件。
 
 import { readFile } from 'node:fs/promises'
 import os from 'node:os'

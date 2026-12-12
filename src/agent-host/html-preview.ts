@@ -1,4 +1,4 @@
-// A session's HTML files served read-only on the loopback address, so Kettu's browser shows a page
+// A session's HTML files served read-only on the loopback address, so Tutti's browser shows a page
 // with the styles, scripts and pictures it loads while `file:` stays closed to it.
 
 import { randomBytes } from 'node:crypto'

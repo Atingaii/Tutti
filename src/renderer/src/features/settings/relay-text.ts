@@ -1,4 +1,4 @@
-// What Settings › Remote access says of the Kettu relay, from the host's report.
+// What Settings › Remote access says of the Tutti relay, from the host's report.
 
 import { useTranslation } from 'react-i18next'
 import type { RelayStatus } from '@shared/remote/relay-host'
@@ -13,7 +13,7 @@ export function relayInUse(status: RemoteStatus | null): boolean {
 
 /**
  * What the status line says of the relay, or null when it adds nothing, as on this computer while
- * Kettu's cloud is off and no own relay is active.
+ * Tutti's cloud is off and no own relay is active.
  */
 export function useRelayLine(status: RemoteStatus | null): {
   part: string | null

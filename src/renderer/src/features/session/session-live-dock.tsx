@@ -1070,15 +1070,15 @@ export const SessionLiveDock = memo(function SessionLiveDock({
       onBrowserTakeOver: () => {
         onError(null)
         if (!isWeb && !sidePanelAvailable) openBotBrowser(sessionId)
-        window.kettu.browser.takeOver(sessionId).catch(browserFailed)
+        window.tutti.browser.takeOver(sessionId).catch(browserFailed)
       },
       onBrowserHandBack: () => {
         onError(null)
-        window.kettu.browser.handBack(sessionId).catch(browserFailed)
+        window.tutti.browser.handBack(sessionId).catch(browserFailed)
       },
       onBrowserDone: () => {
         onError(null)
-        window.kettu.browser.answerAsk(sessionId, 'done').catch(browserFailed)
+        window.tutti.browser.answerAsk(sessionId, 'done').catch(browserFailed)
       },
       ...(!isWeb && !sidePanelAvailable && !browserOpen
         ? {

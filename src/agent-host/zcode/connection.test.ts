@@ -25,7 +25,7 @@ import {
 const tempDirs: string[] = []
 
 async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-zcode-conn-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-zcode-conn-'))
   tempDirs.push(dir)
   return dir
 }

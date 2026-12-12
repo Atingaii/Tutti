@@ -193,7 +193,7 @@ describe('the handshake', () => {
     expect(server.requests[0]).toEqual({
       method: 'initialize',
       params: {
-        clientInfo: { name: 'Kettu', title: 'Kettu', version: '1.2.3' },
+        clientInfo: { name: 'Tutti', title: 'Tutti', version: '1.2.3' },
         capabilities: {
           experimentalApi: true,
           requestAttestation: false,
@@ -362,7 +362,7 @@ describe('sessions', () => {
     })
   })
 
-  it('starts a thread with the default mode, the folder untrusted and Kettu’s MCP server', async () => {
+  it('starts a thread with the default mode, the folder untrusted and Tutti’s MCP server', async () => {
     const { server, connection } = await connect()
     const opened = await connection.newSession('/project', {
       mcpServers: [
@@ -501,7 +501,7 @@ describe('sessions', () => {
       approvalsReviewer: 'user',
     })
 
-    // Subsequent turns also send approvalPolicy: 'on-request' while constrained, and Kettu
+    // Subsequent turns also send approvalPolicy: 'on-request' while constrained, and Tutti
     // auto-approves the resulting MCP tool approval request in Full access.
     const t = threadTarget(() => ({ optionId: 'decline' }))
     connection.register('thread-constrained', t.target)
@@ -616,7 +616,7 @@ describe('sessions', () => {
     })
   })
 
-  it('hands Kettu’s memory over as developer instructions and turns Codex’s own memories off', async () => {
+  it('hands Tutti’s memory over as developer instructions and turns Codex’s own memories off', async () => {
     const { server, connection } = await connect()
     const kettu = {
       type: 'http' as const,
@@ -673,7 +673,7 @@ describe('sessions', () => {
     }
   })
 
-  it('has every thread unloaded once Kettu lets go of it, which frees its writer lock', async () => {
+  it('has every thread unloaded once Tutti lets go of it, which frees its writer lock', async () => {
     const { server, connection } = await connect()
     const opened = await connection.newSession('/project')
     await connection.resumeSession('thread-7', '/project', {})
@@ -763,7 +763,7 @@ describe('sessions', () => {
     expect(sent).not.toHaveProperty('developerInstructions')
   })
 
-  it("turns off the agent's own copy of a library server and hands Kettu's under a free name", async () => {
+  it("turns off the agent's own copy of a library server and hands Tutti's under a free name", async () => {
     const { server, connection, init } = await connect()
     const library = (name: string, spec: MarketServer['spec']): MarketServer => ({
       id: `manual:${name}`,
@@ -922,7 +922,7 @@ describe('sessions', () => {
     const untrusted = server.sent('thread/start')[0] as { config: Record<string, unknown> }
     expect(untrusted.config.mcp_servers).toBeUndefined()
 
-    // Trusted: Codex loads `/repo/.codex`, so Kettu disables its copy and renames the injected one.
+    // Trusted: Codex loads `/repo/.codex`, so Tutti disables its copy and renames the injected one.
     await connection.newSession('/repo/sub', {
       projectTrusted: true,
       projectServers: ['chrome-devtools'],
@@ -1423,7 +1423,7 @@ describe('steering', () => {
         expectedTurnId: 'turn-1',
       },
     ])
-    // The turn ended on Codex's side before Kettu heard of it.
+    // The turn ended on Codex's side before Tutti heard of it.
     server.on('turn/steer', () => {
       throw new FakeRpcError(-32600, 'no active turn to steer')
     })
@@ -1560,7 +1560,7 @@ describe('approvals', () => {
     await until(() => t.requests[0]!.signal.aborted)
   })
 
-  it('never approves for a session Kettu does not have', async () => {
+  it('never approves for a session Tutti does not have', async () => {
     const { server } = await connect()
     const { answer } = server.request('item/commandExecution/requestApproval', {
       threadId: 'elsewhere',
@@ -1741,7 +1741,7 @@ describe('approvals', () => {
     await connection.setConfigOption('thread-1', 'mode', 'agent-full-access')
     const updates = server.sent('thread/settings/update')
     // While the active turn is still locked to readOnly sandbox, keep approvalPolicy on-request
-    // so Codex routes MCP tool calls to Kettu's Full-access auto-approver instead of failing with
+    // so Codex routes MCP tool calls to Tutti's Full-access auto-approver instead of failing with
     // "MCP tool call requires approval, but approval policy is never".
     expect(updates.at(-1)).toMatchObject({
       threadId: 'thread-1',
@@ -2492,7 +2492,7 @@ describe('forks', () => {
 })
 
 describe('a replay', () => {
-  it('replays the history with attachments back as Kettu sent them', async () => {
+  it('replays the history with attachments back as Tutti sent them', async () => {
     const { server, connection } = await connect()
     const png = 'iVBORw0KGgo='
     server.history.set('thread-old', [
@@ -2666,7 +2666,7 @@ describe('side questions', () => {
               url: 'http://127.0.0.1:1/mcp',
               headers: [],
               autoAllow: ['set_plan'],
-              prompt: 'Kettu tools.',
+              prompt: 'Tutti tools.',
             },
           ],
         },
@@ -2689,7 +2689,7 @@ describe('side questions', () => {
     expect(fork).not.toHaveProperty('lastTurnId')
     expect(server.sent('thread/turns/list')).toEqual([])
     expect(fork.config.mcp_servers.kettu).not.toHaveProperty('tools')
-    expect(fork.developerInstructions).toBe(`Kettu tools.\n\n${SIDE_INSTRUCTIONS}`)
+    expect(fork.developerInstructions).toBe(`Tutti tools.\n\n${SIDE_INSTRUCTIONS}`)
     const start = server.sent('turn/start')[0] as { threadId: string }
     expect(JSON.stringify(start)).toContain('Q: What?')
     const at = { threadId: start.threadId, turnId: 'turn-1' }
@@ -2929,7 +2929,7 @@ describe('side questions', () => {
           url: 'http://127.0.0.1:1/mcp',
           headers: [],
           autoAllow: ['set_plan'],
-          prompt: 'Kettu tools.',
+          prompt: 'Tutti tools.',
         },
       ],
     }
@@ -2956,7 +2956,7 @@ describe('side questions', () => {
       approvalPolicy: 'never',
       sandbox: 'read-only',
       ephemeral: true,
-      developerInstructions: `Kettu tools.\n\n${SIDE_INSTRUCTIONS}`,
+      developerInstructions: `Tutti tools.\n\n${SIDE_INSTRUCTIONS}`,
     })
     expect((forkReq.config as { mcp_servers: Record<string, unknown> }).mcp_servers).toHaveProperty(
       'kettu',
@@ -4392,7 +4392,7 @@ describe('inter-session notifications', () => {
           content: [
             {
               type: 'text',
-              text: wrapSubagentNotification('Kettu: child finished.'),
+              text: wrapSubagentNotification('Tutti: child finished.'),
               text_elements: [],
             },
           ],
@@ -4426,7 +4426,7 @@ describe('inter-session notifications', () => {
       .map((entry) => (entry.content[0]?.type === 'text' ? entry.content[0].text : ''))
     expect(userTexts).toEqual([
       'First human prompt',
-      'Kettu: child finished.',
+      'Tutti: child finished.',
       '<subagent_notification>',
     ])
 
@@ -4579,7 +4579,7 @@ describe('inter-session notifications', () => {
   })
 
   it('calibrates session context usage from the rollout for historical reasoning and unreported tool outputs (#3315)', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-codex-conn-ctx-'))
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-codex-conn-ctx-'))
     const rolloutFile = path.join(dir, 'rollout-test.jsonl')
     try {
       const { server, connection } = await connect()
@@ -4711,7 +4711,7 @@ describe('inter-session notifications', () => {
   })
 
   it('hydrates fileId-only imageGeneration replays only from the thread folder under CODEX_HOME', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-codex-img-replay-'))
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-codex-img-replay-'))
     try {
       const codexHome = path.join(dir, '.codex')
       const threadDir = path.join(codexHome, 'generated_images', 'thread-img')
@@ -4728,7 +4728,7 @@ describe('inter-session notifications', () => {
 
       const server = new FakeAppServer()
       server.on('initialize', () => ({
-        userAgent: 'Kettu/0.173.0 (Mac OS 27.0.1; arm64) unknown (Kettu; 0.0.0-test)',
+        userAgent: 'Kettu/0.173.0 (Mac OS 27.0.1; arm64) unknown (Tutti; 0.0.0-test)',
         codexHome,
         platformFamily: 'unix',
         platformOs: 'macos',

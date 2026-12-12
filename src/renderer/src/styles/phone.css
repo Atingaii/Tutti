@@ -10,7 +10,7 @@
     --corner-inset: 8px;
     --corner-controls: calc(2 * 28px + 6px + 10px);
   }
-  :root .kettu-frame .ui-as-corner {
+  :root .tutti-frame .ui-as-corner {
     top: env(safe-area-inset-top);
     left: env(safe-area-inset-left);
     gap: 0;
@@ -27,7 +27,7 @@
     width: 28px;
   }
   /* The main area fills the screen inside its safe areas, without the desk's frame. */
-  :root .kettu-frame.ui-as-app > .ui-as-main {
+  :root .tutti-frame.ui-as-app > .ui-as-main {
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
       env(safe-area-inset-left);
   }
@@ -35,7 +35,7 @@
   :root {
     -webkit-tap-highlight-color: transparent;
   }
-  :root .kettu-frame.ui-as-app > .ui-as-side {
+  :root .tutti-frame.ui-as-app > .ui-as-side {
     width: min(360px, calc(100% - 48px));
     padding-top: calc(10px + env(safe-area-inset-top));
     padding-bottom: calc(10px + env(safe-area-inset-bottom));
@@ -46,7 +46,7 @@
 /* Settings: one screen at a time over the whole screen, the list of sections first; a section
    opens over it with a way back (features/settings/settings-page.tsx). */
 @media (max-width: 719px) {
-  :root .kettu-settings.ui-as {
+  :root .tutti-settings.ui-as {
     top: 0;
     left: 0;
     flex-direction: column;
@@ -58,15 +58,15 @@
     border-radius: 0;
     box-shadow: none;
   }
-  :root .kettu-settings.ui-as[data-starting-style],
-  :root .kettu-settings.ui-as[data-ending-style] {
+  :root .tutti-settings.ui-as[data-starting-style],
+  :root .tutti-settings.ui-as[data-ending-style] {
     transform: translateY(24px);
   }
-  :root[data-reduce-motion='always'] .kettu-settings.ui-as[data-starting-style],
-  :root[data-reduce-motion='always'] .kettu-settings.ui-as[data-ending-style] {
+  :root[data-reduce-motion='always'] .tutti-settings.ui-as[data-starting-style],
+  :root[data-reduce-motion='always'] .tutti-settings.ui-as[data-ending-style] {
     transform: none;
   }
-  :root .kettu-settings .kettu-settings__nav {
+  :root .tutti-settings .tutti-settings__nav {
     flex: 1;
     width: auto;
     min-height: 0;
@@ -74,49 +74,49 @@
     background: var(--panel);
     box-shadow: none;
   }
-  :root .kettu-settings .kettu-settings__nav[data-phone-view='results'] {
+  :root .tutti-settings .tutti-settings__nav[data-phone-view='results'] {
     flex: none;
     padding-bottom: 0;
   }
-  :root .kettu-settings .kettu-settings__nav[data-phone-view='results'] .kettu-settings__list,
-  :root .kettu-settings .kettu-settings__nav[data-phone-view='page'],
-  :root .kettu-settings .kettu-settings__page[data-phone-view='list'] {
+  :root .tutti-settings .tutti-settings__nav[data-phone-view='results'] .tutti-settings__list,
+  :root .tutti-settings .tutti-settings__nav[data-phone-view='page'],
+  :root .tutti-settings .tutti-settings__page[data-phone-view='list'] {
     display: none;
   }
-  :root .kettu-settings .kettu-settings__head {
+  :root .tutti-settings .tutti-settings__head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     min-height: 44px;
     margin-bottom: 4px;
   }
-  :root .kettu-settings .kettu-settings__title {
+  :root .tutti-settings .tutti-settings__title {
     padding: 0 4px;
     font-family: var(--font-display);
     font-size: 24px;
     line-height: 30px;
   }
-  :root .kettu-settings .kettu-settings__search {
+  :root .tutti-settings .tutti-settings__search {
     height: 40px;
     margin-bottom: 12px;
   }
-  :root .kettu-settings .kettu-settings__search kbd {
+  :root .tutti-settings .tutti-settings__search kbd {
     display: none;
   }
-  :root .kettu-settings .kettu-settings__group .ui-as-side__item {
+  :root .tutti-settings .tutti-settings__group .ui-as-side__item {
     height: 44px;
     gap: 12px;
     padding: 0 10px;
     font-size: 16px;
   }
-  :root .kettu-settings .kettu-settings__group .ui-as-side__item[aria-current='page'] {
+  :root .tutti-settings .tutti-settings__group .ui-as-side__item[aria-current='page'] {
     background: none;
   }
-  :root .kettu-settings .kettu-settings__page,
+  :root .tutti-settings .tutti-settings__page,
   :root .k-mkt-scroll {
     scrollbar-gutter: auto;
   }
-  :root .kettu-settings .kettu-settings__bar {
+  :root .tutti-settings .tutti-settings__bar {
     position: sticky;
     top: 0;
     z-index: 2;
@@ -126,26 +126,26 @@
     padding: 0 8px 0 4px;
     background: var(--panel);
   }
-  :root .kettu-settings .kettu-settings__bar > .ui-as-icon-btn {
+  :root .tutti-settings .tutti-settings__bar > .ui-as-icon-btn {
     margin-left: auto;
   }
-  :root .kettu-settings .kettu-settings__bar > .k-back {
+  :root .tutti-settings .tutti-settings__bar > .k-back {
     margin: 0;
     font-size: 15px;
   }
-  :root .kettu-settings .kettu-settings__body {
+  :root .tutti-settings .tutti-settings__body {
     padding: 8px 16px 40px;
   }
-  :root .kettu-settings .kettu-settings__body .k-back {
+  :root .tutti-settings .tutti-settings__body .k-back {
     display: none;
   }
-  :root .kettu-settings .k-about {
+  :root .tutti-settings .k-about {
     flex-wrap: wrap;
   }
 }
 @media (max-width: 719px) and (prefers-reduced-motion: reduce) {
-  :root .kettu-settings.ui-as[data-starting-style],
-  :root .kettu-settings.ui-as[data-ending-style] {
+  :root .tutti-settings.ui-as[data-starting-style],
+  :root .tutti-settings.ui-as[data-ending-style] {
     transform: none;
   }
 }
@@ -176,7 +176,7 @@
       .ui-as-menu__kbd,
       .ui-asw__kbd,
       .ui-pmc__kbd,
-      .kettu-nav-shortcut,
+      .tutti-nav-shortcut,
       .kc-hint
     ) {
     display: none;
@@ -185,11 +185,11 @@
 
 /* Search: across the screen near its top, its list down to the keyboard's reach. */
 @media (max-width: 719px) {
-  :root .kettu-search-popup {
+  :root .tutti-search-popup {
     top: calc(8px + env(safe-area-inset-top));
     width: calc(100vw - 16px);
   }
-  :root .kettu-search .ui-cmc__list {
+  :root .tutti-search .ui-cmc__list {
     max-height: calc(100dvh - 200px - env(safe-area-inset-top));
   }
 }

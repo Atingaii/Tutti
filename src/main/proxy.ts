@@ -14,7 +14,7 @@ import {
 } from '@shared/settings'
 
 /**
- * Local dev-server and loopback hosts that Kettu's built-in browser always reaches directly so
+ * Local dev-server and loopback hosts that Tutti's built-in browser always reaches directly so
  * local previews and remote loopback forwards keep working when a custom proxy is enabled.
  */
 export const BROWSER_LOOPBACK_BYPASS_RULES = [
@@ -217,7 +217,7 @@ export function sessionProxy(
 }
 
 /**
- * 计算 Kettu 内置浏览器会话分区的代理配置：
+ * 计算 Tutti 内置浏览器会话分区的代理配置：
  * - `direct`：直连，忽略全局与操作系统代理；
  * - `custom`（浏览器独立或跟随全局开启 `applyToBrowser`）：应用固定代理并始终叠加回环/本地开发服务器绕过规则；
  * - 其余情况：跟随操作系统代理（`{ mode: 'system' }`）。
@@ -525,7 +525,7 @@ export interface CustomProxyAuthHandlerOptions {
   getProxy: () => ProxySettings
   /** 读取当前生效的内置浏览器独立代理设置（缺省按跟随全局处理）。 */
   getBrowserProxy?: () => BrowserProxySettings
-  /** 判断某个 `WebContents` 是否属于 Kettu 内置浏览器会话分区（配置后优先按浏览器生效代理独立鉴权）。 */
+  /** 判断某个 `WebContents` 是否属于 Tutti 内置浏览器会话分区（配置后优先按浏览器生效代理独立鉴权）。 */
   isBrowserWebContents?: (webContents: WebContents) => boolean
   /** 读取用于环境变量代理认证匹配的进程环境变量（默认 `process.env`）。 */
   getEnv?: () => NodeJS.ProcessEnv
@@ -554,7 +554,7 @@ interface CounterEntry {
 }
 
 /**
- * Handles Electron `app.on('login', ...)` HTTP 407 challenges for Kettu's configured custom proxy.
+ * Handles Electron `app.on('login', ...)` HTTP 407 challenges for Tutti's configured custom proxy.
  * Enforces strict proxy/host/port/session scoping and guards against 407 credential retry loops.
  */
 export class CustomProxyAuthHandler {
@@ -591,7 +591,7 @@ export class CustomProxyAuthHandler {
 
     if (webContents !== null) {
       if (this.options.isBrowserWebContents) {
-        // 严格限定仅 Kettu 内置浏览器分区的页面可按浏览器实际生效代理完成 407 鉴权。
+        // 严格限定仅 Tutti 内置浏览器分区的页面可按浏览器实际生效代理完成 407 鉴权。
         if (!this.options.isBrowserWebContents(webContents)) return false
         const browserProxy = this.options.getBrowserProxy?.() ?? DEFAULT_BROWSER_PROXY
         const parsed = parseBrowserProxyAuth(proxy, browserProxy)

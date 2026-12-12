@@ -1,6 +1,6 @@
 // Skills 终端目录受管软链同步服务：
-// 按 Agent 可选开启，将 Kettu 托管库中启用的 Skills 以目录软链形式同步到对应终端 CLI 的 skills 目录；
-// 严格遵守安全防覆盖铁律：绝不覆盖或删除非 Kettu 创建的用户原有目录/文件；关闭开关即精准移除 Kettu 创建的软链并还原。
+// 按 Agent 可选开启，将 Tutti 托管库中启用的 Skills 以目录软链形式同步到对应终端 CLI 的 skills 目录；
+// 严格遵守安全防覆盖铁律：绝不覆盖或删除非 Tutti 创建的用户原有目录/文件；关闭开关即精准移除 Tutti 创建的软链并还原。
 
 import { lstat, mkdir, readlink, realpath, rm, stat, symlink } from 'node:fs/promises'
 import path from 'node:path'
@@ -15,7 +15,7 @@ import { skillFor } from './skills'
 interface TargetLedger {
   on: boolean
   dir: string
-  /** 由 Kettu 创建的软链映射：skillName -> 目标托管技能目录绝对路径。 */
+  /** 由 Tutti 创建的软链映射：skillName -> 目标托管技能目录绝对路径。 */
   links: Record<string, string>
   since: number
 }
@@ -30,7 +30,7 @@ export interface SkillTerminalDeps {
   ledger: JsonFile<SkillTerminalLedger>
   platform: Platform
   home: string
-  /** Kettu 托管技能库根目录绝对路径，用于二次核验软链归属。 */
+  /** Tutti 托管技能库根目录绝对路径，用于二次核验软链归属。 */
   storeRoot: string
   /** 当前已注册且可用的 Agent 列表。 */
   agents(): AgentId[]
@@ -113,7 +113,7 @@ export function skillTerminalDirFor(
   }
 }
 
-/** 检查给定目录条目是否仍是 Kettu 创建并指向目标（或托管库内）的受管软链。 */
+/** 检查给定目录条目是否仍是 Tutti 创建并指向目标（或托管库内）的受管软链。 */
 async function isOwnedSymlink(
   linkPath: string,
   expectedTarget: string | undefined,
@@ -181,7 +181,7 @@ export class SkillTerminalService {
     })
   }
 
-  /** 开启或关闭指定 Agent 的终端目录受管软链同步；关闭时精准移除 Kettu 创建的软链。 */
+  /** 开启或关闭指定 Agent 的终端目录受管软链同步；关闭时精准移除 Tutti 创建的软链。 */
   async setEnabled(agentId: AgentId, on: boolean): Promise<SkillTerminalRow[]> {
     return this.serialize(async () => {
       const data = await this.ledger()
@@ -215,7 +215,7 @@ export class SkillTerminalService {
     })
   }
 
-  /** 判断某个扫描到的外部目录路径是否是 Kettu 创建的受管软链（避免被 Found elsewhere 重复发现）。 */
+  /** 判断某个扫描到的外部目录路径是否是 Tutti 创建的受管软链（避免被 Found elsewhere 重复发现）。 */
   async isManagedPath(folderPath: string): Promise<boolean> {
     return isOwnedSymlink(folderPath, undefined, this.deps.storeRoot)
   }

@@ -328,7 +328,7 @@ export function extractDiagnosticLogPath(text: string): string | undefined {
 
 /**
  * Reads the trailing bytes of an agent-device runner log, restricted to the OS temp directory or
- * Kettu's data folder so untrusted output cannot make the host read arbitrary files.
+ * Tutti's data folder so untrusted output cannot make the host read arbitrary files.
  */
 export async function readRunnerLogTail(
   logPath: string,

@@ -1,4 +1,4 @@
-// Reaching a machine through the system's own ssh, with the user's config and agent, so Kettu
+// Reaching a machine through the system's own ssh, with the user's config and agent, so Tutti
 // never reads or keeps a key. Short scripts run in `sh -s` there to install the daemon and record
 // this computer's key on it, and each channel is `ssh -W` to the port the daemon takes channels
 // on, on that machine's loopback alone.
@@ -18,7 +18,7 @@ import { CHECKSUMS_ENV, RELEASES_ENV, releaseSources } from '../daemon/update'
 import { CLOSE_GRACE_MS } from './limits'
 import { streamTransport } from './stream-transport'
 
-/** The program run as ssh, and arguments before Kettu's own; tests run a fake one with node. */
+/** The program run as ssh, and arguments before Tutti's own; tests run a fake one with node. */
 export interface SshProgram {
   command: string
   args: string[]

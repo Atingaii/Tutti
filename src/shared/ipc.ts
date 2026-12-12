@@ -186,7 +186,7 @@ export interface DefaultBrowser {
   icon: string | null // a `data:image/png` URL
 }
 
-/** The icon of each site opened from Kettu, as a `data:` URL by origin; null for none. */
+/** The icon of each site opened from Tutti, as a `data:` URL by origin; null for none. */
 export type SiteIconMap = Record<string, string | null>
 
 /** A change to the sites' icons. */
@@ -250,7 +250,7 @@ export type AppCommand =
   | { kind: 'open-settings'; section?: string; row?: string }
   /** A device that joined this computer: its page in Settings, asking to remove it. */
   | { kind: 'remove-device'; deviceId: string }
-  /** Kettu was started again to debug, while this run is a normal one. */
+  /** Tutti was started again to debug, while this run is a normal one. */
   | { kind: 'confirm-debug-restart' }
   | { kind: 'toggle-sidebar' }
   | { kind: 'open-session'; sessionId: string; entryId?: string }
@@ -388,7 +388,7 @@ export interface IpcInvokeContract {
   // A folder for an agent to add, which `settings:add-agent` then accepts; null when cancelled.
   'dialog:choose-agent-folder': { args: []; result: string | null }
   'dialog:choose-mcpb-file': { args: []; result: string | null }
-  // `folder`: one the dialog returned, or null for a new folder Kettu makes. Resolves to the id.
+  // `folder`: one the dialog returned, or null for a new folder Tutti makes. Resolves to the id.
   'settings:add-agent': {
     args: [
       harnessId: HarnessId,
@@ -404,7 +404,7 @@ export interface IpcInvokeContract {
     args: [agentId: AgentId, sharedConfig: boolean]
     result: void
   }
-  // `trash`: move the folder Kettu made for the agent to the trash.
+  // `trash`: move the folder Tutti made for the agent to the trash.
   'settings:remove-agent': { args: [agentId: AgentId, trash: boolean]; result: void }
   'dialog:choose-shell': { args: []; result: string | null }
   // `title`: the session's, which names the file; the path written, false when cancelled.
@@ -570,7 +570,7 @@ export interface IpcInvokeContract {
     result: SharingConnectResult
   }
   'sharing:remove': { args: []; result: SharingStatus }
-  // The switch for publishing to Kettu on its own; answering the one-time notice turns it on or off.
+  // The switch for publishing to Tutti on its own; answering the one-time notice turns it on or off.
   'sharing:set-auto': { args: [enabled: boolean]; result: SharingResult }
   // Main reads the version's HTML from the host, so the page never comes from the renderer.
   'sharing:publish': {
@@ -622,7 +622,7 @@ export interface IpcInvokeContract {
   'remote:pair': { args: []; result: number | null }
   'remote:pair-close': { args: [codeId: number]; result: void }
   'remote:pair-answer': { args: [codeId: number, add: boolean, name: string]; result: void }
-  // Short-lived 8-character alias for a pairing link backed by the Kettu account service.
+  // Short-lived 8-character alias for a pairing link backed by the Tutti account service.
   'remote:short-code-create': {
     args: [link: string, expiresAt: number]
     result: ShortPairingCode | null
@@ -646,7 +646,7 @@ export interface IpcInvokeContract {
   'remote:reset': { args: []; result: void }
   // Listens for direct connections again on the same port, as after the port was in use.
   'remote:retry-direct': { args: []; result: void }
-  // Tries every relay now, as after a conflict with another copy of Kettu or an error.
+  // Tries every relay now, as after a conflict with another copy of Tutti or an error.
   'remote:retry-relay': { args: []; result: void }
   // Measures latency to every official relay region and refreshes host region status.
   'remote:measure-relays': { args: []; result: void }
@@ -770,7 +770,7 @@ export interface IpcInvokeContract {
   // Measures latency to all official relay regions and known hosts' own relays on demand.
   'hosts:measure-relays': { args: []; result: void }
   // A host added over SSH, from its page, over SSH: installs this computer's version there,
-  // moves it to another address of the same machine, tries it now, or uninstalls Kettu there and
+  // moves it to another address of the same machine, tries it now, or uninstalls Tutti there and
   // forgets it here.
   'hosts:update-ssh': { args: [id: string]; result: SshManageResult }
   'hosts:change-ssh': { args: [id: string, address: SshAddress]; result: SshManageResult }
@@ -854,14 +854,14 @@ export interface IpcInvokeContract {
   'sign-ins:sources': { args: []; result: SignInSource[] }
   /** A profile's sites with sign-ins; hosts and times only. */
   'sign-ins:sites': { args: [choice: SignInChoice]; result: SignInSite[] }
-  /** Copies the chosen sites' cookies into Kettu's browser; on macOS the system asks first. */
+  /** Copies the chosen sites' cookies into Tutti's browser; on macOS the system asks first. */
   'sign-ins:bring': { args: [request: SignInRequest]; result: SignInResult }
   /** Stops a bring that waits for the keychain. */
   'sign-ins:cancel': { args: []; result: void }
   'sign-ins:brought': { args: []; result: BroughtSite[] }
-  /** Signs Kettu's browser out of a brought site. */
+  /** Signs Tutti's browser out of a brought site. */
   'sign-ins:remove': { args: [site: string]; result: void }
-  /** The sign-in another browser has for a page's site, when Kettu's browser lacks one. */
+  /** The sign-in another browser has for a page's site, when Tutti's browser lacks one. */
   'sign-ins:offer': { args: [url: string]; result: SignInOffer | null }
   /** This computer as computer use sees it: the driver, and the permissions on macOS. */
   'computer:status': { args: []; result: ComputerUseStatus }
@@ -882,7 +882,7 @@ export interface IpcInvokeContract {
   'browser:site-icons': { args: []; result: SiteIconMap }
   /** A link's site has no icon yet: main tries the icon at the site's own root. */
   'browser:load-site-icon': { args: [url: string]; result: void }
-  /** A link in Kettu opened the address, in either place, so its site counts as opened. */
+  /** A link in Tutti opened the address, in either place, so its site counts as opened. */
   'browser:site-opened': { args: [url: string]; result: void }
   /** Probes installed desktop browsers and Chrome 144+ DevToolsActivePort readiness. */
   'browser:external-status': { args: []; result: ExternalBrowserStatus }
@@ -1094,13 +1094,13 @@ export interface PreloadEventContract {
   'host-events:port': []
 }
 
-/** API the preload script exposes to the renderer as `window.kettu`. */
-export interface KettuApi {
+/** API the preload script exposes to the renderer as `window.tutti`. */
+export interface TuttiApi {
   /** The system of the device the page runs on, which picks the shortcuts' modifier. */
   platform: Platform
   /** The desktop app's window, or the web client in a browser, which has no main process. */
   client: 'desktop' | 'web'
-  /** The hosted web client, signed in to a Kettu account and reaching its hosts through the relay. */
+  /** The hosted web client, signed in to a Tutti account and reaching its hosts through the relay. */
   hosted?: true
   /** The web client a relay the owner runs serves, with no account: it reaches hosts through it. */
   relayPage?: true
@@ -1112,7 +1112,7 @@ export interface KettuApi {
   systemLocale: Locale
   app: {
     getInfo(): Promise<AppInfo>
-    /** The browser links open in outside Kettu, read once per run. */
+    /** The browser links open in outside Tutti, read once per run. */
     defaultBrowser(): Promise<DefaultBrowser>
     /** That part of this window as it is on screen, as PNG bytes; null where it cannot be read. */
     captureRect(rect: PageRect): Promise<Uint8Array | null>
@@ -1212,7 +1212,7 @@ export interface KettuApi {
     /** Revokes and frees a previously opened `kettu-genui://` frame URL. */
     closeFrame(url: string): Promise<void>
   }
-  /** The Kettu account; main holds its tokens and makes every request. */
+  /** The Tutti account; main holds its tokens and makes every request. */
   account: {
     /** What main knows, without the network. */
     status(): Promise<AccountStatus>
@@ -1232,7 +1232,7 @@ export interface KettuApi {
   /** Publishing artifacts online; main holds the account's token and makes every request. */
   sharing: {
     status(): Promise<SharingStatus>
-    /** Reads the Kettu account's pages and storage from the service again. */
+    /** Reads the Tutti account's pages and storage from the service again. */
     refresh(): Promise<SharingStatus>
     /**
      * Checks the token with Cloudflare and connects the account it reaches; with an account ID, the
@@ -1242,7 +1242,7 @@ export interface KettuApi {
     /** Forgets the account and its token; published pages stay as they are. */
     remove(): Promise<SharingStatus>
     /**
-     * Publishes to the target, at the level a Kettu page takes; an artifact already published is
+     * Publishes to the target, at the level a Tutti page takes; an artifact already published is
      * updated where it lives.
      */
     publish(
@@ -1253,16 +1253,16 @@ export interface KettuApi {
     ): Promise<SharingResult>
     /** Puts the version on the artifact's page, at the same URL. */
     update(id: string, version: number): Promise<SharingResult>
-    /** Changes who can open a Kettu page, at the same URL. */
+    /** Changes who can open a Tutti page, at the same URL. */
     setAccess(id: string, access: ShareAccess): Promise<SharingResult>
-    /** Draws a Kettu page a new access code. */
+    /** Draws a Tutti page a new access code. */
     newCode(id: string): Promise<SharingResult>
     /** An address that opens the page for its publisher, without its code or a sign-in. */
     openLink(id: string): Promise<SharingOpenResult>
-    /** How many people look at the artifact's page on Kettu now; null when nobody can say. */
+    /** How many people look at the artifact's page on Tutti now; null when nobody can say. */
     visitors(id: string): Promise<number | null>
     unpublish(id: string): Promise<SharingResult>
-    /** Turns publishing to Kettu on its own on or off, which also answers its one-time notice. */
+    /** Turns publishing to Tutti on its own on or off, which also answers its one-time notice. */
     setAuto(enabled: boolean): Promise<SharingResult>
     onChanged(listener: (status: SharingStatus) => void): () => void
   }
@@ -1426,7 +1426,7 @@ export interface KettuApi {
     changeSsh(id: string, address: SshAddress): Promise<SshManageResult>
     /** Tries a host added over SSH now; settles once the try did. */
     reconnect(id: string): Promise<SshManageResult>
-    /** Uninstalls Kettu from a host added over SSH, its data too with `data`, then forgets it. */
+    /** Uninstalls Tutti from a host added over SSH, its data too with `data`, then forgets it. */
     uninstall(id: string, data: boolean): Promise<SshManageResult>
     onChanged(listener: (status: HostsStatus) => void): () => void
     onPairing(listener: (event: HostPairingEvent) => void): () => void
@@ -1726,10 +1726,10 @@ export interface KettuApi {
     clearData(): Promise<void>
     /** The icons of the sites the pages opened, which links in replies show. */
     siteIcons(): Promise<SiteIconMap>
-    /** Tries the icon at a link's own site when Kettu has none recorded for it yet. */
+    /** Tries the icon at a link's own site when Tutti has none recorded for it yet. */
     loadSiteIcon(url: string): Promise<void>
     onSiteIcon(listener: (event: SiteIconEvent) => void): () => void
-    /** A link in Kettu opened `url`, in either place: its site is recorded, without an icon. */
+    /** A link in Tutti opened `url`, in either place: its site is recorded, without an icon. */
     siteOpened(url: string): Promise<void>
     /** The sessions that still exist; a page whose session does not is closed. */
     setSessions(sessionIds: string[]): void
@@ -1750,7 +1750,7 @@ export interface KettuApi {
     externalDisconnect(): Promise<void>
     /** Reads the current external browser state for `sessionId`. */
     externalSessionState(sessionId: string): Promise<ExternalBrowserSessionState>
-    /** Switches a session between Kettu built-in and external Chrome AutoConnect. */
+    /** Switches a session between Tutti built-in and external Chrome AutoConnect. */
     setSessionEngine(
       sessionId: string,
       engine: SessionBrowserEngine,
@@ -1763,7 +1763,7 @@ export interface KettuApi {
     externalRevokeTab(sessionId: string, targetId: string): Promise<ExternalBrowserSessionState>
     /** Focuses a Chrome tab inside the user's desktop Chrome window. */
     externalFocusTab(targetId: string): Promise<void>
-    /** Closes a Kettu-created Chrome tab (or revokes a shared tab). */
+    /** Closes a Tutti-created Chrome tab (or revokes a shared tab). */
     externalCloseTab(sessionId: string, targetId: string): Promise<ExternalBrowserSessionState>
     /** Syncs kettu-browser-host and registers Native Messaging manifests across detected browsers. */
     externalRegisterHost(): Promise<ExternalBrowserStatus>
@@ -1778,7 +1778,7 @@ export interface KettuApi {
     /** 订阅浏览器扩展共享/暂存/拒绝等轻提示事件。 */
     onExternalNotice(listener: (notice: ExternalBrowserNotice) => void): () => void
   }
-  /** Sign-ins brought from the user's own browsers into Kettu's, by site. */
+  /** Sign-ins brought from the user's own browsers into Tutti's, by site. */
   signIns: {
     sources(): Promise<SignInSource[]>
     sites(choice: SignInChoice): Promise<SignInSite[]>

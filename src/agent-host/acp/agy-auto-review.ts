@@ -36,8 +36,8 @@ export const KNOWN_AUTO_REVIEW_TRIGGERS = new Set([
 
 /**
  * Upstream escalation triggers that represent an explicit policy, hook, or security boundary.
- * Kettu's managed Auto mode runs agy in `default` mode, where ordinary edits/commands report
- * `default_grant` / `default_fallback`; those soft defaults remain subject to Kettu's Auto
+ * Tutti's managed Auto mode runs agy in `default` mode, where ordinary edits/commands report
+ * `default_grant` / `default_fallback`; those soft defaults remain subject to Tutti's Auto
  * policy, whereas hard upstream escalations are never silently auto-allowed.
  */
 const HARD_ESCALATION_TRIGGERS = new Set([
@@ -110,7 +110,7 @@ export function readPermissionAutoReview(params: {
 
 /**
  * Whether `review` represents a hard upstream escalation (hook, secure mode, project isolation,
- * or explicit grant/ask rule) that Kettu's managed Auto mode must never auto-allow.
+ * or explicit grant/ask rule) that Tutti's managed Auto mode must never auto-allow.
  */
 export function isHardAutoReviewEscalation(review: ToolAutoReview | null | undefined): boolean {
   return (

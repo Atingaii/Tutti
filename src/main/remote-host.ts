@@ -113,7 +113,7 @@ export interface RemoteHostDeps {
   /** The push gateway's origin. */
   pushUrl: string
   /**
-   * The relay to sign in to, as the settings are now: the Kettu relay while it may be used,
+   * The relay to sign in to, as the settings are now: the Tutti relay while it may be used,
    * explicit official relay regions (or null for automatic), and the owner's own relay.
    */
   relay(): { enabled: boolean; own: OwnRelayInit | null; regions?: string[] | null }
@@ -124,7 +124,7 @@ export interface RemoteHostDeps {
   /** Whether devices of the account find this computer on the relay, as the setting is now. */
   discoverable(): boolean
   /**
-   * The id of the Kettu account this computer is signed in to with Kettu's services on, null for
+   * The id of the Tutti account this computer is signed in to with Tutti's services on, null for
    * none: devices of another account are turned away, and hellos to other hosts name it.
    */
   account?(): string | null
@@ -156,7 +156,7 @@ export interface RemoteHostDeps {
   allowLanForwards?(): boolean
   /** 当前主机流式文件收件箱设置。 */
   inbox?(): RemoteInboxSettings
-  /** 需要屏蔽的 Kettu 内部回环端口列表。 */
+  /** 需要屏蔽的 Tutti 内部回环端口列表。 */
   blockedForwardPorts?(): number[]
   /** 受控回环端口转发活跃隧道列表变更通知。 */
   userForwardsChanged?(): void
@@ -393,7 +393,7 @@ export class RemoteHost {
     return this.reconcile()
   }
 
-  /** Tells every device why and stops for good, as when Kettu quits. */
+  /** Tells every device why and stops for good, as when Tutti quits. */
   stop(): Promise<void> {
     this.quitting = true
     this.changes = this.changes.then(async () => {
@@ -1361,7 +1361,7 @@ export class RemoteHost {
     const host = new UtilityHost<MainToRemoteHost, RemoteHostToMain>({
       label: 'remote-host',
       modulePath: remoteHostPath,
-      serviceName: 'Kettu Remote Host',
+      serviceName: 'Tutti Remote Host',
       initMessage: () => this.initMessage(),
       startMessages: () => {
         const snapshot = this.deps.pluginPermissions?.()

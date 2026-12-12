@@ -1,4 +1,4 @@
-// The menu bar panel's root: F4 Kettu Ice Flat customizable 4-column bento panel with live-squeeze
+// The menu bar panel's root: F4 Tutti Ice Flat customizable 4-column bento panel with live-squeeze
 // FLIP reordering, built-in 340px Add drawer, tooltips, keyboard shortcuts and auto-sizing.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'

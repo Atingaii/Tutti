@@ -90,7 +90,7 @@ export function NeedsYouGroup({
   const showHost = showsHostAcrossHosts(hosts)
   return (
     <section aria-label={t('needsYou.label')} data-needs-you-group="" className="ui-as-side__group">
-      <div className="ui-as-side__label kettu-host-label">
+      <div className="ui-as-side__label tutti-host-label">
         <h3>{t('needsYou.label')}</h3>
         <span className="tabular-nums">{rows.length}</span>
       </div>
@@ -140,7 +140,7 @@ export function HostHeading({
   const host = useOtherHost(hostId) ?? self
   const name = useHostLabel(hostId)
   const state = host ? (
-    <span className="kettu-host-label__state">
+    <span className="tutti-host-label__state">
       <HostStateText host={host} />
     </span>
   ) : null
@@ -162,11 +162,11 @@ export function HostHeading({
         if (event.key === 'ArrowRight' && !open) onToggle()
         else if (event.key === 'ArrowLeft' && open) onToggle()
       }}
-      className="ui-as-side__label kettu-host-label kettu-host-label--computer kettu-side-label"
+      className="ui-as-side__label tutti-host-label tutti-host-label--computer tutti-side-label"
     >
       <HostIcon platform={platform} className="size-[13.5px] shrink-0" />
-      <span className="kettu-host-label__name">{name}</span>
-      <span className="kettu-side-label__arrow" aria-hidden>
+      <span className="tutti-host-label__name">{name}</span>
+      <span className="tutti-side-label__arrow" aria-hidden>
         <Glyph icon={ArrowRight01Icon} size={11.5} />
       </span>
       <span className="min-w-2 flex-1" />

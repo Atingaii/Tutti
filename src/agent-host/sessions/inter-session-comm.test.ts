@@ -136,7 +136,7 @@ let dir = ''
 const managers: SessionManager[] = []
 
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(tmpdir(), 'kettu-inter-session-comm-'))
+  dir = await mkdtemp(path.join(tmpdir(), 'tutti-inter-session-comm-'))
 })
 
 afterEach(async () => {

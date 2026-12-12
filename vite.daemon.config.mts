@@ -40,7 +40,9 @@ function pluginEngine(): Plugin {
 export default defineConfig({
   root,
   define: {
-    __KETTU_DAEMON_VERSION__: JSON.stringify(process.env.KETTU_DAEMON_BUILD_VERSION ?? ''),
+    __KETTU_DAEMON_VERSION__: JSON.stringify(
+      process.env.TUTTI_DAEMON_BUILD_VERSION ?? process.env.KETTU_DAEMON_BUILD_VERSION ?? '',
+    ),
   },
   resolve: { alias: { '@shared': source('src/shared') } },
   ssr: { noExternal: true },

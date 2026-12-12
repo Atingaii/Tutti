@@ -70,7 +70,7 @@ function CatalogDialog({
   // Opening reads the index from GitHub, and so does Try again.
   useEffect(() => {
     let live = true
-    window.kettu.themes.catalog(true).then(
+    window.tutti.themes.catalog(true).then(
       (next) => live && setAnswer(next),
       (e: unknown) => live && setAnswer({ status: 'error', message: errorMessage(e) }),
     )
@@ -83,7 +83,7 @@ function CatalogDialog({
   useEffect(() => {
     if (!listed) return
     let live = true
-    window.kettu.themes.catalog(false).then(
+    window.tutti.themes.catalog(false).then(
       (next) => live && setAnswer(next),
       (e: unknown) => live && setAnswer({ status: 'error', message: errorMessage(e) }),
     )
@@ -107,7 +107,7 @@ function CatalogDialog({
   const install = (theme: CatalogTheme) => {
     setBusy(theme.id)
     setFailure(null)
-    window.kettu.themes
+    window.tutti.themes
       .installCatalog(theme.id)
       .then(
         (result) => answered(theme.name, result),
@@ -134,7 +134,7 @@ function CatalogDialog({
           {t('appearance.catalog.description')}
         </SettingsDialogHeader>
         {listed && (
-          <div className="kettu-sd__pad">
+          <div className="tutti-sd__pad">
             <FindField
               value={query}
               onChange={setQuery}
@@ -144,9 +144,9 @@ function CatalogDialog({
             />
           </div>
         )}
-        <div className="kettu-sd__scroll">
+        <div className="tutti-sd__scroll">
           {view.kind === 'loading' && (
-            <p role="status" className="kettu-sd__loading">
+            <p role="status" className="tutti-sd__loading">
               <LoadingDots decorative className="size-3.5" />
               {t('appearance.catalog.loading')}
             </p>
@@ -177,7 +177,7 @@ function CatalogDialog({
             </div>
           )}
           {view.kind === 'themes' && (
-            <ul className="kettu-sd__list">
+            <ul className="tutti-sd__list">
               {view.themes.map((theme) => (
                 <CatalogRow
                   key={theme.id}
@@ -190,7 +190,7 @@ function CatalogDialog({
             </ul>
           )}
           {failure && (
-            <p role="alert" className="kettu-sd__error" data-selectable="">
+            <p role="alert" className="tutti-sd__error" data-selectable="">
               {'message' in failure
                 ? failure.message
                 : t('appearance.catalog.installFailed', {
@@ -210,7 +210,7 @@ function CatalogDialog({
         onOpenChange={setReplaceOpen}
         onReplace={(token) => {
           setFailure(null)
-          window.kettu.themes
+          window.tutti.themes
             .replace(token)
             .catch((e: unknown) => setFailure({ message: errorMessage(e) }))
         }}
@@ -225,7 +225,7 @@ const SWATCHES: PreviewToken[] = ['bg-app', 'bg-sidebar', 'primary-to']
 function Swatches({ light }: { light?: ThemeColors }) {
   const colors = previewColors(light, 'light')
   return (
-    <span aria-hidden className="kettu-sd__swatches">
+    <span aria-hidden className="tutti-sd__swatches">
       {SWATCHES.map((token) => (
         <span key={token} style={{ backgroundColor: colors[token] }} />
       ))}
@@ -247,7 +247,7 @@ function CatalogRow({
 }) {
   const { t } = useTranslation('settings')
   return (
-    <li className="kettu-sd__row">
+    <li className="tutti-sd__row">
       <Swatches light={theme.preview.light} />
       <span className="ui-sg-label k-lines">
         <b>{theme.name}</b>

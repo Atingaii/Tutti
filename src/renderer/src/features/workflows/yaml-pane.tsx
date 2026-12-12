@@ -1,5 +1,5 @@
 // Lossless YAML source editor pane for WorkflowEditorPage (used in both `yaml` and `split` modes).
-// 复用项目内置 CodeMirror 6 + Kettu Shiki 主题与 YAML 高亮配置，提供行号、缩进、搜索与报错点击定位。
+// 复用项目内置 CodeMirror 6 + Tutti Shiki 主题与 YAML 高亮配置，提供行号、缩进、搜索与报错点击定位。
 
 import { useEffect, useRef } from 'react'
 import { indentWithTab } from '@codemirror/commands'

@@ -17,7 +17,7 @@ export interface AutoPlan {
 }
 
 /**
- * The steps for the artifacts the host has: a new one published, and a page on Kettu whose artifact
+ * The steps for the artifacts the host has: a new one published, and a page on Tutti whose artifact
  * has a later version updated. New means made since `auto.since`, not unpublished by the user and not
  * in Recently deleted; a page of another target or account, or of an artifact in Recently deleted,
  * is left alone.
@@ -36,7 +36,7 @@ export function planAuto(input: {
   let wait: number | null = null
   for (const artifact of artifacts) {
     if (artifact.deleted) continue
-    // Never auto-publish or update an artifact owned by another Kettu account.
+    // Never auto-publish or update an artifact owned by another Tutti account.
     if (artifact.ownerAccountId != null && artifact.ownerAccountId !== accountId) continue
     const page = byId.get(artifact.id)
     let step: AutoStep

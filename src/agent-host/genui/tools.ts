@@ -1,4 +1,4 @@
-// Kettu's in-session Generative Interactive UI (`render_ui`) MCP tool.
+// Tutti's in-session Generative Interactive UI (`render_ui`) MCP tool.
 // Allows an agent to render or update declarative interactive UI cards inline inside the session
 // thread, either in passive exploration mode or blocking confirmation mode.
 

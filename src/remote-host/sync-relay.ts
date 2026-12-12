@@ -133,7 +133,7 @@ export interface SyncRelayServiceOptions {
   openDataStream?: SyncOpenDataStreamFn
   /** 可选：返回在线已配对主机 ID 列表（用于热推通知广播）。 */
   listPeerHostIds?: () => readonly string[]
-  /** 可选：返回本机当前登录的 Kettu 账号 ID，用于强制校验账号隔离。 */
+  /** 可选：返回本机当前登录的 Tutti 账号 ID，用于强制校验账号隔离。 */
   getAccountId?: () => string | null
   /** 可选：返回本机设备 ID，用于封装或校验主密钥交接信封。 */
   getLocalDeviceId?: () => string | null

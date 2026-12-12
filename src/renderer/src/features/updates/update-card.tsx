@@ -322,14 +322,14 @@ function closeItems(items: readonly UpdateItem[]): void {
     } else if (item.notice.kind === 'updated') {
       useUpdatesStore.setState({ updatedDismissed: true })
     } else {
-      void window.kettu.updates.dismiss()
+      void window.tutti.updates.dismiss()
       pending = true
     }
   }
   if (pending) setSettingsDot(true)
 }
 
-/** The sidebar's one update card, for Kettu and the harnesses; it never stacks a second. */
+/** The sidebar's one update card, for Tutti and the harnesses; it never stacks a second. */
 export function UpdateCardView({
   card,
   items,
@@ -556,7 +556,7 @@ function BatchBar({ items }: { items: BatchItem[] }) {
         <span
           key={item.agentId}
           className={cn(
-            'kettu-update-sheen-track relative h-0.75 flex-1 overflow-hidden rounded-xs',
+            'tutti-update-sheen-track relative h-0.75 flex-1 overflow-hidden rounded-xs',
             item.state === 'waiting'
               ? 'bg-[repeating-linear-gradient(-45deg,var(--border-soft)_0_3px,transparent_3px_5px)] shadow-[inset_0_0_0_var(--hairline)_var(--border-soft)]'
               : 'bg-border-soft',
@@ -567,7 +567,7 @@ function BatchBar({ items }: { items: BatchItem[] }) {
           )}
           {item.state === 'failed' && <span className="absolute inset-0 rounded-xs bg-danger" />}
           {item.state === 'installing' && (
-            <span aria-hidden className="kettu-update-sheen absolute inset-0">
+            <span aria-hidden className="tutti-update-sheen absolute inset-0">
               <span className="block h-full w-2/5 rounded-xs bg-(--text-secondary)" />
             </span>
           )}
@@ -681,9 +681,9 @@ function WaitingCard({
 function UpdateBar({ percent, label }: { percent: number | null; label: string }) {
   return (
     <ProgressPrimitive.Root value={percent} aria-label={label}>
-      <ProgressPrimitive.Track className="kettu-update-sheen-track relative h-0.75 overflow-hidden rounded-xs bg-border-soft">
+      <ProgressPrimitive.Track className="tutti-update-sheen-track relative h-0.75 overflow-hidden rounded-xs bg-border-soft">
         {percent === null ? (
-          <span aria-hidden className="kettu-update-sheen absolute inset-0">
+          <span aria-hidden className="tutti-update-sheen absolute inset-0">
             <span className="block h-full w-2/5 rounded-xs bg-(--text-secondary)" />
           </span>
         ) : (
@@ -694,7 +694,7 @@ function UpdateBar({ percent, label }: { percent: number | null; label: string }
   )
 }
 
-/** Kettu's own download, or a harness update started outside the card. */
+/** Tutti's own download, or a harness update started outside the card. */
 function InstallingCard({
   card,
   items,
@@ -718,7 +718,7 @@ function InstallingCard({
     run.kind === 'harness'
       ? () => stopHarnessUpdate(run.run.agentId)
       : run.notice.kind === 'downloading'
-        ? () => void window.kettu.updates.cancel()
+        ? () => void window.tutti.updates.cancel()
         : undefined
   const frame = (
     <CardFrame

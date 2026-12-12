@@ -148,7 +148,7 @@ async function regions(options: {
   now?: () => number
 }) {
   answers.features = options.features
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-region-rules-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-region-rules-'))
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
   const plans: (RelayRegion[] | null)[] = []
   let relayToken = options.relayToken

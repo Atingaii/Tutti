@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { AccountNetworkError, type AccountFetch } from './account-api'
 import { guardKettuFetch, isKettuServiceUrl } from './kettu-hosts'
 
-describe("Kettu's service hosts", () => {
+describe("Tutti's service hosts", () => {
   it('names the domains and every subdomain of them', () => {
     for (const url of [
       'https://kettu.sh/pair',
@@ -51,7 +51,7 @@ describe("Kettu's service hosts", () => {
 describe('the fetch guard', () => {
   const answered = () => vi.fn<AccountFetch>(async () => new Response('ok'))
 
-  it("refuses Kettu's services while they are off, without asking the network", async () => {
+  it("refuses Tutti's services while they are off, without asking the network", async () => {
     const fetch = answered()
     const guarded = guardKettuFetch(fetch, () => false, ['http://localhost:8787'])
     for (const url of [
@@ -77,7 +77,7 @@ describe('the fetch guard', () => {
     ])
   })
 
-  it('lets Kettu through while they are on, reading the switch on each request', async () => {
+  it('lets Tutti through while they are on, reading the switch on each request', async () => {
     let cloud = true
     const fetch = answered()
     const guarded = guardKettuFetch(fetch, () => cloud)

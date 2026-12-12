@@ -221,7 +221,7 @@ function isDaemonUpdateInstallerCommand(proc: UnixProcess): boolean {
 }
 
 /**
- * 检出位于 Linux `kettu.service` cgroup 内、将在 `KillMode=mixed` 重启时被终止的非 Kettu 内部进程。
+ * 检出位于 Linux `kettu.service` cgroup 内、将在 `KillMode=mixed` 重启时被终止的非 Tutti 内部进程。
  * 非 Linux、非服务模式、或无法识别到目标服务 cgroup（如 Docker 容器 `0::/`）时安全返回空列表。
  */
 export async function detectServiceCgroupProcesses(

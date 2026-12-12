@@ -1,8 +1,8 @@
 // Concrete MCP tool identity resolution for Bot-level persistent MCP tool authorization (#4605).
 // Resolves direct MCP calls (`mcp__server__tool` / `server: tool`), third-party calls routed via
-// Kettu's gateway (`call_kettu_tool`), and single-tool router invocations (such as Magpie's
+// Tutti's gateway (`call_kettu_tool`), and single-tool router invocations (such as Magpie's
 // `call_tool`), while strictly refusing blanket wildcards, opaque code execution (`run_code`),
-// multi-tool/batch calls, and Kettu's own built-in tools.
+// multi-tool/batch calls, and Tutti's own built-in tools.
 
 import { KETTU_SERVER, mcpCallOf } from './mcp-call'
 import type { ToolKind } from './thread'
@@ -196,7 +196,7 @@ function resolveRoutedTarget(
   if (depth > 3) return null
   if (!isValidBotMcpServerName(server) || !isValidBotMcpToolName(tool)) return null
 
-  // Kettu's own built-in tools are governed by Kettu's permission cards & grant levels, never by
+  // Tutti's own built-in tools are governed by Tutti's permission cards & grant levels, never by
   // Bot MCP tool grants — EXCEPT when `call_kettu_tool` forwards to a third-party MCP server.
   if (server === KETTU_SERVER) {
     if (tool !== KETTU_GATEWAY_TOOL) return null
@@ -249,7 +249,7 @@ function resolveRoutedTarget(
 /**
  * Resolves a permission request to a concrete third-party `{ server, tool }` target suitable for
  * Bot-level persistent MCP tool authorization, or returns `null` if the call cannot be bound to
- * one exact concrete tool (e.g. non-MCP tool, Kettu built-in, `run_code`, batch call, or missing
+ * one exact concrete tool (e.g. non-MCP tool, Tutti built-in, `run_code`, batch call, or missing
  * router target argument).
  */
 export function resolveBotMcpToolTarget(candidate: BotMcpToolCandidate): BotMcpToolTarget | null {

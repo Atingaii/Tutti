@@ -75,7 +75,7 @@ function DynamicIslandSettingsCard({ installed }: { installed: boolean }) {
   const toggleNotice = async (field: 'updates' | 'planLimits', next: boolean): Promise<void> => {
     setSaving(field)
     try {
-      await window.kettu.settings.update({ notifications: { [field]: next } })
+      await window.tutti.settings.update({ notifications: { [field]: next } })
     } catch (err) {
       toast(t('nativePlugins.toast.failed', { error: errorMessage(err) }), undefined, {
         tone: 'warning',
@@ -215,7 +215,7 @@ export function NativePluginHome({ id, back, backLabel, onUninstalled }: NativeP
   const handleInstall = async (): Promise<void> => {
     setBusy('install')
     try {
-      await window.kettu.nativePlugins.install(plugin.id)
+      await window.tutti.nativePlugins.install(plugin.id)
       toast(t('nativePlugins.toast.installed', { name: title }), undefined, { tone: 'success' })
     } catch (err) {
       toast(t('nativePlugins.toast.failed', { error: errorMessage(err) }), undefined, {
@@ -229,7 +229,7 @@ export function NativePluginHome({ id, back, backLabel, onUninstalled }: NativeP
   const handleToggle = async (next: boolean): Promise<void> => {
     setBusy('toggle')
     try {
-      await window.kettu.nativePlugins.setEnabled(plugin.id, next)
+      await window.tutti.nativePlugins.setEnabled(plugin.id, next)
     } catch (err) {
       toast(t('nativePlugins.toast.failed', { error: errorMessage(err) }), undefined, {
         tone: 'warning',
@@ -242,7 +242,7 @@ export function NativePluginHome({ id, back, backLabel, onUninstalled }: NativeP
   const handleRestart = async (): Promise<void> => {
     setBusy('restart')
     try {
-      await window.kettu.nativePlugins.restart(plugin.id)
+      await window.tutti.nativePlugins.restart(plugin.id)
       toast(t('nativePlugins.toast.restarted', { name: title }), undefined, { tone: 'success' })
     } catch (err) {
       toast(t('nativePlugins.toast.failed', { error: errorMessage(err) }), undefined, {
@@ -256,7 +256,7 @@ export function NativePluginHome({ id, back, backLabel, onUninstalled }: NativeP
   const handleUninstall = async (): Promise<void> => {
     setBusy('uninstall')
     try {
-      await window.kettu.nativePlugins.uninstall(plugin.id)
+      await window.tutti.nativePlugins.uninstall(plugin.id)
       toast(t('nativePlugins.toast.uninstalled', { name: title }), undefined, { tone: 'success' })
       onUninstalled?.()
     } catch (err) {
@@ -494,7 +494,7 @@ export function NativePluginHome({ id, back, backLabel, onUninstalled }: NativeP
       )}
 
       <div className="k-mkt-body">
-        <div className="k-mkt-body__main kettu-sd k-plug-home">
+        <div className="k-mkt-body__main tutti-sd k-plug-home">
           {isIsland && <DynamicIslandSettingsCard installed={installed} />}
 
           {plugin.where.length > 0 && (

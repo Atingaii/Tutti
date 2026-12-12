@@ -70,7 +70,7 @@ export interface DeviceSummary {
   /** It has a session open now. */
   connected: boolean
   lastConnectedAt: number | null
-  /** Its last connection named another Kettu account than the daemon's, so it cannot connect. */
+  /** Its last connection named another Tutti account than the daemon's, so it cannot connect. */
   otherAccount?: boolean
 }
 
@@ -96,7 +96,7 @@ export interface DaemonStatus {
   direct: DirectStatus | null
   /** This run's inspectors and their file in a debug run; null or absent, from older daemons, else. */
   debug?: { inspectors: DebugStatus['inspectors']; file: string | null } | null
-  /** The Kettu relay, as Settings shows it; absent from older daemons. */
+  /** The Tutti relay, as Settings shows it; absent from older daemons. */
   relay?: RelayReport
   /** Whether paired web clients may manage this daemon's relays, discovery, and device pairing. */
   webRemoteAdmin?: boolean
@@ -193,7 +193,7 @@ export interface ControlCalls {
   'relay.get': { params: undefined; result: RelayReport }
   /** Checks the owner's own relay from the link it printed, and uses it once the check passed. */
   'relay.use': { params: { link: string }; result: OwnRelayCheck }
-  /** Enables or disables the official Kettu relay and/or the owner's own relay. */
+  /** Enables or disables the official Tutti relay and/or the owner's own relay. */
   'relay.set': {
     params: { choice?: 'kettu' | 'off'; official?: boolean; own?: boolean }
     result: RelayReport
@@ -211,7 +211,7 @@ export interface ControlCalls {
   'account.reload': { params: undefined; result: null }
   /** 列出本 daemon 已配对的所有出向远端主机及其连接状态。 */
   'hosts.list': { params: undefined; result: RemoteHostStatus[] }
-  /** 查询同 Kettu 账号下可配对的在线主机列表。 */
+  /** 查询同 Tutti 账号下可配对的在线主机列表。 */
   'hosts.discover': { params: undefined; result: DiscoveredHosts }
   /** 通过配对链接添加远端主机；进度通过 `host-pairing` 事件流式推送。 */
   'hosts.pair': { params: { link: string }; result: { pairId: number } }
@@ -226,11 +226,11 @@ export interface ControlCalls {
   }
   /** 移除指定已配对的出向远端主机并断开连接。 */
   'hosts.remove': { params: { id: string }; result: null }
-  /** 查询对外开放 Kettu 内置 MCP 的实时状态与接入信息。 */
+  /** 查询对外开放 Tutti 内置 MCP 的实时状态与接入信息。 */
   'mcp.external.get': { params: undefined; result: ExternalMcpStatus }
-  /** 修改对外开放 Kettu 内置 MCP 开关、HTTP 开关或端口，并返回落稳后的最新状态。 */
+  /** 修改对外开放 Tutti 内置 MCP 开关、HTTP 开关或端口，并返回落稳后的最新状态。 */
   'mcp.external.set': { params: Partial<ExternalMcpSettings>; result: ExternalMcpStatus }
-  /** 轮换对外开放 Kettu 内置 MCP 本地 HTTP 端点的 Bearer Token。 */
+  /** 轮换对外开放 Tutti 内置 MCP 本地 HTTP 端点的 Bearer Token。 */
   'mcp.external.rotateToken': { params: undefined; result: ExternalMcpStatus }
   /** 查询本 daemon 的 E2EE 配置云同步实时状态。 */
   'sync.status': { params: undefined; result: ConfigSyncState }
@@ -501,7 +501,7 @@ const validators: { [M in ControlMethod]: (raw: unknown) => Params<M> } = {
   'hosts.pair': (raw) => {
     const { link } = record(raw)
     if (typeof link !== 'string' || link.length > 4096 || !parsePairingLink(link.trim())) {
-      throw new ControlError('invalid_params', 'That is not a valid Kettu pairing link')
+      throw new ControlError('invalid_params', 'That is not a valid Tutti pairing link')
     }
     return { link: link.trim() }
   },

@@ -4,7 +4,7 @@
 // CLI sessions (`app_data_dir = 'antigravity-cli'`) and IDE sessions (`app_data_dir = 'antigravity'`)
 // via fallback import directories, while `session/load` (`LoadTrajectory`) only checks the active
 // app_data_dir and silently resolves with 0 replayed message updates for trajectories living in
-// another store. Resolving which app_data_dir owns a session lets Kettu spawn that session's worker
+// another store. Resolving which app_data_dir owns a session lets Tutti spawn that session's worker
 // with `--app-data-dir <dir>` without changing new sessions away from the default CLI store.
 
 import { statSync } from 'node:fs'

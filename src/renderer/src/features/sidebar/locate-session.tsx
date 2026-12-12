@@ -42,8 +42,8 @@ export function LocateCurrentSessionButton({
               locateCurrentSession()
             }}
             className={cn(
-              'ui-as-chat-row__tool kettu-locate-session',
-              variant === 'nested' && 'kettu-locate-session--nested',
+              'ui-as-chat-row__tool tutti-locate-session',
+              variant === 'nested' && 'tutti-locate-session--nested',
               className,
             )}
           />

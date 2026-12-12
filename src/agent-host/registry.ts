@@ -1,4 +1,4 @@
-// The ACP Registry's listing, which the versions of the harnesses Kettu installs follow: the npm
+// The ACP Registry's listing, which the versions of the harnesses Tutti installs follow: the npm
 // packages, uvx packages and release archives it lists. Only what the registry's schema allows is
 // taken, and an update's archive only with the SHA-256 its download is checked against.
 
@@ -31,7 +31,7 @@ const NPM_PACKAGE = /^((?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*)(?:@(.
 export type RegistryAgents = ReadonlyMap<string, unknown>
 
 /**
- * A harness's release in the registry, as Kettu installs it. An archive's SHA-256 is missing only
+ * A harness's release in the registry, as Tutti installs it. An archive's SHA-256 is missing only
  * where a first install was asked for, which records the hash it measures instead.
  */
 export type RegistryRelease =
@@ -42,7 +42,7 @@ export type RegistryRelease =
 type RegistryDef = Pick<AgentDefinition, 'registryId' | 'launch' | 'installs'>
 
 /**
- * Whether Kettu's own install of the harness comes from the registry, so its versions follow the
+ * Whether Tutti's own install of the harness comes from the registry, so its versions follow the
  * registry: an npm package, a uvx package or a release archive, unless it is the vendor's own.
  */
 export function followsRegistry(def: RegistryDef): boolean {
@@ -166,7 +166,7 @@ export function registryRelease(
 }
 
 /**
- * The listing cut to what Kettu reads of it, each agent's id, version and distribution, as Kettu
+ * The listing cut to what Tutti reads of it, each agent's id, version and distribution, as Tutti
  * keeps it on disk for a start without the network.
  */
 export function listingEntries(agents: RegistryAgents): unknown[] {

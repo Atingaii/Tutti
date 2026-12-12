@@ -674,7 +674,7 @@ export function documentExtensions({
     DocumentStarterKit.configure({
       // Markdown has no underline.
       underline: false,
-      // A link opens in the whole frame, where Kettu catches it and offers the browser.
+      // A link opens in the whole frame, where Tutti catches it and offers the browser.
       link: {
         openOnClick: false,
         autolink: false,

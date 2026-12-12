@@ -22,7 +22,7 @@ const DEFAULT_EFFORT_VALUE = 'default'
 
 /**
  * The level of `offered` that `wanted` carries to: itself, or the highest offered level below it.
- * Null when there is none, or `wanted` is not a level Kettu can rank.
+ * Null when there is none, or `wanted` is not a level Tutti can rank.
  */
 export function carriedEffort(offered: readonly string[], wanted: string): string | null {
   if (offered.includes(wanted)) return wanted
@@ -47,7 +47,7 @@ export function carriedLevel(level: ConfigOption | undefined, wanted: string): s
 }
 
 /**
- * The lowest effort level of `offered` that Kettu can rank (`none` through `ultra`), or null when
+ * The lowest effort level of `offered` that Tutti can rank (`none` through `ultra`), or null when
  * none of `offered` is ranked.
  */
 export function lowestEffort(offered: readonly string[]): string | null {

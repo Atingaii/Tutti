@@ -37,7 +37,7 @@ afterEach(async () => {
 })
 
 async function makeHome(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-agy-store-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-agy-store-'))
   dirs.push(dir)
   return dir
 }

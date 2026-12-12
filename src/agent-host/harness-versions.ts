@@ -1,7 +1,7 @@
-// Which version of a harness Kettu installs: the one Kettu's compatibility manifest recommends,
+// Which version of a harness Tutti installs: the one Tutti's compatibility manifest recommends,
 // else the ACP Registry's for a harness it lists, inside the range the catalog accepts, else the
 // version bundled with the app, which the release run writes from the Registry and the manifest
-// beside the versions Kettu keeps itself. Which install a start runs follows from it: the version
+// beside the versions Tutti keeps itself. Which install a start runs follows from it: the version
 // wanted, the one that ran before while that is not installed, and never one that failed to start
 // in place of the one before it or that the manifest says does not work.
 
@@ -19,8 +19,8 @@ import {
 } from './registry'
 import { compareVersions, isVersion } from './versions'
 
-/** A version Kettu keeps itself, for a harness the Registry does not list as Kettu installs it. */
-export interface KettuRelease {
+/** A version Tutti keeps itself, for a harness the Registry does not list as Tutti installs it. */
+export interface TuttiRelease {
   version: string
   /** Each platform's file by `<platform>-<arch>`, for a harness installed from an archive. */
   archives?: Record<string, ArchiveEntry>
@@ -31,13 +31,13 @@ export interface BundledVersions {
   /** The Registry's listing as the release run read it. */
   registry: RegistryAgents
   /** By harness id. */
-  kettu: ReadonlyMap<string, KettuRelease>
+  kettu: ReadonlyMap<string, TuttiRelease>
   /** The compatibility manifest as the release run read it, still to be verified. */
   manifest: SignedManifest | null
 }
 
 /**
- * A release Kettu can install, and what gave it: the manifest's recommendation, the Registry's
+ * A release Tutti can install, and what gave it: the manifest's recommendation, the Registry's
  * listing or the bundled versions.
  */
 export type TargetRelease = RegistryRelease & { source: 'manifest' | 'registry' | 'bundled' }
@@ -70,7 +70,7 @@ function archiveOf(value: unknown): ArchiveEntry | null {
 /** The bundled versions as the release run wrote them; what does not parse is left out. */
 export function parseBundled(data: unknown): BundledVersions {
   const file = isObject(data) ? data : {}
-  const kettu = new Map<string, KettuRelease>()
+  const kettu = new Map<string, TuttiRelease>()
   for (const [id, entry] of Object.entries(isObject(file.kettu) ? file.kettu : {})) {
     if (!isObject(entry) || !isVersion(entry.version)) continue
     if (entry.archives === undefined) {
@@ -97,7 +97,7 @@ export function parseBundled(data: unknown): BundledVersions {
 /** The versions this build bundles. */
 export const BUNDLED: BundledVersions = parseBundled(bundledFile)
 
-/** Whether Kettu installs versions of the harness itself: a package, a uvx package or an archive. */
+/** Whether Tutti installs versions of the harness itself: a package, a uvx package or an archive. */
 export function installsOwn(def: VersionDef): boolean {
   const { launch } = def
   if (launch.kind === 'node-script') return false
@@ -139,7 +139,7 @@ export function acceptsVersion(
 /** The release `kettu` names, as the harness installs it on this platform. */
 function kettuRelease(
   def: VersionDef,
-  own: KettuRelease,
+  own: TuttiRelease,
   platform: Platform,
   arch: string,
 ): RegistryRelease | null {
@@ -157,7 +157,7 @@ function kettuRelease(
   }
 }
 
-/** The bundled release of a harness Kettu installs, or null when none fits this platform. */
+/** The bundled release of a harness Tutti installs, or null when none fits this platform. */
 export function bundledRelease(
   def: VersionDef,
   bundled: BundledVersions,
@@ -195,7 +195,7 @@ export function listedRelease(
 
 /**
  * The release of the version the manifest recommends, as the harness installs it on this
- * platform, or null when the catalog does not accept it or it cannot be installed from what Kettu
+ * platform, or null when the catalog does not accept it or it cannot be installed from what Tutti
  * knows: an archive needs its address from the Registry's listing or the bundled one at that
  * version, and a vendor's archive the manifest's hash, its address the bundled one's at another
  * version.

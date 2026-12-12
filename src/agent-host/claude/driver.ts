@@ -1,4 +1,4 @@
-// Claude Code's driver: the Claude Agent SDK, loaded into the agent host from the folder Kettu
+// Claude Code's driver: the Claude Agent SDK, loaded into the agent host from the folder Tutti
 // installed it in, which runs one Claude Code process per open session.
 
 import { pathToFileURL } from 'node:url'
@@ -20,7 +20,7 @@ const EXPORTS = [
   'filterEscalatingDefaultMode',
 ] as const
 
-/** Loads the SDK from its installed entry module, checking that it has what Kettu calls. */
+/** Loads the SDK from its installed entry module, checking that it has what Tutti calls. */
 export async function loadClaudeSdk(entry: string): Promise<ClaudeSdk> {
   const module = (await import(/* @vite-ignore */ pathToFileURL(entry).href)) as Record<
     string,

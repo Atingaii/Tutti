@@ -4,7 +4,7 @@ import type { SidePane, TerminalPlacement } from '@renderer/stores/view'
 export const SIDE_PANEL_GLIDE_MS = 420
 
 /** Selector matching any descendant inside a gliding right-hand side panel. */
-export const SIDE_PANEL_GLIDE_SELECTOR = '.kettu-pane-area[data-glide] > [data-panel]:not(#content)'
+export const SIDE_PANEL_GLIDE_SELECTOR = '.tutti-pane-area[data-glide] > [data-panel]:not(#content)'
 
 export type PaneGlideDirection = 'open' | 'close'
 export type PaneGlideMode = 'split' | 'overlay'
@@ -178,7 +178,7 @@ export function isInGlidingSidePanel(element: Pick<Element, 'closest'> | null): 
 }
 
 /**
- * Observes `data-glide` changes on the nearest `.kettu-pane-area` ancestor for an element mounted
+ * Observes `data-glide` changes on the nearest `.tutti-pane-area` ancestor for an element mounted
  * inside the right-hand side panel. Returns an unsubscribe cleanup.
  */
 export function observeSidePanelGlide(
@@ -190,7 +190,7 @@ export function observeSidePanelGlide(
     element.closest('[data-side-panel]') !== null ||
     element.closest('[data-panel]:not(#content)') !== null
   if (!inSidePanel) return () => {}
-  const area = element.closest('.kettu-pane-area')
+  const area = element.closest('.tutti-pane-area')
   if (!area) return () => {}
   let last = isInGlidingSidePanel(element)
   const observer = new MutationObserver(() => {

@@ -12,7 +12,7 @@ const APP = '0.3.0'
 let root: string
 
 beforeEach(async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), 'kettu-publish-'))
+  root = await mkdtemp(path.join(os.tmpdir(), 'tutti-publish-'))
 })
 
 afterEach(async () => {
@@ -80,7 +80,7 @@ describe('checkFolder', () => {
       expect(plugin.convertible).toBe(harness)
       expect(plugin.files).toEqual([])
       expect(plugin.problems.map((p) => p.message)).toEqual([
-        expect.stringContaining('plugin. The Kettu Marketplace takes Kettu plugins'),
+        expect.stringContaining('plugin. The Tutti Marketplace takes Tutti plugins'),
       ])
     }
     const other = await put({ 'README.md': 'hi' }, path.join(root, 'other'))
@@ -90,7 +90,7 @@ describe('checkFolder', () => {
     expect(check.problems[0]!.message).toMatch(/cannot tell what this folder is/)
   })
 
-  describe('a Kettu plugin', () => {
+  describe('a Tutti plugin', () => {
     const SCHEMA = 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json'
     const MCP_SCHEMA = 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json'
     const plugin = (extra: Record<string, unknown> = {}, entry: Record<string, unknown> = {}) =>
@@ -296,7 +296,7 @@ steps:
       expect(check.slug).toBeNull()
     })
 
-    it('takes the name of a workflow Kettu once shipped, and refuses one without a description or not in UTF-8', async () => {
+    it('takes the name of a workflow Tutti once shipped, and refuses one without a description or not in UTF-8', async () => {
       await put({ 'workflow.yaml': WORKFLOW.replace('Release notes', 'Feature development') })
       const check = await checkFolder(root, APP)
       expect(check.problems).toEqual([])

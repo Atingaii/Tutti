@@ -30,7 +30,7 @@ export function agentLine(
   view: LimitView = 'used',
 ): { text: string; tone: LineTone; title?: string } | null {
   const need = agentNeed(status)
-  // A version Kettu's checks say does not work comes before anything else it needs.
+  // A version Tutti's checks say does not work comes before anything else it needs.
   const warning = need === 'update' ? null : status.versionWarning
   if (warning) {
     return {

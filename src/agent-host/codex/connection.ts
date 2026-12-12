@@ -1,6 +1,6 @@
-// One connection to `codex app-server`, which serves every Codex session of the agent. A Kettu
+// One connection to `codex app-server`, which serves every Codex session of the agent. A Tutti
 // session is a Codex thread under the thread's own id; its settings live here and go with each
-// turn, since app-server keeps none between them that Kettu could read back.
+// turn, since app-server keeps none between them that Tutti could read back.
 
 import os from 'node:os'
 import type { AgentAccount, PlanLimit } from '@shared/agent-host'
@@ -203,7 +203,7 @@ const MODELS_REREAD_MS = 60_000
 /** The kinds of thread `thread/list` names, as codex-acp listed them; subagents are left out. */
 const LISTED_SOURCES = ['cli', 'vscode', 'exec', 'appServer', 'unknown']
 
-// Notifications that change nothing Kettu shows.
+// Notifications that change nothing Tutti shows.
 const QUIET = new Set([
   'turn/started',
   'turn/completed',
@@ -232,7 +232,7 @@ const NOT_FOUND = /no rollout found|thread not loaded|thread not found|unknown t
 // Another process on the same Codex home holds the thread's writer lock: the Codex app, a CLI or
 // an editor that has it loaded, which app-server keeps for a minute after its last client leaves.
 const HELD_ELSEWHERE = /already has an active writer/i
-// A thread Kettu let go of a moment ago and app-server still unloads, until `thread/closed`.
+// A thread Tutti let go of a moment ago and app-server still unloads, until `thread/closed`.
 const CLOSING = /is closing; retry/i
 const CLOSING_WAIT_MS = 10_000
 // `thread/closed` can come before the refusal, so it is not waited for alone.
@@ -269,7 +269,7 @@ function isInvalidTurnRefError(error: unknown, ref: string): boolean {
 function totals(usage: TokenUsageBreakdown): TokenTotals {
   return {
     total: usage.totalTokens,
-    // Codex counts the cached and cache-written input in its input; Kettu counts them apart.
+    // Codex counts the cached and cache-written input in its input; Tutti counts them apart.
     input: Math.max(0, usage.inputTokens - usage.cachedInputTokens - usage.cacheWriteInputTokens),
     output: usage.outputTokens,
     thought: usage.reasoningOutputTokens,
@@ -300,7 +300,7 @@ function fileLink(name: string | null, uri: string): string {
   return uri
 }
 
-/** Kettu's prompt blocks as Codex's input, in the forms codex-acp sent them. */
+/** Tutti's prompt blocks as Codex's input, in the forms codex-acp sent them. */
 /** Earlier messages as the Responses API items `thread/inject_items` appends to the history. */
 export function historyItems(messages: readonly HistoryMessage[]): JsonValue[] {
   return messages.map((message) => ({
@@ -416,10 +416,10 @@ function extractConfiguredMcp(
 /**
  * Per-session config Codex takes at start: the folder trusted only once the user let its own
  * `.codex` settings apply, and otherwise untrusted, which loads none of them and keeps app-server
- * from writing the folder as trusted into the user's own `config.toml`; Kettu's MCP, with the
- * folder's own servers off, since Kettu runs those the user let start; the question tool in
+ * from writing the folder as trusted into the user's own `config.toml`; Tutti's MCP, with the
+ * folder's own servers off, since Tutti runs those the user let start; the question tool in
  * Default mode, where Codex otherwise asks in plain text; `mcp_tool_list_changed` so Codex
- * refreshes MCP tools mid-session after `notifications/tools/list_changed`; and with Kettu's
+ * refreshes MCP tools mid-session after `notifications/tools/list_changed`; and with Tutti's
  * memory Codex's own off, so it neither reads its memories nor makes them from it.
  */
 function sessionConfig(
@@ -432,7 +432,7 @@ function sessionConfig(
   const features: Record<string, JsonValue> = {
     default_mode_request_user_input: true,
     // Codex gates `notifications/tools/list_changed` catalog refreshes behind this flag
-    // (off by default since 0.165.0; Kettu requires >= 0.166.0).
+    // (off by default since 0.165.0; Tutti requires >= 0.166.0).
     mcp_tool_list_changed: true,
   }
   const config: Record<string, JsonValue> = {
@@ -443,7 +443,7 @@ function sessionConfig(
     features,
     // Codex warns in the thread that an under-development feature is on.
     suppress_unstable_features_warning: true,
-    // app-server otherwise keeps a thread loaded, and its writer lock held, for 60 s after Kettu
+    // app-server otherwise keeps a thread loaded, and its writer lock held, for 60 s after Tutti
     // lets go of it, so the user's own Codex cannot open it for that minute.
     thread_unload_delay_secs: 0,
   }
@@ -533,7 +533,7 @@ export function sideStep(item: ThreadItem): SideChatStep | null {
   }
 }
 
-/** The servers' paragraphs, Kettu's memory and the role for the model, as a thread takes them. */
+/** The servers' paragraphs, Tutti's memory and the role for the model, as a thread takes them. */
 function developerInstructions(
   options: SessionOptions,
 ): { developerInstructions: string } | Record<string, never> {
@@ -566,16 +566,16 @@ type ThreadEvent = 'turn' | 'active' | 'inactive'
 
 interface ThreadRecord {
   id: string
-  /** The folder the session was opened in; null for a thread Kettu only saw. */
+  /** The folder the session was opened in; null for a thread Tutti only saw. */
   cwd: string | null
   /** Extra directories outside `cwd` granted to this thread's writable sandbox. */
   additionalDirectories: string[]
   /** Whether history uses paginated item listing or legacy `thread/read` turns. */
   historyMode?: string
   settings: Settings
-  /** The settings are the session's own, from its open, not a guess for a thread Kettu saw. */
+  /** The settings are the session's own, from its open, not a guess for a thread Tutti saw. */
   known: boolean
-  /** Opened for Kettu itself and kept by nobody: an ephemeral thread. */
+  /** Opened for Tutti itself and kept by nobody: an ephemeral thread. */
   hidden: boolean
   prompted: boolean
   mapper: ThreadMapper
@@ -771,7 +771,7 @@ export class CodexConnection implements AgentConnection {
   }
 
   /**
-   * The folders of the skills Kettu adds, which app-server keeps for the whole process, so each
+   * The folders of the skills Tutti adds, which app-server keeps for the whole process, so each
    * thread's start sets them only when they changed. A Codex without the request runs without them.
    */
   private async setSkillRoots(roots: readonly string[] | undefined): Promise<void> {
@@ -782,7 +782,7 @@ export class CodexConnection implements AgentConnection {
       await this.call('skills/extraRoots/set', { extraRoots: [...roots] })
     } catch (error) {
       if (this.isClosed) throw error
-      this.hooks.log('warn', `Could not give Codex Kettu's skills: ${(error as Error).message}`)
+      this.hooks.log('warn', `Could not give Codex Tutti's skills: ${(error as Error).message}`)
     }
     this.skillRoots = key
   }
@@ -811,7 +811,7 @@ export class CodexConnection implements AgentConnection {
 
   async initialize(appVersion: string, signal?: AbortSignal): Promise<AgentInit> {
     const answer = this.call<InitializeResponse>('initialize', {
-      clientInfo: { name: 'Kettu', title: 'Kettu', version: appVersion },
+      clientInfo: { name: 'Tutti', title: 'Tutti', version: appVersion },
       capabilities: {
         experimentalApi: true,
         requestAttestation: false,
@@ -1368,7 +1368,7 @@ export class CodexConnection implements AgentConnection {
     const record = await this.resume(sessionId, cwd, options)
     const children = await this.replay(record)
     for (const child of children) {
-      // A subagent's own history, for a child Kettu shows; one it cannot read stays as it was.
+      // A subagent's own history, for a child Tutti shows; one it cannot read stays as it was.
       if (!this.targets.has(child)) continue
       const childRecord = this.threads.get(child) ?? this.child(child, record.id)
       await this.replay(childRecord).catch((error: unknown) => {
@@ -1523,7 +1523,7 @@ export class CodexConnection implements AgentConnection {
   }
 
   // `thread/revert` finds only a thread the app-server has loaded; one it loaded itself would keep
-  // the options it last ran with, without Kettu's MCP server.
+  // the options it last ran with, without Tutti's MCP server.
   readonly rewindsOpen = true
 
   /** Only a paginated thread's history can be cut; a legacy one keeps it in one rollout. */
@@ -1956,7 +1956,7 @@ export class CodexConnection implements AgentConnection {
    * tool calls under `approvalPolicy: 'never'` when the thread's effective sandbox has full disk
    * write access; whenever the sandbox is constrained or a running turn is still locked to a
    * non-`dangerFullAccess` sandbox, fall back to `'on-request'` so Codex routes MCP approvals to
-   * Kettu's Full-access auto-approver instead of failing with
+   * Tutti's Full-access auto-approver instead of failing with
    * "MCP tool call requires approval, but approval policy is never".
    */
   private approvalPolicyFor(
@@ -1979,7 +1979,7 @@ export class CodexConnection implements AgentConnection {
   /**
    * Tracks whether Codex downgraded the thread's effective sandbox away from `dangerFullAccess`
    * while leaving `approvalPolicy` on `'never'`, and immediately reconciles the thread to
-   * `'on-request'` so MCP tool calls route through Kettu's Full-access handler instead of failing.
+   * `'on-request'` so MCP tool calls route through Tutti's Full-access handler instead of failing.
    */
   private reconcileConstrainedSandbox(
     record: ThreadRecord,
@@ -2073,14 +2073,14 @@ export class CodexConnection implements AgentConnection {
       return
     }
     if (this.unregistered.has(threadId)) {
-      this.hooks.ignored(threadId, 'update for a session Kettu closed')
+      this.hooks.ignored(threadId, 'update for a session Tutti closed')
       return
     }
     const now = Date.now()
     for (const [id, entry] of this.pending) {
       if (now - entry.at > PENDING_TTL_MS) {
         this.pending.delete(id)
-        this.hooks.ignored(id, `${entry.updates.length} updates for a session Kettu does not have`)
+        this.hooks.ignored(id, `${entry.updates.length} updates for a session Tutti does not have`)
       }
     }
     let entry = this.pending.get(threadId)
@@ -2095,7 +2095,7 @@ export class CodexConnection implements AgentConnection {
     if (entry.updates.length < PENDING_UPDATES) entry.updates.push(delivery)
   }
 
-  /** Effects for the session a subagent runs under, which Kettu keeps the subagent's state on. */
+  /** Effects for the session a subagent runs under, which Tutti keeps the subagent's state on. */
   private toParent(childId: string, effects: MapperEffect[]): void {
     const parent = this.parents.get(childId)
     const target = parent ? this.targets.get(parent) : undefined
@@ -2572,7 +2572,7 @@ export class CodexConnection implements AgentConnection {
         approval = elicitationApproval(params as never, id, record.mapper, ctx)
     }
     if (!approval) {
-      this.hooks.ignored(threadId, `${method} that Kettu cannot ask`)
+      this.hooks.ignored(threadId, `${method} that Tutti cannot ask`)
       return refusal(method)
     }
     // Running turns may still hold a previously snapshotted approval policy; when the thread is in
@@ -3266,7 +3266,7 @@ export class CodexConnection implements AgentConnection {
       if (signal.aborted) return null
       list = await this.mcpServers(record.id)
     }
-    // Kettu opens no sign-in page for an MCP server, as it did not for codex-acp.
+    // Tutti opens no sign-in page for an MCP server, as it did not for codex-acp.
     const signIn = new Set(
       list.servers
         .filter((server) => server.runtimeStatus === 'authenticationRequired')

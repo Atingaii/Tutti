@@ -1,6 +1,6 @@
 // 静态识别桌面 GUI 应用可执行文件（例如 Windows PE GUI 子系统程序 `Antigravity.exe`、macOS
 // 桌面 `.app/Contents/MacOS/*` 主程序，或 Linux Electron/GTK/Qt/WebKitGTK/`.desktop` 桌面应用），
-// 全程不启动目标进程，防止 Kettu 在探测版本或运行 CLI harness 时误拉起桌面 IDE/应用窗口；同时放行
+// 全程不启动目标进程，防止 Tutti 在探测版本或运行 CLI harness 时误拉起桌面 IDE/应用窗口；同时放行
 // 显式声明为纯后台无界面的 macOS CLI `.app` 包（例如 Claude Code 2.1.339+ 打包的 `claude.app`）、
 // Linux 下 `NoDisplay=true` / `Hidden=true` 的非菜单 `.desktop` 条目（例如 Claude Code 自动注册的
 // `claude-code-url-handler.desktop`）以及显式以 `ELECTRON_RUN_AS_NODE` 运行的 Linux CLI 包装脚本。

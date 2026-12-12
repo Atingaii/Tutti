@@ -1,4 +1,4 @@
-// The first run on a fresh install: Welcome, the choice between a Kettu account and self-hosted,
+// The first run on a fresh install: Welcome, the choice between a Tutti account and self-hosted,
 // signing in for the account, and the agents found on this computer. Loaded only while it shows.
 
 import './onboarding.css'

@@ -19,7 +19,7 @@ const USERS: ReadonlySet<AccountClient['kind']> = new Set([
 ])
 
 export interface RemoteOffersOptions {
-  /** Signed in with Kettu's services on, remote access off and no paired device. */
+  /** Signed in with Tutti's services on, remote access off and no paired device. */
   eligible(): boolean
   /** The account's signed-in clients; rejects when they cannot be read now. */
   clients(): Promise<AccountClient[]>

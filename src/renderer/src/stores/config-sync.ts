@@ -231,7 +231,7 @@ export const useConfigSyncStore = create<ConfigSyncStore>()((set) => {
     clearRecoveryCache: () => set({ latestRecovery: null }),
     refresh: async () => {
       try {
-        const next = await window.kettu.configSync.getState()
+        const next = await window.tutti.configSync.getState()
         set({ state: next, loaded: true })
       } catch (error) {
         console.warn('读取配置云同步状态失败', error)
@@ -240,89 +240,89 @@ export const useConfigSyncStore = create<ConfigSyncStore>()((set) => {
     },
     enableFresh: () =>
       runAction('enable-fresh', async () => {
-        const { state, recovery } = await window.kettu.configSync.enableFresh()
+        const { state, recovery } = await window.tutti.configSync.enableFresh()
         set({ state, latestRecovery: recovery, loaded: true })
         return recovery
       }),
     restoreWithRecoveryCode: (code) =>
       runAction('restore-code', async () => {
-        const state = await window.kettu.configSync.restoreWithRecoveryCode(code)
+        const state = await window.tutti.configSync.restoreWithRecoveryCode(code)
         set({ state, loaded: true })
       }),
     requestKeyHandoff: (targetHostId) =>
       runAction('request-handoff', async () => {
-        const state = await window.kettu.configSync.requestKeyHandoff(targetHostId)
+        const state = await window.tutti.configSync.requestKeyHandoff(targetHostId)
         set({ state, loaded: true })
       }),
     approveKeyHandoff: (requestId) =>
       runAction('approve-handoff', async () => {
-        const state = await window.kettu.configSync.approveKeyHandoff(requestId)
+        const state = await window.tutti.configSync.approveKeyHandoff(requestId)
         set({ state, loaded: true })
       }),
     rejectKeyHandoff: (requestId) =>
       runAction('reject-handoff', async () => {
-        const state = await window.kettu.configSync.rejectKeyHandoff(requestId)
+        const state = await window.tutti.configSync.rejectKeyHandoff(requestId)
         set({ state, loaded: true })
       }),
     loadRecoveryCode: () =>
       runAction('get-recovery', async () => {
-        const recovery = await window.kettu.configSync.getRecoveryCode()
+        const recovery = await window.tutti.configSync.getRecoveryCode()
         set({ latestRecovery: recovery })
         return recovery
       }),
     setEnabled: (enabled) =>
       runAction('set-enabled', async () => {
-        const state = await window.kettu.configSync.setEnabled(enabled)
+        const state = await window.tutti.configSync.setEnabled(enabled)
         set({ state, loaded: true })
       }),
     setDomainEnabled: (domain, enabled) =>
       runAction(`domain:${domain}`, async () => {
-        const state = await window.kettu.configSync.setDomainEnabled(domain, enabled)
+        const state = await window.tutti.configSync.setDomainEnabled(domain, enabled)
         set({ state, loaded: true })
       }),
     setRelayPushEnabled: (enabled) =>
       runAction('relay-push', async () => {
-        const state = await window.kettu.configSync.setRelayPushEnabled(enabled)
+        const state = await window.tutti.configSync.setRelayPushEnabled(enabled)
         set({ state, loaded: true })
       }),
     setAutoTrustKeyHandoff: (enabled) =>
       runAction('auto-trust-handoff', async () => {
-        const state = await window.kettu.configSync.setAutoTrustKeyHandoff(enabled)
+        const state = await window.tutti.configSync.setAutoTrustKeyHandoff(enabled)
         set({ state, loaded: true })
       }),
     setRequireExecutableGate: (enabled) =>
       runAction('require-executable-gate', async () => {
-        const state = await window.kettu.configSync.setRequireExecutableGate(enabled)
+        const state = await window.tutti.configSync.setRequireExecutableGate(enabled)
         set({ state, loaded: true })
       }),
     setBackend: (backendId) =>
       runAction('set-backend', async () => {
-        const state = await window.kettu.configSync.setBackend(backendId)
+        const state = await window.tutti.configSync.setBackend(backendId)
         set({ state, loaded: true })
       }),
     syncNow: () =>
       runAction('sync-now', async () => {
-        const state = await window.kettu.configSync.syncNow()
+        const state = await window.tutti.configSync.syncNow()
         set({ state, loaded: true })
       }),
     resolveGateItems: (input) =>
       runAction('resolve-gate', async () => {
-        const state = await window.kettu.configSync.resolveGateItems(input)
+        const state = await window.tutti.configSync.resolveGateItems(input)
         set({ state, loaded: true })
       }),
     resolveConflict: (id, strategy) =>
       runAction(`conflict:${id}`, async () => {
-        const state = await window.kettu.configSync.resolveConflict({ id, strategy })
+        const state = await window.tutti.configSync.resolveConflict({ id, strategy })
         set({ state, loaded: true })
       }),
     restoreSnapshot: (snapshotId) =>
       runAction(`snapshot:${snapshotId}`, async () => {
-        const state = await window.kettu.configSync.restoreSnapshot(snapshotId)
+        const state = await window.tutti.configSync.restoreSnapshot(snapshotId)
         set({ state, loaded: true })
       }),
     resetCloudVault: () =>
       runAction('reset-vault', async () => {
-        const state = await window.kettu.configSync.resetCloudVault()
+        const state = await window.tutti.configSync.resetCloudVault()
         set({ state, latestRecovery: null, loaded: true })
       }),
   }
@@ -334,7 +334,7 @@ let initialized = false
 export async function initConfigSync(): Promise<void> {
   if (initialized) return
   initialized = true
-  window.kettu.configSync.onChange((state) => {
+  window.tutti.configSync.onChange((state) => {
     useConfigSyncStore.setState({ state, loaded: true })
   })
   await useConfigSyncStore.getState().refresh()

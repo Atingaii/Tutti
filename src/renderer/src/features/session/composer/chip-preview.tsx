@@ -40,7 +40,7 @@ export function ChipPreview({
   sessionId?: string | null
   projectPath: string | null
   hostId?: string | null
-  /** A session's composer, whose links may open in its page in Kettu's browser. */
+  /** A session's composer, whose links may open in its page in Tutti's browser. */
   inSession: boolean
   /** Opens the referenced file/image from the scrollable preview card's header action. */
   onOpen?: (() => void) | null

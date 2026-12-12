@@ -1,6 +1,6 @@
 // Signing in to a remote MCP server: asking it whether it needs a sign-in at all, the browser flow
 // through the MCP SDK's client auth (discovery, dynamic registration, PKCE and the code exchange,
-// back on a loopback port of its own), the device flow of an app Kettu registered with a service
+// back on a loopback port of its own), the device flow of an app Tutti registered with a service
 // that registers no clients, and renewing a token. What it yields is kept by main, encrypted, as
 // an opaque text only the agent host reads.
 
@@ -38,7 +38,7 @@ export interface SignIn {
   tokens?: { access: string; refresh?: string; expiresAt?: number; type: string; scope?: string }
 }
 
-// The OAuth App Kettu registered with each service that registers no clients itself. Device flow
+// The OAuth App Tutti registered with each service that registers no clients itself. Device flow
 // clients are public: the id is no secret.
 const DEVICE_CLIENTS: Readonly<Record<string, string>> = {
   'https://github.com/login/oauth': 'Ov23liLvsqnYGSdgcs3U',
@@ -222,7 +222,7 @@ export async function probe(
       params: {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: {},
-        clientInfo: { name: 'Kettu', version: '1' },
+        clientInfo: { name: 'Tutti', version: '1' },
       },
     }),
   })
@@ -257,8 +257,8 @@ export async function probe(
 
 /**
  * How a server the user adds by hand signs in: not at all when it answers without a sign-in, or
- * when it asks for one but offers no OAuth Kettu can do, so that it reaches agents as typed. The
- * device flow for a host Kettu has an app for; else the browser flow, which needs PKCE with S256
+ * when it asks for one but offers no OAuth Tutti can do, so that it reaches agents as typed. The
+ * device flow for a host Tutti has an app for; else the browser flow, which needs PKCE with S256
  * and dynamic client registration. Throws when the server or its metadata cannot be reached.
  */
 export async function detectSignIn(
@@ -309,7 +309,7 @@ export function isCancelled(error: unknown): boolean {
 /** The page the browser lands on after the service, which says where to go next. */
 function landing(ok: boolean): string {
   const said = ok ? t('marketConnect.landing.done') : t('marketConnect.landing.failed')
-  return `<!doctype html><meta charset="utf-8"><title>Kettu</title><body style="font:16px system-ui;margin:4rem">${said}</body>`
+  return `<!doctype html><meta charset="utf-8"><title>Tutti</title><body style="font:16px system-ui;margin:4rem">${said}</body>`
 }
 
 /** Waits for the service to send the browser back to a loopback port, for one sign-in. */
@@ -423,7 +423,7 @@ export async function browserLogin(options: BrowserOptions): Promise<BrowserLogi
   const back = await callback()
   try {
     const clientMetadata: OAuthClientMetadata & { application_type: string } = {
-      client_name: 'Kettu',
+      client_name: 'Tutti',
       redirect_uris: [back.redirectUrl],
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
@@ -579,7 +579,7 @@ async function formPost(
 }
 
 /**
- * The device flow (RFC 8628) of the app Kettu registered with the server's authorization server:
+ * The device flow (RFC 8628) of the app Tutti registered with the server's authorization server:
  * the user enters a code at the service while the host polls, with the scopes the server lists.
  */
 export async function deviceLogin(options: DeviceOptions): Promise<DeviceLogin> {
@@ -690,7 +690,7 @@ async function accountOf(issuer: string, token: string, fetcher: Fetch): Promise
       headers: {
         Accept: 'application/vnd.github+json',
         Authorization: `Bearer ${token}`,
-        'User-Agent': 'Kettu',
+        'User-Agent': 'Tutti',
       },
     })
     const body = (await response.json().catch(() => null)) as unknown

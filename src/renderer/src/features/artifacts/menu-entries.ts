@@ -72,7 +72,7 @@ export function exportWith(
           ? {
               label: i18n.t('artifacts:menu.showIn', { name: fileManagerName() }),
               onClick: () =>
-                void window.kettu.shell
+                void window.tutti.shell
                   .showItem(saved)
                   .catch((error: unknown) =>
                     toast(errorMessage(error), undefined, { tone: 'warning' }),
@@ -215,7 +215,7 @@ export function useEntries(target: MenuTarget, options: MenuOptions): Entry[] {
             disabled: blocked,
             run: () =>
               exportWith(target.title, () =>
-                window.kettu.artifacts.exportAs(
+                window.tutti.artifacts.exportAs(
                   artifactRefOf(target.id),
                   target.version,
                   format,
@@ -233,7 +233,7 @@ export function useEntries(target: MenuTarget, options: MenuOptions): Entry[] {
           disabled: noFolder,
           run: () =>
             exportWith(target.title, () =>
-              window.kettu.artifacts.export(artifactRefOf(target.id), target.version),
+              window.tutti.artifacts.export(artifactRefOf(target.id), target.version),
             ),
         },
       ]
@@ -274,14 +274,14 @@ export function useEntries(target: MenuTarget, options: MenuOptions): Entry[] {
   if (onReload) {
     entries.push({ key: 'reload', label: t('viewer.reload'), icon: RefreshIcon, run: onReload })
   }
-  // The web client shows it in a browser already; a type's viewer needs Kettu.
+  // The web client shows it in a browser already; a type's viewer needs Tutti.
   if (!isWeb && !typed) {
     entries.push({
       key: 'browser',
       label: t('menu.openInBrowser'),
       icon: LinkSquare02Icon,
       run: () =>
-        void window.kettu.artifacts
+        void window.tutti.artifacts
           .openExternal(artifactRefOf(target.id), target.version)
           .catch(failed),
     })
@@ -290,7 +290,7 @@ export function useEntries(target: MenuTarget, options: MenuOptions): Entry[] {
       label: t('menu.showIn', { name: fileManagerName() }),
       icon: FolderOpenIcon,
       run: () =>
-        void window.kettu.artifacts.reveal(artifactRefOf(target.id), target.version).catch(failed),
+        void window.tutti.artifacts.reveal(artifactRefOf(target.id), target.version).catch(failed),
     })
   }
   if (onShare) {

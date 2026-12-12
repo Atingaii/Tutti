@@ -1,5 +1,5 @@
 // Who does a step: the facts an agent picks from, the checks a pick must pass, and whether a pinned
-// or kept person can start now. Kettu checks only what can be told right or wrong, never whether a
+// or kept person can start now. Tutti checks only what can be told right or wrong, never whether a
 // pick is a good one, and never picks itself.
 
 import type { AgentAccount, PlanLimit, RoleSuggests } from '@shared/agent-host'
@@ -23,7 +23,7 @@ import type { AgentId, HarnessId } from '@shared/thread'
 import type { ModelNote } from '../catalog'
 import type { TaskRecord } from './model'
 
-/** Every harness Kettu supports can run workflow steps. */
+/** Every harness Tutti supports can run workflow steps. */
 export const STEP_HARNESSES: ReadonlySet<HarnessId> = new Set(WORKFLOW_STEP_HARNESSES)
 
 export interface WorkflowModel {
@@ -45,14 +45,14 @@ export interface WorkflowAgent {
   name: string
   harness: HarnessId
   disabled: boolean
-  /** Removed from Kettu or not installed. */
+  /** Removed from Tutti or not installed. */
   missing: boolean
   account: Pick<AgentAccount, 'kind' | 'label' | 'tier'> | null
   /** Paid by the token through an API key, which Auto leaves alone unless allowed. */
   apiKey: boolean
-  /** Its sessions get Kettu's MCP server, which a step reports through. */
+  /** Its sessions get Tutti's MCP server, which a step reports through. */
   kettu: boolean
-  /** The models it lists, or null before Kettu has read them. */
+  /** The models it lists, or null before Tutti has read them. */
   models: WorkflowModel[] | null
   /** Concrete default model resolved when a pick omits model (remembered valid model or agent default). */
   defaultModel?: string | null
@@ -461,7 +461,7 @@ export function checkPick(
     // Allow Auto to explicitly reuse the starting session's custom/gateway model.
     line('model', true)
   } else if (agent.models === null) {
-    line('model', false, `Kettu does not know ${agent.name}'s models yet; leave model out.`)
+    line('model', false, `Tutti does not know ${agent.name}'s models yet; leave model out.`)
   } else {
     const listed = agent.models.map((m) => m.value)
     line(
@@ -484,7 +484,7 @@ export function checkPick(
       `The efforts offered here are: ${efforts.join(', ')}; or leave effort out.`,
     )
   }
-  // Steps without Kettu MCP fall back to structured text reporting, so no agent is blocked on MCP.
+  // Steps without Tutti MCP fall back to structured text reporting, so no agent is blocked on MCP.
   line('tools', true)
   const reached = task.ignorePlanLimits ? null : reachedLimit(agent.limits(resolved.model), now)
   line(

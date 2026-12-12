@@ -25,7 +25,7 @@ const DEEPSEEK_GROUP = 'DeepSeek'
 /** The level that sends none, so another route's model runs at its endpoint's own. */
 export const DEFAULT_LEVEL = 'default'
 
-/** The levels Kettu has a name for; a route may declare others, shown as written. */
+/** The levels Tutti has a name for; a route may declare others, shown as written. */
 const NAMED_LEVELS = [
   DEFAULT_LEVEL,
   'off',
@@ -61,7 +61,7 @@ export interface ModelChoice {
   efforts: readonly string[]
   /** The level a session starts it on; null when it has none. */
   effort: string | null
-  /** dsh's own names for its levels, shown for a level Kettu has no name for. */
+  /** dsh's own names for its levels, shown for a level Tutti has no name for. */
   effortNames?: Readonly<Record<string, string>>
 }
 

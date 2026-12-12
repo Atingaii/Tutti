@@ -355,7 +355,7 @@ export async function handleHostBridgeCall(params: {
               ok: false,
               code: 'failed',
               message:
-                "That computer runs a Kettu too old to hold a Bot's message to its level; update Kettu there first.",
+                "That computer runs a Tutti too old to hold a Bot's message to its level; update Tutti there first.",
             }
           }
         }

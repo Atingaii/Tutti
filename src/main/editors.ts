@@ -404,7 +404,7 @@ function windowsSearchPath(inherited: string | undefined, home: string, env: Env
   return folders.join(';')
 }
 
-/** 清理主进程环境变量，避免拉起其他 Electron 应用时被误当作 Node.js 或 Kettu 运行。 */
+/** 清理主进程环境变量，避免拉起其他 Electron 应用时被误当作 Node.js 或 Tutti 运行。 */
 function launchEnv(env: Env): Env {
   return Object.fromEntries(
     Object.entries(env).filter(([key]) => {

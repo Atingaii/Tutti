@@ -27,10 +27,10 @@ export function WorktreeTrayTag({
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<span className="ui-as-tray-link kettu-tray-link--branch" data-static="" />}
+        render={<span className="ui-as-tray-link tutti-tray-link--branch" data-static="" />}
       >
         <Glyph icon={WORKTREE_ICON} size={13} />
-        <span className="kettu-tray-link__text">{worktree.branch}</span>
+        <span className="tutti-tray-link__text">{worktree.branch}</span>
       </TooltipTrigger>
       <TooltipContent>
         <WorktreeHint worktree={worktree} />

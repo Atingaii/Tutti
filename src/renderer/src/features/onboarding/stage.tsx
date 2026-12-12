@@ -108,7 +108,7 @@ function Chip({
   )
 }
 
-/** Welcome: the fox waves, among the marks of some of the agents Kettu works with. */
+/** Welcome: the fox waves, among the marks of some of the agents Tutti works with. */
 export function FoxStage() {
   const { t } = useTranslation('onboarding')
   return (
@@ -315,7 +315,7 @@ function Node({
   )
 }
 
-/** Signed in: the phone, the web app and shared pages reach this computer through Kettu cloud. */
+/** Signed in: the phone, the web app and shared pages reach this computer through Tutti cloud. */
 export function CloudDiagram({ signedIn }: { signedIn: string }) {
   const { t } = useTranslation('onboarding')
   const computer = useThisComputerName()

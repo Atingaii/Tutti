@@ -28,7 +28,7 @@ export interface ConfigWarningActionContext {
 export interface ConfigWarningSourceAction {
   /** Path formatted with optional 1-based `:line` / `:line:column` suffix. */
   location: string
-  /** Target inside Kettu's Files side pane when the file lives inside the current project. */
+  /** Target inside Tutti's Files side pane when the file lives inside the current project. */
   filesPane: { projectPath: string; relativePath: string; line: number | null } | null
   /** Valid local absolute path that may open in the system's default app, else null. */
   localFile: string | null
@@ -72,7 +72,7 @@ export function knownConfigWarningLayer(layer: string | undefined): KnownConfigW
 
 /**
  * Plans which file-open capabilities a configuration warning source can offer:
- * - Files inside the current project open in Kettu's Files side pane (desktop, remote, and web).
+ * - Files inside the current project open in Tutti's Files side pane (desktop, remote, and web).
  * - Local files outside the project (e.g. `~/.codex/config.toml`) open in the default app only
  *   on a local desktop session with a valid local absolute path.
  * - Remote or web sessions with files outside the project gracefully degrade to read-only display.

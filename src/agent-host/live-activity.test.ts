@@ -62,7 +62,7 @@ function makeSession(overrides: Partial<SessionSummary> = {}): SessionSummary {
   return {
     id: 'session-1',
     agentId: 'claude-code',
-    projectPath: '/Users/dev/Kettu',
+    projectPath: '/Users/dev/Tutti',
     scratch: false,
     title: 'Origin chat',
     status: 'ready',
@@ -128,7 +128,7 @@ function makeStep(overrides: Partial<TaskStepSummary> = {}): TaskStepSummary {
 function makeTask(overrides: Partial<TaskView> = {}): TaskView {
   return {
     id: 't-111111111111',
-    projectPath: '/Users/dev/Kettu',
+    projectPath: '/Users/dev/Tutti',
     title: 'Fix Live Activity',
     text: 'Keep Live Activity alive for workflows',
     workflowId: 'wf-feature',
@@ -207,7 +207,7 @@ describe('buildHostActivitySnapshot 工作流实时活动聚合', () => {
         agentId: 'claude-code',
         title: 'Fix Live Activity',
         turnStartedAt: queuedTask.createdAt,
-        project: 'Kettu',
+        project: 'Tutti',
         phase: 'working',
         plan: { done: 0, total: 3, current: 'Design' },
         parentId: null,
@@ -272,7 +272,7 @@ describe('buildHostActivitySnapshot 工作流实时活动聚合', () => {
         agentId: 'claude-code',
         title: 'Fix Live Activity',
         turnStartedAt: step1Running.createdAt,
-        project: 'Kettu',
+        project: 'Tutti',
         body: 'pnpm vitest run',
         phase: 'execute',
         activityKind: 'execute',
@@ -318,7 +318,7 @@ describe('buildHostActivitySnapshot 工作流实时活动聚合', () => {
         agentId: 'claude-code',
         title: 'Fix Live Activity',
         turnStartedAt: betweenSteps.createdAt,
-        project: 'Kettu',
+        project: 'Tutti',
         phase: 'working',
         plan: { done: 1, total: 3, current: 'Build', lastCompleted: 'Design' },
         parentId: null,
@@ -419,7 +419,7 @@ describe('buildHostActivitySnapshot 工作流实时活动聚合', () => {
       agentId: 'claude-code',
       title: 'Fix Live Activity',
       since: BASE_NOW - 30_000,
-      project: 'Kettu',
+      project: 'Tutti',
     })
 
     // 2. 交互步骤等待用户回复（awaitingUser）
@@ -464,7 +464,7 @@ describe('buildHostActivitySnapshot 工作流实时活动聚合', () => {
       agentId: 'claude-code',
       title: 'Fix Live Activity',
       since: BASE_NOW - 4_000,
-      project: 'Kettu',
+      project: 'Tutti',
     })
 
     // 3. 人工决策步骤（person，无独立步骤会话）
@@ -518,7 +518,7 @@ describe('buildHostActivitySnapshot 工作流实时活动聚合', () => {
       agentId: 'claude-code',
       title: 'Fix Live Activity',
       since: BASE_NOW - 8_000,
-      project: 'Kettu',
+      project: 'Tutti',
     })
 
     // 4. 步骤会话内待权限审批（asking / permissionCount > 0）
@@ -559,7 +559,7 @@ describe('buildHostActivitySnapshot 工作流实时活动聚合', () => {
       agentId: 'codex',
       title: 'Fix Live Activity',
       since: BASE_NOW - 2_000,
-      project: 'Kettu',
+      project: 'Tutti',
     })
   })
 
@@ -615,7 +615,7 @@ describe('buildHostActivitySnapshot 工作流实时活动聚合', () => {
         endedAt: BASE_NOW - 30_000,
         workedMs: 150_000,
         body: 'All checks passed',
-        project: 'Kettu',
+        project: 'Tutti',
       },
     ])
 
@@ -687,7 +687,7 @@ describe('buildHostActivitySnapshot 工作流实时活动聚合', () => {
         title: 'Fix Live Activity',
         endedAt: BASE_NOW - 60_000,
         body: 'Agent process exited with 1',
-        project: 'Kettu',
+        project: 'Tutti',
       },
     ])
 
@@ -757,7 +757,7 @@ describe('buildHostActivitySnapshot 工作流实时活动聚合', () => {
         title: 'Fix Live Activity',
         endedAt: BASE_NOW - 10_000,
         body: 'Branch merge conflict',
-        project: 'Kettu',
+        project: 'Tutti',
       },
     ])
   })

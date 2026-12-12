@@ -1,10 +1,10 @@
-// An agent's CLI in a terminal, or an app, using Kettu's MCP servers: Kettu writes one bridge
+// An agent's CLI in a terminal, or an app, using Tutti's MCP servers: Tutti writes one bridge
 // entry per server into its own file, after a backup, and keeps a record of what it wrote.
 
 import { isAgentId, type AgentId } from './agents'
 import type { McpDiscoveryFileError } from './mcp-discovery'
 
-/** The apps whose MCP file Kettu can take over, by the name discovery lists them under. */
+/** The apps whose MCP file Tutti can take over, by the name discovery lists them under. */
 export const MCP_TERMINAL_APPS = {
   'claude-desktop': 'Claude Desktop',
   cursor: 'Cursor',
@@ -30,24 +30,24 @@ export function isTerminalTarget(value: unknown): value is McpTerminalTarget {
   return typeof value === 'string' && (isAgentId(value) || terminalApp(value) !== null)
 }
 
-/** Why Kettu cannot take over a file. */
+/** Why Tutti cannot take over a file. */
 export type McpTerminalUnsupported = 'format' | 'no-bridge'
 
 /** One agent's or app's row in Marketplace › MCP › Terminal and apps; an agent's is on its page too. */
 export interface McpTerminalRow {
   target: McpTerminalTarget
-  /** The file Kettu changes, where the agent's CLI reads its servers. */
+  /** The file Tutti changes, where the agent's CLI reads its servers. */
   file: string
   on: boolean
-  /** Set when Kettu cannot write this agent's file, so its switch is off and disabled. */
+  /** Set when Tutti cannot write this agent's file, so its switch is off and disabled. */
   unsupported?: McpTerminalUnsupported
-  /** The servers its file sets up that are not Kettu's entries. */
+  /** The servers its file sets up that are not Tutti's entries. */
   own: number
-  /** When Kettu last backed the file up, before a change. */
+  /** When Tutti last backed the file up, before a change. */
   backedUpAt: number | null
-  /** Entries Kettu wrote that were changed or removed outside Kettu since. */
+  /** Entries Tutti wrote that were changed or removed outside Tutti since. */
   changed: number
-  /** The file cannot be read now, so Kettu writes nothing to it. */
+  /** The file cannot be read now, so Tutti writes nothing to it. */
   error?: McpDiscoveryFileError['reason']
   /** Apps that read this same file, which this row's switch covers too. */
   shared?: McpTerminalApp[]
@@ -56,9 +56,9 @@ export interface McpTerminalRow {
 /** One file of a takeover's change, its changed key shown before and after, keys masked. */
 export interface McpTerminalFileChange {
   path: string
-  /** The keys Kettu changes in it, such as `mcpServers` or `permissions.deny`. */
+  /** The keys Tutti changes in it, such as `mcpServers` or `permissions.deny`. */
   keys: string[]
-  /** What the change is for: the servers, or the tools turned off in Kettu. */
+  /** What the change is for: the servers, or the tools turned off in Tutti. */
   kind: 'servers' | 'tools'
   /** How many tools go into the agent's own setting, for `tools`. */
   tools?: number
@@ -74,7 +74,7 @@ export interface McpTerminalPlan {
   files: McpTerminalFileChange[]
   /** The agent's own servers that are imported first; `keys` when values move to the keychain. */
   imports: { name: string; command: string; keys: boolean }[]
-  /** What the agent gets through Kettu afterwards. */
+  /** What the agent gets through Tutti afterwards. */
   entries: { name: string; replaces: boolean }[]
 }
 
@@ -83,25 +83,25 @@ export interface McpTerminalOffPlan {
   target: McpTerminalTarget
   /** The agent's own entries that come back, as they were. */
   back: { name: string; command: string; keys: boolean }[]
-  /** Kettu's entries the terminal goes without. */
+  /** Tutti's entries the terminal goes without. */
   removed: string[]
-  /** Tools Kettu wrote into the agent's own setting, which come out again. */
+  /** Tools Tutti wrote into the agent's own setting, which come out again. */
   tools: number
 }
 
-/** A copy of the file as it was before one of Kettu's writes. */
+/** A copy of the file as it was before one of Tutti's writes. */
 export interface McpTerminalBackup {
   id: string
   at: number
   /** What the write after it did. */
   reason: 'takeover' | 'update' | 'apply' | 'restore' | 'off'
-  /** The servers Kettu had written in the file then; 0 for the one before the takeover. */
+  /** The servers Tutti had written in the file then; 0 for the one before the takeover. */
   servers: number
   /** Restoring it turns the takeover off. */
   first: boolean
 }
 
-/** An entry Kettu wrote that changed outside Kettu, for the user to decide on. */
+/** An entry Tutti wrote that changed outside Tutti, for the user to decide on. */
 export interface McpTerminalDrift {
   name: string
   kind: 'changed' | 'removed'
@@ -111,5 +111,5 @@ export interface McpTerminalDrift {
   keys?: boolean
 }
 
-/** For each drifted entry: keep the file's version, or put Kettu's back. */
+/** For each drifted entry: keep the file's version, or put Tutti's back. */
 export type McpTerminalChoice = 'file' | 'kettu'

@@ -1,4 +1,4 @@
-// The settings tools of Kettu's MCP service: an agent finds Kettu's settings with their values,
+// The settings tools of Tutti's MCP service: an agent finds Tutti's settings with their values,
 // takes the user to a row, and changes rows for them. Full access changes them at once and leaves
 // a line in the thread; any other mode, and the rows that widen what agents, devices or the
 // network may do, wait for the user's answer in a card. Secrets, paths and actions never change
@@ -40,7 +40,7 @@ import type { Caller } from '../artifacts/tools'
 export const FIND_SETTINGS = 'find_settings'
 export const OPEN_SETTINGS = 'open_settings'
 export const CHANGE_SETTINGS = 'change_settings'
-/** Allowed when the agent starts: Kettu's own card is the only ask. */
+/** Allowed when the agent starts: Tutti's own card is the only ask. */
 export const SETTINGS_TOOL_NAMES = [FIND_SETTINGS, OPEN_SETTINGS, CHANGE_SETTINGS]
 /** How long a card waits before nothing changes. */
 export const SETTINGS_WAIT_MS = 10 * 60_000
@@ -55,9 +55,9 @@ const VALUE_CHARS = 2048
 export const SETTINGS_TOOLS: Tool[] = [
   {
     name: FIND_SETTINGS,
-    title: "Find Kettu's settings",
+    title: "Find Tutti's settings",
     description:
-      "Finds rows of Kettu's Settings page by words in any language, matched as the page's own " +
+      "Finds rows of Tutti's Settings page by words in any language, matched as the page's own " +
       'search matches them, with each row’s place, name in the user’s language and in English, ' +
       'current value, the values it takes and whether you may change it. Without words it lists ' +
       'every section and its rows. These are the settings of the computer this session runs on. ' +
@@ -77,9 +77,9 @@ export const SETTINGS_TOOLS: Tool[] = [
   },
   {
     name: OPEN_SETTINGS,
-    title: 'Open Kettu’s Settings at a row',
+    title: 'Open Tutti’s Settings at a row',
     description:
-      'Opens Settings at a row in the Kettu window that shows this session, and flashes it, as ' +
+      'Opens Settings at a row in the Tutti window that shows this session, and flashes it, as ' +
       'a search result does: for a row you may not change, such as a sign-in, a secret, a path ' +
       'or an action, so the user does it there. With no desktop window showing this session it ' +
       'opens nothing and says so; then tell the user where the row is.',
@@ -100,9 +100,9 @@ export const SETTINGS_TOOLS: Tool[] = [
   },
   {
     name: CHANGE_SETTINGS,
-    title: "Change Kettu's settings",
+    title: "Change Tutti's settings",
     description:
-      "Changes one or several rows of Kettu's settings, all of them or none, only when the user " +
+      "Changes one or several rows of Tutti's settings, all of them or none, only when the user " +
       'asked for it. In Full access it changes them at once and the thread shows a line the user ' +
       'can undo; in any other mode, and for the rows that widen what agents, devices or the ' +
       'network may do, the user answers a card in this session, which waits up to 10 minutes. ' +
@@ -176,7 +176,7 @@ export interface SettingsToolsDeps {
   local(): Promise<LocalFacts>
   /** The session's mode is Full access now, and it is a session of the user's own. */
   fullAccess(sessionId: string): boolean
-  /** Adds the card to the thread; null for a session Kettu holds no thread for. */
+  /** Adds the card to the thread; null for a session Tutti holds no thread for. */
   ask(
     sessionId: string,
     ask: SettingsAsk,
@@ -397,7 +397,7 @@ export class SettingsTools {
     }
     const head = words
       ? `${rows.length} row${rows.length === 1 ? '' : 's'} match "${words}".`
-      : `Every row of Kettu's Settings on this computer, by section.`
+      : `Every row of Tutti's Settings on this computer, by section.`
     return {
       content: [{ type: 'text', text: [head, ...lines].join('\n') }],
       structuredContent: { message: head, rows: listed.map((row) => row.found) },
@@ -670,7 +670,7 @@ export class SettingsTools {
     const where = row.entry.section === 'marketplace' ? place : `Settings › ${place}`
     const text = opened
       ? `Opened ${where} in the window that shows this session.`
-      : `No Kettu desktop window shows this session now, so nothing opened. Tell the user it is in ${where}.`
+      : `No Tutti desktop window shows this session now, so nothing opened. Tell the user it is in ${where}.`
     return reply(text, { opened, place })
   }
 
@@ -818,7 +818,7 @@ export class SettingsTools {
     } catch (error) {
       const message = (error as Error).message
       this.deps.settle(sessionId, entryId, { kind: 'failed', message })
-      throw new Refusal(`The user pressed Change, but Kettu could not apply it: ${message}`)
+      throw new Refusal(`The user pressed Change, but Tutti could not apply it: ${message}`)
     }
     this.deps.settle(sessionId, entryId, { kind: 'changed' })
     return changedResult(
@@ -880,7 +880,7 @@ function changedResult(
 function stillWaiting(job: CardJob): CallToolResult {
   const rows = `${job.count} setting${job.count === 1 ? '' : 's'}`
   const text = job.confirmed
-    ? `The user pressed Change and Kettu is applying it. Call change_settings again with the same changes for the outcome.`
+    ? `The user pressed Change and Tutti is applying it. Call change_settings again with the same changes for the outcome.`
     : `The user has not answered the card to change ${rows} yet, and nothing changed. Call change_settings again with the same changes to keep waiting on the same card; it shows no second one.`
   return reply(text, { waiting: true, confirmed: job.confirmed })
 }

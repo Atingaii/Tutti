@@ -297,7 +297,7 @@ describe('stored messages', () => {
     }
   }
 
-  it('lists a history Kettu does not have, without times or live states', () => {
+  it('lists a history Tutti does not have, without times or live states', () => {
     const thread = new TestThread()
     thread.replaying = true
     list(thread, new SessionMapper(CWD))
@@ -503,15 +503,15 @@ describe('ids and counts', () => {
 })
 
 describe('replayed user messages and titles with Bot context and role/workspace preambles', () => {
-  it('strips all Kettu internal preamble tags on replay and rename', () => {
+  it('strips all Tutti internal preamble tags on replay and rename', () => {
     const thread = new TestThread()
     thread.replaying = true
     const mapper = new SessionMapper(CWD)
     const preamble = [
-      '<kettu-guide>\nUse Kettu.\n</kettu-guide>',
+      '<kettu-guide>\nUse Tutti.\n</kettu-guide>',
       '<kettu-role name="Ops">\nOperate safely.\n</kettu-role>',
       '<kettu-workspace>\n- kettu (primary cwd): /repo\n</kettu-workspace>',
-      '<kettu-bot-context>\nYou are Kettu Bot "Ops" (@ops).\n</kettu-bot-context>',
+      '<kettu-bot-context>\nYou are Tutti Bot "Ops" (@ops).\n</kettu-bot-context>',
     ].join('\n\n')
 
     thread.apply(
@@ -524,7 +524,7 @@ describe('replayed user messages and titles with Bot context and role/workspace 
       mapper.event(
         {
           type: 'session.renamed',
-          data: { title: '<kettu-bot-context>\nYou are Kettu Bot "Ops"…' },
+          data: { title: '<kettu-bot-context>\nYou are Tutti Bot "Ops"…' },
         },
         thread.context(),
       )!,

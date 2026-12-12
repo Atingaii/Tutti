@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://kettu.sparkon.cn/login">打开 Tutti</a> ·
+  <a href="https://tutti.sparkon.cn/login">打开 Tutti</a> ·
   <a href="./README.md">English</a> ·
   <a href="./tools/workspace/README.md">自建部署指南</a>
 </p>
@@ -29,12 +29,12 @@ _图中为 Tutti 网页工作台的示例会话。点击左侧的「支付回调
 
 当前版本支持 **Web 客户端和 Linux 后台服务**。Tutti 暂未发布桌面客户端或手机应用。
 
-1. [注册账号](https://kettu.sparkon.cn/register)，填写邮箱、邮箱验证码和密码，用户名选填。登录时可以用邮箱或用户名，密码相同。
+1. [注册账号](https://tutti.sparkon.cn/register)，填写邮箱、邮箱验证码和密码，用户名选填。登录时可以用邮箱或用户名，密码相同。
 2. 打开 **设置 → 电脑**，在 **添加电脑** 一栏生成一次性命令。用普通用户在运行智能体的 Linux 电脑上执行这条命令。请勿将命令发给他人。
 3. 电脑上线后，在 **新建会话** 中选择它。打开 **设置 → Harness** 查看已安装的 Codex、Claude Code 等工具，按需在这台电脑上登录智能体账号。
 4. 每增加一台电脑，重复第 2 步。你可以在账号菜单里查看已连接的电脑或撤销访问权限。
 
-尚未连接电脑时，也可以先写草稿、调整浏览器偏好。只用邮箱注册的用户可以在 **我的账号** 中补设一次用户名。[忘记密码](https://kettu.sparkon.cn/forgot-password)时，使用已验证的邮箱找回。
+尚未连接电脑时，也可以先写草稿、调整浏览器偏好。只用邮箱注册的用户可以在 **我的账号** 中补设一次用户名。[忘记密码](https://tutti.sparkon.cn/forgot-password)时，使用已验证的邮箱找回。
 
 ## 多机使用
 
@@ -52,13 +52,13 @@ _图中为 Tutti 网页工作台的示例会话。点击左侧的「支付回调
 
 支持 x86-64 和 ARM64 架构，需要 systemd 用户服务。安装脚本使用 `curl`、`openssl`、`sha256sum`、`flock`、`tar`、`systemctl` 和 `loginctl`。安装用户需要有权让后台服务在退出登录后继续运行。
 
-| 用途                     | 目录或命令                                           |
-| ------------------------ | ---------------------------------------------------- |
-| 安装目录                 | `~/.local/share/tutti/`                              |
-| 会话数据和工作台状态     | `~/.local/share/tutti/data/`                         |
-| 无项目会话的默认工作目录 | `~/.local/share/tutti/data/scratch/`                 |
-| 查看服务状态             | `systemctl --user status kettu-workspace.service`    |
-| 查看最近的日志           | `journalctl --user -u kettu-workspace.service -n 50` |
+| 用途                     | 目录或命令                            |
+| ------------------------ | ------------------------------------- |
+| 安装目录                 | `~/.local/share/tutti/`               |
+| 会话数据和工作台状态     | `~/.local/share/tutti/data/`          |
+| 无项目会话的默认工作目录 | `~/.local/share/tutti/data/scratch/`  |
+| 查看服务状态             | `~/.local/bin/tutti-workspace status` |
+| 查看连接状态             | `~/.local/bin/tutti-workspace relay`  |
 
 为兼容已有安装，后台服务保留原名称。通过签名安装包接入的电脑每小时检查一次 Tutti 更新，电脑忙碌时会推迟重启。智能体命令行工具单独管理更新。
 
@@ -70,4 +70,4 @@ _图中为 Tutti 网页工作台的示例会话。点击左侧的「支付回调
 
 ## 项目来源和许可
 
-Tutti 基于 Amigoer 和贡献者开发的 [Kettu v0.1.63](https://github.com/KettuAI/Kettu/tree/v0.1.63)。代码采用 [AGPL-3.0-only](./LICENSE)，附带 [affectUI 例外条款](./LICENSE-EXCEPTION)。[插件 API](./packages/plugin-api/LICENSE) 和 [Winkfold 头像](./src/renderer/web/workspace-public/assets/winkfold/NOTICE.txt) 各有独立的许可声明。
+Tutti 基于 Amigoer 和贡献者开发的 [上游项目](./NOTICE)。代码采用 [AGPL-3.0-only](./LICENSE)，附带 [affectUI 例外条款](./LICENSE-EXCEPTION)。[插件 API](./packages/plugin-api/LICENSE) 和 [Winkfold 头像](./src/renderer/web/workspace-public/assets/winkfold/NOTICE.txt) 各有独立的许可声明。

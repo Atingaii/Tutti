@@ -1,4 +1,4 @@
-// A host's load as Kettu draws it: CPU and memory at the end of a row in Settings › Computers and
+// A host's load as Tutti draws it: CPU and memory at the end of a row in Settings › Computers and
 // in New session's host menu, with the battery while it runs on one, and the Load group at the top
 // of a computer's page with its four figures.
 
@@ -374,7 +374,7 @@ function Tiles({ live }: { live: LiveLoad }) {
 
 /**
  * The top of a computer's page: its CPU, memory, disk and network now, and its battery beside
- * Live, read every 2 s while the page shows. An old host says to update Kettu there; an offline
+ * Live, read every 2 s while the page shows. An old host says to update Tutti there; an offline
  * one shows nothing here.
  */
 export function HostLoadGroup({ host }: { host: HostStatus }) {

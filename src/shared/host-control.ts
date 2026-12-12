@@ -159,11 +159,11 @@ export type MainToHost =
       settings: HostSettings
       // Under Node.js, the local socket the host takes its ports on; the desktop app hands them over.
       socketPath?: string
-      // The desktop app's computer use: the driver it ships and Kettu's own process and app ids.
+      // The desktop app's computer use: the driver it ships and Tutti's own process and app ids.
       computer?: { driverPath: string; selfPid: number; selfIds: string[] }
-      // What the host's requests to Kettu's download service say they are: the app or the daemon.
+      // What the host's requests to Tutti's download service say they are: the app or the daemon.
       userAgent?: string
-      // The currently signed-in Kettu account id when Kettu's services are on; null when signed out.
+      // The currently signed-in Tutti account id when Tutti's services are on; null when signed out.
       accountId?: string | null
       // Whether the parent process answers `host:resolve-proxy` for OS system proxy lookups.
       canResolveSystemProxy?: boolean
@@ -207,7 +207,7 @@ export type MainToHost =
   | { type: 'mcp-install-result'; callId: number; error: string | null }
   | { type: 'mcp-backup-key-result'; callId: number; error: string | null }
   | { type: 'host:busy-request'; requestId: number }
-  // Daemon CLI 查询对外开放 Kettu MCP 的实时状态，或轮换本地 HTTP 令牌。
+  // Daemon CLI 查询对外开放 Tutti MCP 的实时状态，或轮换本地 HTTP 令牌。
   | { type: 'host:external-mcp-status-request'; requestId: number; rotateToken?: boolean }
   // User sessions currently interrupted by an immediate update restart; answered by host:update-resume.
   | { type: 'host:update-resume-request'; requestId: number }
@@ -267,13 +267,13 @@ export type MainToHost =
   | { type: 'device-result'; callId: number; answer: DeviceCallAnswer }
   // The answer to a host:terminal-call, from the terminal host.
   | { type: 'terminal-result'; callId: number; answer: TerminalCallAnswer }
-  // The host's Kettu account while it is signed in with Kettu's services on, which lists the
+  // The host's Tutti account while it is signed in with Tutti's services on, which lists the
   // Marketplace tools: right after host:init at every start, and whenever it changes.
   | { type: 'host:market-account'; account: MarketAccount | null }
-  // The active Kettu account id for account-scoped state (such as artifact ownership/isolation),
-  // null when signed out or when Kettu's services are off.
+  // The active Tutti account id for account-scoped state (such as artifact ownership/isolation),
+  // null when signed out or when Tutti's services are off.
   | { type: 'host:account'; accountId: string | null }
-  // Records Kettu account ownership for an unowned local artifact once published to Kettu.
+  // Records Tutti account ownership for an unowned local artifact once published to Tutti.
   | { type: 'host:artifact-claim-owner'; id: string; accountId: string }
   // The answer to a host:market-call.
   | { type: 'market-result'; callId: number; answer: MarketCallAnswer }
@@ -413,7 +413,7 @@ export type ArtifactContentResult =
       files: ArtifactContentFile[]
       /** Made from a type: its viewer is served in place of the entry page. */
       type?: ArtifactTypeInfo | null
-      /** The Kettu account id owning this artifact, or null for an unowned local artifact. */
+      /** The Tutti account id owning this artifact, or null for an unowned local artifact. */
       ownerAccountId?: string | null
     }
   | { kind: 'not_found' }
@@ -433,7 +433,7 @@ export interface ArtifactBrief {
   updatedAt: number
   /** In Recently deleted. */
   deleted: boolean
-  /** The Kettu account id owning this artifact, or null for an unowned local artifact. */
+  /** The Tutti account id owning this artifact, or null for an unowned local artifact. */
   ownerAccountId?: string | null
 }
 
@@ -614,7 +614,7 @@ export type HostToMain =
   // Bot work runs on this host, which keeps the computer from idle sleep.
   | { type: 'host:bot-work-working'; working: boolean }
   | { type: 'host:busy'; requestId: number; sessions: BusySession[] }
-  // 回传对外开放 Kettu MCP 的最新实时状态给 daemon CLI。
+  // 回传对外开放 Tutti MCP 的最新实时状态给 daemon CLI。
   | { type: 'host:external-mcp-status'; requestId: number; status: ExternalMcpStatus }
   | { type: 'host:update-resume'; requestId: number; sessions: UpdateResumeSession[] }
   | { type: 'host:report'; requestId: number; result: ReportBuildResult }
@@ -780,7 +780,7 @@ export type HostToMain =
       sourcePath: string
       destDir: string
     }
-  // Ask main to relaunch Kettu after recording a pending Full Disk Access continuation.
+  // Ask main to relaunch Tutti after recording a pending Full Disk Access continuation.
   | {
       type: 'host:file-access-reopen'
       callId: number
@@ -836,7 +836,7 @@ export type MainToDeviceHost =
       /** The language of the text the host writes for the user and for devices. */
       locale: Locale
       nodeRuntime: NodeRuntime
-      /** Kettu's data folder, where agent-device keeps its state. */
+      /** Tutti's data folder, where agent-device keeps its state. */
       dataDir: string
       /** The packaged app's resources, which hold the helpers; null in development. */
       resourcesPath: string | null
@@ -946,7 +946,7 @@ export type MainToRemoteHost =
        * run listened; null for any free one. Absent in the desktop app, which takes none.
        */
       sshPort?: number | null
-      /** The Kettu relay, for serving devices through it and reaching other hosts. */
+      /** The Tutti relay, for serving devices through it and reaching other hosts. */
       relay?: RelayInit
       /** The push gateway's origin, which the devices' notifications go through. */
       push?: string
@@ -955,12 +955,12 @@ export type MainToRemoteHost =
       liveActivity?: HostActivitySnapshot
       present?: boolean
       /**
-       * Devices of the same Kettu account find this host on the relay and ask to be added;
+       * Devices of the same Tutti account find this host on the relay and ask to be added;
        * `remote-host:discoverable` says when it changes. Absent, as under the daemon, they do not.
        */
       discoverable?: boolean
       /**
-       * The id of the Kettu account this computer is signed in to, null or absent for none, as in
+       * The id of the Tutti account this computer is signed in to, null or absent for none, as in
        * Local mode: hosts turn away devices of another account, and hellos name it.
        */
       account?: string | null
@@ -981,7 +981,7 @@ export type MainToRemoteHost =
       allowLanForwards?: boolean
       /** 主机内置流式文件收件箱配置；缺省使用默认值。 */
       inbox?: RemoteInboxSettings
-      /** 禁止受控回环端口转发访问的 Kettu 内部端口列表（如内部 MCP 服务端口）。 */
+      /** 禁止受控回环端口转发访问的 Tutti 内部端口列表（如内部 MCP 服务端口）。 */
       blockedForwardPorts?: number[]
     }
   // The answer to remote-host:open-port: the agent host's port travels in the transfer list, and
@@ -1045,7 +1045,7 @@ export type MainToRemoteHost =
       /** The Ed25519 seed to sign in to the relay with, in base64. Never logged. */
       relayKey?: string
     }
-  // Use the Kettu relay turned on or off, explicit official regions changed, or the owner's own
+  // Use the Tutti relay turned on or off, explicit official regions changed, or the owner's own
   // relay chosen, changed or left.
   | {
       type: 'remote-host:relay'
@@ -1134,7 +1134,7 @@ export type MainToRemoteHost =
       hostId: string
       sessionId: string
       forward: BrowserForward
-      /** Local ports belonging to Kettu itself that the forward must never try to bind directly. */
+      /** Local ports belonging to Tutti itself that the forward must never try to bind directly. */
       reservedPorts?: number[]
     }
   // The session's page is gone: its forwards on that host close.
@@ -1275,7 +1275,7 @@ export interface OwnRelayInit {
 export interface RelayInit {
   /** The main relay's origin, which lists the regions. */
   url: string
-  /** Use the Kettu relay, as the setting is. */
+  /** Use the Tutti relay, as the setting is. */
   enabled: boolean
   /**
    * The 32-byte Ed25519 seed the host signs in with, in base64; absent while remote access is
@@ -1289,7 +1289,7 @@ export interface RelayInit {
    * null or absent before. Never logged.
    */
   relayToken?: string | null
-  /** The owner's own relay, used in place of the Kettu relay; null or absent for none. */
+  /** The owner's own relay, used in place of the Tutti relay; null or absent for none. */
   own?: OwnRelayInit | null
   /** Explicit host-selected official relay region ids, or null/absent for automatic selection. */
   regions?: string[] | null

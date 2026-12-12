@@ -1,5 +1,5 @@
 // Official relay routing summary and region picker modal for Settings › Computers (desktop and
-// hosted web). Strictly displays official Kettu regions with localized names and never mixes in
+// hosted web). Strictly displays official Tutti regions with localized names and never mixes in
 // per-host own relays or exposes underlying official domains, IPs, or ports.
 
 import { useRef, useState } from 'react'
@@ -29,7 +29,7 @@ import {
   SettingsDialogHeader,
 } from './settings-dialog'
 
-/** Probe button using Kettu's native 3x3 TurnDots while measuring official relay latency. */
+/** Probe button using Tutti's native 3x3 TurnDots while measuring official relay latency. */
 export function ClientRelayNodesMeasureButton({
   onMeasure,
   label,
@@ -154,7 +154,7 @@ export function ClientRelayNodesSummary({
   )
 }
 
-/** Modal picker opened from the 1-row summary: strictly Automatic + official Kettu regions. */
+/** Modal picker opened from the 1-row summary: strictly Automatic + official Tutti regions. */
 export function OfficialRelayPickerDialog({
   open,
   onOpenChange,
@@ -207,7 +207,7 @@ export function OfficialRelayPickerDialog({
 }
 
 /**
- * Official-only radio list: Automatic (recommended) + official Kettu relay regions with live
+ * Official-only radio list: Automatic (recommended) + official Tutti relay regions with live
  * in-use/standby status and measured RTT. Never renders any host's self-hosted own relay.
  */
 export function ClientRelayNodesCard({

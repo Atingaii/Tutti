@@ -1,4 +1,4 @@
-// A Codex session's settings as Kettu's config options. The ids, values and modes are the ones
+// A Codex session's settings as Tutti's config options. The ids, values and modes are the ones
 // codex-acp offered, so sessions, their stored choices and Routines' modes carry over. Codex has
 // no session settings of its own between turns: every turn sends them.
 

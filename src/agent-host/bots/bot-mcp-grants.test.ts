@@ -177,7 +177,7 @@ describe('Bot MCP tool grants (#4605), register_project (#4405), and compaction 
   const botManagers: BotManager[] = []
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bot-mcp-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bot-mcp-'))
     fakeHome = path.join(tmpDir, 'home')
     await mkdir(fakeHome, { recursive: true })
   })

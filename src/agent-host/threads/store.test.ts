@@ -21,7 +21,7 @@ afterEach(async () => {
 })
 
 function tempFile(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-thread-store-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-thread-store-'))
   dirs.push(dir)
   return path.join(dir, 'threads.db')
 }
@@ -517,7 +517,7 @@ describe('Transferable 零拷贝辅助与大线程/Blob 回传', () => {
     const largeAudioBase64 = largeAudioBytes.toString('base64')
     const legacyPreamble = [
       '<kettu-bot-context>',
-      'You are Kettu Bot "Dev".',
+      'You are Tutti Bot "Dev".',
       '</kettu-bot-context>',
       'Actual user question',
     ].join('\n')
@@ -640,7 +640,7 @@ describe('Transferable 零拷贝辅助与大线程/Blob 回传', () => {
   })
 
   it('只读 artifact.list 在 writer 被长 load 阻塞时走 reader 立即返回，且写后读保持强一致', async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-thread-store-art-'))
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-thread-store-art-'))
     dirs.push(dir)
     let releaseLoad = (): void => {}
     const heldLoad = new Promise<void>((resolve) => {

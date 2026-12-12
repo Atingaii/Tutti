@@ -1,4 +1,4 @@
-// What a protocol's mapper produces against Kettu's session model: patches, and effects the host
+// What a protocol's mapper produces against Tutti's session model: patches, and effects the host
 // acts on. Every protocol's mapper produces these, and the helpers here hold for each of them.
 
 import type { PlanLimit } from '@shared/agent-host'
@@ -47,7 +47,7 @@ export interface MapperContext {
   readonly now: number
   /** The next `e:<n>` id of this session. */
   nextId(): string
-  /** The Kettu id of a session of the same agent, by the agent's own id for it. */
+  /** The Tutti id of a session of the same agent, by the agent's own id for it. */
   sessionIdFor(sessionId: string): string | null
 }
 
@@ -79,7 +79,7 @@ export type MapperEffect =
       description?: string | null
       canCancel?: boolean
       state?: SubagentState
-      /** A worktree the agent made for the subagent itself, which Kettu only shows. */
+      /** A worktree the agent made for the subagent itself, which Tutti only shows. */
       worktree?: AgentWorktree
       /** Swarm 成员元数据（省略表示不变，null 表示清除）。 */
       swarmMember?: SwarmMemberInfo | null
@@ -149,7 +149,7 @@ export interface MapperOutput {
   effects: MapperEffect[]
 }
 
-/** The id of the mode select Kettu makes from an agent's legacy `modes`. */
+/** The id of the mode select Tutti makes from an agent's legacy `modes`. */
 export const SYNTHETIC_MODE_ID = '__mode'
 
 /** New options replace the old ones, keeping a legacy mode until the agent replaces it. */
@@ -192,13 +192,13 @@ export function repeatsFirstMessage(title: string, message: string | null): bool
 }
 
 /**
- * One Kettu internal preamble block sent ahead of a prompt (guide, memory index, role, workspace,
+ * One Tutti internal preamble block sent ahead of a prompt (guide, memory index, role, workspace,
  * Bot main context, or mid-message Bot mention guidance) and any blank lines the host added after it.
  */
 const AHEAD_BLOCK =
   /^\s*<(?:kettu-guide>[\s\S]*?<\/kettu-guide>|kettu-memory>[\s\S]*?<\/kettu-memory>|kettu-role(?:\s+[^<>]*)?>[\s\S]*?<\/kettu-role>|kettu-workspace>[\s\S]*?<\/kettu-workspace>|kettu-bot-context>[\s\S]*?<\/kettu-bot-context>|kettu-bot-mention>[\s\S]*?<\/kettu-bot-mention>)(?:[ \t]*\r?\n)*/
 
-/** A replayed user message's text without any internal Kettu preamble blocks sent ahead of it. */
+/** A replayed user message's text without any internal Tutti preamble blocks sent ahead of it. */
 export function withoutAhead(text: string): string {
   if (!text.includes('<kettu-')) return text
   let rest = text
@@ -215,7 +215,7 @@ const AHEAD_TAG =
   /^\s*(?:<kettu-(?:guide|memory|workspace|bot-context|bot-mention)>|<kettu-role(?:[\s>]|$))/
 
 /**
- * A title an agent made from the first prompt, without what Kettu sent ahead of it. Empty when
+ * A title an agent made from the first prompt, without what Tutti sent ahead of it. Empty when
  * nothing of the user's words is left: the title was only that, or cut inside it.
  */
 export function titleWithoutAhead(title: string): string {
@@ -228,7 +228,7 @@ export function titleWithoutAhead(title: string): string {
   return text === title ? title : text.trim()
 }
 
-// 上游模型将 Kettu 注入的 `<kettu-guide>` / `<kettu-memory>` / `<kettu-workspace>` 等前置块总结成标题时的关键词集合。
+// 上游模型将 Tutti 注入的 `<kettu-guide>` / `<kettu-memory>` / `<kettu-workspace>` 等前置块总结成标题时的关键词集合。
 const PREAMBLE_CORE_WORDS = new Set([
   'memory',
   'memories',
@@ -250,6 +250,7 @@ const PREAMBLE_CORE_WORDS = new Set([
 ])
 
 const PREAMBLE_ALLOWED_WORDS = new Set([
+  'tutti',
   'kettu',
   ...PREAMBLE_CORE_WORDS,
   'and',
@@ -379,23 +380,23 @@ function tokenizePreambleTitle(raw: string): string[] | null {
 }
 
 /**
- * 判断上游给出的会话标题是否只是对 Kettu 注入前置块（`<kettu-guide>` / `<kettu-memory>` 等）
- * 的总结（例如 Cursor 自动生成的 `"Kettu Memory Guide"`）。
+ * 判断上游给出的会话标题是否只是对 Tutti 注入前置块（`<kettu-guide>` / `<kettu-memory>` 等）
+ * 的总结（例如 Cursor 自动生成的 `"Tutti Memory Guide"`）。
  * 若用户的首条消息本身提到了 `kettu`，则放行不误杀。
  */
 export function isPreambleSummaryTitle(title: string, firstMessage: string | null): boolean {
-  if (!/kettu/i.test(title)) return false
-  if (firstMessage !== null && /kettu/i.test(firstMessage)) return false
+  if (!/tutti|kettu/i.test(title)) return false
+  if (firstMessage !== null && /tutti|kettu/i.test(firstMessage)) return false
   const tokens = tokenizePreambleTitle(title)
   if (!tokens || tokens.length < 2) return false
-  let hasKettu = false
+  let hasBrand = false
   let hasCore = false
   for (const token of tokens) {
     if (!PREAMBLE_ALLOWED_WORDS.has(token)) return false
-    if (token === 'kettu') hasKettu = true
+    if (token === 'tutti' || token === 'kettu') hasBrand = true
     if (PREAMBLE_CORE_WORDS.has(token)) hasCore = true
   }
-  return hasKettu && hasCore
+  return hasBrand && hasCore
 }
 
 /**
@@ -568,7 +569,7 @@ const WINDOW_ALIASES: Readonly<Record<string, string>> = {
   seven_day_overage_included: 'seven_day_fable',
 }
 
-/** The window Kettu keeps a window Claude Code names under. */
+/** The window Tutti keeps a window Claude Code names under. */
 export function planWindow(window: string): string {
   return WINDOW_ALIASES[window] ?? window
 }

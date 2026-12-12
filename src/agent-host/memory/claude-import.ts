@@ -1,4 +1,4 @@
-// Claude Code's own per-project auto memory, read for import into Kettu's: one Markdown file per
+// Claude Code's own per-project auto memory, read for import into Tutti's: one Markdown file per
 // entry with `name`, `description` and a type, and a MEMORY.md that links them with their titles.
 // The files are only read, never changed.
 
@@ -17,7 +17,7 @@ import { secretKind } from './secrets'
 /** A file larger than this is no memory entry Claude Code wrote, and is passed over. */
 const MAX_FILE_BYTES = 256 * 1024
 
-/** An entry of Claude Code's memory, shaped to fit Kettu's limits. */
+/** An entry of Claude Code's memory, shaped to fit Tutti's limits. */
 export interface ClaudeMemory {
   /** Its file's name in the memory folder. */
   file: string
@@ -67,7 +67,7 @@ function titleOf(file: string, name: string | undefined, titles: Map<string, str
 /** The body, cut to fit with a note that says where the whole text is. */
 function fitted(body: string, source: string): string {
   if (Array.from(body).length <= MEMORY_BODY_CHARS) return body
-  const note = `\n\n(Cut to fit Kettu's memory on import; the whole text is in ${source}.)`
+  const note = `\n\n(Cut to fit Tutti's memory on import; the whole text is in ${source}.)`
   return `${cut(body, MEMORY_BODY_CHARS - Array.from(note).length)}${note}`
 }
 

@@ -1,11 +1,11 @@
 // The web client's entry. It loads the channel's primitives, then shows the pairing page or the
 // app over a connection to the host that served this page; the hosted build goes its own way,
-// through the relay. The renderer's modules read `window.kettu` as they load, so it is set before
+// through the relay. The renderer's modules read `window.tutti` as they load, so it is set before
 // any of them is imported.
 
 import './web.css'
 
-import type { KettuApi } from '@shared/ipc'
+import type { TuttiApi } from '@shared/ipc'
 import { matchLocale } from '@shared/locale'
 import { generateKeyPair } from '@shared/remote/noise'
 import type { PairingPayload } from '@shared/remote/pairing'
@@ -40,7 +40,7 @@ const browser = browserDevice(navigator.userAgent)
 const client = { kind: 'web', version: __KETTU_VERSION__, platform: browser.platform }
 const root = document.getElementById('root')!
 
-window.kettu = {
+window.tutti = window.kettu = {
   platform: devicePlatform(navigator),
   client: 'web',
   ...(__KETTU_HOSTED__ ? { hosted: true } : {}),
@@ -52,7 +52,7 @@ window.kettu = {
     update: async (patch) => settings.update(patch),
     onChanged: (listener) => settings.onChanged(listener),
   },
-} as KettuApi
+} as TuttiApi
 
 const dial = dialWebSocket(channelUrl(location))
 

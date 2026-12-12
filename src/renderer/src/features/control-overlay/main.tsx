@@ -6,8 +6,8 @@ import { initSettings } from '@renderer/stores/settings'
 import { initThemes } from '@renderer/stores/themes'
 import { OverlayRoot } from './overlay-page'
 
-document.documentElement.dataset.platform = window.kettu.platform
-document.documentElement.dataset.client = window.kettu.client
+document.documentElement.dataset.platform = window.tutti.platform
+document.documentElement.dataset.client = window.tutti.client
 
 // As the window does, the first render waits for the language, the text size and the colors.
 Promise.all([initSettings(), initThemes()])

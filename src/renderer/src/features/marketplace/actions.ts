@@ -1,4 +1,4 @@
-// What the Marketplace changes: the servers and skills Kettu keeps, in the host settings'
+// What the Marketplace changes: the servers and skills Tutti keeps, in the host settings'
 // `marketplace`, each change an edit the host applies to its own list; and the servers' keys, which
 // go to main apart from the settings. Each works on the host of the scope it is given.
 
@@ -8,8 +8,8 @@ import {
   toggleBuiltinTool,
   type BuiltinMcpFilterPatch,
   type BuiltinMcpPresetId,
-  type KettuBuiltinGroup,
-} from '@shared/kettu-builtin'
+  type TuttiBuiltinGroup,
+} from '@shared/tutti-builtin'
 import {
   MCP_RUN_DEFAULTS,
   serverName,
@@ -48,7 +48,7 @@ const t = i18n.getFixedT(null, 'marketplace')
 /** Which agents a server goes to. */
 export type AgentChoice = MarketServer['agents']
 
-/** Where a catalog server comes from: the Kettu Marketplace by its id, else the registry. */
+/** Where a catalog server comes from: the Tutti Marketplace by its id, else the registry. */
 function sourceOf(server: CatalogServer): MarketServer['source'] {
   return listingIdOf(server.id) ? 'kettu' : 'registry'
 }
@@ -66,7 +66,7 @@ export function keptServers(scope: HostScope): MarketServer[] {
 const NO_EDITS = /Unknown setting "marketplace\.(mcpEdit|skillsEdit)"/
 
 /**
- * Changes the servers Kettu keeps as an edit of the host's own list, so installs and removals
+ * Changes the servers Tutti keeps as an edit of the host's own list, so installs and removals
  * made together, here or from another device, never drop each other. A host too old to take an
  * edit gets the list written whole.
  */
@@ -84,7 +84,7 @@ export function keptSkills(scope: HostScope): MarketSkill[] {
   return scope.useSettingsStore.getState().settings.marketplace.skills
 }
 
-/** The same for the skills Kettu keeps. */
+/** The same for the skills Tutti keeps. */
 async function editSkills(scope: HostScope, edit: ListEdit<MarketSkill>): Promise<void> {
   const { update } = scope.useSettingsStore.getState()
   try {
@@ -147,7 +147,7 @@ async function storeValues(
 }
 
 /**
- * Installs a catalog server for `agents` with the values its inputs were given: Kettu keeps it,
+ * Installs a catalog server for `agents` with the values its inputs were given: Tutti keeps it,
  * then its values go to the key store. True once it is kept, even if its keys were not stored.
  */
 export async function installServer(
@@ -199,7 +199,7 @@ export async function installServer(
   }
 }
 
-/** Changes one server Kettu keeps; a failure shows as a toast. */
+/** Changes one server Tutti keeps; a failure shows as a toast. */
 export async function changeServer(
   scope: HostScope,
   id: string,
@@ -220,7 +220,7 @@ export function setServerOn(scope: HostScope, id: string, on: boolean): Promise<
   return changeServer(scope, id, (server) => ({ ...server, on }))
 }
 
-/** How Kettu runs the server; a setting back at its default is dropped. */
+/** How Tutti runs the server; a setting back at its default is dropped. */
 export function setServerRun(scope: HostScope, id: string, run: McpRun): Promise<void> {
   const kept = Object.fromEntries(
     Object.entries(run).filter(
@@ -238,7 +238,7 @@ export function setServerAgents(scope: HostScope, id: string, agents: AgentChoic
   return changeServer(scope, id, (server) => ({ ...server, agents }))
 }
 
-/** Removes a server Kettu keeps; main clears its keys with it. Throws when it could not. */
+/** Removes a server Tutti keeps; main clears its keys with it. Throws when it could not. */
 export async function uninstallServer(scope: HostScope, id: string): Promise<void> {
   const server = keptServers(scope).find((s) => s.id === id)
   if (!server) return
@@ -252,7 +252,7 @@ export function goesTo(agents: AgentChoice, agentId: AgentId): boolean {
 }
 
 /**
- * Adds a skill for `agents`: the host copies its files, then Kettu keeps it. `busyId` marks the
+ * Adds a skill for `agents`: the host copies its files, then Tutti keeps it. `busyId` marks the
  * row or listing that asked. True once it is kept.
  */
 export async function installSkill(
@@ -293,7 +293,7 @@ export async function installSkill(
   }
 }
 
-/** Changes one skill Kettu keeps; a failure shows as a toast. */
+/** Changes one skill Tutti keeps; a failure shows as a toast. */
 async function changeSkill(
   scope: HostScope,
   id: string,
@@ -316,7 +316,7 @@ export function setSkillAgents(scope: HostScope, id: string, agents: AgentChoice
   return changeSkill(scope, id, (skill) => ({ ...skill, agents }))
 }
 
-/** Removes a skill Kettu keeps. Throws when it could not. */
+/** Removes a skill Tutti keeps. Throws when it could not. */
 export async function removeSkill(scope: HostScope, id: string): Promise<void> {
   const skill = keptSkills(scope).find((s) => s.id === id)
   if (!skill) return
@@ -343,7 +343,7 @@ export async function setBuiltinSkillOn(
   }
 }
 
-/** 写入主机全局的 Kettu 内置 MCP 裁剪策略，并同步刷新 MCP 状态与内置技能视图。 */
+/** 写入主机全局的 Tutti 内置 MCP 裁剪策略，并同步刷新 MCP 状态与内置技能视图。 */
 async function saveBuiltinMcpFilter(
   scope: HostScope,
   patch: BuiltinMcpFilterPatch,
@@ -366,10 +366,10 @@ async function saveBuiltinMcpFilter(
   }
 }
 
-/** 切换 Kettu 内置 MCP 某个能力组的整组开关（自动联动关联内置技能与提示词）。 */
+/** 切换 Tutti 内置 MCP 某个能力组的整组开关（自动联动关联内置技能与提示词）。 */
 export async function setBuiltinMcpGroupOn(
   scope: HostScope,
-  group: KettuBuiltinGroup,
+  group: TuttiBuiltinGroup,
   groupToolNames: readonly string[],
   enabled: boolean,
 ): Promise<void> {
@@ -378,10 +378,10 @@ export async function setBuiltinMcpGroupOn(
   await saveBuiltinMcpFilter(scope, next, t(`builtin.groups.${group}`))
 }
 
-/** 切换 Kettu 内置 MCP 能力组内的单个工具开关（全关自动收敛为整组关闭，关组下开单工具自动转为部分开启）。 */
+/** 切换 Tutti 内置 MCP 能力组内的单个工具开关（全关自动收敛为整组关闭，关组下开单工具自动转为部分开启）。 */
 export async function setBuiltinMcpToolOn(
   scope: HostScope,
-  group: KettuBuiltinGroup,
+  group: TuttiBuiltinGroup,
   groupToolNames: readonly string[],
   toolName: string,
   enabled: boolean,
@@ -391,27 +391,27 @@ export async function setBuiltinMcpToolOn(
   await saveBuiltinMcpFilter(scope, next, toolName)
 }
 
-/** 一键应用 Kettu 内置 MCP 快捷预设（全部开启 / 精简编码 / 极简上下文）。 */
+/** 一键应用 Tutti 内置 MCP 快捷预设（全部开启 / 精简编码 / 极简上下文）。 */
 export async function applyBuiltinMcpPreset(
   scope: HostScope,
   preset: BuiltinMcpPresetId,
-  availableGroups?: ReadonlySet<KettuBuiltinGroup>,
+  availableGroups?: ReadonlySet<TuttiBuiltinGroup>,
 ): Promise<void> {
   const next = applyBuiltinPreset(preset, availableGroups)
   await saveBuiltinMcpFilter(scope, next, t(`builtin.presets.${preset}`))
 }
 
-/** 跨视图跳转至 Kettu 内置 MCP 详情页并定位到指定能力组的一次性目标。 */
-let pendingBuiltinFocusGroup: KettuBuiltinGroup | null = null
+/** 跨视图跳转至 Tutti 内置 MCP 详情页并定位到指定能力组的一次性目标。 */
+let pendingBuiltinFocusGroup: TuttiBuiltinGroup | null = null
 
-/** 从 Skills 页等入口跳转到 Kettu 内置 MCP 详情页，并自动展开高亮指定能力组。 */
-export function openBuiltinMcpGroup(group: KettuBuiltinGroup): void {
+/** 从 Skills 页等入口跳转到 Tutti 内置 MCP 详情页，并自动展开高亮指定能力组。 */
+export function openBuiltinMcpGroup(group: TuttiBuiltinGroup): void {
   pendingBuiltinFocusGroup = group
   openMarketplace({ item: KETTU_ITEM, tab: 'installed' })
 }
 
 /** 消费并清空待定位的内置能力组目标（供 BuiltinServerPage 初始状态读取）。 */
-export function takePendingBuiltinFocusGroup(): KettuBuiltinGroup | null {
+export function takePendingBuiltinFocusGroup(): TuttiBuiltinGroup | null {
   const target = pendingBuiltinFocusGroup
   pendingBuiltinFocusGroup = null
   return target
@@ -435,7 +435,7 @@ export async function reloadKeptSkill(scope: HostScope, skill: MarketSkill): Pro
   }
 }
 
-/** 将外部 Agent 目录中的技能导入到 Kettu 托管库（支持 check/replace/rename 冲突策略）。 */
+/** 将外部 Agent 目录中的技能导入到 Tutti 托管库（支持 check/replace/rename 冲突策略）。 */
 export async function importExternalSkillAction(
   scope: HostScope,
   params: {
@@ -560,7 +560,7 @@ async function failConnect(
 
 /** 当前运行环境是否为独立 Web 客户端（无本地桌面主进程）。 */
 function isWebClient(): boolean {
-  return typeof window !== 'undefined' && window.kettu?.client === 'web'
+  return typeof window !== 'undefined' && window.tutti?.client === 'web'
 }
 
 /**
@@ -737,12 +737,12 @@ export async function disconnectServer(scope: HostScope, server: MarketServer): 
   }
 }
 
-/** Reads again where what came from the Kettu Marketplace stands, after it changed. */
+/** Reads again where what came from the Tutti Marketplace stands, after it changed. */
 function communityChanged(scope: HostScope): void {
   void scope.useMarketplaceStore.getState().loadCommunityInstalled(true)
 }
 
-/** Updates a skill from the Kettu Marketplace to its listing's version, keeping its choices. */
+/** Updates a skill from the Tutti Marketplace to its listing's version, keeping its choices. */
 export async function updateCommunitySkill(scope: HostScope, kept: MarketSkill): Promise<void> {
   const listing = listingIdOf(kept.id)
   if (!listing) return
@@ -770,7 +770,7 @@ export async function updateCommunitySkill(scope: HostScope, kept: MarketSkill):
   }
 }
 
-/** Updates a server from the Kettu Marketplace to what its listing now runs, keeping its choices. */
+/** Updates a server from the Tutti Marketplace to what its listing now runs, keeping its choices. */
 export async function updateCommunityServer(
   scope: HostScope,
   kept: MarketServer,
@@ -794,7 +794,7 @@ export async function updateCommunityServer(
   }
 }
 
-/** Sends a short report on a listing to the Kettu Marketplace. Throws when it could not. */
+/** Sends a short report on a listing to the Tutti Marketplace. Throws when it could not. */
 export async function reportCommunity(
   scope: HostScope,
   id: string,

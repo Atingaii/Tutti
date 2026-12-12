@@ -158,7 +158,7 @@ describe('harness install state (#4400)', () => {
     expect(isHarnessInstalled(claudeMissing)).toBe(false)
   })
 
-  it('recognizes installed CLIs, Kettu releases, PATH binaries, and custom binary overrides', () => {
+  it('recognizes installed CLIs, Tutti releases, PATH binaries, and custom binary overrides', () => {
     const userCli = makeStatus({
       state: 'available',
       reason: null,

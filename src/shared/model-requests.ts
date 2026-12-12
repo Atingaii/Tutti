@@ -1,5 +1,5 @@
 // What the Requests pane shows: a session's exchanges with its model, read from the agent's own
-// record of the session when the pane opens. Kettu keeps none of it and logs none of it.
+// record of the session when the pane opens. Tutti keeps none of it and logs none of it.
 
 /** Where a session's requests are read from. */
 export type RequestsSource =

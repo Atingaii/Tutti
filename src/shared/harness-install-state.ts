@@ -27,7 +27,7 @@ export function hasProgram(status: Pick<AgentStatus, 'state' | 'cli'>): boolean 
 }
 
 /**
- * Ready to install but not installed: the adapter Kettu installs into its data folder, or the SDK
+ * Ready to install but not installed: the adapter Tutti installs into its data folder, or the SDK
  * while the user's own CLI is missing too.
  */
 export function awaitsPackage(status: Pick<AgentStatus, 'state' | 'package' | 'cli'>): boolean {
@@ -62,12 +62,12 @@ export function harnessReason(
     case 'node-outdated':
       return status.reason ?? olderReason(status)
   }
-  // Kettu's own package is not in its data folder yet.
+  // Tutti's own package is not in its data folder yet.
   return awaitsPackage(status) ? { kind: 'not-installed' } : null
 }
 
 /**
- * Its program, Kettu's install of it, or a custom binary override is on the machine, even one that
+ * Its program, Tutti's install of it, or a custom binary override is on the machine, even one that
  * cannot run yet, such as a CLI too old or a package waiting for Node.js. Uninstalled harnesses
  * and package-mode harnesses still awaiting installation return false.
  */

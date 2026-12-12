@@ -48,7 +48,7 @@ export interface OfficeLink extends ArtifactOfficeFile {
   /** For a CSV file. */
   csv?: CsvShape
   /**
-   * The file when it was opened or Kettu last wrote it; absent from links made before it was
+   * The file when it was opened or Tutti last wrote it; absent from links made before it was
    * kept, whose next save writes without asking.
    */
   stamp?: FileStamp
@@ -87,7 +87,7 @@ const isStamp = (value: unknown): value is FileStamp =>
   value.mtime >= 0 &&
   isTime(value.size)
 
-/** Whether the file on disk is still the one Kettu last saw; a gone file counts as changed. */
+/** Whether the file on disk is still the one Tutti last saw; a gone file counts as changed. */
 export function sameStamp(kept: FileStamp, now: FileStamp | null): boolean {
   return now !== null && now.size === kept.size && now.mtime === kept.mtime
 }
@@ -163,7 +163,7 @@ export interface ProjectFilesDeps {
   scratch(project: string): boolean
   /** Which file an artifact keeps in sync changed. */
   changed(): void
-  /** Syncing an Office file stopped on its own, since the file changed outside Kettu. */
+  /** Syncing an Office file stopped on its own, since the file changed outside Tutti. */
   syncStopped?(id: string, file: string): void
   now?: () => number
 }
@@ -248,7 +248,7 @@ export class ArtifactProjectFiles {
 
   /**
    * Writes `version` to the Office file the artifact was opened from, in that file's format, and
-   * takes on `sync` and `ask` where given. A file changed outside Kettu since it was opened or
+   * takes on `sync` and `ask` where given. A file changed outside Tutti since it was opened or
    * last written is `conflict`, and left as it is, unless `replace`. Returns the path written.
    */
   async saveBack(input: {
@@ -345,7 +345,7 @@ export class ArtifactProjectFiles {
               'warn',
               `Could not write ${id} v${version} to ${link.path}: ${(error as Error).message}`,
             )
-            // Changed outside Kettu: syncing stops, so the next save asks instead of replacing it.
+            // Changed outside Tutti: syncing stops, so the next save asks instead of replacing it.
             const now = this.data.office?.[id]
             if (error instanceof HostError && error.code === 'conflict' && now?.sync) {
               await this.setOffice(id, { ...now, sync: false, stopped: 'changed' })
@@ -417,7 +417,7 @@ export class ArtifactProjectFiles {
     if (!replace && link.stamp) {
       const now = await this.deps.stamp(project, link.path)
       if (!sameStamp(link.stamp, now)) {
-        throw new HostError('conflict', `${link.path} changed outside Kettu since it was opened`)
+        throw new HostError('conflict', `${link.path} changed outside Tutti since it was opened`)
       }
     }
     let bytes = await this.deps.office(found, link.format)

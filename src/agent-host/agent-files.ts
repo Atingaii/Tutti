@@ -45,7 +45,7 @@ export interface AgentFilesDeps {
   homeDir: string
   /**
    * The session's agent, that agent's id of it and the agent's own folder it was started in, or
-   * null for a session Kettu does not hold.
+   * null for a session Tutti does not hold.
    */
   session(
     sessionId: string,

@@ -22,7 +22,7 @@ export interface RequestsTarget {
 }
 
 export interface ModelRequestsReader {
-  /** Null when the agent keeps no record Kettu can read. */
+  /** Null when the agent keeps no record Tutti can read. */
   page(target: RequestsTarget, before: string | null): Promise<ModelRequestsPage | null>
   summary(target: RequestsTarget): Promise<ModelRequestsOverview | null>
   raw(target: RequestsTarget, raw: string, full: boolean): Promise<ModelRequestRaw>

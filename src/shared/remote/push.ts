@@ -2,7 +2,7 @@
 // hands them to Apple's push service. A device sets its push target and the notifications it wants
 // over the channel, from protocol version 4. The host seals each notification to the device's
 // X25519 key and signs it with its Ed25519 key, so only the device reads it and no other host can
-// pass for this one; it signs each request to the gateway with the same key and sends its Kettu
+// pass for this one; it signs each request to the gateway with the same key and sends its Tutti
 // access token, so the gateway knows the host and its account. The gateway sees only the target,
 // the size and the time. Imports nothing of Node.js, so any side can run it.
 //
@@ -188,7 +188,7 @@ export interface NotificationsState {
    * browser closes if it still shows them; null while it keeps none.
    */
   web?: { endpoint: string; withdrawn: string[] } | null
-  /** Whether the host is signed in to a Kettu account, which it needs to send any through APNs. */
+  /** Whether the host is signed in to a Tutti account, which it needs to send any through APNs. */
   signedIn: boolean
   /** The host's id and its Ed25519 public key in base64url, which signs what it sends. */
   host: { id: string; key: string }

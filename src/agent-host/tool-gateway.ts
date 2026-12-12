@@ -1,5 +1,5 @@
 // The short tool list for an agent that drops MCP tools past a budget of its own and cannot call a
-// dropped one, as agy 1.5.14 over ACP: a core of Kettu's tools declared as they are, and one tool
+// dropped one, as agy 1.5.14 over ACP: a core of Tutti's tools declared as they are, and one tool
 // that runs any other. agy drops the largest tools first, so the gateway is the smallest listed.
 // An agent that declares every tool it is given gets all but the tools that act only when the
 // user asks, which the same gateway runs.
@@ -7,14 +7,14 @@
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js'
 
 /**
- * How Kettu's server lists its tools to an agent: `all` for one that declares MCP tools only as
+ * How Tutti's server lists its tools to an agent: `all` for one that declares MCP tools only as
  * it needs them; `core` and the gateway to the rest for one that drops tools past a budget;
  * `tiered`, all but the tools that act only when the user asks, for one that declares every tool.
  */
 export type ToolListing = 'all' | 'core' | 'tiered'
 
 export const GATEWAY_TOOL = 'call_kettu_tool'
-/** Finds a tool by words, among Kettu's and the servers behind the gateway. */
+/** Finds a tool by words, among Tutti's and the servers behind the gateway. */
 export const FIND_TOOL = 'find_tools'
 /** The most tools a search answers with. */
 const FOUND = 20
@@ -70,7 +70,7 @@ export const STEP_CORE_TOOLS: ReadonlySet<string> = new Set([
 export const GATEWAY: Tool = {
   name: GATEWAY_TOOL,
   description:
-    'Runs a Kettu tool not in your function list; leave out arguments to read its arguments.',
+    'Runs a Tutti tool not in your function list; leave out arguments to read its arguments.',
   inputSchema: {
     type: 'object',
     properties: { tool: { type: 'string' }, arguments: { type: 'object' } },
@@ -82,7 +82,7 @@ export const GATEWAY: Tool = {
 export const GATEWAY_WITH_SERVERS: Tool = {
   ...GATEWAY,
   description:
-    'Runs a tool not in your function list, Kettu’s or an MCP server’s by server; leave out ' +
+    'Runs a tool not in your function list, Tutti’s or an MCP server’s by server; leave out ' +
     'arguments to read them.',
   inputSchema: {
     type: 'object',
@@ -98,7 +98,7 @@ export const GATEWAY_WITH_SERVERS: Tool = {
 export const FIND: Tool = {
   name: FIND_TOOL,
   description:
-    'Finds tools not in your function list by words, among Kettu’s and your MCP servers’, with ' +
+    'Finds tools not in your function list by words, among Tutti’s and your MCP servers’, with ' +
     'the server and tool to call them by with call_kettu_tool.',
   inputSchema: {
     type: 'object',
@@ -124,7 +124,7 @@ function markAgyAlwaysLoad(tool: Tool): Tool {
 /**
  * The list such an agent gets from the full one: its core tools there, and the gateway; with
  * servers behind the gateway, the gateway that names them and the search. Every returned tool is
- * marked `antigravity/alwaysLoad` so agy 1.5.26+ loads Kettu's curated core tools eagerly instead
+ * marked `antigravity/alwaysLoad` so agy 1.5.26+ loads Tutti's curated core tools eagerly instead
  * of hiding them behind `call_mcp_tool`.
  */
 export function gatewayList(tools: readonly Tool[], servers = false): Tool[] {
@@ -147,7 +147,7 @@ export function tieredList(tools: readonly Tool[], behind: (tool: Tool) => boole
     {
       ...GATEWAY,
       description:
-        `Runs these Kettu tools, which act only when the user asks and are not in your function ` +
+        `Runs these Tutti tools, which act only when the user asks and are not in your function ` +
         `list: ${held.map((tool) => tool.name).join(', ')}. Leave out arguments to read a tool's ` +
         'description and arguments first.',
     },
@@ -181,7 +181,7 @@ export function gatewayInput(input: unknown): GatewayInput {
   return { tool: o.tool, ...server, arguments: argsValue }
 }
 
-/** A tool a search can find: Kettu's own without a server, or one of a server's. */
+/** A tool a search can find: Tutti's own without a server, or one of a server's. */
 export interface Findable {
   server: string | null
   tool: Tool
@@ -192,7 +192,7 @@ function firstLine(text: string | undefined): string {
   return line.length > 160 ? `${line.slice(0, 160)}…` : line
 }
 
-/** The tools whose name or description has every word of the query, Kettu's first. */
+/** The tools whose name or description has every word of the query, Tutti's first. */
 export function findTools(query: unknown, tools: readonly Findable[]): CallToolResult {
   if (typeof query !== 'string' || query.trim() === '') {
     return { content: [{ type: 'text', text: 'query must be words to look for.' }], isError: true }
@@ -270,7 +270,7 @@ export function withTextFallback(result: CallToolResult): CallToolResult {
 /** A gateway call that names no tool the session can use, with the names it can. */
 export function unknownTool(name: string, tools: readonly Tool[]): CallToolResult {
   const names = tools.map((tool) => tool.name).filter((tool) => tool !== GATEWAY_TOOL)
-  const text = `${name} is not a Kettu tool this session can use. Its tools: ${names.join(', ')}.`
+  const text = `${name} is not a Tutti tool this session can use. Its tools: ${names.join(', ')}.`
   return { content: [{ type: 'text', text }], isError: true }
 }
 

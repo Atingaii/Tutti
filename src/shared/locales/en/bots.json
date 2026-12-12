@@ -242,7 +242,7 @@
     "leaveConfirm": "Disconnect",
     "afterTitle": "When a message comes",
     "whichChat": "Which chat",
-    "whichChatHint": "Everything from the private chat goes into this one, marked with {{channel}} on the chat strip; as when you talk in Kettu, {{name}}’s persona, memory and grants all apply",
+    "whichChatHint": "Everything from the private chat goes into this one, marked with {{channel}} on the chat strip; as when you talk in Tutti, {{name}}’s persona, memory and grants all apply",
     "privateChat": "{{channel}} private chat",
     "agentModel": "Agent and model",
     "agentModelHint": "Used when the chat opens; after that, change it in the chat’s own tray",
@@ -277,17 +277,17 @@
     "projectNone": "{{name}}’s workspace",
     "ceiling": "Level cap",
     "ceilingHint": "Highest level for this channel, bounded by what Access grants",
-    "whereFoot": "Every group’s chat keeps to this project and cap; a higher level can only be approved in Kettu.",
+    "whereFoot": "Every group’s chat keeps to this project and cap; a higher level can only be approved in Tutti.",
     "replyTitle": "How replies go back to the group",
     "recommended": "Recommended",
     "reviewFirst": "Show me first",
-    "reviewFirstHint": "The reply stays in Kettu under Needs you, and goes to the group once you send it",
+    "reviewFirstHint": "The reply stays in Tutti under Needs you, and goes to the group once you send it",
     "autoReply": "Reply on its own",
     "autoReplyHint": "Posted to the group as soon as it is done",
-    "kettuOnly": "Keep in Kettu",
+    "kettuOnly": "Keep in Tutti",
     "kettuOnlyHint": "The group only sees “Received.”; the result does not go back",
     "replyLength": "How much to write",
-    "replyLengthHint": "What does not fit is cut, saying the rest is in Kettu",
+    "replyLengthHint": "What does not fit is cut, saying the rest is in Tutti",
     "lengths": {
       "summary": "A short summary",
       "full": "In full"
@@ -377,7 +377,7 @@
       "system_directory": "Protected system directories cannot be authorized for a Bot.",
       "home_directory": "Cannot authorize the entire home directory root. Choose a specific subfolder.",
       "secret_directory": "Secret and credential directories (such as .ssh, .aws, .gnupg, Keychains) cannot be authorized.",
-      "kettu_data_directory": "Kettu internal configuration and data directories cannot be authorized.",
+      "kettu_data_directory": "Tutti internal configuration and data directories cannot be authorized.",
       "not_found": "Folder not found on the target computer.",
       "not_directory": "That path is a file, not a folder.",
       "host_offline": "The remote computer is offline and cannot verify folders right now.",
@@ -615,8 +615,8 @@
     "fromOthers": "Other Bots handing work to {{name}}",
     "outsideFoot": "Work that came from outside (group chats, webhooks, other people’s comments) is always held back and cannot be passed to any Bot.",
     "accept": "Other Bots can hand work over while you are present",
-    "acceptHint": "When you say “hand it to {{name}}” in Kettu, {{bots}} can hand it straight over and get back only that job’s result.",
-    "acceptHintAny": "When you say “hand it to {{name}}” in Kettu, other Bots can hand it straight over and get back only that job’s result.",
+    "acceptHint": "When you say “hand it to {{name}}” in Tutti, {{bots}} can hand it straight over and get back only that job’s result.",
+    "acceptHintAny": "When you say “hand it to {{name}}” in Tutti, other Bots can hand it straight over and get back only that job’s result.",
     "private": "Private",
     "privateSwitch": "Make this Bot private",
     "privateHint": "Other Bots cannot see {{name}} or hand it work; it only takes your private chats, not groups, comments or webhooks.",
@@ -705,7 +705,7 @@
     "added": "Added",
     "noProjects": "No projects on this computer yet",
     "noMatch": "Nothing matches",
-    "noSsh": "Kettu holds no SSH servers on {{home}} yet.",
+    "noSsh": "Tutti holds no SSH servers on {{home}} yet.",
     "openSsh": "Add it in Settings › SSH servers",
     "chooseFolder": "Choose a folder that isn't a project…",
     "folderComputer": "Computer",
@@ -717,7 +717,7 @@
     "addCount_other": "Add {{count}}",
     "loading": "Reading computers…",
     "removeNamed": "Remove {{name}}",
-    "sshFrom": "Listed are the servers Kettu holds on {{home}}, with their keys and fingerprints. Missing one?",
+    "sshFrom": "Listed are the servers Tutti holds on {{home}}, with their keys and fingerprints. Missing one?",
     "sshProduction": ". Risky commands on production servers still ask you every time."
   },
   "create": {
@@ -744,7 +744,7 @@
     "auto": "Automatic",
     "places": "Projects and computers",
     "ssh": "SSH servers",
-    "sshNote": "Only servers Kettu holds are listed.",
+    "sshNote": "Only servers Tutti holds are listed.",
     "footNote": "Add entries and webhooks in its Settings › Triggers & Collab once it is created",
     "cancel": "Cancel",
     "create": "Create",
@@ -810,7 +810,7 @@
     "roleFoot": "The Bot can't change its role itself; it can only propose a change in a chat, written once you confirm it.",
     "projectsAndComputers": "Projects and computers",
     "sshServers": "SSH servers",
-    "sshNote": "Only servers Kettu holds are listed. {{name}} works on them with Kettu's SSH tools, and the audit log names {{name}}.",
+    "sshNote": "Only servers Tutti holds are listed. {{name}} works on them with Tutti's SSH tools, and the audit log names {{name}}.",
     "noGrants": "Nothing granted yet",
     "noGrantsHint": "Until you add one, {{name}} asks before it touches any project.",
     "noSshGrants": "No SSH servers granted",
@@ -831,8 +831,8 @@
     "webhooks": "Webhooks",
     "webhookWhen": "When it fires: {{instruction}}",
     "webhookOpen": "Open {{name}}",
-    "webhookSignIn": "Sign in to a Kettu account or enable a self-hosted relay to use webhooks",
-    "webhookSignInHint": "Webhook calls reach this computer through Kettu's servers or your self-hosted relay (kettu-relay 0.2.0+).",
+    "webhookSignIn": "Sign in to a Tutti account or enable a self-hosted relay to use webhooks",
+    "webhookSignInHint": "Webhook calls reach this computer through Tutti's servers or your self-hosted relay (kettu-relay 0.2.0+).",
     "webhookSelfHostedRelay": "Self-hosted relay",
     "webhookRelayUpgrade": "Upgrade your self-hosted relay to use webhooks",
     "webhookRelayUpgradeHint": "Your self-hosted relay does not advertise webhook support. Upgrade kettu-relay to 0.2.0+ with HTTPS domain mode (or set KETTU_RELAY_WEBHOOKS=on).",
@@ -847,7 +847,7 @@
     "webhookLevel": "Highest level",
     "webhookLevelHint": "Highest level this webhook may run at, bounded by Access grants.",
     "webhookCallback": "Callback address",
-    "webhookCallbackHint": "When the work ends, Kettu posts the result here, signed with the secret.",
+    "webhookCallbackHint": "When the work ends, Tutti posts the result here, signed with the secret.",
     "webhookSecret": "Secret",
     "webhookRotate": "Make a new secret",
     "webhookRotateTitle": "Make a new secret for {{name}}?",
@@ -865,7 +865,7 @@
     "webhookSigning": "Sign calls with it: X-Kettu-Timestamp in Unix seconds, and X-Kettu-Signature as sha256= followed by the HMAC-SHA256 of \"<timestamp>.<body>\"; GitHub and Gitee signatures work too.",
     "webhookSigningToken": "Put it in the sender's Secret / Token field (X-Codeup-Token, X-Projex-Signature, X-Gitlab-Token, X-Gitee-Token, Authorization: Bearer, etc.), or use the ?token= address above. HMAC signatures work too.",
     "webhookSigningTokenCustom": "Send it in the {{header}} header (common platform token headers, ?token= and HMAC signatures also work).",
-    "webhookSigningNone": "Incoming calls are not checked against this secret; Kettu uses it only to sign outbound callback results if configured.",
+    "webhookSigningNone": "Incoming calls are not checked against this secret; Tutti uses it only to sign outbound callback results if configured.",
     "webhookDone": "Done",
     "webhookCancel": "Cancel",
     "webhookSave": "Save",
@@ -985,7 +985,7 @@
       "none": "Address only (no extra check)"
     },
     "webhookAuthModeDesc": {
-      "signature": "Requires Kettu timestamp HMAC, GitHub X-Hub-Signature-256, or Gitee signed headers",
+      "signature": "Requires Tutti timestamp HMAC, GitHub X-Hub-Signature-256, or Gitee signed headers",
       "token": "Accepts Yunxiao Codeup/Projex/Flow, GitLab, Gitee, Bearer, a custom header, or URL ?token= (HMAC signatures also work)",
       "none": "No signature or token check for senders without auth headers; anyone with the URL can trigger it—keep the level conservative"
     },
@@ -1019,7 +1019,7 @@
     "webhookDoneTitle": "When it ends",
     "webhookCallbackOptional": "Callback address (optional)",
     "webhookCallbackLine": "the result is posted there, signed with the same secret",
-    "webhookCallbackNone": "None · the result stays in Kettu",
+    "webhookCallbackNone": "None · the result stays in Tutti",
     "webhookCallbackChange": "Change",
     "webhookCallbackSet": "Set",
     "webhookDoneFoot": "A webhook never posts a reply anywhere. While {{home}} is offline, a call gets an error at once and nothing is queued; the caller retries.",
@@ -1055,7 +1055,7 @@
     "webhookDeleteButton": "Delete…",
     "webhookProjectOptional": "Project (optional)",
     "webhookProjectNewHint": "Without one, it works in {{name}}'s workspace.",
-    "webhookNewNote": "Calls reach {{home}} through Kettu's servers, so it must be signed in to a Kettu account."
+    "webhookNewNote": "Calls reach {{home}} through Tutti's servers, so it must be signed in to a Tutti account."
   },
   "picker": {
     "label": "Agent and model: {{agent}}, {{model}}",
@@ -1153,9 +1153,9 @@
     "groupReply": {
       "review_first": "replies shown to you first",
       "auto": "replies posted when done",
-      "kettu_only": "results kept in Kettu"
+      "kettu_only": "results kept in Tutti"
     },
-    "placeholderChannel": "Carry on in “{{title}}”… What you say here is answered only in Kettu"
+    "placeholderChannel": "Carry on in “{{title}}”… What you say here is answered only in Tutti"
   },
   "panel": {
     "tasks": "Tasks",

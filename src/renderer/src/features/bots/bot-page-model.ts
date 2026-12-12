@@ -48,7 +48,7 @@ export function useBotTargets(home: string | null): BotHostTarget[] {
   return targets
 }
 
-/** The SSH servers Kettu holds on the Bot's home host. */
+/** The SSH servers Tutti holds on the Bot's home host. */
 export function useSshServers(home: string | null): ManagedSshServer[] {
   const { snapshot, loaded, loading } = useHostSshState(home)
   useEffect(() => {

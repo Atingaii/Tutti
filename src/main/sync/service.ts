@@ -42,7 +42,7 @@ import type {
 import { computeHandoffSasCode } from '../../remote-host/sync-relay'
 import { readJsonFile, writeFileAtomic } from '../json-file'
 import type { IdentityCipher } from '../remote-identity'
-import { KettuCloudSyncBackend } from './cloud-backend'
+import { TuttiCloudSyncBackend } from './cloud-backend'
 import {
   encodeRecoveryCode,
   masterKeyFingerprint,
@@ -178,7 +178,7 @@ export interface ConfigSyncServiceDeps {
   getDeviceName: () => string
   /** 返回当前账号登录态。 */
   getAccountStatus: () => AccountStatus
-  /** 是否开启 Kettu 云服务（false 表示本地模式）。 */
+  /** 是否开启 Tutti 云服务（false 表示本地模式）。 */
   isCloudEnabled: () => boolean
   /** 获取有效 OAuth Access Token（未登录或本地模式返回 null）。 */
   getAccessToken: () => Promise<string | null>
@@ -549,7 +549,7 @@ export class ConfigSyncService {
     await this.ensureLoaded()
     const plan = resolveConfigSyncPlan(this.deps.getAccountStatus(), this.deps.isCloudEnabled())
     if (this.config.backendId === OFFICIAL_BACKEND_ID && plan === 'signedOut') {
-      throw new Error('Sign in to your Kettu account or choose a self-hosted / plugin sync backend')
+      throw new Error('Sign in to your Tutti account or choose a self-hosted / plugin sync backend')
     }
     const manager = await this.requireManager()
     const { recoveryCode, fingerprint } = await manager.initializeNewKey()
@@ -615,7 +615,7 @@ export class ConfigSyncService {
     await this.ensureLoaded()
     const accountId = this.storageAccountId()
     if (this.config.backendId === OFFICIAL_BACKEND_ID && accountId === LOCAL_ACCOUNT_FALLBACK) {
-      throw new Error('Sign in to your Kettu account before requesting a key handoff')
+      throw new Error('Sign in to your Tutti account before requesting a key handoff')
     }
     const peers = this.deps.listOnlinePeers?.() ?? []
     const chosen = targetHostId ? peers.find((p) => p.hostId === targetHostId) : peers[0]
@@ -796,7 +796,7 @@ export class ConfigSyncService {
     return this.emitChanged()
   }
 
-  /** 切换离线密文存储后端（官方 Kettu Cloud、自建 Relay 或已安装的社区同步后端插件）。 */
+  /** 切换离线密文存储后端（官方 Tutti Cloud、自建 Relay 或已安装的社区同步后端插件）。 */
   async setBackend(backendId: string): Promise<ConfigSyncState> {
     await this.ensureLoaded()
     if (backendId === OWN_RELAY_SYNC_BACKEND_ID) {
@@ -953,7 +953,7 @@ export class ConfigSyncService {
   private listAvailableBackends(): ConfigSyncBackendOption[] {
     const official: ConfigSyncBackendOption = {
       id: OFFICIAL_BACKEND_ID,
-      name: 'Kettu Cloud',
+      name: 'Tutti Cloud',
       kind: 'official',
       requiresPro: false,
     }
@@ -1050,7 +1050,7 @@ export class ConfigSyncService {
     const backend: SyncStorageBackend = this.deps.createBackend
       ? this.deps.createBackend(backendId, accountId)
       : backendId === OWN_RELAY_SYNC_BACKEND_ID && ownRelay?.supportsSync
-        ? new KettuCloudSyncBackend({
+        ? new TuttiCloudSyncBackend({
             id: OWN_RELAY_SYNC_BACKEND_ID,
             syncBaseUrl: `${ownRelay.url.replace(/\/+$/, '')}/v1/sync`,
             getAccessToken: () => ownRelay.getAccessKey(),
@@ -1059,7 +1059,7 @@ export class ConfigSyncService {
               ? { fetch: ownRelay.fetch ?? this.deps.fetch }
               : {}),
           })
-        : new KettuCloudSyncBackend({
+        : new TuttiCloudSyncBackend({
             accountUrl: this.deps.accountBaseUrl ?? ACCOUNT_URL,
             getAccessToken: () => this.deps.getAccessToken(),
             deviceId: this.deps.getDeviceId(),

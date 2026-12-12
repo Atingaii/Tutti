@@ -67,7 +67,7 @@ export function PlanLimitCard({
             data-dragging={isDragging ? '' : undefined}
             onClick={onOpen}
             className={cn(
-              'kettu-plan-card min-w-0 rounded-tile outline-none select-none',
+              'tutti-plan-card min-w-0 rounded-tile outline-none select-none',
               fullWidth && 'col-span-2',
             )}
           />
@@ -104,7 +104,7 @@ export function PlanLimitCardDetails({ card }: { card: PlanCard }) {
             </span>
           </span>
           {plan ? (
-            <span className="kettu-ctx__tier">{plan}</span>
+            <span className="tutti-ctx__tier">{plan}</span>
           ) : (
             hosts && (
               <span className="min-w-0 shrink truncate text-hint text-tertiary">{hosts}</span>
@@ -264,11 +264,11 @@ function HoverFooter({
 }) {
   const { t } = useTranslation('usage')
   return (
-    <div className="kettu-plan-hover__foot">
+    <div className="tutti-plan-hover__foot">
       {balances.map((balance) => (
-        <div key={`${balance.label}/${balance.currency}`} className="kettu-plan-hover__foot-row">
+        <div key={`${balance.label}/${balance.currency}`} className="tutti-plan-hover__foot-row">
           <span className="min-w-0 truncate">{balanceLabel(balance.label)}</span>
-          <span className="kettu-plan-hover__foot-val tabular">
+          <span className="tutti-plan-hover__foot-val tabular">
             {planBalance(
               balance.amount,
               balance.currency,
@@ -283,9 +283,9 @@ function HoverFooter({
       ))}
       {resets &&
         (resets.each && resets.each.length === 1 ? (
-          <div className="kettu-plan-hover__foot-row">
+          <div className="tutti-plan-hover__foot-row">
             <span className="min-w-0 truncate">{t('resets.count', { count: resets.count })}</span>
-            <span className="kettu-plan-hover__foot-val tabular">
+            <span className="tutti-plan-hover__foot-val tabular">
               {resets.each[0]!.until === null
                 ? t('resets.never')
                 : t('resets.until', { time: monthDayTime(resets.each[0]!.until) })}
@@ -293,10 +293,10 @@ function HoverFooter({
           </div>
         ) : (
           <div className="flex flex-col gap-0.5">
-            <div className="kettu-plan-hover__foot-row">
+            <div className="tutti-plan-hover__foot-row">
               <span className="min-w-0 truncate">{t('resets.count', { count: resets.count })}</span>
               {!resets.each && (
-                <span className="kettu-plan-hover__foot-val">{t('resets.unknown')}</span>
+                <span className="tutti-plan-hover__foot-val">{t('resets.unknown')}</span>
               )}
             </div>
             {resets.each?.map((credit) => (

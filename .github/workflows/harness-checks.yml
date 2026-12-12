@@ -1,6 +1,6 @@
 name: Harness checks
 
-# Every 6 hours, the new versions of the harnesses Kettu installs or drives that the ACP Registry
+# Every 6 hours, the new versions of the harnesses Tutti installs or drives that the ACP Registry
 # does not check, and of the harnesses' preferred interfaces: each goes as far as it can without
 # signing in, and the results are this run's harness-checks artifact, as
 # tools/harness-checks/README.md describes. Apart from pull request CI.

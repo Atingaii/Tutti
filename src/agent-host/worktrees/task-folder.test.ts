@@ -202,7 +202,7 @@ describe('multi-repository task-folder worktrees', () => {
   let worktrees: WorktreeGit
 
   beforeAll(async () => {
-    dir = await realpath(await mkdtemp(path.join(tmpdir(), 'kettu-task-folder-')))
+    dir = await realpath(await mkdtemp(path.join(tmpdir(), 'tutti-task-folder-')))
     worktrees = createWorktreeGit({
       exec,
       platform: PLATFORM,
@@ -695,7 +695,7 @@ describe('multi-repository task-folder worktrees', () => {
   })
 
   it('removeContainerSafely 遇到短暂 EBUSY 时按退避重试并在保留外部符号链接目标前提下删除容器 (#4066)', async () => {
-    const root = await mkdtemp(path.join(tmpdir(), 'kettu-container-retry-'))
+    const root = await mkdtemp(path.join(tmpdir(), 'tutti-container-retry-'))
     const outside = path.join(root, 'outside-secret.txt')
     const container = path.join(root, 'task-container')
     await writeFile(outside, 'must-keep', 'utf8')
@@ -880,7 +880,7 @@ describe('multi-repository task-folder worktrees', () => {
   })
 
   it('WorktreeManager.create 重建已删工作树时，多仓按各自最新默认分支创建，单仓 singleRepository 不卷入工作区其他子仓 (#4503)', async () => {
-    const tmp = await mkdtemp(path.join(tmpdir(), 'kettu-wt-4503-'))
+    const tmp = await mkdtemp(path.join(tmpdir(), 'tutti-wt-4503-'))
     try {
       const ws = path.join(tmp, 'ws')
       const repoA = await initRepo(path.join(ws, 'repo-a'), 'main')
@@ -954,7 +954,7 @@ describe('multi-repository task-folder worktrees', () => {
     expect(isLightweightAgentConfigDir('docs')).toBe(false)
     expect(isLightweightAgentConfigDir('node_modules')).toBe(false)
 
-    const tmp = await realpath(await mkdtemp(path.join(tmpdir(), 'kettu-agent-copy-')))
+    const tmp = await realpath(await mkdtemp(path.join(tmpdir(), 'tutti-agent-copy-')))
     try {
       const ws = path.join(tmp, 'workspace')
       const target = path.join(tmp, 'container')
@@ -1082,7 +1082,7 @@ describe('multi-repository task-folder worktrees', () => {
   })
 
   it('轻量代理配置目录超出体积/文件数/深度护栏或顶层越界软链时优雅回落 Junction 并记录诊断 (#4942)', async () => {
-    const tmp = await realpath(await mkdtemp(path.join(tmpdir(), 'kettu-agent-limits-')))
+    const tmp = await realpath(await mkdtemp(path.join(tmpdir(), 'tutti-agent-limits-')))
     try {
       // 1. 体积超限 -> 回落 Junction 且不留半拷贝目录。
       const wsBytes = path.join(tmp, 'ws-bytes')

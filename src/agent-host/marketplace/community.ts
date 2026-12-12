@@ -1,8 +1,8 @@
-// The Kettu Marketplace as the host installs from it: its public listings and the account's own
+// The Tutti Marketplace as the host installs from it: its public listings and the account's own
 // Only me ones, read through main or the daemon; a version's files, downloaded for install or preview and
 // each checked against the SHA-256 the service gave before anything is written; and the workflows,
 // written into the workflow library to wait for the user's approval. Plugin listings are left out:
-// Kettu no longer installs the harnesses' plugins.
+// Tutti no longer installs the harnesses' plugins.
 
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
@@ -165,13 +165,13 @@ export async function writeFolder(dir: string, files: readonly DownloadedFile[])
 export interface CommunityDeps {
   userDataPath: string
   log: LogFn
-  /** The host's Kettu account, while it is signed in with Kettu's services on. */
+  /** The host's Tutti account, while it is signed in with Tutti's services on. */
   account(): MarketAccount | null
   /** Makes an API call through main or the daemon; throws `MarketCallError`. */
   call<K extends MarketCall['kind']>(
     call: Extract<MarketCall, { kind: K }>,
   ): Promise<MarketResults[K]>
-  /** The listings of the skills and MCP servers the settings keep from the Kettu Marketplace. */
+  /** The listings of the skills and MCP servers the settings keep from the Tutti Marketplace. */
   kept(): string[]
   /**
    * Writes a workflow listing's file into the workflow library, unapproved, or refuses it; `updated`
@@ -245,7 +245,7 @@ function matchesQuery(item: CommunityItem, q: string): boolean {
     .includes(needle)
 }
 
-/** An MCP server's `server.json` as Kettu would install it, under the listing's own name. */
+/** An MCP server's `server.json` as Tutti would install it, under the listing's own name. */
 export function communityServer(
   listing: MarketListing,
   server: Record<string, unknown> | undefined,
@@ -667,7 +667,7 @@ export class MarketCommunityService {
     return entry
   }
 
-  /** Where each item installed from the Kettu Marketplace stands with its listing. */
+  /** Where each item installed from the Tutti Marketplace stands with its listing. */
   async installed(refresh = false): Promise<CommunityInstalled> {
     const standings: Record<string, CommunityStanding> = {}
     const ids = [...new Set(this.deps.kept())]

@@ -1,4 +1,4 @@
-// Shared domain contracts for Kettu Bots: coordinator definitions, origami/monogram/image
+// Shared domain contracts for Tutti Bots: coordinator definitions, origami/monogram/image
 // avatars, cross-computer targets, plugin-provided external channels, Routines,
 // 6-step dispatch ledger, confirmation cards and starter templates.
 
@@ -377,7 +377,7 @@ export type BotTargetAccessOutcome =
 export const BOT_GRANT_LEVELS = ['read', 'write', 'commands', 'full'] as const
 export type BotGrantLevel = (typeof BOT_GRANT_LEVELS)[number]
 
-/** How far a Bot may go on a granted Kettu-managed SSH server. */
+/** How far a Bot may go on a granted Tutti-managed SSH server. */
 export const BOT_SSH_GRANT_LEVELS = ['read', 'exec'] as const
 export type BotSshGrantLevel = (typeof BOT_SSH_GRANT_LEVELS)[number]
 
@@ -461,7 +461,7 @@ export interface BotWebhook {
   secretAt: number
 }
 
-/** What the owner sets on a webhook entry; the rest is Kettu's. */
+/** What the owner sets on a webhook entry; the rest is Tutti's. */
 export interface BotWebhookInput {
   name: string
   instruction: string
@@ -1077,7 +1077,7 @@ export function botChatLevel(
   return LEVEL_RANK[level] <= LEVEL_RANK[ceiling] ? level : ceiling
 }
 
-/** Harnesses whose every tool call Kettu answers inside a Bot's level; others ask the user. */
+/** Harnesses whose every tool call Tutti answers inside a Bot's level; others ask the user. */
 export const BOT_GATED_HARNESSES: ReadonlySet<string> = new Set(['claude-code', 'codex', 'pi'])
 
 /**
@@ -1496,7 +1496,7 @@ export interface BotGrantAsk {
   ssh?: { alias: string; level: BotSshGrantLevel }
 }
 
-/** The most characters of a reply Kettu sends back to a chat channel. */
+/** The most characters of a reply Tutti sends back to a chat channel. */
 export const BOT_CHANNEL_REPLY_CHARS = 20_000
 
 /** A group chat's reply kept for the owner to send, listed under Needs you in the Bot's tasks. */
@@ -2292,7 +2292,7 @@ export type BotRemoteCall =
       hostId: string
       sessionId: string
       text: string
-      /** Who the text comes from, so the session draws it as theirs or as Kettu's event. */
+      /** Who the text comes from, so the session draws it as theirs or as Tutti's event. */
       from?: FromSession
     }
   | { kind: 'archive_session'; hostId: string; sessionId: string }
@@ -2331,7 +2331,7 @@ export interface BotWebhookRoute {
   kind: 'official' | 'own-relay'
   /** Base HTTP/HTTPS origin without trailing slash. */
   url: string
-  /** Bearer credential for this exact target only (Kettu OAuth token for official; own-relay key for own-relay). */
+  /** Bearer credential for this exact target only (Tutti OAuth token for official; own-relay key for own-relay). */
   token: string | null
   /** Optional SPKI SHA-256 TLS pin for IP-based self-hosted relays. */
   pin?: string | null
@@ -3353,7 +3353,7 @@ export type BotExtraFolderSafetyResult =
 
 /**
  * Validates that an extra Bot folder path is absolute and does not point to a filesystem root,
- * high-risk OS/system directory, user home root, secret/credential store, or Kettu data folder.
+ * high-risk OS/system directory, user home root, secret/credential store, or Tutti data folder.
  */
 export function checkBotExtraFolderSafety(
   folderPath: string,
@@ -3412,7 +3412,7 @@ export function checkBotExtraFolderSafety(
       return {
         ok: false,
         code: 'kettu_data_directory',
-        reason: 'Cannot authorize Kettu internal configuration or data directories.',
+        reason: 'Cannot authorize Tutti internal configuration or data directories.',
       }
     }
     for (const seg of lowerSegs) {
@@ -3497,12 +3497,12 @@ export function checkBotExtraFolderSafety(
 
   const lowerSegments = segments.map((s) => normalizeSegmentKey(s, platform))
 
-  // Check Kettu internal data directory first.
+  // Check Tutti internal data directory first.
   if (lowerSegments.includes('.kettu')) {
     return {
       ok: false,
       code: 'kettu_data_directory',
-      reason: 'Cannot authorize Kettu internal configuration or data directories.',
+      reason: 'Cannot authorize Tutti internal configuration or data directories.',
     }
   }
   if (options?.userDataPath) {
@@ -3511,7 +3511,7 @@ export function checkBotExtraFolderSafety(
       return {
         ok: false,
         code: 'kettu_data_directory',
-        reason: 'Cannot authorize Kettu application data directory or its parent.',
+        reason: 'Cannot authorize Tutti application data directory or its parent.',
       }
     }
   }
@@ -4375,7 +4375,7 @@ export function buildBotMentionGuidance(
   const firstActive = targets.find((bot) => !bot.paused)
   const firstHandle = targets[0]!.handle
   const anyPaused = targets.some((bot) => bot.paused === true)
-  const body: string[] = ['The user mentioned existing Kettu Bot(s):', ...lines]
+  const body: string[] = ['The user mentioned existing Tutti Bot(s):', ...lines]
   if (mode === 'enabled') {
     if (firstActive) {
       body.push(
@@ -4412,7 +4412,7 @@ export function buildBotMentionGuidance(
     )
   } else {
     body.push(
-      '`handoff_to_bot` is unavailable in this session because Kettu MCP tools are not connected.',
+      '`handoff_to_bot` is unavailable in this session because Tutti MCP tools are not connected.',
     )
     body.push(
       'NEVER call `start_session` or `invoke_subagent` to impersonate a Bot or recreate its persona as an ordinary sub-session.',

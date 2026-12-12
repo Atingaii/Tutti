@@ -52,7 +52,7 @@ import {
 /** 受管持久化清单文件名。 */
 const REGISTRY_FILE = 'registry.json'
 
-/** 1 分钟滑动窗口内连续崩溃达到该次数后自动停用，不影响 Kettu 主体。 */
+/** 1 分钟滑动窗口内连续崩溃达到该次数后自动停用，不影响 Tutti 主体。 */
 export const NATIVE_PLUGIN_MAX_CRASHES = 3
 export const NATIVE_PLUGIN_CRASH_WINDOW_MS = 60_000
 export const NATIVE_PLUGIN_RESTART_DELAY_MS = 1_000
@@ -321,7 +321,7 @@ export interface NativeProcessGuardOptions {
  * 通用客户端原生插件子进程守护：
  * - 注入最小净化环境变量，严禁泄露用户/Agent 凭据；
  * - 校验受限 stdio JSON 行帧（单行 ≤ 1 MiB + 白名单校验）；
- * - 1 分钟内连续崩溃 3 次自动熔断停用并写明故障原因，绝不拖垮 Kettu 主体；
+ * - 1 分钟内连续崩溃 3 次自动熔断停用并写明故障原因，绝不拖垮 Tutti 主体；
  * - 停止时先发优雅退出信号，超时后再强制结束进程。
  */
 export class NativeProcessGuard {
@@ -765,7 +765,7 @@ export interface ClientNativePluginHostDeps {
   /** 当受管原生插件声明流总线能力或 `remote.stream` 权限时分配并绑定本地数据套接字。 */
   provisionDataSocket?: NativePluginDataSocketProvisioner
   route: () => DownloadRouteOptions
-  /** 用于校验签名清单与条目的 Ed25519 公钥列表；默认使用 Kettu 发布公钥。 */
+  /** 用于校验签名清单与条目的 Ed25519 公钥列表；默认使用 Tutti 发布公钥。 */
   keys?: readonly string[]
   fetcher?: NativePluginFetcher
   /** 返回指定原生插件在应用包/开发输出中的随包二进制路径（可选）。 */

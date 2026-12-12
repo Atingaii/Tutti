@@ -526,7 +526,7 @@ describe('openSessionBrowserLink', () => {
     const { join } = await import('node:path')
     const { resolveLocalBotWorkspaceFile } = await import('./bot-export')
 
-    const userData = await mkdtemp(join(tmpdir(), 'kettu-bot-save-'))
+    const userData = await mkdtemp(join(tmpdir(), 'tutti-bot-save-'))
     const botId = 'bot-aabbcc112233'
     const workspace = join(userData, 'bots', botId, 'workspace')
     const outside = join(userData, 'outside')

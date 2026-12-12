@@ -118,7 +118,7 @@ export function ComposerTray(props: TrayProps) {
       ?.focus({ preventScroll: true })
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Element | null
-      if (target && (root.current?.contains(target) || target.closest('.kettu-toasts'))) return
+      if (target && (root.current?.contains(target) || target.closest('.tutti-toasts'))) return
       // A click elsewhere leaves the focus where it lands.
       setOpen(null)
       setRestHeight(null)

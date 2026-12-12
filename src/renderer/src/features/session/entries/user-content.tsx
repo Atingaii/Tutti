@@ -93,8 +93,8 @@ const SENT_CHIP_BUTTON = `${SENT_CHIP_BOX} rounded-[7px] outline-none focus-visi
  * The text, images and references of a prompt, as the user wrote them. In the thread, its images
  * open the viewer.
  *
- * User-typed messages render verbatim with Kettu chips and explicit fenced code blocks; set
- * `markdown` only for agent-to-agent or Kettu-authored cards that intentionally carry Markdown.
+ * User-typed messages render verbatim with Tutti chips and explicit fenced code blocks; set
+ * `markdown` only for agent-to-agent or Tutti-authored cards that intentionally carry Markdown.
  */
 export function UserContentView({
   content,
@@ -128,7 +128,7 @@ export function UserContentView({
   const visibleArtifacts = hasAttachedArtifacts
     ? attachedArtifacts.filter((artifact) => !hiddenArtifacts.has(artifact.id))
     : attachedArtifacts
-  // A command of Kettu's is no name the session's agent lists, but its text starts with it.
+  // A command of Tutti's is no name the session's agent lists, but its text starts with it.
   const ran = content.some((c) => c.type === 'text' && c.command)
   const command = ran ? (/^\/(\S+)/.exec(text)?.[1] ?? null) : null
   // A terminal, tab or device shows as the chip its mention in the text is.
@@ -418,7 +418,7 @@ function ChipText({
   markdown,
 }: {
   text: string
-  /** The name of a command of Kettu's the text starts with. */
+  /** The name of a command of Tutti's the text starts with. */
   command: string | null
   sessionId?: string
   entryId?: string
@@ -732,7 +732,7 @@ function SentFileChip({
   )
 }
 
-/** A link, an attachment or content Kettu cannot show, as a labelled chip. */
+/** A link, an attachment or content Tutti cannot show, as a labelled chip. */
 export function RefChip({
   contentRef,
 }: {

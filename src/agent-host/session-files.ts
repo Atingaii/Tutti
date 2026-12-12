@@ -1,4 +1,4 @@
-// Files Kettu reads for a session's agent, such as the file an edit request would change: only in
+// Files Tutti reads for a session's agent, such as the file an edit request would change: only in
 // the folder the session works in, read as the Files pane reads one, never through a link out of
 // it.
 
@@ -10,7 +10,7 @@ import { isAbsolutePath, isInside } from './paths'
 
 export interface SessionFilesDeps {
   platform: Platform
-  /** The folder the session works in, its worktree or its project; null for one Kettu does not hold. */
+  /** The folder the session works in, its worktree or its project; null for one Tutti does not hold. */
   folder(sessionId: string): string | null
   /** Reads `relative` in `folder` as text through the checked file access. */
   read(folder: string, relative: string): Promise<FileContent>

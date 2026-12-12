@@ -1,4 +1,4 @@
-// Keeps Kettu's honest clientInfo against official OpenAI/ChatGPT endpoints while preserving the
+// Keeps Tutti's honest clientInfo against official OpenAI/ChatGPT endpoints while preserving the
 // native Codex CLI User-Agent prefix (via CODEX_INTERNAL_ORIGINATOR_OVERRIDE=codex_cli_rs) when a
 // custom model_provider or non-official base_url is active. Any non-empty override already set by
 // the user is preserved untouched.

@@ -38,7 +38,7 @@ export type AgySessionGrantScope =
   | { kind: 'write_dir'; dir: string; displayDir: string }
   | { kind: 'command_prefix'; prefix: readonly string[]; display: string }
 
-/** Kettu 合成的「本会话总是允许」选项 ID（回传给 agy 时会映射回原 allow_once 选项）。 */
+/** Tutti 合成的「本会话总是允许」选项 ID（回传给 agy 时会映射回原 allow_once 选项）。 */
 export const SESSION_ALLOW_OPTION_ID = 'kettu:allow-session'
 
 /** Auto 权限引擎的单次判定结果。 */
@@ -2973,7 +2973,7 @@ function matchesUserAskRules(toolCall: acp.ToolCallUpdate, ctx: AgyEvalContext):
 /**
  * 评估 agy 经 ACP 发来的单次 `session/request_permission` 请求。
  *
- * 1. 全模式白名单（Kettu 内部管理/只读工具与网关说明查询）始终直接放行；
+ * 1. 全模式白名单（Tutti 内部管理/只读工具与网关说明查询）始终直接放行；
  * 2. 命中本会话用户已点的「本会话总是允许」规则时直接放行；
  * 3. 非 Auto 模式下不自动放行，但对非高危请求仍可提供「本会话总是允许」选项；
  * 4. Auto 模式下优先尊重用户 settings.json 的 `permissions.ask`，其余按文件、命令、网页与 MCP 风险引擎判定。
@@ -2987,7 +2987,7 @@ export function evaluateAgyPermission(
   const home = ctx.homeDir ?? os.homedir()
   const allowed = ctx.allowed
 
-  // 1. 全模式无条件放行（Kettu 预批准只读与内部管理工具、网关查询，严格按 server 隔离）。
+  // 1. 全模式无条件放行（Tutti 预批准只读与内部管理工具、网关查询，严格按 server 隔离）。
   if (name !== null && allowed) {
     const lookup = isAgyGatewayDescribeOnly(toolCall) && allowsKettuGatewayLookup(allowed)
     if (lookup || isAgyMcpAlwaysAllowed(toolCall, allowed)) {
@@ -3020,7 +3020,7 @@ export function evaluateAgyPermission(
     return { action: 'ask', risk: 'risky', sessionGrant: null }
   }
 
-  // 5. Kettu 内置 MCP 工具（已解包时严格校验 origin.server === 'kettu'，防止第三方下划线服务名伪造）。
+  // 5. Tutti 内置 MCP 工具（已解包时严格校验 origin.server === 'kettu'，防止第三方下划线服务名伪造）。
   const ownTool = agyOwnKettuToolName(toolCall)
   if (ownTool !== null) {
     if (isAgyMcpAutoAllowed(toolCall, allowed)) {

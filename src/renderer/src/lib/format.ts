@@ -270,7 +270,7 @@ export function windowLabel(parts: WindowName): string {
   return parts.scope ? i18n.t('planWindow.scoped', { window: name, scope: parts.scope }) : name
 }
 
-/** A plan-limit window's name: Kettu's for the windows it knows, else the agent's own. */
+/** A plan-limit window's name: Tutti's for the windows it knows, else the agent's own. */
 export function limitLabel(limit: Pick<PlanLimit, 'window' | 'label'>): string {
   const parts = windowParts(limit)
   if (!parts.kind) return limit.label

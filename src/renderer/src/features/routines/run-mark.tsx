@@ -23,7 +23,7 @@ export function RunningDot({ className }: { className?: string }) {
 }
 
 /**
- * Live running indicator using Kettu's native 3x3 TurnDots (--attention) and a second-accurate
+ * Live running indicator using Tutti's native 3x3 TurnDots (--attention) and a second-accurate
  * elapsed duration pill (e.g. "Running · 1m 18s").
  */
 export function RunningBadge({

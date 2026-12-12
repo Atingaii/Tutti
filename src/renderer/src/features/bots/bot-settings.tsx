@@ -269,7 +269,7 @@ export default function BotSettings({ botId, page }: { botId: string; page: BotM
   if (!bot) {
     return (
       <div className="kbs-scroll">
-        <div className="kettu-settings__page kbm-missing">
+        <div className="tutti-settings__page kbm-missing">
           <p>{t('manage.missing')}</p>
         </div>
       </div>
@@ -282,8 +282,8 @@ export default function BotSettings({ botId, page }: { botId: string; page: BotM
     return (
       <div className="kbs-scroll">
         <BotSettingsStyles />
-        <div className="kettu-settings kbs">
-          <div className="ui-as-page ui-sg ui-ss ui-sm ui-spf kettu-settings__body kbm">
+        <div className="tutti-settings kbs">
+          <div className="ui-as-page ui-sg ui-ss ui-sm ui-spf tutti-settings__body kbm">
             {entryView.kind === 'channel' && (
               <ChannelEntryPage
                 bot={bot}
@@ -330,7 +330,7 @@ export default function BotSettings({ botId, page }: { botId: string; page: BotM
   return (
     <div ref={scrollRef} className="kbs-scroll kbs-scroll--onepage">
       <BotSettingsStyles />
-      <div className="kettu-settings kbs kbs--onepage">
+      <div className="tutti-settings kbs kbs--onepage">
         <div className="ui-as-page ui-sg ui-ss ui-sm ui-spf kbs-shell kbm">
           <aside className="kbs-toc" aria-label={t('manage.title', { name: bot.name })}>
             <button type="button" className="kbs-back kbs-toc__back" onClick={closeBotManage}>

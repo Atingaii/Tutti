@@ -1,4 +1,4 @@
-// Desktop global shortcut manager for showing or hiding the main Kettu window.
+// Desktop global shortcut manager for showing or hiding the main Tutti window.
 
 import {
   normalizeShortcut,
@@ -49,7 +49,7 @@ export function isWaylandSession(
 }
 
 /**
- * Toggles the Kettu main window:
+ * Toggles the Tutti main window:
  * - When visible and focused, hides it (`app.hide()` on macOS so focus returns to the previous app,
  *   `window.hide()` on Windows/Linux).
  * - Otherwise unhides/shows and focuses the main window via `showMainWindow()`.

@@ -311,7 +311,7 @@ export function ConnectButton({
           onOpenChange={setOpen}
           title={t('connect.title', { name: server.title })}
         >
-          <div className="kettu-sd__body">
+          <div className="tutti-sd__body">
             <ConnectPanel server={server} kept={null} onClose={() => setOpen(false)} />
           </div>
         </McpConfirmation>

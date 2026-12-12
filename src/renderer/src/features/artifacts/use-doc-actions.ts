@@ -47,7 +47,7 @@ export function useDocActions({
         renders && shown
           ? (page) => {
               const index = indexOf(page.id)
-              window.kettu.artifacts
+              window.tutti.artifacts
                 .png(
                   artifactRefOf(id),
                   shown.version,

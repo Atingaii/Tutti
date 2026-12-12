@@ -49,7 +49,7 @@ steps:
 `
 
 async function setupSuggestions() {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-suggestions-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-suggestions-'))
   dirs.push(dir)
   const libFile = emptyWorkflowsFile()
   const library = new WorkflowLibrary({

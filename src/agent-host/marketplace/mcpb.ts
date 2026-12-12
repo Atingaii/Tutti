@@ -1,6 +1,6 @@
 // MCP bundles (`.mcpb`): a zip with a manifest.json that says how to run the server inside it and
 // what the user fills in. Every entry is checked before anything is written, and one bad entry
-// refuses the whole bundle; the manifest is read only for what Kettu uses, and what it would run
+// refuses the whole bundle; the manifest is read only for what Tutti uses, and what it would run
 // is worked out without running anything.
 
 import path from 'node:path'
@@ -223,7 +223,7 @@ interface UserConfig {
   max?: number
 }
 
-/** The manifest's fields Kettu uses, each checked. */
+/** The manifest's fields Tutti uses, each checked. */
 export interface BundleManifest {
   name: string
   displayName: string | null
@@ -326,7 +326,7 @@ function userConfigOf(value: unknown): Map<string, UserConfig> {
   return out
 }
 
-/** The manifest's fields Kettu uses, or why the bundle is refused. */
+/** The manifest's fields Tutti uses, or why the bundle is refused. */
 export function readManifest(raw: Record<string, unknown>, platform: Platform): BundleManifest {
   const version = raw.manifest_version ?? raw.dxt_version
   if (typeof version !== 'string' || !MANIFEST_VERSIONS.has(version)) {
@@ -370,7 +370,7 @@ export interface PlanContext {
   home: string
   /** The bundle's file paths. */
   files: ReadonlySet<string>
-  /** The version of Kettu's own Node.js. */
+  /** The version of Tutti's own Node.js. */
   nodeVersion: string
   /** A command on the host's PATH, or null when it is not there. */
   find(command: string): Promise<string | null>
@@ -509,7 +509,7 @@ export async function planBundle(manifest: BundleManifest, ctx: PlanContext): Pr
     return made
   }
 
-  // The command: Kettu's own Node.js, a program on PATH, or a file of the bundle.
+  // The command: Tutti's own Node.js, a program on PATH, or a file of the bundle.
   const filledCommand = fill(command, 'server.mcp_config.command')
   if (filledCommand.includes('${user_config.')) {
     throw bad(t('marketBundle.variable', { variable: command, where: 'command' }))

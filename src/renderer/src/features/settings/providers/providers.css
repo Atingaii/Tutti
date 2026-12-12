@@ -67,13 +67,13 @@
   max-height: 420px;
 }
 
-.kmp-list .kettu-sd__row {
+.kmp-list .tutti-sd__row {
   min-height: 48px;
   padding: 6px 0;
 }
 
-.kmp-list .kettu-sd__label,
-.kmp-picks + .kettu-sd__label {
+.kmp-list .tutti-sd__label,
+.kmp-picks + .tutti-sd__label {
   margin-top: 4px;
 }
 
@@ -155,7 +155,7 @@
   align-items: center;
 }
 
-.kmp-money .kettu-sd__input,
+.kmp-money .tutti-sd__input,
 .kmp-money .ui-sg-input {
   width: 96px;
   text-align: right;

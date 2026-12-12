@@ -105,7 +105,7 @@ export function draftAddress(draft: SshDraft): SshAddress | null {
   }
 }
 
-/** The command that logs in as Kettu does, for the user to try in a terminal. */
+/** The command that logs in as Tutti does, for the user to try in a terminal. */
 export function sshCommand(address: SshAddress): string {
   const quote = (text: string): string =>
     /^[\w./:@%+=,-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`
@@ -215,10 +215,10 @@ export function useSshAdding({
         setRun(alias, () => ({ kind: 'failed', steps: [], reason, detail: null }))
         ended()
       }
-      window.kettu.hosts.addSsh({ target: alias }).then(
+      window.tutti.hosts.addSsh({ target: alias }).then(
         (started) => {
           if (round !== generation) {
-            if (started.kind === 'pairing') void window.kettu.hosts.closePairing(started.pairId)
+            if (started.kind === 'pairing') void window.tutti.hosts.closePairing(started.pairId)
             return
           }
           if (started.kind !== 'pairing') {
@@ -262,7 +262,7 @@ export function useSshAdding({
     const closeManual = (): void => {
       const pairId = manualPair
       manualPair = null
-      if (pairId !== null) void window.kettu.hosts.closePairing(pairId)
+      if (pairId !== null) void window.tutti.hosts.closePairing(pairId)
     }
 
     const startManual = (address: SshAddress): void => {
@@ -272,10 +272,10 @@ export function useSshAdding({
       setManual({ kind: 'working', steps: [] })
       const failed = (reason: AddHostFailure): void =>
         setManual({ kind: 'failed', steps: [], reason, detail: null })
-      window.kettu.hosts.addSsh(address).then(
+      window.tutti.hosts.addSsh(address).then(
         (started) => {
           if (attempt !== manualAttempt) {
-            if (started.kind === 'pairing') void window.kettu.hosts.closePairing(started.pairId)
+            if (started.kind === 'pairing') void window.tutti.hosts.closePairing(started.pairId)
             return
           }
           if (started.kind === 'invalid') return setManual({ kind: 'enter' })
@@ -304,7 +304,7 @@ export function useSshAdding({
         manualAttempt++
         queue.length = 0
         running = 0
-        for (const pairId of rows.keys()) void window.kettu.hosts.closePairing(pairId)
+        for (const pairId of rows.keys()) void window.tutti.hosts.closePairing(pairId)
         rows.clear()
         closeManual()
       },
@@ -315,7 +315,7 @@ export function useSshAdding({
     const round = ++readRound.current
     let result: SshConfigHosts
     try {
-      result = await window.kettu.hosts.sshConfig()
+      result = await window.tutti.hosts.sshConfig()
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
       result = { state: 'failed', reason: 'unreadable', path: '~/.ssh/config', detail }

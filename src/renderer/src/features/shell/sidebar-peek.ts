@@ -12,7 +12,7 @@ import { NARROW_WINDOW } from './narrow'
 const OPEN_DELAY = 120
 /** The time off the toggle and the sidebar before it goes, so a short slip does not close it. */
 const CLOSE_DELAY = 300
-/** The fade of a sidebar going away; the same as `.kettu-peek-out` in affect.css. */
+/** The fade of a sidebar going away; the same as `.tutti-peek-out` in affect.css. */
 const FADE = 160
 
 let openTimer: ReturnType<typeof setTimeout> | undefined

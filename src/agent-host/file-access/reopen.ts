@@ -1,4 +1,4 @@
-// One-shot persistence for pending macOS Full Disk Access requests across a Kettu reopen.
+// One-shot persistence for pending macOS Full Disk Access requests across a Tutti reopen.
 
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -18,7 +18,7 @@ export function fileAccessReopenPath(userDataPath: string): string {
   return path.join(userDataPath, FILE_ACCESS_REOPEN_FILE)
 }
 
-/** Atomically saves pending Full Disk Access items so Kettu can continue them after reopening. */
+/** Atomically saves pending Full Disk Access items so Tutti can continue them after reopening. */
 export async function saveFileAccessReopen(
   userDataPath: string,
   items: readonly FileAccessReopenItem[],

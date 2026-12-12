@@ -324,7 +324,7 @@ export function WorktreeMenu({
           <button
             type="button"
             aria-label={t('worktree.where')}
-            className="ui-as-tray-link kettu-tray-link--branch"
+            className="ui-as-tray-link tutti-tray-link--branch"
           />
         }
       >
@@ -340,7 +340,7 @@ export function WorktreeMenu({
           }
           size={13}
         />
-        <span className="kettu-tray-link__text">
+        <span className="tutti-tray-link__text">
           {worktree && multiRepo ? (
             t('worktree.newMultiTrigger', { count: selectedRepos.length })
           ) : !status ? (
@@ -1377,7 +1377,7 @@ const NOTE = 'flex h-5 min-w-0 items-center gap-1.5 px-2.75 text-xs text-seconda
 
 /**
  * Under the tray while New worktree is chosen: the base it is cut from and the branch it starts
- * on, or that Kettu names it when the message is sent.
+ * on, or that Tutti names it when the message is sent.
  */
 export function WorktreeNote({
   projectPath,

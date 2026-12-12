@@ -1,4 +1,4 @@
-// electron-updater's provider for Kettu's sources: a check reads the update file and its signature
+// electron-updater's provider for Tutti's sources: a check reads the update file and its signature
 // from each source in turn and takes the first that the release key signed; downloads resolve on
 // the source the updater says. Loaded with electron-updater, after the window shows.
 
@@ -41,7 +41,7 @@ export interface FeedDeps {
   current: string
   userAgent: string
   log: Logger
-  /** GitHub only, as chosen or because Kettu's services are off. */
+  /** GitHub only, as chosen or because Tutti's services are off. */
   choice(): SourceChoice
   /** True while running an explicit user check that inspects all sources for the newest version. */
   manual?(): boolean

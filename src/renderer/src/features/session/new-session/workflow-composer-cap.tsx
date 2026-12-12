@@ -57,7 +57,7 @@ export function WorkflowComposerCap({
           : ''
 
   return (
-    <div className="kettu-wf-cap flex h-9.5 items-center justify-between gap-2 px-2.5 text-meta text-secondary">
+    <div className="tutti-wf-cap flex h-9.5 items-center justify-between gap-2 px-2.5 text-meta text-secondary">
       <WorkflowSwitcher
         hostId={hostId}
         projectPath={projectPath}
@@ -66,7 +66,7 @@ export function WorkflowComposerCap({
         trigger={
           <button
             type="button"
-            className="kettu-wf-cap__trigger inline-flex h-6.5 min-w-0 max-w-[75%] items-center gap-1.5 rounded-[7px] px-1.5 text-meta font-medium text-primary transition-colors hover:bg-hover focus-visible:ring-[1.5px] focus-visible:ring-(--focus)"
+            className="tutti-wf-cap__trigger inline-flex h-6.5 min-w-0 max-w-[75%] items-center gap-1.5 rounded-[7px] px-1.5 text-meta font-medium text-primary transition-colors hover:bg-hover focus-visible:ring-[1.5px] focus-visible:ring-(--focus)"
           >
             <span
               className={cn(
@@ -104,7 +104,7 @@ export function WorkflowComposerCap({
           <button
             type="button"
             onClick={() => openWorkflowEditor(selection.workflowId, hostId)}
-            className="kettu-wf-cap__edit inline-flex h-6 items-center gap-1 rounded-md px-2 text-small font-medium text-tertiary transition-colors hover:bg-hover hover:text-primary"
+            className="tutti-wf-cap__edit inline-flex h-6 items-center gap-1 rounded-md px-2 text-small font-medium text-tertiary transition-colors hover:bg-hover hover:text-primary"
           >
             <Glyph icon={PencilEdit02Icon} size={11} />
             <span>{t('newSession.workflow.editSchema')}</span>
@@ -118,7 +118,7 @@ export function WorkflowComposerCap({
             clearWorkflowSelection(projectPath)
             onSelectChange?.()
           }}
-          className="kettu-wf-cap__clear grid size-6 place-items-center rounded-md text-tertiary transition-colors hover:bg-hover hover:text-primary"
+          className="tutti-wf-cap__clear grid size-6 place-items-center rounded-md text-tertiary transition-colors hover:bg-hover hover:text-primary"
         >
           <Glyph icon={Cancel01Icon} size={12} />
         </button>

@@ -165,9 +165,9 @@ export interface AgentHostDeps {
   onSshAudit?(record: SshAuditRecord): void
   /** The host asks to keep or clear a server's OAuth sign-in; main checks it against the settings. */
   onMarketOAuth?(serverId: unknown, state: unknown): void
-  /** The Kettu account the Marketplace tools publish with, which follows init at each start. */
+  /** The Tutti account the Marketplace tools publish with, which follows init at each start. */
   marketAccount(): MarketAccount | null
-  /** The active Kettu account id for artifact ownership and isolation, or null when signed out. */
+  /** The active Tutti account id for artifact ownership and isolation, or null when signed out. */
   accountId?(): string | null
   /** The window's color mode, which follows init at each start. */
   colorMode(): 'light' | 'dark'
@@ -187,7 +187,7 @@ export interface AgentHostDeps {
       | { kind: 'html'; html: string; width: number; height: number }
       | { kind: 'artifact'; artifactId: string; version: number; frame: string },
   ) => Promise<{ png: Buffer; width: number; height: number } | null>
-  /** Relaunches Kettu to apply a newly granted macOS Full Disk Access permission. */
+  /** Relaunches Tutti to apply a newly granted macOS Full Disk Access permission. */
   reopenForFileAccess?: () => boolean
   /** An agent's settings tool reads or changes the settings. */
   settingsCall?: (call: unknown) => SettingsCallAnswer
@@ -550,7 +550,7 @@ export class AgentHost {
       label: 'agent-host',
       channel: 'agent-host',
       modulePath: agentHostPath,
-      serviceName: 'Kettu Agent Host',
+      serviceName: 'Tutti Agent Host',
       initMessage: () => ({
         type: 'host:init',
         userDataPath: app.getPath('userData'),
@@ -706,13 +706,13 @@ export class AgentHost {
     this.host.post({ type: 'host:color-mode', mode })
   }
 
-  /** The Kettu account the Marketplace tools publish with, after a sign-in or a switch changed it. */
+  /** The Tutti account the Marketplace tools publish with, after a sign-in or a switch changed it. */
   pushMarketAccount(account: MarketAccount | null): void {
     this.host.post({ type: 'host:market-account', account })
   }
 
   /**
-   * The active Kettu account changed: clears main's artifact content cache immediately so the
+   * The active Tutti account changed: clears main's artifact content cache immediately so the
    * protocol cannot serve the prior account's files, then updates the agent host.
    */
   pushAccount(accountId: string | null): void {
@@ -720,7 +720,7 @@ export class AgentHost {
     this.host.post({ type: 'host:account', accountId })
   }
 
-  /** Records Kettu account ownership onto an unowned local artifact once published to Kettu. */
+  /** Records Tutti account ownership onto an unowned local artifact once published to Tutti. */
   claimArtifactOwner(id: string, accountId: string): void {
     this.contents.clear()
     this.host.post({ type: 'host:artifact-claim-owner', id, accountId })
@@ -1051,7 +1051,7 @@ export class AgentHost {
     answer: (answer: RuntimeAnswer) => void,
   ): () => void {
     const gone = (): void =>
-      answer(errorAnswer(messageHeader(message), 'failed', 'Kettu cannot answer right now.'))
+      answer(errorAnswer(messageHeader(message), 'failed', 'Tutti cannot answer right now.'))
     if (this.host.state !== 'ready') {
       gone()
       return () => {}
@@ -1570,7 +1570,7 @@ export class AgentHost {
                   code: 'unavailable',
                   status: null,
                   message: call
-                    ? 'This build reaches no Kettu Marketplace.'
+                    ? 'This build reaches no Tutti Marketplace.'
                     : 'Not a Marketplace call.',
                 },
               })
@@ -1757,7 +1757,7 @@ export class AgentHost {
         if (isRuntimeAnswer(message.answer)) deliver(message.answer)
         else {
           log.warn('The host answered a page with something that is not an answer')
-          deliver(errorAnswer({ v: 1, id: '' }, 'failed', 'Kettu could not answer.'))
+          deliver(errorAnswer({ v: 1, id: '' }, 'failed', 'Tutti could not answer.'))
         }
         break
       }
@@ -1938,7 +1938,7 @@ export class AgentHost {
     for (const resolve of this.listRequests.values()) resolve(null)
     this.listRequests.clear()
     for (const deliver of [...this.runtimeRequests.values()]) {
-      deliver(errorAnswer({ v: 1, id: '' }, 'failed', 'Kettu stopped before it answered.'))
+      deliver(errorAnswer({ v: 1, id: '' }, 'failed', 'Tutti stopped before it answered.'))
     }
     this.runtimeRequests.clear()
     this.deps.onMediaRevoke(null)

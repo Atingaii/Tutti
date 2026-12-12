@@ -78,7 +78,7 @@ function clearActivePulse(): void {
 
 function findSidebarSessionRow(sessionId: string): HTMLElement | null {
   if (typeof document === 'undefined') return null
-  const list = document.querySelector<HTMLElement>('.kettu-side-list')
+  const list = document.querySelector<HTMLElement>('.tutti-side-list')
   if (!list) return null
   const escaped =
     typeof CSS !== 'undefined' && typeof CSS.escape === 'function'

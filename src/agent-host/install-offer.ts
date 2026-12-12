@@ -31,13 +31,13 @@ export interface OfferInput {
   def: AgentDefinition
   platform: Platform
   home: string
-  /** `~/.kettu/harnesses`, where Kettu keeps the harnesses it installs. */
+  /** `~/.kettu/harnesses`, where Tutti keeps the harnesses it installs. */
   root: string
   /** The vendor's routes and the Registry's archive, as detection found them. */
   plans: readonly InstallPlan[]
   /**
-   * Kettu's own copy of the harness's npm or uvx package, as a first install takes it, and the
-   * package's own size when npm gave it; null for a harness Kettu installs no package of.
+   * Tutti's own copy of the harness's npm or uvx package, as a first install takes it, and the
+   * package's own size when npm gave it; null for a harness Tutti installs no package of.
    */
   copy: { version: string; bytes: number | null } | null
   node: NodeProbe
@@ -107,7 +107,7 @@ function uvNeed(def: AgentDefinition, uv: boolean | UvProbe): InstallNeed {
   }
 }
 
-/** Kettu's own copy of the npm or uvx package, which goes into `<root>/<harness>`. */
+/** Tutti's own copy of the npm or uvx package, which goes into `<root>/<harness>`. */
 function copyRoute(input: OfferInput): InstallRoute | null {
   const { def, copy } = input
   const { launch } = def
@@ -144,7 +144,7 @@ function copyRoute(input: OfferInput): InstallRoute | null {
   }
 }
 
-/** One of the vendor's routes, or the Registry's archive, which Kettu installs into its folder. */
+/** One of the vendor's routes, or the Registry's archive, which Tutti installs into its folder. */
 function planRoute(input: OfferInput, plan: InstallPlan): InstallRoute {
   const { def, platform } = input
   const installs = def.installs ?? {}
@@ -170,7 +170,7 @@ function planRoute(input: OfferInput, plan: InstallPlan): InstallRoute {
     npmPrefix: input.npm?.get('prefix') ?? null,
   })
   const { launch } = def
-  // The vendor's global npm install of the package Kettu's copy is, which runs on the same Node.js.
+  // The vendor's global npm install of the package Tutti's copy is, which runs on the same Node.js.
   const samePackage = launch.kind === 'package' && installs.npm === launch.package
   const details: Omit<InstallDetails, 'source' | 'needs'> = {
     what: { kind: 'command' },
@@ -206,7 +206,7 @@ function planRoute(input: OfferInput, plan: InstallPlan): InstallRoute {
   }
 }
 
-/** The ways to install the harness, the recommended first: Kettu's own copy, then the vendor's. */
+/** The ways to install the harness, the recommended first: Tutti's own copy, then the vendor's. */
 export function installOffer(input: OfferInput): InstallOffer {
   const copy = copyRoute(input)
   const { guide } = input.def.install
@@ -217,7 +217,7 @@ export function installOffer(input: OfferInput): InstallOffer {
 }
 
 /**
- * Whether a session start installs Kettu's copy of a package harness before it runs: only Claude
+ * Whether a session start installs Tutti's copy of a package harness before it runs: only Claude
  * Code's SDK, which runs the user's own `claude`, and the version wanted beside an older copy,
  * which it falls back to. A copy that is missing is installed only from the install window.
  */

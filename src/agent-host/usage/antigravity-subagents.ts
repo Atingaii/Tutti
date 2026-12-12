@@ -50,7 +50,7 @@ export interface AntigravitySubagentUsageTarget {
   parentSessionIds?: readonly string[]
   /** 明确指定要采集的子代理 `acpSessionId` 列表（例如刚结束的子代理或宿主已知子代理）。 */
   childSessionIds?: readonly string[]
-  /** Kettu 已知的项目路径（优先使用）；为 null 时尝试从子代理工作区信息兜底。 */
+  /** Tutti 已知的项目路径（优先使用）；为 null 时尝试从子代理工作区信息兜底。 */
   project: string | null
   /** 是否递归发现后代子代理（默认 `true`）。 */
   includeDescendants?: boolean
@@ -368,7 +368,7 @@ export class AntigravitySubagentUsageCollector {
     this.retryDelayMs = deps.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS
   }
 
-  /** 清空已采集签名缓存（如用户主动清空 Kettu 用量记录时调用）。 */
+  /** 清空已采集签名缓存（如用户主动清空 Tutti 用量记录时调用）。 */
   clear(): void {
     this.seen.clear()
   }

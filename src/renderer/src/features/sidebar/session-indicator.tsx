@@ -118,7 +118,7 @@ export function SessionIndicator({
  */
 export function RowBody({ children }: { children: ReactNode }) {
   return (
-    <span className="kettu-row-body flex min-w-0 flex-1 items-center gap-2 self-stretch">
+    <span className="tutti-row-body flex min-w-0 flex-1 items-center gap-2 self-stretch">
       {children}
     </span>
   )
@@ -132,7 +132,7 @@ export function RowEnd({ children, empty = false }: { children: ReactNode; empty
   return (
     <span
       data-empty={empty ? '' : undefined}
-      className="kettu-row-end ml-auto flex shrink-0 items-center justify-end gap-1.5 transition-opacity duration-(--duration-fast)"
+      className="tutti-row-end ml-auto flex shrink-0 items-center justify-end gap-1.5 transition-opacity duration-(--duration-fast)"
     >
       {children}
     </span>

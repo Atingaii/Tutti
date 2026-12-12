@@ -339,7 +339,7 @@ describe('ExternalBrowserManager + BrowserTools (Chrome AutoConnect)', () => {
     }
     expect(external.sessionState('s1').privateTabCount).toBe(2)
 
-    // Navigate creates a Kettu-owned Chrome tab and returns an AXTree snapshot without auto-opening the side panel.
+    // Navigate creates a Tutti-owned Chrome tab and returns an AXTree snapshot without auto-opening the side panel.
     const nav = await tools.call(2, 's1', 'browser_navigate', {
       url: 'https://dashboard.stripe.com/invoices',
     })
@@ -349,7 +349,7 @@ describe('ExternalBrowserManager + BrowserTools (Chrome AutoConnect)', () => {
       expect(String(nav.result.value.snapshot)).toContain('Export CSV')
     }
 
-    // Only the 1 Kettu-owned tab is visible to the agent; the 2 private tabs stay hidden.
+    // Only the 1 Tutti-owned tab is visible to the agent; the 2 private tabs stay hidden.
     const listed = await tools.call(3, 's1', 'browser_tabs', { action: 'list' })
     expect('result' in listed).toBe(true)
     if ('result' in listed) {
@@ -559,7 +559,7 @@ describe('ExternalBrowserManager + BrowserTools (Chrome AutoConnect)', () => {
   })
 
   it('uploads local files over Chrome direct (autoconnect) via DOM.setFileInputFiles after approval (#4602)', async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), 'kettu-autoconnect-upload-'))
+    const dir = await mkdtemp(path.join(tmpdir(), 'tutti-autoconnect-upload-'))
     cleanups.push(() => rm(dir, { recursive: true, force: true }))
     const localFile = path.join(dir, '合同 附件.docx')
     await writeFile(localFile, Buffer.from('docx-binary-content'))

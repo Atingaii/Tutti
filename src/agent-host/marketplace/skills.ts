@@ -1,6 +1,6 @@
 // The Marketplace's skills: the catalog of the skill repositories the app lists, each unpacked into
-// the host's data and checked again a day on; the skills Kettu keeps on the host, copied from that
-// catalog, a GitHub folder or a local one; what each agent is handed at a session's start, Kettu's
+// the host's data and checked again a day on; the skills Tutti keeps on the host, copied from that
+// catalog, a GitHub folder or a local one; what each agent is handed at a session's start, Tutti's
 // own skills with them; and the skills the agents have of their own, read only.
 
 import { createHash, randomUUID } from 'node:crypto'
@@ -54,7 +54,7 @@ import type { SkillsListResponse } from '../codex/protocol'
 import type { SessionOptions } from '../connection'
 import { HostError } from '../errors'
 import type { Env } from '../find-command'
-import { BUILTIN_SKILL_GROUP } from '@shared/kettu-builtin'
+import { BUILTIN_SKILL_GROUP } from '@shared/tutti-builtin'
 import { allKettuSkills, isSkillDisabledByGroup, type GuideFlags } from '../guide/guide'
 import { kettuSkillDirs, kettuSkillRoot, writeKettuSkills } from '../guide/skill-files'
 import { t } from '../i18n'
@@ -323,7 +323,7 @@ export function skillDirs(tarball: Tarball, under: string): string[] {
     .sort()
 }
 
-/** A skill's name and description from its SKILL.md, or why it is not a skill Kettu keeps. */
+/** A skill's name and description from its SKILL.md, or why it is not a skill Tutti keeps. */
 export function skillInfo(text: string, fallback: string): { name: string; description: string } {
   try {
     return skillFields(text, fallback)
@@ -332,7 +332,7 @@ export function skillInfo(text: string, fallback: string): { name: string; descr
   }
 }
 
-/** The skill Kettu keeps under another id with this name, which an agent would take for it. */
+/** The skill Tutti keeps under another id with this name, which an agent would take for it. */
 function sameName(kept: readonly MarketSkill[], id: string, name: string): MarketSkill | null {
   return kept.find((skill) => skill.name === name && skill.id !== id) ?? null
 }
@@ -352,7 +352,7 @@ function linkNames(
 }
 
 /**
- * OpenCode's environment with Kettu's skill folders added to `OPENCODE_CONFIG_CONTENT`, the
+ * OpenCode's environment with Tutti's skill folders added to `OPENCODE_CONFIG_CONTENT`, the
  * configuration it reads beside the user's files; the user's own value keeps what it says.
  */
 export function opencodeEnv(env: Env, roots: readonly string[], log?: LogFn): Env {
@@ -365,7 +365,7 @@ export function opencodeEnv(env: Env, roots: readonly string[], log?: LogFn): En
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error()
       config = parsed as Record<string, unknown>
     } catch {
-      log?.('warn', 'OPENCODE_CONFIG_CONTENT is not a JSON object; OpenCode gets no Kettu skills')
+      log?.('warn', 'OPENCODE_CONFIG_CONTENT is not a JSON object; OpenCode gets no Tutti skills')
       return env
     }
   }
@@ -397,16 +397,16 @@ export interface SkillsDeps {
   configFolder(agentId: AgentId): string | null
   /** Codex's own skills from the agent's app-server; null when it is not installed. */
   codexSkills(agentId: AgentId): Promise<SkillsListResponse | null>
-  /** A skill listing of the Kettu Marketplace, its current version downloaded and checked. */
+  /** A skill listing of the Tutti Marketplace, its current version downloaded and checked. */
   kettu(id: string): Promise<{ listing: MarketListing; files: DownloadedFile[] }>
   /** 查询云端社区技能的当前最新版本，用于批量更新检查；未提供时跳过社区更新检查。 */
   kettuLatestVersion?(listingId: string): Promise<string | null>
   /**
-   * The features that decide which of Kettu's own skills an agent that reaches Kettu's server is
+   * The features that decide which of Tutti's own skills an agent that reaches Tutti's server is
    * handed; without it, none.
    */
   ownSkills?(): GuideFlags
-  /** Whether Kettu's server is on for the agent, as a process of it that starts now takes it. */
+  /** Whether Tutti's server is on for the agent, as a process of it that starts now takes it. */
   kettuOn?(agentId: AgentId): boolean
   /** The catalog's repositories; the app's list when not given. */
   repositories?: readonly SkillRepositorySpec[]
@@ -434,12 +434,12 @@ export class MarketSkillsService {
   private present = new Set<string>()
   /** Each Claude Code agent's generated plugin of the Marketplace's skills. */
   private readonly plugins = new Map<AgentId, string>()
-  /** The same with Kettu's own skills, for a session that reaches Kettu's server. */
+  /** The same with Tutti's own skills, for a session that reaches Tutti's server. */
   private readonly kettuPlugins = new Map<AgentId, string>()
   /** The Claude Code agents whose plugins are written. */
   private readonly written = new Set<AgentId>()
   /**
-   * The folders of Kettu's own skills handed to agents since the host started: they may still read
+   * The folders of Tutti's own skills handed to agents since the host started: they may still read
    * them, so a sync keeps them until the next start.
    */
   private readonly handedOwn = new Set<string>()
@@ -652,7 +652,7 @@ export class MarketSkillsService {
     return existed
   }
 
-  /** Where Kettu's own skills are kept. */
+  /** Where Tutti's own skills are kept. */
   private get kettuRoot(): string {
     return path.join(
       this.root,
@@ -883,7 +883,7 @@ export class MarketSkillsService {
   }
 
   /**
-   * 将外部 Agent 目录中发现的技能（如 `~/.claude/skills`、`~/.agents/skills`）一键复制到 Kettu 托管库。
+   * 将外部 Agent 目录中发现的技能（如 `~/.claude/skills`、`~/.agents/skills`）一键复制到 Tutti 托管库。
    * 支持冲突预检（check）、覆盖已有（replace）与改名导入（rename）。
    */
   async importExternalSkill(params: {
@@ -1142,7 +1142,7 @@ export class MarketSkillsService {
 
   /**
    * Copies a skill a plugin brings onto the host, by the id the settings then keep it under;
-   * refused when another skill Kettu keeps has its name.
+   * refused when another skill Tutti keeps has its name.
    */
   async keepFiles(id: string, name: string, files: SkillFiles): Promise<void> {
     skillInfo(skillText(files), name)
@@ -1157,7 +1157,7 @@ export class MarketSkillsService {
       .map((skill) => path.join(this.store, skillFolder(skill.id)))
   }
 
-  /** Kettu's own skill roots, for an agent that reaches Kettu's server. */
+  /** Tutti's own skill roots, for an agent that reaches Tutti's server. */
   private kettuRoots(): string[] {
     const flags = this.deps.ownSkills?.()
     if (!flags) return []
@@ -1166,19 +1166,19 @@ export class MarketSkillsService {
     return [root]
   }
 
-  /** The folder of each of Kettu's own skills, for a plugin to link. */
+  /** The folder of each of Tutti's own skills, for a plugin to link. */
   private kettuDirs(flags: GuideFlags): [string, string][] {
     this.handedOwn.add(path.basename(kettuSkillRoot(this.kettuRoot, flags)))
     return [...kettuSkillDirs(this.kettuRoot, flags)]
   }
 
-  /** Whether the agent loads skill folders itself, Kettu's own skills among them. */
+  /** Whether the agent loads skill folders itself, Tutti's own skills among them. */
   loadsSkills(agentId: AgentId): boolean {
     return skillRoute(agentId) === 'folder'
   }
 
   /**
-   * The skills a session of the agent reads with Kettu's skill tools, those a workflow step names
+   * The skills a session of the agent reads with Tutti's skill tools, those a workflow step names
    * in `step` with them; null for an agent that loads skill folders itself.
    */
   sessionSkills(agentId: AgentId, step: readonly string[] = []): SessionSkill[] | null {
@@ -1207,7 +1207,7 @@ export class MarketSkillsService {
 
   /**
    * What an attach of the agent's session gets: skill folders for Codex and Pi, a plugin for
-   * Claude Code; with Kettu's own skills when `kettu`, the session reaching Kettu's server, and the skills a
+   * Claude Code; with Tutti's own skills when `kettu`, the session reaching Tutti's server, and the skills a
    * workflow step names in `step`, which its session gets whatever agent does it. Waits for a
    * sync under way, so the first sessions after a start get what it writes.
    */
@@ -1256,7 +1256,7 @@ export class MarketSkillsService {
   }
 
   /**
-   * Claude Code's plugin for a step's session: the agent's own skills, Kettu's first when `kettu`,
+   * Claude Code's plugin for a step's session: the agent's own skills, Tutti's first when `kettu`,
    * and the step's. Its folder is named by what it adds, so the step's sessions share it.
    */
   private async stepPlugin(
@@ -1297,7 +1297,7 @@ export class MarketSkillsService {
   }
 
   /**
-   * Brings the disk in line with the settings: Kettu's own skills are written for this version,
+   * Brings the disk in line with the settings: Tutti's own skills are written for this version,
    * the folders of skills that left the settings go after the grace, and each Claude Code agent's
    * plugins link the skills it gets. One sync runs at a time.
    */
@@ -1320,7 +1320,7 @@ export class MarketSkillsService {
       try {
         await writeKettuSkills(this.kettuRoot, flags, this.handedOwn)
       } catch (error) {
-        this.deps.log('warn', `Could not write Kettu's own skills: ${(error as Error).message}`)
+        this.deps.log('warn', `Could not write Tutti's own skills: ${(error as Error).message}`)
       }
     }
     try {
@@ -1364,8 +1364,8 @@ export class MarketSkillsService {
   }
 
   /**
-   * The agent's two plugins: one of the Marketplace's skills it gets, and one with Kettu's own
-   * skills first, for a session that reaches Kettu's server. Both are named `kettu`.
+   * The agent's two plugins: one of the Marketplace's skills it gets, and one with Tutti's own
+   * skills first, for a session that reaches Tutti's server. Both are named `kettu`.
    */
   private async writeClaudePlugins(agentId: AgentId): Promise<void> {
     const market: [string, string][] = []
@@ -1403,7 +1403,7 @@ export class MarketSkillsService {
       return
     }
     await mkdir(path.join(folder, '.claude-plugin'), { recursive: true })
-    const manifest = `${JSON.stringify({ name: 'kettu', description: "Kettu's skills", version: '1.0.0' }, null, 2)}\n`
+    const manifest = `${JSON.stringify({ name: 'kettu', description: "Tutti's skills", version: '1.0.0' }, null, 2)}\n`
     await writeFile(path.join(folder, '.claude-plugin', 'plugin.json'), manifest)
     const links = path.join(folder, 'skills')
     await mkdir(links, { recursive: true })
@@ -1539,7 +1539,7 @@ export class MarketSkillsService {
 
   /**
    * Writes a skill's files as `<store>/<folder of id>/<name>/`, in place of any copy before; none
-   * when another skill Kettu keeps has its name, since an agent keeps only one of the two.
+   * when another skill Tutti keeps has its name, since an agent keeps only one of the two.
    */
   private async keep(id: string, name: string, files: SkillFiles): Promise<void> {
     const other = sameName(this.deps.settings(), id, name)
@@ -2030,7 +2030,7 @@ async function readSkillFolders(
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
       if (entry.name.startsWith('.') || SKILL_IGNORED_DIRS.has(entry.name.toLowerCase())) continue
       const folder = path.join(dir, entry.name)
-      // 跳过 Kettu 受管软链同步写入外部目录的软链，防止被 Found elsewhere 重复发现。
+      // 跳过 Tutti 受管软链同步写入外部目录的软链，防止被 Found elsewhere 重复发现。
       if (entry.isSymbolicLink() && isManagedTarget && (await isManagedTarget(folder))) continue
       const file = path.join(folder, SKILL_FILE)
       const text = await readText(file)
@@ -2073,7 +2073,7 @@ async function readText(file: string): Promise<string | null> {
 
 /**
  * The skills Codex has of its own: the user's, the admin's and its plugins', without Codex's
- * built-in ones and without those `isKettus` says Kettu hands it.
+ * built-in ones and without those `isKettus` says Tutti hands it.
  */
 function codexOwnSkills(
   response: SkillsListResponse,

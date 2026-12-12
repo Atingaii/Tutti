@@ -1,5 +1,5 @@
 // Puts bringing sign-ins together for main: the worker that reads the user's browsers, the record
-// of brought sites and the cookies of Kettu's browser.
+// of brought sites and the cookies of Tutti's browser.
 
 import { join } from 'node:path'
 import { app, nativeImage } from 'electron'

@@ -22,26 +22,26 @@ async function take(call: () => Promise<AccountStatus>, what: string): Promise<v
  * Called once at bootstrap.
  */
 export async function initAccount(): Promise<void> {
-  window.kettu.account.onChanged((status) => useAccountStore.setState({ status }))
+  window.tutti.account.onChanged((status) => useAccountStore.setState({ status }))
   window.addEventListener('focus', () => void checkAccount())
   window.addEventListener('online', () => void checkAccount())
-  await take(() => window.kettu.account.status(), 'read the account')
+  await take(() => window.tutti.account.status(), 'read the account')
   await checkAccount()
 }
 
 /** Reads the account from the service again, as when Settings › Account shows. */
 export function checkAccount(): Promise<void> {
-  return take(() => window.kettu.account.check(), 'check the account')
+  return take(() => window.tutti.account.check(), 'check the account')
 }
 
 export function signIn(): Promise<void> {
-  return take(() => window.kettu.account.signIn(), 'start signing in')
+  return take(() => window.tutti.account.signIn(), 'start signing in')
 }
 
 export function cancelSignIn(): Promise<void> {
-  return take(() => window.kettu.account.cancelSignIn(), 'cancel signing in')
+  return take(() => window.tutti.account.cancelSignIn(), 'cancel signing in')
 }
 
 export function signOut(): Promise<void> {
-  return take(() => window.kettu.account.signOut(), 'sign out')
+  return take(() => window.tutti.account.signOut(), 'sign out')
 }

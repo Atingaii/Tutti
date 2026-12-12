@@ -91,7 +91,7 @@ function popLeft(x: number): string {
 }
 
 /**
- * A sheet artifact in the viewer: Kettu's formula bar on top, the grid in the sheet's own viewer
+ * A sheet artifact in the viewer: Tutti's formula bar on top, the grid in the sheet's own viewer
  * in a frame the window drives, the sheet tabs and the selection's sum under it, and the tools in
  * the dock. The frame reports the selection, where pinned cells lie, cells picked and how an edit
  * saves, and nothing it reports is more than data.

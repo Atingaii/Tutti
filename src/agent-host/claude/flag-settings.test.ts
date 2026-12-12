@@ -16,7 +16,7 @@ afterEach(async () => {
 })
 
 async function folder(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-flag-settings-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-flag-settings-'))
   dirs.push(dir)
   return path.join(dir, 'claude-settings')
 }

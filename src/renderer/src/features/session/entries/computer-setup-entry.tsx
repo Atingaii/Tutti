@@ -76,7 +76,7 @@ const PANE_ICON: Record<Exclude<ComputerSetupStep, 'enable'>, IconSvgElement> = 
   'screen-recording': ViewIcon,
 }
 
-/** Where the step's switch is: Kettu's own, or Kettu's row in the system's privacy list. */
+/** Where the step's switch is: Tutti's own, or Tutti's row in the system's privacy list. */
 function Picture({ step, waiting }: { step: ComputerSetupStep; waiting: boolean }) {
   const { t } = useTranslation('session')
   const frame =
@@ -127,7 +127,7 @@ function usePlatformNote(enabled: boolean): string | null {
   useEffect(() => {
     if (!enabled || platform !== 'linux') return
     let live = true
-    window.kettu.computer.status().then(
+    window.tutti.computer.status().then(
       (next) => live && setStatus(next),
       () => {},
     )
@@ -215,14 +215,14 @@ export const ComputerSetupEntry = memo(function ComputerSetupEntry({
     try {
       if (step === 'enable') {
         if (!isWeb && hostId !== null) {
-          await window.kettu.hosts.request(hostId, 'settings.update', {
+          await window.tutti.hosts.request(hostId, 'settings.update', {
             patch: { computerUse: { enabled: true } },
           })
         } else {
           await useSettingsStore.getState().update({ computerUse: { enabled: true } })
         }
       } else {
-        await window.kettu.computer.requestPermission(step)
+        await window.tutti.computer.requestPermission(step)
         setAsked((was) => new Set(was).add(step))
       }
     } catch (caught) {

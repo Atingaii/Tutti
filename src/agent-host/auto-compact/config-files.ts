@@ -27,7 +27,7 @@ async function readText(file: string): Promise<string> {
   }
 }
 
-// Rewriting a file Kettu cannot read would lose what the user wrote in it.
+// Rewriting a file Tutti cannot read would lose what the user wrote in it.
 function unreadable(file: string, format: ConfigFormat): Error {
   const name = format === 'json' ? 'JSON' : format === 'yaml' ? 'YAML' : 'TOML'
   return new Error(t('agentConfig.invalidFile', { file, format: name }))

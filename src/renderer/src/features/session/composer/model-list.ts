@@ -174,7 +174,7 @@ function readModel(choice: Choice, order: number): ModelRead {
   return { ...base, family: name.toLowerCase(), familyName: name, version: null, versionName: null }
 }
 
-// Families Kettu knows, each vendor's largest first.
+// Families Tutti knows, each vendor's largest first.
 const KNOWN_FAMILIES: { vendor: string; families: RegExp[] }[] = [
   { vendor: 'claude', families: [/\bfable\b/, /\bopus\b/, /\bsonnet\b/, /\bhaiku\b/] },
   { vendor: 'openai', families: [/\bastra\b/, /\bsol\b/, /\bterra\b/, /\bluna\b/] },

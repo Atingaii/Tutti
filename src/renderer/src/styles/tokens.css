@@ -81,7 +81,7 @@
   --hud-key: rgb(255 255 255 / 14%);
   --hud-key-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 18%), 0 1px 0 rgb(0 0 0 / 25%);
   --hud-countdown: rgb(91 154 255 / 42%);
-  /* The menu bar panel: F4 Kettu Ice Flat snowfield palette for customizable widgets, switches,
+  /* The menu bar panel: F4 Tutti Ice Flat snowfield palette for customizable widgets, switches,
      built-in Add drawer, live-squeeze drag ghost and tooltips. */
   --tray-sheet: #ffffff;
   --tray-hairline: rgb(20 26 51 / 8.5%);
@@ -200,7 +200,7 @@
   --bot-figure-paper-2: #efe5da;
   --bot-figure-spout: #8fb5ff;
   --bot-figure-beak: #f5b000;
-  /* Kettu's own MCP server's tile in Settings, in the fox's orange. */
+  /* Tutti's own MCP server's tile in Settings, in the fox's orange. */
   --brand-kettu-tile: linear-gradient(180deg, #ff7a3d, #e8540f);
   /* Running work, in the ink's grays: blue is kept for data and code. */
   --info: #48525f;
@@ -392,7 +392,7 @@
   /* Laid over a plan ring's track for the time already passed in its window, a step darker. */
   --ring-passed: 22%;
 
-  /* The account's avatar, a letter on a dark gradient, and the tile Kettu's mark sits on in
+  /* The account's avatar, a letter on a dark gradient, and the tile Tutti's mark sits on in
      the update card: dark in both themes, with white on them. */
   --avatar-from: #3b4552;
   --avatar-to: #1a212a;
@@ -418,7 +418,7 @@
   --code-success: #1a7f4b;
   --code-danger: #cf222e;
 
-  /* Agent marks: with the Kettu icon and the Marketplace's marks, the only brand colors in the
+  /* Agent marks: with the Tutti icon and the Marketplace's marks, the only brand colors in the
      interface. */
   --brand-claude: #d97757;
   --brand-codex-1: #b1a7ff;
@@ -761,7 +761,7 @@
   --settings-term-branch: #c79bf2;
   --settings-term-ok: #5bb98a;
 
-  /* onboarding: the first run's sky over the paper snow, the tints of its two choices (Kettu's
+  /* onboarding: the first run's sky over the paper snow, the tints of its two choices (Tutti's
      fox, self-hosted's snow), its connection lines and the shadows under its pictures. */
   --onboarding-sky-top: #e3ecf8;
   --onboarding-sky-mid: #edf2f9;
@@ -1199,7 +1199,7 @@
     --ring-tint: 24%;
     --ring-passed: 28%;
 
-    /* The account's avatar, a letter on a dark gradient, and the tile Kettu's mark sits on in
+    /* The account's avatar, a letter on a dark gradient, and the tile Tutti's mark sits on in
        the update card: dark in both themes, with white on them. */
     --avatar-from: #3b4552;
     --avatar-to: #1a212a;
@@ -1782,7 +1782,7 @@
   --ring-tint: 24%;
   --ring-passed: 28%;
 
-  /* The account's avatar, a letter on a dark gradient, and the tile Kettu's mark sits on in
+  /* The account's avatar, a letter on a dark gradient, and the tile Tutti's mark sits on in
      the update card: dark in both themes, with white on them. */
   --avatar-from: #3b4552;
   --avatar-to: #1a212a;

@@ -2,7 +2,7 @@
 //
 // In ACP v2, `session/prompt` returns `{ messageId }` as soon as the user message is inserted;
 // foreground progress, completion, stop reasons and post-insertion errors arrive asynchronously
-// via `state_update` notifications. This class bridges that state machine onto Kettu's neutral
+// via `state_update` notifications. This class bridges that state machine onto Tutti's neutral
 // `AgentConnection` contract.
 
 import { randomUUID } from 'node:crypto'
@@ -180,7 +180,7 @@ interface SessionRunState {
   state: 'idle' | 'running' | 'requires_action' | 'unknown'
   activePrompt: ActivePrompt | null
   agentTurnActive: boolean
-  /** Message IDs submitted by Kettu in the current live session, to avoid duplicate user rows. */
+  /** Message IDs submitted by Tutti in the current live session, to avoid duplicate user rows. */
   echoedUserMessages: Set<string>
   /** Commands received in `session/new` / `session/resume` before `register` ran. */
   setupCommands: SlashCommand[] | null
@@ -219,7 +219,7 @@ function v2Transport(transport: AcpTransport | AgentTransport): { stream: Stream
   return { stream: transport.stream as Stream, close: () => transport.close() }
 }
 
-/** Converts Kettu prompt blocks into ACP v2 content blocks. */
+/** Converts Tutti prompt blocks into ACP v2 content blocks. */
 function v2ContentBlocks(prompt: readonly PromptBlock[]): ContentBlock[] {
   return prompt.map((block): ContentBlock => {
     switch (block.type) {
@@ -267,7 +267,7 @@ function v2ContentBlocks(prompt: readonly PromptBlock[]): ContentBlock[] {
 }
 
 /**
- * Converts Kettu's MCP servers into ACP v2's tagged union form.
+ * Converts Tutti's MCP servers into ACP v2's tagged union form.
  * Drops legacy SSE servers (removed in v2), deduplicates names, and enforces absolute stdio paths.
  */
 export function v2McpServers(
@@ -399,7 +399,7 @@ export class AcpV2Connection implements AgentConnection {
               })
             : null
     }
-    const app = client({ name: 'Kettu' })
+    const app = client({ name: 'Tutti' })
       .onNotification(methods.client.session.update, (ctx) => {
         this.deliver(ctx.params.sessionId, ctx.params.update)
       })
@@ -703,7 +703,7 @@ export class AcpV2Connection implements AgentConnection {
     }
 
     if (this.unregistered.has(sessionId)) {
-      this.hooks.ignored(sessionId, 'update for a session Kettu closed')
+      this.hooks.ignored(sessionId, 'update for a session Tutti closed')
       return
     }
 
@@ -711,7 +711,7 @@ export class AcpV2Connection implements AgentConnection {
     for (const [id, entry] of this.pending) {
       if (now - entry.at > PENDING_TTL_MS) {
         this.pending.delete(id)
-        this.hooks.ignored(id, `${entry.updates.length} updates for a session Kettu does not have`)
+        this.hooks.ignored(id, `${entry.updates.length} updates for a session Tutti does not have`)
       }
     }
     let entry = this.pending.get(sessionId)
@@ -1027,7 +1027,7 @@ export class AcpV2Connection implements AgentConnection {
         methods.agent.initialize,
         {
           protocolVersion: PROTOCOL_VERSION,
-          info: { name: 'Kettu', title: 'Kettu', version: appVersion },
+          info: { name: 'Tutti', title: 'Tutti', version: appVersion },
           capabilities: v2ClientCapabilities(this.hooks.agentId),
         },
         signal ? { cancellationSignal: signal } : undefined,

@@ -1,6 +1,6 @@
-// Turns the Claude Agent SDK's messages into patches against Kettu's session model, the same
+// Turns the Claude Agent SDK's messages into patches against Tutti's session model, the same
 // patches and effects the ACP mapper produces. A message of a subagent goes to the subagent's
-// session, which Kettu shows as a session of its own; everything else to the session it came on.
+// session, which Tutti shows as a session of its own; everything else to the session it came on.
 
 import path from 'node:path'
 import type {
@@ -75,15 +75,15 @@ export interface Delivery {
 
 const output = (): MapperOutput => ({ patches: [], effects: [] })
 
-/** Claude Code's name for a tool of Kettu's own MCP server starts with this. */
+/** Claude Code's name for a tool of Tutti's own MCP server starts with this. */
 const KETTU_PREFIX = `mcp__${SERVICE_NAME}__`
-/** Kettu's tools whose streamed arguments show the artifact's viewers where they write. */
+/** Tutti's tools whose streamed arguments show the artifact's viewers where they write. */
 const ARTIFACT_WRITES = new Set(['update_artifact'])
 
 /** Claude Code's model name for the messages it writes itself, such as an error. */
 export const SYNTHETIC_MODEL = '<synthetic>'
 
-/** Commands Kettu's own controls replace, or that only work in Claude Code's terminal. */
+/** Commands Tutti's own controls replace, or that only work in Claude Code's terminal. */
 const UNSUPPORTED_COMMANDS: ReadonlySet<string> = new Set([
   'clear',
   'cost',
@@ -275,7 +275,7 @@ export class ClaudeMapper {
     return (parent && this.subagents.get(parent)) || this.sessionId
   }
 
-  /** What one live message adds to the sessions it belongs to; null for one Kettu does not know. */
+  /** What one live message adds to the sessions it belongs to; null for one Tutti does not know. */
   live(message: SdkMessage): Delivery[] | null {
     switch (message.type) {
       case 'stream_event':

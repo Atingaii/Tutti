@@ -1,4 +1,4 @@
-// 设置 › SSH 服务器模块统一封装的下拉选择组件，基于 Kettu 通用 Select（Portal 定位、键盘导航与深浅色主题适配）。
+// 设置 › SSH 服务器模块统一封装的下拉选择组件，基于 Tutti 通用 Select（Portal 定位、键盘导航与深浅色主题适配）。
 
 import { useMemo } from 'react'
 import {

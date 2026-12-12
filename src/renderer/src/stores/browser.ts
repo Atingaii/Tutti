@@ -258,7 +258,7 @@ export async function transferDraftBrowserToSession(
 ): Promise<boolean> {
   if (!isDraftBrowserSession(fromPanel)) return false
   try {
-    return await window.kettu.browser.transfer(fromPanel, toSessionId, projectPath)
+    return await window.tutti.browser.transfer(fromPanel, toSessionId, projectPath)
   } catch (error) {
     console.error('Could not transfer draft browser to created session', error)
     return false
@@ -330,14 +330,14 @@ export async function restorePages(sessionId: string): Promise<void> {
   const opened: string[] = []
   try {
     for (const page of saved.pages) {
-      const id = await window.kettu.browser.newTab(sessionId)
+      const id = await window.tutti.browser.newTab(sessionId)
       if (!id) break
       replaceSurfaceKey(sessionId, surfaceKey('browser', page.id), surfaceKey('browser', id))
-      await window.kettu.browser.navigate(sessionId, page.url)
+      await window.tutti.browser.navigate(sessionId, page.url)
       opened.push(id)
     }
     const selected = opened[saved.selected] ?? opened[0]
-    if (selected) await window.kettu.browser.selectTab(sessionId, selected)
+    if (selected) await window.tutti.browser.selectTab(sessionId, selected)
   } catch (error) {
     console.error('Could not reopen the pages', error)
   }
@@ -485,7 +485,7 @@ export { shouldAutoCloseBotBrowserOnState, shouldAutoOpenBotBrowserOnState }
  * panel's button gets a dot.
  */
 export function initBrowser(): void {
-  window.kettu.browser.onState((state) => {
+  window.tutti.browser.onState((state) => {
     if (isDraftBrowserSession(state.sessionId)) {
       if (!isActiveDraftBrowserPanel(state.sessionId)) {
         useBrowserStore.getState().forget(state.sessionId)
@@ -521,7 +521,7 @@ export function initBrowser(): void {
       }
     }
   })
-  window.kettu.browser.onExternalState((state) => {
+  window.tutti.browser.onExternalState((state) => {
     if (isDraftBrowserSession(state.sessionId)) {
       if (!isActiveDraftBrowserPanel(state.sessionId)) {
         useBrowserStore.getState().forget(state.sessionId)
@@ -540,7 +540,7 @@ export function initBrowser(): void {
     }
     useBrowserStore.getState().receiveExternal(state)
   })
-  window.kettu.browser.onExternalNotice((notice: ExternalBrowserNotice) => {
+  window.tutti.browser.onExternalNotice((notice: ExternalBrowserNotice) => {
     const title = notice.tabTitle || i18n.t('browser:tabs.blank')
     if (notice.kind === 'shared') {
       toast(i18n.t('browser:external.noticeShared', { title }), undefined, { tone: 'success' })
@@ -550,14 +550,14 @@ export function initBrowser(): void {
       toast(i18n.t('browser:external.noticeBotIsolated'), undefined, { tone: 'warning' })
     }
   })
-  window.kettu.browser.onAnnotated(handleBrowserAnnotatedEvent)
-  window.kettu.browser.onConsoleErrors((event) => {
+  window.tutti.browser.onAnnotated(handleBrowserAnnotatedEvent)
+  window.tutti.browser.onConsoleErrors((event) => {
     if (isDraftBrowserSession(event.sessionId) && !isActiveDraftBrowserPanel(event.sessionId)) {
       return
     }
     useBrowserStore.getState().setConsoleErrors(event.sessionId, event.tabId, event.errors)
   })
-  window.kettu.browser.onOpened(({ sessionId }) => {
+  window.tutti.browser.onOpened(({ sessionId }) => {
     const { byId } = useSessionsStore.getState()
     if (!(sessionId in byId) || sessionArchived(byId, sessionId)) return
     const ext = useBrowserStore.getState().externalBySession[sessionId]
@@ -591,7 +591,7 @@ export function initBrowser(): void {
     prevSidePane = nextSidePane
     for (const sessionId of closed) {
       if (closingTakenOverTabs.has(sessionId)) continue
-      void window.kettu.browser
+      void window.tutti.browser
         .releaseTakeover(sessionId)
         .catch((error: unknown) => console.error('Could not release browser takeover', error))
       toast(i18n.t('control:note.closed.browserPanel'), undefined, { tone: 'info' })
@@ -620,7 +620,7 @@ export function initBrowser(): void {
       useBrowserStore.getState().forget(draftId)
       clearDraftBrowserPanel(draftId)
       if (!state.loaded) {
-        void window.kettu.browser.close(draftId).catch(() => {})
+        void window.tutti.browser.close(draftId).catch(() => {})
       }
     }
     knownDrafts = new Set(activeDraftIds)
@@ -663,7 +663,7 @@ export function initBrowser(): void {
     known = active
     lastSyncedIds = [...ids]
     syncedLoaded = state.loaded
-    if (state.loaded) window.kettu.browser.setSessions([...ids])
+    if (state.loaded) window.tutti.browser.setSessions([...ids])
   }
   // Until this computer's sessions are read the store is empty, which would close every page.
   useSessionsStore.subscribe((state, prev) => {
@@ -690,7 +690,7 @@ export function initBrowser(): void {
   })
   if (useSessionsStore.getState().loaded) syncSessions()
 
-  // 向主进程同步当前聚焦会话摘要，使浏览器扩展点击「共享此标签给 Kettu」时总能精准绑定当前对话。
+  // 向主进程同步当前聚焦会话摘要，使浏览器扩展点击「共享此标签给 Tutti」时总能精准绑定当前对话。
   let lastActiveKey = '__init__'
   const resolveFocusedSession = (): ExternalActiveSession | null => {
     const view = useViewStore.getState()
@@ -744,7 +744,7 @@ export function initBrowser(): void {
       : ''
     if (!force && key === lastActiveKey) return
     lastActiveKey = key
-    window.kettu.browser.setActiveSession(next)
+    window.tutti.browser.setActiveSession(next)
   }
   useViewStore.subscribe(() => syncActiveSession())
   useSessionsStore.subscribe(() => syncActiveSession())

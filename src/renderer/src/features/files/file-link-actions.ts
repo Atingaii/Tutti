@@ -28,7 +28,7 @@ export function fileLinkActions({
 }
 
 /**
- * Decides where a left click on a file reference goes: plain clicks open Kettu's Files pane,
+ * Decides where a left click on a file reference goes: plain clicks open Tutti's Files pane,
  * Mod-clicks (Cmd on macOS, Ctrl on Windows/Linux) open the local file in its system default app,
  * and remote or web sessions always fall back to the Files pane.
  */

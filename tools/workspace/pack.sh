@@ -35,10 +35,10 @@ install -m 644 tools/usage/update-prices.mjs "$work/daemon/update-prices.mjs"
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "$work/daemon.tar.gz" -C "$work" bin daemon
 hash=$(sha256sum "$work/daemon.tar.gz" | cut -d ' ' -f1)
 install -m 644 "$work/daemon.tar.gz" "$target/workspace/daemon-$hash.tar.gz"
-key=${KETTU_WORKSPACE_SIGNING_KEY:-}
+key=${TUTTI_WORKSPACE_SIGNING_KEY:-${KETTU_WORKSPACE_SIGNING_KEY:-}}
 public=
 signing_openssl() {
-  if [ "${KETTU_WORKSPACE_SIGN_AS_ROOT:-}" = 1 ]; then
+  if [ "${TUTTI_WORKSPACE_SIGN_AS_ROOT:-${KETTU_WORKSPACE_SIGN_AS_ROOT:-}}" = 1 ]; then
     sudo -n openssl "$@"
   else
     openssl "$@"
@@ -60,5 +60,11 @@ if [ -n "$key" ]; then
   install -m 644 "$work/signature" "$target/workspace/install.sh.sig"
 fi
 install -m 644 "$work/install.sh" "$target/workspace/install.sh"
-if [ -d out/web-workspace ]; then cp -R out/web-workspace/. "$target/"; fi
+if [ -d out/web-workspace ]; then
+  # Vite can preserve private build permissions on the manifest and viewer.
+  # Normalize only the staged public tree, never the build or signing files.
+  cp -R out/web-workspace "$work/web"
+  chmod -R u=rwX,go=rX "$work/web"
+  cp -Rp "$work/web/." "$target/"
+fi
 printf '%s\n' "$target/workspace/daemon-$hash.tar.gz"

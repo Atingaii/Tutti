@@ -105,9 +105,9 @@ export function useModeControl(
     approvalWidth: 392,
     approvalHead: (
       <>
-        <span className="kettu-mode-title">{t('controls.permissionMode')}</span>
+        <span className="tutti-mode-title">{t('controls.permissionMode')}</span>
         {enabledChoices.length > 1 && (
-          <span className="kettu-menu-keys">
+          <span className="tutti-menu-keys">
             {formatShortcut('Shift')} {formatShortcut('Tab')} {t('controls.cyclesModes')}
           </span>
         )}

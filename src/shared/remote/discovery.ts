@@ -1,4 +1,4 @@
-// Pairing with a host of the same Kettu account without a code: the relay lists the account's
+// Pairing with a host of the same Tutti account without a code: the relay lists the account's
 // hosts, the device runs Noise IK with the discovery prologue to the listed key, and both sides
 // show a six-digit code built from a commit-then-reveal exchange. The device's user confirms the
 // code matches, which catches a relay that listed a key of its own; the host's owner adds the
@@ -142,7 +142,7 @@ export const MAX_ACCOUNT_COMPUTERS = 200
 export type DiscoveredHosts =
   /** `computers`: the account's other computers, absent where the account service was not read. */
   | { state: 'ok'; hosts: DiscoveredHost[]; computers?: AccountComputer[] }
-  /** No Kettu sign-in, so no relay to ask. */
+  /** No Tutti sign-in, so no relay to ask. */
   | { state: 'signed_out' }
   /** No relay answered. */
   | { state: 'unavailable' }
@@ -737,7 +737,7 @@ export interface ReverseHost {
    * as a pairing code carries it.
    */
   pin?: string
-  /** Kettu's version on it. */
+  /** Tutti's version on it. */
   version: string
 }
 

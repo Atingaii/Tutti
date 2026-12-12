@@ -142,7 +142,7 @@ function FileDeliverableRow({
         ? () => revealFolder(projectPath, inside.path)
         : () => openFile(projectPath, inside.path, null, { preview: true })
       : local
-        ? () => void window.kettu.shell.showItem(item.path)
+        ? () => void window.tutti.shell.showItem(item.path)
         : null
   const label = (
     <>

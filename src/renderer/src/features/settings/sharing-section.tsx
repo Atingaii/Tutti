@@ -1,4 +1,4 @@
-// Settings › Sharing: the Kettu account and its storage, the pages main has published and where
+// Settings › Sharing: the Tutti account and its storage, the pages main has published and where
 // each lives, and the user's own Cloudflare account.
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -67,10 +67,10 @@ export function SharingPending() {
 }
 
 /**
- * The Kettu account the host publishes to Kettu with, or Sign in; its pages and storage are read
+ * The Tutti account the host publishes to Tutti with, or Sign in; its pages and storage are read
  * again each time it shows.
  */
-export function KettuSharingAccount() {
+export function TuttiSharingAccount() {
   const { sharing, hostId } = useHostScope()
   const { t } = useTranslation('settings')
   const onHost = useHostContext()
@@ -112,7 +112,7 @@ export function KettuSharingAccount() {
   )
 }
 
-/** The switch for publishing to Kettu on its own, on the host the page shows. */
+/** The switch for publishing to Tutti on its own, on the host the page shows. */
 export function AutoPublishSwitch() {
   const { sharing } = useHostScope()
   const { t } = useTranslation('settings')
@@ -136,8 +136,8 @@ export function AutoPublishSwitch() {
   )
 }
 
-/** The Kettu account's cloud storage against its limit, as the service last said. */
-export function KettuStorage() {
+/** The Tutti account's cloud storage against its limit, as the service last said. */
+export function TuttiStorage() {
   const { sharing } = useHostScope()
   const { t } = useTranslation('settings')
   const storage = sharing.useSharingStore((s) => s.status?.kettu.storage ?? null)
@@ -469,7 +469,7 @@ export function PublishedRow({ page, title }: { page: PublishedArtifact; title?:
   const { t } = useTranslation(['settings', 'artifacts', 'common'])
   const status = sharing.useSharingStore((s) => s.status)
   const cloudOff = useCloudOffHere()
-  // Self-hosted, a page on Kettu is unpublished on kettu.sh, since nothing here reaches Kettu.
+  // Self-hosted, a page on Tutti is unpublished on kettu.sh, since nothing here reaches Tutti.
   const changeable =
     status !== null && canChange(page, status) && !(cloudOff && page.target === 'kettu')
   // Signed in or connected, but with another account than the page's.

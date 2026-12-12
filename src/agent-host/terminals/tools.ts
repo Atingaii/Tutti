@@ -1,5 +1,5 @@
-// The `terminal_*` tools on Kettu's MCP service: an agent runs a command in a terminal tab of its
-// session, where the user sees it and can take it over, then reads, types into and stops it. Kettu
+// The `terminal_*` tools on Tutti's MCP service: an agent runs a command in a terminal tab of its
+// session, where the user sees it and can take it over, then reads, types into and stops it. Tutti
 // checks every argument here, and the terminal host lets a session reach only its own terminals:
 // those its agent opened freely, those the user opened once the user allows it, which is asked here.
 
@@ -63,7 +63,7 @@ export const TERMINAL_TOOLS: Tool[] = [
     name: 'terminal_run',
     title: 'Run in a terminal',
     description:
-      "Runs a one-line command in a terminal tab beside the conversation, where the user sees it and can take it over. Use this only for dev servers, watchers, long builds, commands that may ask for a password or interactive input, or commands the user wants to watch — use your own shell tool for ordinary one-shot commands. Pass `terminalId` to reuse an existing idle terminal instead of opening another tab; otherwise Kettu reuses an idle agent terminal when possible or opens a new tab (capped per session). Close temporary terminals with `terminal_stop` (`close: true`) when done. Give a short `name` that says what it is for; without one the tab shows the command. Returns the terminal's id; read its output with terminal_read.",
+      "Runs a one-line command in a terminal tab beside the conversation, where the user sees it and can take it over. Use this only for dev servers, watchers, long builds, commands that may ask for a password or interactive input, or commands the user wants to watch — use your own shell tool for ordinary one-shot commands. Pass `terminalId` to reuse an existing idle terminal instead of opening another tab; otherwise Tutti reuses an idle agent terminal when possible or opens a new tab (capped per session). Close temporary terminals with `terminal_stop` (`close: true`) when done. Give a short `name` that says what it is for; without one the tab shows the command. Returns the terminal's id; read its output with terminal_read.",
     inputSchema: object(
       {
         command: { type: 'string', description: 'One line, run as typed.' },
@@ -159,13 +159,13 @@ const PASSWORD_TOOLS: Tool[] = TERMINAL_TOOLS.map((tool) => {
 
 /**
  * The tools that only list and read the session's terminals, which run without the agent's own
- * permission prompt: on a terminal of the user's, Kettu asks them in its own card instead.
+ * permission prompt: on a terminal of the user's, Tutti asks them in its own card instead.
  */
 export const TERMINAL_READ_TOOLS: readonly TerminalToolName[] = [
   'terminal_list',
   'terminal_read',
   'terminal_wait',
-  // Touches nothing in a terminal; a name or terminal of the user's asks them in Kettu's card.
+  // Touches nothing in a terminal; a name or terminal of the user's asks them in Tutti's card.
   'terminal_rename',
 ]
 

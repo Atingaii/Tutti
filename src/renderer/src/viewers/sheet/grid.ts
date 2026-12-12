@@ -1,5 +1,5 @@
 // The grid a workbook shows in: Univer Sheets with its own toolbar, menus, formula bar and footer
-// hidden, since the window draws Kettu's own. Loaded only when a sheet opens.
+// hidden, since the window draws Tutti's own. Loaded only when a sheet opens.
 
 import {
   CommandType,

@@ -1,4 +1,4 @@
-// Answers Kettu's request for a draft of a problem report's description as a model would: a
+// Answers Tutti's request for a draft of a problem report's description as a model would: a
 // sentence naming the agent and the error, after a wait, so the dialog
 // shows the draft being written. `/garbage` in the error answers with an empty block.
 
@@ -6,7 +6,7 @@ import type { StopReason } from '@agentclientprotocol/sdk/unstable'
 import type { Turn } from './turn.ts'
 
 export const isReportDraftPrompt = (text: string): boolean =>
-  text.startsWith('A user of Kettu, a desktop app for coding agents, is reporting a problem')
+  text.startsWith('A user of Tutti, a desktop app for coding agents, is reporting a problem')
 
 function section(text: string, tag: string): string | null {
   return new RegExp(`<${tag}>\\n([\\s\\S]*?)\\n</${tag}>`).exec(text)?.[1] ?? null
@@ -22,11 +22,11 @@ export async function reportDraft(turn: Turn): Promise<StopReason> {
   const failed = chinese
     ? agent
       ? `${agent} 会话里出了问题。`
-      : 'Kettu 里出了问题。'
+      : 'Tutti 里出了问题。'
     : agent
       ? `Something went wrong in my ${agent} session.`
-      : 'Something went wrong in Kettu.'
-  const said = !shown ? '' : chinese ? `Kettu 显示：“${shown}”。` : ` Kettu showed: "${shown}".`
+      : 'Something went wrong in Tutti.'
+  const said = !shown ? '' : chinese ? `Tutti 显示：“${shown}”。` : ` Tutti showed: "${shown}".`
   const draft = error?.includes('/garbage') ? '' : failed + said
   await turn.send({
     sessionUpdate: 'agent_message_chunk',

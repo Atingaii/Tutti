@@ -38,12 +38,12 @@ interface DesktopGenUiBridge {
 
 function getDesktopGenUiBridge(): DesktopGenUiBridge | null {
   if (typeof window === 'undefined') return null
-  return window.kettu?.genui ?? null
+  return window.tutti?.genui ?? null
 }
 
 function isDesktopClient(): boolean {
   if (typeof window === 'undefined') return false
-  return window.kettu?.client === 'desktop'
+  return window.tutti?.client === 'desktop'
 }
 
 function readHostTheme(): { mode: 'light' | 'dark'; vars: Record<string, string> } {
@@ -233,7 +233,7 @@ export interface GenUiHtmlFrameProps {
 
 /**
  * Tier-2 sandboxed HTML/SVG/Canvas micro-app iframe (`sandbox="allow-scripts"`, no same-origin,
- * offline CSP, dynamic Kettu theme variable sync, and bidirectional `window.kettuGenUi` bridge).
+ * offline CSP, dynamic Tutti theme variable sync, and bidirectional `window.kettuGenUi` bridge).
  *
  * On desktop Electron, the assembled HTML is registered with main under a per-frame isolated
  * `kettu-genui://` origin URL (never `srcDoc`) so the subframe guard stays intact and the document
@@ -344,7 +344,7 @@ export const GenUiHtmlFrame = memo(function GenUiHtmlFrame({
     )
   }, [readOnly, state, token])
 
-  // Sync Kettu theme changes live into the iframe without reloading it.
+  // Sync Tutti theme changes live into the iframe without reloading it.
   useEffect(() => {
     if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return
     const pushTheme = () => {

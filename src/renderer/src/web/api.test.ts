@@ -21,7 +21,7 @@ function stubBrowserGlobals() {
   })
   vi.stubGlobal('document', {
     visibilityState: 'visible',
-    title: 'Kettu',
+    title: 'Tutti',
     hasFocus: () => true,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),

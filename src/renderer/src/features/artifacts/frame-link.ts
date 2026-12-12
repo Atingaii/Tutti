@@ -82,7 +82,7 @@ function deliver(origin: string, message: SelectMessage): void {
 function listen(): void {
   if (listening || isWeb) return
   listening = true
-  window.kettu.artifacts.onSelected((event) => {
+  window.tutti.artifacts.onSelected((event) => {
     const message = parseSelectMessage(event.message)
     if (message) deliver(event.origin, message)
   })

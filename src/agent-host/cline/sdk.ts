@@ -1,5 +1,5 @@
-// Kettu's own types for the part of `@cline/sdk` its host process uses (0.2.0). The package is
-// never a dependency: the process loads it from the `cline` package Kettu installed.
+// Tutti's own types for the part of `@cline/sdk` its host process uses (0.2.0). The package is
+// never a dependency: the process loads it from the `cline` package Tutti installed.
 
 import type { ClineEvent } from './protocol'
 

@@ -40,7 +40,7 @@ export class PluginHost {
     const host: Host = new UtilityHost<MainToPluginHost, PluginHostToMain>({
       label: 'plugin-host',
       modulePath: pluginHostPath,
-      serviceName: 'Kettu Plugin Host',
+      serviceName: 'Tutti Plugin Host',
       initMessage: () => ({ type: 'plugin-host:init', wasmPath }),
       shutdownMessage: { type: 'plugin-host:shutdown' },
       readyType: 'plugin-host:ready',

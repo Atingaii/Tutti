@@ -34,7 +34,7 @@ import { useMenuClose } from './menu-close'
 import { useThisComputerName } from './use-account'
 import { useStarMenuItem } from '@renderer/features/github-star/use-star'
 
-const DOCS_URL = 'https://github.com/KettuAI/Kettu#readme'
+const DOCS_URL = 'https://github.com/Atingaii/Tutti#readme'
 
 /** An http(s) page in the system browser, as the app opens every outside link. */
 function openPage(url: string): void {
@@ -159,9 +159,9 @@ export function AccountMenu({ identity, close }: { identity: Identity; close: ()
     : t('account.selfHosted')
 
   return (
-    <div role="presentation" className="kettu-account">
+    <div role="presentation" className="tutti-account">
       <ProfileMenu
-        className="kettu-account__card"
+        className="tutti-account__card"
         name={
           isWorkspace
             ? web('workspace.account.title')
@@ -194,7 +194,7 @@ function MenuIcon({ icon }: { icon: Parameters<typeof Icon>[0]['icon'] }) {
 function Avatar({ identity, hidden }: { identity: Identity; hidden: boolean }) {
   if (identity.avatar && !hidden) return <img src={identity.avatar} alt="" draggable={false} />
   return (
-    <span className="kettu-account__avatar">
+    <span className="tutti-account__avatar">
       {identity.initial && !hidden ? identity.initial : <Icon icon={UserIcon} size={18} />}
     </span>
   )
@@ -294,11 +294,11 @@ function ColorMode() {
       .update({ appearance: { theme: next } })
       .catch((error: unknown) => console.warn('Could not change the theme', error))
   return (
-    <div className="kettu-theme-row">
+    <div className="tutti-theme-row">
       <span className="ui-pmc__icon">
         <MenuIcon icon={PaintBoardIcon} />
       </span>
-      <span className="kettu-theme-row__label">{t('account.theme')}</span>
+      <span className="tutti-theme-row__label">{t('account.theme')}</span>
       <SegmentedControl<Theme>
         aria-label={t('account.theme')}
         variant="tray"

@@ -69,7 +69,7 @@ const DROPS_UNKNOWN = 2
 /** The path the host takes the channel's WebSocket on. */
 export const CHANNEL_PATH = '/channel'
 
-/** `other_account`: the host is signed in to another Kettu account than the one the hello named. */
+/** `other_account`: the host is signed in to another Tutti account than the one the hello named. */
 export type LinkStop = 'removed' | 'update_client' | 'update_host' | 'other_account'
 
 /** Whether a host's closing reason stops the link for good. */
@@ -269,7 +269,7 @@ export function awaitWelcome(opened: Opened, timeoutMs: number | null): Promise<
 
 export type Answer = { welcome: Welcome; later: Later[] } | { closing: ClosingReason | null }
 
-/** `account`: the Kettu account the device is signed in to, which the host checks against its own. */
+/** `account`: the Tutti account the device is signed in to, which the host checks against its own. */
 export function hello(
   client: Hello['client'],
   device?: Hello['device'],

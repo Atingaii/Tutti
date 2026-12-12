@@ -1,21 +1,21 @@
 import { create } from 'zustand'
-import type { KettuCommand } from '@shared/agent-host'
+import type { TuttiCommand } from '@shared/agent-host'
 import { hostAt } from '@renderer/lib/host'
 
 interface KettuCommandsStore {
-  /** Each host's commands of Kettu's, by host id, '' for this computer. */
-  byHost: Record<string, KettuCommand[]>
+  /** Each host's commands of Tutti's, by host id, '' for this computer. */
+  byHost: Record<string, TuttiCommand[]>
 }
 
-const NONE: KettuCommand[] = []
+const NONE: TuttiCommand[] = []
 
-/** The commands of Kettu's that each host's plugins and its user's own folder hold. */
+/** The commands of Tutti's that each host's plugins and its user's own folder hold. */
 export const useKettuCommandsStore = create<KettuCommandsStore>()(() => ({ byHost: {} }))
 
 const keyOf = (hostId: string | null): string => hostId ?? ''
 
 /** The host's commands, null being this computer; empty until they are read. */
-export function useKettuCommands(hostId: string | null): KettuCommand[] {
+export function useKettuCommands(hostId: string | null): TuttiCommand[] {
   return useKettuCommandsStore((s) => s.byHost[keyOf(hostId)] ?? NONE)
 }
 

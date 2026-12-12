@@ -1,4 +1,4 @@
-// The last sync with a Bot's home computer while it is offline: on the Tasks head, and as Kettu's
+// The last sync with a Bot's home computer while it is offline: on the Tasks head, and as Tutti's
 // muted line at the end of the Bot's chat.
 
 import { Clock01Icon } from '@hugeicons/core-free-icons'

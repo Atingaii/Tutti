@@ -36,7 +36,7 @@ describe('findActivePort and detectDesktopBrowsers', () => {
   })
 
   it('discovers Chrome DevToolsActivePort asynchronously on macOS user data paths', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'kettu-autoconnect-'))
+    const home = await mkdtemp(join(tmpdir(), 'tutti-autoconnect-'))
     dirs.push(home)
     const chromeDir = join(home, 'Library', 'Application Support', 'Google', 'Chrome')
     await mkdir(chromeDir, { recursive: true })
@@ -65,7 +65,7 @@ describe('findActivePort and detectDesktopBrowsers', () => {
   })
 
   it('discovers Vivaldi, Chrome Beta and Chrome Canary DevToolsActivePort on macOS', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'kettu-autoconnect-vivaldi-'))
+    const home = await mkdtemp(join(tmpdir(), 'tutti-autoconnect-vivaldi-'))
     dirs.push(home)
     const vivaldiDir = join(home, 'Library', 'Application Support', 'Vivaldi')
     const betaDir = join(home, 'Library', 'Application Support', 'Google', 'Chrome Beta')
@@ -109,8 +109,8 @@ describe('findActivePort and detectDesktopBrowsers', () => {
   })
 
   it('discovers Vivaldi DevToolsActivePort on Windows and Linux', async () => {
-    const winHome = await mkdtemp(join(tmpdir(), 'kettu-autoconnect-win-'))
-    const linuxHome = await mkdtemp(join(tmpdir(), 'kettu-autoconnect-linux-'))
+    const winHome = await mkdtemp(join(tmpdir(), 'tutti-autoconnect-win-'))
+    const linuxHome = await mkdtemp(join(tmpdir(), 'tutti-autoconnect-linux-'))
     dirs.push(winHome, linuxHome)
 
     const winVivaldi = join(winHome, 'AppData', 'Local', 'Vivaldi', 'User Data')

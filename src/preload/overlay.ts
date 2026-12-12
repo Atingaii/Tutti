@@ -1,5 +1,5 @@
 // The page overlay's preload: the settings and themes it reads to look as the window does, and its
-// own channel to main, exposed as window.kettu so the shared settings, theme and language code runs
+// own channel to main, exposed as window.tutti so the shared settings, theme and language code runs
 // unchanged. Main answers these from the overlay's own contents alone.
 
 import { contextBridge, ipcRenderer } from 'electron'
@@ -51,4 +51,5 @@ const api: ControlOverlayApi = {
   },
 }
 
+contextBridge.exposeInMainWorld('tutti', api)
 contextBridge.exposeInMainWorld('kettu', api)

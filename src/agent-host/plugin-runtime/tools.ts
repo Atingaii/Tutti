@@ -1,4 +1,4 @@
-// The tools plugins give agents, on Kettu's MCP service beside its own. A tool is declared in its
+// The tools plugins give agents, on Tutti's MCP service beside its own. A tool is declared in its
 // plugin's manifest, so the list is known without loading any script; a call wakes the plugin,
 // checks the arguments against the declaration and runs the function the script exports under the
 // tool's name. A crash, a timeout or an error of the script is an error result, never a hang.
@@ -16,7 +16,7 @@ export const TOOL_RESULT_CHARS = 100_000
 export interface PluginToolsDeps {
   /** The tools of the plugins that are on, in the order the plugins were installed. */
   installed(): InstalledTool[]
-  /** The agent a session runs; null for one Kettu does not know. */
+  /** The agent a session runs; null for one Tutti does not know. */
   agentOf?(sessionId: string): AgentId | null
   client: {
     activate(pluginId: string, trigger: string): Promise<void>

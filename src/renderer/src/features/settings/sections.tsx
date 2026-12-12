@@ -468,7 +468,7 @@ function PinnedModelMenuGroup({
   )
 }
 
-/** The model Kettu's own requests ask: a small one, the session's, or one agent's pinned model. */
+/** The model Tutti's own requests ask: a small one, the session's, or one agent's pinned model. */
 export function LightModelChoice({ label }: { label: string }) {
   const { t } = useTranslation('settings')
   const { hostId, options, firstReads, agents, hiddenAgents, hiddenAgentsList, load } =
@@ -1548,7 +1548,7 @@ export function WorktreeLocation() {
     setPickError(null)
     try {
       let path: string | null
-      if (hostId === null && !isWeb) path = await window.kettu.dialogs.openProject()
+      if (hostId === null && !isWeb) path = await window.tutti.dialogs.openProject()
       else {
         path = await askHostPath({
           purpose: 'worktreeRoot',
@@ -1739,7 +1739,7 @@ export function TestNotification() {
     setUnsupported(false)
     setError(null)
     try {
-      const shown = await window.kettu.notifications.test()
+      const shown = await window.tutti.notifications.test()
       setUnsupported(!shown)
       if (shown) {
         setSent(true)
@@ -2188,7 +2188,7 @@ export function ScratchRootLocation({ text }: { text: ReactNode }) {
     setPickError(null)
     try {
       if (hostId === null && !isWeb) {
-        const chosen = await window.kettu.dialogs.chooseScratchRoot(root ?? null)
+        const chosen = await window.tutti.dialogs.chooseScratchRoot(root ?? null)
         if (chosen) apply({ general: { scratchRoot: chosen } })
       } else {
         await askHostPath({
@@ -2275,7 +2275,7 @@ export function ClearBrowsingData() {
     setBusy(true)
     setError(null)
     try {
-      await window.kettu.browser.clearData()
+      await window.tutti.browser.clearData()
       // The brought sites went with the cookies.
       loadBrought()
       toast(t('browser.clearData.cleared'))

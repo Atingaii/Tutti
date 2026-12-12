@@ -24,7 +24,7 @@ export function RemoteOfferCard({ offer }: { offer: RemoteOffer }) {
   const name = offer.name || t(`remoteOffer.kind.${offer.kind}`)
   const text = t('remoteOffer.text', { name })
   const answer = (turnOn: boolean) =>
-    window.kettu.remote
+    window.tutti.remote
       .answerOffer(offer.clientId, turnOn)
       .then(() => {
         if (turnOn) openSettings('remote')

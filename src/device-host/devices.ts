@@ -86,7 +86,7 @@ interface Live {
 
 export interface DeviceManagerDeps {
   platform: Platform
-  /** Kettu's data folder, where the sessions' devices are kept across restarts of the host. */
+  /** Tutti's data folder, where the sessions' devices are kept across restarts of the host. */
   dataDir: string | null
   env: () => Promise<Env>
   resourcesPath: string | null

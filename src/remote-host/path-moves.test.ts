@@ -38,7 +38,7 @@ afterEach(async () => {
 })
 
 function tempDir(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-path-moves-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-path-moves-'))
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }

@@ -473,7 +473,7 @@ export class MarketKeys {
       // Version 1 kept its contents under `values`.
       const stored = isRecord(raw) ? (version === 1 ? raw.values : raw.contents) : undefined
       if (typeof version === 'number' && version > VERSION) {
-        log.warn(`${file} comes from a newer version of Kettu; its keys are not used`)
+        log.warn(`${file} comes from a newer version of Tutti; its keys are not used`)
         readOnly = 'newer'
       } else if (
         !isRecord(raw) ||

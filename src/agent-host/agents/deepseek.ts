@@ -2,7 +2,7 @@ import type { AgentDefinition } from '../catalog'
 import { CONFIG_VARIABLES } from '@shared/settings'
 
 // DeepSeek Harness runs through its own SDK interface, `dsh --profile sdk`, one process per
-// session. Its wire has no version to negotiate and changes between releases, so Kettu installs
+// session. Its wire has no version to negotiate and changes between releases, so Tutti installs
 // `@deepseek-ai/dsh` from npm and an update stays within the minor version the mapping is written
 // for. The registry does not list it.
 export const DEEPSEEK: AgentDefinition = {
@@ -23,6 +23,6 @@ export const DEEPSEEK: AgentDefinition = {
     url: 'https://github.com/deepseek-ai/deepseek-harness',
     guide: 'https://github.com/deepseek-ai/deepseek-harness#run',
   },
-  // Its docs list `npx` and a desktop app, no global install, so only Kettu's copy is offered.
+  // Its docs list `npx` and a desktop app, no global install, so only Tutti's copy is offered.
   configVariable: CONFIG_VARIABLES.deepseek,
 }

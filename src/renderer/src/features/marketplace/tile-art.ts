@@ -1,5 +1,5 @@
-// What a Marketplace item's tile shows, in order: a Kettu plugin's own icon; a bundled brand mark;
-// the icon of the site a remote MCP server connects to; a glyph and color Kettu gives the items it
+// What a Marketplace item's tile shows, in order: a Tutti plugin's own icon; a bundled brand mark;
+// the icon of the site a remote MCP server connects to; a glyph and color Tutti gives the items it
 // knows; a plugin's category glyph on its harness's color; else its kind's glyph and color.
 
 import {
@@ -68,7 +68,7 @@ export type TileSubject =
   | { kind: 'skill'; name: string }
   | { kind: 'workflow'; id: string; source: WireWorkflowEntry['source'] }
   | {
-      // A Kettu plugin: the icon its package carries, else a glyph on a color its name picks.
+      // A Tutti plugin: the icon its package carries, else a glyph on a color its name picks.
       kind: 'kettu-plugin'
       name: string
       /** False for a plugin anyone may publish, whose name earns it no maker's mark. */
@@ -128,7 +128,7 @@ export const workflowSubject = (workflow: {
 })
 
 /**
- * A listing's tile: a plugin's own icon, else its kind's glyph, and a maker's mark only for Kettu's
+ * A listing's tile: a plugin's own icon, else its kind's glyph, and a maker's mark only for Tutti's
  * own publisher, since anyone else may take a name.
  */
 export function communitySubject(
@@ -245,7 +245,7 @@ function categoryGlyph(category: string | null): IconSvgElement {
   return CATEGORIES.find(([pattern]) => pattern.test(words))?.[1] ?? PuzzleIcon
 }
 
-// The colors a Kettu plugin's tile picks from by its name, the draft's mix of warm and cool.
+// The colors a Tutti plugin's tile picks from by its name, the draft's mix of warm and cool.
 const KETTU_PLUGIN_COLORS = [
   'var(--tile-violet)',
   'var(--tile-sky)',

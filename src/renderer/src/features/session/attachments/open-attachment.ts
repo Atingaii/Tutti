@@ -37,5 +37,5 @@ export async function openAttachmentPath(
     await copyPath(path)
     return
   }
-  await window.kettu.shell.showItem(path)
+  await window.tutti.shell.showItem(path)
 }

@@ -1,4 +1,4 @@
-// The icons the Kettu Marketplace stores with plugins' versions, as the host hands them to
+// The icons the Tutti Marketplace stores with plugins' versions, as the host hands them to
 // clients: fetched through main or the daemon from the account service alone, checked against the
 // listing's SHA-256 and type and the icon rules, and given as data URLs, so no page loads a remote
 // image. An icon is kept by its SHA-256, in memory and in a folder of the host's data, since the

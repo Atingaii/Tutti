@@ -36,7 +36,7 @@ afterEach(async () => {
 })
 
 async function setup(fetchImpl: typeof fetch) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'kettu-notif-'))
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tutti-notif-'))
   dirs.push(dir)
   const devices = await DeviceStore.load(dir, () => {})
   const hostKey = await importRelayKey(await newRelaySeed())

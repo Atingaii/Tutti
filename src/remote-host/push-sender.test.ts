@@ -175,7 +175,7 @@ describe('sending a push', () => {
         agentId: 'claude-code',
         title: 'Fix the login form',
         turnStartedAt: 1_762_560_000_000,
-        project: 'Kettu',
+        project: 'Tutti',
         plan: { done: 2, total: 5, current: 'Run tests', lastCompleted: 'Refactor layout' },
       },
     })
@@ -186,7 +186,7 @@ describe('sending a push', () => {
       sessionId: 's1',
       agentId: 'claude-code',
       title: 'Fix the login form',
-      project: 'Kettu',
+      project: 'Tutti',
       plan: { done: 2, total: 5, current: 'Run tests', lastCompleted: 'Refactor layout' },
     })
 

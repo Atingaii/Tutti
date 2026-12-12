@@ -528,7 +528,7 @@ describe('the plugin API', () => {
 describe('the sample plugin and the published types', () => {
   const folder = path.resolve('packages/plugin-api')
 
-  it('is a package Kettu installs, asking for what its script uses', async () => {
+  it('is a package Tutti installs, asking for what its script uses', async () => {
     const pkg = readPackage(await readPackageFolder(path.join(folder, 'sample')), '0.0.0')
     expect(pkg.contents.permissions).toEqual([
       'sessions.summary',

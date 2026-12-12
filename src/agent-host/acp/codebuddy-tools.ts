@@ -1,11 +1,11 @@
-// Shapes CodeBuddy Code 2.188+ ACP tool updates to match Kettu's standard tool lifecycle:
+// Shapes CodeBuddy Code 2.188+ ACP tool updates to match Tutti's standard tool lifecycle:
 // 1. Streaming argument deltas carry raw JSON fragments (e.g. `":"`) in `content` alongside
 //    parsed `rawInput`; drop that fragment content so the output pane never flashes JSON noise.
 // 2. Once arguments complete, CodeBuddy re-announces the call with `status: "pending"` even when
 //    the initial `tool_call` already started as `"in_progress"`; keep `"in_progress"` so status
 //    stays monotonic and tool-started effects fire once.
 // 3. Successful Bash calls omit `content` on completion and put stdout/stderr in `rawOutput`
-//    (`{ type: "text", text }` or `{ output }`); promote it into `content` so Kettu renders output.
+//    (`{ type: "text", text }` or `{ output }`); promote it into `content` so Tutti renders output.
 
 import type * as acp from '@agentclientprotocol/sdk/unstable'
 import type { ContextBreakdown } from '@shared/context'
@@ -96,7 +96,7 @@ function shareOf(tokens: number, size: number): number | null {
 
 /**
  * 将 CodeBuddy 2.188+/2.189+ 在 `usage_update._meta['codebuddy.ai/usageByCategory']`
- * 中上报的五类上下文用量（系统提示词 / 工具 / MCP / 技能 / 对话）映射为 Kettu 标准
+ * 中上报的五类上下文用量（系统提示词 / 工具 / MCP / 技能 / 对话）映射为 Tutti 标准
  * `ContextBreakdown`，直接复用上下文详情面板与多色进度条。
  */
 export function parseCodebuddyContextBreakdown(

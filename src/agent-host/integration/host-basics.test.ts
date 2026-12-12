@@ -36,7 +36,7 @@ describe('sign-in', () => {
 
   it('asks an agent that reports no account again when a read after its sign-in is forced', async () => {
     const marker = path.join(await tempFolder('kettu-sign-in-'), 'login')
-    // Pi, which reports no account: signed out until its provider is set up outside Kettu.
+    // Pi, which reports no account: signed out until its provider is set up outside Tutti.
     const host = await startTestHost({
       fakeThroughRouter: { agentIds: ['pi'] },
       agentEnv: { FAKE_AGENT_AUTH: 'required', FAKE_AGENT_LOGIN_MARKER: marker },
@@ -47,7 +47,7 @@ describe('sign-in', () => {
     await window.request('agents.readFirstOptions', { agentId: 'pi' })
     await window.until(() => piStatus(window)?.signIn === 'required')
 
-    // Set up in its terminal, which Kettu learns of only by asking the agent again.
+    // Set up in its terminal, which Tutti learns of only by asking the agent again.
     await writeFile(marker, '')
     await window.request('agents.refreshAccount', { agentId: 'pi', force: true })
     expect(piStatus(window)?.signIn).toBe('signed-in')
@@ -121,7 +121,7 @@ describe('drivers', () => {
       host = null
     })
 
-    it('goes by the version of Kettu’s own install for a harness it installs from npm', async () => {
+    it('goes by the version of Tutti’s own install for a harness it installs from npm', async () => {
       expect(preferredProtocol(CLINE, '3.0.74', null, null)).toBe('cline-sdk')
       expect(preferredProtocol(CLINE, '3.0.73', null, null)).toBeNull()
       expect(preferredProtocol(CLINE, '3.1.0', null, null)).toBe('cline-sdk')

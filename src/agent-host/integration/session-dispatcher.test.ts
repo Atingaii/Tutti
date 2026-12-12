@@ -31,7 +31,7 @@ afterEach(async () => {
 const REMOTE_HOST_ID = 'host-remote-b'
 const REMOTE_HOST_NAME = 'Office Linux'
 
-/** 通过真实 MCP HTTP 端点以指定会话身份调用 Kettu 内置工具。 */
+/** 通过真实 MCP HTTP 端点以指定会话身份调用 Tutti 内置工具。 */
 async function callSessionMcpTool(
   host: TestHost,
   sessionId: string,

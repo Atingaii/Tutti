@@ -281,7 +281,7 @@ import {
   sessionMeta,
   type Removal,
 } from './hidden-sessions'
-import { askedCall, mcpNaming, ownCall, streamedWrite, type McpNaming } from './kettu-calls'
+import { askedCall, mcpNaming, ownCall, streamedWrite, type McpNaming } from './tutti-calls'
 import { OmpBackgroundWait } from './omp-background-wait'
 import { ownTitles } from './own-titles'
 import { formatRpcErrorMessage } from './rpc-error'
@@ -454,7 +454,7 @@ const CLIENT_CAPABILITIES = {
   auth: { terminal: true },
   session: { notices: {}, compaction: {}, configOptions: { boolean: {} } },
   subagents: {},
-  // Only pages a sign-in hands over: Kettu opens them on the client that asked for the sign-in.
+  // Only pages a sign-in hands over: Tutti opens them on the client that asked for the sign-in.
   elicitation: { url: {} },
   // Kilo publishes its terminal sign-in command only to a client that advertises this, and Mistral
   // Vibe its sign-in whose page the client opens.
@@ -594,7 +594,7 @@ const PENDING_TTL_MS = 60_000
 // OpenCode marks a subagent's updates, which it sends on the session the subagent runs under.
 const CHILD_SESSION_META = 'opencode/child-session'
 const CHILD_SESSIONS = 1_000
-// Sessions Kettu closed: their late updates are dropped, not kept for a later register.
+// Sessions Tutti closed: their late updates are dropped, not kept for a later register.
 const CLOSED_SESSIONS = 256
 
 /** agy's plan files in a session: the calls of this turn that write one, and what they wrote. */
@@ -616,13 +616,13 @@ function elapsedMs(start: number, end: number): number {
   return Math.max(0, Math.round(end - start))
 }
 
-/** agy 会话的访问模式与重启状态（同时承载完全访问重启与 Kettu 托管 Auto 模式）。 */
+/** agy 会话的访问模式与重启状态（同时承载完全访问重启与 Tutti 托管 Auto 模式）。 */
 interface AgyAccess {
   cwd: string
   options: SessionOptions
   /** 底层进程是否以 `--dangerously-skip-permissions` 启动。 */
   full: boolean
-  /** 当前是否处于 Kettu 托管的 Auto 模式（底层 agy 保持 default，审批统一经 Kettu 风险引擎）。 */
+  /** 当前是否处于 Tutti 托管的 Auto 模式（底层 agy 保持 default，审批统一经 Tutti 风险引擎）。 */
   managedAuto: boolean
   /** 底层 agy 进程当前实际的 mode 值（未覆盖前）。 */
   rawMode: string | null
@@ -650,7 +650,7 @@ interface GrokAccess {
   config: ConfigOption[]
 }
 
-/** Per-session Kettu-managed permission and plan state for OMP (`omp acp`). */
+/** Per-session Tutti-managed permission and plan state for OMP (`omp acp`). */
 interface OmpAccess {
   mode: OmpMode
   beforePlan: OmpBuildMode
@@ -719,7 +719,7 @@ export function isAgyServerRestartNotice(text: string): boolean {
   return AGY_SERVER_RESTART_NOTICE.test(text)
 }
 
-/** Kettu's prompt blocks as ACP content blocks. */
+/** Tutti's prompt blocks as ACP content blocks. */
 function contentBlocks(prompt: readonly PromptBlock[]): ContentBlock[] {
   return prompt.map((block): ContentBlock => {
     switch (block.type) {
@@ -766,7 +766,7 @@ function contentBlocks(prompt: readonly PromptBlock[]): ContentBlock[] {
   })
 }
 
-/** Kettu's MCP servers as ACP's. */
+/** Tutti's MCP servers as ACP's. */
 export function mcpServers(servers: readonly McpServer[] | undefined): AcpMcpServer[] {
   return (servers ?? []).map((server): AcpMcpServer => {
     if (server.type === 'stdio') {
@@ -791,7 +791,7 @@ export class AcpConnection implements AgentConnection {
   private readonly targets = new Map<string, SessionTarget>()
   private readonly pending = new Map<string, { at: number; updates: SessionUpdate[] }>()
   private readonly unregistered = new Set<string>()
-  /** Sessions Kettu runs a report in, which no thread shows. */
+  /** Sessions Tutti runs a report in, which no thread shows. */
   private readonly collectors = new Map<string, (update: SessionUpdate) => void>()
   /** 隐藏会话（侧聊/摘要等）打开或 fork 时的工作目录，用于只读权限敏感路径判定。 */
   private readonly hiddenCwds = new Map<string, string>()
@@ -849,7 +849,7 @@ export class AcpConnection implements AgentConnection {
   private readonly agySessionConfigs = new Map<string, ConfigOption[]>()
   /** Grok 会话的托管权限模式状态（按 sessionId 索引）。 */
   private readonly grokAccess = new Map<string, GrokAccess>()
-  /** Per-session Kettu-managed permission state for OMP sessions. */
+  /** Per-session Tutti-managed permission state for OMP sessions. */
   private readonly ompAccess = new Map<string, OmpAccess>()
   /** Monotonic counter for synthetic tool call IDs on OMP form elicitations. */
   private ompElicitationSeq = 0
@@ -887,7 +887,7 @@ export class AcpConnection implements AgentConnection {
   private readonly agyRawCommands = new Map<string, readonly AvailableCommand[]>()
   /** The session each of agy's sub-agents was loaded under. */
   private readonly subagentParents = new Map<string, string>()
-  /** Sub-agents opened again whose replay Kettu already shows. */
+  /** Sub-agents opened again whose replay Tutti already shows. */
   private readonly muted = new Set<string>()
   /** Per-step timing and transcript metrics reader for Antigravity (agy) sessions. */
   private readonly agyMetrics: AgyMetrics | null = null
@@ -905,7 +905,7 @@ export class AcpConnection implements AgentConnection {
   private readonly agyPendingCompact = new Set<string>()
   /** Active per-turn transient 404 retry budget and backoff timer for each agy session. */
   private readonly agyNotFoundRetry = new Map<string, AgyNotFoundRetryState>()
-  /** agy sessions resumed right after Kettu's own clean idle release, cleared after the first prompt. */
+  /** agy sessions resumed right after Tutti's own clean idle release, cleared after the first prompt. */
   private readonly agyCleanResumes = new Set<string>()
   /** Suppressed restart session_message ids per session for the active clean-resume window. */
   private readonly agySuppressedMessages = new Map<string, Set<string>>()
@@ -952,7 +952,7 @@ export class AcpConnection implements AgentConnection {
     private readonly transport: AcpTransport,
     private readonly hooks: AcpHooks,
   ) {
-    const app = client({ name: 'Kettu' })
+    const app = client({ name: 'Tutti' })
       .onNotification(methods.client.session.update, (ctx) => {
         this.openAsks.ended(ctx.params.sessionId, ctx.params.update)
         this.deliver(ctx.params.sessionId, ctx.params.update)
@@ -986,7 +986,7 @@ export class AcpConnection implements AgentConnection {
           hooks.log('warn', `Permission request for unknown session ${ctx.params.sessionId}`)
           return { outcome: { outcome: 'cancelled' } }
         }
-        // 解包 agy 懒加载 MCP 包装层（call_mcp_tool）与 Kettu 网关（call_kettu_tool），还原为真实工具再做权限判定。
+        // 解包 agy 懒加载 MCP 包装层（call_mcp_tool）与 Tutti 网关（call_kettu_tool），还原为真实工具再做权限判定。
         const asked = this.agy
           ? unwrapAgyMcpTool(ctx.params.toolCall, target.context().scope)
           : ctx.params.toolCall
@@ -1264,7 +1264,7 @@ export class AcpConnection implements AgentConnection {
         }
         const picked = optionAnswer(answer)
         if (picked === 'cancelled') return { outcome: { outcome: 'cancelled' } }
-        // 用户点击 Kettu 合成的「本会话总是允许」时记住授权，并把原 allow_once ID 回传给 agy。
+        // 用户点击 Tutti 合成的「本会话总是允许」时记住授权，并把原 allow_once ID 回传给 agy。
         if (
           this.agy &&
           picked.optionId === SESSION_ALLOW_OPTION_ID &&
@@ -1872,7 +1872,7 @@ export class AcpConnection implements AgentConnection {
     })
   }
 
-  /** 将底层 agy `conversation_id` 映射到 Kettu 内部会话 ID（若已登记）。 */
+  /** 将底层 agy `conversation_id` 映射到 Tutti 内部会话 ID（若已登记）。 */
   private resolveKettuSessionId(conversationId: string, coordinatorId?: string): string | null {
     const direct = this.targets.get(conversationId)?.context().thread.session.id
     if (direct) return direct
@@ -1975,7 +1975,7 @@ export class AcpConnection implements AgentConnection {
 
   /**
    * Suppresses Antigravity's spurious server-restart notice only when the session was resumed
-   * directly after Kettu's own clean idle release (where no local tasks or subagents were active).
+   * directly after Tutti's own clean idle release (where no local tasks or subagents were active).
    */
   private shouldSuppressAgyRestartUpdate(sessionId: string, update: SessionUpdate): boolean {
     if (!this.agy || !this.agyCleanResumes.has(sessionId)) return false
@@ -2156,14 +2156,14 @@ export class AcpConnection implements AgentConnection {
       return
     }
     if (this.unregistered.has(sessionId)) {
-      this.hooks.ignored(sessionId, 'update for a session Kettu closed')
+      this.hooks.ignored(sessionId, 'update for a session Tutti closed')
       return
     }
     const now = Date.now()
     for (const [id, entry] of this.pending) {
       if (now - entry.at > PENDING_TTL_MS) {
         this.pending.delete(id)
-        this.hooks.ignored(id, `${entry.updates.length} updates for a session Kettu does not have`)
+        this.hooks.ignored(id, `${entry.updates.length} updates for a session Tutti does not have`)
       }
     }
     let entry = this.pending.get(sessionId)
@@ -2222,7 +2222,7 @@ export class AcpConnection implements AgentConnection {
     }
   }
 
-  /** The session `id` runs under: its own if Kettu has it, else as OpenCode reported it. */
+  /** The session `id` runs under: its own if Tutti has it, else as OpenCode reported it. */
   rootOf(id: string): string {
     return this.targets.has(id) ? id : (this.children.get(id) ?? id)
   }
@@ -2272,7 +2272,7 @@ export class AcpConnection implements AgentConnection {
     }
   }
 
-  /** Updates for a session Kettu closed wait for its next register again, like early ones. */
+  /** Updates for a session Tutti closed wait for its next register again, like early ones. */
   reopen(sessionId: string): void {
     this.unregistered.delete(sessionId)
   }
@@ -2395,7 +2395,7 @@ export class AcpConnection implements AgentConnection {
         methods.agent.initialize,
         {
           protocolVersion: PROTOCOL_VERSION,
-          clientInfo: { name: 'Kettu', title: 'Kettu', version: appVersion },
+          clientInfo: { name: 'Tutti', title: 'Tutti', version: appVersion },
           clientCapabilities: v1ClientCapabilities(this.hooks.agentId),
         },
         signal ? { cancellationSignal: signal } : undefined,
@@ -3889,7 +3889,7 @@ export class AcpConnection implements AgentConnection {
 
   /**
    * `_session/steering`: sends a message into the running turn. With `promptRequired`, an agent
-   * with no turn running answers so instead of starting one, and the message stays Kettu's.
+   * with no turn running answers so instead of starting one, and the message stays Tutti's.
    */
   async steer(
     sessionId: string,
@@ -4128,7 +4128,7 @@ export class AcpConnection implements AgentConnection {
           const switched = await this.switchAccess(sessionId, access, value)
           if (switched) return switched
         }
-        // Managed Auto mode keeps the underlying agy process in default so Kettu evaluates every ask.
+        // Managed Auto mode keeps the underlying agy process in default so Tutti evaluates every ask.
         if (value === AUTO_MODE) {
           let base = access.config
           if (access.rawMode !== HELD_MODE) {
@@ -4502,7 +4502,7 @@ export class AcpConnection implements AgentConnection {
     return out
   }
 
-  // Kettu-managed permission modes and form elicitations for OMP (`omp acp`).
+  // Tutti-managed permission modes and form elicitations for OMP (`omp acp`).
 
   private async openedOmp(
     sessionId: string,
@@ -5010,7 +5010,7 @@ export class AcpConnection implements AgentConnection {
       this.clearAgyCleanResume(sessionId)
       throw error
     }
-    // If Kettu detached or closed this session while session/resume was in flight, tear down the
+    // If Tutti detached or closed this session while session/resume was in flight, tear down the
     // newly spawned child instead of leaving an orphaned process behind.
     if (this.unregistered.has(sessionId) || this.agyAccess.get(sessionId) !== access) {
       this.clearAgyCleanResume(sessionId)
@@ -5167,7 +5167,7 @@ export class AcpConnection implements AgentConnection {
     return this.removal !== null
   }
 
-  /** agy asks for every MCP tool, and Kettu answers for those it allows; other agents ask the user. */
+  /** agy asks for every MCP tool, and Tutti answers for those it allows; other agents ask the user. */
   get allowsKettuTools(): boolean {
     return this.agy
   }

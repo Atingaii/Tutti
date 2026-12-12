@@ -270,7 +270,7 @@ interface Turn {
   texts: string[] | null
   /** The agent's text as it streams, for `answer`. */
   onText: ((text: string) => void) | null
-  /** Claude Code started it between Kettu's turns, so its end goes to the host as an effect. */
+  /** Claude Code started it between Tutti's turns, so its end goes to the host as an effect. */
   byAgent: boolean
 }
 
@@ -500,7 +500,7 @@ async function readSkillNamesFromDir(dir: string): Promise<string[]> {
 
 /**
  * Discovers Claude Code skill names on disk (project, user config, shared `.agents/skills`, and
- * local plugins such as Kettu's skill plugin) so slash commands can be tagged with `kind: 'skill'`
+ * local plugins such as Tutti's skill plugin) so slash commands can be tagged with `kind: 'skill'`
  * immediately on session open, before the first turn's `system.init` message arrives.
  */
 export async function scanClaudeSkillsOnDisk(
@@ -542,7 +542,7 @@ export async function scanClaudeSkillsOnDisk(
   return found
 }
 
-/** Kettu's prompt as the content of Claude Code's user message. */
+/** Tutti's prompt as the content of Claude Code's user message. */
 export function promptContent(blocks: readonly PromptBlock[]): ContentBlock[] {
   const content: ContentBlock[] = []
   for (const block of blocks) {
@@ -982,7 +982,7 @@ export class ClaudeConnection implements AgentConnection {
   }
 
   /**
-   * The uuid of the message a fork ends at: the API message id Kettu has, as this connection saw
+   * The uuid of the message a fork ends at: the API message id Tutti has, as this connection saw
    * it or the history has it, else the message with its text at its occurrence, which also finds
    * one the ACP adapter named.
    */
@@ -1289,7 +1289,7 @@ export class ClaudeConnection implements AgentConnection {
       CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
       // Without it Claude Code sends no summary of its tool calls.
       CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES: '1',
-      // Kettu's memory stands in for Claude Code's own, which would load and write beside it.
+      // Tutti's memory stands in for Claude Code's own, which would load and write beside it.
       ...(options.memory ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {}),
       ...(providerFlagEnv ?? {}),
     }
@@ -1305,7 +1305,7 @@ export class ClaudeConnection implements AgentConnection {
       const withheld = heldEnv(settings.sources, env)
       if (Object.keys(withheld).length > 0) {
         flags.env = withheld
-        // The window Kettu shows follows the env the session runs with.
+        // The window Tutti shows follows the env the session runs with.
         const values = settings.values.env
         const own = typeof values === 'object' && values !== null ? values : {}
         session.compact = compactWindows(
@@ -1348,14 +1348,14 @@ export class ClaudeConnection implements AgentConnection {
     const servers = bare ? [] : (options.mcpServers ?? [])
     const provided = new Set(servers.map((server) => server.name))
     // Additional copies in Claude Code's own config that share an endpoint under another name are
-    // denied by name; never deny a name Kettu itself provides.
+    // denied by name; never deny a name Tutti itself provides.
     const replaced = [
       ...new Set(
         servers.flatMap((server) => server.replaces ?? []).filter((name) => !provided.has(name)),
       ),
     ]
     // Through the SDK, Claude Code starts the servers of a folder's .mcp.json without asking, so
-    // it starts none: Kettu runs those the user let start and hands them in `servers`.
+    // it starts none: Tutti runs those the user let start and hands them in `servers`.
     const declared = bare
       ? []
       : await declaredServers(cwd, (message) => this.context.hooks.log('warn', message))
@@ -1364,7 +1364,7 @@ export class ClaudeConnection implements AgentConnection {
       flags.deniedMcpServers = replaced.map((serverName) => ({ serverName }))
     }
     // Passed via a user-only `--mcp-config` file instead of inline `mcpServers` or a post-init
-    // `setMcpServers`: tokens stay off the command line and Kettu's copies shadow Claude Code's
+    // `setMcpServers`: tokens stay off the command line and Tutti's copies shadow Claude Code's
     // own configuration before Claude Code spawns any duplicate servers.
     const mcpServers = claudeServers(servers)
     const allowedTools = servers.flatMap((server) =>
@@ -1465,8 +1465,8 @@ export class ClaudeConnection implements AgentConnection {
       tools: bare ? [] : { type: 'preset', preset: 'claude_code' },
       ...(bare ? { strictMcpConfig: true } : {}),
       ...(allowedTools.length > 0 && !bare ? { allowedTools } : {}),
-      // Kettu keeps a session in its folder: the panels, the diffs and the permission scope follow
-      // that folder, and a worktree is Kettu's to make.
+      // Tutti keeps a session in its folder: the panels, the diffs and the permission scope follow
+      // that folder, and a worktree is Tutti's to make.
       ...(bare ? {} : { disallowedTools: [...WORKTREE_TOOLS] }),
       permissionMode: mode,
       allowDangerouslySkipPermissions: allowBypass,
@@ -2156,7 +2156,7 @@ export class ClaudeConnection implements AgentConnection {
       return
     }
     if (this.unregistered.has(sessionId)) {
-      this.context.hooks.ignored(sessionId, 'update for a session Kettu closed')
+      this.context.hooks.ignored(sessionId, 'update for a session Tutti closed')
       return
     }
     const now = Date.now()
@@ -2165,7 +2165,7 @@ export class ClaudeConnection implements AgentConnection {
         this.pending.delete(id)
         this.context.hooks.ignored(
           id,
-          `${entry.items.length} updates for a session Kettu does not have`,
+          `${entry.items.length} updates for a session Tutti does not have`,
         )
       }
     }
@@ -2977,7 +2977,7 @@ export class ClaudeConnection implements AgentConnection {
     } else {
       const fields = formFields(request.requestedSchema ?? {})
       if (!fields) {
-        this.context.hooks.ignored(session.id, `a form from ${server} that Kettu cannot show`)
+        this.context.hooks.ignored(session.id, `a form from ${server} that Tutti cannot show`)
         return { action: 'decline' }
       }
       elicitation = { kind: 'form', server, message: request.message, fields }

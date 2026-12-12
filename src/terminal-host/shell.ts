@@ -379,7 +379,7 @@ export function shellEnvironment(
   }
   env.TERM = 'xterm-256color'
   env.COLORTERM = 'truecolor'
-  env.TERM_PROGRAM = 'Kettu'
+  env.TERM_PROGRAM = 'Tutti'
   env.TERM_PROGRAM_VERSION = appVersion
   if (platform === 'darwin' && !env.LANG) env.LANG = 'en_US.UTF-8'
   return withLongPaths(env, platform)
@@ -424,7 +424,7 @@ function mergeLoopbackNoProxy(noProxy: string): string {
 }
 
 /**
- * 为 Agent 登录终端注入 Kettu 自定义代理变量：仅通过子进程环境变量透传，不暴露到命令行文本与历史，
+ * 为 Agent 登录终端注入 Tutti 自定义代理变量：仅通过子进程环境变量透传，不暴露到命令行文本与历史，
  * 同时保证本机回环地址在 NO_PROXY 中，避免本地 OAuth 回调被错误转发到代理。
  */
 export function applyTerminalProxy(

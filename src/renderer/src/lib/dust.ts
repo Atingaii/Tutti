@@ -63,7 +63,7 @@ export async function dissolve<P extends Piece>(options: DustOptions<P>): Promis
   try {
     // A DOMRect does not cross IPC as one.
     const { x, y, width, height } = area
-    bytes = await window.kettu.app.captureRect({ x, y, width, height })
+    bytes = await window.tutti.app.captureRect({ x, y, width, height })
   } catch (error) {
     console.warn(`Could not read ${what} for its dust: ${(error as Error).message}`)
   }

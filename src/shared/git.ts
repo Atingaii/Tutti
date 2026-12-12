@@ -818,8 +818,8 @@ export function isRepositoryName(name: string): boolean {
 }
 
 /**
- * Where a session's worktree stands. `removed`: Kettu removed its folder and kept the branch, so
- * the next message recreates it; `missing`: the folder went away outside Kettu; `gone`: the
+ * Where a session's worktree stands. `removed`: Tutti removed its folder and kept the branch, so
+ * the next message recreates it; `missing`: the folder went away outside Tutti; `gone`: the
  * branch is gone too, and the session is read-only.
  */
 export type WorktreeState =

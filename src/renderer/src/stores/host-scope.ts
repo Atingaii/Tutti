@@ -9,7 +9,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { AgentStatus, HostEvent } from '@shared/agent-host'
 import type { ComputerUseStatus } from '@shared/computer-use'
 import type { GitTools } from '@shared/git'
-import type { AppInfo, KettuApi } from '@shared/ipc'
+import type { AppInfo, TuttiApi } from '@shared/ipc'
 import type { Platform } from '@shared/platform'
 import { normalizeDeviceName } from '@shared/remote/device'
 import {
@@ -71,12 +71,12 @@ import { useWebHostStore } from './web-host'
 /** What the host sections ask of their host beyond its agent host. */
 export interface ScopeApi {
   settings: Pick<
-    KettuApi['settings'],
+    TuttiApi['settings'],
     'addAgent' | 'renameAgent' | 'setAgentColor' | 'setAgentSharedConfig' | 'removeAgent'
   >
-  remote: KettuApi['remote']
+  remote: TuttiApi['remote']
   dialogs: Pick<
-    KettuApi['dialogs'],
+    TuttiApi['dialogs'],
     | 'chooseAgentFolder'
     | 'chooseMcpbFile'
     | 'chooseAgentBinary'
@@ -98,11 +98,11 @@ export interface ScopeApi {
     restartNormally(): Promise<void>
   }
   /** Lossless local storage scanning and safe cleanup on this host. */
-  storage: KettuApi['storage']
+  storage: TuttiApi['storage']
   /** Sets or clears a variable an agent of the host starts with; the value is never read back. */
-  setAgentEnv: KettuApi['marketplace']['setAgentEnv']
+  setAgentEnv: TuttiApi['marketplace']['setAgentEnv']
   /** Host-local Managed SSH Servers vault, shared credentials, import and audit log. */
-  sshVault: KettuApi['sshVault']
+  sshVault: TuttiApi['sshVault']
 }
 
 /** A store the host sections only read. */
@@ -126,7 +126,7 @@ export interface HostScope {
   useDiagnosticsStore: ReadStore<DiagnosticsStore>
   /** The Marketplace's reads of the host and what it is changing there. */
   useMarketplaceStore: MarketplaceStoreHook
-  /** The host's MCP servers, Kettu's own among them, as Marketplace › Installed shows them. */
+  /** The host's MCP servers, Tutti's own among them, as Marketplace › Installed shows them. */
   useMcpStore: McpStoreHook
 }
 
@@ -150,22 +150,22 @@ export const LOCAL_SCOPE: HostScope = {
   request: host,
   api: {
     get settings() {
-      return window.kettu.settings
+      return window.tutti.settings
     },
     get remote() {
-      return window.kettu.remote
+      return window.tutti.remote
     },
     get dialogs() {
-      return window.kettu.dialogs
+      return window.tutti.dialogs
     },
-    showItem: (path) => window.kettu.shell.showItem(path),
-    getInfo: () => window.kettu.app.getInfo(),
+    showItem: (path) => window.tutti.shell.showItem(path),
+    getInfo: () => window.tutti.app.getInfo(),
     restart: (process) =>
-      process === 'agent' ? window.kettu.agents.restart() : window.kettu.terminals.restart(),
-    computerStatus: () => window.kettu.computer.status(),
+      process === 'agent' ? window.tutti.agents.restart() : window.tutti.terminals.restart(),
+    computerStatus: () => window.tutti.computer.status(),
     diagnostics: {
       startRecording: async () => {
-        const recording = await window.kettu.report.record(true)
+        const recording = await window.tutti.report.record(true)
         const current = useLocalDiagnosticsStore.getState().status
         return (
           current ?? {
@@ -178,7 +178,7 @@ export const LOCAL_SCOPE: HostScope = {
         )
       },
       stopRecording: async () => {
-        await window.kettu.report.record(false)
+        await window.tutti.report.record(false)
         const current = useLocalDiagnosticsStore.getState().status
         return {
           status: current ?? {
@@ -191,16 +191,16 @@ export const LOCAL_SCOPE: HostScope = {
           span: null,
         }
       },
-      clearVerbose: () => window.kettu.diagnostics.clearVerbose(),
-      restartNormally: () => window.kettu.debug.restart(false),
+      clearVerbose: () => window.tutti.diagnostics.clearVerbose(),
+      restartNormally: () => window.tutti.debug.restart(false),
     },
     get storage() {
-      return window.kettu.storage
+      return window.tutti.storage
     },
     setAgentEnv: (agentId, variable, value) =>
-      window.kettu.marketplace.setAgentEnv(agentId, variable, value),
+      window.tutti.marketplace.setAgentEnv(agentId, variable, value),
     get sshVault() {
-      return window.kettu.sshVault
+      return window.tutti.sshVault
     },
   },
   useSettingsStore,
@@ -281,7 +281,7 @@ export function hostScope(hostId: string): HostScope {
 }
 
 /**
- * Whether Kettu's cloud services are off on `hostId` (null for this computer's host, or the
+ * Whether Tutti's cloud services are off on `hostId` (null for this computer's host, or the
  * connected host in the web client). Defaults to false until a remote host reports otherwise.
  */
 export function useHostCloudOff(hostId: string | null): boolean {
@@ -482,7 +482,7 @@ type AdminCall = <M extends HostAdminMethod>(
 
 function adminCall(hostId: string): AdminCall {
   return (method, ...params) =>
-    window.kettu.hosts.request(hostId, method, params[0]) as Promise<HostAdminResult<typeof method>>
+    window.tutti.hosts.request(hostId, method, params[0]) as Promise<HostAdminResult<typeof method>>
 }
 
 async function done(call: Promise<unknown>): Promise<void> {
@@ -620,15 +620,15 @@ function createScope(hostId: string): OtherScope {
     })
   }
 
-  const remoteApi: KettuApi['remote'] = {
+  const remoteApi: TuttiApi['remote'] = {
     status: () => admin('remote.status'),
     pair: () => admin('remote.pair'),
     closePairing: (codeId) => done(admin('remote.closePairing', { codeId })),
     answerPairing: (codeId, add, name) =>
       done(admin('remote.answerPairing', { codeId, add, name })),
-    createShortCode: (link, expiresAt) => window.kettu.remote.createShortCode(link, expiresAt),
-    redeemShortCode: (code) => window.kettu.remote.redeemShortCode(code),
-    revokeShortCode: (code) => window.kettu.remote.revokeShortCode(code),
+    createShortCode: (link, expiresAt) => window.tutti.remote.createShortCode(link, expiresAt),
+    redeemShortCode: (code) => window.tutti.remote.redeemShortCode(code),
+    revokeShortCode: (code) => window.tutti.remote.revokeShortCode(code),
     pendingDiscovery: () => admin('remote.pendingDiscovery'),
     answerDiscovery: (requestId, add, name) =>
       admin('remote.answerDiscovery', { requestId, add, name }),
@@ -722,22 +722,22 @@ function createScope(hostId: string): OtherScope {
     openInboxDir: () =>
       Promise.reject(new Error('Opening file manager is only available on the host itself')),
     listHostPorts: () => admin('forwards.listPorts').catch(() => []),
-    downloadFile: (input) => window.kettu.remote.downloadFile(input),
-    downloadArchive: (input) => window.kettu.remote.downloadArchive(input),
-    uploadFile: (input) => window.kettu.remote.uploadFile(input),
-    cancelTransfer: (transferId) => window.kettu.remote.cancelTransfer(transferId),
-    openTunnel: (input) => window.kettu.remote.openTunnel(input),
-    closeTunnel: (tunnelId) => window.kettu.remote.closeTunnel(tunnelId),
-    listTunnels: (filterHostId) => window.kettu.remote.listTunnels(filterHostId ?? hostId),
-    discoverPorts: (targetHostId) => window.kettu.remote.discoverPorts(targetHostId ?? hostId),
+    downloadFile: (input) => window.tutti.remote.downloadFile(input),
+    downloadArchive: (input) => window.tutti.remote.downloadArchive(input),
+    uploadFile: (input) => window.tutti.remote.uploadFile(input),
+    cancelTransfer: (transferId) => window.tutti.remote.cancelTransfer(transferId),
+    openTunnel: (input) => window.tutti.remote.openTunnel(input),
+    closeTunnel: (tunnelId) => window.tutti.remote.closeTunnel(tunnelId),
+    listTunnels: (filterHostId) => window.tutti.remote.listTunnels(filterHostId ?? hostId),
+    discoverPorts: (targetHostId) => window.tutti.remote.discoverPorts(targetHostId ?? hostId),
     onChanged: (listener) => listen('remote.changed', (event) => listener(event.status)),
     onUserForwardsChanged: (listener) =>
       listen('forwards.changed', (event) => listener(event.status)),
     onInboxChanged: (listener) => listen('inbox.changed', (event) => listener(event.status)),
-    onTransferEvent: (listener) => window.kettu.remote.onTransferEvent(listener),
+    onTransferEvent: (listener) => window.tutti.remote.onTransferEvent(listener),
     onPairing: (listener) => listen('remote.pairing', (event) => listener(event.event)),
   }
-  const sharingApi: KettuApi['sharing'] = {
+  const sharingApi: TuttiApi['sharing'] = {
     status: () => admin('sharing.status'),
     refresh: () => admin('sharing.refresh'),
     connect: (token, accountId) => admin('sharing.connect', { token, accountId }),

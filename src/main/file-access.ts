@@ -36,7 +36,7 @@ export function fullDiskAccessStatus(): Promise<FileAccessStatus> {
   return probeFullDiskAccess()
 }
 
-/** Resolves the outermost `.app` bundle path for this running Kettu process on macOS. */
+/** Resolves the outermost `.app` bundle path for this running Tutti process on macOS. */
 export function kettuAppBundlePath(): string | null {
   if (process.platform !== 'darwin') return null
   const normalized = normalizeMacAppPath(process.execPath)
@@ -56,8 +56,8 @@ function loadDragIcon(): Electron.NativeImage {
 }
 
 /**
- * Starts a native OS file drag carrying Kettu's `.app` bundle so the user can drop it directly
- * into macOS System Settings › Full Disk Access when Kettu is not yet in the list.
+ * Starts a native OS file drag carrying Tutti's `.app` bundle so the user can drop it directly
+ * into macOS System Settings › Full Disk Access when Tutti is not yet in the list.
  */
 export async function startKettuAppDrag(sender: WebContents): Promise<boolean> {
   if (process.platform !== 'darwin' || sender.isDestroyed()) return false

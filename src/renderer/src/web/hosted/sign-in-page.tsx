@@ -12,7 +12,7 @@ import { RefreshCacheFooter } from '../refresh-cache-action'
 type SignedOut = Extract<AccountStatus, { state: 'signed-out' }>
 
 /**
- * The hosted client's first page while signed out: nothing else of Kettu shows until the browser
+ * The hosted client's first page while signed out: nothing else of Tutti shows until the browser
  * signs in, as every cloud service asks. Why it was signed out, or why the sign-in did not
  * finish, shows above the button.
  */

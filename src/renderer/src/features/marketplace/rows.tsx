@@ -42,8 +42,8 @@ export function OfficialBadge({ label }: { label?: string }) {
   )
 }
 
-/** The Kettu mark, after the name of the publisher Kettu publishes its own listings as. */
-export function KettuMark() {
+/** The Tutti mark, after the name of the publisher Tutti publishes its own listings as. */
+export function TuttiMark() {
   const { t } = useTranslation('marketplace')
   return <OfficialBadge label={t('community.kettu')} />
 }
@@ -72,12 +72,12 @@ export function KindTag({ kind, harness }: { kind: ItemKind; harness?: PluginHar
   )
 }
 
-/** Who publishes an item, in a row's facts; the Kettu mark after Kettu's own publisher. */
+/** Who publishes an item, in a row's facts; the Tutti mark after Tutti's own publisher. */
 export function Publisher({ name, kettu }: { name: string; kettu?: boolean }) {
   return (
     <span className="k-mkt-publisher" title={name}>
       <span>{name}</span>
-      {kettu && <KettuMark />}
+      {kettu && <TuttiMark />}
     </span>
   )
 }
@@ -86,7 +86,7 @@ export function Publisher({ name, kettu }: { name: string; kettu?: boolean }) {
  * A row: its tile, name, facts and line open its listing, when it has one; `end` sits at the
  * row's end. The same parts make a card of Featured, where the line has room for three lines.
  * `icon` stands in for the item's tile, such as an agent's mark. The official badge shows on the
- * listing only, since every row carrying one crowds the list; the Kettu mark, rare, is the exception.
+ * listing only, since every row carrying one crowds the list; the Tutti mark, rare, is the exception.
  */
 export function ItemRow({
   title,

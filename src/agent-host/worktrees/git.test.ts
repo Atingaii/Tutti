@@ -44,7 +44,7 @@ describe('createWorktreeGit', () => {
   const base = { root: null, base: 'main', template: 'kettu/{slug}' }
 
   beforeAll(async () => {
-    dir = await realpath(await mkdtemp(path.join(tmpdir(), 'kettu-worktrees-')))
+    dir = await realpath(await mkdtemp(path.join(tmpdir(), 'tutti-worktrees-')))
     project = path.join(dir, 'project')
     await mkdir(project)
     git(project, 'init', '-q', '-b', 'main')
@@ -178,7 +178,7 @@ describe('createWorktreeGit', () => {
     expect(git(project, 'branch', '--list', record.branch)).toBe('')
   })
 
-  it('handles a folder deleted outside Kettu and a branch that is gone', async () => {
+  it('handles a folder deleted outside Tutti and a branch that is gone', async () => {
     const record: WorktreeRecord = await create('gone one')
     await rm(record.path, { recursive: true, force: true })
     const state = await worktrees.inspect(project, record)
@@ -526,7 +526,7 @@ describe('createWorktreeGit', () => {
     })
   })
 
-  it('Git 登记和分支已移除但 Kettu 托管目录仍残留时，inspect 报告存在且 remove 可安全重试清理，同时保护外部无关目录 (#4066)', async () => {
+  it('Git 登记和分支已移除但 Tutti 托管目录仍残留时，inspect 报告存在且 remove 可安全重试清理，同时保护外部无关目录 (#4066)', async () => {
     const record = await create('leftover recovery')
     // 模拟 Windows EBUSY 半完成态：Git 已注销登记并删掉分支，但磁盘上工作树目录与文件仍残留。
     const savedPath = record.path
@@ -542,7 +542,7 @@ describe('createWorktreeGit', () => {
     expect(removed).toEqual({ branchDeleted: true })
     expect(await isThere(savedPath)).toBe(false)
 
-    // 指向非 Kettu 托管目录的外部目录仍必须拒绝删除，防止误删。
+    // 指向非 Tutti 托管目录的外部目录仍必须拒绝删除，防止误删。
     const outside = path.join(dir, 'unrelated-outside-folder')
     await mkdir(outside, { recursive: true })
     await writeFile(path.join(outside, 'keep.txt'), 'safe')

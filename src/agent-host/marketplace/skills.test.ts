@@ -12,7 +12,7 @@ let root: string
 let userDataPath: string
 
 beforeEach(async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), 'kettu-skills-'))
+  root = await mkdtemp(path.join(os.tmpdir(), 'tutti-skills-'))
   userDataPath = path.join(root, 'user-data')
   await mkdir(userDataPath, { recursive: true })
 })

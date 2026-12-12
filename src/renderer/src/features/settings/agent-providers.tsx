@@ -590,7 +590,7 @@ function AddProviderDialog({
             clearLabel={t('page.clearSearch')}
             autoFocus
           />
-          <div className="kettu-sd__picklist">
+          <div className="tutti-sd__picklist">
             {shown.length === 0 ? (
               <p className="k-muted">{t('agents.providers.noMatches')}</p>
             ) : (
@@ -636,7 +636,7 @@ function AddProviderRow({
   const keyMethod = provider.methods.some((method) => method.type === 'key')
   const methods = provider.methods.map((method) => t(METHOD_KEY[method.type])).join(' · ')
   return (
-    <div className="kettu-sd__row">
+    <div className="tutti-sd__row">
       <span className="ui-sg-label k-lines">
         <b>{provider.name}</b>
         <small>
@@ -729,7 +729,7 @@ function ProviderKeyDialog({
             {t('agents.providers.key.description')}
           </SettingsDialogHeader>
           <SettingsDialogBody>
-            <div className="kettu-sd__field">
+            <div className="tutti-sd__field">
               <label htmlFor={id}>{t('agents.providers.key.label')}</label>
               <input
                 id={id}

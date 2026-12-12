@@ -97,9 +97,9 @@ export function SshListBody({
       <SettingsDialogHeader title={t('hosts.add.title')} />
       <SettingsDialogBody>
         {tabs}
-        <section aria-labelledby={labelId} className="kettu-sd__field">
-          <div className="kettu-sd__machines-head">
-            <h3 id={labelId} className="kettu-sd__label">
+        <section aria-labelledby={labelId} className="tutti-sd__field">
+          <div className="tutti-sd__machines-head">
+            <h3 id={labelId} className="tutti-sd__label">
               {t('hosts.add.ssh.config.label')}
             </h3>
             {config && (
@@ -136,7 +136,7 @@ export function SshListBody({
             )}
           />
         </section>
-        <p className="kettu-sd__hint">{t('hosts.add.ssh.note')}</p>
+        <p className="tutti-sd__hint">{t('hosts.add.ssh.note')}</p>
       </SettingsDialogBody>
       <SettingsDialogFooter
         start={
@@ -174,12 +174,12 @@ export function MachineList({
       <ul
         aria-busy="true"
         aria-label={t('hosts.add.ssh.config.loading')}
-        className="kettu-sd__machines"
+        className="tutti-sd__machines"
       >
         {[112, 84, 136].map((width) => (
-          <li key={width} className="kettu-sd__machine">
-            <span className="kettu-sd__machine-line">
-              <span className="kettu-sd__machine-mark">
+          <li key={width} className="tutti-sd__machine">
+            <span className="tutti-sd__machine-line">
+              <span className="tutti-sd__machine-mark">
                 <Skel shape="check" />
               </span>
               <span className="ui-sg-label k-lines">
@@ -194,7 +194,7 @@ export function MachineList({
   }
   if (config.state === 'failed') {
     return (
-      <p role="alert" className="kettu-sd__error kettu-sd__machines-note" data-selectable="">
+      <p role="alert" className="tutti-sd__error tutti-sd__machines-note" data-selectable="">
         {config.reason === 'ssh_missing'
           ? t('hosts.add.ssh.errors.missing')
           : t('hosts.add.ssh.config.unreadable', { path: config.path, detail: config.detail })}
@@ -202,17 +202,17 @@ export function MachineList({
     )
   }
   if (config.hosts.length === 0) {
-    return <p className="kettu-sd__machines-note">{t('hosts.add.ssh.config.empty')}</p>
+    return <p className="tutti-sd__machines-note">{t('hosts.add.ssh.config.empty')}</p>
   }
   if (shown.length === 0) {
     return (
-      <p className="kettu-sd__machines-note">
+      <p className="tutti-sd__machines-note">
         {t('hosts.add.ssh.config.noMatch', { query: query.trim() })}
       </p>
     )
   }
   return (
-    <ul aria-label={t('hosts.add.ssh.config.label')} className="kettu-sd__machines">
+    <ul aria-label={t('hosts.add.ssh.config.label')} className="tutti-sd__machines">
       {shown.map(row)}
     </ul>
   )
@@ -245,7 +245,7 @@ function MachineRow({
   if (state === 'added') mark = <Icon icon={Tick02Icon} size={14} />
   else if (state === 'working') mark = <LoadingDots decorative className="size-3" />
   else if (state === 'failed') mark = <Icon icon={Alert02Icon} size={14} />
-  else if (state === 'waiting') mark = <span className="kettu-sd__step-ring" />
+  else if (state === 'waiting') mark = <span className="tutti-sd__step-ring" />
   else {
     mark = (
       <Checkbox
@@ -269,17 +269,17 @@ function MachineRow({
     </span>
   )
   return (
-    <li className="kettu-sd__machine" data-state={state}>
-      <span className="kettu-sd__machine-line">
-        <span aria-hidden={state !== 'idle' || undefined} className="kettu-sd__machine-mark">
+    <li className="tutti-sd__machine" data-state={state}>
+      <span className="tutti-sd__machine-line">
+        <span aria-hidden={state !== 'idle' || undefined} className="tutti-sd__machine-mark">
           {mark}
         </span>
         {state === 'idle' ? (
-          <label htmlFor={checkId} className="kettu-sd__machine-text">
+          <label htmlFor={checkId} className="tutti-sd__machine-text">
             {text}
           </label>
         ) : (
-          <span className="kettu-sd__machine-text">{text}</span>
+          <span className="tutti-sd__machine-text">{text}</span>
         )}
         {addedId !== null && (
           <SetButton
@@ -293,7 +293,7 @@ function MachineRow({
         {run?.kind === 'failed' && <SetButton onClick={onRetry}>{t('hosts.add.retry')}</SetButton>}
       </span>
       {run?.kind === 'failed' && (
-        <div className="kettu-sd__machine-more">
+        <div className="tutti-sd__machine-more">
           <SshFailure
             reason={run.reason}
             target={host.alias}
@@ -335,12 +335,12 @@ export function SshAddressFields({
     if (draftAddress(draft)) onEnter()
   }
   const choose = async (): Promise<void> => {
-    const path = await window.kettu.hosts.chooseKeyFile()
+    const path = await window.tutti.hosts.chooseKeyFile()
     if (path) set({ keyFile: path })
   }
   return (
     <>
-      <div className="kettu-sd__address-port">
+      <div className="tutti-sd__address-port">
         <SettingsField label={t('hosts.add.ssh.manual.address')} htmlFor={addressId}>
           <input
             id={addressId}
@@ -375,7 +375,7 @@ export function SshAddressFields({
         </SettingsField>
       </div>
       {problems.port && (
-        <p id={errorId} role="alert" className="kettu-sd__error">
+        <p id={errorId} role="alert" className="tutti-sd__error">
           {t('hosts.add.ssh.manual.portInvalid')}
         </p>
       )}
@@ -385,7 +385,7 @@ export function SshAddressFields({
           value={draft.signIn}
           disabled={working}
           onValueChange={(next) => set({ signIn: next as SshDraft['signIn'] })}
-          className="kettu-sd__choices"
+          className="tutti-sd__choices"
         >
           <Choice
             value="agent"
@@ -400,8 +400,8 @@ export function SshAddressFields({
             description={t('hosts.add.ssh.manual.keyHint')}
             extra={
               draft.signIn === 'key' && (
-                <div className="kettu-sd__stack">
-                  <div className="kettu-sd__inline">
+                <div className="tutti-sd__stack">
+                  <div className="tutti-sd__inline">
                     <input
                       id={keyId}
                       value={draft.keyFile}
@@ -424,7 +424,7 @@ export function SshAddressFields({
                     </SetButton>
                   </div>
                   {problems.key && (
-                    <p role="alert" className="kettu-sd__error">
+                    <p role="alert" className="tutti-sd__error">
                       {t('hosts.add.ssh.manual.keyInvalid')}
                     </p>
                   )}
@@ -459,7 +459,7 @@ export function SshManualBody({ adding, tabs }: { adding: SshAdding; tabs?: Reac
           onEnter={adding.startManual}
         />
         {!failure && steps.length === 0 && (
-          <p className="kettu-sd__hint">{t('hosts.add.ssh.note')}</p>
+          <p className="tutti-sd__hint">{t('hosts.add.ssh.note')}</p>
         )}
         {steps.length > 0 && (
           <SshProgress steps={steps} failed={failure !== null} target={shownAddress.target} />
@@ -536,30 +536,30 @@ function SshProgress({
   const stateAt = (index: number): StepState =>
     index < at ? 'done' : index > at ? 'pending' : failed ? 'failed' : 'active'
   return (
-    <ol aria-label={t('hosts.add.ssh.steps.label')} aria-live="polite" className="kettu-sd__steps">
+    <ol aria-label={t('hosts.add.ssh.steps.label')} aria-live="polite" className="tutti-sd__steps">
       {items.map((item, index) => {
         const state = stateAt(index)
         return (
           <li
             key={item.id}
             aria-current={state === 'active' ? 'step' : undefined}
-            className="kettu-sd__step"
+            className="tutti-sd__step"
             data-state={state}
           >
-            <span aria-hidden className="kettu-sd__step-mark">
+            <span aria-hidden className="tutti-sd__step-mark">
               {state === 'done' && <Icon icon={Tick02Icon} size={14} />}
               {state === 'active' && <LoadingDots decorative className="size-3" />}
               {state === 'failed' && <Icon icon={Alert02Icon} size={14} />}
-              {state === 'pending' && <span className="kettu-sd__step-ring" />}
+              {state === 'pending' && <span className="tutti-sd__step-ring" />}
             </span>
-            <span className="kettu-sd__step-text">
+            <span className="tutti-sd__step-text">
               <span className="k-name">
                 {item.label}
                 {(state === 'done' || state === 'failed') && (
                   <span className="sr-only"> {t(`hosts.add.ssh.steps.${state}`)}</span>
                 )}
               </span>
-              {item.detail && <span className="k-name kettu-sd__hint">{item.detail}</span>}
+              {item.detail && <span className="k-name tutti-sd__hint">{item.detail}</span>}
             </span>
           </li>
         )
@@ -616,13 +616,13 @@ function SshFailure({
   } else text = t(`hosts.add.${reason as Exclude<AddHostFailure, SshAddFailure | 'unavailable'>}`)
   const output = detail && WITH_OUTPUT.has(reason) ? detail : null
   const pre = output && (
-    <pre data-selectable="" aria-label={t('hosts.add.ssh.output')} className="kettu-sd__output">
+    <pre data-selectable="" aria-label={t('hosts.add.ssh.output')} className="tutti-sd__output">
       {output}
     </pre>
   )
   return (
-    <div role="alert" className="kettu-sd__stack">
-      <p className="kettu-sd__error" data-selectable="">
+    <div role="alert" className="tutti-sd__stack">
+      <p className="tutti-sd__error" data-selectable="">
         {text}
       </p>
       {reason === 'device_limit' && devicesUrl && (
@@ -635,12 +635,12 @@ function SshFailure({
       {pre &&
         (folded ? (
           <Collapsible>
-            <CollapsibleTrigger className="kettu-sd__output-toggle">
+            <CollapsibleTrigger className="tutti-sd__output-toggle">
               <Icon icon={ArrowDown01Icon} size={12} />
               {t('hosts.add.ssh.output')}
             </CollapsibleTrigger>
             <CollapsibleContent className={PANEL}>
-              <div className="kettu-sd__output-body">{pre}</div>
+              <div className="tutti-sd__output-body">{pre}</div>
             </CollapsibleContent>
           </Collapsible>
         ) : (

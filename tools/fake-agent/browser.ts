@@ -1,4 +1,4 @@
-// The browser scenario: opens a page through Kettu's browser tools, waitFor its request for a
+// The browser scenario: opens a page through Tutti's browser tools, waitFor its request for a
 // new site to be answered, then reports what the call answered. The screenshots use it to show a
 // new site's card and bar while it waits.
 
@@ -98,7 +98,7 @@ export const deviceTool: Scenario = async (turn) => {
     return 'end_turn'
   }
   if (!server || !name) {
-    await say(turn, server ? 'Name a device tool.' : 'This session has no Kettu tools.')
+    await say(turn, server ? 'Name a device tool.' : 'This session has no Tutti tools.')
     return 'end_turn'
   }
   const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([
@@ -150,7 +150,7 @@ export const deviceTool: Scenario = async (turn) => {
 const CALL_LIMIT_MS = 60_000
 
 /**
- * `/browser <tool> [arguments] ; wait <ms> ; ...` calls Kettu's browser tools in turn, as an agent
+ * `/browser <tool> [arguments] ; wait <ms> ; ...` calls Tutti's browser tools in turn, as an agent
  * would, each shown as a tool call. A call that answers that the user has the page is made again,
  * under the same row, until it goes through; each call gives up after Codex's 60 s, so a long
  * takeover shows that the calls return in time.

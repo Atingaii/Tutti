@@ -1,5 +1,5 @@
 // The window's arguments to the sign-ins calls, checked in main before anything is read: a browser
-// Kettu knows, a profile named as a short string the worker matches against what it lists, and
+// Tutti knows, a profile named as a short string the worker matches against what it lists, and
 // sites that are site names.
 
 import { isSignInBrowserId, type SignInChoice, type SignInRequest } from '@shared/signins'

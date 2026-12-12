@@ -80,7 +80,7 @@
     "sessionsWorking_other": "{{count}} 个会话正在运行：{{names}}。",
     "terminalsRunning_other": "{{count}} 个终端正在运行命令：{{names}}。",
     "stopsForUpdate": "重启会停止它们，重启后会话和草稿都会恢复。",
-    "waitsForUpdate": "Kettu 可以等它们完成后自己重启，也可以立即重启并停止它们。重启后会话和草稿都会恢复。",
+    "waitsForUpdate": "Tutti 可以等它们完成后自己重启，也可以立即重启并停止它们。重启后会话和草稿都会恢复。",
     "stops": "退出会停止它们。",
     "untitledSession": "未命名会话",
     "listSeparator": "、",
@@ -94,7 +94,7 @@
     "losesOnClose": "关闭窗口会丢失这些更改。",
     "stopAndQuit": "停止并退出",
     "keepRunning": "继续运行",
-    "keepsRunning": "Kettu 可以在后台让它们继续运行，再次打开 Kettu 时就能看到。"
+    "keepsRunning": "Tutti 可以在后台让它们继续运行，再次打开 Tutti 时就能看到。"
   },
   "pageGone": {
     "title": "{{name}} 的窗口没能加载",
@@ -103,13 +103,13 @@
     "quit": "退出"
   },
   "notifications": {
-    "testTitle": "Kettu",
+    "testTitle": "Tutti",
     "testBody": "通知已开启。智能体需要你时，会这样提醒你。",
     "onHost": "{{host}} · {{title}}",
     "allowOnce": "允许一次",
     "open": "打开",
     "discoveryTitle": "有设备请求添加",
-    "discoveryBody": "{{name}} 登录了你的 Kettu 账号，请求添加为这台电脑的设备。",
+    "discoveryBody": "{{name}} 登录了你的 Tutti 账号，请求添加为这台电脑的设备。",
     "joinedTitle": "{{name}} 已加入 {{host}}",
     "joinedBody": "它现在能用这台电脑了。不是你加的就移除。",
     "remove": "移除"
@@ -124,10 +124,10 @@
     "remoteStarting": "远程访问正在打开",
     "remoteFailed": "远程访问没能打开",
     "remoteOn_other": "远程访问已打开 · {{count}} 台设备在线",
-    "relayConnected": "经 Kettu 中继在哪都连得上",
-    "relayConnecting": "正在连接 Kettu 中继",
-    "relayFailed": "连不上 Kettu 中继",
-    "relayConflict": "另一份 Kettu 在用这台电脑的身份",
+    "relayConnected": "经 Tutti 中继在哪都连得上",
+    "relayConnecting": "正在连接 Tutti 中继",
+    "relayFailed": "连不上 Tutti 中继",
+    "relayConflict": "另一份 Tutti 在用这台电脑的身份",
     "relaySignedOut": "登录后在哪都连得上这台电脑",
     "open": "打开 {{name}}",
     "newSession": "新建会话",
@@ -137,10 +137,10 @@
     "debugMode": "调试模式已打开"
   },
   "agents": {
-    "folderTaken": "这个目录已经属于 {{agent}}。请换一个，或者让 Kettu 新建一个。"
+    "folderTaken": "这个目录已经属于 {{agent}}。请换一个，或者让 Tutti 新建一个。"
   },
   "account": {
-    "browserFailed": "Kettu 没能完成登录。请回到 Kettu 查看原因并重试。"
+    "browserFailed": "Tutti 没能完成登录。请回到 Tutti 查看原因并重试。"
   },
   "canvasOverview": {
     "zoomIn": "放大",
@@ -149,7 +149,7 @@
     "empty": "这张画布还没有页面。"
   },
   "market": {
-    "unexpected": "Kettu 市场返回的{{what}}无法识别",
+    "unexpected": "Tutti 市场返回的{{what}}无法识别",
     "answered": {
       "publisher": "发布者信息",
       "listing": "条目",
@@ -159,15 +159,15 @@
       "directory": "目录",
       "request": "内容"
     },
-    "answeredStatus": "Kettu 返回了状态 {{status}}",
-    "unreachable": "连不上 Kettu 市场：{{reason}}",
-    "signedOut": "没有登录 Kettu 账号，或者 Kettu 的服务已关闭。",
+    "answeredStatus": "Tutti 返回了状态 {{status}}",
+    "unreachable": "连不上 Tutti 市场：{{reason}}",
+    "signedOut": "没有登录 Tutti 账号，或者 Tutti 的服务已关闭。",
     "failure": {
-      "notFound": "Kettu 市场里没有这一项。",
-      "takenDown": "这个条目已被 Kettu 下架。",
-      "takenDownNoVersions": "这个条目已被 Kettu 下架，不能再发新版本。",
-      "checkFailed": "这个版本没有通过 Kettu 市场的检查。",
-      "checkFailedWith": "这个版本没有通过 Kettu 市场的检查：\n{{problems}}",
+      "notFound": "Tutti 市场里没有这一项。",
+      "takenDown": "这个条目已被 Tutti 下架。",
+      "takenDownNoVersions": "这个条目已被 Tutti 下架，不能再发新版本。",
+      "checkFailed": "这个版本没有通过 Tutti 市场的检查。",
+      "checkFailedWith": "这个版本没有通过 Tutti 市场的检查：\n{{problems}}",
       "moreProblems": "……另有 {{count}} 条",
       "tooLarge": "这个版本太大：一个版本的大小和文件数量都有上限。",
       "storageFull": "这个账号的云存储不够用了。",
@@ -179,8 +179,8 @@
       "noPublisher": "发布之前先设置发布者名。",
       "tooManyListings": "一个账号能发布的条目有上限，这个账号已经到了。",
       "conflict": "这个条目刚好被同时发布了，请再试一次。",
-      "scriptNotAllowed": "带脚本的插件暂时只有 Kettu 自己的发布者能发布。",
-      "kindClosed": "Harness 插件不再接收新版本，请转换成 Kettu 插件再发布。"
+      "scriptNotAllowed": "带脚本的插件暂时只有 Tutti 自己的发布者能发布。",
+      "kindClosed": "Harness 插件不再接收新版本，请转换成 Tutti 插件再发布。"
     }
   },
   "agentHost": {
@@ -203,7 +203,7 @@
     "ended": "和这台电脑的连接已断开"
   },
   "hostAdmin": {
-    "starting": "Kettu 正在启动",
+    "starting": "Tutti 正在启动",
     "deviceNeedsName": "设备需要一个名字",
     "notProgram": "“{{path}}”不是可以运行的程序",
     "desktopAppProgram": "“{{path}}”是桌面应用，不是命令行程序",
@@ -215,7 +215,7 @@
     "noDiagnostics": "这台电脑不支持远程诊断",
     "noStorage": "这台电脑不支持存储空间清理",
     "noRecording": "这台电脑不支持录制复现步骤",
-    "noRestartNormally": "无法从这里重启这台电脑上的 Kettu",
+    "noRestartNormally": "无法从这里重启这台电脑上的 Tutti",
     "verboseStillOn": "请先关闭详细记录，再删除它们",
     "updateNotAllowed": "这台设备已没有更新此主机的权限",
     "updateConfirmationStale": "这条更新确认请求已失效或已处理",
@@ -288,7 +288,7 @@
   "updates": {
     "notYaml": "{{name}} 不是有效的 YAML：{{reason}}",
     "noVersion": "{{name}} 里没有写明发布的版本",
-    "notSigned": "{{name}} 没有用 Kettu 的发布密钥签名",
+    "notSigned": "{{name}} 没有用 Tutti 的发布密钥签名",
     "versionMismatch": "{{version}} 的 {{name}} 里写的却是 {{named}}",
     "noFiles": "{{name}} 里没有列出带校验值的文件",
     "tooLarge": "{{url}} 太大了",
@@ -320,16 +320,16 @@
     "valueTooLarge": "“{{name}}”的值超过了 {{bytes}} 字节",
     "valueNul": "“{{name}}”的值里有空字符（NUL）",
     "valueLineBreak": "“{{name}}”的值里有换行，请求头里不能有换行",
-    "unreadable": "Kettu 读不了保存密钥的文件",
-    "newer": "这些密钥是更新版本的 Kettu 保存的",
+    "unreadable": "Tutti 读不了保存密钥的文件",
+    "newer": "这些密钥是更新版本的 Tutti 保存的",
     "undecryptable": "这个系统现在没法解密这些密钥",
     "cannotEncrypt": "这个系统没法加密密钥，所以不会保存任何密钥",
     "noServer": "这个服务器已经不在了"
   },
   "settings": {
-    "tooManyServers": "Kettu 最多保存 {{max}} 个服务器",
-    "ownRelayUnset": "先用“使用这个中继”选上自己的中继，让 Kettu 检查它。",
-    "tooManySkills": "Kettu 最多保存 {{max}} 个 Skill",
+    "tooManyServers": "Tutti 最多保存 {{max}} 个服务器",
+    "ownRelayUnset": "先用“使用这个中继”选上自己的中继，让 Tutti 检查它。",
+    "tooManySkills": "Tutti 最多保存 {{max}} 个 Skill",
     "repeatedServer": "已经有一个叫“{{name}}”的服务器",
     "repeatedSkill": "已经有一个叫“{{name}}”的 Skill",
     "pluginItem": "“{{name}}”是随插件装上的，只能随插件一起移除。请移除这个插件。",
@@ -352,12 +352,12 @@
     "noProfile": "这台电脑上没有这个浏览器配置文件"
   },
   "daemon": {
-    "noTrash": "这台电脑没有 Kettu 能用的回收站。",
-    "noAccount": "后台服务用不了 Kettu 账号。",
-    "notSignedIn": "后台服务没有登录 Kettu 账号。"
+    "noTrash": "这台电脑没有 Tutti 能用的回收站。",
+    "noAccount": "后台服务用不了 Tutti 账号。",
+    "notSignedIn": "后台服务没有登录 Tutti 账号。"
   },
   "fileAccess": {
-    "openTitle": "允许 Kettu 读取这个文件",
+    "openTitle": "允许 Tutti 读取这个文件",
     "openButton": "允许"
   }
 }

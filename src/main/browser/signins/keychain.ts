@@ -1,5 +1,5 @@
 // The password a Chromium browser on macOS keeps its cookies' key under, the keychain item
-// "<Browser> Safe Storage". macOS asks the user before handing it out; the answer is all Kettu
+// "<Browser> Safe Storage". macOS asks the user before handing it out; the answer is all Tutti
 // learns of a refusal.
 
 import { execFile } from 'node:child_process'

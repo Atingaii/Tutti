@@ -1,12 +1,12 @@
 // Where updates come from and what makes any of those places safe to use: a list of sources that
-// Kettu's download service signs, with GitHub always last, and a release key's signature on every
+// Tutti's download service signs, with GitHub always last, and a release key's signature on every
 // update file, which the app checks whichever source served it.
 
 import { createPublicKey, verify, type KeyObject } from 'node:crypto'
 import { RELEASES_URL } from '@shared/updates'
 import KEYS from './update-keys.json'
 
-/** Kettu's download service, laid out as GitHub's releases. */
+/** Tutti's download service, laid out as GitHub's releases. */
 export const DOWNLOADS_URL = 'https://download.kettu.sh'
 export const SOURCES_URL = `${DOWNLOADS_URL}/sources.json`
 

@@ -1,4 +1,4 @@
-// What an artifact's page may ask of Kettu through `kettu.use`: the capabilities a version
+// What an artifact's page may ask of Tutti through `kettu.use`: the capabilities a version
 // declares, the page runtime's wire format, and the consents the user gives. Shared by the host
 // that answers, main and the web client that relay, and the clients that ask for consent.
 

@@ -1515,7 +1515,7 @@ export function Composer({
   const sendControl = activeDelegate ? (
     blocked && holdsMessage ? (
       <Tooltip>
-        <TooltipTrigger render={<span key="send" className="kettu-send-wrap" />}>
+        <TooltipTrigger render={<span key="send" className="tutti-send-wrap" />}>
           <SendButton
             disabled
             label={t('delegation.sendLabel', { agent: delegateName ?? activeDelegate.name })}
@@ -1563,7 +1563,7 @@ export function Composer({
   ) : blocked && holdsMessage ? (
     // A disabled button takes no pointer, so the tooltip says why from around it.
     <Tooltip>
-      <TooltipTrigger render={<span key="send" className="kettu-send-wrap" />}>
+      <TooltipTrigger render={<span key="send" className="tutti-send-wrap" />}>
         <SendButton disabled label={t('prompt.send')} />
       </TooltipTrigger>
       <TooltipContent>{blocked.message}</TooltipContent>
@@ -1653,7 +1653,7 @@ export function Composer({
       ref={root}
       data-composer=""
       data-composer-session={sessionId}
-      className="kettu-composer"
+      className="tutti-composer"
       data-starting={starting || undefined}
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes('application/x-kettu-board-ref')) return
@@ -1935,18 +1935,18 @@ export function Composer({
         }}
         top={top}
         foot={
-          <div className="ui-as-composer__tray kettu-tray">
+          <div className="ui-as-composer__tray tutti-tray">
             <TrayStyles />
-            <span className="kettu-tray__group">
+            <span className="tutti-tray__group">
               <SessionPlace sessionId={sessionId} projectPath={session.projectPath} />
               {!isBotMain && <BranchTrayLink projectPath={folder} sessionId={sessionId} />}
             </span>
             {shownError && (
-              <p className="kettu-tray__error" role="alert" title={shownError}>
+              <p className="tutti-tray__error" role="alert" title={shownError}>
                 {shownError}
               </p>
             )}
-            <span className="kettu-tray__group kettu-tray__group--end">
+            <span className="tutti-tray__group tutti-tray__group--end">
               <SpeedButton speed={session.speed} />
               <CacheButton
                 cache={timed}

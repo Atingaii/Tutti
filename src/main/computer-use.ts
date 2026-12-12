@@ -1,6 +1,6 @@
 // Main's side of computer use: where the driver the app ships lies, what the agent host is told
-// about Kettu's own processes, and the macOS permissions Kettu holds for the driver, which
-// Settings shows and asks for. The driver is Kettu's child, so its grants are Kettu's.
+// about Tutti's own processes, and the macOS permissions Tutti holds for the driver, which
+// Settings shows and asks for. The driver is Tutti's child, so its grants are Tutti's.
 
 import { execFile } from 'node:child_process'
 import { access, constants, realpath } from 'node:fs/promises'
@@ -136,7 +136,7 @@ export interface ComputerPermissionDeps {
 
 /**
  * Asks macOS for a permission: its own prompt the first time, and the pane in System Settings
- * where the user turns Kettu on, since a refused permission is never asked again.
+ * where the user turns Tutti on, since a refused permission is never asked again.
  */
 export async function requestComputerPermission(
   kind: ComputerPermissionKind,
@@ -164,7 +164,7 @@ export async function requestComputerPermission(
     // On macOS, getMediaAccessStatus('screen') checks CGPreflightScreenCaptureAccess() and only
     // returns 'granted' or 'denied' (never 'not-determined'). Always probe desktopCapturer before
     // opening System Settings so Electron calls CGRequestScreenCaptureAccess(), which registers
-    // Kettu in TCC's Screen Recording list. Electron rejects getSources() when access is missing.
+    // Tutti in TCC's Screen Recording list. Electron rejects getSources() when access is missing.
     try {
       await requestSources()
     } catch {

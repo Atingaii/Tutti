@@ -339,7 +339,7 @@ export function startSurface(panel: string, projectPath: string | null, id: Surf
     const browserSessionId = panelBrowserSession(panel)
     if (!browserSessionId || botWork) return
     toggleSidePane(panel, 'browser', true)
-    void window.kettu.browser
+    void window.tutti.browser
       .newTab(browserSessionId)
       .catch((error: unknown) => console.error('Could not open a tab', error))
   } else if (id === 'sideChat') {

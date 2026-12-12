@@ -165,7 +165,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
   useEffect(() => {
     if (!sessionId || readOnly) return
     let active = true
-    void window.kettu.browser
+    void window.tutti.browser
       .externalSessionState(sessionId)
       .then((next) => {
         if (active) useBrowserStore.getState().receiveExternal(next)
@@ -179,12 +179,12 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
   const switchEngine = useCallback(
     (next: SessionBrowserEngine) => {
       if (!sessionId || readOnly) return
-      void window.kettu.browser
+      void window.tutti.browser
         .setSessionEngine(sessionId, next)
         .then((updated) => {
           useBrowserStore.getState().receiveExternal(updated)
-          if (next !== 'builtin') void window.kettu.browser.hide(sessionId)
-          else void window.kettu.browser.show(sessionId, agent, readOnly)
+          if (next !== 'builtin') void window.tutti.browser.hide(sessionId)
+          else void window.tutti.browser.show(sessionId, agent, readOnly)
         })
         .catch(() => {})
     },
@@ -194,7 +194,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
   const newTab = useCallback(() => {
     if (!sessionId || readOnly) return
     focusEmptyAddress.current = true
-    void window.kettu.browser
+    void window.tutti.browser
       .newTab(sessionId)
       .catch((error: unknown) => console.error('Could not open a tab', error))
   }, [sessionId, readOnly])
@@ -213,9 +213,9 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
     if (!sessionId || !showsPage) return
     if (findOpen) {
       setFindTarget(null)
-      void window.kettu.browser.stopFind(sessionId).catch(() => {})
+      void window.tutti.browser.stopFind(sessionId).catch(() => {})
       requestAnimationFrame(() => {
-        void window.kettu.browser.focusPage(sessionId).catch(() => {})
+        void window.tutti.browser.focusPage(sessionId).catch(() => {})
       })
     } else {
       setFindTarget({ sessionId, tabId: currentTabId })
@@ -226,7 +226,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
   const setDevToolsMode = useCallback(
     (mode: BrowserDevToolsMode) => {
       if (!sessionId || !showsPage) return
-      void window.kettu.browser
+      void window.tutti.browser
         .setDevTools(sessionId, mode)
         .catch((error: unknown) => console.error('Could not update browser DevTools', error))
     },
@@ -256,7 +256,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
   )
 
   const navigate = (url: string) => {
-    if (sessionId && !readOnly) void window.kettu.browser.navigate(sessionId, url)
+    if (sessionId && !readOnly) void window.tutti.browser.navigate(sessionId, url)
   }
 
   // 缓存上次上报给主进程的整数边界，避免同一帧内重复发送相同 IPC。
@@ -304,7 +304,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
       return
     }
     lastReportedBounds.current = { sessionId, ...bounds }
-    void window.kettu.browser.setBounds(sessionId, bounds)
+    void window.tutti.browser.setBounds(sessionId, bounds)
   }, [sessionId, zoom])
 
   // An overlay that covers the page takes a still in its place: a web view is a native layer the
@@ -326,7 +326,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
       if (freezingSession.current === sessionId) freezingSession.current = null
       if (!needsThaw) return
       const op = ++freezeOp.current
-      void window.kettu.browser.thaw(sessionId).finally(() => {
+      void window.tutti.browser.thaw(sessionId).finally(() => {
         if (freezeOp.current === op) {
           useBrowserStore.getState().setStill(sessionId, null)
         }
@@ -350,7 +350,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
       if (freezingSession.current === sessionId) return
       const op = ++freezeOp.current
       freezingSession.current = sessionId
-      void window.kettu.browser
+      void window.tutti.browser
         .freeze(sessionId)
         .then((image) => {
           if (!image || freezeOp.current !== op) return
@@ -365,7 +365,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
           } else {
             if (frozenSession.current === sessionId) frozenSession.current = null
             const thawOp = ++freezeOp.current
-            void window.kettu.browser.thaw(sessionId).finally(() => {
+            void window.tutti.browser.thaw(sessionId).finally(() => {
               if (freezeOp.current === thawOp) {
                 useBrowserStore.getState().setStill(sessionId, null)
               }
@@ -387,7 +387,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
     const rect = element.getBoundingClientRect()
     if (rect.width === 0 || rect.height === 0) return
     const radius = parseFloat(getComputedStyle(element).borderBottomLeftRadius) || 0
-    void window.kettu.browser
+    void window.tutti.browser
       .setDevToolsBounds(sessionId, {
         x: Math.max(0, Math.round(rect.left * zoom)),
         y: Math.max(0, Math.round(rect.top * zoom)),
@@ -409,7 +409,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
   useEffect(() => {
     if (!sessionId) return
     if (externalMode) {
-      void window.kettu.browser.hide(sessionId)
+      void window.tutti.browser.hide(sessionId)
       return
     }
     const controller = attachBrowserGlideController({
@@ -420,7 +420,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
         freezeOp.current += 1
         frozenSession.current = null
         freezingSession.current = null
-        void window.kettu.browser.show(sessionId, agent, readOnly)
+        void window.tutti.browser.show(sessionId, agent, readOnly)
       },
       hide: () => {
         cancelAnimationFrame(coverCheck.current)
@@ -428,7 +428,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
         frozenSession.current = null
         freezingSession.current = null
         useBrowserStore.getState().setStill(sessionId, null)
-        void window.kettu.browser.hide(sessionId)
+        void window.tutti.browser.hide(sessionId)
       },
       checkCover: onCheckCover,
     })
@@ -503,7 +503,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
       frozenSession.current = null
       freezingSession.current = null
       if (!hadFreeze) return
-      void window.kettu.browser.thaw(sessionId)
+      void window.tutti.browser.thaw(sessionId)
       useBrowserStore.getState().setStill(sessionId, null)
     }
   }, [sessionId])
@@ -541,7 +541,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
     if (!sessionId || readOnly) return
     const next = !annotating
     if (next && !canAnnotate) return
-    void window.kettu.browser
+    void window.tutti.browser
       .setAnnotate(sessionId, next)
       .catch((error: unknown) => console.error('Could not toggle page annotation', error))
   }, [sessionId, readOnly, annotating, canAnnotate])
@@ -550,7 +550,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
       if (annotating && sessionId && event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        void window.kettu.browser
+        void window.tutti.browser
           .setAnnotate(sessionId, false)
           .catch((error: unknown) => console.error('Could not exit page annotation', error))
       }
@@ -608,7 +608,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
                     label={t('actions.back')}
                     shortcut={isMac ? '⌘[' : 'Ctrl+['}
                     disabled={!state.canGoBack}
-                    onClick={() => sessionId && void window.kettu.browser.back(sessionId)}
+                    onClick={() => sessionId && void window.tutti.browser.back(sessionId)}
                   >
                     <PaneIcon icon={ArrowLeft01Icon} />
                   </PanelButton>
@@ -616,14 +616,14 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
                     label={t('actions.forward')}
                     shortcut={isMac ? '⌘]' : 'Ctrl+]'}
                     disabled={!state.canGoForward}
-                    onClick={() => sessionId && void window.kettu.browser.forward(sessionId)}
+                    onClick={() => sessionId && void window.tutti.browser.forward(sessionId)}
                   >
                     <PaneIcon icon={ArrowRight01Icon} />
                   </PanelButton>
                   {state.loading ? (
                     <PanelButton
                       label={t('actions.stop')}
-                      onClick={() => sessionId && void window.kettu.browser.stop(sessionId)}
+                      onClick={() => sessionId && void window.tutti.browser.stop(sessionId)}
                     >
                       <PaneIcon icon={Cancel01Icon} />
                     </PanelButton>
@@ -631,7 +631,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
                     <PanelButton
                       label={t('actions.reload')}
                       shortcut={isMac ? '⌘R' : 'Ctrl+R'}
-                      onClick={() => sessionId && void window.kettu.browser.reload(sessionId)}
+                      onClick={() => sessionId && void window.tutti.browser.reload(sessionId)}
                     >
                       <PaneIcon icon={ReloadIcon} />
                     </PanelButton>
@@ -702,7 +702,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
               <PanelButton
                 label={t('actions.openExternal')}
                 disabled={!url}
-                onClick={() => sessionId && void window.kettu.browser.openExternal(sessionId)}
+                onClick={() => sessionId && void window.tutti.browser.openExternal(sessionId)}
               >
                 <PaneIcon icon={LinkSquare02Icon} />
               </PanelButton>
@@ -723,7 +723,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
                 <button
                   type="button"
                   onClick={() =>
-                    void window.kettu.browser
+                    void window.tutti.browser
                       .setAnnotate(sessionId, false)
                       .catch((error: unknown) =>
                         console.error('Could not exit page annotation', error),
@@ -742,7 +742,7 @@ export function BrowserPane({ panel, maximized }: { panel: string; maximized: bo
                 hostId={hostId}
                 agentName={agentId ? agentName(agentId, hostId) : ''}
                 onAnswer={(decision) =>
-                  void window.kettu.browser.answerOrigin(
+                  void window.tutti.browser.answerOrigin(
                     sessionId,
                     state.originRequest!.id,
                     decision,
@@ -985,7 +985,7 @@ function PageSizeMenu({
   const choose = (value: unknown) => {
     if (disabled) return
     if (!(PANE_PAGE_SIZE_MODES as readonly unknown[]).includes(value) || value === chosen) return
-    void window.kettu.browser
+    void window.tutti.browser
       .setPageSize(sessionId, value as PanePageSizeMode)
       .catch((error: unknown) => console.error('Could not resize the page', error))
   }
@@ -1147,7 +1147,7 @@ function Notice({
 }) {
   const { t } = useTranslation('browser')
   const open = () => {
-    if (sessionId) void window.kettu.browser.openExternal(sessionId)
+    if (sessionId) void window.tutti.browser.openExternal(sessionId)
   }
   return (
     <div role="status" className="kp-origin" data-answered="" data-denied="">
@@ -1167,7 +1167,7 @@ function Notice({
       {!readOnly && notice.kind !== 'download-blocked' && sessionId && (
         <button
           type="button"
-          onClick={() => void window.kettu.browser.reload(sessionId)}
+          onClick={() => void window.tutti.browser.reload(sessionId)}
           className="kp-link"
         >
           {notice.kind === 'load-failed' ? t('actions.tryAgain') : t('actions.reload')}

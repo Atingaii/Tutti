@@ -95,7 +95,7 @@ export class IosSimulatorDriver implements DeviceDriver {
         'clipboard',
       ],
       {
-        // Kettu's patch of serve-sim: it would otherwise open a Device Hub window for the device.
+        // Tutti's patch of serve-sim: it would otherwise open a Device Hub window for the device.
         env: { ...node.env, SERVE_SIM_DEVICE_HUB: '0' },
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,

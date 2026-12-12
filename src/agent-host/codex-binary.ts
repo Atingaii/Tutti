@@ -1,4 +1,4 @@
-// Codex's own binary inside an npm install of `@openai/codex`, which Kettu starts directly instead
+// Codex's own binary inside an npm install of `@openai/codex`, which Tutti starts directly instead
 // of through npm's `codex.js`, a Node.js process of its own (34 to 46 MB) that only finds the
 // binary and forwards signals to it. The variables `codex.js` sets go along, so Codex still knows
 // it was installed by npm.

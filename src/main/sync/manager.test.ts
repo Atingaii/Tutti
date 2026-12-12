@@ -26,11 +26,11 @@ import type {
   SyncUnavailableScope,
 } from '@shared/config-sync-bridge'
 import type { MarketServer, MarketSkill } from '@shared/marketplace'
-import type { InstalledKettuPlugin } from '@shared/plugins'
+import type { InstalledTuttiPlugin } from '@shared/plugins'
 import type { Routine } from '@shared/routines'
 import type { ManagedSshServer, SshCredentialSecret } from '@shared/ssh-vault'
 import { portableProjectKeyForLabel } from '../../agent-host/sync-bridge'
-import { KettuCloudSyncBackend, SyncBackendError } from './cloud-backend'
+import { TuttiCloudSyncBackend, SyncBackendError } from './cloud-backend'
 import { encryptSyncJson, InMemorySyncKeyStore } from './crypto'
 import { ConfigSyncManager, type LocalSyncAdapter, type SyncApplyBatch } from './manager'
 import {
@@ -288,7 +288,7 @@ class InMemoryHostAdapter implements LocalSyncAdapter {
     { id: string; kind: 'command' | 'role'; name: string; content: string }
   >()
   mcpServers = new Map<string, MarketServer>()
-  plugins = new Map<string, InstalledKettuPlugin>()
+  plugins = new Map<string, InstalledTuttiPlugin>()
   routines = new Map<string, Routine>()
   memories = new Map<string, HostSyncMemoryEntry>()
   secretsVault: LocalSecretsVaultInput | undefined = undefined
@@ -360,7 +360,7 @@ class InMemoryHostAdapter implements LocalSyncAdapter {
       } else if (u.domain === 'plugins') {
         const val = u.value as {
           id: string
-          source: InstalledKettuPlugin['source']
+          source: InstalledTuttiPlugin['source']
           name: string
           title: string
           version: string | null
@@ -522,7 +522,7 @@ class InMemoryHostAdapter implements LocalSyncAdapter {
   }
 }
 
-describe('KettuCloudSyncBackend REST contract', () => {
+describe('TuttiCloudSyncBackend REST contract', () => {
   it('speaks the /api/v1/sync REST endpoints and handles 403, 412, 409, and 410 cleanly', async () => {
     const calls: Array<{ url: string; method: string; headers: Record<string, string> }> = []
     let mode: 'ok' | 'pro' | 'etag' | 'gen' | 'tombstone' = 'ok'
@@ -604,7 +604,7 @@ describe('KettuCloudSyncBackend REST contract', () => {
       return new Response(null, { status: 404 })
     }
 
-    const backend = new KettuCloudSyncBackend({
+    const backend = new TuttiCloudSyncBackend({
       accountUrl: 'https://www.kettu.sh/',
       getAccessToken: async () => 'tok_live',
       deviceId: 'dev_test',
@@ -679,7 +679,7 @@ describe('KettuCloudSyncBackend REST contract', () => {
     mode = 'ok'
     expect(await backend.reset()).toEqual({ vaultGeneration: 4, usedBytes: 0 })
 
-    // 验证 KettuCloudSyncBackend 对所有非法字符与超长 itemId 均在路径段内发送严格合法的编码键
+    // 验证 TuttiCloudSyncBackend 对所有非法字符与超长 itemId 均在路径段内发送严格合法的编码键
     const specialIds = [
       'ref:github:GaryLee271/agent-skills/skills/project-orchestration',
       'github:https://github.com/KettuAI/plugin',
@@ -1354,7 +1354,7 @@ describe('ConfigSyncManager end-to-end two-device sync', () => {
     adapterA.tasksBoard.set('project:kettu', {
       kind: 'project_meta',
       key: 'kettu',
-      name: 'Kettu',
+      name: 'Tutti',
       folderName: 'kettu',
       pinnedAt: 1700000000000,
     })

@@ -3,7 +3,7 @@
 // 才会从扁平的 `variants` 列表切换为 `parameterized` 模式，返回独立的基础模型、思考强度（`thought_level`）
 // 以及上下文/快速模式（`model_config`）参数。
 // 同时 Cursor 会把布尔参数（如 `fast`、部分模型的 `thinking` 开关）编码为 `false`/`true` 两个字符串选项的
-// `select`，且 ACP v1 `session/set_config_option` 仅接受字符串值；本模块负责将其规范化为 Kettu
+// `select`，且 ACP v1 `session/set_config_option` 仅接受字符串值；本模块负责将其规范化为 Tutti
 // 原生开关并在下发前还原为线上的字符串值，同时保证多 `thought_level` 场景下唯一保留真正的思考强度档位。
 
 import type { ConfigOption } from '@shared/thread'
@@ -75,7 +75,7 @@ function pickPrimaryThoughtLevelId(thoughtLevels: readonly ConfigOption[]): stri
  * 1. `model_config` 中的 `false`/`true` 字符串下拉（如 `fast`）转为原生 `boolean` 开关，并登记线上编码；
  * 2. 若同一模型返回多个 `thought_level`（如布尔 `thinking` + 多档 `effort`），仅保留主思考强度档位为
  *    `thought_level`，其余降级为 `model_config`（若为 `false`/`true` 则同步转为 `boolean` 开关），
- *    避免被 Kettu 各端唯一 `thought_level` 查找逻辑遮蔽或丢弃。
+ *    避免被 Tutti 各端唯一 `thought_level` 查找逻辑遮蔽或丢弃。
  */
 export function normalizeCursorConfig(
   config: readonly ConfigOption[],

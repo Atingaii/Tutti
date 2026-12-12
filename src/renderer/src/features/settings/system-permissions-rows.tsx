@@ -44,9 +44,9 @@ export function SystemPermissionControl({
     setError(null)
     try {
       if (kind === 'full-disk-access') {
-        await window.kettu.fileAccess.openSettings()
+        await window.tutti.fileAccess.openSettings()
       } else {
-        await window.kettu.computer.requestPermission(kind)
+        await window.tutti.computer.requestPermission(kind)
       }
     } catch (caught) {
       setError(errorMessage(caught))

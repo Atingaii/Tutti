@@ -14,7 +14,7 @@ afterEach(async () => {
 describe('reading a version whose stored file is gone', () => {
   // Reading again cannot bring the file back, so the error says so instead of failing as any read.
   it('fails as content missing', async () => {
-    const contentDir = await mkdtemp(path.join(tmpdir(), 'kettu-content-'))
+    const contentDir = await mkdtemp(path.join(tmpdir(), 'tutti-content-'))
     dirs.push(contentDir)
     const store = new ArtifactStore({
       threads: null,

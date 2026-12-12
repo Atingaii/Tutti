@@ -72,7 +72,7 @@ export function resolveSwarmBadgeSummary(
 }
 
 /**
- * 解析某个 Swarm 成员对应的 Kettu 会话 ID，用于在点击成员行或胶囊时切入会话。
+ * 解析某个 Swarm 成员对应的 Tutti 会话 ID，用于在点击成员行或胶囊时切入会话。
  */
 export function resolveMemberSessionId(
   member: Pick<SwarmMember, 'name' | 'role' | 'sessionId' | 'conversationId'>,
@@ -499,7 +499,7 @@ export function buildSwarmGraph(
 
 /**
  * 构造发送给 Coordinator 主会话的安全控制指令草稿（换模型 / 移除成员）。
- * 严禁 Kettu 直接改写磁盘文件或静默删除 worktree，由用户审阅后提交 Coordinator 执行原生 `swarm` 工具。
+ * 严禁 Tutti 直接改写磁盘文件或静默删除 worktree，由用户审阅后提交 Coordinator 执行原生 `swarm` 工具。
  */
 export function buildCoordinatorActionDraft(
   action: SwarmCoordinatorAction,

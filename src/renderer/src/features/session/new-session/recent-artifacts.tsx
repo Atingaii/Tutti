@@ -36,17 +36,17 @@ export function RecentArtifacts({ hidden }: { hidden: boolean }) {
     <section
       aria-labelledby="new-session-artifacts"
       inert={hidden}
-      className="kettu-pickup"
+      className="tutti-pickup"
       data-hidden={hidden || undefined}
     >
-      <div className="kettu-pickup__head">
-        <h2 id="new-session-artifacts" className="kettu-pickup__label">
+      <div className="tutti-pickup__head">
+        <h2 id="new-session-artifacts" className="tutti-pickup__label">
           {t('newSession.artifacts.title')}
         </h2>
         <button
           type="button"
           onClick={() => openArtifacts({ reset: true })}
-          className="kettu-pickup__all"
+          className="tutti-pickup__all"
         >
           {t('newSession.artifacts.viewAll')}
         </button>
@@ -56,14 +56,14 @@ export function RecentArtifacts({ hidden }: { hidden: boolean }) {
           key={artifact.id}
           type="button"
           onClick={() => openArtifact(artifact.id)}
-          className="kettu-pickup__row"
+          className="tutti-pickup__row"
         >
           <Glyph icon={KIND_ICON[artifactKind(artifact)]} className="shrink-0" />
-          <span className="kettu-pickup__title">{artifact.title}</span>
-          <span className="kettu-pickup__status">
+          <span className="tutti-pickup__title">{artifact.title}</span>
+          <span className="tutti-pickup__status">
             {mediumAgo(recency(artifact, openedAt), now)}
           </span>
-          <span className="kettu-pickup__project">
+          <span className="tutti-pickup__project">
             {artifact.scratch
               ? t('newSession.noProject')
               : (findProjectForPath(projects, artifact.project)?.name ??

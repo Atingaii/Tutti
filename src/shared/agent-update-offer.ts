@@ -11,11 +11,11 @@ export interface AgentUpdateOffer {
   /** The version that runs now; null when unknown. */
   from: string | null
   to: string
-  /** The command that updates the user's own program; null when Kettu updates its package. */
+  /** The command that updates the user's own program; null when Tutti updates its package. */
   command: string | null
   /** How the user installed their program, which the command follows. */
   method: ProgramMethod | null
-  /** Kettu's package the update installs; `versions` when `from` and `to` are its own. */
+  /** Tutti's package the update installs; `versions` when `from` and `to` are its own. */
   package: { name: string; versions: boolean } | null
 }
 
@@ -34,7 +34,7 @@ export function updateOffer(status: AgentStatus): AgentUpdateOffer | null {
     }
   }
   const { update } = status
-  // A release Kettu installed from the registry moves to the version the registry lists.
+  // A release Tutti installed from the registry moves to the version the registry lists.
   if (update && status.release) {
     const { version } = status.release
     return {

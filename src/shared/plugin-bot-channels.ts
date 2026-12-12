@@ -1,9 +1,9 @@
-// Bot channel declarations for Kettu plugins (format 1). A plugin with the `bots.bridge`
+// Bot channel declarations for Tutti plugins (format 1). A plugin with the `bots.bridge`
 // permission may declare one or more bidirectional Bot channels under `extensions["sh.kettu"].botChannels`.
 // A chat channel that declares `connection` gives each Bot its own bot or app: its credentials are
 // kept per Bot in the home computer's key store and every message belongs to the Bot whose
 // connection received it. A shared app (GitHub) keeps one connection for every Bot and routes by
-// @handle. Kettu enforces 6-digit /pair owner binding, 24h deduplication and client-only approval,
+// @handle. Tutti enforces 6-digit /pair owner binding, 24h deduplication and client-only approval,
 // and delivers outbound replies and alerts back to the plugin via `botChannel.reply`.
 
 import type { PluginSetting, PluginTexts } from './plugins'
@@ -23,7 +23,7 @@ export function isBotChannelReplyMode(value: unknown): value is BotChannelReplyM
 }
 
 /**
- * How a group chat's reply goes back: kept for the owner to send, sent at once, or kept in Kettu.
+ * How a group chat's reply goes back: kept for the owner to send, sent at once, or kept in Tutti.
  * A private chat's reply is always sent, since only the owner sees it.
  */
 export const BOT_CHANNEL_REPLY_SENDS = ['review_first', 'auto', 'kettu_only'] as const
@@ -86,7 +86,7 @@ export interface PluginBotChannelCapabilities {
   direct?: boolean
   /** Supports mentions in groups, each group held in one of the Bot's chats. */
   group?: boolean
-  /** Uses Kettu's built-in 6-digit `/pair` owner binding flow. */
+  /** Uses Tutti's built-in 6-digit `/pair` owner binding flow. */
   pairing?: boolean
   /** Reply modes offered for per-Bot overrides on this channel. */
   replyModes?: BotChannelReplyMode[]

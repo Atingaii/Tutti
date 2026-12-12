@@ -67,7 +67,7 @@ export interface AntigravityUsageDeps {
   args: readonly string[]
   /** The agent's sanitized launch environment. */
   env: Env
-  /** A folder of Kettu's own, so no project of the user's is involved. */
+  /** A folder of Tutti's own, so no project of the user's is involved. */
   cwd: string
   platform: Platform
   timeoutMs: number

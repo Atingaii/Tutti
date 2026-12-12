@@ -1,7 +1,7 @@
-// agy's Plan mode as Kettu's plan card. agy 1.5.9 asks for no approval over ACP: in Plan mode it
+// agy's Plan mode as Tutti's plan card. agy 1.5.9 asks for no approval over ACP: in Plan mode it
 // writes its plan as a Markdown file in its own folder, marked for the user's feedback, and asks
 // for approval in its reply. Its own terminal approves by sending `[Approved] <file name>` and stays
-// in Plan mode; Kettu sends the same once it has moved to the mode the user builds in.
+// in Plan mode; Tutti sends the same once it has moved to the mode the user builds in.
 
 import type * as acp from '@agentclientprotocol/sdk/unstable'
 import type { ConfigOption, PermissionOption } from '@shared/thread'

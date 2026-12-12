@@ -59,7 +59,7 @@ export function antigravityTierMultiple(meta: unknown): string | null {
  * The sign-in the plan in an answer's `_meta` shows, by its id: Google's personal plans (the free
  * tier and Google One's `g1-` AI plans) or Gemini Enterprise and Google Cloud ones (`gcp-`,
  * `business-`), the ids agy 1.5.9 knows. Null for an answer with no plan, which an API key or a
- * cloud project gives, or with one of an id Kettu does not know.
+ * cloud project gives, or with one of an id Tutti does not know.
  */
 export function antigravityTierSignIn(meta: unknown): 'oauth-personal' | 'oauth-business' | null {
   const id = answerTier(meta)?.id
@@ -75,7 +75,7 @@ export const ANTIGRAVITY_PLAN_SIGN_INS: readonly string[] = ['oauth-personal', '
 /**
  * What a plan limits read does for a sign-in: run agy's `/usage` on a Google or Gemini Enterprise
  * sign-in; nothing on an API key or a cloud project, whose usage is in Google AI Studio or Google
- * Cloud; and on one Kettu does not know, find it out first, since a signed-out agy answers
+ * Cloud; and on one Tutti does not know, find it out first, since a signed-out agy answers
  * `/usage` by opening a browser to sign in.
  */
 export function antigravityLimitsRead(method: string | null): 'read' | 'none' | 'unknown' {
@@ -104,7 +104,7 @@ export function antigravitySignInMethod(text: string): string | null {
 
 /**
  * The method agy is signed in with: the Google sign-in its last answer's plan showed, since agy
- * names a plan only while signed in with Google; else Kettu's API key, which Kettu signs agy in
+ * names a plan only while signed in with Google; else Tutti's API key, which Tutti signs agy in
  * with; else the method its auth state file names, which only an ACP client's `authenticate`
  * writes. Null when none of them tells.
  */
@@ -197,7 +197,7 @@ export function replyError(reply: unknown): string | null {
 /**
  * The quota groups' windows in agy's `/usage` reply, each window per group as
  * `five_hour_<group>` or `seven_day_<group>` with the group's models; null for a reply that is not
- * a successful `/usage`. No groups is no limits; a window or value Kettu does not know gives none.
+ * a successful `/usage`. No groups is no limits; a window or value Tutti does not know gives none.
  */
 export function parseAntigravityUsage(reply: unknown, now: number): VendorUsage | null {
   const data = commandData(reply, 'usage')

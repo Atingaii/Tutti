@@ -37,7 +37,7 @@ export function HostBanner() {
     setBusy(true)
     setError(null)
     try {
-      await window.kettu.agents.restart()
+      await window.tutti.agents.restart()
     } catch (e) {
       setError(errorMessage(e))
     } finally {

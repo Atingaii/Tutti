@@ -1,6 +1,6 @@
-# Run Tutti with a self-hosted Kettu workspace
+# Self-host the Tutti workspace
 
-The account service owns the machine directory. Kettu Relay 0.1.6 verifies signed grants against
+The account service owns the machine directory. Tutti Relay 0.1.6 verifies signed grants against
 the account service. The workspace daemon uses the directory to authorize Noise keys. It refreshes
 that authorization while connected and withdraws it after 20 seconds without a valid directory.
 
@@ -12,10 +12,10 @@ opens the database. It never sends usage data to the price provider.
 
 ```sh
 node tools/usage/update-prices.mjs --if-changed
-KETTU_DAEMON_BUILD_VERSION=0.1.63 pnpm exec vite build -c vite.daemon.config.mts
+TUTTI_DAEMON_BUILD_VERSION=0.1.63 pnpm exec vite build -c vite.daemon.config.mts
 pnpm exec vite build -c vite.viewers.config.mts
-KETTU_DAEMON_BUILD_VERSION=0.1.63 pnpm exec vite build -c vite.web.config.mts --mode workspace
-sh tools/workspace/pack.sh https://kettu.example.com /absolute/path/to/web-root
+TUTTI_DAEMON_BUILD_VERSION=0.1.63 pnpm exec vite build -c vite.web.config.mts --mode workspace
+sh tools/workspace/pack.sh https://tutti.example.com /absolute/path/to/web-root
 node tools/workspace/nginx-artifacts.mjs > /absolute/path/to/artifact-locations.conf
 ```
 
@@ -26,10 +26,10 @@ variable before running `pack.sh` on this and subsequent builds.
 ```sh
 umask 077
 openssl genpkey -algorithm ED25519 -out /private/path/release.key
-export KETTU_WORKSPACE_SIGNING_KEY=/private/path/release.key
+export TUTTI_WORKSPACE_SIGNING_KEY=/private/path/release.key
 ```
 
-For a root-owned key, `KETTU_WORKSPACE_SIGN_AS_ROOT=1` uses `sudo -n openssl` for key operations.
+For a root-owned key, `TUTTI_WORKSPACE_SIGN_AS_ROOT=1` uses `sudo -n openssl` for key operations.
 Build into a fresh staging directory. Publish the installer, detached signature and matching
 hashed archive together in one atomic web root switch. The signed revision is the Unix timestamp
 in seconds. Wait at least one second between releases and keep the clock accurate. To roll back
@@ -40,14 +40,14 @@ Set the site root to the resulting web directory. Serve `/workspace/install.sh` 
 `Cache-Control: no-store`. Include the generated artifact locations in the HTTPS server block.
 Keep the private account database outside the web root.
 The join command checks the signed official runtime and keeps it under
-`~/.local/share/tutti/runtime`. Standalone Kettu installations keep their own runtime.
+`~/.local/share/tutti/runtime`. Standalone Tutti installations keep their own runtime.
 Worktree management requires Git with `worktree list --porcelain -z`, such as Git 2.35 or later.
 
-Run `account-service.mjs` with Node.js 22 or later. Set `KETTU_WORKSPACE_ORIGIN` to the public HTTPS
-origin and `KETTU_WORKSPACE_STORE` to a database path in a private state directory. Give the account
+Run `account-service.mjs` with Node.js 22 or later. Set `TUTTI_WORKSPACE_ORIGIN` to the public HTTPS
+origin and `TUTTI_WORKSPACE_STORE` to a database path in a private state directory. Give the account
 service and the Relay the same random `KETTU_RELAY_VERIFY_SECRET`. Keep it in files readable only by
 the service operator. To apply per-client limits behind Nginx, bind the account service on a private
-Unix socket with `KETTU_WORKSPACE_NGINX_SOCKET`. Have Nginx overwrite `X-Real-IP` on that socket.
+Unix socket with `TUTTI_WORKSPACE_NGINX_SOCKET`. Have Nginx overwrite `X-Real-IP` on that socket.
 
 Set the Relay's public URL to the same origin. Set `KETTU_RELAY_VERIFY_URL` to a local proxy for
 `GET /internal/verify`. Proxy the workspace Relay paths below `/workspace/relay/` to the Relay.
@@ -98,9 +98,13 @@ cancels commands issued in that session. Changing the password cancels all unuse
 replaces the current cookie and signs out all other sessions. Revoke a computer separately to
 withdraw its access. The owner binding remains reserved even after revocation.
 
-The workspace can browse and install public Marketplace items. To publish under a Kettu
-Marketplace account, run `kettu-workspace marketplace-login` on the publishing computer. The
-daemon keeps that sign-in apart from its workspace credentials.
+## Move the workspace to a new HTTPS origin
+
+1. Back up the database using SQLite's backup API. Keep its grant keys, registration key, mail sender, release signing key and relay credentials. Configure DNS, TLS and both Turnstile hostnames before switching the site.
+2. Set `TUTTI_WORKSPACE_ORIGIN` on the account service and `KETTU_RELAY_URL` on the relay to the new origin. Set `TUTTI_PREVIOUS_ORIGIN` to the previous HTTPS origin on both services. Use the [dual-origin relay source](https://tutti.sparkon.cn/workspace/relay-source.tar.gz) with its build instructions and license. Both sites must reach the same service instances.
+3. In each TLS server block, overwrite the proxied Host header with that site's literal hostname for the accounts and relay routes. Forward the browser Origin unchanged. Verify that a mismatched Origin is rejected. The mail template always uses the canonical site for the logo and verification instructions.
+4. Run `pack.sh` separately for each origin. Preserve old hashed assets and archives. Redirect only browser entry pages after validating login, pairing, and signed downloads. Computers authenticate against the origin they enrolled with, so their relay, token and update endpoints must remain available. A browser needs to sign in once at the new site because its cookies are host-only.
+5. Retire the previous origin only after all computers using it have migrated.
 
 ## Move an existing daemon's data
 
@@ -157,17 +161,17 @@ Registration uses the daemon's proxy preferences and the system CA store. When t
 needs a proxy, the user unit can reuse an HTTP or HTTPS proxy address without credentials.
 Configure authenticated proxies in the user's service environment separately. If registration
 fails, check the indicated network setting and generate a new command. If registration succeeds
-but the computer stays offline, check `~/.local/bin/kettu-workspace relay` and
+but the computer stays offline, check `~/.local/bin/tutti-workspace relay` and
 `journalctl --user -u kettu-workspace.service`. The service keeps retrying.
 
 ## Upgrade an enrolled Linux computer
 
 New installations from a signed site set up automatic updates. Computers enrolled before this
 feature need one manual upgrade. When the computer is idle, run this as the Linux user who
-enrolled it. Replace `https://kettu.example.com` with the HTTPS origin of your workspace.
+enrolled it. Replace `https://tutti.example.com` with the HTTPS origin of your workspace.
 
 ```sh
-installer="$(curl -fsSL https://kettu.example.com/workspace/install.sh)" && sh -c "$installer" sh --upgrade
+installer="$(curl -fsSL https://tutti.example.com/workspace/install.sh)" && sh -c "$installer" sh --upgrade
 ```
 
 This preserves the enrollment, data and account credentials. It installs the checked package
@@ -237,7 +241,7 @@ web root or logs.
 The account service uses the [registration.conf](./registration.conf) systemd drop-in. The two files it
 loads are owned by root with mode 0600. Set `TURNSTILE_SITEKEY` and `TURNSTILE_SECRET` in
 `turnstile.env`. Restrict the managed widget to the workspace hostname. Only the registration and password recovery frames load
-the Cloudflare script. Siteverify must confirm the hostname from `KETTU_WORKSPACE_ORIGIN` and
+the Cloudflare script. Siteverify must confirm the hostname from `TUTTI_WORKSPACE_ORIGIN` and
 the corresponding `signup` or `reset` action before accepting a public mail request.
 
 In `registration.env`, set `TUTTI_MAIL_FROM` to a sending address on the verified domain and
@@ -292,6 +296,6 @@ intact and requires a normal login with the new password.
 
 Run `node --test --test-concurrency=1 tools/workspace/account-service.test.mjs` for the account
 service's HTTP security tests. Verify a fresh browser can open an enrolled machine. On two Linux
-accounts in the same workspace, confirm `kettu-workspace hosts` lists the peer and delegate a
+accounts in the same workspace, confirm `tutti-workspace hosts` lists the peer and delegate a
 small task in both directions. Revoke one machine and confirm the other drops the peer. Re-run a
 fresh join command from the owning account to recover the same machine identity.

@@ -5,7 +5,7 @@ import { useSettingsStore } from '@renderer/stores/settings'
 import { FloatingLabel } from './floating-label'
 import { WindowLight } from './window-light'
 
-const api = window.kettu as unknown as ComputerOverlayApi
+const api = window.tutti as unknown as ComputerOverlayApi
 
 export function OverlayRoot() {
   const [state, setState] = useState<ComputerOverlayState | null>(null)

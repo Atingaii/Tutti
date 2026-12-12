@@ -1,4 +1,4 @@
-// Turning a Claude Code or Codex plugin into a Kettu plugin: what came over, what was left out and
+// Turning a Claude Code or Codex plugin into a Tutti plugin: what came over, what was left out and
 // why. The conversion writes a new folder and never changes the one it read.
 
 import type { PublishAdds } from './market-publish'
@@ -36,7 +36,7 @@ export interface PluginConversion {
 export interface PluginConverted {
   /** The new folder, absolute. */
   path: string
-  /** The Kettu plugin's name. */
+  /** The Tutti plugin's name. */
   name: string
   conversion: PluginConversion
 }

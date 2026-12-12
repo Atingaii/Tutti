@@ -504,7 +504,7 @@ function ViewerLayer({ request, closing }: { request: ViewerRequest; closing: bo
       try {
         const media = ready.url ?? carried()
         if (MAIN_DECODES.has(ready.mimeType)) {
-          await window.kettu.media.copyImage(media)
+          await window.tutti.media.copyImage(media)
         } else {
           // An SVG at the size the viewer fits it to; any other picture at its own pixels.
           const fitted =
@@ -518,7 +518,7 @@ function ViewerLayer({ request, closing }: { request: ViewerRequest; closing: bo
             typeof media === 'string'
               ? media
               : new Blob([new Uint8Array(media.bytes)], { type: media.mimeType })
-          await window.kettu.media.copyImage({
+          await window.tutti.media.copyImage({
             bytes: await drawnAsPng(source, fitted),
             mimeType: 'image/png',
             name,
@@ -552,7 +552,7 @@ function ViewerLayer({ request, closing }: { request: ViewerRequest; closing: bo
     void (async () => {
       try {
         // False when the save dialog was cancelled, which needs no word.
-        const saved = await window.kettu.media.saveAs(ready.url ?? carried())
+        const saved = await window.tutti.media.saveAs(ready.url ?? carried())
         if (!mounted.current || saveSeq.current !== seq || viewing.current !== key) return
         if (saved) {
           setSaveFeedback('done')

@@ -1,5 +1,5 @@
 // Antigravity (agy) 本地会话数据库 Protobuf Wire 只读解码器与 pbtxt 标题解析器。
-// 仅按需提取 Kettu 所需的用量、上下文构成、原生耗时、重试与父子关系字段，
+// 仅按需提取 Tutti 所需的用量、上下文构成、原生耗时、重试与父子关系字段，
 // 对超大 prompt 文本与工具定义载荷以 O(1) 游标跳过，无外部依赖。
 
 export interface AgyProtoModelUsage {

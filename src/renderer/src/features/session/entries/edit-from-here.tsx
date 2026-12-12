@@ -134,7 +134,7 @@ export function useEditFrom(
           side="bottom"
           align="end"
           sideOffset={6}
-          className="kettu-pop kettu-edit-pop"
+          className="tutti-pop tutti-edit-pop"
         >
           <EditConfirm
             sessionId={sessionId}

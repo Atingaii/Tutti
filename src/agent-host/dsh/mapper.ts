@@ -29,7 +29,7 @@ import type { ContentBlock, EventData, FileChangeMeta, SessionEvent, TodoItem } 
 const OUTPUT_LIMIT = 64 * 1024
 
 const SHELL_TOOLS = new Set(['bash', 'pwsh'])
-/** Tools whose call the thread shows another way, as the plan: dsh's own and Kettu's. */
+/** Tools whose call the thread shows another way, as the plan: dsh's own and Tutti's. */
 function hidden(name: string): boolean {
   return name === 'todo_write' || isClaudeRowlessCall(name)
 }
@@ -228,7 +228,7 @@ function resultContent(name: string, text: string): ToolContent[] {
   return [{ type: 'markdown', markdown: cut(toLf(text)) }]
 }
 
-/** A step's tokens in Kettu's totals: dsh's counts do not overlap, as Kettu's do not. */
+/** A step's tokens in Tutti's totals: dsh's counts do not overlap, as Tutti's do not. */
 export function tokenTotals(usage: EventData['assistant/message']['usage']): TokenTotals | null {
   if (!usage) return null
   const cacheRead = usage.cacheReadTokens ?? null
@@ -268,7 +268,7 @@ interface Job {
   background: boolean
 }
 
-/** One dsh session's mapper: what Kettu shows of its events. */
+/** One dsh session's mapper: what Tutti shows of its events. */
 export class SessionMapper {
   private readonly calls = new Map<string, Call>()
   private readonly jobs = new Map<string, Job>()

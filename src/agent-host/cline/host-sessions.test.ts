@@ -346,9 +346,9 @@ describe('Cline host sessions', () => {
     expect(await started('off')).toEqual({ enabled: false })
   })
 
-  it('starts no core until the first prompt, then one under the id Kettu holds', async () => {
+  it('starts no core until the first prompt, then one under the id Tutti holds', async () => {
     const { open, prompt, sessionCores } = setup()
-    await open({ instructions: 'Kettu paragraph.' })
+    await open({ instructions: 'Tutti paragraph.' })
     expect(sessionCores()).toHaveLength(0)
     const result = await prompt()
     expect(result).toEqual({
@@ -375,7 +375,7 @@ describe('Cline host sessions', () => {
         apiKey: 'key',
         mode: 'act',
         cwd: '/work/app',
-        systemPrompt: 'mode=act rules=Kettu paragraph.',
+        systemPrompt: 'mode=act rules=Tutti paragraph.',
       },
     })
     expect(core!.started!.initialMessages).toBeUndefined()

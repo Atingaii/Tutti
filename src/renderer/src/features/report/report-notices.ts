@@ -9,7 +9,7 @@ export function useReportNotices(): void {
   useEffect(() => {
     if (isWeb) return
     const unwatch = watchRecording()
-    void window.kettu.report.crashNotice().then((at) => {
+    void window.tutti.report.crashNotice().then((at) => {
       if (at === null) return
       const t = i18n.getFixedT(null, 'report')
       noticeToast(
@@ -19,7 +19,7 @@ export function useReportNotices(): void {
           label: t('reportProblem'),
           onClick: () => void openReport({ origin: 'crash', range: { kind: 'today' } }),
         },
-        () => void window.kettu.report.dismissCrashNotice(),
+        () => void window.tutti.report.dismissCrashNotice(),
       )
     })
     return unwatch

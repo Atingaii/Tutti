@@ -614,7 +614,7 @@ export function SessionMenuItems({
           <DropdownMenuItem
             key={name}
             {...props}
-            onClick={() => void window.kettu.shell.showItem(sessionFolder(summary))}
+            onClick={() => void window.tutti.shell.showItem(sessionFolder(summary))}
           >
             <MenuGlyph icon={FolderOpenIcon} />
             {t('row.showIn', { name: fileManagerName() })}
@@ -1256,7 +1256,7 @@ async function deleteAll(ids: readonly string[]): Promise<void> {
 }
 
 /**
- * The folder whose uncommitted files a delete puts at stake: its worktree's while Kettu has not
+ * The folder whose uncommitted files a delete puts at stake: its worktree's while Tutti has not
  * removed it, else its project's. A removed worktree leaves nothing on disk to lose.
  */
 function stakeFolder(summary: SessionSummary): string | null {
@@ -1337,7 +1337,7 @@ function DeleteSessionDialogInner({
     targets.map((s) => s.id),
     open,
   )
-  // The branch of each worktree Kettu made for them, which the note names with it.
+  // The branch of each worktree Tutti made for them, which the note names with it.
   const branches = new Map(
     targets.flatMap((s) =>
       s.worktree && hasLiveWorktree(s) ? [[s.worktree.path, s.worktree.branch] as const] : [],

@@ -657,7 +657,7 @@ function ReleaseNotesDialogSession({ target }: { target: ReleaseNotesTarget }) {
     }, SKELETON_DELAY_MS)
 
     const revalidate = attempt > 0 || consumeReleaseNotesRangeRevalidate(normalized, normalizedFrom)
-    const request = window.kettu.updates.releaseNotesRange(normalized, {
+    const request = window.tutti.updates.releaseNotesRange(normalized, {
       ...(normalizedFrom ? { fromVersion: normalizedFrom } : {}),
       ...(revalidate ? { revalidate: true } : {}),
     })
@@ -704,7 +704,7 @@ function ReleaseNotesDialogSession({ target }: { target: ReleaseNotesTarget }) {
   const handleRestartToUpdate = () => {
     closeReleaseNotes()
     openUpdateDialog(false)
-    void window.kettu.updates
+    void window.tutti.updates
       .restart()
       .catch((error: unknown) =>
         console.warn(`Could not restart to update: ${errorMessage(error)}`),

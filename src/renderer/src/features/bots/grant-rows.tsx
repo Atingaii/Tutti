@@ -667,7 +667,7 @@ function PickRow({
 }
 
 /**
- * The SSH servers Kettu holds on the Bot's home computer, to pick from. Its link opens that
+ * The SSH servers Tutti holds on the Bot's home computer, to pick from. Its link opens that
  * computer's Settings › SSH servers, where they are added, not this computer's.
  */
 function SshList({
@@ -813,7 +813,7 @@ function FolderPicker({
   const browse = async () => {
     if (canNativeBrowse) {
       try {
-        const picked = await window.kettu.dialogs.openProject()
+        const picked = await window.tutti.dialogs.openProject()
         if (picked) await check(picked)
       } catch (caught) {
         setError(errorMessage(caught))

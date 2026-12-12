@@ -112,7 +112,7 @@ export function PermissionField({
     setPicking(true)
     onReadRootsError?.(null)
     try {
-      const picked = await window.kettu.dialogs.openProject()
+      const picked = await window.tutti.dialogs.openProject()
       if (picked) appendRoot(picked)
     } catch (failure) {
       onReadRootsError?.(errorMessage(failure))

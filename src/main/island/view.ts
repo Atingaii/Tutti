@@ -75,7 +75,7 @@ export interface HostState {
 export interface IslandTaskState {
   title: string
   /**
-   * It waits for the user's answer in Kettu: a document to review or a step of their own. A step
+   * It waits for the user's answer in Tutti: a document to review or a step of their own. A step
    * that is stuck or waits for a plan limit is no request.
    */
   asksYou: boolean
@@ -115,7 +115,7 @@ export interface BuiltView {
   view: IslandView
   rows: ReadonlyMap<string, { hostKey: string; sessionId: string }>
   requests: ReadonlyMap<string, SentRequest>
-  /** What each request belongs to, which opening it in Kettu goes to. */
+  /** What each request belongs to, which opening it in Tutti goes to. */
   owners: ReadonlyMap<string, RequestOwner>
   /** What each notice does when clicked. */
   notices: ReadonlyMap<string, NoticeAction>
@@ -158,7 +158,7 @@ const OPTION_STYLE: Record<PermissionKind, IslandOptionStyle> = {
 
 /**
  * The permission card's answers, as the window's card has them: its first denial, then one allow
- * of each kind, once first. Anything else is answered in Kettu.
+ * of each kind, once first. Anything else is answered in Tutti.
  */
 function permissionChoices<T extends { kind: PermissionKind }>(options: readonly T[]): T[] {
   const deny =
@@ -170,7 +170,7 @@ function permissionChoices<T extends { kind: PermissionKind }>(options: readonly
 
 /**
  * The card's words for an answer, the window's, so the three fit on one line; an agent's own may
- * spell out a scope at length, which Kettu shows. Null for an answer that keeps its own words.
+ * spell out a scope at length, which Tutti shows. Null for an answer that keeps its own words.
  */
 function answerLabel(style: IslandOptionStyle): string | null {
   switch (style) {
@@ -206,7 +206,7 @@ function shownPath(path: string, projectPath: string): string {
   return inside && !inside.startsWith('..') && !isAbsolute(inside) ? inside : path
 }
 
-/** An MCP tool as the thread names it: Kettu's own by what it does, another's as `server: tool`. */
+/** An MCP tool as the thread names it: Tutti's own by what it does, another's as `server: tool`. */
 function mcpName(title: string): string | null {
   const call = mcpCallOf(title)
   if (!call) return null

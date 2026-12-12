@@ -384,7 +384,7 @@ export class Artifacts {
     this.origins.close(contents, url)
   }
 
-  /** Drops in-flight thumbnail caches after the active Kettu account changes. */
+  /** Drops in-flight thumbnail caches after the active Tutti account changes. */
   accountChanged(): void {
     this.thumbnails.clearPending()
   }

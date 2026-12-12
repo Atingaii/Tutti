@@ -1,5 +1,5 @@
 // What the checks of a harness's preferred interface share: the versions they look at, and a
-// context in which Kettu's own connection for that interface runs, as the agent host runs it.
+// context in which Tutti's own connection for that interface runs, as the agent host runs it.
 
 import { spawn } from 'node:child_process'
 import path from 'node:path'
@@ -80,7 +80,7 @@ export function hostedContext(def, ctx, { spec, env, ...extra }) {
 }
 
 /**
- * Runs a request of Kettu's connection, failing the step with what went wrong: there even a
+ * Runs a request of Tutti's connection, failing the step with what went wrong: there even a
  * TypeError is the harness answering what the connection cannot read, not a slip of these tools.
  */
 export async function step(ctx, name, run, timeoutMs = 120_000) {

@@ -17,7 +17,7 @@ import { replicaTurnPhase } from './turn-phase'
 
 type Mark = 'idle' | 'running' | 'waiting' | 'ended' | 'failed'
 
-// Kettu's own records, which may follow the entry that ended a turn.
+// Tutti's own records, which may follow the entry that ended a turn.
 const AFTER_END = new Set([
   'git',
   'artifact',

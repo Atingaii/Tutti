@@ -217,7 +217,7 @@ export function restartToUpdate(): void {
 }
 
 export async function checkForUpdates(): Promise<void> {
-  const status = await window.kettu.updates.check()
+  const status = await window.tutti.updates.check()
   useUpdatesStore.setState({ status })
   clearReleaseNotesCache()
   releaseNotesRevalidatePending = true
@@ -242,8 +242,8 @@ function updatedNoticeDismissed(status: UpdateStatus): boolean {
 }
 
 export async function initUpdates(): Promise<void> {
-  window.kettu.updates.onChanged((status) => useUpdatesStore.setState({ status }))
-  const status = await window.kettu.updates.getStatus()
+  window.tutti.updates.onChanged((status) => useUpdatesStore.setState({ status }))
+  const status = await window.tutti.updates.getStatus()
   const updatedDismissed = updatedNoticeDismissed(status)
   useUpdatesStore.setState(updatedDismissed ? { status, updatedDismissed } : { status })
 }

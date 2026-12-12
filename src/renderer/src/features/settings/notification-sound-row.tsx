@@ -73,7 +73,7 @@ export function NotificationSoundRow({ text }: { text: ReactNode }) {
           resolve()
         }, minHighlightMs)
       })
-      const playback = Promise.resolve(window.kettu.notifications.previewSound(preset))
+      const playback = Promise.resolve(window.tutti.notifications.previewSound(preset))
         .catch(() => false)
         .then((played) => (played ? true : playWebNotificationSound(preset)))
         .catch(() => false)

@@ -56,7 +56,7 @@ import './marketplace.css'
 
 type Dialog = 'on' | 'off' | 'drift' | 'backups' | null
 
-/** Whether Kettu opens at login on this computer, where the host is this app's own. */
+/** Whether Tutti opens at login on this computer, where the host is this app's own. */
 function useLoginState(): { local: boolean; on: boolean } {
   const { hostId, useSettingsStore } = useHostScope()
   const on = useSettingsStore((s) => s.settings.general.openAtLogin)
@@ -687,7 +687,7 @@ function TurnOffDialog({ row, close }: { row: McpTerminalRow; close(): void }) {
   )
 }
 
-/** Entries changed outside Kettu: the user picks, for each, which one stays. */
+/** Entries changed outside Tutti: the user picks, for each, which one stays. */
 export function DriftDialog({ row, close }: { row: McpTerminalRow; close(): void }) {
   const { t } = useTranslation('marketplace')
   const scope = useHostScope()
@@ -754,7 +754,7 @@ export function DriftDialog({ row, close }: { row: McpTerminalRow; close(): void
               onValueChange={(value) =>
                 setChoices((current) => ({ ...current, [item.name]: value as McpTerminalChoice }))
               }
-              className="kettu-sd__choices"
+              className="tutti-sd__choices"
             >
               <Choice
                 value="file"

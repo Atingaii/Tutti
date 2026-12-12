@@ -73,7 +73,7 @@ export function formatRestartWarning(
   const backgroundTerminals = report.terminals.filter((terminal) => terminal.background)
   const verb = action === 'update' ? 'Updating and restarting' : 'Restarting'
   const lines: string[] = [
-    `${verb} the Kettu daemon will stop the following active work:`,
+    `${verb} the Tutti daemon will stop the following active work:`,
     ...formatBoundedList(
       report.sessions.map(formatSessionItem),
       `Active sessions (${report.sessions.length})`,

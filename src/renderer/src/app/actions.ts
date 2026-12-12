@@ -173,7 +173,7 @@ export { usePendingSession, type PendingSession, type SubmittedNewSessionDraft }
 
 /** Asks for a folder and adds it as a project; null when cancelled. */
 export async function addProjectFromDialog(): Promise<string | null> {
-  const path = await window.kettu.dialogs.openProject()
+  const path = await window.tutti.dialogs.openProject()
   if (!path) return null
   const project = await useProjectsStore.getState().add(path)
   return project.path
@@ -1181,7 +1181,7 @@ export async function terminalsAtStake(sessionIds: readonly string[]): Promise<T
   )
   // Starting this computer's terminal host only to list nothing would hold the archive back.
   const local = [...paths].some((path) => hostOfPath(path) === null)
-  const listLocal = local && (await window.kettu.terminals.running())
+  const listLocal = local && (await window.tutti.terminals.running())
   await Promise.all(
     [...paths]
       .filter((path) => listLocal || hostOfPath(path) !== null)

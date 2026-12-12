@@ -1,7 +1,7 @@
-// Kettu's plugins on the host: a package is inspected first, which reads it and runs nothing,
+// Tutti's plugins on the host: a package is inspected first, which reads it and runs nothing,
 // and installed only once the user confirmed what the inspection showed. Each version lives in a
 // folder of the plugin's own under the Marketplace's data; its skills and MCP servers go into
-// the lists Kettu already keeps and its workflows into the workflow library, each marked with
+// the lists Tutti already keeps and its workflows into the workflow library, each marked with
 // the plugin, and leave with it. Commands, roles, themes and templates are kept in the package
 // and read from there. A script, its permissions and the views are kept and never run here: the
 // plugin host runs a script, from what `scripts` lists.
@@ -22,7 +22,7 @@ import {
   pluginText,
   pluginToolName,
   toolTrigger,
-  type InstalledKettuPlugin,
+  type InstalledTuttiPlugin,
   type PluginContents,
   type PluginPlan,
   type PluginResource,
@@ -178,7 +178,7 @@ export interface PluginsDeps {
     skills?: ListEdit<MarketSkill>
     servers?: ListEdit<MarketServer>
   }): Promise<void>
-  /** Copies a skill's files into the skills Kettu keeps, in place of any copy before. */
+  /** Copies a skill's files into the skills Tutti keeps, in place of any copy before. */
   keepSkill(id: string, name: string, files: PackageFile[]): Promise<void>
   workflows: {
     /** Writes a plugin's workflow, unapproved unless its text is the one approved; gives its id. */
@@ -188,7 +188,7 @@ export interface PluginsDeps {
     /** A plugin was turned on or off, which its workflows follow. */
     changed(): void
   }
-  /** A plugin listing of the Kettu Marketplace, its current version downloaded and checked. */
+  /** A plugin listing of the Tutti Marketplace, its current version downloaded and checked. */
   kettu(id: string): Promise<{ listing: MarketListing; files: DownloadedFile[] }>
   listing(id: string): Promise<CommunityListing>
   /** Counts an install or update of a listing's version. */
@@ -252,7 +252,7 @@ interface Plan extends Fetched {
 }
 
 /**
- * The plugin's skills whose name a skill Kettu keeps from elsewhere has, which are left out:
+ * The plugin's skills whose name a skill Tutti keeps from elsewhere has, which are left out:
  * agents would keep only one of two skills of a name.
  */
 function taken(
@@ -356,7 +356,7 @@ export class PluginsService {
     return this.deps.file.flush()
   }
 
-  async list(): Promise<InstalledKettuPlugin[]> {
+  async list(): Promise<InstalledTuttiPlugin[]> {
     const file = await this.load()
     return Object.values(file.plugins)
       .sort((a, b) => a.contents.title.localeCompare(b.contents.title))
@@ -364,7 +364,7 @@ export class PluginsService {
   }
 
   /** One installed plugin as `list` shows it. */
-  async view(id: string): Promise<InstalledKettuPlugin> {
+  async view(id: string): Promise<InstalledTuttiPlugin> {
     return this.installed(await this.record(id))
   }
 
@@ -495,7 +495,7 @@ export class PluginsService {
   }
 
   /** Picks the agents the plugin's tools go to, in place of what it had. */
-  setToolAgents(id: string, agents: 'all' | readonly AgentId[]): Promise<InstalledKettuPlugin> {
+  setToolAgents(id: string, agents: 'all' | readonly AgentId[]): Promise<InstalledTuttiPlugin> {
     return this.queued(async () => {
       const record = await this.record(id)
       const next = agents === 'all' ? 'all' : [...new Set(agents)]
@@ -508,7 +508,7 @@ export class PluginsService {
   }
 
   /**
-   * The line a plugin's script sets about itself, or null to clear it; Kettu's own judgment of the
+   * The line a plugin's script sets about itself, or null to clear it; Tutti's own judgment of the
    * plugin's state never reads it. Throws for a text that is not one line of plain text.
    */
   setStatus(id: string, value: unknown): void {
@@ -655,7 +655,7 @@ export class PluginsService {
     id: string,
     channel: string,
     kinds: readonly PluginNoticeKind[],
-  ): Promise<InstalledKettuPlugin> {
+  ): Promise<InstalledTuttiPlugin> {
     return this.queued(async () => {
       const record = await this.record(id)
       if (!(record.contents.channels ?? []).some((item) => item.id === channel)) {
@@ -697,7 +697,7 @@ export class PluginsService {
   }
 
   /** Sets a setting that is not a secret, to a value its declaration takes. */
-  setSetting(id: string, key: string, value: unknown): Promise<InstalledKettuPlugin> {
+  setSetting(id: string, key: string, value: unknown): Promise<InstalledTuttiPlugin> {
     return this.queued(async () => {
       const record = await this.record(id)
       const setting = record.contents.settings.find((item) => item.key === key)
@@ -715,7 +715,7 @@ export class PluginsService {
   }
 
   /** Records that a plugin's secret changed so views and link cards refresh. */
-  secretChanged(id: string): Promise<InstalledKettuPlugin | null> {
+  secretChanged(id: string): Promise<InstalledTuttiPlugin | null> {
     return this.queued(async () => {
       const record = (await this.load()).plugins[id]
       if (!record) return null
@@ -776,7 +776,7 @@ export class PluginsService {
   }
 
   /** Installs the package an inspection showed, in place of the plugin from the same source. */
-  install(token: string): Promise<InstalledKettuPlugin> {
+  install(token: string): Promise<InstalledTuttiPlugin> {
     return this.queued(async () => {
       const plan = this.plans.get(token)
       if (!plan || this.now() - plan.at >= PLAN_MS) {
@@ -819,7 +819,7 @@ export class PluginsService {
    * Turns a plugin off or on. Off turns off the skills and servers of it that were on, which on
    * turns on again; its workflows, commands, roles, themes and templates follow the plugin.
    */
-  setEnabled(id: string, enabled: boolean): Promise<InstalledKettuPlugin> {
+  setEnabled(id: string, enabled: boolean): Promise<InstalledTuttiPlugin> {
     return this.queued(async () => {
       const record = await this.record(id)
       const changed = await this.setEnabledLocked(record, enabled)
@@ -1043,7 +1043,7 @@ export class PluginsService {
   }
 
   /** Copies a development plugin's folder again, as it is now, in place of the copy installed. */
-  reload(id: string): Promise<InstalledKettuPlugin> {
+  reload(id: string): Promise<InstalledTuttiPlugin> {
     return this.queued(async () => {
       const record = await this.record(id)
       if (!record.development) throw new HostError('invalid_params', t('plugins.notDevelopment'))
@@ -1053,11 +1053,11 @@ export class PluginsService {
   }
 
   /**
-   * Looks for a newer version of each plugin from GitHub or the Kettu Marketplace, or of one.
+   * Looks for a newer version of each plugin from GitHub or the Tutti Marketplace, or of one.
    * A newer version is installed, and the one before kept to roll back to; one that adds a
    * script or asks for more permissions waits for the user instead, with what it adds.
    */
-  checkUpdates(only?: string): Promise<InstalledKettuPlugin[]> {
+  checkUpdates(only?: string): Promise<InstalledTuttiPlugin[]> {
     return this.queued(async () => {
       const file = await this.load()
       const records = only === undefined ? Object.values(file.plugins) : [await this.record(only)]
@@ -1077,7 +1077,7 @@ export class PluginsService {
   }
 
   /** Installs the update that waits, once the user agreed to what it adds. */
-  applyUpdate(id: string): Promise<InstalledKettuPlugin> {
+  applyUpdate(id: string): Promise<InstalledTuttiPlugin> {
     return this.queued(async () => {
       const record = await this.record(id)
       if (!record.held) throw new HostError('conflict', t('plugins.noUpdate'))
@@ -1089,7 +1089,7 @@ export class PluginsService {
   }
 
   /** Stays on the version in place; the declined one is not offered again. */
-  declineUpdate(id: string): Promise<InstalledKettuPlugin> {
+  declineUpdate(id: string): Promise<InstalledTuttiPlugin> {
     return this.queued(async () => {
       const record = await this.record(id)
       if (!record.held) throw new HostError('conflict', t('plugins.noUpdate'))
@@ -1101,7 +1101,7 @@ export class PluginsService {
   }
 
   /** Goes back to the version before the last update, which no check then installs again. */
-  rollBack(id: string): Promise<InstalledKettuPlugin> {
+  rollBack(id: string): Promise<InstalledTuttiPlugin> {
     return this.queued(async () => {
       const record = await this.record(id)
       const { previous } = record
@@ -1428,7 +1428,7 @@ export class PluginsService {
     }
   }
 
-  private installed(record: PluginRecord): InstalledKettuPlugin {
+  private installed(record: PluginRecord): InstalledTuttiPlugin {
     return {
       id: record.id,
       source: record.source,

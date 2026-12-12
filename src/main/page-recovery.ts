@@ -1,5 +1,5 @@
 // The main window's page losing its process, which a fresh process often survives: the page loads
-// again once, and when that fails too, a dialog offers to restart Kettu, so the window is never
+// again once, and when that fails too, a dialog offers to restart Tutti, so the window is never
 // left hidden or empty with nothing said.
 
 import { app, BrowserWindow, dialog } from 'electron'
@@ -20,7 +20,7 @@ const PAGE_POLICY: RestartPolicyOptions = {
 }
 
 export interface PageRecoveryDeps {
-  /** Restarts Kettu as the user's restart does, asking first about work it would stop. */
+  /** Restarts Tutti as the user's restart does, asking first about work it would stop. */
   restart(): void
   quit(): void
   quitting(): boolean
@@ -42,7 +42,7 @@ export function configurePageRecovery(recoveryDeps: PageRecoveryDeps): void {
 
 interface Page {
   policy: RestartPolicy
-  /** Whether the user expects to see the window: not while Kettu starts in the background. */
+  /** Whether the user expects to see the window: not while Tutti starts in the background. */
   wanted: boolean
   /** The page is gone and is not loading again; showing the window loads it first. */
   failed: boolean

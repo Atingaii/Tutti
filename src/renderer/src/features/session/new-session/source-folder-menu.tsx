@@ -50,16 +50,16 @@ export function SourceFolderMenu({
             type="button"
             aria-label={t('newSession.sourceFolder')}
             title={activeHostPath}
-            className="ui-as-tray-link kettu-tray-link--folder"
+            className="ui-as-tray-link tutti-tray-link--folder"
           />
         }
       >
         <Glyph icon={Folder01Icon} size={13} />
-        <span className="kettu-tray-link__text">
+        <span className="tutti-tray-link__text">
           {activeHint ? `${activeLabel} (${activeHint})` : activeLabel}
         </span>
         {activeMissing && (
-          <span className="kettu-tray-link__danger">{t('newSession.missing')}</span>
+          <span className="tutti-tray-link__danger">{t('newSession.missing')}</span>
         )}
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" sideOffset={8} className="min-w-60 max-w-88">

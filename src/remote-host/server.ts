@@ -211,7 +211,7 @@ export interface RemoteServerOptions {
   devices: DeviceStore
   activity: ActivityLog
   pairing: PairingCodes
-  /** Requests from devices of the host's Kettu account, which only the relay brings. */
+  /** Requests from devices of the host's Tutti account, which only the relay brings. */
   discovery?: DiscoveryRequests
   host: Welcome['host']
   /** The folder uploads are assembled in, emptied before the server starts. */
@@ -224,15 +224,15 @@ export interface RemoteServerOptions {
   openAgentPort(device: PortDevice): Promise<PortChannel | null>
   /** Whether devices may use the terminal from the start; they may not when absent. */
   terminal?: boolean
-  /** The host's id on the Kettu relay and its relays while it uses the relay, for welcomes. */
+  /** The host's id on the Tutti relay and its relays while it uses the relay, for welcomes. */
   relay?(): HostRelay | null
   /**
-   * The Kettu account the host is signed in to now, null for none: a device whose hello names
+   * The Tutti account the host is signed in to now, null for none: a device whose hello names
    * another is turned away on every path. Absent, as in tests, the host is signed in to none.
    */
   account?(): string | null
   /**
-   * The host's signed-in client id (`token_family.id`) at the Kettu account service, included in
+   * The host's signed-in client id (`token_family.id`) at the Tutti account service, included in
    * welcomes while signed in so paired devices can reconcile this host after renames.
    */
   clientId?(): string | null
@@ -322,7 +322,7 @@ export class RemoteServer {
     this.connections.add(new DeviceConnection(transport, this, via === 'relay'))
   }
 
-  /** The host's Kettu account now, null while it is signed in to none. */
+  /** The host's Tutti account now, null while it is signed in to none. */
   get account(): string | null {
     return this.options.account?.() ?? null
   }

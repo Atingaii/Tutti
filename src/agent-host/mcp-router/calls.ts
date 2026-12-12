@@ -19,7 +19,7 @@ import { notifyStorageWrite, type LogFn } from '../storage'
 const DAY_MS = 24 * 60 * 60 * 1000
 const FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/
 const RESULTS: readonly McpCallResult[] = ['ok', 'tool-error', 'error', 'refused', 'cancelled']
-/** A line longer than this is not one Kettu wrote. */
+/** A line longer than this is not one Tutti wrote. */
 const MAX_LINE = 8192
 const MAX_FOLDER = 1024
 

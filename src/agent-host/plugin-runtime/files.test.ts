@@ -189,7 +189,7 @@ describe('network.download', () => {
     await run('https://api.telegram.org/file/bot1:x/photos/a.jpg')
     expect(sent[0]!.url.href).toBe('https://api.telegram.org/file/bot1:x/photos/a.jpg')
     expect(sent[0]!.maxBytes).toBe(PLUGIN_FILE_MAX_BYTES)
-    expect(sent[0]!.headers).toEqual({ 'user-agent': 'Kettu', 'accept-encoding': 'identity' })
+    expect(sent[0]!.headers).toEqual({ 'user-agent': 'Tutti', 'accept-encoding': 'identity' })
     await run('http://127.0.0.1:8787/file', ['network.custom'])
     expect(customSent).toEqual(['http://127.0.0.1:8787/file'])
     files.dispose()
@@ -204,7 +204,7 @@ describe('network.download', () => {
 
     await expect(call.run(ctx, [url, { method: 'POST' }])).rejects.toThrow(/GET/)
     await expect(call.run(ctx, [url, { body: 'x' }])).rejects.toThrow(/no body/)
-    await expect(call.run(ctx, [url, { headers: { Host: 'x' } }])).rejects.toThrow(/set by Kettu/)
+    await expect(call.run(ctx, [url, { headers: { Host: 'x' } }])).rejects.toThrow(/set by Tutti/)
     await expect(call.run(ctx, [url, { timeoutMs: 999 }])).rejects.toThrow(/timeoutMs/)
 
     const res = (await call.run(ctx, [url, { headers: { Authorization: 'Bearer t' } }])) as {

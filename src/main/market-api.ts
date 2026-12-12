@@ -1,4 +1,4 @@
-// The Kettu account's Marketplace API, at `<account>/api/v1/marketplace`, with the signed-in
+// The Tutti account's Marketplace API, at `<account>/api/v1/marketplace`, with the signed-in
 // account's access token. Main and the daemon make the calls the agent host asks for, so the token
 // never leaves them.
 
@@ -147,7 +147,7 @@ export function iconPath(url: string): string | null {
   return plain ? `/${parts.join('/')}` : null
 }
 
-/** A version's icon as the service names it; null without one, or for one Kettu would not fetch. */
+/** A version's icon as the service names it; null without one, or for one Tutti would not fetch. */
 function parseIcon(value: unknown): MarketIcon | null {
   const fields = record(value)
   const url = text(fields?.url)
@@ -498,7 +498,7 @@ function failureText(
 
 /**
  * The service's error body, `{ error: <code>, message, ... }`, as a failure. Its `message` is
- * English, so a code Kettu knows gets a sentence of its own, and the service's words stay for a
+ * English, so a code Tutti knows gets a sentence of its own, and the service's words stay for a
  * code it does not.
  */
 function failureOf(status: number, body: Fields | null, sent: Sent = {}): MarketFailure {
@@ -827,7 +827,7 @@ export type WithToken = <T>(call: (token: string) => Promise<T>) => Promise<T>
 export interface MarketCallsDeps {
   base: string
   fetch: Fetch
-  /** Throws when the account is signed out or Kettu's services are off. */
+  /** Throws when the account is signed out or Tutti's services are off. */
   withToken: WithToken
   /** Whether an error `withToken` threw means there is no sign-in to use. */
   signedOut: (error: unknown) => boolean

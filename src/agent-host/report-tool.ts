@@ -1,4 +1,4 @@
-// The problem report tool of the artifacts service: an agent drafts a report about Kettu itself,
+// The problem report tool of the artifacts service: an agent drafts a report about Tutti itself,
 // which the host adds to the calling session's thread for the user to send. The tool sends nothing.
 
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js'
@@ -14,8 +14,8 @@ export const ERROR_CHARS = REPORT_ERROR_MAX
 export const REPORTS_PER_DAY = 3
 
 const REPORT_GUIDANCE =
-  'Only for problems with Kettu itself: a Kettu tool failing or returning something wrong, an ' +
-  'error of the Kettu app or host, or the user saying something in Kettu is wrong or asking you ' +
+  'Only for problems with Tutti itself: a Tutti tool failing or returning something wrong, an ' +
+  'error of the Tutti app or host, or the user saying something in Tutti is wrong or asking you ' +
   "to report it. Never for bugs in the user's project, outages or limits of your model " +
   "provider, or your own mistakes. Write in the user's language so they can read what is sent. " +
   'Leave out secrets, and quote only the lines of code or conversation the report needs. ' +
@@ -24,8 +24,8 @@ const REPORT_GUIDANCE =
 export const REPORT_TOOLS: Tool[] = [
   {
     name: REPORT_TOOL,
-    title: 'Report a problem with Kettu',
-    description: `Drafts a problem report for the Kettu team, which the user reviews and sends. ${REPORT_GUIDANCE}`,
+    title: 'Report a problem with Tutti',
+    description: `Drafts a problem report for the Tutti team, which the user reviews and sends. ${REPORT_GUIDANCE}`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -45,7 +45,7 @@ export const REPORT_TOOLS: Tool[] = [
         error: {
           type: 'string',
           maxLength: ERROR_CHARS,
-          description: 'The error text as Kettu returned it, if there was one.',
+          description: 'The error text as Tutti returned it, if there was one.',
         },
       },
       required: ['title', 'details'],
@@ -68,7 +68,7 @@ export interface ReportDraft {
 
 export interface ReportToolsDeps {
   /**
-   * Adds the draft to the session's thread. `none` for a session Kettu holds no thread for, `open`
+   * Adds the draft to the session's thread. `none` for a session Tutti holds no thread for, `open`
    * while an earlier draft still waits, `daily` once the day's drafts are used up.
    */
   add(sessionId: string, draft: ReportDraft): 'added' | 'none' | 'open' | 'daily'

@@ -1,5 +1,5 @@
 // Multi-host client & harness update orchestration UI for Settings › Computers and Settings › About.
-// Follows Kettu's neutral surface styling, light-blue primary controls, smooth grid-row folds,
+// Follows Tutti's neutral surface styling, light-blue primary controls, smooth grid-row folds,
 // and 3x3 TurnDots / BackgroundDots activity indicators (never circular spinners).
 
 import { useState, type ReactNode } from 'react'
@@ -425,7 +425,7 @@ export function FleetUpdateCard() {
         </div>
       )}
 
-      {/* Kettu Clients section */}
+      {/* Tutti Clients section */}
       {hasClients && (
         <>
           {hasHarnesses && (

@@ -1,4 +1,4 @@
-// Kettu's own session and thread model, shared by the agent host and the renderer.
+// Tutti's own session and thread model, shared by the agent host and the renderer.
 // It never imports ACP types; only the mapper in src/agent-host/acp/ does.
 
 import { isAgentId, type AgentId } from './agents'
@@ -178,7 +178,7 @@ export interface PendingSessionProvider {
 }
 
 export interface SessionView {
-  id: string // Kettu id; ACP ids are only unique per agent
+  id: string // Tutti id; ACP ids are only unique per agent
   agentId: AgentId
   projectPath: string // canonical absolute path
   acpSessionId: string | null
@@ -251,7 +251,7 @@ export interface SessionView {
   suggestion?: string | null
   /** Questions asked beside the session, never part of its conversation. Absent for subagents. */
   sideChat?: SideChatView
-  /** Ephemeral: a program outside Kettu, such as a terminal, has the agent's session open. */
+  /** Ephemeral: a program outside Tutti, such as a terminal, has the agent's session open. */
   heldOutside?: boolean
   /** Set while an edit from a message holds the turns from it aside, until the next send. */
   rewound?: RewoundView | null
@@ -415,7 +415,7 @@ export interface SideChatStep {
 
 /**
  * Where a side question's answer got the conversation: the agent's own side question, the agent's
- * fork of the session, or a text copy Kettu built.
+ * fork of the session, or a text copy Tutti built.
  */
 export interface SideChatSaw {
   source: 'agent' | 'fork' | 'copy'
@@ -537,9 +537,9 @@ export interface QueuedPrompt {
   from?: FromSession
   /** Set for a prompt a paired device queued. */
   device?: FromDevice
-  /** Set for a message Kettu sends as the answer a card already shows, such as a plan's approval. */
+  /** Set for a message Tutti sends as the answer a card already shows, such as a plan's approval. */
   approval?: true
-  /** Set for a message Kettu itself wrote to the agent, such as a workflow step's reminder. */
+  /** Set for a message Tutti itself wrote to the agent, such as a workflow step's reminder. */
   kettu?: true
   /** Set for a message built from comments on passages, for its row in the queue. */
   comments?: QueuedComments
@@ -569,7 +569,7 @@ export function isQueuedComments(value: unknown): value is QueuedComments {
   )
 }
 
-/** Kettu's report of a turn a started child session ended for its starter. */
+/** Tutti's report of a turn a started child session ended for its starter. */
 export interface FromSessionEnded {
   agent: string
   stopReason: StopReason | null
@@ -594,31 +594,31 @@ export interface FromSession {
   /** The sender asked not to be told when the turn this message begins ends. */
   report?: false
   /**
-   * Set on Kettu's report of a turn the receiver asked this session for: the agent's name, how
+   * Set on Tutti's report of a turn the receiver asked this session for: the agent's name, how
    * the turn ended (null for a failure), and optional round metadata. The thread and composer
    * queue draw the notification from these, not from the message text.
    */
   ended?: FromSessionEnded
   /** Set when a Bot wrote into one of the user's own sessions: who it is, and the level it had. */
   bot?: FromBot
-  /** Set on Kettu's report of a job handed to a Bot: what came back, drawn as a card. */
+  /** Set on Tutti's report of a job handed to a Bot: what came back, drawn as a card. */
   handoff?: FromHandoff
   /**
-   * Set on a message Kettu itself sent to a Bot's session about its work, such as the wake for a
+   * Set on a message Tutti itself sent to a Bot's session about its work, such as the wake for a
    * work session's request or the prompt that resumes cut-off work: drawn as an event line from
    * these fields, never as the text the agent got.
    */
   event?: FromKettuEvent
 }
 
-/** What a Bot's work session waits on when Kettu wakes the Bot's chat to decide it. */
+/** What a Bot's work session waits on when Tutti wakes the Bot's chat to decide it. */
 export type FromWorkAsk = 'permission' | 'question' | 'plan' | 'elicitation'
 
 /** What an interrupted session was waiting on before a host restart, update, or crash. */
 export type InterruptedResumeWaiting = 'background' | 'user'
 
-/** Event carried by a Kettu divider entry: resuming an interrupted session, retrying, or file access. */
-export type KettuDividerEvent =
+/** Event carried by a Tutti divider entry: resuming an interrupted session, retrying, or file access. */
+export type TuttiDividerEvent =
   | {
       kind: 'resumed'
       reason: SessionInterruptedReason
@@ -629,11 +629,11 @@ export type KettuDividerEvent =
   | { kind: 'file_access_reopened' }
   | { kind: 'file_access_allowed'; label: string }
 
-/** What a message Kettu sent to a session on its own was for. */
+/** What a message Tutti sent to a session on its own was for. */
 export type FromKettuEvent =
   | { kind: 'work_asks'; ask: FromWorkAsk; label: string }
   | { kind: 'resumed'; reason: 'cut' | 'background' | 'released' }
-  | KettuDividerEvent
+  | TuttiDividerEvent
   | {
       kind: 'decision_answer'
       decisionId: string
@@ -648,8 +648,8 @@ export type FromKettuEvent =
       title?: string
     }
 
-/** Whether a Kettu event renders as a full-width divider rather than an inline event line. */
-export function isKettuDividerEvent(event: FromKettuEvent): event is KettuDividerEvent {
+/** Whether a Tutti event renders as a full-width divider rather than an inline event line. */
+export function isKettuDividerEvent(event: FromKettuEvent): event is TuttiDividerEvent {
   return (
     event.kind === 'retried' ||
     event.kind === 'file_access_reopened' ||
@@ -1018,7 +1018,7 @@ export interface SessionUsage {
 }
 
 export interface PromptCache {
-  lastRequestAt: number // when Kettu saw the main thread's latest request
+  lastRequestAt: number // when Tutti saw the main thread's latest request
   ttl: number | null // ms the cache lasts, when the agent's own transcript says
 }
 
@@ -1119,7 +1119,7 @@ export interface SlashCommand {
   inputHint?: string
   /** Defaults to `'command'` when omitted. */
   kind?: SlashCommandKind
-  /** Set on Kettu's own commands; an agent's carry none. */
+  /** Set on Tutti's own commands; an agent's carry none. */
   source?: CommandSource
 }
 
@@ -1129,7 +1129,7 @@ export function isSkillCommand(command: Pick<SlashCommand, 'kind'>): boolean {
 }
 
 /**
- * Where a command Kettu keeps in a file comes from: a plugin, whose `name` qualifies its commands
+ * Where a command Tutti keeps in a file comes from: a plugin, whose `name` qualifies its commands
  * as `name:command`, or the user's own folder.
  */
 export type CommandOrigin =
@@ -1143,7 +1143,7 @@ export function commandQualifier(origin: CommandOrigin): string {
 /** Where a command in the slash list comes from; `kettu` is one the app itself provides. */
 export type CommandSource = CommandOrigin | { kind: 'kettu' }
 
-/** A command of Kettu's as the host expanded it: the message the agent got in its place. */
+/** A command of Tutti's as the host expanded it: the message the agent got in its place. */
 export interface CommandRun {
   /** The command's own name, without any plugin before it. */
   name: string
@@ -1167,13 +1167,13 @@ export type ThreadEntry =
       /** Set for a message the owner sent from a Bot's chat channel, such as a Telegram chat. */
       channel?: FromChannel
       /**
-       * Set for a message Kettu sent as the answer a card already shows, such as a plan's approval:
+       * Set for a message Tutti sent as the answer a card already shows, such as a plan's approval:
        * the agent got it, but it is no bubble and no message of the user's own.
        */
       approval?: true
       /**
-       * Set for a message Kettu itself wrote to the agent, such as a workflow step's prompt or
-       * reminder: drawn as Kettu's, never as the user's own.
+       * Set for a message Tutti itself wrote to the agent, such as a workflow step's prompt or
+       * reminder: drawn as Tutti's, never as the user's own.
        */
       kettu?: true
       /**
@@ -1220,7 +1220,7 @@ export type ThreadEntry =
         | 'update_resumed'
         | 'update_resume_blocked'
       model?: string // out_of_credit: the session's model when the turn failed
-      // The agent's entry before it, to put it back after a replay: set on the notices Kettu
+      // The agent's entry before it, to put it back after a replay: set on the notices Tutti
       // adds itself, never on an agent's, which its replay sends again.
       after?: string | null
       // Structured metadata for an agent configuration warning; optional so older clients still
@@ -1242,25 +1242,25 @@ export type ThreadEntry =
       used?: number // the context in tokens as the turn ended, which an edit after it goes back to
       usage?: TurnUsage // per-model token and cost breakdown for this turn
     }
-  | TakeoverEntry // Kettu's own record of another agent taking the session over
-  | GitEntry // Kettu's own observation of the repository, see the git design
-  | ArtifactEntry // Kettu's own record of a write to the artifacts service
-  | BrowserOriginEntry // Kettu's own record of a new site's request and answer
-  | ControlAskEntry // Kettu's own record of a step an agent asked the user to do, and its end
-  | ControlNoteEntry // Kettu's own record of the user taking a surface over and handing it back
-  | DeviceAccessEntry // Kettu's own record of an agent asking for a mobile device
-  | SurfaceAccessEntry // Kettu's own record of an agent asking for a terminal the user opened
-  | ComputerAppEntry // Kettu's own record of a session's first use of an app, and the answer
-  | ComputerSetupEntry // Kettu's own record of the setup a first call waited on, and its end
+  | TakeoverEntry // Tutti's own record of another agent taking the session over
+  | GitEntry // Tutti's own observation of the repository, see the git design
+  | ArtifactEntry // Tutti's own record of a write to the artifacts service
+  | BrowserOriginEntry // Tutti's own record of a new site's request and answer
+  | ControlAskEntry // Tutti's own record of a step an agent asked the user to do, and its end
+  | ControlNoteEntry // Tutti's own record of the user taking a surface over and handing it back
+  | DeviceAccessEntry // Tutti's own record of an agent asking for a mobile device
+  | SurfaceAccessEntry // Tutti's own record of an agent asking for a terminal the user opened
+  | ComputerAppEntry // Tutti's own record of a session's first use of an app, and the answer
+  | ComputerSetupEntry // Tutti's own record of the setup a first call waited on, and its end
   | FileAccessEntry // macOS file access request card (tool-initiated) or fallback hint card
-  | ProjectMcpEntry // Kettu's own record of a folder's MCP servers held for the user, and the answer
-  | ProjectHooksEntry // Kettu's own record of a folder's hooks held for the user, and the answer
-  | ProblemReportEntry // Kettu's own record of a problem report an agent drafted, and its outcome
-  | MemoryWriteEntry // Kettu's own record of an agent's write to Kettu's memory, and its answer
-  | MarketPublishEntry // Kettu's own record of a publish to the Kettu Marketplace, and its outcome
-  | SettingsChangeEntry // Kettu's own record of an agent's change to Kettu's settings, and its answer
-  | RoutineChangeEntry // Kettu's own record of an agent's change to a Routine, and its answer
-  | McpChangeEntry // Kettu's own record of an agent adding or switching an MCP server, and its answer
+  | ProjectMcpEntry // Tutti's own record of a folder's MCP servers held for the user, and the answer
+  | ProjectHooksEntry // Tutti's own record of a folder's hooks held for the user, and the answer
+  | ProblemReportEntry // Tutti's own record of a problem report an agent drafted, and its outcome
+  | MemoryWriteEntry // Tutti's own record of an agent's write to Tutti's memory, and its answer
+  | MarketPublishEntry // Tutti's own record of a publish to the Tutti Marketplace, and its outcome
+  | SettingsChangeEntry // Tutti's own record of an agent's change to Tutti's settings, and its answer
+  | RoutineChangeEntry // Tutti's own record of an agent's change to a Routine, and its answer
+  | McpChangeEntry // Tutti's own record of an agent adding or switching an MCP server, and its answer
   | BotChangeEntry // Confirmation card for an agent proposing to create, update or delete a Bot
   | BotTargetAccessEntry // Just-in-time target computer/project authorization card for a Bot
   | BotDispatchEntry // Status card for a local or cross-computer session dispatched by a Bot
@@ -1268,13 +1268,13 @@ export type ThreadEntry =
   | BotHandoffEntry // Inline event row for a normal session handing work off to a Bot via @handle
   | BotChannelReplyEntry // A Bot channel chat's reply back to its chat, or the card it waits on
   | BotReceiptEntry // The jobs one turn of a Bot's chat handed out, one row each
-  | BotNoticeEntry // Kettu's note in a Bot's main chat that outside work started a session
-  | BotEventEntry // Kettu's line in a Bot's main chat for something the user did to the Bot
+  | BotNoticeEntry // Tutti's note in a Bot's main chat that outside work started a session
+  | BotEventEntry // Tutti's line in a Bot's main chat for something the user did to the Bot
   | BotSshAccessEntry // A Bot's ask for an SSH server or to run commands on one, and its answer
   | BotDeliveryEntry // A Bot's code change ready to deliver, and the steps it went through
-  | TaskDeliveryEntry // Kettu's own record of a task this session started ending, and what it delivered
-  | PluginDenialEntry // Kettu's own record of a plugin denying a permission request
-  | RemoteDelegationEntry // Kettu's own record of a manual cross-host delegation and its outcome
+  | TaskDeliveryEntry // Tutti's own record of a task this session started ending, and what it delivered
+  | PluginDenialEntry // Tutti's own record of a plugin denying a permission request
+  | RemoteDelegationEntry // Tutti's own record of a manual cross-host delegation and its outcome
   | GenUiEntry // In-session interactive Generative UI card rendered by the agent
   | DecisionEntry // Visual option comparison card posted by `request_decision`
   | SshAccessEntry // Managed SSH session lease request card and folded decision row
@@ -1647,7 +1647,7 @@ export interface FileAccessEntry {
   outcome: FileAccessOutcome | null
   /** Read-only session attachment copies created when the user chose "Allow only this file". */
   copied?: FileAccessCopiedFile[]
-  /** True when Full Disk Access took effect after reopening Kettu. */
+  /** True when Full Disk Access took effect after reopening Tutti. */
   reopened?: boolean
   /** True when the user dismissed a non-blocking fallback hint card. */
   dismissed?: boolean
@@ -1692,7 +1692,7 @@ export interface ProjectMcpEntry {
   servers: DeclaredMcpServer[]
   items?: DeclaredItem[]
   files?: string[]
-  /** The servers the session's harness runs itself once allowed, which Kettu does not run. */
+  /** The servers the session's harness runs itself once allowed, which Tutti does not run. */
   selfRun?: string[]
   /** Only names what the harness runs anyway, with nothing to answer. */
   notice?: true
@@ -1741,7 +1741,7 @@ export type ProblemReportOutcome =
   { kind: 'sent'; reportId: string } | { kind: 'saved' } | { kind: 'skipped' }
 
 /**
- * A problem report the agent drafted for Kettu, which waits for the user to send it: nothing leaves
+ * A problem report the agent drafted for Tutti, which waits for the user to send it: nothing leaves
  * the computer before they do. `outcome` is null until they answer.
  */
 export interface ProblemReportEntry {
@@ -1769,7 +1769,7 @@ export interface MarketPublishChange {
 
 /**
  * What became of a publish or an unlisting: on its way after the user's answer, done, refused by
- * the service, or not done: Not now, no answer within the wait, the turn ending first, or Kettu
+ * the service, or not done: Not now, no answer within the wait, the turn ending first, or Tutti
  * stopping before the service answered. A publish not done is kept as a draft.
  */
 export type MarketPublishOutcome =
@@ -1789,7 +1789,7 @@ export type MarketPublishOutcome =
   | { kind: 'later' | 'expired' | 'ended' | 'interrupted' }
 
 /**
- * An agent asked to publish a folder to the Kettu Marketplace, as a new listing or a new version
+ * An agent asked to publish a folder to the Tutti Marketplace, as a new listing or a new version
  * of one, to unlist one, or to delete a private listing; nothing goes to the service before the
  * user answers. `outcome` is null while it waits.
  */
@@ -1818,7 +1818,7 @@ export interface MarketPublishEntry {
   adds: PublishAdds[]
   /** What the install runs: commands and servers' command lines or URLs. */
   runs: string[]
-  /** The file Kettu read what it is from, such as `SKILL.md`. */
+  /** The file Tutti read what it is from, such as `SKILL.md`. */
   manifest: string | null
   /** Where the folder is, from the session's folder or with `~` for the home folder. */
   folder: string
@@ -1831,7 +1831,7 @@ export interface MarketPublishEntry {
   /** A workflow's flowchart, as its `workflow.yaml` reads; absent for the other kinds. */
   workflow?: Workflow
   /**
-   * A Kettu plugin's script, if it has one, with the permissions it declares, and what an install
+   * A Tutti plugin's script, if it has one, with the permissions it declares, and what an install
    * would leave out of the package; absent for the other kinds.
    */
   plugin?: {
@@ -1839,7 +1839,7 @@ export interface MarketPublishEntry {
     permissions: string[]
     notes: string[]
   }
-  /** A plugin Kettu made from a Claude Code or Codex plugin: what came over and what did not. */
+  /** A plugin Tutti made from a Claude Code or Codex plugin: what came over and what did not. */
   converted?: PluginConversion
   /**
    * The task whose workflow this generalizes, when its agent says so: whether the steps and arrows
@@ -1891,7 +1891,7 @@ export type RemoteDelegationPhase = 'started' | 'report'
 export type RemoteDelegationOutcome = 'completed' | 'stopped' | 'failed'
 
 /**
- * Kettu's own record of a user-initiated cross-host delegation from this session to another
+ * Tutti's own record of a user-initiated cross-host delegation from this session to another
  * paired computer: written once when the target session starts (`phase: 'started'`) and once when
  * its delegated run finishes or fails (`phase: 'report'`).
  */
@@ -1960,7 +1960,7 @@ export type SettingsChangeOutcome =
   | { kind: 'failed'; message: string }
 
 /**
- * An agent's change to Kettu's settings through `change_settings`: a card while it waits for the
+ * An agent's change to Tutti's settings through `change_settings`: a card while it waits for the
  * user (`outcome` null), or, when Full access made it without asking, only the line it leaves.
  */
 export interface SettingsChangeEntry {
@@ -1978,7 +1978,7 @@ export interface SettingsChangeEntry {
   after: string | null
 }
 
-/** What an agent asks to do to a Routine through Kettu's Routine tools. */
+/** What an agent asks to do to a Routine through Tutti's Routine tools. */
 export type RoutineAction = 'create' | 'update' | 'delete' | 'run'
 
 /** A Routine's settings as its card shows them, with the model and effort by their names. */
@@ -2055,7 +2055,7 @@ export interface McpAddServer {
   transport: 'streamable-http' | 'sse' | null
   /** The program and its arguments, or the remote server's address, with what reads as a key masked. */
   target: string
-  /** A remote server Kettu signs in to with OAuth; null when the address could not be asked. */
+  /** A remote server Tutti signs in to with OAuth; null when the address could not be asked. */
   oauth: boolean | null
   values: McpAddValue[]
   agents: 'all' | AgentId[]
@@ -2087,7 +2087,7 @@ export type McpChangeOutcome =
   | { kind: 'failed'; message: string }
 
 /**
- * An agent's addition of a server to Kettu's MCP library, or its switches of library servers: a
+ * An agent's addition of a server to Tutti's MCP library, or its switches of library servers: a
  * card while it waits for the user (`outcome` null), then the line it leaves. Every one asks, in
  * Full access too.
  */
@@ -2204,7 +2204,7 @@ export interface BotDispatchEntry {
 
 /**
  * Escalated work-session request (permission, question, plan review, or elicitation) shown inside
- * the owning Bot's main chat so the user answers there and Kettu forwards the answer back.
+ * the owning Bot's main chat so the user answers there and Tutti forwards the answer back.
  */
 export interface BotWorkRequestEntry {
   kind: 'bot_work_request'
@@ -2226,7 +2226,7 @@ export interface BotWorkRequestEntry {
 
 /**
  * A reply a Bot's channel chat sends back to its chat: once sent or kept, a line in the thread; while
- * a group's reply waits for the owner, a card to send it, change the copy sent, or keep it in Kettu.
+ * a group's reply waits for the owner, a card to send it, change the copy sent, or keep it in Tutti.
  */
 export interface BotChannelReplyEntry {
   kind: 'bot_channel_reply'
@@ -2248,7 +2248,7 @@ export interface BotChannelReplyEntry {
   state: 'waiting' | 'sent' | 'kept' | 'failed'
   /** Set when a report of work the chat handed out woke the turn. */
   report?: true
-  /** Who sent it: Kettu at once, or the owner from the card. */
+  /** Who sent it: Tutti at once, or the owner from the card. */
   by?: 'auto' | 'owner'
   /** How long the turn took, for the card's head. */
   tookMs?: number
@@ -2293,7 +2293,7 @@ export interface BotReceiptEntry {
 }
 
 /**
- * Kettu's own card in a Bot's main chat when outside work, a comment or a webhook, starts a
+ * Tutti's own card in a Bot's main chat when outside work, a comment or a webhook, starts a
  * session: shown to the user only, and never part of the chat agent's context.
  */
 export interface BotNoticeEntry {
@@ -2349,7 +2349,7 @@ export interface BotSshAccessEntry {
   after: string | null
 }
 
-/** Kettu's muted line in a Bot's main chat for something the user did to the Bot, such as pausing it. */
+/** Tutti's muted line in a Bot's main chat for something the user did to the Bot, such as pausing it. */
 export interface BotEventEntry {
   kind: 'bot_event'
   id: string
@@ -2511,7 +2511,7 @@ export type MarketPublishAsk = Omit<
 >
 
 /**
- * An agent's write to Kettu's memory, at its tool call. A direct project or Bot write is done when
+ * An agent's write to Tutti's memory, at its tool call. A direct project or Bot write is done when
  * it appears and `undo` names the record that takes it back, null once undone; a global write or a
  * confirmation-gated Bot write is only proposed, `draft` holding what would be written until the
  * user answers.
@@ -2609,7 +2609,7 @@ export interface ToolEntry {
   // A request from an MCP server, kept once answered: what it asked, without the form's fields.
   elicitation?: { server: string; kind: 'form' | 'url'; url?: string }
   /**
-   * What a call of one of Kettu's workflow tools returned beside its text, which its card draws; absent
+   * What a call of one of Tutti's workflow tools returned beside its text, which its card draws; absent
    * where the harness did not pass it on, such as Claude Code for a call that returned an error.
    */
   structured?: Record<string, unknown>
@@ -2793,7 +2793,7 @@ export interface AnsweredQuestion {
 export type PermissionKind = 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always'
 export type StopReason = 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled'
 export type UserContent =
-  // `command`: the text starts with one of Kettu's commands, which the host expanded; the text
+  // `command`: the text starts with one of Tutti's commands, which the host expanded; the text
   // stays what the user typed.
   { type: 'text'; text: string; command?: CommandRun } | { type: 'ref'; ref: ContentRef }
 export type ContentRef =
@@ -4753,7 +4753,7 @@ const BOT_WORK_REPORT_ITEM_RE =
   /^- \[([^\]]+)\] "(.+)" on (.+?) \((completed|failed(?:\s*\([\s\S]*\))?|cancelled(?:\s*\([\s\S]*\))?)\)$/
 
 /**
- * Parses a legacy Kettu Bot work report prompt (queued or stored with `kettu: true` before
+ * Parses a legacy Tutti Bot work report prompt (queued or stored with `kettu: true` before
  * structured `from.ended` metadata was attached) into a `FromSession` with `ended` so both the
  * thread and composer queue draw it as a structured report row instead of raw internal text.
  */
@@ -4871,7 +4871,7 @@ export function summarizePendingInterSessionContent(content: readonly UserConten
 
 /**
  * Projects internal `pendingInterSession` items into read-only `PendingInterSessionTask` entries
- * in FIFO order. Internal completion reports (`ended` / `handoff`) and Kettu system events are
+ * in FIFO order. Internal completion reports (`ended` / `handoff`) and Tutti system events are
  * excluded so only incoming executable tasks are shown.
  */
 export function toPendingInterSessionTasks(

@@ -1,6 +1,6 @@
 // GLM Agent's credential file (`$XDG_CONFIG_HOME/glm-acp-agent/credentials.json`): written by
-// `glm-acp-agent --setup` or Kettu's API key dialog, with `Z_AI_API_KEY` in the environment taking
-// precedence over the file. Kettu never retains or logs the secret value itself.
+// `glm-acp-agent --setup` or Tutti's API key dialog, with `Z_AI_API_KEY` in the environment taking
+// precedence over the file. Tutti never retains or logs the secret value itself.
 
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'

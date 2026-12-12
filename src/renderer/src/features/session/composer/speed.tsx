@@ -30,18 +30,18 @@ export function SpeedButton({ speed }: { speed: OutputSpeed | undefined }) {
           <button
             type="button"
             aria-label={t(approx ? 'usage.speed.buttonApprox' : 'usage.speed.button', { rate })}
-            className="ui-as-tray-link kettu-tray-link--meter kettu-tray-link--speed"
+            className="ui-as-tray-link tutti-tray-link--meter tutti-tray-link--speed"
           />
         }
       >
-        <Glyph icon={DashboardSpeed02Icon} size={13} className="kettu-tray-speed__icon" />
-        <span className="tabular kettu-tray-speed__value">
-          {approx && <span className="kettu-tray-speed__approx">~</span>}
+        <Glyph icon={DashboardSpeed02Icon} size={13} className="tutti-tray-speed__icon" />
+        <span className="tabular tutti-tray-speed__value">
+          {approx && <span className="tutti-tray-speed__approx">~</span>}
           <span>{rate}</span>
-          <span className="kettu-tray-speed__unit">/s</span>
+          <span className="tutti-tray-speed__unit">/s</span>
         </span>
       </PopoverTrigger>
-      <PopoverContent side="top" align="end" sideOffset={8} className="kettu-pop w-70">
+      <PopoverContent side="top" align="end" sideOffset={8} className="tutti-pop w-70">
         <SpeedPart speed={speed} />
       </PopoverContent>
     </Popover>
@@ -62,16 +62,16 @@ function SpeedPart({ speed }: { speed: OutputSpeed }) {
     })
   const showLastRow = shown.scope === 'turn' && turn.requests > 1
   return (
-    <div className="kettu-cache kettu-speed">
+    <div className="tutti-cache tutti-speed">
       <b>{t('usage.speed.title')}</b>
-      <span className="kettu-speed__big tabular">
+      <span className="tutti-speed__big tabular">
         <strong>
           {shown.approx && t('usage.speed.about')}
           {measure(shown.rate)}
         </strong>{' '}
         {t('usage.speed.unit')}
       </span>
-      <span className="kettu-cache__line tabular">
+      <span className="tutti-cache__line tabular">
         {showLastRow
           ? t(shown.approx ? 'usage.speed.turnSummaryApprox' : 'usage.speed.turnSummary', {
               tokens: exactCount(turn.tokens),
@@ -84,7 +84,7 @@ function SpeedPart({ speed }: { speed: OutputSpeed }) {
             })}
       </span>
       <span
-        className="kettu-speed__bars"
+        className="tutti-speed__bars"
         style={{ gridTemplateColumns: `repeat(${SPEED_RECENT}, 1fr)` }}
         aria-hidden
       >
@@ -97,10 +97,10 @@ function SpeedPart({ speed }: { speed: OutputSpeed }) {
           />
         ))}
       </span>
-      <span className="kettu-speed__caption">
+      <span className="tutti-speed__caption">
         {t('usage.speed.recent', { count: recent.length })}
       </span>
-      <dl className="kettu-speed__rows tabular">
+      <dl className="tutti-speed__rows tabular">
         {last.firstTokenMs !== null && (
           <>
             <dt>{t('usage.speed.firstToken')}</dt>
@@ -128,7 +128,7 @@ function SpeedPart({ speed }: { speed: OutputSpeed }) {
         <dt>{t('usage.speed.session')}</dt>
         <dd>{average(speed.session)}</dd>
       </dl>
-      <span className="kettu-cache__note">{t('usage.speed.explain')}</span>
+      <span className="tutti-cache__note">{t('usage.speed.explain')}</span>
     </div>
   )
 }

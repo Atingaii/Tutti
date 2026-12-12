@@ -1,4 +1,4 @@
-// Host-managed WebSocket connections for Kettu plugins (`network.ws.open/send/close`).
+// Host-managed WebSocket connections for Tutti plugins (`network.ws.open/send/close`).
 // Enforces the same `network:<domain>` public-only allowlist and `network.custom` explicit-origin
 // lock as `network.fetch`, honors Settings › Advanced, environment, and OS system proxies (HTTP,
 // HTTPS, and SOCKS5), caps open sockets and frame sizes per plugin, supports both UTF-8 text and
@@ -80,7 +80,7 @@ function parseHeaders(raw: unknown): Record<string, string> {
       throw new Error(`Header "${name.slice(0, 100)}" is invalid`)
     }
     if (FORBIDDEN_HEADERS.has(name.toLowerCase())) {
-      throw new Error(`Header "${name}" is managed by Kettu`)
+      throw new Error(`Header "${name}" is managed by Tutti`)
     }
     out[name] = value
   }

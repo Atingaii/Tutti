@@ -157,7 +157,7 @@ export function matchPresetByEndpoint(
   return null
 }
 
-/** 为各智能体配置表生成稳定且安全的 Kettu 托管服务商键名。 */
+/** 为各智能体配置表生成稳定且安全的 Tutti 托管服务商键名。 */
 export function managedProviderKey(providerId: string): string {
   const slug = providerId
     .toLowerCase()

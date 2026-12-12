@@ -3,7 +3,7 @@ import { Combobox as ComboboxPrimitive } from '@base-ui/react/combobox'
 import { Search01Icon, Tick02Icon, UserStar01Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
-import type { KettuRole } from '@shared/agent-host'
+import type { TuttiRole } from '@shared/agent-host'
 import type { AgentId, ConfigOption } from '@shared/thread'
 import { AgentMark } from '@renderer/components/agents/agent-mark'
 import { AgentMarkHost } from '@renderer/components/agents/agent-mark-host'
@@ -41,7 +41,7 @@ import {
   useAgentsStore,
   usePlanReadings,
 } from '@renderer/stores/agents'
-import { loadKettuRoles, useKettuRoles } from '@renderer/stores/kettu-roles'
+import { loadKettuRoles, useKettuRoles } from '@renderer/stores/tutti-roles'
 import { refreshLimits } from '@renderer/stores/usage'
 import { openAgentSettings } from '@renderer/stores/view'
 import { openHarnessPage } from '@renderer/features/agents/problem-fix'
@@ -108,7 +108,7 @@ function RoleRow({
   agents,
 }: {
   value: string
-  role: KettuRole
+  role: TuttiRole
   chosen: boolean
   hostId: string | null
   agents: readonly { id: AgentId }[]
@@ -155,7 +155,7 @@ export function AgentPicker({
   agentId: AgentId | null
   onChoose: (agentId: AgentId) => void
   /** A role was picked, or dropped when it was the one chosen; `agent` is the one it suggests here. */
-  onChooseRole: (role: KettuRole, agent: AgentId | null) => void
+  onChooseRole: (role: TuttiRole, agent: AgentId | null) => void
   /** The other host New session's project is on, whose agents the menu lists; null for this computer. */
   hostId?: string | null
 }) {
@@ -333,21 +333,21 @@ export function AgentPicker({
             <button
               type="button"
               aria-label={t('newSession.agent')}
-              className="ui-as-tray-link kettu-tray-link--agent"
+              className="ui-as-tray-link tutti-tray-link--agent"
             />
           }
         >
           {agentId && chosenRole ? (
             <>
               <Glyph icon={UserStar01Icon} size={13} className="shrink-0" />
-              <span className="kettu-tray-link__text" title={chosenRole.title}>
+              <span className="tutti-tray-link__text" title={chosenRole.title}>
                 {chosenRole.title}
               </span>
               <span aria-hidden className="shrink-0 text-tertiary">
                 ·
               </span>
               <AgentMark agent={agentId} size={13} className="shrink-0" />
-              <span className="kettu-tray-link__text" title={agentName(agentId, hostId)}>
+              <span className="tutti-tray-link__text" title={agentName(agentId, hostId)}>
                 {modelName(startModels.get(agentId)) ?? agentName(agentId, hostId)}
               </span>
               {chosenTier && (
@@ -362,7 +362,7 @@ export function AgentPicker({
           ) : agentId ? (
             <>
               <AgentMark agent={agentId} size={13} className="shrink-0" />
-              <span className="kettu-tray-link__text" title={agentName(agentId, hostId)}>
+              <span className="tutti-tray-link__text" title={agentName(agentId, hostId)}>
                 {agentName(agentId, hostId)}
               </span>
               {chosenTier && (
@@ -375,13 +375,13 @@ export function AgentPicker({
               )}
             </>
           ) : (
-            <span className="kettu-tray-link__text">{t('newSession.chooseAgentShort')}</span>
+            <span className="tutti-tray-link__text">{t('newSession.chooseAgentShort')}</span>
           )}
         </ComboboxPrimitive.Trigger>
         <ComboboxContent
           align="start"
           sideOffset={8}
-          className="kettu-agent-menu flex w-80 max-w-[min(var(--available-width),calc(100vw-2rem))] flex-col"
+          className="tutti-agent-menu flex w-80 max-w-[min(var(--available-width),calc(100vw-2rem))] flex-col"
         >
           <ComboboxInput
             showTrigger={false}

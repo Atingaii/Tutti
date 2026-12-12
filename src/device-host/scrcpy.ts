@@ -1,5 +1,5 @@
-// The wire protocol of scrcpy's server (Apache-2.0), pinned to the version Kettu ships: the video
-// socket's metadata and packets, and the control messages Kettu sends. There is no compatibility
+// The wire protocol of scrcpy's server (Apache-2.0), pinned to the version Tutti ships: the video
+// socket's metadata and packets, and the control messages Tutti sends. There is no compatibility
 // between versions, so the server's version is part of how it is started.
 // https://github.com/Genymobile/scrcpy/blob/v5.0.1/doc/develop.md
 
@@ -122,7 +122,7 @@ const TYPE_SET_CLIPBOARD = 9
 const TYPE_ROTATE_DEVICE = 11
 const TYPE_RESET_VIDEO = 17
 
-/** The server truncates longer text; Kettu splits before that. */
+/** The server truncates longer text; Tutti splits before that. */
 export const SCRCPY_MAX_TEXT_BYTES = 300
 
 export const ANDROID_KEYCODE = {

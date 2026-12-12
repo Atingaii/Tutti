@@ -1,4 +1,4 @@
-// The one-time notice before Kettu publishes an artifact on its own: nothing is uploaded until the
+// The one-time notice before Tutti publishes an artifact on its own: nothing is uploaded until the
 // user answers it. Closing it with Escape only hides it until the next launch.
 
 import { useState } from 'react'

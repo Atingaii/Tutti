@@ -96,7 +96,7 @@ describe('Account refresh locking, retry, persistence, and error handling', () =
   }
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'kettu-refresh-'))
+    dir = await mkdtemp(join(tmpdir(), 'tutti-refresh-'))
     file = accountFile(dir)
     now = 1_700_000_000_000
     statuses = []

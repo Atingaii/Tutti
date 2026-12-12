@@ -7,9 +7,9 @@ export interface SkillTerminalRow {
   agentId: AgentId
   /** 目标终端 Skills 目录的绝对路径（如 ~/.claude/skills、~/.agents/skills）。 */
   dir: string
-  /** 是否开启 Kettu 受管软链同步。 */
+  /** 是否开启 Tutti 受管软链同步。 */
   on: boolean
-  /** 当前已由 Kettu 受管软链同步的技能数量。 */
+  /** 当前已由 Tutti 受管软链同步的技能数量。 */
   syncedCount: number
   /** 目录中因已存在用户自有同名目录/文件而被保护跳过的技能名。 */
   conflicts: string[]

@@ -1535,28 +1535,28 @@
 }
 
 /* Unified Import from agents dialog */
-.mx-import-dialog.kettu-sd {
+.mx-import-dialog.tutti-sd {
   --mx-link: var(--link);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
-.mx-import-dialog .kettu-sd__head,
-.mx-import-dialog .kettu-sd__foot {
+.mx-import-dialog .tutti-sd__head,
+.mx-import-dialog .tutti-sd__foot {
   flex: none;
 }
-.mx-import-dialog .kettu-sd__head {
+.mx-import-dialog .tutti-sd__head {
   padding-bottom: 12px;
   border-bottom: 0.5px solid var(--line);
 }
-.mx-import-dialog .kettu-sd__body {
+.mx-import-dialog .tutti-sd__body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   padding-top: 6px;
   padding-bottom: 10px;
 }
-.mx-import-dialog .kettu-sd__foot {
+.mx-import-dialog .tutti-sd__foot {
   border-top: 0.5px solid var(--line);
 }
 .mx-import-list {
@@ -1950,7 +1950,7 @@
   margin-top: 20px;
 }
 
-/* Keep every switch in the Marketplace on Kettu blue (--switch-on). */
+/* Keep every switch in the Marketplace on Tutti blue (--switch-on). */
 .mx .ui-ss-switch[aria-checked='true'] {
   background: var(--switch-on);
 }

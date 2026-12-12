@@ -28,7 +28,7 @@ let listening = false
 function listen(): void {
   if (listening || isWeb) return
   listening = true
-  window.kettu.signIns.onChanged((brought) => useSignInsStore.setState({ brought }))
+  window.tutti.signIns.onChanged((brought) => useSignInsStore.setState({ brought }))
 }
 
 /** Opens the dialog that brings the sign-ins of the sites the user picks. */
@@ -44,14 +44,14 @@ export function bringOfferedSignIn(offer: SignInOffer, sessionId: string | null 
 /**
  * Brings the sign-in of the site `url` is on from the user's own browser that has one, opening
  * the dialog that asks macOS for it. Resolves to the offer it brings from, or null when no browser
- * has a sign-in Kettu's browser lacks there. A card asking the user to sign in calls this.
+ * has a sign-in Tutti's browser lacks there. A card asking the user to sign in calls this.
  */
 export async function bringSiteSignIn(target: {
   url: string
   sessionId?: string | null
 }): Promise<SignInOffer | null> {
   if (isWeb) return null
-  const offer = await window.kettu.signIns.offer(target.url).catch(() => null)
+  const offer = await window.tutti.signIns.offer(target.url).catch(() => null)
   if (offer) bringOfferedSignIn(offer, target.sessionId ?? null)
   return offer
 }
@@ -64,7 +64,7 @@ export function closeSignInsDialog(): void {
 export function loadBrought(): void {
   if (isWeb) return
   listen()
-  void window.kettu.signIns.brought().then(
+  void window.tutti.signIns.brought().then(
     (brought) => useSignInsStore.setState({ brought }),
     () => useSignInsStore.setState((s) => ({ brought: s.brought ?? [] })),
   )
@@ -76,7 +76,7 @@ let sourcesRead: Promise<SignInSource[]> | null = null
 export function loadSources(again = false): Promise<SignInSource[]> {
   if (isWeb) return Promise.resolve([])
   if (!sourcesRead || again) {
-    const read = window.kettu.signIns.sources()
+    const read = window.tutti.signIns.sources()
     sourcesRead = read
     read.then(
       (sources) => useSignInsStore.setState({ sources }),
@@ -94,7 +94,7 @@ export function bringable(source: SignInSource): boolean {
 }
 
 /**
- * The browser used most on this computer, as far as Kettu can tell: the system's default when it
+ * The browser used most on this computer, as far as Tutti can tell: the system's default when it
  * can be brought from, else the one with the most sites. Null when none can.
  */
 export function preferredSource(
@@ -126,7 +126,7 @@ export function useSignInOffer(url: string | null): SignInOffer | null {
     if (!url || isWeb || !/^https?:/i.test(url)) return
     listen()
     let cancelled = false
-    void window.kettu.signIns.offer(url).then(
+    void window.tutti.signIns.offer(url).then(
       (offer) => {
         if (!cancelled) setAnswer({ url, offer })
       },

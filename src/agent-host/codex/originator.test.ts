@@ -1,4 +1,4 @@
-// Conditional Codex User-Agent originator override: keeps honest Kettu clientInfo against
+// Conditional Codex User-Agent originator override: keeps honest Tutti clientInfo against
 // official OpenAI/ChatGPT endpoints and injects CODEX_INTERNAL_ORIGINATOR_OVERRIDE=codex_cli_rs
 // only when a custom model_provider or non-official base_url is active.
 

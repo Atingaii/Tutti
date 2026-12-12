@@ -76,7 +76,7 @@
       "openSettings": "打开设置",
       "showShortcuts": "显示快捷键",
       "toggleSidebar": "显示或隐藏侧边栏",
-      "starKettu": "在 GitHub 上 Star Kettu"
+      "starKettu": "在 GitHub 上 Star Tutti"
     },
     "showAll": "显示全部 {{count}} 条",
     "sessionCount_other": "{{count}} 个会话",
@@ -314,8 +314,8 @@
     },
     "remove": {
       "title": "移除 {{name}}？",
-      "sessions_other": "它的 {{count}} 个会话会从 Kettu 里去掉。",
-      "noSessions": "它在 Kettu 里没有会话。",
+      "sessions_other": "它的 {{count}} 个会话会从 Tutti 里去掉。",
+      "noSessions": "它在 Tutti 里没有会话。",
       "running_other": "正在运行的 {{count}} 个会先停下。",
       "folderStays": "文件夹和里面的文件会留在这台电脑上。",
       "folderStaysOn": "文件夹和里面的文件会留在 {{host}} 上。",
@@ -419,7 +419,7 @@
     "atStakeWorktreeBranch_other": "它的工作树 <name>{{name}}</name>（分支 <name>{{branch}}</name>）有 <files>{{count}} 个未提交的文件</files>。",
     "inWorktree": "它在工作树 <name>{{name}}</name>（分支 <name>{{branch}}</name>）里工作。删除会话不会删掉工作树，除非你选择删除。",
     "atStakeFolder_other": "它的文件夹 <name>{{name}}</name> 有 <files>{{count}} 个未提交的文件</files>。",
-    "atStakeUnknown": "Kettu 没能检查它的文件夹 <name>{{name}}</name> 里有没有未提交的文件。",
+    "atStakeUnknown": "Tutti 没能检查它的文件夹 <name>{{name}}</name> 里有没有未提交的文件。",
     "archiveInstead": "改为归档",
     "archiveRunningTitle": "停止正在运行的工作并归档？",
     "archiveRunningBody": "归档会停止以下内容，撤销也不会恢复：",
@@ -460,7 +460,7 @@
     "archivedSome": "{{total}} 个会话中已归档 {{done}} 个。{{error}}",
     "deleteCount": "删除 {{count}} 个…",
     "moreFor": "{{title}} 的更多操作",
-    "deleteKeepsAppCopy": "{{agent}} 自己保留的那份，Kettu 删不掉。",
+    "deleteKeepsAppCopy": "{{agent}} 自己保留的那份，Tutti 删不掉。",
     "swarmLabel": "Swarm",
     "swarmActive": "Swarm · {{count}}",
     "swarmUntitled": "未命名 Swarm",
@@ -481,7 +481,7 @@
     "started": "开始时间：{{date}}",
     "exportedAt": "导出时间：{{date}}",
     "you": "你",
-    "fromKettu": "来自 Kettu",
+    "fromKettu": "来自 Tutti",
     "from": "来自 {{title}}",
     "fromParent": "来自父会话",
     "attachments": "附件",
@@ -526,7 +526,7 @@
     "selectShown": "选中已显示的 {{count}} 个",
     "selectMatching": "选中匹配的 {{count}} 个",
     "nothingLeft": "这里没有还能导入的会话。",
-    "inKettu": "{{count}} 个已在 Kettu 里",
+    "inKettu": "{{count}} 个已在 Tutti 里",
     "sourceCan_other": "{{count}} 个可以导入",
     "sourceCanMore": "至少 {{count}} 个可以导入",
     "sourcePicked": "已选 {{selected}} 个，共 {{count}} 个可以导入",
@@ -676,7 +676,7 @@
   "account": {
     "menuLabel": "账号与电脑",
     "signedOut": "未登录",
-    "signedOutLine": "Kettu 账号",
+    "signedOutLine": "Tutti 账号",
     "selfHosted": "本地",
     "selfHostedLine": "{{system}} · 本地",
     "signingIn": "请在浏览器里完成登录",
@@ -717,7 +717,7 @@
     "docs": "文档与帮助",
     "signOut": "退出远程访问",
     "signOutHosted": "退出登录",
-    "signIn": "登录 Kettu…",
+    "signIn": "登录 Tutti…",
     "cancelSignIn": "取消登录",
     "connecting": "正在连接 {{name}}…",
     "escKey": "esc",
@@ -805,7 +805,7 @@
   },
   "worktreeSettings": {
     "title": "{{project}} 的工作树设置",
-    "description": "Kettu 怎样为这个项目的新会话命名和准备工作树。",
+    "description": "Tutti 怎样为这个项目的新会话命名和准备工作树。",
     "defaultWorkspace": "新建会话默认工作区",
     "defaultWorkspaceHint": "为当前项目单独覆盖全局默认工作区；新建会话托盘中的单次切换仍优先生效。",
     "defaultWorkspaceInherit": "跟随全局",
@@ -821,7 +821,7 @@
     "waitHint": "复制完文件、跑完命令后，智能体才开始工作。",
     "save": "保存",
     "forbidden": "只有这台电脑的主人能在这里改这些设置，除非主人允许已配对的设备使用终端。",
-    "unsupported": "请更新这台电脑上的 Kettu 后再配置工作树设置。"
+    "unsupported": "请更新这台电脑上的 Tutti 后再配置工作树设置。"
   },
   "remoteOffer": {
     "text": "你的 {{name}} 也登录了这个账号，要让它用这台电脑吗？",

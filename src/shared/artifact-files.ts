@@ -4,7 +4,7 @@
 /** The page an artifact opens on; every version has it. */
 export const ARTIFACT_ENTRY = 'index.html'
 
-/** Kettu's own paths on every artifact origin start with it, so no artifact file may. */
+/** Tutti's own paths on every artifact origin start with it, so no artifact file may. */
 export const ARTIFACT_RESERVED = '_kettu'
 
 const MIB = 1024 * 1024
@@ -42,7 +42,7 @@ export function artifactPathProblem(path: string): string | null {
     if (/[. ]$/.test(segment)) return 'has a name that ends in a dot or a space'
   }
   if (path.startsWith(ARTIFACT_RESERVED)) {
-    return `starts with ${ARTIFACT_RESERVED}, which Kettu keeps for itself`
+    return `starts with ${ARTIFACT_RESERVED}, which Tutti keeps for itself`
   }
   return null
 }

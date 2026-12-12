@@ -185,7 +185,7 @@ export class SshSecretsStore {
     if (read.kind === 'ok' && isRecord(read.value)) {
       const version = read.value.version
       if (typeof version === 'number' && version > VERSION) {
-        throw new Error('ssh-secrets.json is from a newer version of Kettu.')
+        throw new Error('ssh-secrets.json is from a newer version of Tutti.')
       }
       const encrypted = read.value.encrypted === true
       const payload = read.value.payload

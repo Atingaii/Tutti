@@ -91,7 +91,7 @@ export function turnModelTotalInput(
 
 /**
  * Prompt cache hit rate for a single model row: `cacheRead / (input + cacheRead + cacheWrite)`.
- * Matches the formula used across Kettu's Usage page and prompt cache checks; returns null when
+ * Matches the formula used across Tutti's Usage page and prompt cache checks; returns null when
  * total input is zero.
  */
 export function turnModelCacheHitRate(

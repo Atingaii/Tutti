@@ -21,7 +21,7 @@ afterEach(async () => {
 })
 
 async function setupServer(handler: (method: string, params: unknown) => unknown) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-resp-stream-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-resp-stream-'))
   cleanups.push(() => rm(dir, { recursive: true, force: true }))
   const log = (): void => {}
   const devices = await DeviceStore.load(dir, log)

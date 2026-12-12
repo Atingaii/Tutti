@@ -1,4 +1,4 @@
-// The hosts the hosted web client paired with, kept for each Kettu account apart, so another account
+// The hosts the hosted web client paired with, kept for each Tutti account apart, so another account
 // signed in on the same browser never lists them; and how it reaches one, through the relays it
 // signs in to. The account's tokens go only to the project's relays.
 
@@ -18,7 +18,7 @@ export interface HostedHost {
   /** The host's name and this browser's name there, as the last welcome said. */
   name: string
   deviceName: string
-  /** The Kettu account the last welcome named, null for none; absent before accounts were kept. */
+  /** The Tutti account the last welcome named, null for none; absent before accounts were kept. */
   account?: string | null
   /** The host turned this browser away as another account's, until its next welcome. */
   otherAccount?: true

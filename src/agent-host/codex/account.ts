@@ -1,4 +1,4 @@
-// Codex 账号与套餐限额到 Kettu 领域模型的映射，套餐显示名与官方 Codex CLI / ChatGPT 保持同步。
+// Codex 账号与套餐限额到 Tutti 领域模型的映射，套餐显示名与官方 Codex CLI / ChatGPT 保持同步。
 
 import type { AgentAccount, PlanLimit, ProviderBalance } from '@shared/agent-host'
 import { t } from '../i18n'
@@ -335,7 +335,7 @@ function mapCredits(
   return { limit, balance }
 }
 
-/** 将单条 Codex 限额快照映射为 Kettu 窗口限额与余额列表。 */
+/** 将单条 Codex 限额快照映射为 Tutti 窗口限额与余额列表。 */
 export function mapRateLimitsSnapshot(
   snapshot: RateLimitSnapshot,
   now: number,

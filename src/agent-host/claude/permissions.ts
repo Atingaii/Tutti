@@ -1,4 +1,4 @@
-// A permission request of Claude Code's as the options Kettu shows, and the answer as Claude
+// A permission request of Claude Code's as the options Tutti shows, and the answer as Claude
 // Code takes it. The option ids are the ACP adapter's, so answers stored with a thread still read.
 
 import type { PendingPermission, PendingQuestion, QuestionAnswer } from '@shared/thread'

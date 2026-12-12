@@ -18,7 +18,7 @@ describe('respondMedia for a PDF', () => {
     respondMedia(new Request(`kettu-media://${TOKEN}/paper.pdf?v=1`, { method, headers }), grants)
 
   beforeEach(async () => {
-    folder = await realpath(await mkdtemp(path.join(tmpdir(), 'kettu-serve-')))
+    folder = await realpath(await mkdtemp(path.join(tmpdir(), 'tutti-serve-')))
     file = path.join(folder, 'paper.pdf')
     await writeFile(file, PDF)
     grants = new MediaGrants(10)
@@ -87,7 +87,7 @@ describe('respondMedia for Word and Excel files', () => {
   const BYTES = Buffer.from('PK\x03\x04 not read here', 'latin1')
 
   beforeEach(async () => {
-    folder = await realpath(await mkdtemp(path.join(tmpdir(), 'kettu-serve-')))
+    folder = await realpath(await mkdtemp(path.join(tmpdir(), 'tutti-serve-')))
     grants = new MediaGrants(10)
   })
 

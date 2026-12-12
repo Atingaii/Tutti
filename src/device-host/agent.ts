@@ -1,5 +1,5 @@
-// Agents' actions on devices, carried out by agent-device (MIT): one of its sessions per Kettu
-// session and device, its state in Kettu's data folder, its update notice off. Kettu runs only the
+// Agents' actions on devices, carried out by agent-device (MIT): one of its sessions per Tutti
+// session and device, its state in Tutti's data folder, its update notice off. Tutti runs only the
 // commands it builds here from checked arguments.
 
 import { spawn } from 'node:child_process'
@@ -86,7 +86,7 @@ function uniqueToolDirs(dirs: string[], platform: Platform): string[] {
 
 /**
  * Builds the environment for spawning `agent-device`, preserving case-insensitive variables such
- * as `Path` on Windows and isolating daemon state inside Kettu's data directory.
+ * as `Path` on Windows and isolating daemon state inside Tutti's data directory.
  */
 export function buildAgentDeviceEnv(input: AgentDeviceEnvInput): Env {
   const { base, dataDir, tools, platform, iosTeamId } = input
@@ -98,7 +98,7 @@ export function buildAgentDeviceEnv(input: AgentDeviceEnvInput): Env {
   setEnv(env, 'AGENT_DEVICE_STATE_DIR', stateDir, platform)
   setEnv(env, 'AGENT_DEVICE_NO_UPDATE_NOTIFIER', '1', platform)
 
-  // agent-device looks for adb on PATH; an SDK Kettu found elsewhere, as Homebrew's, joins it.
+  // agent-device looks for adb on PATH; an SDK Tutti found elsewhere, as Homebrew's, joins it.
   const dirs = uniqueToolDirs(
     [tools.adb, tools.emulator]
       .filter((file): file is string => !!file)
@@ -343,7 +343,7 @@ export class AgentActions {
     }
   }
 
-  /** Ends the agent-device sessions of a Kettu session, leaving the devices as they are. */
+  /** Ends the agent-device sessions of a Tutti session, leaving the devices as they are. */
   async endSession(sessionId: string, devices: FoundDevice[]): Promise<void> {
     for (const device of devices) {
       const session = this.sessionName(sessionId, device)

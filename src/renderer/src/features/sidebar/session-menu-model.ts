@@ -117,7 +117,7 @@ export interface SessionMenuContext {
   resume: boolean
   /** The menu's place has a title field to rename it in; true when left out. */
   rename?: boolean
-  /** It works in a worktree Kettu made that a fork can share. */
+  /** It works in a worktree Tutti made that a fork can share. */
   worktree?: boolean
   /** Its worktree can be removed now. */
   removeWorktree?: boolean

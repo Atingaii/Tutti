@@ -1,4 +1,4 @@
-// What a call of an MCP tool is named in the thread: Kettu's own tools by what they do, in the
+// What a call of an MCP tool is named in the thread: Tutti's own tools by what they do, in the
 // interface language, with the argument that tells the call apart; another server's tools as
 // `server: tool`. It is worked out from the call's title when drawn, so earlier sessions read the same.
 
@@ -9,7 +9,7 @@ import type { ToolEntry } from '@shared/thread'
 import { relativePath } from '@renderer/lib/format'
 import { i18n } from '@renderer/lib/i18n'
 
-type KettuTool = keyof (typeof session)['kettuTool']
+type TuttiTool = keyof (typeof session)['kettuTool']
 
 /**
  * Where a call's target comes from: an argument as written, a path shown from the project's
@@ -152,15 +152,15 @@ const TARGETS = {
   ssh_forward_port: ['server', 'remotePort'],
   ssh_stop_forward: ['id'],
   register_project: [{ path: 'path' }],
-} satisfies Record<KettuTool, readonly Target[]>
+} satisfies Record<TuttiTool, readonly Target[]>
 
-const known = (tool: string): tool is KettuTool => Object.hasOwn(TARGETS, tool)
+const known = (tool: string): tool is TuttiTool => Object.hasOwn(TARGETS, tool)
 
 /** The names of what an id stands for, where the window knows it. */
 export interface CallNames {
   session(id: string): string | null
   terminal(id: string): string | null
-  /** The title of the plugin that gives a tool, by the tool's name on Kettu's MCP service. */
+  /** The title of the plugin that gives a tool, by the tool's name on Tutti's MCP service. */
   plugin(tool: string): string | null
 }
 
@@ -213,7 +213,7 @@ function targetOf(
 }
 
 /**
- * A plugin's tool, which Kettu lists as `<plugin>__<tool>`: the plugin by its title where the
+ * A plugin's tool, which Tutti lists as `<plugin>__<tool>`: the plugin by its title where the
  * window knows it, else by the short name in the tool's own name, and the tool by its own name.
  */
 function pluginTool(tool: string, names: CallNames | undefined): [string, string] | null {
@@ -222,7 +222,7 @@ function pluginTool(tool: string, names: CallNames | undefined): [string, string
   return [names?.plugin(tool) ?? tool.slice(0, split), tool.slice(split + 2)]
 }
 
-/** A call's name: Kettu's tool by what it does, another server's as `server: tool`. */
+/** A call's name: Tutti's tool by what it does, another server's as `server: tool`. */
 function nameOf(call: McpCall, names: CallNames | undefined): string {
   if (call.server !== KETTU_SERVER) {
     return i18n.t('session:tool.mcp', { server: call.server, tool: call.tool })
@@ -233,7 +233,7 @@ function nameOf(call: McpCall, names: CallNames | undefined): string {
 }
 
 /**
- * The label of a call of an MCP tool, null for any other call: Kettu's tool named with its target,
+ * The label of a call of an MCP tool, null for any other call: Tutti's tool named with its target,
  * or with none when the call gives none; another server's tool as its name alone.
  */
 export function mcpLabel(

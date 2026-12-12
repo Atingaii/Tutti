@@ -81,7 +81,7 @@ function computePinnedGroups(
 
 /**
  * Compact "MCP for this project" section embedded inside `EditProjectDialog`.
- * Lists Kettu-managed library servers (with live Kettu-blue switches reverse-editing each
+ * Lists Tutti-managed library servers (with live Tutti-blue switches reverse-editing each
  * server's `projects` scope rule) alongside read-only project-declared `.mcp.json` entries
  * coordinated with `#4367` project config authorizations.
  */

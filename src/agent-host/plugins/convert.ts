@@ -1,5 +1,5 @@
-// Turns a Claude Code or Codex plugin into a Kettu plugin: its skills are copied as they are, its
-// MCP servers rewritten to the format's portable form, its commands become Kettu commands and its
+// Turns a Claude Code or Codex plugin into a Tutti plugin: its skills are copied as they are, its
+// MCP servers rewritten to the format's portable form, its commands become Tutti commands and its
 // agents roles. Hooks do not come over, and the result names each one with the reason. The new
 // package is written to a folder of its own; the folder it came from is never changed.
 
@@ -55,7 +55,7 @@ const ICONS: Readonly<Record<string, string>> = {
   '.jpeg': 'assets/icon.jpg',
 }
 const ARGUMENT_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/
-// A harness's own variable for the plugin's folder and data folder, and Kettu's.
+// A harness's own variable for the plugin's folder and data folder, and Tutti's.
 const PLUGIN_VARS = /\$\{(?:CLAUDE_)?PLUGIN_(ROOT|DATA)\}/g
 const ENV_REF = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}/g
 // What a harness's own files, never the package's, are called.
@@ -193,7 +193,7 @@ function repositoryOf(raw: unknown): string | null {
   return str(raw) ?? (isRecord(raw) ? str(raw.url) : null)
 }
 
-/** The manifest of the Kettu plugin, and its name. */
+/** The manifest of the Tutti plugin, and its name. */
 function manifestOf(
   run: Run,
   source: Record<string, unknown>,
@@ -242,7 +242,7 @@ function manifestOf(
   }
 }
 
-/** The Codex logo as the package's icon, when it is one Kettu shows. */
+/** The Codex logo as the package's icon, when it is one Tutti shows. */
 function copyIcon(run: Run, source: Record<string, unknown>): void {
   const face = isRecord(source.interface) ? source.interface : {}
   for (const field of ['logo', 'composerIcon']) {
@@ -508,7 +508,7 @@ function hinted(hint: unknown): Argument[] {
   return out
 }
 
-/** The prompt with `$ARGUMENTS` and the positional `$1` written as Kettu's placeholders. */
+/** The prompt with `$ARGUMENTS` and the positional `$1` written as Tutti's placeholders. */
 function promptOf(body: string, hint: Argument[]): { body: string; args: Argument[] } {
   const args = [...hint]
   // `$0` or `$ARGUMENTS[0]` means the first argument is counted from 0; otherwise from 1.
@@ -758,7 +758,7 @@ function leaveOutHooks(run: Run, hooks: readonly HookRef[]): void {
   }
 }
 
-/** Parts of a harness's plugin that Kettu has no counterpart for. */
+/** Parts of a harness's plugin that Tutti has no counterpart for. */
 const UNSUPPORTED: readonly { prefix: string; reason: HostKey }[] = [
   { prefix: '.lsp.json', reason: 'plugins.convert.left.lsp' },
   { prefix: 'output-styles/', reason: 'plugins.convert.left.outputStyles' },
@@ -811,15 +811,15 @@ function serverFiles(run: Run): Set<string> {
 
 export interface HarnessConversion {
   from: ConvertFrom
-  /** The Kettu plugin's name. */
+  /** The Tutti plugin's name. */
   name: string
   files: PackageFile[]
   conversion: PluginConversion
 }
 
 /**
- * Converts a harness plugin's files into a Kettu plugin's. Throws when the plugin has no manifest
- * Kettu can read, or what was made does not read as a Kettu plugin.
+ * Converts a harness plugin's files into a Tutti plugin's. Throws when the plugin has no manifest
+ * Tutti can read, or what was made does not read as a Tutti plugin.
  */
 export function convertHarnessPlugin(
   files: readonly PackageFile[],
@@ -904,7 +904,7 @@ export async function writeConverted(base: string, files: readonly PackageFile[]
 }
 
 /**
- * Converts the Claude Code or Codex plugin in a folder into a Kettu plugin written next to it, in
+ * Converts the Claude Code or Codex plugin in a folder into a Tutti plugin written next to it, in
  * a new folder named for it with `-kettu` added. The plugin's own folder is only read.
  */
 export async function convertFolder(source: string, appVersion: string): Promise<PluginConverted> {

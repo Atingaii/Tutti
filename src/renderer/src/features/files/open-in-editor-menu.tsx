@@ -15,7 +15,7 @@ import { errorMessage } from '@renderer/lib/host'
 
 /**
  * **Open in editor**: the editors installed on this computer with their own icons, the last one
- * used checked and named on the item, and **Choose app…** for one Kettu does not know. Works in
+ * used checked and named on the item, and **Choose app…** for one Tutti does not know. Works in
  * both dropdown menus and context menus, opening either a folder or a file at `path`.
  */
 export function OpenInEditorMenu({ path }: { path: string }) {
@@ -25,7 +25,7 @@ export function OpenInEditorMenu({ path }: { path: string }) {
 
   useEffect(() => {
     let cancelled = false
-    window.kettu.editors.list().then(
+    window.tutti.editors.list().then(
       (next) => !cancelled && setList(next),
       (failure: unknown) => !cancelled && setError(errorMessage(failure)),
     )
@@ -37,11 +37,11 @@ export function OpenInEditorMenu({ path }: { path: string }) {
   const codeEditors = list?.editors.filter((editor) => editor.kind !== 'terminal') ?? null
   const current = codeEditors?.find((editor) => editor.id === list?.last) ?? null
   const open = (editorId: string) =>
-    void window.kettu.editors
+    void window.tutti.editors
       .open(editorId, path)
       .catch((failure: unknown) => toast(errorMessage(failure)))
   const choose = () =>
-    void window.kettu.editors.choose(path).catch((failure: unknown) => toast(errorMessage(failure)))
+    void window.tutti.editors.choose(path).catch((failure: unknown) => toast(errorMessage(failure)))
 
   return (
     <DropdownMenuSub>

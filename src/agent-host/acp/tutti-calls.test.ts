@@ -1,4 +1,4 @@
-// Calls of Kettu's own tools from ACP agents, as each names them: the plan, the drafted report and
+// Calls of Tutti's own tools from ACP agents, as each names them: the plan, the drafted report and
 // memory writes show no row, as Claude Code's do, and an agent whose naming is unknown keeps it.
 
 import { agent, methods, type SessionUpdate } from '@agentclientprotocol/sdk/unstable'
@@ -13,7 +13,7 @@ import {
 import type { SessionTarget } from '../connection'
 import { newTurnScope } from '../session-updates'
 import { AcpConnection, inProcessTransport } from './connection'
-import { streamedWrite } from './kettu-calls'
+import { streamedWrite } from './tutti-calls'
 import opencodeCalls from './fixtures/opencode-kettu-tools.json'
 import opencodeErrors from './fixtures/opencode-script-errors.json'
 
@@ -140,7 +140,7 @@ function call(id: string, tool: string, end: 'completed' | 'failed' = 'completed
   ]
 }
 
-describe("OpenCode's Kettu calls", () => {
+describe("OpenCode's Tutti calls", () => {
   it('hide a script that only sets the plan or writes memory, and keep any other', async () => {
     const entries = await rows({ name: 'OpenCode', version: '2.0.32' }, opencodeCalls)
     expect(tools(entries)).toEqual([
@@ -168,7 +168,7 @@ describe("OpenCode's scripts that threw", () => {
       ),
     ).toEqual([
       { id: 't:call_5e7f656c99f44e598d882fe6', status: 'failed', text: 'Error: boom from probe' },
-      // It threw after a call of Kettu's that went through.
+      // It threw after a call of Tutti's that went through.
       { id: 't:call_00_ET_3S1xAYBvBBN3oMs3dznM1763', status: 'failed', text: 'Error: after list' },
     ])
   })
@@ -182,7 +182,7 @@ function textOf(entry: ThreadEntry): string {
     .join('\n')
 }
 
-describe("Kettu's calls named as Claude Code names them", () => {
+describe("Tutti's calls named as Claude Code names them", () => {
   it('hide the plan and the report, and memory writes unless they fail', async () => {
     const entries = await rows({ name: 'fake-agent', version: '0.1.0' }, [
       ...call('c1', 'remember'),

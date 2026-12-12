@@ -204,7 +204,7 @@
   font-size: 15px;
 }
 /* 创建页「资源」各分组标题（工作区 / 项目和电脑 / SSH 服务器）补足 8px 底距，
-   避免受 .kettu-sd .ui-sg-card { margin-top: 0 } 影响而紧贴下方卡片 */
+   避免受 .tutti-sd .ui-sg-card { margin-top: 0 } 影响而紧贴下方卡片 */
 .kbn .k-groups > .k-group > .ui-sg-head {
   margin-bottom: 8px;
 }
@@ -587,7 +587,7 @@
   min-height: 0;
   overflow-y: auto;
 }
-.kettu-settings.kbs .kettu-settings__body {
+.tutti-settings.kbs .tutti-settings__body {
   padding-top: 20px;
 }
 .kbs-back {
@@ -911,7 +911,7 @@
   width: auto;
 }
 /* A webhook's instruction is a sentence or two, shorter than the dialogs' usual text box */
-.kettu-sd textarea.kettu-sd__input.ui-sg-input.kbm-hook-instruction {
+.tutti-sd textarea.tutti-sd__input.ui-sg-input.kbm-hook-instruction {
   min-height: 72px;
 }
 
@@ -1273,8 +1273,8 @@
   margin-top: 6px;
 }
 
-/* Unlayered rule scoped inside .kettu-composer so it wins over :where(.ui-ccc__body) button reset. */
-.kettu-composer .kbw-model-btn {
+/* Unlayered rule scoped inside .tutti-composer so it wins over :where(.ui-ccc__body) button reset. */
+.tutti-composer .kbw-model-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1291,15 +1291,15 @@
     background-color var(--duration-fast) ease,
     color var(--duration-fast) ease;
 }
-.kettu-composer .kbw-model-btn:hover {
+.tutti-composer .kbw-model-btn:hover {
   background: var(--ui-ccc-wash);
   color: var(--ui-ccc-ink);
 }
-.kettu-composer .kbw-model-btn__name {
+.tutti-composer .kbw-model-btn__name {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.kettu-composer .kbw-model-btn__chev {
+.tutti-composer .kbw-model-btn__chev {
   flex: none;
   color: var(--ui-ccc-muted);
   opacity: 0.75;
@@ -1366,7 +1366,7 @@
   .kbw-bar-btn > svg,
   .kbw-bar-icon,
   .kbw-hero__meta-link,
-  .kettu-composer .kbw-model-btn,
+  .tutti-composer .kbw-model-btn,
   .kbw-starter,
   .kbw-starter > svg {
     transition: none;
@@ -1377,7 +1377,7 @@
 :root[data-reduce-motion='always'] .kbw-bar-btn > svg,
 :root[data-reduce-motion='always'] .kbw-bar-icon,
 :root[data-reduce-motion='always'] .kbw-hero__meta-link,
-:root[data-reduce-motion='always'] .kettu-composer .kbw-model-btn,
+:root[data-reduce-motion='always'] .tutti-composer .kbw-model-btn,
 :root[data-reduce-motion='always'] .kbw-starter,
 :root[data-reduce-motion='always'] .kbw-starter > svg {
   transition: none;
@@ -1941,7 +1941,7 @@
   height: 100%;
   min-width: 0;
 }
-/* 透传非继承的滑移尺寸变量，与 .kettu-pane-area 保持一致的零重排合成层动效。 */
+/* 透传非继承的滑移尺寸变量，与 .tutti-pane-area 保持一致的零重排合成层动效。 */
 .kbw-page > * {
   --kp-glide-w: inherit;
   --kp-glide-open-x: inherit;

@@ -43,7 +43,7 @@ export interface IslandRow {
   group: IslandGroup
   /** `running` turns into stuck once `toolSince` is older than the hello's `stuckAfterMs`. */
   status: IslandStatus
-  /** When it entered its status, as far as Kettu knows; null when it does not. */
+  /** When it entered its status, as far as Tutti knows; null when it does not. */
   since: number | null
   /** What it does or waits for, in one line. */
   line: string
@@ -97,11 +97,11 @@ export interface IslandMark {
 
 export type IslandNoticeKind = 'app_update' | 'agent_update' | 'limit'
 
-/** One line under the sessions about Kettu itself: its update, the agents' updates, a plan limit. */
+/** One line under the sessions about Tutti itself: its update, the agents' updates, a plan limit. */
 export interface IslandNotice {
   key: string
   kind: IslandNoticeKind
-  /** The agents' marks it leads with; empty for Kettu's own, which leads with the fox. */
+  /** The agents' marks it leads with; empty for Tutti's own, which leads with the fox. */
   marks: IslandMark[]
   title: string
   /** Grey words after the title. */
@@ -112,9 +112,9 @@ export interface IslandNotice {
   trailing: string | null
   /** Optional tone for `trailing`; defaults to muted time text when omitted. */
   trailingTone?: 'muted' | 'warn'
-  /** A button that acts in place, by its words; null when a click opens Kettu instead. */
+  /** A button that acts in place, by its words; null when a click opens Tutti instead. */
   button: string | null
-  /** The words that say a click opens Kettu. */
+  /** The words that say a click opens Tutti. */
   link: string | null
 }
 
@@ -182,7 +182,7 @@ export type MainToIsland =
       kind: PopKind
       title: string
       body: string
-      /** Whose mark leads a pop with no row; null or absent for Kettu's fox. */
+      /** Whose mark leads a pop with no row; null or absent for Tutti's fox. */
       mark?: IslandMark | null
       /** A plan limit window's displayed percentage (used or left), for its ring. */
       percent?: number | null
@@ -197,9 +197,9 @@ export type MainToIsland =
 export type IslandToMain =
   | { type: 'ready'; protocol: number; version: string }
   | { type: 'answer'; id: string; request: string; option: string }
-  /** A row's session, or Kettu itself without one. */
+  /** A row's session, or Tutti itself without one. */
   | { type: 'open'; row: string | null }
-  /** What a request belongs to, to answer it in Kettu: its session or its task. */
+  /** What a request belongs to, to answer it in Tutti: its session or its task. */
   | { type: 'openRequest'; request: string }
   /** A notice or a pop's action: its button, or its row. */
   | { type: 'notice'; notice: string }

@@ -222,7 +222,7 @@ function PairHeader() {
 }
 
 /**
- * The QR code and the link beside what to do with them, or why the code is void: for Kettu's apps,
+ * The QR code and the link beside what to do with them, or why the code is void: for Tutti's apps,
  * or for a browser, which opens the web client at one of this computer's addresses.
  */
 export function CodeBody({ shown, link: appLink }: { shown: Shown; link: string | null }) {
@@ -267,7 +267,7 @@ export function CodeBody({ shown, link: appLink }: { shown: Shown; link: string 
   const browserUnavailable = target === 'browser' && appLink !== null && browsers.length === 0
   const link = target === 'browser' ? (browser?.link ?? null) : appLink
   return (
-    <div className="kettu-sd__pair">
+    <div className="tutti-sd__pair">
       {!end && shown.kind !== 'failed' && (browsers.length > 0 || appLink !== null) && (
         <Segmented
           label={t('remote.pair.target')}
@@ -280,30 +280,30 @@ export function CodeBody({ shown, link: appLink }: { shown: Shown; link: string 
         />
       )}
       {!browserUnavailable && (
-        <div className="kettu-sd__qr">
+        <div className="tutti-sd__qr">
           {link && (
             <QrCode text={link} label={t('remote.pair.qr')} className={cn(end && 'opacity-8')} />
           )}
           {end && (
-            <div className="kettu-sd__qr-end">
+            <div className="tutti-sd__qr-end">
               <EndIcon end={end} size={20} />
               <span>{t(`remote.pair.ends.${endKey(end)}.short`)}</span>
             </div>
           )}
           {!link && !end && (
-            <div className="kettu-sd__qr-end">
+            <div className="tutti-sd__qr-end">
               <TurnDots phase="working" className="size-3.5" />
             </div>
           )}
         </div>
       )}
-      <div className="kettu-sd__pair-text">
+      <div className="tutti-sd__pair-text">
         {shown.kind === 'failed' ? (
-          <p className="kettu-sd__error">{t('remote.pair.failed', { message: shown.message })}</p>
+          <p className="tutti-sd__error">{t('remote.pair.failed', { message: shown.message })}</p>
         ) : end ? (
           <EndText end={end} />
         ) : browserUnavailable ? (
-          <p className="kettu-sd__hint">{t('remote.pair.browserUnavailable')}</p>
+          <p className="tutti-sd__hint">{t('remote.pair.browserUnavailable')}</p>
         ) : target === 'browser' ? (
           <>
             <p>
@@ -317,7 +317,7 @@ export function CodeBody({ shown, link: appLink }: { shown: Shown; link: string 
               )}
             </p>
             {browsers.length > 1 && browser && (
-              <div className="kettu-sd__inline">
+              <div className="tutti-sd__inline">
                 <span>{t('remote.pair.address')}</span>
                 <SettingSelect
                   label={t('remote.pair.address')}
@@ -338,9 +338,9 @@ export function CodeBody({ shown, link: appLink }: { shown: Shown; link: string 
       {shortCode && <ShortCodeBox code={shortCode} disabled={!waiting} />}
       {!browserUnavailable && <LinkBox link={link} disabled={!waiting} />}
       {waiting && (
-        <div className="kettu-sd__waiting">
+        <div className="tutti-sd__waiting">
           <TurnDots phase="working" className="size-3" />
-          <span role="status" className="kettu-sd__waiting-text">
+          <span role="status" className="tutti-sd__waiting-text">
             {t('remote.pair.waiting')}
           </span>
           <ExpiresIn expiresAt={waiting.expiresAt} />
@@ -364,11 +364,11 @@ function EndText({ end }: { end: PairingEnd }) {
   const key = endKey(end)
   return (
     <>
-      <p className="kettu-sd__end" data-tone={end === 'attempts' ? 'danger' : undefined}>
+      <p className="tutti-sd__end" data-tone={end === 'attempts' ? 'danger' : undefined}>
         <EndIcon end={end} size={16} />
         {t(`remote.pair.ends.${key}.title`)}
       </p>
-      <p className="kettu-sd__hint">{t(`remote.pair.ends.${key}.body`)}</p>
+      <p className="tutti-sd__hint">{t(`remote.pair.ends.${key}.body`)}</p>
     </>
   )
 }
@@ -383,10 +383,10 @@ function ShortCodeBox({ code, disabled }: { code: string; disabled: boolean }) {
     return () => clearTimeout(timer)
   }, [copied])
   return (
-    <div className="kettu-sd__inline kettu-sd__linkbox">
+    <div className="tutti-sd__inline tutti-sd__linkbox">
       <code
         aria-label={t('remote.pair.shortCodeLabel', { code })}
-        className="ui-sg-input kettu-sd__input kettu-sd__input--mono kettu-sd__link font-semibold tracking-[0.08em]"
+        className="ui-sg-input tutti-sd__input tutti-sd__input--mono tutti-sd__link font-semibold tracking-[0.08em]"
         data-disabled={disabled || undefined}
         data-selectable=""
       >
@@ -418,9 +418,9 @@ function LinkBox({ link, disabled }: { link: string | null; disabled: boolean })
     return () => clearTimeout(timer)
   }, [copied])
   return (
-    <div className="kettu-sd__inline kettu-sd__linkbox">
+    <div className="tutti-sd__inline tutti-sd__linkbox">
       <code
-        className="ui-sg-input kettu-sd__input kettu-sd__input--mono kettu-sd__link"
+        className="ui-sg-input tutti-sd__input tutti-sd__input--mono tutti-sd__link"
         data-disabled={disabled || undefined}
         data-selectable=""
       >
@@ -499,7 +499,7 @@ export function Confirm({
     <form className="contents" onSubmit={submit}>
       <SettingsDialogHeader title={title}>{body}</SettingsDialogHeader>
       <SettingsDialogBody>
-        <div className="k-inset kettu-sd__row">
+        <div className="k-inset tutti-sd__row">
           <DeviceTile large icon={<DeviceIcon device={device} />} />
           <span className="ui-sg-label">
             <b>{device.name}</b>
@@ -507,9 +507,9 @@ export function Confirm({
           </span>
         </div>
         {pairing.code && (
-          <div className="kettu-sd__stack kettu-sd__compare">
+          <div className="tutti-sd__stack tutti-sd__compare">
             <PairCode code={pairing.code} />
-            <p className="kettu-sd__hint">{t('remote.pair.confirm.codeHint')}</p>
+            <p className="tutti-sd__hint">{t('remote.pair.confirm.codeHint')}</p>
           </div>
         )}
         <SettingsField

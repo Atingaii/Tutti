@@ -1,4 +1,4 @@
-// Settings > General > Kettu cloud: the switch for Kettu's own services on this computer, and the
+// Settings > General > Tutti cloud: the switch for Tutti's own services on this computer, and the
 // connections that stay either way.
 
 import { useState, type ReactNode } from 'react'
@@ -69,7 +69,7 @@ function TileLine({ icon, children }: { icon: IconSvgElement; children: ReactNod
   )
 }
 
-/** Use Kettu cloud: the mode's mark, who is signed in, and a switch that asks before sign-out. */
+/** Use Tutti cloud: the mode's mark, who is signed in, and a switch that asks before sign-out. */
 export function CloudSwitchRow() {
   const { t } = useTranslation(['settings', 'common'])
   const on = useSettingsStore((s) => s.settings.cloud.enabled)
@@ -158,7 +158,7 @@ const OTHERS = [
   { id: 'agents', icon: AiBrain01Icon },
 ] as const
 
-/** What Kettu still reaches with its cloud on or off, and whose service each is. */
+/** What Tutti still reaches with its cloud on or off, and whose service each is. */
 export function OtherConnections({ text }: { text: ReactNode }) {
   const { t } = useTranslation('settings')
   return (

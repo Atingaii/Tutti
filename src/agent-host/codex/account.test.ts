@@ -627,7 +627,7 @@ describe('/backend-api/wham/usage parsing and merge supplement', () => {
   })
 
   it('reads Enterprise workspace account_id and succeeds when wham/usage omits rate_limit_reset_credits', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-codex-ent-'))
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-codex-ent-'))
     tempDirs.push(dir)
     await writeFile(
       path.join(dir, 'auth.json'),

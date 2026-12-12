@@ -26,7 +26,7 @@ export function WorkflowEditStrip({
       exit={fadeExit}
       role="status"
       aria-live="polite"
-      className="kettu-switch flex w-full animate-in flex-wrap items-center gap-x-2.5 gap-y-1.5 fade-in animation-duration-(--duration-fast)"
+      className="tutti-switch flex w-full animate-in flex-wrap items-center gap-x-2.5 gap-y-1.5 fade-in animation-duration-(--duration-fast)"
     >
       <Glyph icon={WORKFLOW_ICON} className="size-4 shrink-0 text-tertiary" />
       <div className="min-w-0 flex-[1_1_14rem] text-primary">

@@ -1,5 +1,5 @@
 // `remote/identity.json`: the X25519 key pair devices know this computer by;
-// `remote/relay-key.json`: the Ed25519 key it signs in to the Kettu relay with, whose hash is its
+// `remote/relay-key.json`: the Ed25519 key it signs in to the Tutti relay with, whose hash is its
 // id there; and `remote/device-key.json`: the pair this computer connects to other hosts with as a
 // device, separate so that resetting remote access leaves those hosts connected. Main makes each
 // the first time it is needed, keeps the private key encrypted by the system, and hands it to the
@@ -106,7 +106,7 @@ async function loadKey(
   if (read.kind === 'ok') {
     const version = (read.value as { version?: unknown } | null)?.version
     if (typeof version === 'number' && version > VERSION) {
-      throw new Error(`remote/${name} is from a newer version of Kettu`)
+      throw new Error(`remote/${name} is from a newer version of Tutti`)
     }
   }
   const file = read.kind === 'ok' ? parseFile(read.value) : null

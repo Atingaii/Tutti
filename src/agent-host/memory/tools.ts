@@ -1,4 +1,4 @@
-// The memory tools of the artifacts service: an agent reads Kettu's memory and writes its
+// The memory tools of the artifacts service: an agent reads Tutti's memory and writes its
 // session's project memory, which the thread shows with Undo. Global memory is about the user, so
 // an agent only proposes a write there and the user decides in the thread.
 
@@ -96,7 +96,7 @@ export const MEMORY_TOOLS: Tool[] = [
     name: LIST_MEMORIES_TOOL,
     title: 'List memories',
     description:
-      "Lists the entries of Kettu's memory with their ids and when each was last updated, " +
+      "Lists the entries of Tutti's memory with their ids and when each was last updated, " +
       `${LIST_PAGE} per layer at a time, newest first: to find entries by words with query, when ` +
       'the index the session started with says some were left out or may be out of date, and to ' +
       'go through a whole layer when remember says it is full.',
@@ -125,7 +125,7 @@ export const MEMORY_TOOLS: Tool[] = [
     name: READ_MEMORY_TOOL,
     title: 'Read a memory',
     description:
-      "Reads an entry of Kettu's memory in full by layer (the heading it is listed under) and id " +
+      "Reads an entry of Tutti's memory in full by layer (the heading it is listed under) and id " +
       '(the text in brackets before its line); there is no slug or name argument.',
     inputSchema: {
       type: 'object',
@@ -140,7 +140,7 @@ export const MEMORY_TOOLS: Tool[] = [
     name: REMEMBER_TOOL,
     title: 'Remember',
     description:
-      "Saves one fact that will help a later session, by the rules that come with Kettu's memory " +
+      "Saves one fact that will help a later session, by the rules that come with Tutti's memory " +
       'index; never secrets or a log of finished work. Project memory is saved at once; a global ' +
       'write is proposed to the user, who decides.',
     inputSchema: {
@@ -161,7 +161,7 @@ export const MEMORY_TOOLS: Tool[] = [
     name: UPDATE_MEMORY_TOOL,
     title: 'Update a memory',
     description:
-      "Changes an entry of Kettu's memory, only with the fact it is about: give only the fields " +
+      "Changes an entry of Tutti's memory, only with the fact it is about: give only the fields " +
       'that change. A global entry is changed only once the user accepts.',
     inputSchema: {
       type: 'object',
@@ -176,7 +176,7 @@ export const MEMORY_TOOLS: Tool[] = [
     name: FORGET_MEMORY_TOOL,
     title: 'Forget a memory',
     description:
-      "Removes an entry of Kettu's memory that no longer holds or that another entry covers; a " +
+      "Removes an entry of Tutti's memory that no longer holds or that another entry covers; a " +
       'global one is removed only once the user accepts.',
     inputSchema: {
       type: 'object',
@@ -397,7 +397,7 @@ export class MemoryTools {
       if (!this.deps.service.enabled) {
         throw new MemoryError(
           'off',
-          "Kettu's memory is turned off. Do not use the memory tools in this session.",
+          "Tutti's memory is turned off. Do not use the memory tools in this session.",
         )
       }
       const o = args(name, input)
@@ -516,7 +516,7 @@ export class MemoryTools {
     if (caller.external) {
       throw new MemoryError(
         'invalid',
-        'Writing to global memory requires confirmation in a Kettu session. Use layer "project" instead.',
+        'Writing to global memory requires confirmation in a Tutti session. Use layer "project" instead.',
       )
     }
     const outcome = this.deps.proposed(caller.sessionId, proposal)

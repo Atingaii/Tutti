@@ -135,7 +135,7 @@ export const SCENARIO_DESCRIPTIONS: Record<ScenarioName, { description: string; 
   attachments: { description: 'Lists the images, files and links the prompt carried' },
   chinese: { description: 'A long answer in Chinese, with every Markdown block' },
   artifacts: {
-    description: "Makes or changes a canvas through Kettu's artifacts service, then reads it",
+    description: "Makes or changes a canvas through Tutti's artifacts service, then reads it",
     hint:
       '--read <artifact id> --site <image in the project> --type <document|slides|sheet> ' +
       '--from <folder in the project>... --until-cancel --child <id> ' +
@@ -146,7 +146,7 @@ export const SCENARIO_DESCRIPTIONS: Record<ScenarioName, { description: string; 
     hint: '<url>',
   },
   browser: {
-    description: "Calls Kettu's browser tools in turn, calling again while the user has the page",
+    description: "Calls Tutti's browser tools in turn, calling again while the user has the page",
     hint: '<browser_* tool> [arguments as JSON] [; wait <ms> ; ...]',
   },
   device: {
@@ -154,7 +154,7 @@ export const SCENARIO_DESCRIPTIONS: Record<ScenarioName, { description: string; 
     hint: '<tool> <json arguments>',
   },
   computer: {
-    description: "Calls Kettu's computer use tools in turn and says what they answered",
+    description: "Calls Tutti's computer use tools in turn and says what they answered",
     hint: '<computer_* tool> [arguments as JSON] [; wait <ms> ; ...]',
   },
   approvals: {
@@ -189,7 +189,7 @@ export interface ScenarioOptions {
   entries: number // large-history: the entries its replay synthesizes
   plain: boolean // usage: Claude Code's own text, as the adapter forwards it when its report fails
   // usage: a reply without limits, as an account without a plan gets; FAKE_AGENT_USAGE=unreadable
-  // gives it to the `/usage` Kettu runs itself.
+  // gives it to the `/usage` Tutti runs itself.
   unreadable: boolean
   stepMs: number // plan: how long each step's tool call runs
   holdMs: number // requests: open after its request; error: before it fails; not scaled

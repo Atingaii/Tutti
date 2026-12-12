@@ -1,7 +1,7 @@
 // Opening the app over a host's link, which the served page and the hosted one share: the link,
-// `window.kettu` on it, the media worker, and following the host's names and version.
+// `window.tutti` on it, the media worker, and following the host's names and version.
 
-import type { KettuApi } from '@shared/ipc'
+import type { TuttiApi } from '@shared/ipc'
 import type { KeyPair } from '@shared/remote/noise'
 import {
   BACKGROUND_PACE_MS,
@@ -35,7 +35,7 @@ export interface LaunchOptions {
   /** The connection pairing left open, which the link takes as its first. */
   paired: Paired | null
   client: Hello['client']
-  /** The Kettu account this browser is signed in to, which the hello names; none when absent. */
+  /** The Tutti account this browser is signed in to, which the hello names; none when absent. */
   account?: string | null
   /** What the hello names beyond the shared link's own, as the hosted build's regions. */
   features?: string[]
@@ -56,10 +56,10 @@ export interface LaunchOptions {
   /** The browser's push subscription went to the host. */
   pushSynced?(): void
   /** What the hosted build puts in place of the served page's own, given the link and that API. */
-  overrides?: (link: HostLink, api: KettuApi) => Partial<KettuApi>
+  overrides?: (link: HostLink, api: TuttiApi) => Partial<TuttiApi>
   /** Hosted and relay web clients cannot reach a host's direct port and render live artifacts via virtual sandboxed frames instead. */
   virtualFrames?: boolean
-  /** Called once `window.kettu` is set, before the app starts. */
+  /** Called once `window.tutti` is set, before the app starts. */
   ready?: () => void
 }
 
@@ -105,7 +105,7 @@ export async function launchApp(options: LaunchOptions, root: HTMLElement): Prom
     storage: options.storage,
     push,
   })
-  const mergedApi: KettuApi = virtualFrames
+  const mergedApi: TuttiApi = virtualFrames
     ? {
         ...api,
         artifacts: {
@@ -115,7 +115,7 @@ export async function launchApp(options: LaunchOptions, root: HTMLElement): Prom
         },
       }
     : api
-  Object.assign(window.kettu, mergedApi, options.overrides?.(link, mergedApi))
+  Object.assign(window.tutti, mergedApi, options.overrides?.(link, mergedApi))
   options.ready?.()
   startMediaWorker(link, mediaWorker)
   // A page in the back takes patches a batch a second, which the host merges meanwhile.

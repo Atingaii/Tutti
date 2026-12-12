@@ -432,7 +432,7 @@ export function WebhookPage({
               </PlainRow>
             ) : (
               <div className="k-row">
-                <div className="ui-sg-row kettu-sd">
+                <div className="ui-sg-row tutti-sd">
                   <input
                     className={`${DIALOG_MONO_FIELD} kbh-callback`}
                     value={authHeader}
@@ -554,7 +554,7 @@ export function WebhookPage({
             </PlainRow>
           ) : (
             <div className="k-row">
-              <div className="ui-sg-row kettu-sd">
+              <div className="ui-sg-row tutti-sd">
                 <input
                   className={`${DIALOG_MONO_FIELD} kbh-callback`}
                   value={callback}
@@ -841,7 +841,7 @@ export function NewWebhookPage({
           description={t('manage.webhookFormSub', { name: bot.name })}
         >
           <div className="k-row">
-            <div className="kettu-sd kbh-form">
+            <div className="tutti-sd kbh-form">
               <SettingsField label={t('manage.webhookName')} htmlFor={ids.name}>
                 <input
                   id={ids.name}
@@ -920,7 +920,7 @@ export function NewWebhookPage({
                 />
               </SettingsField>
               {error && (
-                <p role="alert" className="kettu-sd__error">
+                <p role="alert" className="tutti-sd__error">
                   {error}
                 </p>
               )}
@@ -1033,8 +1033,8 @@ function CopyButton({ value, quiet }: { value: string; quiet?: boolean }) {
 /** A value in the code face that copies, as an address or a secret. */
 function CopyField({ value }: { value: string }) {
   return (
-    <div className="kettu-sd__inline kettu-sd__linkbox">
-      <code className={`${DIALOG_MONO_FIELD} kettu-sd__link`} data-selectable="">
+    <div className="tutti-sd__inline tutti-sd__linkbox">
+      <code className={`${DIALOG_MONO_FIELD} tutti-sd__link`} data-selectable="">
         {value}
       </code>
       <CopyButton value={value} />

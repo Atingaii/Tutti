@@ -126,7 +126,7 @@ it('sets the turns from an edited message aside and cuts the agent there at the 
     before.slice(0, before.indexOf(two.id)),
   )
   expect(window.thread(id).session.rewound).toEqual({ turns: 2 })
-  // Until the next send only Kettu holds the turns aside; the agent still has them.
+  // Until the next send only Tutti holds the turns aside; the agent still has them.
   expect(server.sent('thread/revert')).toEqual([])
 
   await send('two again')
@@ -1039,7 +1039,7 @@ it('forks from an earlier reply without committing or being blocked by a pending
 it('clears pending rewind state and restores turns when set-aside turns contain completed agent output and history misses the point', async () => {
   const { server, started, window, id, send } = await sessionWithReplies(['one', 'two'])
   const two = entryOf(window, id, 'two')
-  // Simulate the agent losing 'two' from its history even though Kettu recorded a full turn for it.
+  // Simulate the agent losing 'two' from its history even though Tutti recorded a full turn for it.
   const { threadId, turnId } = started.get('two')!
   started.delete('two')
   server.history.set(
@@ -1996,7 +1996,7 @@ it('unsticks a wedged Claude parallel session when interrupt hangs, tears down t
   expect(wedgedQuery.closed).toBe(true)
 
   // Follow-up on Session B renews cleanly (old session never flushed a transcript) and carries
-  // Session B's earlier work from Kettu's thread without duplicating the new message.
+  // Session B's earlier work from Tutti's thread without duplicating the new message.
   await window.request('sessions.queue', {
     sessionId: sessionB.id,
     content: [{ type: 'text', text: 'continue B' }],

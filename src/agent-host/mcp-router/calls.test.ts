@@ -11,7 +11,7 @@ afterEach(async () => {
 })
 
 async function store(now: () => number) {
-  const dir = await mkdtemp(path.join(tmpdir(), 'kettu-mcp-calls-'))
+  const dir = await mkdtemp(path.join(tmpdir(), 'tutti-mcp-calls-'))
   dirs.push(dir)
   return { dir, calls: new McpCalls(dir, () => {}, now) }
 }
@@ -69,7 +69,7 @@ describe('the MCP call record', () => {
     expect(await readdir(dir)).not.toContain('2026-10-28.jsonl')
   })
 
-  it('lists failed calls alone when asked, and skips lines Kettu did not write', async () => {
+  it('lists failed calls alone when asked, and skips lines Tutti did not write', async () => {
     const { dir, calls } = await store(() => NOW)
     await calls.add(call(NOW - 2, { result: 'error', error: 'The server exited' }))
     await calls.add(call(NOW - 1))

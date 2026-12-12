@@ -52,7 +52,7 @@ function useRunningWork(open: boolean): RunningWork | null {
     if (!open) return
     let live = true
     const read = (): void => {
-      window.kettu.updates
+      window.tutti.updates
         .runningWork()
         .then((next) => live && setWork(next))
         .catch((error: unknown) =>
@@ -121,7 +121,7 @@ function useUpdateDialogRange(
       if (!cancelled) setSkeletonKey(rangeKey)
     }, RANGE_SKELETON_DELAY_MS)
 
-    window.kettu.updates
+    window.tutti.updates
       .releaseNotesRange(normalizedTarget, {
         ...(normalizedFrom ? { fromVersion: normalizedFrom } : {}),
       })
@@ -430,16 +430,16 @@ export function UpdateDialog() {
   const restartNow = () => {
     openUpdateDialog(false)
     // The work shown was confirmed here; with none shown, main still asks if some has started.
-    const updates = window.kettu.updates
+    const updates = window.tutti.updates
     warnOnFailure(busy ? updates.restartConfirmed() : updates.restart(), 'restart to update')
   }
   const restartWhenIdle = () => {
     openUpdateDialog(false)
-    warnOnFailure(window.kettu.updates.restartWhenIdle(), 'wait to restart to update')
+    warnOnFailure(window.tutti.updates.restartWhenIdle(), 'wait to restart to update')
   }
   const stopWaiting = () => {
     openUpdateDialog(false)
-    warnOnFailure(window.kettu.updates.cancelRestartWhenIdle(), 'stop waiting to restart')
+    warnOnFailure(window.tutti.updates.cancelRestartWhenIdle(), 'stop waiting to restart')
   }
 
   const openReleaseNotesModal = () => {

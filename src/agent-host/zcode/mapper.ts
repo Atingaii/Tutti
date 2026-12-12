@@ -1,5 +1,5 @@
 // 将 ZCode CLI `--output-format stream-json` 输出的 NDJSON 会话事件与终态结果行
-// 映射为 Kettu 线程补丁（MapperOutput）与回合统计（PromptResult）。
+// 映射为 Tutti 线程补丁（MapperOutput）与回合统计（PromptResult）。
 
 import {
   cutToolOutput,
@@ -45,7 +45,7 @@ function num(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
-/** 根据 ZCode 内置与插件工具名称推导 Kettu 语义分类。 */
+/** 根据 ZCode 内置与插件工具名称推导 Tutti 语义分类。 */
 export function zcodeToolKind(toolName: string): ToolKind {
   const lower = toolName.toLowerCase()
   if (/^(?:read|view|cat|inspect|read_?file|list_?dir)/.test(lower)) return 'read'
@@ -61,7 +61,7 @@ export function zcodeToolKind(toolName: string): ToolKind {
   return 'other'
 }
 
-/** 从 ZCode 的 usage 结构中提取 Kettu TokenTotals（兼容多版本字段命名）。 */
+/** 从 ZCode 的 usage 结构中提取 Tutti TokenTotals（兼容多版本字段命名）。 */
 export function parseZCodeTokens(raw: unknown): TokenTotals | null {
   if (!isRecord(raw)) return null
   const input =
@@ -103,7 +103,7 @@ export function parseZCodeTokens(raw: unknown): TokenTotals | null {
   }
 }
 
-/** 将 ZCode turn.completed 的 resultType 映射为 Kettu StopReason。 */
+/** 将 ZCode turn.completed 的 resultType 映射为 Tutti StopReason。 */
 export function mapZCodeStopReason(resultType: string | null): StopReason {
   switch (resultType) {
     case 'cancelled':

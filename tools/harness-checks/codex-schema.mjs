@@ -1,4 +1,4 @@
-// The Codex app-server protocol as Kettu's mapping reads it: the JSON Schema bundle that
+// The Codex app-server protocol as Tutti's mapping reads it: the JSON Schema bundle that
 // `codex app-server generate-json-schema --experimental` writes, cut to the methods the mapping
 // calls or handles and the fields and values its source names, and committed beside the mapping.
 // A newer Codex's bundle is compared with it: what it adds passes, and a method, field, tagged

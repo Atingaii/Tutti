@@ -984,12 +984,12 @@ describe('other items', () => {
   })
 })
 
-describe('replayed user messages and titles with Kettu preambles', () => {
-  const guide = '<kettu-guide>\nUse Kettu tools.\n</kettu-guide>'
+describe('replayed user messages and titles with Tutti preambles', () => {
+  const guide = '<kettu-guide>\nUse Tutti tools.\n</kettu-guide>'
   const role = '<kettu-role name="Reviewer">\nReview carefully.\n</kettu-role>'
   const workspace = '<kettu-workspace>\n- kettu (primary cwd): /repo\n</kettu-workspace>'
   const botContext =
-    '<kettu-bot-context>\nYou are Kettu Bot "Dev Manager" (@dev).\n## Role instructions (ROLE.md)\nLead.\n</kettu-bot-context>'
+    '<kettu-bot-context>\nYou are Tutti Bot "Dev Manager" (@dev).\n## Role instructions (ROLE.md)\nLead.\n</kettu-bot-context>'
 
   it('strips wire-only Bot context and internal preambles from replayed user messages', () => {
     const splitWireUser = {
@@ -1078,7 +1078,7 @@ describe('replayed user messages and titles with Kettu preambles', () => {
       content: [
         {
           type: 'text',
-          text: '<subagent_notification>\nKettu: the turn ended.\n</subagent_notification>',
+          text: '<subagent_notification>\nTutti: the turn ended.\n</subagent_notification>',
           text_elements: [],
         },
       ],
@@ -1117,7 +1117,7 @@ describe('replayed user messages and titles with Kettu preambles', () => {
       {
         kind: 'user',
         id: 'm:u-report',
-        content: [{ type: 'text', text: 'Kettu: the turn ended.' }],
+        content: [{ type: 'text', text: 'Tutti: the turn ended.' }],
       },
       {
         kind: 'user',
@@ -1132,13 +1132,13 @@ describe('replayed user messages and titles with Kettu preambles', () => {
           'thread/name/updated',
           {
             threadId: 't1',
-            threadName: '<subagent_notification>\nKettu: worker finished\n</subagent_notification>',
+            threadName: '<subagent_notification>\nTutti: worker finished\n</subagent_notification>',
           },
         ],
       ],
       { replaying: true },
     )
-    expect(renamed.thread.session.title).toBe('Kettu: worker finished')
+    expect(renamed.thread.session.title).toBe('Tutti: worker finished')
   })
 })
 
@@ -1424,7 +1424,7 @@ describe('imageGeneration', () => {
   })
 
   it('splits large generated images over INLINE_MEDIA_LIMIT into session blobs and reloads cleanly', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-codex-img-'))
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-codex-img-'))
     try {
       const pngBytes = Buffer.concat([PNG_HEAD, Buffer.alloc(INLINE_MEDIA_LIMIT + 1_024, 0x42)])
       const base64 = pngBytes.toString('base64')

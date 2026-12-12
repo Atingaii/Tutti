@@ -71,7 +71,7 @@ const log = (level: string, message: string): void => {
 }
 
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(tmpdir(), 'kettu-storage-'))
+  dir = await mkdtemp(path.join(tmpdir(), 'tutti-storage-'))
   logs = []
 })
 afterEach(async () => {
@@ -689,7 +689,7 @@ describe('the host files', () => {
   })
 
   it('keeps completion report metadata on queued prompts, including legacy and sanitized forms', () => {
-    const item = { id: 'q1', content: [{ type: 'text' as const, text: 'Kettu: report' }], at: 100 }
+    const item = { id: 'q1', content: [{ type: 'text' as const, text: 'Tutti: report' }], at: 100 }
     const withRound = {
       ...item,
       from: {
@@ -840,7 +840,7 @@ describe('the host files', () => {
     }
   })
 
-  it("keeps which agent session was handed Kettu's memory, and drops one that does not read", () => {
+  it("keeps which agent session was handed Tutti's memory, and drops one that does not read", () => {
     const sent = { ...session, memorySentTo: 'acp-1' }
     expect(parseSessionsFile({ sessions: [sent] })).toEqual({ version: 1, sessions: [sent] })
     for (const memorySentTo of ['', 3, null]) {
@@ -851,7 +851,7 @@ describe('the host files', () => {
     }
   })
 
-  it("keeps which agent session got Kettu's guide and memory in its system prompt", () => {
+  it("keeps which agent session got Tutti's guide and memory in its system prompt", () => {
     const sent = { ...session, systemPromptSentTo: 'acp-1' }
     expect(parseSessionsFile({ sessions: [sent] })).toEqual({ version: 1, sessions: [sent] })
     for (const systemPromptSentTo of ['', 3, null]) {
@@ -917,7 +917,7 @@ describe('the host files', () => {
     }
   })
 
-  it('keeps how a session last ran outside Kettu, and drops what does not read', () => {
+  it('keeps how a session last ran outside Tutti, and drops what does not read', () => {
     const taken = {
       ...session,
       outside: { model: 'claude-opus-5-5[1m]', effort: 'xhigh', fast: false, mode: 'auto' },
@@ -2324,7 +2324,7 @@ describe('the host files', () => {
   })
 
   it('persists project worktree defaultWorkspace overrides and exposes worktreeDefault on Project', async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), 'kettu-wt-default-'))
+    const dir = await mkdtemp(path.join(tmpdir(), 'tutti-wt-default-'))
     const log = () => {}
     const makeRegistry = () =>
       new Projects({

@@ -13,7 +13,7 @@ import type {
   ToolInputDigest,
 } from '@shared/thread'
 
-// Inline card calls (permissions, plans, questions, elicitations, and Kettu's workflow cards)
+// Inline card calls (permissions, plans, questions, elicitations, and Tutti's workflow cards)
 // read their own rawInput and content inline instead of unfolding a ToolBody.
 function isInlineCardTool(entry: ToolEntry): boolean {
   return (

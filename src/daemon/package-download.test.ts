@@ -19,7 +19,7 @@ const PAYLOAD_SHA256 = createHash('sha256').update(PAYLOAD).digest('hex')
 const tempRoots: string[] = []
 
 function makeTmpRoot(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-pkg-dl-test-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-pkg-dl-test-'))
   tempRoots.push(dir)
   return dir
 }
@@ -63,7 +63,7 @@ describe('downloadVerifiedPackage', () => {
       fileName: FILE_NAME,
       expectedSha256: PAYLOAD_SHA256,
       sources: [SOURCE_A, SOURCE_B],
-      userAgent: 'Kettu-daemon/0.1.0 (linux; x64)',
+      userAgent: 'Tutti-daemon/0.1.0 (linux; x64)',
       fetch: mockFetch,
       tmpDir,
       onProgress: (progress) => progresses.push(progress),

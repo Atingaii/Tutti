@@ -43,12 +43,12 @@ export function HostMenu({
           <button
             type="button"
             aria-label={t('newSession.host')}
-            className="ui-as-tray-link kettu-tray-link--host"
+            className="ui-as-tray-link tutti-tray-link--host"
           />
         }
       >
         <HostIcon platform={chosen.platform} className="size-3.5" />
-        <span className="kettu-tray-link__text">
+        <span className="tutti-tray-link__text">
           {removed ? t('newSession.chooseComputer') : chosen.name}
         </span>
       </DropdownMenuTrigger>

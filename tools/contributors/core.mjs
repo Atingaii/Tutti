@@ -4,7 +4,7 @@
 export const DEFAULT_ORG = 'KettuAI'
 export const DEFAULT_REPO = 'KettuAI/Kettu'
 
-/** Kettu 全部公开开源生态仓库基准清单（主仓库置顶，与 README 开源生态表保持一致）。 */
+/** Tutti 全部公开开源生态仓库基准清单（主仓库置顶，与 README 开源生态表保持一致）。 */
 export const DEFAULT_ECOSYSTEM_REPOS = Object.freeze([
   'KettuAI/Kettu',
   'KettuAI/ios',
@@ -449,8 +449,8 @@ export function renderAvatarWall(contributors, options = {}) {
 export function renderContributorsBlock(contributors, locale) {
   const intro =
     locale === 'zh-CN'
-      ? '感谢每一位帮助打磨 Kettu 的社区协作者——无论你在桌面端、iOS、Android、鸿蒙、自建中继，还是插件、工作流与主题等开源仓库提交 PR、Issue 或建议，都在共同塑造这款产品。'
-      : 'Thank you to everyone helping shape Kettu — whether through merged pull requests or accepted bug reports, ideas, and feedback across Desktop, iOS, Android, HarmonyOS, Relay, Plugins, Workflows, and Themes.'
+      ? '感谢每一位帮助打磨 Tutti 的社区协作者——无论你在桌面端、iOS、Android、鸿蒙、自建中继，还是插件、工作流与主题等开源仓库提交 PR、Issue 或建议，都在共同塑造这款产品。'
+      : 'Thank you to everyone helping shape Tutti — whether through merged pull requests or accepted bug reports, ideas, and feedback across Desktop, iOS, Android, HarmonyOS, Relay, Plugins, Workflows, and Themes.'
   const wall = renderAvatarWall(contributors, { size: 48 })
   const inner = wall ? `${intro}\n\n${wall}` : intro
   return `${START_MARKER}\n\n${inner}\n\n${END_MARKER}`

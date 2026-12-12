@@ -447,7 +447,7 @@ export async function slidesPptx(
   const pptx = new PptxGenJS()
   pptx.layout = deck.aspect === '4:3' ? 'LAYOUT_4x3' : 'LAYOUT_16x9'
   pptx.title = deck.title ?? title
-  pptx.author = 'Kettu'
+  pptx.author = 'Tutti'
   const builder = new Builder(pptx, DECK_PALETTES[deck.theme ?? 'light'], images, deck.aspect)
   for (const slide of deck.slides) builder.add(slide)
   const written = await pptx.write({ outputType: 'nodebuffer' })

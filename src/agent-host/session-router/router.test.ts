@@ -72,7 +72,7 @@ async function startRouter(
     controlIdleMs?: number
   } = {},
 ) {
-  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'kettu-router-')))
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tutti-router-')))
   dirs.push(dir)
   const child = path.join(dir, 'adapter.mjs')
   await writeFile(child, CHILD)
@@ -413,7 +413,7 @@ describe('the session router', () => {
   })
 
   it('flushes crashed child stderr and preserves its non-zero exit code', async () => {
-    const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'kettu-router-crash-')))
+    const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tutti-router-crash-')))
     dirs.push(dir)
     const crashingChild = path.join(dir, 'crash.mjs')
     await writeFile(
@@ -470,7 +470,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   })
 
   it('preserves ACP v2 capabilities, returns -32002 for unknown sessions, and rejects JSON-RPC batches', async () => {
-    const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'kettu-router-v2-')))
+    const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tutti-router-v2-')))
     dirs.push(dir)
     const v2Child = path.join(dir, 'v2-adapter.mjs')
     await writeFile(
@@ -559,7 +559,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   })
 
   it('isolates concurrent session/new, session/load, and overlapping prompts for single-session adapters (issue #3427)', async () => {
-    const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'kettu-router-cb-')))
+    const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tutti-router-cb-')))
     dirs.push(dir)
     const singleSessionChild = path.join(dir, 'single-session-adapter.mjs')
     // Mimics CodeBuddy Code's per-connection singleton admission slot and single active prompt:
@@ -748,7 +748,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   })
 
   it('keeps the control child alive while a control request awaits a host response', async () => {
-    const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'kettu-router-ctrl-busy-')))
+    const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tutti-router-ctrl-busy-')))
     dirs.push(dir)
     const childScript = path.join(dir, 'auth-adapter.mjs')
     await writeFile(
@@ -854,7 +854,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   it.skipIf(process.platform === 'win32')(
     'kills descendant processes on POSIX when a hung session child ignores EOF',
     async () => {
-      const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'kettu-router-tree-')))
+      const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tutti-router-tree-')))
       dirs.push(dir)
       const childScript = path.join(dir, 'hung-tree-adapter.mjs')
       await writeFile(
@@ -1189,7 +1189,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   it.skipIf(process.platform === 'win32')(
     'exits cleanly on host stdout EPIPE without crashing and tears down active child processes (#4960)',
     async () => {
-      const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'kettu-router-epipe-')))
+      const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tutti-router-epipe-')))
       dirs.push(dir)
       const chattyChild = path.join(dir, 'chatty-adapter.mjs')
       await writeFile(
@@ -1365,7 +1365,7 @@ process.stdin.on('end', () => {
   })
 
   it('isolates unexpected exit of a scoped control child so live sessions stay intact (#4986)', async () => {
-    const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'kettu-router-scoped-crash-')))
+    const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tutti-router-scoped-crash-')))
     dirs.push(dir)
     const childScript = path.join(dir, 'scoped-crash.mjs')
     await writeFile(

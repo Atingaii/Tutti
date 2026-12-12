@@ -1,4 +1,4 @@
-// A connection to a running agent, whatever protocol it speaks, and the Kettu types that cross
+// A connection to a running agent, whatever protocol it speaks, and the Tutti types that cross
 // it. The session, agent and report code use only this; each protocol's driver implements it.
 
 import type {
@@ -77,7 +77,7 @@ export function optionAnswer(answer: PermissionAnswer): OptionAnswer {
   return answer === 'cancelled' || 'optionId' in answer ? answer : 'cancelled'
 }
 
-/** What a live session gives the connection; Kettu types only. */
+/** What a live session gives the connection; Tutti types only. */
 export interface SessionTarget {
   context(): MapperContext
   apply(output: MapperOutput): void
@@ -143,7 +143,7 @@ export interface ConnectionHooks {
    */
   signInShown?(method: string | null): void
   authState?(state: 'authenticated' | 'unauthenticated' | 'not_required' | 'unknown'): void
-  /** Something the agent sent that Kettu does not use. */
+  /** Something the agent sent that Tutti does not use. */
   ignored(sessionId: string | null, what: string): void
   /** The agent refused its signed-in account as one its vendor moved to another harness. */
   accountRefused?(): void
@@ -193,7 +193,7 @@ export interface AgentInit {
     forkSession: boolean
     /** A fork up to a message, which only some adapters take, outside ACP. */
     forkAtMessage: boolean
-    /** How its own session titles arrive, or null when Kettu writes one. */
+    /** How its own session titles arrive, or null when Tutti writes one. */
     ownTitles: OwnTitles | null
     logout: boolean
     authStatus?: boolean
@@ -253,7 +253,7 @@ export interface ListedSession {
 
 export type AgentErrorKind = 'auth_required' | 'agent_error' | 'closed'
 
-/** A request to the agent that failed, in Kettu's terms. */
+/** A request to the agent that failed, in Tutti's terms. */
 export class AgentRequestError extends Error {
   constructor(
     readonly kind: AgentErrorKind,
@@ -270,7 +270,7 @@ export class AgentRequestError extends Error {
 
 /**
  * The agent's own history does not hold the prompt a rewind names — either it never reached the
- * agent (for example, a turn that failed before being recorded) or history changed outside Kettu.
+ * agent (for example, a turn that failed before being recorded) or history changed outside Tutti.
  */
 export class RewindPointMissingError extends AgentRequestError {
   constructor(message: string, code: number | null = null, data?: unknown) {
@@ -370,7 +370,7 @@ export interface ForkPoint {
 }
 
 /**
- * An MCP server a session gets: Kettu's artifacts service over HTTP, or one the Marketplace
+ * An MCP server a session gets: Tutti's artifacts service over HTTP, or one the Marketplace
  * installed, over streamable HTTP, SSE or a program the agent starts.
  */
 export type McpServer =
@@ -400,7 +400,7 @@ export type McpServer =
       replaces?: string[]
     }
 
-/** A content block of a prompt, as Kettu sends it; each protocol converts it for its wire. */
+/** A content block of a prompt, as Tutti sends it; each protocol converts it for its wire. */
 export type PromptBlock =
   | { type: 'text'; text: string }
   | { type: 'image'; mimeType: string; data: string; uri?: string }
@@ -420,7 +420,7 @@ export function promptBlocks(content: readonly UserContent[]): PromptBlock[] {
   // What a mentioned item adds is read as the message is sent, and goes as blocks of its own.
   const own = content.filter((item) => item.type !== 'ref' || item.ref.kind !== 'plugin')
   return own.map((item): PromptBlock => {
-    // A command of Kettu's goes as the message it expands to.
+    // A command of Tutti's goes as the message it expands to.
     if (item.type === 'text') return { type: 'text', text: item.command?.sent ?? item.text }
     const ref = item.ref
     switch (ref.kind) {
@@ -468,7 +468,7 @@ export function deviceNotice(deviceId: string, name: string): string {
   return `[The user shares the device "${name}" with you, id ${deviceId}: use it with the device tools.]`
 }
 
-/** What an agent using Kettu's `read_skill` tool reads when the prompt selects Kettu skills. */
+/** What an agent using Tutti's `read_skill` tool reads when the prompt selects Tutti skills. */
 export function skillNotice(names: readonly string[]): string {
   if (names.length === 1) {
     return `[The user selected the skill "${names[0]}": read it with read_skill before continuing.]`
@@ -506,54 +506,54 @@ export interface PromptOptions {
   interSession?: boolean
 }
 
-/** What Kettu opens a session no thread shows for. */
+/** What Tutti opens a session no thread shows for. */
 export type HiddenPurpose =
   'options' | 'limits' | 'context' | 'titles' | 'sample' | 'side' | 'suggest'
 
 /** How a session is opened, loaded, resumed or forked. */
 export interface SessionOptions {
   mcpServers?: readonly McpServer[]
-  /** Folders whose subfolders are skills Kettu adds, for an agent that takes extra skill roots. */
+  /** Folders whose subfolders are skills Tutti adds, for an agent that takes extra skill roots. */
   skillRoots?: readonly string[]
-  /** Plugin folders Kettu adds, for an agent that loads local plugins. */
+  /** Plugin folders Tutti adds, for an agent that loads local plugins. */
   localPlugins?: readonly string[]
-  /** Set for a session Kettu opens for itself, which no thread shows and nobody sees. */
+  /** Set for a session Tutti opens for itself, which no thread shows and nobody sees. */
   hidden?: HiddenPurpose
   /**
    * The user let the folder's own settings for this agent's harness apply, which the harness then
-   * loads; without it, a harness Kettu can hold them for starts the session without them.
+   * loads; without it, a harness Tutti can hold them for starts the session without them.
    */
   projectTrusted?: true
   /**
    * The names of the MCP servers the folder's own files declare for this harness, which it must
-   * not start itself: Kettu runs those the user let start and hands them in `mcpServers`.
+   * not start itself: Tutti runs those the user let start and hands them in `mcpServers`.
    */
   projectServers?: readonly string[]
   /** The user's answers about the hooks the folder declares itself; without it none run. */
   projectHooks?: ProjectHooksGate
   /**
-   * Kettu's memory, set while it is on: an agent with `ownInstructions` puts `text` in the
+   * Tutti's memory, set while it is on: an agent with `ownInstructions` puts `text` in the
    * session's own instructions, and every agent turns its harness's own memory off.
    */
   memory?: SessionMemory
   /**
-   * The session's own instructions get nothing of Kettu's: its guide and memory go ahead of its
-   * prompts, as for a session whose agent recorded its instructions outside Kettu.
+   * The session's own instructions get nothing of Tutti's: its guide and memory go ahead of its
+   * prompts, as for a session whose agent recorded its instructions outside Tutti.
    */
   promptAhead?: boolean
   /**
-   * The instructions of the role the session started as, in the block Kettu's guide stands in:
+   * The instructions of the role the session started as, in the block Tutti's guide stands in:
    * handed over the way the guide and memory are, and ahead of its prompts in the cases they are.
    */
   role?: string
-  /** Multi-directory workspace context block injected alongside Kettu's guide, memory, and role. */
+  /** Multi-directory workspace context block injected alongside Tutti's guide, memory, and role. */
   workspace?: string
   /** Bot main conversation context block (role, memory, authorized targets, active work). */
   botContext?: string
   /** Extra authorized directories outside `cwd` granted to this session. */
   additionalDirectories?: readonly string[]
   /**
-   * Kettu's guide and memory worded for an agent with `systemPromptAppend`, which adds them to the
+   * Tutti's guide and memory worded for an agent with `systemPromptAppend`, which adds them to the
    * system prompt of a session it starts; the agent keeps them with the session, so only
    * `newSession` takes it.
    */
@@ -572,12 +572,12 @@ export interface SessionOptions {
   /** Native branch leaf id to restore when reopening or reconnecting the session (Pi). */
   branchLeafId?: string | null
   /**
-   * Enforce Kettu's permission gate on every tool call (used for Routines and workflow steps on
-   * harnesses such as Pi that enforce tool permissions through Kettu's extension hook).
+   * Enforce Tutti's permission gate on every tool call (used for Routines and workflow steps on
+   * harnesses such as Pi that enforce tool permissions through Tutti's extension hook).
    */
   enforcePermissions?: boolean
   /**
-   * Set when attaching after Kettu's own clean idle release (with no local turns, commands, or
+   * Set when attaching after Tutti's own clean idle release (with no local turns, commands, or
    * subagents running) so adapters can distinguish an expected idle recycle from a crash.
    */
   afterCleanIdleRelease?: boolean
@@ -592,7 +592,7 @@ export interface SessionOptions {
   signal?: AbortSignal
 }
 
-/** Kettu's memory as a session starts with it. */
+/** Tutti's memory as a session starts with it. */
 export interface SessionMemory {
   /** The index of both layers and how to use them, marked as reference data. */
   text: string
@@ -734,9 +734,9 @@ export interface AgentConnection {
    * 当 `options.unload` 为 true 时仅从活跃内存卸载路由（不加入永久忽略表），以便子 Agent 再次唤醒时恢复。
    */
   unregister(sessionId: string, target?: SessionTarget, options?: { unload?: boolean }): void
-  /** Updates for a session Kettu closed wait for its next register again, like early ones. */
+  /** Updates for a session Tutti closed wait for its next register again, like early ones. */
   reopen(sessionId: string): void
-  /** The session `id` runs under: its own if Kettu has it, else the one the agent named. */
+  /** The session `id` runs under: its own if Tutti has it, else the one the agent named. */
   rootOf(id: string): string
 
   /** `sent` hears the agent's own id for the prompt, for an agent with `rewind`. */
@@ -754,7 +754,7 @@ export interface AgentConnection {
   collect(sessionId: string, prompt: string | readonly PromptBlock[]): Promise<string[]>
   /**
    * Sends a message into the running turn. An agent with no turn running answers
-   * `promptRequired` instead of starting one, and the message stays Kettu's.
+   * `promptRequired` instead of starting one, and the message stays Tutti's.
    */
   steer(
     sessionId: string,
@@ -798,18 +798,18 @@ export interface AgentConnection {
   ): Promise<ConfigOption[]>
 
   /**
-   * Whether it can open sessions for Kettu's own use and remove them without a trace in the
+   * Whether it can open sessions for Tutti's own use and remove them without a trace in the
    * agent's history. Known once `initialize` has answered.
    */
   readonly hiddenSessions: boolean
   /**
-   * Whether it can open sessions for Kettu's own use that are only read and never prompted, such
+   * Whether it can open sessions for Tutti's own use that are only read and never prompted, such
    * as for the agent menu's options, and remove those without a trace. True wherever
    * `hiddenSessions` is.
    */
   readonly unpromptedSessions: boolean
   /**
-   * Whether the tools Kettu's server lists in `autoAllow` run without asking the user, as the
+   * Whether the tools Tutti's server lists in `autoAllow` run without asking the user, as the
    * agent is told at start. False or missing where the agent asks for them as for any tool.
    */
   readonly allowsKettuTools?: boolean

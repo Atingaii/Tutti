@@ -151,7 +151,7 @@ function AddHostFlow({
   const closeLink = (): void => {
     const pairId = linkPairing.current
     linkPairing.current = null
-    if (pairId !== null) void window.kettu.hosts.closePairing(pairId)
+    if (pairId !== null) void window.tutti.hosts.closePairing(pairId)
   }
 
   /** Add host closed: its pairings end, and an answer still on its way to main is let go. */
@@ -163,7 +163,7 @@ function AddHostFlow({
 
   useEffect(() => {
     if (!open) return
-    const off = window.kettu.hosts.onPairing(({ pairId, pairing: state }) => {
+    const off = window.tutti.hosts.onPairing(({ pairId, pairing: state }) => {
       if (pairId === linkPairing.current) takeLink(state)
       else if (!takeSsh(pairId, state)) {
         early.current.set(pairId, [...(early.current.get(pairId) ?? []), state])
@@ -198,10 +198,10 @@ function AddHostFlow({
     setLink(shortCode ?? trimmed)
     setStep({ kind: 'connecting' })
     const startPair = (resolvedLink: string): void => {
-      window.kettu.hosts.pair(resolvedLink).then(
+      window.tutti.hosts.pair(resolvedLink).then(
         (started) => {
           if (run !== linkAttempt.current) {
-            if (started.kind === 'pairing') void window.kettu.hosts.closePairing(started.pairId)
+            if (started.kind === 'pairing') void window.tutti.hosts.closePairing(started.pairId)
             return
           }
           if (started.kind === 'invalid') return setStep({ kind: 'paste', invalid: true })
@@ -218,7 +218,7 @@ function AddHostFlow({
       startPair(directLink)
       return
     }
-    window.kettu.remote.redeemShortCode(shortCode!).then(
+    window.tutti.remote.redeemShortCode(shortCode!).then(
       (redeemed) => {
         if (run !== linkAttempt.current) return
         if (!redeemed.ok) {
@@ -298,7 +298,7 @@ function AddHostFlow({
 function AddHostTabs({ tab, onTab }: { tab: AddHostTab; onTab: (tab: AddHostTab) => void }) {
   const { t } = useTranslation('settings')
   return (
-    <div className="kettu-sd__tabs">
+    <div className="tutti-sd__tabs">
       <Segmented
         label={t('hosts.add.tabs.label')}
         value={tab}
@@ -373,7 +373,7 @@ export function AddHostBody({
       <SettingsDialogHeader title={title ?? t('hosts.add.title')} />
       <SettingsDialogBody>
         {tabs}
-        <p className="kettu-sd__text">
+        <p className="tutti-sd__text">
           {hint ?? (
             <Trans
               t={t}
@@ -405,8 +405,8 @@ export function AddHostBody({
           }}
         />
         {problem && (
-          <div id={errorId} role="alert" className="kettu-sd__stack">
-            <p className="kettu-sd__error">
+          <div id={errorId} role="alert" className="tutti-sd__stack">
+            <p className="tutti-sd__error">
               {problem === 'unavailable'
                 ? t('hosts.keyFailed')
                 : t(`hosts.add.${problem}`, targetName ? { name: targetName } : undefined)}
@@ -421,11 +421,11 @@ export function AddHostBody({
           </div>
         )}
         {step.kind === 'confirm' && (
-          <div className="kettu-sd__stack kettu-sd__compare">
+          <div className="tutti-sd__stack tutti-sd__compare">
             {step.code && <PairCode code={step.code} />}
             <div className="k-inset">
               <b>{t('hosts.add.confirmTitle')}</b>
-              <div className="kettu-sd__hint">
+              <div className="tutti-sd__hint">
                 {t(step.code ? 'hosts.add.confirmBodyCode' : 'hosts.add.confirmBody')}
               </div>
             </div>
@@ -435,7 +435,7 @@ export function AddHostBody({
       <SettingsDialogFooter
         start={
           (step.kind === 'connecting' || step.kind === 'confirm') && (
-            <span role="status" className="kettu-sd__status">
+            <span role="status" className="tutti-sd__status">
               <TurnDots phase="working" className="size-3" />
               {t(step.kind === 'connecting' ? 'hosts.add.connecting' : 'hosts.add.waiting')}
             </span>

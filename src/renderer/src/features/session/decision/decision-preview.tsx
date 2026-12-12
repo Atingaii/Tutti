@@ -66,8 +66,8 @@ function useIsolatedHtmlFrame(html: string | null): {
   url: string | null
   srcDoc: string | undefined
 } {
-  const desktopGenUi = typeof window !== 'undefined' ? (window.kettu?.genui ?? null) : null
-  const isDesktop = typeof window !== 'undefined' && window.kettu?.client === 'desktop'
+  const desktopGenUi = typeof window !== 'undefined' ? (window.tutti?.genui ?? null) : null
+  const isDesktop = typeof window !== 'undefined' && window.tutti?.client === 'desktop'
   const useIsolated = desktopGenUi !== null || isDesktop
   const [opened, setOpened] = useState<{ html: string; url: string } | null>(null)
 
@@ -110,7 +110,7 @@ function useArtifactFrameThumb(preview: DecisionOptionPreview, enabled: boolean)
 
   useEffect(() => {
     if (!key || !artifactId || !version || !frame) return
-    const api = typeof window !== 'undefined' ? window.kettu?.artifacts : undefined
+    const api = typeof window !== 'undefined' ? window.tutti?.artifacts : undefined
     if (!api?.partThumbnail) return
     let cancelled = false
     api

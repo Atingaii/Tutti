@@ -1,4 +1,4 @@
-// What the page of a host added over SSH does to it there, over SSH: update Kettu to this
+// What the page of a host added over SSH does to it there, over SSH: update Tutti to this
 // computer's version, change the SSH address, reconnect now, and uninstall it while removing it.
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
@@ -141,7 +141,7 @@ function failureText(
 const outputOf = (failed: Failed): string[] | null =>
   failed.detail && WITH_OUTPUT.has(failed.reason) ? failed.detail.split('\n') : null
 
-/** What restarting or uninstalling Kettu there would stop. */
+/** What restarting or uninstalling Tutti there would stop. */
 interface HostWork {
   turns: string[]
   terminals: string[]
@@ -186,7 +186,7 @@ function formatBusyTerminalLabel(
  */
 async function readHostWork(t: TFunction<['settings', 'common']>, id: string): Promise<HostWork> {
   try {
-    const running = (await window.kettu.hosts.request(
+    const running = (await window.tutti.hosts.request(
       id,
       'updates.runningWork',
       undefined,
@@ -263,11 +263,11 @@ function WorkList({ items }: { items: string[] }) {
 }
 
 /**
- * The Connection group's Kettu row: its version there, and Update to this computer's when it is
+ * The Connection group's Tutti row: its version there, and Update to this computer's when it is
  * older, which names what the restart stops before it goes on; the update's step and how it
  * failed show here.
  */
-export function KettuRow({
+export function TuttiRow({
   host,
   version,
 }: {
@@ -402,7 +402,7 @@ export function KettuRow({
 }
 
 /** How the last update of the host failed, under the Connection group's rows. */
-export function KettuUpdateFailure({ host }: { host: HostStatus & { ssh: SshAddress } }) {
+export function TuttiUpdateFailure({ host }: { host: HostStatus & { ssh: SshAddress } }) {
   const { t } = useTranslation(['settings', 'common'])
   const update = useHostsStore((s) => s.sshUpdates[host.id] ?? null)
   if (update?.state !== 'failed') return null
@@ -437,7 +437,7 @@ export function ReconnectNow({ host }: { host: HostStatus & { ssh: SshAddress } 
   const reconnect = async (): Promise<void> => {
     setTrying(true)
     setFailed(null)
-    const result = await window.kettu.hosts.reconnect(host.id).catch(thrown)
+    const result = await window.tutti.hosts.reconnect(host.id).catch(thrown)
     setTrying(false)
     if (!result.ok) setFailed(result)
   }
@@ -508,7 +508,7 @@ function ChangeBody({
     if (!address || unchanged || saving) return
     setSaving(address)
     setFailed(null)
-    const result = await window.kettu.hosts.changeSsh(host.id, address).catch(thrown)
+    const result = await window.tutti.hosts.changeSsh(host.id, address).catch(thrown)
     setSaving(null)
     if (result.ok) onDone()
     else setFailed({ result, address })
@@ -516,7 +516,7 @@ function ChangeBody({
   const pickConfig = (): void => {
     setView('config')
     if (config) return
-    window.kettu.hosts.sshConfig().then(setConfig, (error: unknown) =>
+    window.tutti.hosts.sshConfig().then(setConfig, (error: unknown) =>
       setConfig({
         state: 'failed',
         reason: 'unreadable',
@@ -553,13 +553,13 @@ function ChangeBody({
           onEnter={() => void save()}
         />
         {saving && (
-          <p aria-live="polite" className="kettu-sd__hint">
+          <p aria-live="polite" className="tutti-sd__hint">
             {t('hosts.page.ssh.checking', { target: saving.target, name })}
           </p>
         )}
         {failed && (
-          <div role="alert" className="kettu-sd__stack">
-            <p className="kettu-sd__error" data-selectable="">
+          <div role="alert" className="tutti-sd__stack">
+            <p className="tutti-sd__error" data-selectable="">
               {failureText(t, 'address', failed.result, host, failed.address)}
             </p>
             {output && <Log lines={output} error />}
@@ -674,18 +674,18 @@ function PickRow({
     </span>
   )
   return (
-    <li className="kettu-sd__machine" data-state={current ? 'added' : 'idle'}>
-      <span className="kettu-sd__machine-line">
-        <span aria-hidden className="kettu-sd__machine-mark">
+    <li className="tutti-sd__machine" data-state={current ? 'added' : 'idle'}>
+      <span className="tutti-sd__machine-line">
+        <span aria-hidden className="tutti-sd__machine-mark">
           {current ? (
             <Icon icon={Tick02Icon} size={14} />
           ) : (
-            <span className="kettu-sd__step-ring" />
+            <span className="tutti-sd__step-ring" />
           )}
         </span>
-        <span className="kettu-sd__machine-text">{text}</span>
+        <span className="tutti-sd__machine-text">{text}</span>
         {current || taken ? (
-          <span className="kettu-sd__hint">
+          <span className="tutti-sd__hint">
             {t(current ? 'hosts.page.ssh.current' : 'hosts.add.ssh.config.added')}
           </span>
         ) : (
@@ -709,7 +709,7 @@ function dataFolder(platform: string): string {
 }
 
 /**
- * Removing a host added over SSH: from this computer alone, or with Kettu uninstalled there and,
+ * Removing a host added over SSH: from this computer alone, or with Tutti uninstalled there and,
  * only then, its sessions and settings deleted too. Uninstalling names the turns it stops and
  * that the other devices lose the host; when it fails, removing without it is offered.
  */
@@ -741,7 +741,7 @@ export function RemoveSshHost({
     setBusy('remove')
     setError(null)
     try {
-      const failure = await window.kettu.hosts.remove(host.id)
+      const failure = await window.tutti.hosts.remove(host.id)
       if (failure) {
         setError(t(`hosts.failed.${failure}`, { name }))
         return setBusy(null)
@@ -757,7 +757,7 @@ export function RemoveSshHost({
     setBusy('uninstall')
     setError(null)
     setFailed(null)
-    const result = await window.kettu.hosts.uninstall(host.id, data).catch(thrown)
+    const result = await window.tutti.hosts.uninstall(host.id, data).catch(thrown)
     if (!result.ok) {
       setFailed(result)
       return setBusy(null)

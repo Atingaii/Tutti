@@ -1,5 +1,5 @@
 // Pure helpers for manual cross-host task delegation (#2581):
-// filters paired computers under the same Kettu account (excluding the origin host), computes
+// filters paired computers under the same Tutti account (excluding the origin host), computes
 // composer `+` menu visibility/disabled state, selects available target agents, builds an
 // explicit editable origin context preview, composes confirmed prompts, and constructs target
 // session creation parameters that never carry over origin permissions.
@@ -28,11 +28,11 @@ import { isDelegatableAgentStatus } from './delegation'
 
 export { buildTargetSessionCreateParams, promptPreviewOf }
 
-/** Connection availability of a paired computer under the same Kettu account. */
+/** Connection availability of a paired computer under the same Tutti account. */
 export type PairedHostAvailability =
   'online' | 'connecting' | 'offline' | 'update_client' | 'update_host'
 
-/** A paired computer under the same Kettu account that may be chosen as a delegation target. */
+/** A paired computer under the same Tutti account that may be chosen as a delegation target. */
 export interface PairedHostTarget {
   /** Remote host id, or null when targeting the local computer from a remote origin session. */
   hostId: string | null
@@ -69,7 +69,7 @@ function availabilityOf(connection: HostConnection): PairedHostAvailability {
 }
 
 /**
- * Returns paired computers signed into the same Kettu account as this computer, excluding the
+ * Returns paired computers signed into the same Tutti account as this computer, excluding the
  * host where the origin session already runs. Online targets sort first, then offline ones.
  */
 export function pairedHostTargets(input: PairedHostFilterInput): PairedHostTarget[] {
@@ -81,7 +81,7 @@ export function pairedHostTargets(input: PairedHostFilterInput): PairedHostTarge
   const targets: PairedHostTarget[] = []
 
   // When viewing a session on a paired remote computer, this computer itself is a valid online
-  // target under the same signed-in Kettu account.
+  // target under the same signed-in Tutti account.
   if (input.originHostId !== null) {
     const selfName = input.hostsStatus?.self.name?.trim() || input.selfName
     const selfPlatform = input.hostsStatus?.self.platform ?? input.selfPlatform

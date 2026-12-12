@@ -1,4 +1,4 @@
-// Codex: Kettu runs the user's own `codex`, so the check installs a new version from npm as a
+// Codex: Tutti runs the user's own `codex`, so the check installs a new version from npm as a
 // user would, compares the protocol schema it writes with the cut the mapping is written against,
 // and starts `codex app-server`, which answers `initialize`, `model/list` and an ephemeral
 // `thread/start` without a sign-in; a turn would need one.
@@ -59,7 +59,7 @@ export const codex = {
       const init = resultOf(
         'initialize',
         await rpc.request('initialize', {
-          clientInfo: { name: 'Kettu', title: 'Kettu', version: '0.0.0' },
+          clientInfo: { name: 'Tutti', title: 'Tutti', version: '0.0.0' },
           capabilities: { experimentalApi: true, requestAttestation: false },
         }),
       )

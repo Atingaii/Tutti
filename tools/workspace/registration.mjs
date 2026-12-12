@@ -134,6 +134,10 @@ export function verificationEmail({ code, language, origin, purpose }) {
   const mark = origin
     ? `<img src="${new URL(origin).origin}/assets/tutti-83b92370.png" alt="" width="32" height="32" style="width:32px;height:32px;border:0;vertical-align:middle">&nbsp;`
     : ''
+  if (origin) {
+    const site = new URL(origin).host
+    m.instruction += zh ? ` 仅在 ${site} 输入此验证码。` : ` Only enter this code on ${site}.`
+  }
   const text = [m.title, m.instruction, code, m.expires, m.safety].join('\n\n')
   const html = `<!doctype html><html lang="${m.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${m.subject}</title></head>
 <body style="margin:0;background:#fbf8f3;color:#252320;font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif">

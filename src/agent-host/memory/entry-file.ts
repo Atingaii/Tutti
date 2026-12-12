@@ -1,4 +1,4 @@
-// A memory entry's file: Markdown after a frontmatter of its fields. Kettu writes every field, but
+// A memory entry's file: Markdown after a frontmatter of its fields. Tutti writes every field, but
 // reads leniently, since the user may edit the files by hand.
 
 import { randomBytes } from 'node:crypto'

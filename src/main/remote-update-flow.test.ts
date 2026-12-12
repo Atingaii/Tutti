@@ -64,7 +64,7 @@ vi.mock('electron', async () => {
   const emitter = (mockState.appEmitter ??= new Emitter())
   const squirrel = (mockState.squirrel ??= new Emitter())
   const app = Object.assign(emitter, {
-    name: 'Kettu',
+    name: 'Tutti',
     isPackaged: true,
     getVersion: () => '0.1.28',
     getPath: () => '/tmp/kettu-test',

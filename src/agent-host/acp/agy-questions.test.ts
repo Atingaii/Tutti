@@ -1,4 +1,4 @@
-// agy 1.5.15's ask_question over ACP: its form elicitation as Kettu's question card, and the
+// agy 1.5.15's ask_question over ACP: its form elicitation as Tutti's question card, and the
 // answers as the form's content.
 
 import {

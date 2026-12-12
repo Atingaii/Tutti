@@ -12,7 +12,7 @@ export const MUSE: AgentDefinition = {
     hint: 'detect.hint.muse',
     url: 'https://dev.meta.ai/docs',
   },
-  // The vendor's own native builds, which the registry does not list; Kettu bundles their files.
+  // The vendor's own native builds, which the registry does not list; Tutti bundles their files.
   installs: {
     archive: { fromVendor: true },
   },

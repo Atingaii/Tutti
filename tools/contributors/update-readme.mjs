@@ -1,5 +1,5 @@
 // @ts-check
-// 从 GitHub API 拉取 Kettu 全开源生态仓库（主仓库、iOS、Android、鸿蒙、中继、插件、工作流、主题等）
+// 从 GitHub API 拉取 Tutti 全开源生态仓库（主仓库、iOS、Android、鸿蒙、中继、插件、工作流、主题等）
 // 的代码提交者、已合并 PR 与有效公开 Issue，按综合贡献值排序后幂等更新 README.md 与 README.zh-CN.md 中的贡献者墙。
 //
 // 用法：

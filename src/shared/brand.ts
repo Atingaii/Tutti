@@ -1,8 +1,8 @@
-// The Kettu wordmark and how it pairs with the icon, whose drawing is tools/brand/fox.mjs. The
+// The Tutti wordmark and how it pairs with the icon, whose drawing is tools/brand/fox.mjs. The
 // renderer draws the lockup through components/brand.tsx; tools/brand builds the images from both.
 
 /**
- * "Kettu" in Manrope SemiBold at a font size of 100, tracked -1%, as outlines so it needs no
+ * "Tutti" in Manrope SemiBold at a font size of 100, tracked -1%, as outlines so it needs no
  * font. The baseline is y = 0.
  */
 export const WORDMARK = {

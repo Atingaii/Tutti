@@ -139,7 +139,7 @@
     "harness": "{{agent}} can’t run workflow steps.",
     "model": "{{agent}} no longer lists the model it was pinned with.",
     "effort": "{{agent}} no longer offers the effort it was pinned with.",
-    "no_kettu": "{{agent}} doesn’t have Kettu’s tools, which a step reports with.",
+    "no_kettu": "{{agent}} doesn’t have Tutti’s tools, which a step reports with.",
     "not_ready": "{{agent}} isn’t ready yet.",
     "tools": "It needs {{tools}}, which this computer doesn’t have installed and on. Add it in the Marketplace, then retry.",
     "noAgent": "No agent is allowed for Auto. Turn one on in Settings › Agents, or pin someone.",
@@ -480,6 +480,6 @@
     "minStepsToast": "A workflow needs at least 1 step",
     "savedToast": "Saved and approved \"{{name}}\"",
     "readOnlyPlugin": "This workflow comes from a plugin; saving creates your own editable copy.",
-    "aiRewritePrompt": "Update this Kettu Workflow YAML according to the request below, then call create_workflow(keep: true) so I can review and save it:\n\nRequest: {{instruction}}\n\nCurrent YAML:\n```yaml\n{{yaml}}\n```"
+    "aiRewritePrompt": "Update this Tutti Workflow YAML according to the request below, then call create_workflow(keep: true) so I can review and save it:\n\nRequest: {{instruction}}\n\nCurrent YAML:\n```yaml\n{{yaml}}\n```"
   }
 }

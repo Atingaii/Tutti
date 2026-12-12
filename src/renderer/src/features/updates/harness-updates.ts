@@ -296,7 +296,7 @@ export function updateFleetHarnesses(targets: readonly FleetHarnessTarget[]): vo
 
 /**
  * Updates the selected `(hostId, agentId)` harnesses once the user confirmed any self-managed CLI
- * update commands; Kettu-managed installs run without prompting. Returns true when started.
+ * update commands; Tutti-managed installs run without prompting. Returns true when started.
  */
 export async function requestFleetHarnessUpdates(
   targets: readonly FleetHarnessTarget[],

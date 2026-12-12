@@ -12,7 +12,7 @@ type ButtonSize = ComponentProps<typeof Button>['size']
 
 function currentWebVersion(): string | null {
   if (typeof window === 'undefined') return null
-  return window.kettu?.clientVersion ?? null
+  return window.tutti?.clientVersion ?? null
 }
 
 /**

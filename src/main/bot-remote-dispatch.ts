@@ -110,7 +110,7 @@ export function remoteHostSupportsSessionScope(host: HostStatus | undefined): bo
 /**
  * Dispatches a Bot work session to an online remote host, forwarding `scope`, `bot`, and `title`.
  * Refuses the dispatch (fail-closed) if the Bot requires permission scope enforcement and the
- * remote host runs an older Kettu version without `SESSION_SCOPE_FEATURE` support.
+ * remote host runs an older Tutti version without `SESSION_SCOPE_FEATURE` support.
  */
 export async function dispatchRemoteBotSession(params: {
   call: BotDispatchRemoteCall
@@ -126,7 +126,7 @@ export async function dispatchRemoteBotSession(params: {
     return {
       ok: false,
       code: 'failed',
-      message: `Remote computer "${hostLabel}" is running an older version of Kettu that does not enforce Bot permission scopes. Upgrade Kettu on "${hostLabel}" before dispatching work there.`,
+      message: `Remote computer "${hostLabel}" is running an older version of Tutti that does not enforce Bot permission scopes. Upgrade Tutti on "${hostLabel}" before dispatching work there.`,
     }
   }
 
@@ -184,7 +184,7 @@ export async function dispatchRemoteBotSession(params: {
       return {
         ok: false,
         code: 'failed',
-        message: `Remote computer "${hostLabel}" rejected Bot scope parameters (${error.message}). Upgrade Kettu on "${hostLabel}" to enforce Bot permissions.`,
+        message: `Remote computer "${hostLabel}" rejected Bot scope parameters (${error.message}). Upgrade Tutti on "${hostLabel}" to enforce Bot permissions.`,
       }
     }
     return botRemoteErrorAnswer(error)
@@ -237,7 +237,7 @@ function ensureTrailingSeparator(value: string, platform: Platform): string {
 /**
  * Validates that a remote folder exists, is a directory, and passes Bot extra-folder safety rules.
  * Prefers the remote host's `bots.checkFolder` RPC (which checks `realpath`, remote home dir, and
- * remote Kettu data path), falling back to `paths.complete` on older remote hosts.
+ * remote Tutti data path), falling back to `paths.complete` on older remote hosts.
  */
 export async function checkRemoteBotFolder(params: {
   call: BotCheckFolderRemoteCall

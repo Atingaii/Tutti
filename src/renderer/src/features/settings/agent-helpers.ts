@@ -181,7 +181,7 @@ export function useHarnessCheck(harnessId?: HarnessId): void {
   }, [harnessId, useAgentsStore])
 }
 
-/** The harness's own version: the user's CLI it runs, or the program's, never Kettu's package. */
+/** The harness's own version: the user's CLI it runs, or the program's, never Tutti's package. */
 export function harnessVersion(status: AgentStatus): string | null {
   return status.cli ? (status.cli.installed?.version ?? null) : status.version
 }

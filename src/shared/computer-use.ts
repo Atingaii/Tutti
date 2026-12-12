@@ -87,7 +87,7 @@ export const COMPUTER_SETUP_WAIT_MS = 5 * 60_000
 /** How often a waiting setup checks the switch and the permissions again. */
 export const COMPUTER_SETUP_POLL_MS = 1_500
 
-/** The macOS permissions as the driver reports Kettu's grants. */
+/** The macOS permissions as the driver reports Tutti's grants. */
 export interface ComputerPermissions {
   accessibility: boolean
   screenRecording: boolean
@@ -122,7 +122,7 @@ const SHORTCUT_KEY =
   /^(?:[A-Z0-9]|F(?:[1-9]|1[0-9]|2[0-4])|[.,;'/\\[\]`=-]|Space|Tab|Up|Down|Left|Right|Home|End|PageUp|PageDown|Insert|Delete)$/
 
 /**
- * Whether `value` is a stop shortcut Kettu registers: modifiers then one key, with at least two
+ * Whether `value` is a stop shortcut Tutti registers: modifiers then one key, with at least two
  * modifiers so that ordinary typing never stops computer use. Empty means the platform's default.
  */
 export function isStopShortcut(value: unknown): value is string {
@@ -183,7 +183,7 @@ export interface ComputerWindowRef {
 }
 
 /**
- * The session that holds the computer, as main draws it while Kettu is in the background: the
+ * The session that holds the computer, as main draws it while Tutti is in the background: the
  * floating label, the light around the real window and the agent's pointer.
  */
 export interface ComputerHold {
@@ -213,7 +213,7 @@ export type ComputerPermission = 'granted' | 'denied' | 'not-determined' | 'unkn
 export interface ComputerUseStatus {
   /** The build carries the driver; a development checkout may not have fetched it. */
   driver: boolean
-  /** macOS: Accessibility, Screen Recording, and Full Disk Access held by Kettu. */
+  /** macOS: Accessibility, Screen Recording, and Full Disk Access held by Tutti. */
   accessibility: ComputerPermission | null
   screenRecording: ComputerPermission | null
   fullDiskAccess?: FileAccessStatus | null

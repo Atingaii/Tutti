@@ -62,7 +62,7 @@ export function FailedTurnActions({
 }
 
 /**
- * Under the notice of a turn that a used-up plan window stopped: when Kettu sends the session a
+ * Under the notice of a turn that a used-up plan window stopped: when Tutti sends the session a
  * message to carry on, or that the user stopped it. Only the thread's last error notice shows it.
  */
 export function LimitContinueLine({ sessionId, entryId }: { sessionId: string; entryId: string }) {

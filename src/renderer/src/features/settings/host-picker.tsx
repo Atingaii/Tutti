@@ -20,7 +20,7 @@ export function HostPicker({ hostId }: { hostId: string | null }) {
   const chosen = hostId === null ? null : hosts.find((host) => host.id === hostId)
   const target = hostId === null ? selfTriggerLabel : (chosen?.name ?? t('hostPicker.removed'))
   return (
-    <div className="kettu-settings__scope" data-workspace={isWorkspace || undefined}>
+    <div className="tutti-settings__scope" data-workspace={isWorkspace || undefined}>
       <span className="ui-as-side__label">{t('hostPicker.label')}</span>
       <Dropdown
         items={[

@@ -1,5 +1,5 @@
 // Shared AES-256-GCM sealed config backup primitives and per-agent backup ledger.
-// Used whenever Kettu modifies an agent's terminal config files so secrets in backed-up
+// Used whenever Tutti modifies an agent's terminal config files so secrets in backed-up
 // configs are never written in plaintext alongside the original file.
 
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
@@ -144,7 +144,7 @@ export class SealedBlobStore {
 
   async sealText(text: string): Promise<string> {
     const key = this.getKey()
-    if (!key) throw new Error('Kettu cannot keep a sealed backup on this computer now')
+    if (!key) throw new Error('Tutti cannot keep a sealed backup on this computer now')
     const id = randomUUID()
     await mkdir(this.folder, { recursive: true, mode: 0o700 })
     const file = path.join(this.folder, `${id}.bin`)
@@ -156,7 +156,7 @@ export class SealedBlobStore {
   async unsealText(id: string): Promise<string> {
     if (!BLOB_ID_RE.test(id)) throw new Error('Invalid sealed backup id')
     const key = this.getKey()
-    if (!key) throw new Error('Kettu cannot open its sealed backups on this computer now')
+    if (!key) throw new Error('Tutti cannot open its sealed backups on this computer now')
     return unseal(key, await readFile(path.join(this.folder, `${id}.bin`)))
   }
 
@@ -178,7 +178,7 @@ export interface SealedConfigBackupRecord {
   id: string
   at: number
   reason: ConfigBackupReason
-  /** True for the first snapshot recorded before Kettu ever modified this agent's terminal config. */
+  /** True for the first snapshot recorded before Tutti ever modified this agent's terminal config. */
   first: boolean
   files: SealedBackupFile[]
 }
@@ -306,7 +306,7 @@ export class SealedConfigBackups {
     if (this.deps.key()) return
     if (this.deps.ensureKey) await this.deps.ensureKey()
     if (!this.deps.key()) {
-      throw new Error('Kettu cannot keep a sealed backup on this computer now')
+      throw new Error('Tutti cannot keep a sealed backup on this computer now')
     }
   }
 

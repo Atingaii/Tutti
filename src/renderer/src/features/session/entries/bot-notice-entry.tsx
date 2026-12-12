@@ -1,4 +1,4 @@
-// Kettu's card in a Bot's main chat when work from outside, a comment or a webhook, or one of its
+// Tutti's card in a Bot's main chat when work from outside, a comment or a webhook, or one of its
 // Routines starts a session: where it came from, who asked what, the level it runs at. Only the
 // user sees it; it is never part of the chat agent's context.
 

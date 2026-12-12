@@ -165,7 +165,7 @@ describe('Bot webhook entries', () => {
   let makeManager: () => BotManager
 
   beforeEach(async () => {
-    dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-bot-webhooks-'))
+    dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bot-webhooks-'))
     sessions = sessionBridge()
     secrets = new Map()
     base = BASE

@@ -204,7 +204,7 @@ export interface BundlesDeps {
   platform: Platform
   home: string
   nodeVersion: string
-  /** A listing's page and its current version's files, as the Kettu Marketplace gives them. */
+  /** A listing's page and its current version's files, as the Tutti Marketplace gives them. */
   listing(id: string): Promise<CommunityListing>
   /** A listing's current version and its files, which it reads again. */
   download(

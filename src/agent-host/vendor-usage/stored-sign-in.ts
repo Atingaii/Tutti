@@ -18,7 +18,7 @@ export interface SignInPlace {
   now: number
   /** Through the proxy `env` names by default. */
   fetch?: typeof globalThis.fetch
-  /** Runs the harness so it renews its own token; Kettu never refreshes one itself. */
+  /** Runs the harness so it renews its own token; Tutti never refreshes one itself. */
   renew?: () => Promise<void>
 }
 

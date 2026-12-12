@@ -70,7 +70,7 @@ import {
 } from './switch-options'
 import { useSelectPick, useSelectPicks, useSwitchPicks, type Select } from './use-pick'
 
-// 渐变色标由主题 CSS Token 控制（见 affect.css 中 .kettu-ultra-floor）。
+// 渐变色标由主题 CSS Token 控制（见 affect.css 中 .tutti-ultra-floor）。
 const ULTRA_STOPS: [string, string, string] = ['currentColor', 'currentColor', 'currentColor']
 
 const REASONING_MODEL_RE = /reasoner|thinking|\br1\b|\bo1\b|\bo3\b|\bo4\b/i
@@ -543,11 +543,11 @@ export function ModelMenu({
       ...(ultra
         ? {
             onLabel: (
-              <ShimmerText className="kettu-ultra-text" duration={2.4}>
+              <ShimmerText className="tutti-ultra-text" duration={2.4}>
                 {o.name}
               </ShimmerText>
             ),
-            effect: <GradientFloor className="kettu-ultra-floor" colors={ULTRA_STOPS} speed={4} />,
+            effect: <GradientFloor className="tutti-ultra-floor" colors={ULTRA_STOPS} speed={4} />,
           }
         : {}),
     }
@@ -607,7 +607,7 @@ export function ModelMenu({
     // 防止点击菜单项时输入框抢焦提前关闭浮层。
     <div data-composer-own className="contents">
       <ModelPicker
-        className="kettu-model-picker"
+        className="tutti-model-picker"
         side="top"
         align="end"
         grouped={useGroupedMenu}
@@ -618,13 +618,13 @@ export function ModelMenu({
           return read ? matchesModel(read, query) : m.name.toLowerCase().includes(query)
         }}
         moreNote={
-          <span className="kettu-model-picker__note">
+          <span className="tutti-model-picker__note">
             {source && (
               <span className="min-w-0 truncate">{t('controls.modelsFrom', { source })}</span>
             )}
             <button
               type="button"
-              className="kettu-model-picker__customize"
+              className="tutti-model-picker__customize"
               onClick={() => {
                 changeOpen(false)
                 openHostSettingsRow(hostId, 'agents', agentId, FAVORITE_MODELS_ROW)
@@ -646,7 +646,7 @@ export function ModelMenu({
         effortSlot={
           effort && dial && effortControl === 'dial' ? (
             <EffortDial
-              className="kettu-model-picker__dial"
+              className="tutti-model-picker__dial"
               label={effort.name || t('controls.effort')}
               stops={dial.stops}
               value={dial.shown}
@@ -664,7 +664,7 @@ export function ModelMenu({
         actions={actions}
         open={isOpen}
         onOpenChange={changeOpen}
-        triggerLead={outOfCredit ? <span aria-hidden className="kettu-model-warn" /> : undefined}
+        triggerLead={outOfCredit ? <span aria-hidden className="tutti-model-warn" /> : undefined}
         triggerGlyph={triggerGlyph}
         triggerLabel={outOfCredit ? t('controls.modelOutOfCredit') : undefined}
         labels={{

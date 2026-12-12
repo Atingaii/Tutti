@@ -1,4 +1,4 @@
-// Debug mode: one run of Kettu, or of the daemon, with debugging ports open on 127.0.0.1 only.
+// Debug mode: one run of Tutti, or of the daemon, with debugging ports open on 127.0.0.1 only.
 // The ports have no authentication, so a run never opens one without saying so.
 
 import { MIN_OWN_PORT, parsePort } from './remote/address'
@@ -30,7 +30,7 @@ export type DebugRun =
   | {
       on: true
       /**
-       * The CDP port for Kettu to open, 0 for a free one; null when the command line already
+       * The CDP port for Tutti to open, 0 for a free one; null when the command line already
        * opens one, which Chromium does by itself.
        */
       cdp: number | null
@@ -41,7 +41,7 @@ export type DebugRun =
 /**
  * Whether this run is a debug run. An installed build takes `--debug[=<port>]`, and treats a
  * `--remote-debugging-port` or `--remote-debugging-pipe` passed in as one, since Chromium opens
- * those whatever Kettu does. A development run keeps its own debugging port as it is.
+ * those whatever Tutti does. A development run keeps its own debugging port as it is.
  */
 export function debugRun(switches: DebugSwitches, packaged: boolean): DebugRun {
   const given = switches.remoteDebuggingPort !== null || switches.remoteDebuggingPipe

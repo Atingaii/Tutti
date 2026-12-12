@@ -302,7 +302,7 @@ export interface DiscoveredConfigProvider {
   /** 按地址匹配到的预设服务商 ID 与名称（如有）。 */
   matchedPresetId?: string | null
   matchedPresetName?: string | null
-  /** 若 Kettu 服务商库中已存在同地址条目，对应的服务商 ID 与名称。 */
+  /** 若 Tutti 服务商库中已存在同地址条目，对应的服务商 ID 与名称。 */
   matchedProviderId?: string | null
   matchedProviderName?: string | null
 }

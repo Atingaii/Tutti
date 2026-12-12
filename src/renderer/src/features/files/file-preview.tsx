@@ -630,7 +630,7 @@ export function FilePreview({
                 )}
                 {local && (
                   <DropdownMenuItem
-                    onClick={() => openOutside(window.kettu.shell.showItem, fileRoot, relPath)}
+                    onClick={() => openOutside(window.tutti.shell.showItem, fileRoot, relPath)}
                   >
                     <PaneIcon icon={FolderOpenIcon} size={16} />
                     {t('preview.showIn', { name: fileManagerName() })}
@@ -1151,7 +1151,7 @@ function useProjectHost(projectPath: string): { name: string; version: string | 
 
 /**
  * A file the host would not show. A document from a host too old to preview it says to update
- * Kettu there, and opens its page in Settings; an agent's own files are never previewed anyway.
+ * Tutti there, and opens its page in Settings; an agent's own files are never previewed anyway.
  */
 function BinaryFile({
   projectPath,
@@ -1198,7 +1198,7 @@ function BinaryFile({
         <button
           type="button"
           className="kp-btn"
-          onClick={() => openOutside(window.kettu.shell.showItem, projectPath, relPath)}
+          onClick={() => openOutside(window.tutti.shell.showItem, projectPath, relPath)}
         >
           {t('preview.showIn', { name: fileManagerName() })}
         </button>

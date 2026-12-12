@@ -79,7 +79,7 @@ describe('Plugin-driven BotChannelManager', () => {
   let manager: BotChannelManager
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'kettu-plugin-channels-'))
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-plugin-channels-'))
     const tg = makeInstalledChannel('p111111111111', 'telegram')
     const gh = makeInstalledChannel('p222222222222', 'github', {
       channel: {
@@ -314,7 +314,7 @@ describe('Plugin-driven BotChannelManager', () => {
     })
     expect(manager.listChannels().find((c) => c.channelKey === tgKey)?.state).toBe('error')
 
-    // Changing Kettu proxy settings triggers stop + start for enabled channels (not disabled ones).
+    // Changing Tutti proxy settings triggers stop + start for enabled channels (not disabled ones).
     deliveredEvents = []
     await manager.restartRunningChannels()
     expect(deliveredEvents.map((e) => [e.pluginId, e.event])).toEqual([

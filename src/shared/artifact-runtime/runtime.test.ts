@@ -767,7 +767,7 @@ describe('artifact runtime select-pick behavior', () => {
     expect(span.textContent).toBe('Original text')
   })
 
-  it('marks script-mutated static elements as scriptedText, blocks in-place typing, and ignores Kettu previews', () => {
+  it('marks script-mutated static elements as scriptedText, blocks in-place typing, and ignores Tutti previews', () => {
     const staticSpan = makeFakeElement('span', 'm:10', 'Static copy', {
       left: 10,
       top: 10,
@@ -830,7 +830,7 @@ describe('artifact runtime select-pick behavior', () => {
     postDrive({ v: RUNTIME_VERSION, kind: 'text-edit', on: true })
     expect(dynamicSpan.getAttribute('contenteditable')).toBeNull()
 
-    // Static span is NOT scripted, and Kettu's own preview-text does not mark it scripted.
+    // Static span is NOT scripted, and Tutti's own preview-text does not mark it scripted.
     postDrive({ v: RUNTIME_VERSION, kind: 'select-pick', x: 20, y: 20 })
     expect((sent.at(-1)?.selection as Record<string, unknown>).scriptedText).toBeUndefined()
 

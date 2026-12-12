@@ -211,7 +211,7 @@ describe('dsh mapper', () => {
     })
   })
 
-  it('turns todo_write into the plan and shows no row for it or for Kettu’s plan tool', () => {
+  it('turns todo_write into the plan and shows no row for it or for Tutti’s plan tool', () => {
     const todos = [
       { content: 'Run echo', status: 'in_progress' },
       { content: 'Read file', status: 'pending' },

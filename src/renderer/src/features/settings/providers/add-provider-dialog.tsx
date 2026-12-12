@@ -493,12 +493,12 @@ export function AddProviderDialog({
                 clearLabel={t('page.clearSearch')}
                 autoFocus
               />
-              <div className="kettu-sd__picklist kmp-list">
+              <div className="tutti-sd__picklist kmp-list">
                 {groupedPresets.official.length > 0 && (
                   <>
-                    <p className="kettu-sd__label">{t('providers.add.categoryOfficial')}</p>
+                    <p className="tutti-sd__label">{t('providers.add.categoryOfficial')}</p>
                     {groupedPresets.official.map((item) => (
-                      <div key={item.id} className="kettu-sd__row">
+                      <div key={item.id} className="tutti-sd__row">
                         <ProviderMark id={item.icon || item.id} size={20} boxSize={28} />
                         <span className="ui-sg-label k-lines">
                           <b>{labelOfPreset(item)}</b>
@@ -514,11 +514,11 @@ export function AddProviderDialog({
 
                 {groupedPresets.codingPlan.length > 0 && (
                   <>
-                    <p className="kettu-sd__label kmp-gap">
+                    <p className="tutti-sd__label kmp-gap">
                       {t('providers.add.categoryCodingPlan')}
                     </p>
                     {groupedPresets.codingPlan.map((item) => (
-                      <div key={item.id} className="kettu-sd__row">
+                      <div key={item.id} className="tutti-sd__row">
                         <ProviderMark id={item.icon || item.id} size={20} boxSize={28} />
                         <span className="ui-sg-label k-lines">
                           <b>{labelOfPreset(item)}</b>
@@ -534,11 +534,11 @@ export function AddProviderDialog({
 
                 {groupedPresets.aggregator.length > 0 && (
                   <>
-                    <p className="kettu-sd__label kmp-gap">
+                    <p className="tutti-sd__label kmp-gap">
                       {t('providers.add.categoryAggregator')}
                     </p>
                     {groupedPresets.aggregator.map((item) => (
-                      <div key={item.id} className="kettu-sd__row">
+                      <div key={item.id} className="tutti-sd__row">
                         <ProviderMark id={item.icon || item.id} size={20} boxSize={28} />
                         <span className="ui-sg-label k-lines">
                           <b>{labelOfPreset(item)}</b>
@@ -553,11 +553,11 @@ export function AddProviderDialog({
                 )}
 
                 {filteredPresets.length === 0 && (
-                  <p className="kettu-sd__hint">{t('providers.add.noMatch')}</p>
+                  <p className="tutti-sd__hint">{t('providers.add.noMatch')}</p>
                 )}
 
-                <p className="kettu-sd__label kmp-gap">{t('providers.add.categoryOther')}</p>
-                <div className="kettu-sd__row">
+                <p className="tutti-sd__label kmp-gap">{t('providers.add.categoryOther')}</p>
+                <div className="tutti-sd__row">
                   <ProviderMark id="custom" size={20} boxSize={28} />
                   <span className="ui-sg-label k-lines">
                     <b>{t('providers.add.customTitle')}</b>
@@ -607,9 +607,9 @@ export function AddProviderDialog({
                 </div>
               </SettingsField>
 
-              <dl className="kettu-sd__facts kmp-facts">
+              <dl className="tutti-sd__facts kmp-facts">
                 {endpointsProtocols(preset.endpoints).map((proto) => (
-                  <div key={proto} className="kettu-sd__fact">
+                  <div key={proto} className="tutti-sd__fact">
                     <dt>
                       {proto === 'anthropic'
                         ? t('providers.protocols.anthropicFull')
@@ -622,7 +622,7 @@ export function AddProviderDialog({
                     </dd>
                   </div>
                 ))}
-                <div className="kettu-sd__fact">
+                <div className="tutti-sd__fact">
                   <dt>{t('providers.add.balanceFactLabel')}</dt>
                   <dd>
                     {t(
@@ -865,7 +865,7 @@ export function AddProviderDialog({
                 </button>
               )}
 
-              <div className="kettu-sd__list kmp-picks">
+              <div className="tutti-sd__list kmp-picks">
                 {filteredModels.map((model) => {
                   const ctxKnown = model.contextWindow !== null
                   const metaParts: string[] = []
@@ -882,7 +882,7 @@ export function AddProviderDialog({
                   }
                   const checkId = `kmp-model-pick-${model.id}`
                   return (
-                    <div key={model.id} className="kettu-sd__row kmp-pick">
+                    <div key={model.id} className="tutti-sd__row kmp-pick">
                       <Checkbox
                         id={checkId}
                         checked={model.enabled}
@@ -922,7 +922,7 @@ export function AddProviderDialog({
                 })}
               </div>
 
-              <p className="kettu-sd__hint">
+              <p className="tutti-sd__hint">
                 {t('providers.add.nextStepHint', {
                   name: preset ? labelOfPreset(preset) : name.trim(),
                 })}
@@ -934,7 +934,7 @@ export function AddProviderDialog({
 
         <SettingsDialogFooter
           start={
-            <span role="status" className="kettu-sd__status">
+            <span role="status" className="tutti-sd__status">
               {t('providers.add.stepOf', { step, total: 3 })}
             </span>
           }

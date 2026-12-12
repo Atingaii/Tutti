@@ -1,4 +1,4 @@
-// What Kettu sends DeepSeek Harness: answers to its questions and plans, the MCP servers it mounts
+// What Tutti sends DeepSeek Harness: answers to its questions and plans, the MCP servers it mounts
 // and the errors a turn ends with.
 
 import { EventEmitter } from 'node:events'

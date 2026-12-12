@@ -48,7 +48,7 @@ import {
 import {
   InstalledCheck,
   ItemRow,
-  KettuMark,
+  TuttiMark,
   KindTag,
   QuietNote,
   SkeletonRows,
@@ -73,8 +73,8 @@ import { ItemTile } from './tiles'
 import { PluginByline } from './plugin-ui'
 
 /**
- * Who a workflow comes from, after its name: a publisher of the Kettu Marketplace, with the Kettu
- * mark for Kettu's own, a repository's owner, a file, an agent or you.
+ * Who a workflow comes from, after its name: a publisher of the Tutti Marketplace, with the Tutti
+ * mark for Tutti's own, a repository's owner, a file, an agent or you.
  */
 export function WorkflowByline({ entry }: { entry: WireWorkflowEntry }) {
   const { t } = useTranslation('marketplace')
@@ -84,7 +84,7 @@ export function WorkflowByline({ entry }: { entry: WireWorkflowEntry }) {
     return (
       <>
         <span className="k-workflow-by">{kettu}</span>
-        <KettuMark />
+        <TuttiMark />
       </>
     )
   }

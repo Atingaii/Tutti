@@ -15,7 +15,7 @@ let dir: string
 let file: string
 
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(tmpdir(), 'kettu-claude-settings-'))
+  dir = await mkdtemp(path.join(tmpdir(), 'tutti-claude-settings-'))
   file = path.join(dir, 'settings.json')
 })
 

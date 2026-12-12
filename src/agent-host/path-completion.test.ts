@@ -75,7 +75,7 @@ describe('createDirectory', () => {
   })
 
   it('creates a new folder inside an existing parent directory on disk', async () => {
-    const parent = await mkdtemp(path.join(os.tmpdir(), 'kettu-mkdir-'))
+    const parent = await mkdtemp(path.join(os.tmpdir(), 'tutti-mkdir-'))
     dirs.push(parent)
 
     const created = await createDirectory(parent, 'new-project', process.platform, os.homedir())
@@ -85,7 +85,7 @@ describe('createDirectory', () => {
   })
 
   it('expands a ~ parent path relative to home', async () => {
-    const home = await mkdtemp(path.join(os.tmpdir(), 'kettu-mkdir-home-'))
+    const home = await mkdtemp(path.join(os.tmpdir(), 'tutti-mkdir-home-'))
     dirs.push(home)
 
     const created = await createDirectory('~', 'scratch-dir', process.platform, home)
@@ -95,7 +95,7 @@ describe('createDirectory', () => {
   })
 
   it('fails with conflict when a folder or file with the same name already exists', async () => {
-    const parent = await mkdtemp(path.join(os.tmpdir(), 'kettu-mkdir-exists-'))
+    const parent = await mkdtemp(path.join(os.tmpdir(), 'tutti-mkdir-exists-'))
     dirs.push(parent)
     await createDirectory(parent, 'existing', process.platform, os.homedir())
     await writeFile(path.join(parent, 'taken-file'), 'data')
@@ -116,7 +116,7 @@ describe('createDirectory', () => {
   })
 
   it('fails with invalid_params when parent is a file rather than a folder', async () => {
-    const parent = await mkdtemp(path.join(os.tmpdir(), 'kettu-mkdir-file-'))
+    const parent = await mkdtemp(path.join(os.tmpdir(), 'tutti-mkdir-file-'))
     dirs.push(parent)
     const filePath = path.join(parent, 'not-a-dir')
     await writeFile(filePath, 'hello')
@@ -184,7 +184,7 @@ describe('completePath', () => {
   })
 
   it('lists folders and omits error on readable directories while expanding ~', async () => {
-    const home = await mkdtemp(path.join(os.tmpdir(), 'kettu-complete-'))
+    const home = await mkdtemp(path.join(os.tmpdir(), 'tutti-complete-'))
     dirs.push(home)
     await mkdir(path.join(home, 'alpha', '.git'), { recursive: true })
     await mkdir(path.join(home, 'beta'), { recursive: true })

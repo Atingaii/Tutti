@@ -1,8 +1,8 @@
-// Bringing sign-ins from the user's own browsers into Kettu's: the browsers and profiles found on
+// Bringing sign-ins from the user's own browsers into Tutti's: the browsers and profiles found on
 // this computer, the sites that have sign-ins there, and what was brought. Only names, hosts and
 // times cross to the window; cookie values stay in main.
 
-/** A browser Kettu knows how to read, or lists to say why it cannot. */
+/** A browser Tutti knows how to read, or lists to say why it cannot. */
 export type SignInBrowserId = 'chrome' | 'edge' | 'brave' | 'arc' | 'firefox' | 'safari'
 
 export const SIGN_IN_BROWSERS: readonly SignInBrowserId[] = [
@@ -99,7 +99,7 @@ export interface BroughtSite {
   at: number
 }
 
-/** The sign-in one of the user's browsers has for the site a page shows, which Kettu's lacks. */
+/** The sign-in one of the user's browsers has for the site a page shows, which Tutti's lacks. */
 export interface SignInOffer {
   site: string
   browser: SignInBrowserId

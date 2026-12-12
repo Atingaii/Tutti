@@ -52,7 +52,7 @@ export function ProjectFolderMark({
       aria-hidden={label ? undefined : true}
       data-project-folder=""
       data-repo={repo ? 'true' : undefined}
-      className={cn('kettu-project-folder shrink-0', className)}
+      className={cn('tutti-project-folder shrink-0', className)}
     >
       <path d={FOLDER_TAB_PATH} fill="var(--project-folder-tab)" />
       <path d={FOLDER_BODY_PATH} fill="var(--project-folder-body)" />

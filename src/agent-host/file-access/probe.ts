@@ -72,7 +72,7 @@ function buildProbeTargets(homeDir: string): ProbeTarget[] {
 }
 
 /**
- * Probes whether Kettu currently holds macOS Full Disk Access by spawning a fresh child process
+ * Probes whether Tutti currently holds macOS Full Disk Access by spawning a fresh child process
  * that performs a read-only check on a Full-Disk-Access-only system location.
  */
 export async function probeFullDiskAccess(

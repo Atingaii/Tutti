@@ -76,7 +76,7 @@ export interface SessionChoices {
   ultracode: boolean | 'default'
 }
 
-/** Kettu's ultracode switch; `default` inherits the value Claude Code resolves. */
+/** Tutti's ultracode switch; `default` inherits the value Claude Code resolves. */
 export function ultracodeOption(
   value: boolean | 'default' = 'default',
   defaultValue: boolean | null = null,

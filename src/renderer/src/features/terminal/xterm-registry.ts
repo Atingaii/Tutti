@@ -563,7 +563,7 @@ function releaseWebgl(instance: Instance): void {
  */
 function isGliding(instance: Instance): boolean {
   return (
-    instance.element.closest('.kettu-pane-area[data-glide] > [data-panel]:not(#content)') !== null
+    instance.element.closest('.tutti-pane-area[data-glide] > [data-panel]:not(#content)') !== null
   )
 }
 

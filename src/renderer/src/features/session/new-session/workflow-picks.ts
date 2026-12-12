@@ -20,7 +20,7 @@ import { i18n } from '@renderer/lib/i18n'
 /** The mark of a workflow wherever one is chosen or named. */
 export const WORKFLOW_ICON = FlowIcon
 
-/** Every harness Kettu supports can run a workflow's steps. */
+/** Every harness Tutti supports can run a workflow's steps. */
 export function runsSteps(status: { id?: AgentId; harnessId: string }): boolean {
   return canRunWorkflowSteps((status.id ?? status.harnessId) as AgentId)
 }

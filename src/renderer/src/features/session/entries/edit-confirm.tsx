@@ -44,7 +44,7 @@ export function EditConfirm({
 }) {
   const { t } = useTranslation(['session', 'common'])
   return (
-    <div className="kettu-edit">
+    <div className="tutti-edit">
       <b>{t('editFrom.title')}</b>
       <p>{t('editFrom.body', { count: facts.turns })}</p>
       <ul>
@@ -65,7 +65,7 @@ export function EditConfirm({
         )}
         <CacheFact sessionId={sessionId} kept={facts.kept} />
       </ul>
-      <div className="kettu-edit__actions">
+      <div className="tutti-edit__actions">
         <Button variant="outline" size="dialog" onClick={onCancel}>
           {t('common:actions.cancel')}
         </Button>

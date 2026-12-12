@@ -553,7 +553,7 @@ function NativePluginDiscoverCard({
   const install = async () => {
     setBusy(true)
     try {
-      await window.kettu.nativePlugins.install(plugin.id)
+      await window.tutti.nativePlugins.install(plugin.id)
       toast(t('nativePlugins.toast.installed', { name: text.title }), undefined, {
         tone: 'success',
       })

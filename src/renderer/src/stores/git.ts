@@ -1370,7 +1370,7 @@ export function loadAvatar(login: string, hostId: string | null = null): void {
     try {
       const url = await hostAt(hostId, 'git.avatarUrl', { login })
       // No URL means GitHub has no picture; a URL whose picture did not load is asked again.
-      const picture = url === null ? null : await window.kettu.avatars.load(url)
+      const picture = url === null ? null : await window.tutti.avatars.load(url)
       if (url !== null && picture === null) {
         recordAvatarFailure(hostId, login)
       } else {

@@ -1,4 +1,4 @@
-// Cline's driver for its SDK: a process of Kettu's own, one for all of the agent's sessions, loads
+// Cline's driver for its SDK: a process of Tutti's own, one for all of the agent's sessions, loads
 // the SDK from the installed `cline` package. An install without the SDK, or a runtime it does not
 // load in, fails the start, and the agent then runs `cline --acp`.
 

@@ -32,7 +32,7 @@ afterEach(async () => {
 })
 
 function tempDir(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-daemon-attach-e2e-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-daemon-attach-e2e-'))
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }

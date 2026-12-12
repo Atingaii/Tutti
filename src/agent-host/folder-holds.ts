@@ -1,5 +1,5 @@
 // The files that hold a folder's own config back for an `acp-folders` agent whose switch is a
-// setting: Kettu's copy of the system settings the harness reads, which wins over the user's and
+// setting: Tutti's copy of the system settings the harness reads, which wins over the user's and
 // the folder's own, written before each start. The user's own settings are never changed.
 
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -55,7 +55,7 @@ function systemPath(
 
 /**
  * Qwen Code applies a folder's `.env` and settings `env` while its folder trust is off, its
- * default, so Kettu's held process turns it on, with a trust list of Kettu's own that trusts no
+ * default, so Tutti's held process turns it on, with a trust list of Tutti's own that trusts no
  * folder; the folders the user let apply run on a process with the user's own settings.
  */
 export async function qwenFolderHold(
@@ -81,7 +81,7 @@ export async function qwenFolderHold(
 
 /**
  * Gemini CLI still takes `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_CLOUD_PROJECT` and
- * `GOOGLE_CLOUD_LOCATION` from a folder's `.env` in a folder it does not trust, so Kettu's held
+ * `GOOGLE_CLOUD_LOCATION` from a folder's `.env` in a folder it does not trust, so Tutti's held
  * process ignores a folder's `.env` there; the home folder's is still read. The folders the user
  * trusts in Gemini CLI run on a process with the user's own settings.
  */

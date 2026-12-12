@@ -14,7 +14,7 @@ const DAY = 24 * 60 * 60 * 1000
 
 type Device = Pick<PairedDevice, 'kind' | 'model' | 'platform'>
 
-/** "iOS app", "Android app", "Desktop app": what a device runs Kettu in. */
+/** "iOS app", "Android app", "Desktop app": what a device runs Tutti in. */
 export function kindLabel(t: TFunction<'settings'>, kind: string): string {
   if (kind === 'ios' || kind === 'android' || kind === 'desktop' || kind === 'web') {
     return t(`remote.kinds.${kind}`)
@@ -22,7 +22,7 @@ export function kindLabel(t: TFunction<'settings'>, kind: string): string {
   return kind
 }
 
-/** The line under a device's name: what it runs Kettu in, its model and its system. */
+/** The line under a device's name: what it runs Tutti in, its model and its system. */
 export function deviceLine(t: TFunction<'settings'>, device: Device): string {
   return [kindLabel(t, device.kind), device.model, platformName(device.platform)]
     .filter(Boolean)

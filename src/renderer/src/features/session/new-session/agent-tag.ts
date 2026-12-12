@@ -108,7 +108,7 @@ export function limitsOf(
 }
 
 /**
- * The tag of an agent's row, the first of these that applies: a version Kettu's checks reject,
+ * The tag of an agent's row, the first of these that applies: a version Tutti's checks reject,
  * what the agent needs before it starts, a used-up balance, a sign-in past its end, a used-up plan
  * window that extra usage covers, a used-up plan window, a window at 90% or more, a sign-in that
  * ends soon. `limits` are the account's newest reading and `model` the one a new session starts

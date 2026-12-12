@@ -24,7 +24,7 @@ import { pluginRootDir, type NativePluginFetchResponse } from './manifest'
 const tempDirs: string[] = []
 
 async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'kettu-native-host-'))
+  const dir = await mkdtemp(join(tmpdir(), 'tutti-native-host-'))
   tempDirs.push(dir)
   return dir
 }

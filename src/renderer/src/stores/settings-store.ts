@@ -12,7 +12,7 @@ export const useSettingsStore = create<SettingsStore>()(() => ({
   settings: DEFAULT_SETTINGS,
   loaded: false,
   async update(patch) {
-    const settings = await window.kettu.settings.update(patch)
+    const settings = await window.tutti.settings.update(patch)
     useSettingsStore.setState({ settings })
   },
 }))

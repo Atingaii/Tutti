@@ -1,4 +1,4 @@
-// Usage in the host: writes Kettu's record, schedules the log scans while Usage on this
+// Usage in the host: writes Tutti's record, schedules the log scans while Usage on this
 // computer is on, picks the source each agent counts from, and answers the page.
 
 import { harnessOf } from '@shared/agents'
@@ -55,7 +55,7 @@ export interface UsageManagerDeps {
   realpath?: RealpathFn
   /** The agent's own resolved environment, once it is ready. */
   env(agentId: AgentId): Promise<Record<string, string | undefined>>
-  /** Whether a folder is one of Kettu's No project folders. */
+  /** Whether a folder is one of Tutti's No project folders. */
   isScratch(path: string): boolean
   /** The project a session's worktree belongs to, so its usage counts there; null for others. */
   worktreeProject?(path: string): string | null
@@ -232,7 +232,7 @@ export class UsageManager {
     this.deps.changed()
   }
 
-  /** Adds Kettu's rows for a turn; a failure is logged and the turn goes on. */
+  /** Adds Tutti's rows for a turn; a failure is logged and the turn goes on. */
   record(rows: UsageRow[]): void {
     if (rows.length === 0 || !this.deps.store) return
     this.deps.store
@@ -262,7 +262,7 @@ export class UsageManager {
   }
 
   /**
-   * Returns Kettu-recorded per-turn usage breakdowns for a session, keyed by `turnEntryId`.
+   * Returns Tutti-recorded per-turn usage breakdowns for a session, keyed by `turnEntryId`.
    * Resolves to an empty map when the usage database is unavailable or fails.
    */
   async sessionTurnUsage(
@@ -552,7 +552,7 @@ export class UsageManager {
 
   private countsLogs(agentId: AgentId): boolean {
     if (!this.fromComputer) return false
-    // Deduplicated instances follow their folder owner so Kettu turns are not double-counted.
+    // Deduplicated instances follow their folder owner so Tutti turns are not double-counted.
     const owner = this.sharedWith.get(agentId)
     if (owner) return this.countsLogs(owner)
 

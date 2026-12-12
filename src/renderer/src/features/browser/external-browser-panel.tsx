@@ -153,7 +153,7 @@ export function ExternalBrowserPanel({
   const [loadingTabs, setLoadingTabs] = useState(false)
 
   const syncExternal = useCallback(async () => {
-    const next = await window.kettu.browser.externalSessionState(sessionId)
+    const next = await window.tutti.browser.externalSessionState(sessionId)
     useBrowserStore.getState().receiveExternal(next)
   }, [sessionId])
 
@@ -161,9 +161,9 @@ export function ExternalBrowserPanel({
     setConnecting(true)
     try {
       if (state.engine === 'extension') {
-        await window.kettu.browser.externalRegisterHost()
+        await window.tutti.browser.externalRegisterHost()
       } else {
-        await window.kettu.browser.externalTest()
+        await window.tutti.browser.externalTest()
       }
       await syncExternal()
     } finally {
@@ -174,7 +174,7 @@ export function ExternalBrowserPanel({
   const loadShareableTabs = async (): Promise<void> => {
     setLoadingTabs(true)
     try {
-      setChromeTabs(await window.kettu.browser.externalChromeTabs(sessionId))
+      setChromeTabs(await window.tutti.browser.externalChromeTabs(sessionId))
     } catch {
       setChromeTabs([])
     } finally {
@@ -183,22 +183,22 @@ export function ExternalBrowserPanel({
   }
 
   const shareTab = async (targetId: string): Promise<void> => {
-    const next = await window.kettu.browser.externalShareTab(sessionId, targetId)
+    const next = await window.tutti.browser.externalShareTab(sessionId, targetId)
     useBrowserStore.getState().receiveExternal(next)
   }
 
   const revokeTab = async (targetId: string): Promise<void> => {
-    const next = await window.kettu.browser.externalRevokeTab(sessionId, targetId)
+    const next = await window.tutti.browser.externalRevokeTab(sessionId, targetId)
     useBrowserStore.getState().receiveExternal(next)
   }
 
   const closeTab = async (targetId: string): Promise<void> => {
-    const next = await window.kettu.browser.externalCloseTab(sessionId, targetId)
+    const next = await window.tutti.browser.externalCloseTab(sessionId, targetId)
     useBrowserStore.getState().receiveExternal(next)
   }
 
   const focusTab = (targetId: string): void => {
-    void window.kettu.browser.externalFocusTab(targetId).catch(() => {})
+    void window.tutti.browser.externalFocusTab(targetId).catch(() => {})
   }
 
   const ownedTabs = state.tabs.filter((tab) => tab.owner === 'agent')
@@ -355,7 +355,7 @@ export function ExternalBrowserPanel({
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() => void window.kettu.browser.takeOver(sessionId)}
+                onClick={() => void window.tutti.browser.takeOver(sessionId)}
               >
                 <PaneIcon icon={Cursor02Icon} size={14} />
                 {t('external.takeOver')}
@@ -383,7 +383,7 @@ export function ExternalBrowserPanel({
               <Button
                 variant="default"
                 size="sm"
-                onClick={() => void window.kettu.browser.handBack(sessionId)}
+                onClick={() => void window.tutti.browser.handBack(sessionId)}
               >
                 <PaneIcon icon={ArrowTurnBackwardIcon} size={14} />
                 {t('external.handBack')}
@@ -418,14 +418,14 @@ export function ExternalBrowserPanel({
               <Button
                 variant="default"
                 size="sm"
-                onClick={() => void window.kettu.browser.answerAsk(sessionId, 'done')}
+                onClick={() => void window.tutti.browser.answerAsk(sessionId, 'done')}
               >
                 {t('external.done')}
               </Button>
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => void window.kettu.browser.answerAsk(sessionId, 'skipped')}
+                onClick={() => void window.tutti.browser.answerAsk(sessionId, 'skipped')}
               >
                 {t('external.skip')}
               </Button>

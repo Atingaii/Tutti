@@ -1,7 +1,7 @@
 // Writes the harness versions a release bundles, src/agent-host/harness-versions.json: the ACP
-// Registry's listing cut to what Kettu reads of it, each agent's version and distribution, beside
-// `kettu`, the versions Kettu keeps itself for the harnesses the Registry does not list as Kettu
-// installs them, which this tool leaves as they are, and `manifest`, Kettu's signed harness
+// Registry's listing cut to what Tutti reads of it, each agent's version and distribution, beside
+// `kettu`, the versions Tutti keeps itself for the harnesses the Registry does not list as Tutti
+// installs them, which this tool leaves as they are, and `manifest`, Tutti's signed harness
 // compatibility manifest as the download service sends it, checked with the app's own keys. The
 // Release workflow runs it before the build, so every release starts new installs on the day's
 // versions; run it again when a harness is added. A failed fetch keeps the committed part and
@@ -27,7 +27,7 @@ function pick(value, keys) {
 }
 
 /**
- * One agent as Kettu reads it: its id, version and the packages or archives it ships as. The
+ * One agent as Tutti reads it: its id, version and the packages or archives it ships as. The
  * Registry's own arguments and variables are left out, since each harness's launch has its own.
  *
  * @param {Record<string, any>} agent
@@ -53,7 +53,7 @@ export function cutAgent(agent) {
 }
 
 /**
- * The bundled file from the Registry's listing, the versions Kettu keeps itself and the signed
+ * The bundled file from the Registry's listing, the versions Tutti keeps itself and the signed
  * manifest, when there is one.
  *
  * @param {{ agents: unknown[] }} listing

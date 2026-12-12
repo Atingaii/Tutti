@@ -179,7 +179,7 @@ describe('validateLocalUploadFiles', () => {
   })
 
   it('validates existing files (including Chinese & spaces), resolves symlinks via realpath, and deduplicates', async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), 'kettu-upload-'))
+    const dir = await mkdtemp(path.join(tmpdir(), 'tutti-upload-'))
     dirs.push(dir)
     const docPath = path.join(dir, '测试 报告 2026.docx')
     await writeFile(docPath, Buffer.from('PK\x03\x04hello-docx'))
@@ -198,7 +198,7 @@ describe('validateLocalUploadFiles', () => {
   })
 
   it('rejects missing files, directories, unreadable files, control chars, and device paths', async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), 'kettu-upload-err-'))
+    const dir = await mkdtemp(path.join(tmpdir(), 'tutti-upload-err-'))
     dirs.push(dir)
 
     await expect(validateLocalUploadFiles([path.join(dir, 'missing.pdf')])).rejects.toMatchObject({
@@ -271,7 +271,7 @@ describe('BrowserTools + BrowserCdp browser_upload_file (built-in browser)', () 
   })
 
   it('requires single-use approval then injects local files via DOM.setFileInputFiles by ref and hidden selector', async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), 'kettu-upload-cdp-'))
+    const dir = await mkdtemp(path.join(tmpdir(), 'tutti-upload-cdp-'))
     dirs.push(dir)
     const fileA = path.join(dir, '方案 文档.pdf')
     const fileB = path.join(dir, 'diagram.png')
@@ -395,7 +395,7 @@ describe('BrowserTools + BrowserCdp browser_upload_file (built-in browser)', () 
   })
 
   it('rejects non-multiple multi-file, non-file inputs, invalid selectors, missing elements, and cross-origin drift', async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), 'kettu-upload-guard-'))
+    const dir = await mkdtemp(path.join(tmpdir(), 'tutti-upload-guard-'))
     dirs.push(dir)
     const fileA = path.join(dir, 'a.txt')
     const fileB = path.join(dir, 'b.txt')

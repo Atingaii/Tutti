@@ -61,7 +61,7 @@ interface PagePreview {
 /**
  * The chip both kinds of file reference draw, like the thread's links: the file's icon and name
  * over one line, with an interactive scrollable hover preview on hover-capable desktops. A plain
- * click opens it in Kettu's Files pane, and a Mod-click (Cmd on macOS, Ctrl elsewhere) opens a
+ * click opens it in Tutti's Files pane, and a Mod-click (Cmd on macOS, Ctrl elsewhere) opens a
  * local file with the system's default app. A right click offers to open with the default app and
  * show the file in the file manager, which only this computer's files can do, and to copy its path.
  * An HTML file's page can be previewed too: from a small button over the text after the chip while

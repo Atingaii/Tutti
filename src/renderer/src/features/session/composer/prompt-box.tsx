@@ -52,7 +52,7 @@ import {
 } from '@renderer/stores/project-repos'
 import { useProjectsStore } from '@renderer/stores/projects'
 import { useSessionsStore } from '@renderer/stores/sessions'
-import { loadKettuCommands } from '@renderer/stores/kettu-commands'
+import { loadKettuCommands } from '@renderer/stores/tutti-commands'
 import { useOverlayPresence } from '@renderer/stores/overlays'
 import { useWebHostStore } from '@renderer/stores/web-host'
 import { TextDialog, type TextDialogTarget } from '../attachments/text-dialog'
@@ -1115,7 +1115,7 @@ export function PromptBox({
 
   return (
     <>
-      <div ref={group} className="kettu-prompt" data-disabled={disabled || undefined}>
+      <div ref={group} className="tutti-prompt" data-disabled={disabled || undefined}>
         <ResizeGrip editor={editor} />
         {top}
         <DelegateRecipientChip
@@ -1613,7 +1613,7 @@ export function PromptBox({
 
 /**
  * A slash command's row: its name as the box draws it, what it does in the next column, and where
- * it comes from at the row's end: its plugin, Yours, Kettu, or the agent's mark for the agent's own.
+ * it comes from at the row's end: its plugin, Yours, Tutti, or the agent's mark for the agent's own.
  */
 function SlashItem({
   id,

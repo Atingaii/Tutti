@@ -51,7 +51,7 @@ export interface BotDelivery {
   /** The user asked it to stop before merging. */
   held?: true
   choice?: BotDeliveryChoice
-  /** When Kettu removed its worktree, after a merge or a discard. */
+  /** When Tutti removed its worktree, after a merge or a discard. */
   cleanedAt?: number
   /** The work left no change in its worktree, so there is nothing to deliver. */
   empty?: true

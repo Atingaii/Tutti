@@ -1,6 +1,6 @@
 // A workflow's page: what it is for, its flow, each step with who does it, what it lets agents do,
 // and its file; the approval for one the user has not approved, or that changed since, and Update
-// for one from the Kettu Marketplace whose listing has a newer version.
+// for one from the Tutti Marketplace whose listing has a newer version.
 
 import { useEffect, useState, type ReactNode } from 'react'
 import {
@@ -70,7 +70,7 @@ import { ExternalLink, ListingFrame, ListingSkeleton } from './parts'
 import { PublishFolderDialog } from './publish-dialogs'
 import type { FolderChoice } from './published-hooks'
 import { ReportDialog } from './report-dialog'
-import { KettuMark, KindTag } from './rows'
+import { TuttiMark, KindTag } from './rows'
 import {
   awaitsApproval,
   backArrowsOf,
@@ -173,7 +173,7 @@ export function WorkflowListing({
             {kettu ? (
               <>
                 {kettu}
-                <KettuMark />
+                <TuttiMark />
                 <span className="k-mkt-head__trust">{t('listing.official')}</span>
               </>
             ) : listed ? (
@@ -1479,7 +1479,7 @@ function Side({ entry, workflow }: { entry: WireWorkflowEntry; workflow: Workflo
           {kettu ? (
             <>
               {kettu}
-              <KettuMark />
+              <TuttiMark />
             </>
           ) : origin?.kind === 'community' ? (
             origin.handle

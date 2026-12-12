@@ -165,17 +165,17 @@ export function ActivityView() {
       data-sidebar-activity-view=""
       className="ui-as-side__group kettu-activity-view"
     >
-      <div className="ui-as-side__label kettu-activity-head">
-        <span className="kettu-activity-head__title">
+      <div className="ui-as-side__label tutti-activity-head">
+        <span className="tutti-activity-head__title">
           <span>{t('activity.title')}</span>
           {items.length > 0 && <span className="tabular-nums">{items.length}</span>}
         </span>
       </div>
 
       {items.length === 0 ? (
-        <div className="kettu-activity-empty" data-activity-empty="">
-          <p className="kettu-activity-empty__title">{t('activity.emptyTitle')}</p>
-          <p className="kettu-activity-empty__body">{t('activity.emptyBody')}</p>
+        <div className="tutti-activity-empty" data-activity-empty="">
+          <p className="tutti-activity-empty__title">{t('activity.emptyTitle')}</p>
+          <p className="tutti-activity-empty__body">{t('activity.emptyBody')}</p>
         </div>
       ) : (
         <div className="flex flex-col gap-2">
@@ -203,7 +203,7 @@ export function ActivityView() {
                     type="button"
                     data-activity-dismiss-all=""
                     onClick={handleDismissAllInterrupted}
-                    className="kettu-activity-section__action"
+                    className="tutti-activity-section__action"
                   >
                     {t('activity.dismissAll')}
                   </button>
@@ -236,7 +236,7 @@ export function ActivityView() {
                   type="button"
                   data-activity-mark-all-read=""
                   onClick={handleMarkAllRead}
-                  className="kettu-activity-section__action"
+                  className="tutti-activity-section__action"
                 >
                   {t('activity.markAllRead')}
                 </button>
@@ -275,10 +275,10 @@ function ActivitySection({
       role="group"
       aria-label={label}
       data-activity-section={section}
-      className="kettu-activity-section"
+      className="tutti-activity-section"
     >
-      <div className="kettu-activity-section__label">
-        <span className="kettu-activity-section__heading">
+      <div className="tutti-activity-section__label">
+        <span className="tutti-activity-section__heading">
           <span>{label}</span>
           <span className="tabular-nums">{items.length}</span>
         </span>
@@ -539,7 +539,7 @@ function InterruptedRowActions({ summary }: { summary: SessionSummary }) {
 
   return (
     <div
-      className="kettu-activity-interrupted-actions"
+      className="tutti-activity-interrupted-actions"
       data-activity-interrupted-actions={summary.id}
     >
       <div className="flex items-center gap-1.5">
@@ -549,7 +549,7 @@ function InterruptedRowActions({ summary }: { summary: SessionSummary }) {
             disabled={busy}
             data-activity-continue={summary.id}
             onClick={handleContinue}
-            className="kettu-activity-interrupted-actions__btn kettu-activity-interrupted-actions__btn--primary"
+            className="tutti-activity-interrupted-actions__btn tutti-activity-interrupted-actions__btn--primary"
           >
             {resuming && <TurnDots phase="thinking" />}
             <span>{t(resuming ? 'activity.continuing' : 'activity.continue')}</span>
@@ -560,7 +560,7 @@ function InterruptedRowActions({ summary }: { summary: SessionSummary }) {
           disabled={busy}
           data-activity-dismiss={summary.id}
           onClick={handleDismiss}
-          className="kettu-activity-interrupted-actions__btn"
+          className="tutti-activity-interrupted-actions__btn"
         >
           {t('activity.dismiss')}
         </button>

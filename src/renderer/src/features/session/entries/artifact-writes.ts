@@ -1,4 +1,4 @@
-// The calls of Kettu's tools that write an artifact, whose cards stand for them in the thread, and
+// The calls of Tutti's tools that write an artifact, whose cards stand for them in the thread, and
 // which of an artifact's cards stands for it as it is now.
 
 import { KETTU_SERVER, mcpCallOf } from '@shared/mcp-call'
@@ -12,7 +12,7 @@ const WRITE_TOOLS: ReadonlySet<string> = new Set([
   'restore_artifact_version',
 ])
 
-/** The Kettu tool a call runs, by its title; a bare name is Kettu's too, as some agents write it. */
+/** The Tutti tool a call runs, by its title; a bare name is Tutti's too, as some agents write it. */
 function kettuToolOf(entry: Pick<ToolEntry, 'title'>): string | null {
   const call = mcpCallOf(entry.title)
   if (call) return call.server === KETTU_SERVER && call.direct ? call.tool : null

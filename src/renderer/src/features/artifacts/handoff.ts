@@ -55,7 +55,7 @@ async function pageWithNotes(
   notes: readonly CanvasNote[],
   pages: readonly CanvasPage[],
 ): Promise<string | null> {
-  const image = await window.kettu.artifacts.pageImage(
+  const image = await window.tutti.artifacts.pageImage(
     artifactRefOf(artifactId),
     version,
     { group: 0, index: 1, file: page.file },

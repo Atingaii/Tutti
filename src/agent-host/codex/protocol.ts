@@ -1,5 +1,5 @@
-// The part of `codex app-server`'s JSON-RPC protocol Kettu uses, as Codex 0.166.0 defines it. Only
-// the fields Kettu reads or sends are typed; the server sends many more, which nothing here reads,
+// The part of `codex app-server`'s JSON-RPC protocol Tutti uses, as Codex 0.166.0 defines it. Only
+// the fields Tutti reads or sends are typed; the server sends many more, which nothing here reads,
 // so a newer Codex that adds fields keeps working.
 // Adapted from the TypeScript types `codex app-server generate-ts` writes for Codex 0.166.0
 // (Apache-2.0, Copyright OpenAI):

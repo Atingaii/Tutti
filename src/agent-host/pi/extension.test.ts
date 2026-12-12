@@ -1,4 +1,4 @@
-// Kettu's extension for Pi: where a session's tokens go, which of Kettu's tools Pi declares, and
+// Tutti's extension for Pi: where a session's tokens go, which of Tutti's tools Pi declares, and
 // the model scope it passes on.
 
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -43,7 +43,7 @@ afterEach(async () => {
 })
 
 async function written() {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-pi-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-pi-'))
   dirs.push(dir)
   const file = await piExtension(dir)
   // A query string makes each test load the module afresh.
@@ -60,7 +60,7 @@ const KETTU: McpServer = {
 }
 
 describe("the servers a session hands Pi's extension", () => {
-  it('declares the plan, memory and artifact tools of Kettu, and defers the rest', () => {
+  it('declares the plan, memory and artifact tools of Tutti, and defers the rest', () => {
     const [server] = piServers([KETTU])
     expect(server).toEqual({
       name: 'kettu',
@@ -106,7 +106,7 @@ describe("the servers a session hands Pi's extension", () => {
   })
 })
 
-describe("Kettu's extension for Pi", () => {
+describe("Tutti's extension for Pi", () => {
   it('registers the servers, and takes them out of the environment', async () => {
     const servers = piServers([KETTU])
     process.env.KETTU_MCP_SERVERS = JSON.stringify(servers)
@@ -242,7 +242,7 @@ describe("Kettu's extension for Pi", () => {
     ])
   })
 
-  it('auto-allows only Kettu HTTP autoAllow tools and tool_search, never third-party servers', () => {
+  it('auto-allows only Tutti HTTP autoAllow tools and tool_search, never third-party servers', () => {
     const allowed = piAutoAllowTools([
       {
         ...KETTU,
@@ -301,7 +301,7 @@ describe("Kettu's extension for Pi", () => {
       },
     }
 
-    // Top-level auto-allowed Kettu MCP tool and tool_search pass without prompting.
+    // Top-level auto-allowed Tutti MCP tool and tool_search pass without prompting.
     expect(
       await toolHandlers[0]!(
         { toolCallId: 'c1', toolName: 'mcp__kettu__report_step', input: {} },
@@ -329,7 +329,7 @@ describe("Kettu's extension for Pi", () => {
     )
     expect(nestedBlocked).toEqual({
       block: true,
-      reason: 'Tool call denied by Kettu permission policy',
+      reason: 'Tool call denied by Tutti permission policy',
     })
     expect(confirms).toHaveLength(1)
     expect(confirms[0]![0]).toBe(PERMISSION_TITLE)
@@ -354,13 +354,13 @@ describe("Kettu's extension for Pi", () => {
         { toolCallId: 'c5', toolName: 'bash', input: { command: 'rm -rf /' } },
         ctx,
       ),
-    ).toEqual({ block: true, reason: 'Tool call denied by Kettu permission policy' })
+    ).toEqual({ block: true, reason: 'Tool call denied by Tutti permission policy' })
 
     // Confirm error fails closed.
     nextDecision = new Error('disconnected')
     expect(
       await toolHandlers[0]!({ toolCallId: 'c6', toolName: 'write', input: { path: 'x' } }, ctx),
-    ).toEqual({ block: true, reason: 'Tool call denied by Kettu permission policy' })
+    ).toEqual({ block: true, reason: 'Tool call denied by Tutti permission policy' })
 
     // Missing UI fails closed.
     expect(
@@ -368,7 +368,7 @@ describe("Kettu's extension for Pi", () => {
         { toolCallId: 'c7', toolName: 'read', input: { path: 'a.ts' } },
         { hasUI: false },
       ),
-    ).toEqual({ block: true, reason: 'Tool call blocked: Kettu permission gate is unavailable' })
+    ).toEqual({ block: true, reason: 'Tool call blocked: Tutti permission gate is unavailable' })
 
     // Reloading the extension in the same process keeps the gate active from globalThis.
     extension(pi)
@@ -376,7 +376,7 @@ describe("Kettu's extension for Pi", () => {
     nextDecision = false
     expect(
       await toolHandlers[1]!({ toolCallId: 'c8', toolName: 'bash', input: { command: 'ls' } }, ctx),
-    ).toEqual({ block: true, reason: 'Tool call denied by Kettu permission policy' })
+    ).toEqual({ block: true, reason: 'Tool call denied by Tutti permission policy' })
   })
 
   it('forwards project_trust override when configured and strips env var', async () => {

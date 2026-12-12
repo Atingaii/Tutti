@@ -1,4 +1,4 @@
-// A remark plugin for links to local paths, and to addresses Kettu does not open.
+// A remark plugin for links to local paths, and to addresses Tutti does not open.
 
 import { schemelessGitHubUrl } from '@shared/git'
 import { isBareFileWithLine } from '@shared/reply-file-link'

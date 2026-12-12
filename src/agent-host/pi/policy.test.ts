@@ -18,7 +18,7 @@ afterEach(async () => {
 })
 
 async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-pi-policy-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-pi-policy-'))
   tempDirsToClean.push(dir)
   return dir
 }
@@ -291,7 +291,7 @@ describe('evaluatePiPermission', () => {
     ).toEqual({ action: 'allow', source: 'full_access' })
   })
 
-  it('auto-allows read-only access to installed user, Kettu-managed, and plugin skill directories in default and accept-edits modes', async () => {
+  it('auto-allows read-only access to installed user, Tutti-managed, and plugin skill directories in default and accept-edits modes', async () => {
     const skillRoots = [
       '/data/kettu/marketplace/kettu-skills/set-abc',
       '/data/kettu/marketplace/skills/pdf-1234567890ab',
@@ -325,7 +325,7 @@ describe('evaluatePiPermission', () => {
         ),
       ).toEqual({ action: 'allow', source: 'auto' })
 
-      // Kettu built-in, Marketplace, and plugin skills handed via `skillRoots`.
+      // Tutti built-in, Marketplace, and plugin skills handed via `skillRoots`.
       expect(
         await evaluate(
           'read',
@@ -539,7 +539,7 @@ describe('evaluatePiPermission', () => {
       writeFile(path.join(piAgent, 'auth.json'), '{"token":"secret"}\n'),
       writeFile(path.join(sshDir, 'id_rsa'), 'PRIVATE KEY\n'),
     ])
-    // Legitimate symlinked skill root and Kettu terminal-synced skill link (points into managedRoot).
+    // Legitimate symlinked skill root and Tutti terminal-synced skill link (points into managedRoot).
     await symlink(realExternalSkills, linkedSkillRoot)
     await symlink(path.join(managedRoot, 'demo'), path.join(piSkills, 'synced-demo'))
     // Malicious symlink escapes inside skill directories.

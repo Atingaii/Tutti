@@ -1,9 +1,9 @@
-// The Marketplace: the MCP servers its catalog lists, and the ones Kettu keeps on the host and hands
+// The Marketplace: the MCP servers its catalog lists, and the ones Tutti keeps on the host and hands
 // to agents when their sessions start. Keys never travel in these shapes; clients only learn that one
 // is set.
 
 import type { AgentId } from './agents'
-import type { KettuBuiltinGroup } from './kettu-builtin'
+import type { TuttiBuiltinGroup } from './tutti-builtin'
 import type { McpConfigSource } from './mcp-discovery'
 import type { McpProjects } from './mcp-insight'
 export { mcpFingerprint } from './mcp-fingerprint'
@@ -35,7 +35,7 @@ export type McpSpec =
       transport: 'streamable-http' | 'sse'
       url: string
       headers: McpValue[]
-      // Signs in with OAuth: Kettu keeps the tokens and agents reach the server through its proxy.
+      // Signs in with OAuth: Tutti keeps the tokens and agents reach the server through its proxy.
       oauth?: McpOAuth
     }
   | {
@@ -47,14 +47,14 @@ export type McpSpec =
       runtime?: 'node'
     }
 
-/** How Kettu signs in to a remote server with OAuth. */
+/** How Tutti signs in to a remote server with OAuth. */
 export interface McpOAuth {
-  // The device flow of an app Kettu registered with the service, for one that registers no
+  // The device flow of an app Tutti registered with the service, for one that registers no
   // clients (GitHub); otherwise the browser flow with dynamic client registration.
   flow: 'browser' | 'device'
 }
 
-/** Where a server Kettu keeps stands with its sign-in, by server id. */
+/** Where a server Tutti keeps stands with its sign-in, by server id. */
 export type MarketConnection =
   | { state: 'connected'; account: string | null }
   | { state: 'disconnected' } // never connected, or disconnected by the user
@@ -81,12 +81,12 @@ export type ConnectStart =
   // The server answered without a sign-in: it is connected already, and agents reach it directly.
   | { loginId: string; kind: 'open' }
 
-/** A server Kettu keeps, stored in the host settings' `marketplace.mcp`. */
+/** A server Tutti keeps, stored in the host settings' `marketplace.mcp`. */
 export interface MarketServer {
   id: string // the registry's name, such as io.github.github/github-mcp-server, or manual:<uuid>
-  name: string // what agents call it: lowercase letters, digits, - and _, unique among Kettu's
+  name: string // what agents call it: lowercase letters, digits, - and _, unique among Tutti's
   title: string
-  // kettu: the Kettu Marketplace, by id kettu:<listing>; plugin: a plugin's, by id
+  // kettu: the Tutti Marketplace, by id kettu:<listing>; plugin: a plugin's, by id
   // plugin:<plugin>:<name>, removed with it
   source: 'registry' | 'manual' | 'kettu' | 'plugin'
   version: string | null // the registry's or the listing's version; null when added by hand
@@ -95,7 +95,7 @@ export interface MarketServer {
   importedFrom?: McpConfigSource[]
   importedWith?: McpConfigSource
   on: boolean
-  // How Kettu runs it; absent means each default of McpRun.
+  // How Tutti runs it; absent means each default of McpRun.
   run?: McpRun
   // Tools the router leaves out of its lists and refuses, for every agent, by name.
   toolsOff?: string[]
@@ -106,9 +106,9 @@ export interface MarketServer {
 }
 
 /**
- * How Kettu runs a server for sessions. `mode` is where a command's process is shared: one per
+ * How Tutti runs a server for sessions. `mode` is where a command's process is shared: one per
  * session (the default), one per folder, one for every session, or none, handing the server to
- * each agent to run as it did before Kettu ran servers. A remote server only takes `startSeconds`;
+ * each agent to run as it did before Tutti ran servers. A remote server only takes `startSeconds`;
  * the rest are for commands.
  */
 export interface McpRun {
@@ -138,7 +138,7 @@ export function runOf(
   }
 }
 
-/** One server in the catalog, with the spec Kettu would install: its remote first, else a package. */
+/** One server in the catalog, with the spec Tutti would install: its remote first, else a package. */
 export interface CatalogServer {
   id: string // the registry's name
   title: string
@@ -215,7 +215,7 @@ export const MARKET_NAME = /^[a-z0-9][a-z0-9_-]{0,47}$/
 
 /**
  * The name agents call a registry server by: the last part of its registry name, without the
- * words every server has, made unique among Kettu's and never `kettu`, Kettu's own server's.
+ * words every server has, made unique among Tutti's and never `kettu`, Tutti's own server's.
  */
 export function serverName(id: string, kept: readonly MarketServer[]): string {
   const last = id.split('/').pop() ?? id
@@ -230,7 +230,7 @@ export function serverName(id: string, kept: readonly MarketServer[]): string {
   return uniqueName(MARKET_NAME.test(base) ? base : 'server', kept)
 }
 
-/** `base`, or `base-2`, `base-3`… when another server Kettu keeps or Kettu itself has it. */
+/** `base`, or `base-2`, `base-3`… when another server Tutti keeps or Tutti itself has it. */
 function uniqueName(base: string, kept: readonly MarketServer[]): string {
   const taken = new Set(kept.map((s) => s.name))
   taken.add('kettu')
@@ -241,7 +241,7 @@ function uniqueName(base: string, kept: readonly MarketServer[]): string {
   }
 }
 
-/** A skill Kettu keeps, stored in the host settings' `marketplace.skills`; its files live on the host. */
+/** A skill Tutti keeps, stored in the host settings' `marketplace.skills`; its files live on the host. */
 export interface MarketSkill {
   // <owner>/<repo>:<name> from the catalog, github:<owner>/<repo>/<path>, local:<uuid>,
   // kettu:<listing>, or plugin:<plugin>:<name> for a plugin's, removed with it
@@ -290,7 +290,7 @@ export interface CatalogSkill {
   path: string // the skill's folder in the repository
   version: string | null // the commit the catalog was read at
   // Its SKILL.md's own words, an SPDX id read from a license file, or the name of a file that
-  // holds terms Kettu does not know; null when nothing says. Absent from older hosts.
+  // holds terms Tutti does not know; null when nothing says. Absent from older hosts.
   license?: string | null
   allowedTools?: string[] // its `allowed-tools`, used without asking; absent from older hosts
 }
@@ -341,7 +341,7 @@ export type SkillSource =
   | { kind: 'catalog'; id: string }
   | { kind: 'github'; url: string } // a repository or one folder in it, on github.com
   | { kind: 'local'; path: string } // a folder on the host with a SKILL.md
-  | { kind: 'kettu'; id: string } // a listing of the Kettu Marketplace, at its current version
+  | { kind: 'kettu'; id: string } // a listing of the Tutti Marketplace, at its current version
 
 /** A skill an agent has of its own, read only. */
 export interface AgentOwnSkill {
@@ -353,14 +353,14 @@ export interface AgentOwnSkill {
   plugin: string | null // the plugin it came with, by id
 }
 
-/** A skill Kettu ships, handed to every agent that reaches Kettu's own server; never removed. */
+/** A skill Tutti ships, handed to every agent that reaches Tutti's own server; never removed. */
 export interface BuiltinSkill {
   name: string
   description: string
   /** 是否实际生效（缺省视为 true）；用户单关或所属内置 MCP 能力组关闭时均为 false。 */
   enabled?: boolean
-  /** 所属的 Kettu 内置 MCP 能力组，用于界面联动跳转与提示。 */
-  group?: KettuBuiltinGroup
+  /** 所属的 Tutti 内置 MCP 能力组，用于界面联动跳转与提示。 */
+  group?: TuttiBuiltinGroup
   /** 是否因所属内置 MCP 能力组已关闭而联动停用。 */
   disabledByGroup?: boolean
 }
@@ -403,7 +403,7 @@ export interface LocalSkillPreview {
 /** 导入外部 Agent 技能遇到同名时的处理策略。 */
 export type ExternalSkillConflictStrategy = 'check' | 'replace' | 'rename'
 
-/** 一键导入外部目录技能到 Kettu 托管库的结果。 */
+/** 一键导入外部目录技能到 Tutti 托管库的结果。 */
 export type ExternalSkillImportResult =
   | {
       status: 'imported'
@@ -442,13 +442,13 @@ export interface SkillUpdatesResult {
   updates: Record<string, SkillUpdateInfo>
 }
 
-/** Kettu 内置技能的完整元数据与内容。 */
+/** Tutti 内置技能的完整元数据与内容。 */
 export interface BuiltinSkillInfo {
   name: string
   description: string
   enabled: boolean
-  /** 所属的 Kettu 内置 MCP 能力组。 */
-  group?: KettuBuiltinGroup
+  /** 所属的 Tutti 内置 MCP 能力组。 */
+  group?: TuttiBuiltinGroup
   /** 是否因所属内置 MCP 能力组已关闭而联动停用。 */
   disabledByGroup?: boolean
   skillMd: string
@@ -495,10 +495,10 @@ export interface MarketSkills {
   error: string | null // the repositories that could not be read and why; theirs come from the cache
   stale?: boolean // as MarketCatalog's
   repositories?: SkillRepository[] // in the catalog's order; absent from older hosts
-  builtIn?: BuiltinSkill[] // Kettu's own, for the features that are on; absent from older hosts
+  builtIn?: BuiltinSkill[] // Tutti's own, for the features that are on; absent from older hosts
 }
 
-/** The harnesses with plugins of their own, which Kettu only lists. */
+/** The harnesses with plugins of their own, which Tutti only lists. */
 export type PluginHarness = 'claude-code' | 'codex'
 export type PluginScope = 'user' | 'project' | 'local'
 

@@ -61,7 +61,7 @@ const testLogger = createLogger('sync-test')
 let root: string
 
 beforeEach(async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), 'kettu-sync-e2e-'))
+  root = await mkdtemp(path.join(os.tmpdir(), 'tutti-sync-e2e-'))
 })
 
 afterEach(async () => {
@@ -839,7 +839,7 @@ describe('DesktopLocalSyncAdapter + ConfigSyncService 全部 11 域端到端测�
       deviceName: 'Alice Mac',
       vault,
       marketPackages: packages,
-      projects: [{ path: '/Users/alice/Kettu', name: 'Kettu', missing: false, lastOpenedAt: 1000 }],
+      projects: [{ path: '/Users/alice/Kettu', name: 'Tutti', missing: false, lastOpenedAt: 1000 }],
     })
     const devB = await createDesktopDevice({
       deviceId: 'device-b',
@@ -847,7 +847,7 @@ describe('DesktopLocalSyncAdapter + ConfigSyncService 全部 11 域端到端测�
       vault,
       marketPackages: packages,
       projects: [
-        { path: '/Users/bob/work/Kettu', name: 'Kettu', missing: false, lastOpenedAt: 2000 },
+        { path: '/Users/bob/work/Kettu', name: 'Tutti', missing: false, lastOpenedAt: 2000 },
       ],
     })
 

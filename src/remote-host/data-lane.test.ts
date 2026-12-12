@@ -86,7 +86,7 @@ async function setupPair(
     clientAccount?: string
   } = {},
 ) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-datalane-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-datalane-'))
   const logs: string[] = []
   const log = (level: string, message: string) => logs.push(`${level}: ${message}`)
 
@@ -638,7 +638,7 @@ describe('Data Lane 选路优先级、bulk 节点优先、drain 切路与无 bul
     directReachable?: boolean
     directHeadStartMs?: number
   }) {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-datalane-relay-'))
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-datalane-relay-'))
     const log = () => {}
     const hostDir = path.join(dir, 'host')
     const clientDir = path.join(dir, 'client')
@@ -1054,7 +1054,7 @@ describe('Data Lane 跨版本不支持 lane.open 快失败与脱敏诊断日志'
       name: 'PortRequestError',
       code: 'unsupported',
       message: expect.stringMatching(
-        /Unsupported data lane service "future-transfer".*update Kettu/i,
+        /Unsupported data lane service "future-transfer".*update Tutti/i,
       ),
     })
 
@@ -1068,7 +1068,7 @@ describe('Data Lane 跨版本不支持 lane.open 快失败与脱敏诊断日志'
           error: {
             code: 'unsupported',
             message:
-              'Unsupported data lane service "future-transfer". Please update Kettu on both client and host.',
+              'Unsupported data lane service "future-transfer". Please update Tutti on both client and host.',
           },
         },
       },
@@ -1123,7 +1123,7 @@ describe('Data Lane 跨版本不支持 lane.open 快失败与脱敏诊断日志'
         ok: false,
         error: {
           code: 'unsupported',
-          message: 'Unsupported data lane service. Please update Kettu on both client and host.',
+          message: 'Unsupported data lane service. Please update Tutti on both client and host.',
         },
       },
     })

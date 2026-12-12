@@ -221,10 +221,10 @@ function BotsSectionHeader({
         if (event.key === 'ArrowRight' && !open) onToggle()
         else if (event.key === 'ArrowLeft' && open) onToggle()
       }}
-      className="ui-as-side__label kettu-host-label kettu-side-label"
+      className="ui-as-side__label tutti-host-label tutti-side-label"
     >
-      <span className="kettu-host-label__name">{label}</span>
-      <span className="kettu-side-label__arrow" aria-hidden>
+      <span className="tutti-host-label__name">{label}</span>
+      <span className="tutti-side-label__arrow" aria-hidden>
         <Glyph icon={ArrowRight01Icon} size={12} />
       </span>
       {showRunningBadge && (
@@ -232,14 +232,14 @@ function BotsSectionHeader({
           count={runningCount}
           label={runningLabel}
           tone="subtle"
-          className="kettu-bot-section-running"
+          className="tutti-bot-section-running"
         />
       )}
     </button>
   )
 
   return (
-    <div className="kettu-host-head kettu-bots-head" data-menu={sizeOpen || ctxOpen || undefined}>
+    <div className="tutti-host-head tutti-bots-head" data-menu={sizeOpen || ctxOpen || undefined}>
       {showSizeControl ? (
         <ContextMenu
           onOpenChange={(next) => {
@@ -274,7 +274,7 @@ function BotsSectionHeader({
                 tabIndex={-1}
                 aria-label={t('sidebar.menu.rowSize')}
                 title={t('sidebar.menu.rowSize')}
-                className="ui-as-chat-row__tool kettu-bot-size-tool"
+                className="ui-as-chat-row__tool tutti-bot-size-tool"
               />
             }
           >
@@ -290,7 +290,7 @@ function BotsSectionHeader({
           aria-label={t('sidebar.add')}
           title={t('sidebar.add')}
           onClick={() => openBotEditor(null, { hostId })}
-          className="ui-as-chat-row__tool kettu-add-project"
+          className="ui-as-chat-row__tool tutti-add-project"
         >
           <Glyph icon={Add01Icon} size={14} />
         </button>
@@ -379,11 +379,11 @@ export function HostBots({ hostId, away }: { hostId: string | null; away: boolea
         if (event.key === 'ArrowRight' && !section.open) toggleBotsGroup(hostId)
         else if (event.key === 'ArrowLeft' && section.open) toggleBotsGroup(hostId)
       }}
-      className="kettu-host-sub__btn kettu-side-label"
+      className="tutti-host-sub__btn tutti-side-label"
     >
-      <span className="kettu-host-sub__title">{section.title}</span>
-      <span className="kettu-host-sub__count tabular-nums">{section.count}</span>
-      <span className="kettu-side-label__arrow" aria-hidden>
+      <span className="tutti-host-sub__title">{section.title}</span>
+      <span className="tutti-host-sub__count tabular-nums">{section.count}</span>
+      <span className="tutti-side-label__arrow" aria-hidden>
         <Glyph icon={ArrowRight01Icon} size={11} />
       </span>
       {section.showRunningBadge && (
@@ -391,21 +391,21 @@ export function HostBots({ hostId, away }: { hostId: string | null; away: boolea
           count={runningCount}
           label={runningLabel}
           tone="subtle"
-          className="kettu-bot-section-running"
+          className="tutti-bot-section-running"
         />
       )}
     </button>
   ) : (
-    <div className="kettu-host-sub__btn kettu-host-sub__btn--static">
-      <span className="kettu-host-sub__title">{section.title}</span>
-      <span className="kettu-host-sub__empty">{t('sidebar.emptyInline')}</span>
+    <div className="tutti-host-sub__btn tutti-host-sub__btn--static">
+      <span className="tutti-host-sub__title">{section.title}</span>
+      <span className="tutti-host-sub__empty">{t('sidebar.emptyInline')}</span>
     </div>
   )
 
   return (
-    <div className="kettu-host-sub kettu-host-bots" role="group" aria-label={section.title}>
+    <div className="tutti-host-sub kettu-host-bots" role="group" aria-label={section.title}>
       <div
-        className="kettu-host-sub__head kettu-host-bots__head"
+        className="tutti-host-sub__head kettu-host-bots__head"
         data-menu={sizeOpen || ctxOpen || undefined}
       >
         {section.collapsible ? (
@@ -424,7 +424,7 @@ export function HostBots({ hostId, away }: { hostId: string | null; away: boolea
         ) : (
           headerLeft
         )}
-        <span className="kettu-host-sub__tools">
+        <span className="tutti-host-sub__tools">
           {section.collapsible && (
             <DropdownMenu
               open={sizeOpen}
@@ -443,7 +443,7 @@ export function HostBots({ hostId, away }: { hostId: string | null; away: boolea
                     tabIndex={-1}
                     aria-label={t('sidebar.menu.rowSize')}
                     title={t('sidebar.menu.rowSize')}
-                    className="ui-as-chat-row__tool kettu-bot-size-tool"
+                    className="ui-as-chat-row__tool tutti-bot-size-tool"
                   />
                 }
               >
@@ -462,7 +462,7 @@ export function HostBots({ hostId, away }: { hostId: string | null; away: boolea
                 aria-label={t('sidebar.add')}
                 title={t('sidebar.add')}
                 onClick={() => openBotEditor(null, { hostId })}
-                className="kettu-host-sub__new"
+                className="tutti-host-sub__new"
               >
                 <Glyph icon={Add01Icon} size={11.5} />
                 <span>{t('sidebar.newShort')}</span>
@@ -474,7 +474,7 @@ export function HostBots({ hostId, away }: { hostId: string | null; away: boolea
                 aria-label={t('sidebar.add')}
                 title={t('sidebar.add')}
                 onClick={() => openBotEditor(null, { hostId })}
-                className="ui-as-chat-row__tool kettu-host-sub__add"
+                className="ui-as-chat-row__tool tutti-host-sub__add"
               >
                 <Glyph icon={Add01Icon} size={13.5} />
               </button>
@@ -492,9 +492,9 @@ function BotList({ hostId, away }: { hostId: string | null; away: boolean }) {
   const density = useViewStore((s) => s.botDensity)
   const movable = !away && bots.length > 1
   return (
-    <div className="kettu-bot-list" data-density={density}>
+    <div className="tutti-bot-list" data-density={density}>
       <SortableList
-        className="kettu-bot-rows"
+        className="tutti-bot-rows"
         onMove={(from, to) => moveBot(hostId, bots, from, to)}
         onPress={(id) => openBot(id)}
       >
@@ -531,7 +531,7 @@ const BotRowTime = memo(function BotRowTime({
       ? shortAgo(lastActivityAt, now)
       : null
   if (!text) return null
-  return <span className="kettu-bot-row__time">{text}</span>
+  return <span className="tutti-bot-row__time">{text}</span>
 })
 
 /**
@@ -719,9 +719,9 @@ const BotRow = memo(function BotRow({
           toggleBotExpanded(bot.id)
         }
       }}
-      className="ui-as-side__item ui-as-chat-folder kettu-bot-row__item"
+      className="ui-as-side__item ui-as-chat-folder tutti-bot-row__item"
     >
-      <span className="kettu-bot-row__avatar-wrap">
+      <span className="tutti-bot-row__avatar-wrap">
         <BotAvatar
           avatar={bot.avatar}
           name={bot.name}
@@ -730,23 +730,23 @@ const BotRow = memo(function BotRow({
           status={liveState.effectiveStatus}
           surface="sidebar"
           className={cn(
-            'kettu-bot-card__avatar',
-            away && !bot.paused && 'kettu-bot-row__avatar--dim',
+            'tutti-bot-card__avatar',
+            away && !bot.paused && 'tutti-bot-row__avatar--dim',
           )}
         />
       </span>
-      <span className="kettu-bot-row__text">
-        <span className="kettu-bot-row__head">
-          <span className="ui-as-side__text kettu-bot-row__name">{bot.name}</span>
-          <span className="kettu-bot-row__agent" title={modelShort}>
+      <span className="tutti-bot-row__text">
+        <span className="tutti-bot-row__head">
+          <span className="ui-as-side__text tutti-bot-row__name">{bot.name}</span>
+          <span className="tutti-bot-row__agent" title={modelShort}>
             <AgentMark agent={bot.agentId} hostId={home} size={12} className="shrink-0" />
           </span>
           {isBotPrivate(bot) && (
-            <span className="kettu-bot-row__lock" title={t('bots:collab.privateMark')}>
+            <span className="tutti-bot-row__lock" title={t('bots:collab.privateMark')}>
               <Glyph icon={SquareLock01Icon} size={12} />
             </span>
           )}
-          <span className="kettu-bot-row__top-end">
+          <span className="tutti-bot-row__top-end">
             <BotRowTime away={away} running={status.running} lastActivityAt={lastActivityAt} />
             {showRowRunningBadge ? (
               <SidebarRunningPill
@@ -793,9 +793,9 @@ const BotRow = memo(function BotRow({
   )
 
   return (
-    <div className="kettu-bot-card-wrap">
+    <div className="tutti-bot-card-wrap">
       <div
-        className="ui-as-chat-folder-row kettu-bot-row"
+        className="ui-as-chat-folder-row tutti-bot-row"
         data-has-tools=""
         data-menu={moreOpen || menuOpen || undefined}
         data-away={away || undefined}
@@ -832,7 +832,7 @@ const BotRow = memo(function BotRow({
               event.stopPropagation()
               toggleBotExpanded(bot.id)
             }}
-            className="kettu-bot-row__expand"
+            className="tutti-bot-row__expand"
           >
             <span>{t('bots:sidebar.chatCount', { count: openChats.length })}</span>
             <Glyph icon={ArrowRight01Icon} size={11} />
@@ -939,8 +939,8 @@ function BotRowSub({
 
   if (away && homeName) {
     return (
-      <span className="kettu-bot-row__sub" data-unread={unread ? '' : undefined}>
-        <span className="kettu-bot-row__tag" data-tone="attention">
+      <span className="tutti-bot-row__sub" data-unread={unread ? '' : undefined}>
+        <span className="tutti-bot-row__tag" data-tone="attention">
           {t('sidebar.line.offline', { host: homeName })}
         </span>
       </span>
@@ -965,22 +965,22 @@ function BotRowSub({
                   }
                 : undefined
             }
-            className={cn('kettu-bot-row__tag', onOpenNeedsYou && 'cursor-pointer hover:underline')}
+            className={cn('tutti-bot-row__tag', onOpenNeedsYou && 'cursor-pointer hover:underline')}
             data-tone="attention"
           >
             {t('sidebar.line.needsYou')}
           </span>
-          {line.title && <span className="kettu-bot-row__summary">{line.title}</span>}
+          {line.title && <span className="tutti-bot-row__summary">{line.title}</span>}
         </>
       )
       break
     case 'failed':
       content = (
         <>
-          <span className="kettu-bot-row__tag" data-tone="danger">
+          <span className="tutti-bot-row__tag" data-tone="danger">
             {t('sidebar.line.failed')}
           </span>
-          <span className="kettu-bot-row__summary">{line.title}</span>
+          <span className="tutti-bot-row__summary">{line.title}</span>
         </>
       )
       break
@@ -997,12 +997,12 @@ function BotRowSub({
               .join(' · ')
       content = (
         <>
-          <span className="kettu-bot-row__tag" data-tone="strong">
+          <span className="tutti-bot-row__tag" data-tone="strong">
             {label}
           </span>
-          {line.title && <span className="kettu-bot-row__summary">{line.title}</span>}
+          {line.title && <span className="tutti-bot-row__summary">{line.title}</span>}
           {line.host && (
-            <span className="kettu-bot-row__host-chip">
+            <span className="tutti-bot-row__host-chip">
               {hostMark(line.host)}
               <span>{resolvedLineHostName}</span>
             </span>
@@ -1013,7 +1013,7 @@ function BotRowSub({
     }
     case 'waiting-host':
       content = (
-        <span className="kettu-bot-row__host-chip">
+        <span className="tutti-bot-row__host-chip">
           {hostMark(line.host)}
           <span>{t('sidebar.line.waitingFor', { host: resolvedLineHostName })}</span>
         </span>
@@ -1022,19 +1022,19 @@ function BotRowSub({
     case 'done':
       content = (
         <>
-          <span className="kettu-bot-row__tag" data-tone="strong">
+          <span className="tutti-bot-row__tag" data-tone="strong">
             {t('sidebar.line.done')}
           </span>
-          <span className="kettu-bot-row__summary">{line.title}</span>
+          <span className="tutti-bot-row__summary">{line.title}</span>
         </>
       )
       break
     case 'paused':
       content = (
         <>
-          <span className="kettu-bot-row__tag">{t('sidebar.line.paused')}</span>
+          <span className="tutti-bot-row__tag">{t('sidebar.line.paused')}</span>
           {line.finishing > 0 && (
-            <span className="kettu-bot-row__summary">
+            <span className="tutti-bot-row__summary">
               {t('sidebar.line.finishing', { count: line.finishing })}
             </span>
           )}
@@ -1044,22 +1044,22 @@ function BotRowSub({
     case 'idle':
       switch (idleSummary.kind) {
         case 'preview':
-          content = <span className="kettu-bot-row__summary">{idleSummary.text}</span>
+          content = <span className="tutti-bot-row__summary">{idleSummary.text}</span>
           break
         case 'role':
           content = (
             <>
-              <span className="kettu-bot-row__tag">{t('sidebar.line.roleTag')}</span>
-              <span className="kettu-bot-row__summary">{idleSummary.text}</span>
+              <span className="tutti-bot-row__tag">{t('sidebar.line.roleTag')}</span>
+              <span className="tutti-bot-row__summary">{idleSummary.text}</span>
             </>
           )
           break
         case 'private':
-          content = <span className="kettu-bot-row__summary">{t('sidebar.line.private')}</span>
+          content = <span className="tutti-bot-row__summary">{t('sidebar.line.private')}</span>
           break
         case 'empty':
           content = (
-            <span className="kettu-bot-row__summary">
+            <span className="tutti-bot-row__summary">
               {t('sidebar.line.emptyHint', { handle: idleSummary.handle })}
             </span>
           )
@@ -1069,7 +1069,7 @@ function BotRowSub({
   }
 
   return (
-    <span className="kettu-bot-row__sub" data-unread={unread ? '' : undefined}>
+    <span className="tutti-bot-row__sub" data-unread={unread ? '' : undefined}>
       {content}
     </span>
   )
@@ -1175,7 +1175,7 @@ function BotSubChats({
 
   return (
     <>
-      <div className="kettu-bot-subchats" role="group" aria-label={t('chats.strip')}>
+      <div className="tutti-bot-subchats" role="group" aria-label={t('chats.strip')}>
         {visible.map((chat) => {
           const summary = chat.sessionId ? chatSummaries[chat.sessionId] : undefined
           const title = titleOf(chat)
@@ -1223,9 +1223,9 @@ function BotSubChats({
             type="button"
             tabIndex={-1}
             onClick={() => openBot(bot.id)}
-            className="kettu-bot-subchat kettu-bot-subchat--more"
+            className="tutti-bot-subchat tutti-bot-subchat--more"
           >
-            <span className="kettu-bot-subchat__title">
+            <span className="tutti-bot-subchat__title">
               {t('sidebar.moreChats', { count: hiddenCount })}
             </span>
           </button>
@@ -1322,32 +1322,32 @@ function BotSubChatRow({
           setMoreOpen(true)
         }
       }}
-      className="kettu-bot-subchat"
+      className="tutti-bot-subchat"
     >
-      <span className="kettu-bot-subchat__icon" aria-hidden>
+      <span className="tutti-bot-subchat__icon" aria-hidden>
         {chat.channel ? (
           <ChannelMark channel={channelView} size={13} />
         ) : (
           <Glyph icon={isDefault ? Home01Icon : BubbleChatIcon} size={13} />
         )}
       </span>
-      <span className="kettu-bot-subchat__title">{title}</span>
-      <span className="kettu-bot-subchat__end">
+      <span className="tutti-bot-subchat__title">{title}</span>
+      <span className="tutti-bot-subchat__end">
         {isWaiting ? (
-          <span className="kettu-bot-subchat__dot kettu-bot-subchat__dot--attention" />
+          <span className="tutti-bot-subchat__dot tutti-bot-subchat__dot--attention" />
         ) : isRunning ? (
           <TurnDots phase="working" />
         ) : isUnread ? (
-          <span className="kettu-bot-subchat__dot kettu-bot-subchat__dot--unread" />
+          <span className="tutti-bot-subchat__dot tutti-bot-subchat__dot--unread" />
         ) : at > 0 ? (
-          <span className="kettu-bot-subchat__time">{shortAgo(at, now)}</span>
+          <span className="tutti-bot-subchat__time">{shortAgo(at, now)}</span>
         ) : null}
       </span>
     </button>
   )
 
   return (
-    <div className="kettu-bot-subchat-row" data-menu={moreOpen || menuOpen || undefined}>
+    <div className="tutti-bot-subchat-row" data-menu={moreOpen || menuOpen || undefined}>
       <ContextMenu
         onOpenChange={(next) => {
           setMenuOpen(next)
@@ -1360,7 +1360,7 @@ function BotSubChatRow({
         <ContextMenuTrigger render={rowButton} />
         {menuMounted && <ContextMenuContent>{menuItems}</ContextMenuContent>}
       </ContextMenu>
-      <span className="kettu-bot-subchat__tools">
+      <span className="tutti-bot-subchat__tools">
         <DropdownMenu
           open={moreOpen}
           onOpenChange={(next) => {

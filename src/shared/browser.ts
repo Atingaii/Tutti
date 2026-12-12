@@ -765,15 +765,15 @@ export type BrowserToolErrorCode =
 
 /** What an agent is told when the turn did not come from a desktop app, which has the browser. */
 export const BROWSER_UNAVAILABLE =
-  'The browser is unavailable: it opens in the Kettu desktop app of whoever sent this turn, and ' +
+  'The browser is unavailable: it opens in the Tutti desktop app of whoever sent this turn, and ' +
   'this turn did not come from one. Ask the user to check the page themselves, or to send their ' +
   'next message from the desktop app.'
 
-/** What an agent is told when Kettu has no open desktop window to host the built-in browser. */
+/** What an agent is told when Tutti has no open desktop window to host the built-in browser. */
 export const BROWSER_NO_WINDOW =
-  'The built-in browser is unavailable because Kettu has no open desktop window right now ' +
+  'The built-in browser is unavailable because Tutti has no open desktop window right now ' +
   '(for example, during a background Routine run or while all desktop windows are closed). ' +
-  'Continue without the browser, or ask the user to open a Kettu desktop window and check the page.'
+  'Continue without the browser, or ask the user to open a Tutti desktop window and check the page.'
 
 /** 单次 `browser_upload_file` 允许上传的最大本地文件数。 */
 export const MAX_UPLOAD_FILES = 20
@@ -908,7 +908,7 @@ export function isBrowserForward(value: unknown): value is BrowserForward {
   )
 }
 
-/** Browser automation backends supported by Kettu. */
+/** Browser automation backends supported by Tutti. */
 export const BROWSER_ENGINE_MODES = ['builtin', 'autoconnect', 'extension'] as const
 export type BrowserEngineMode = (typeof BROWSER_ENGINE_MODES)[number]
 

@@ -16,7 +16,7 @@ afterEach(async () => {
 })
 
 async function makeTempHome(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-acp-list-'))
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-acp-list-'))
   tempDirs.push(dir)
   return dir
 }

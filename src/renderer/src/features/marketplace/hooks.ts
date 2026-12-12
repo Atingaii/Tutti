@@ -38,7 +38,7 @@ export function useChoosableAgents() {
   return useAgentsStore(useShallow((s) => menuAgents(s.order, s.byId)))
 }
 
-/** Whether Kettu keeps the server with this id. */
+/** Whether Tutti keeps the server with this id. */
 export function useKept(id: string): boolean {
   const { useSettingsStore } = useHostScope()
   return useSettingsStore((s) => s.settings.marketplace.mcp.some((server) => server.id === id))
@@ -179,7 +179,7 @@ export function useAttentionSummary(): AttentionSummary {
   ])
 }
 
-/** Whether Kettu keeps the skill with this id. */
+/** Whether Tutti keeps the skill with this id. */
 export function useKeptSkill(id: string): boolean {
   const { useSettingsStore } = useHostScope()
   return useSettingsStore((s) => s.settings.marketplace.skills.some((skill) => skill.id === id))
@@ -230,7 +230,7 @@ export function useConnectionText(): (connection: MarketConnection | null) => st
 }
 
 /**
- * For an item installed from the Kettu Marketplace, by its kept id: the newer version its listing
+ * For an item installed from the Tutti Marketplace, by its kept id: the newer version its listing
  * has, or that it was taken down; null for any other item, or one that is current.
  */
 export function useCommunityLine(id: string, installed: string | null): string | null {
@@ -246,7 +246,7 @@ export function useCommunityLine(id: string, installed: string | null): string |
   return update ? t('community.updateLine', { version: update }) : null
 }
 
-/** The agents that may get Kettu's tools, those turned off, and the switch that changes one. */
+/** The agents that may get Tutti's tools, those turned off, and the switch that changes one. */
 export function useKettuSwitches() {
   const { useAgentsStore, useSettingsStore } = useHostScope()
   const agents = useAgentsStore(useShallow((s) => usableAgents(s.order, s.byId)))

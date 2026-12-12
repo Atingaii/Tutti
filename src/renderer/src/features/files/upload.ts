@@ -85,7 +85,7 @@ async function send(
 ): Promise<void> {
   const params = { projectPath, path, replace }
   if (byPath) {
-    const [grant] = await window.kettu.attachments.fromFiles([item.file])
+    const [grant] = await window.tutti.attachments.fromFiles([item.file])
     if (grant) return host('files.upload', { ...params, source: { grantId: grant.grantId } })
   }
   if (item.folder) throw new Error(i18n.t('files:upload.noFolders'))

@@ -534,7 +534,7 @@ export function GroupedProjectList({
       <DragRegistryContext value={registry}>
         <div
           ref={containerRef}
-          className="kettu-pg-list"
+          className="tutti-pg-list"
           data-pg-dragging={dragging !== null || undefined}
         >
           {partitioned.grouped.map(({ group, projects: sectionProjects }, index) => (
@@ -572,7 +572,7 @@ export function GroupedProjectList({
             />
           ))}
           {partitioned.ungrouped.length > 0 && (
-            <div className="kettu-pg-ungrouped" data-pg-ungrouped-zone="">
+            <div className="tutti-pg-ungrouped" data-pg-ungrouped-zone="">
               {partitioned.ungrouped.map((project) => (
                 <DraggableProjectSlot
                   key={project.path}
@@ -592,7 +592,7 @@ export function GroupedProjectList({
           )}
           {showUngroupedDropZone && (
             <div
-              className="kettu-pg-ungroup-drop"
+              className="tutti-pg-ungroup-drop"
               data-pg-ungrouped-zone=""
               data-drop={dropTarget?.kind === 'to-ungrouped' ? 'into' : undefined}
             >
@@ -663,18 +663,18 @@ export function ActivityGroupedProjectList({
 }) {
   const allProjects = useProjectsStore((s) => s.projects)
   return (
-    <div className="kettu-pg-list" data-sort="activity">
+    <div className="tutti-pg-list" data-sort="activity">
       {entries.map((entry) => {
         if (entry.kind === 'no-project') {
           return (
-            <div key={entry.key} className="kettu-pg-project-slot">
+            <div key={entry.key} className="tutti-pg-project-slot">
               {renderNoProject()}
             </div>
           )
         }
         if (entry.kind === 'project') {
           return (
-            <div key={entry.key} className="kettu-pg-project-slot">
+            <div key={entry.key} className="tutti-pg-project-slot">
               {renderProject(entry.project)}
             </div>
           )
@@ -737,7 +737,7 @@ function DraggableProjectSlot({
   const handleRef = useProjectGroupHandle(`pg-proj:${project.path}`, dragData, disabled)
   return (
     <div
-      className="kettu-pg-project-slot"
+      className="tutti-pg-project-slot"
       data-pg-project-path={project.path}
       data-pg-project-group={groupId ?? ''}
       data-dragging={isDragging || undefined}
@@ -948,15 +948,15 @@ function ProjectGroupSection({
         if (!event.defaultPrevented) toggle()
       }}
       onKeyDown={handleHeaderKeyDown}
-      className="kettu-pg-head"
+      className="tutti-pg-head"
     >
-      <span className="kettu-pg-head__arrow" aria-hidden>
+      <span className="tutti-pg-head__arrow" aria-hidden>
         <Glyph icon={ArrowRight01Icon} size={12} />
       </span>
-      <span className="kettu-pg-head__name">{group.name}</span>
-      <span className="kettu-pg-head__count tabular-nums">{projects.length}</span>
+      <span className="tutti-pg-head__name">{group.name}</span>
+      <span className="tutti-pg-head__count tabular-nums">{projects.length}</span>
       {!open && !away && projects.length > 0 && (
-        <span className="kettu-pg-head__status">
+        <span className="tutti-pg-head__status">
           <CollapsedGroupStatus hostId={hostId} projects={projects} allProjects={allProjects} />
         </span>
       )}
@@ -965,21 +965,21 @@ function ProjectGroupSection({
 
   return (
     <section
-      className="kettu-pg-section"
+      className="tutti-pg-section"
       data-pg-group-id={group.id}
       data-dragging={isDraggingGroup || undefined}
       data-drop={groupDropPos || undefined}
       aria-label={group.name}
     >
       <div
-        className="kettu-pg-head-row"
+        className="tutti-pg-head-row"
         data-pg-header-id={group.id}
         data-menu={moreOpen || ctxOpen || undefined}
         data-drop={isDropInto ? 'into' : undefined}
       >
         {rename.renaming ? (
-          <div className="kettu-pg-rename">
-            <span className="kettu-pg-head__arrow" aria-hidden>
+          <div className="tutti-pg-rename">
+            <span className="tutti-pg-head__arrow" aria-hidden>
               <Glyph icon={ArrowRight01Icon} size={12} />
             </span>
             <input
@@ -988,7 +988,7 @@ function ProjectGroupSection({
               value={draftName}
               maxLength={MAX_PROJECT_GROUP_NAME}
               aria-label={t('projectGroup.renameAria')}
-              className="kettu-pg-rename__input"
+              className="tutti-pg-rename__input"
               onChange={(event) => setDraftName(event.target.value)}
               onBlur={() => commitRename(false)}
               onKeyDown={(event) => {
@@ -1019,7 +1019,7 @@ function ProjectGroupSection({
               )}
             </ContextMenu>
             {!away && (
-              <span className="ui-as-chat-row__tools kettu-pg-head__tools">
+              <span className="ui-as-chat-row__tools tutti-pg-head__tools">
                 <DropdownMenu
                   open={moreOpen}
                   onOpenChange={setMoreOpen}
@@ -1053,7 +1053,7 @@ function ProjectGroupSection({
         )}
       </div>
       {open && (
-        <div className="kettu-pg-body">
+        <div className="tutti-pg-body">
           {projects.length > 0 ? (
             projects.map((project) => (
               <DraggableProjectSlot
@@ -1070,7 +1070,7 @@ function ProjectGroupSection({
             ))
           ) : (
             <div
-              className="kettu-pg-empty"
+              className="tutti-pg-empty"
               data-pg-empty-id={group.id}
               data-drop={isDropInto ? 'into' : undefined}
             >

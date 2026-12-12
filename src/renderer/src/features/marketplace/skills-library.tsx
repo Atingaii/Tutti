@@ -1,7 +1,7 @@
 // Installed › Skills 单一托管库管理页（B-2），严格对标高保真 06-installed-skills.html：
 // 三段单列全宽管理行：
 // 1. Your skills（托管技能 + 内置 kettu-* 技能可点开可独立开关 #3002 + 检查上游更新 + Reload）
-// 2. Found elsewhere（合并去重外部 Agent 目录 + 一键 Import to Kettu + 同名冲突 Compare 弹窗）
+// 2. Found elsewhere（合并去重外部 Agent 目录 + 一键 Import to Tutti + 同名冲突 Compare 弹窗）
 // 3. Sync to terminal CLI（技能自动注入终端 CLI 状态与跳转）
 
 import { builtinSkillTitle, builtinSkillName, builtinDescription } from './builtin-title'
@@ -15,7 +15,7 @@ import {
   Upload04Icon,
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
-import { BUILTIN_SKILL_GROUP, type KettuBuiltinGroup } from '@shared/kettu-builtin'
+import { BUILTIN_SKILL_GROUP, type TuttiBuiltinGroup } from '@shared/tutti-builtin'
 import {
   displayTitle,
   type AgentOwnSkill,
@@ -208,7 +208,7 @@ function ManagedSkillRow({
 
 // 避免缺省配置时 selector 每次返回新数组引用，触发 React #185 无限更新循环。
 const EMPTY_DISABLED_BUILTIN_SKILLS: readonly string[] = []
-const EMPTY_DISABLED_MCP_GROUPS: readonly KettuBuiltinGroup[] = []
+const EMPTY_DISABLED_MCP_GROUPS: readonly TuttiBuiltinGroup[] = []
 
 function BuiltinSkillRow({ skill }: { skill: BuiltinSkill }) {
   const { t } = useTranslation('marketplace')
@@ -459,7 +459,7 @@ export function SkillsLibrary({
 
   return (
     <>
-      {/* 第一段：Your skills（用户托管技能 + Kettu 内置技能） */}
+      {/* 第一段：Your skills（用户托管技能 + Tutti 内置技能） */}
       <section className="ui-as-int-section k-mcp-section">
         <div className="k-mcp-section-head">
           <h2 className="ui-as-int-section__title">

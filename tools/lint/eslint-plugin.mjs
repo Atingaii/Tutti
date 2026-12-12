@@ -1,5 +1,5 @@
 // @ts-check
-// Kettu 本地 ESLint 插件：
+// Tutti 本地 ESLint 插件：
 // 1. no-color-literals：禁止渲染层字符串与模板字面量中硬编码颜色值。
 // 2. no-unstable-store-selector：禁止在未包裹 useShallow 的 Zustand selector 中直接返回新分配的对象/数组/集合引用，避免 React 19 下触发 #185 无限更新循环。
 import { colorLiteralMessage, findColorLiterals } from './color-literals.mjs'

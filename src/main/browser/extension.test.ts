@@ -270,7 +270,7 @@ describe('ExtensionServer + ExternalBrowserManager (MV3 Native Messaging)', () =
     transport?: 'unix' | 'tcp'
     browserSettings?: Partial<SettingsFile['browser']>
   }) {
-    const dir = await mkdtemp(join(tmpdir(), 'kettu-ext-test-'))
+    const dir = await mkdtemp(join(tmpdir(), 'tutti-ext-test-'))
     cleanups.push(() => rm(dir, { recursive: true, force: true }))
 
     const settings: SettingsFile = {
@@ -385,7 +385,7 @@ describe('ExtensionServer + ExternalBrowserManager (MV3 Native Messaging)', () =
     expect('result' in emptyList && emptyList.result.value.tabs).toEqual([])
     expect(external.sessionState('s1').privateTabCount).toBe(1)
 
-    // Navigate creates a tab inside the orange Kettu tab group without auto-opening Kettu's side panel.
+    // Navigate creates a tab inside the orange Tutti tab group without auto-opening Tutti's side panel.
     const nav = await tools.call(2, 's1', 'browser_navigate', {
       url: 'https://dashboard.stripe.com/invoices',
     })
@@ -431,7 +431,7 @@ describe('ExtensionServer + ExternalBrowserManager (MV3 Native Messaging)', () =
 
     external.setSessionEngine('s1', 'extension')
 
-    // 用户在扩展弹窗点击「共享此标签给 Kettu」。
+    // 用户在扩展弹窗点击「共享此标签给 Tutti」。
     ext.send({ type: 'userAction', action: 'shareTab', tabId: 55 })
     await vi.waitFor(() => {
       expect(external.sessionState('s1').tabs.some((t) => t.shared)).toBe(true)
@@ -535,7 +535,7 @@ describe('ExtensionServer + ExternalBrowserManager (MV3 Native Messaging)', () =
       readOnly: false,
     })
 
-    // 扩展弹窗点击「共享此标签给 Kettu」：即使会话从未切过引擎，也能自动切至 extension 并共享成功。
+    // 扩展弹窗点击「共享此标签给 Tutti」：即使会话从未切过引擎，也能自动切至 extension 并共享成功。
     ext.send({ type: 'userAction', action: 'shareTab', tabId: 88 })
     await vi.waitFor(() => {
       expect(external.engineOf('s-chat')).toBe('extension')
@@ -1031,7 +1031,7 @@ describe('ExtensionServer + ExternalBrowserManager (MV3 Native Messaging)', () =
       expect(external.getExtensionServer().listConnections()).toHaveLength(1)
     })
 
-    // First click with no linked Chrome tab opens a new tab in the Kettu group and focuses it
+    // First click with no linked Chrome tab opens a new tab in the Tutti group and focuses it
     // without attaching the debugger or triggering an agent origin prompt.
     await expect(external.openLink('s-link', 'https://example.com/docs/')).resolves.toBe(true)
     const afterFirst = external.sessionState('s-link')
@@ -1050,7 +1050,7 @@ describe('ExtensionServer + ExternalBrowserManager (MV3 Native Messaging)', () =
     expect(external.sessionState('s-link').tabs).toHaveLength(1)
     expect(ext.focusedTabs).toEqual([firstNumericTabId, firstNumericTabId])
 
-    // Clicking a URL already open in an unshared private tab must open a new Kettu tab instead of
+    // Clicking a URL already open in an unshared private tab must open a new Tutti tab instead of
     // focusing or exposing the private tab, and must not disturb the session's existing agentTab.
     await expect(external.openLink('s-link', 'https://mail.google.com/')).resolves.toBe(true)
     const afterSecond = external.sessionState('s-link')

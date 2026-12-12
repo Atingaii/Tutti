@@ -13,7 +13,7 @@ export const OPENED_AT_LOGIN_FLAG = '--opened-at-login'
 export type StartMode = 'window' | 'minimized' | 'hidden'
 
 /**
- * macOS opens without a window, and so does every platform while Kettu runs in the background;
+ * macOS opens without a window, and so does every platform while Tutti runs in the background;
  * otherwise Windows and Linux start with the window minimized.
  */
 export function startMode(
@@ -54,7 +54,7 @@ export function autostartEntry(execPath: string): string {
   return [
     '[Desktop Entry]',
     'Type=Application',
-    'Name=Kettu',
+    'Name=Tutti',
     `Exec=${execArgument(execPath)} ${OPENED_AT_LOGIN_FLAG}`,
     'Terminal=false',
     'X-GNOME-Autostart-enabled=true',

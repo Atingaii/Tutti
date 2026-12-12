@@ -1,4 +1,4 @@
-// The Marketplace tools of Kettu's MCP service: an agent checks a folder, publishes it to the Kettu
+// The Marketplace tools of Tutti's MCP service: an agent checks a folder, publishes it to the Tutti
 // Marketplace as a new listing or a new version, lists what the user published and unlists one.
 // Every publish and unlisting waits for the user's answer in a card of the session, and nothing is
 // uploaded before Publish; what was put off is kept as a draft.
@@ -59,7 +59,7 @@ export const MARKET_UNLIST = 'marketplace_unlist'
 export const MARKET_DELETE = 'marketplace_delete'
 /**
  * They run without the agent's own permission prompt: check and mine only read, and publish,
- * unlist and delete wait for the user in Kettu's card, so the card is the only ask. Convert writes
+ * unlist and delete wait for the user in Tutti's card, so the card is the only ask. Convert writes
  * a folder, so it keeps the agent's own prompt.
  */
 export const MARKET_AUTO_ALLOW = [
@@ -91,24 +91,24 @@ const WORKFLOW_FIELD = {
   minLength: 1,
   maxLength: WORKFLOW_FILE_BYTES,
   description:
-    'Instead of path, the whole workflow.yaml of a task’s workflow Kettu asked you to publish, ' +
-    'with from_task: Kettu keeps it in that task’s folder, so write no file of your own.',
+    'Instead of path, the whole workflow.yaml of a task’s workflow Tutti asked you to publish, ' +
+    'with from_task: Tutti keeps it in that task’s folder, so write no file of your own.',
 } as const
 
 const FROM_TASK_FIELD = {
   type: 'string',
   maxLength: TASK_ID_CHARS,
   description:
-    'For a workflow made general from the one a task ran on, that task’s id, as Kettu gave it ' +
+    'For a workflow made general from the one a task ran on, that task’s id, as Tutti gave it ' +
     'when it asked you to publish: the card compares the two.',
 } as const
 
 export const MARKET_TOOLS: Tool[] = [
   {
     name: MARKET_CHECK,
-    title: 'Check a folder for the Kettu Marketplace',
+    title: 'Check a folder for the Tutti Marketplace',
     description:
-      'Checks a folder before it is published to the Kettu Marketplace, uploading nothing. It ' +
+      'Checks a folder before it is published to the Tutti Marketplace, uploading nothing. It ' +
       'tells what the folder is (a skill with SKILL.md, a workflow with workflow.yaml and an ' +
       'optional README.md, an MCP server with server.json, an MCP bundle .mcpb file, or a ' +
       'plugin with plugin.json), its name, description and version, the files that would ' +
@@ -123,7 +123,7 @@ export const MARKET_TOOLS: Tool[] = [
       'workflow.yaml the workflow format refuses, too many files or a secret in a file. A ' +
       'Claude Code or Codex plugin is not published as it is: convert it with ' +
       'marketplace_convert. Fix the problems, then check again. Pass path, or for a task’s ' +
-      'workflow Kettu asked you to publish, workflow and from_task.',
+      'workflow Tutti asked you to publish, workflow and from_task.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -137,11 +137,11 @@ export const MARKET_TOOLS: Tool[] = [
   },
   {
     name: MARKET_CONVERT,
-    title: 'Convert a Claude Code or Codex plugin to a Kettu plugin',
+    title: 'Convert a Claude Code or Codex plugin to a Tutti plugin',
     description:
-      'Turns the Claude Code or Codex plugin in a folder into a Kettu plugin and writes it to a ' +
+      'Turns the Claude Code or Codex plugin in a folder into a Tutti plugin and writes it to a ' +
       'new folder next to it, leaving the original as it is. Skills are copied as they are, MCP ' +
-      'servers are written in the standard form, commands become Kettu commands and agents ' +
+      'servers are written in the standard form, commands become Tutti commands and agents ' +
       'become roles. Hooks do not come over: the result names each one left out and why, and ' +
       'so it does anything else it could not carry. Then check the new folder with ' +
       'marketplace_check and publish it; the user reviews what was converted in the publish ' +
@@ -163,9 +163,9 @@ export const MARKET_TOOLS: Tool[] = [
   },
   {
     name: MARKET_PUBLISH,
-    title: 'Publish to the Kettu Marketplace',
+    title: 'Publish to the Tutti Marketplace',
     description:
-      'Publishes a folder to the Kettu Marketplace, as a new listing or as a new version of one ' +
+      'Publishes a folder to the Tutti Marketplace, as a new listing or as a new version of one ' +
       'the user published. Check it with marketplace_check first. The user confirms every ' +
       'publish in a card in this session, which waits up to 10 minutes; nothing is uploaded ' +
       'until they press Publish. This call returns within a minute: if it says the user has not ' +
@@ -177,7 +177,7 @@ export const MARKET_TOOLS: Tool[] = [
       'user it waits for review, and do not publish it again. An MCP server takes the version ' +
       'in its manifest; a skill or a workflow gets 1.0.0 first, then the next patch version ' +
       'unless you pass one. For a new version, write short notes on what changed. Pass path, or ' +
-      'for a task’s workflow Kettu asked you to publish, workflow and from_task.',
+      'for a task’s workflow Tutti asked you to publish, workflow and from_task.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -219,7 +219,7 @@ export const MARKET_TOOLS: Tool[] = [
     name: MARKET_MINE,
     title: 'List what the user published',
     description:
-      'Lists what the user published to the Kettu Marketplace: each listing’s name, kind, who ' +
+      'Lists what the user published to the Tutti Marketplace: each listing’s name, kind, who ' +
       'can see it, versions, installs and whether it was taken down, and the drafts waiting to ' +
       'be published. A version is live, withdrawn, held for review (stored, not listed until it ' +
       'is reviewed, with the matched rules and files) or not approved, with the reason it gave.',
@@ -228,9 +228,9 @@ export const MARKET_TOOLS: Tool[] = [
   },
   {
     name: MARKET_UNLIST,
-    title: 'Unlist from the Kettu Marketplace',
+    title: 'Unlist from the Tutti Marketplace',
     description:
-      'Takes a public listing the user published out of the Kettu Marketplace: it is no longer ' +
+      'Takes a public listing the user published out of the Tutti Marketplace: it is no longer ' +
       'listed and gets no new installs, while people who have it keep it and its updates. For a ' +
       'private listing, use marketplace_delete instead. The user confirms it in a card in this ' +
       'session, which waits up to 10 minutes. This call returns within a minute: if it says the ' +
@@ -256,7 +256,7 @@ export const MARKET_TOOLS: Tool[] = [
     title: 'Delete a private Marketplace listing',
     description:
       'Permanently deletes a private (visibility: private) listing the user published to the ' +
-      'Kettu Marketplace and frees its cloud storage. Only private listings can be deleted with ' +
+      'Tutti Marketplace and frees its cloud storage. Only private listings can be deleted with ' +
       'this tool; for a public listing, use marketplace_unlist instead. The user confirms it in a ' +
       'card in this session, which waits up to 10 minutes. This call returns within a minute: if ' +
       'it says the user has not answered yet, call it again with the same listing, which shows no ' +
@@ -302,13 +302,13 @@ export class MarketCallError extends Error {
 }
 
 export interface MarketToolsDeps {
-  /** The host's Kettu account, while it is signed in with Kettu's services on. */
+  /** The host's Tutti account, while it is signed in with Tutti's services on. */
   account(): MarketAccount | null
   /** Makes an API call through main or the daemon; throws `MarketCallError`. */
   call<K extends MarketCall['kind']>(
     call: Extract<MarketCall, { kind: K }>,
   ): Promise<MarketResults[K]>
-  /** Adds the card to the session's thread; null for a session Kettu holds no thread for. */
+  /** Adds the card to the session's thread; null for a session Tutti holds no thread for. */
   ask(sessionId: string, ask: MarketAsk): { entryId: string; answer: Promise<MarketAnswer> } | null
   /** What became of a card the user answered. */
   settle(sessionId: string, entryId: string, outcome: MarketPublishOutcome): void
@@ -331,13 +331,13 @@ export interface MarketToolsDeps {
   /** The workflow file a task ran on and the task's title, for the card to compare with. */
   taskWorkflow?(taskId: string): Promise<{ title: string; text: string } | null>
   /**
-   * The folder Kettu keeps a task's workflow in for publishing, for a task whose agent wrote its
+   * The folder Tutti keeps a task's workflow in for publishing, for a task whose agent wrote its
    * workflow and that ended done; null for any other.
    */
   taskWorkflowFolder?(taskId: string): string | null
-  /** Converts harness plugins into Kettu plugins and remembers what each conversion left out. */
+  /** Converts harness plugins into Tutti plugins and remembers what each conversion left out. */
   converter: Pick<PluginConverter, 'folder' | 'conversionOf'>
-  /** The Kettu version, which a plugin's own range of versions is checked against. */
+  /** The Tutti version, which a plugin's own range of versions is checked against. */
   appVersion: string
   home: string
   /** A plugin version's icon as a data URL, checked; without it Published shows no icons. */
@@ -411,7 +411,7 @@ function text(
   return value.trim()
 }
 
-/** A call's folder: a path, or a task's workflow as text for the folder Kettu keeps it in. */
+/** A call's folder: a path, or a task's workflow as text for the folder Tutti keeps it in. */
 interface Target {
   path: string | null
   workflow: string | null
@@ -422,7 +422,7 @@ function targetOf(o: Record<string, unknown>): Target {
   const given = text(o, 'path', PATH_CHARS, false)
   const fromTask = text(o, 'from_task', TASK_ID_CHARS, false)
   if (fromTask !== null && !TASK_ID.test(fromTask)) {
-    throw invalid('from_task must be a task id as Kettu gave it.')
+    throw invalid('from_task must be a task id as Tutti gave it.')
   }
   const workflow = o.workflow
   if (workflow === undefined || workflow === null) {
@@ -436,7 +436,7 @@ function targetOf(o: Record<string, unknown>): Target {
   if (Buffer.byteLength(workflow, 'utf8') > WORKFLOW_FILE_BYTES) {
     throw invalid(`workflow must be at most ${WORKFLOW_FILE_BYTES / 1024} KB.`)
   }
-  if (fromTask === null) throw invalid('workflow needs from_task, the task Kettu asked about.')
+  if (fromTask === null) throw invalid('workflow needs from_task, the task Tutti asked about.')
   return { path: null, workflow, fromTask }
 }
 
@@ -541,7 +541,7 @@ const KIND_NAMES = {
   'agent-plugin': 'plugin',
 } as const
 
-/** A skill and a workflow have no version of their own: Kettu numbers them. */
+/** A skill and a workflow have no version of their own: Tutti numbers them. */
 function numbered(kind: PublishKind | null | undefined): boolean {
   return kind === 'skill' || kind === 'workflow'
 }
@@ -552,7 +552,7 @@ export class MarketTools {
 
   constructor(private readonly deps: MarketToolsDeps) {}
 
-  /** Whether the host is signed in to a Kettu account with Kettu's services on, which lists them. */
+  /** Whether the host is signed in to a Tutti account with Tutti's services on, which lists them. */
   get on(): boolean {
     return this.deps.account() !== null
   }
@@ -581,7 +581,7 @@ export class MarketTools {
       if (!this.deps.account()) {
         throw new Refusal(
           'signed_out',
-          'The Kettu Marketplace needs this computer signed in to a Kettu account with Kettu’s ' +
+          'The Tutti Marketplace needs this computer signed in to a Tutti account with Tutti’s ' +
             'cloud services on. Ask the user to sign in in Settings › Account.',
         )
       }
@@ -771,14 +771,14 @@ export class MarketTools {
     return caller.folder ?? caller.project
   }
 
-  /** The absolute folder a call names: its path, or the folder Kettu keeps its task's workflow in. */
+  /** The absolute folder a call names: its path, or the folder Tutti keeps its task's workflow in. */
   private folderOf(target: Target, base: string): string {
     if (target.path !== null) return path.resolve(base, target.path)
     const folder = this.deps.taskWorkflowFolder?.(target.fromTask!) ?? null
     if (!folder) {
       throw new Refusal(
         'not_found',
-        `Kettu has no workflow of task ${target.fromTask} to publish. Pass the task id Kettu gave ` +
+        `Tutti has no workflow of task ${target.fromTask} to publish. Pass the task id Tutti gave ` +
           'when it asked you to publish.',
       )
     }
@@ -925,7 +925,7 @@ export class MarketTools {
       } else if (plan.mine) {
         lines.push('It would be a new listing.')
       } else if (plan.mineError) {
-        lines.push(`Kettu could not read the user’s listings: ${plan.mineError}`)
+        lines.push(`Tutti could not read the user’s listings: ${plan.mineError}`)
       }
     }
     if (problems.length > 0) {
@@ -933,7 +933,7 @@ export class MarketTools {
     }
     if (check.convertible) {
       lines.push(
-        'Call marketplace_convert with this path for a Kettu plugin made from it, written to a ' +
+        'Call marketplace_convert with this path for a Tutti plugin made from it, written to a ' +
           'new folder next to this one, which stays as it is. Then check that folder.',
       )
     }
@@ -967,7 +967,7 @@ export class MarketTools {
     }
   }
 
-  /** Writes a Kettu plugin made from the harness plugin in a folder, next to it. */
+  /** Writes a Tutti plugin made from the harness plugin in a folder, next to it. */
   private async convert(caller: Caller, input: unknown): Promise<CallToolResult> {
     const o = fields(input, ['path'])
     const given = text(o, 'path', PATH_CHARS, true)!
@@ -1018,7 +1018,7 @@ export class MarketTools {
     if (!plan.mine) {
       throw new Refusal(
         'refused',
-        `Nothing was uploaded: ${plan.mineError ?? 'Kettu could not read the user’s listings.'}`,
+        `Nothing was uploaded: ${plan.mineError ?? 'Tutti could not read the user’s listings.'}`,
       )
     }
     const ask = await this.askOf(plan, args.visibility, args.notes, args)
@@ -1084,7 +1084,7 @@ export class MarketTools {
       throw new Refusal(
         'refused',
         [
-          `The Kettu Marketplace refused it, and it is kept as a draft: ${message}`,
+          `The Tutti Marketplace refused it, and it is kept as a draft: ${message}`,
           ...problems.map(problemLine),
         ].join('\n'),
         problems,
@@ -1202,7 +1202,7 @@ export class MarketTools {
     }
   }
 
-  /** What a Kettu plugin's card adds: its script, what an install leaves out, and a conversion. */
+  /** What a Tutti plugin's card adds: its script, what an install leaves out, and a conversion. */
   private pluginOf(plan: Plan): Pick<MarketAsk, 'plugin' | 'converted'> {
     const contents = plan.check.plugin!
     const converted = this.deps.converter.conversionOf(plan.target)
@@ -1218,7 +1218,7 @@ export class MarketTools {
 
   /**
    * A workflow's flowchart for its card, and, when it generalizes the workflow a task ran on,
-   * what the card compares; a task Kettu does not have leaves that out.
+   * what the card compares; a task Tutti does not have leaves that out.
    */
   private async workflowOf(
     check: FolderCheck,
@@ -1405,7 +1405,7 @@ export class MarketTools {
     }))
     const lines =
       listings.length === 0
-        ? ['The user has published nothing to the Kettu Marketplace yet.']
+        ? ['The user has published nothing to the Tutti Marketplace yet.']
         : listings.flatMap((l, i) => {
             const raw = mine.listings[i]!
             const head = `${l.listing} (${l.id}): ${l.name}, ${l.kind}, ${l.visibility}, version ${l.current ?? 'none live'}, ${l.installs.total} installs${l.takenDown ? ', taken down' : ''}${reviewText(raw)}`
@@ -1532,7 +1532,7 @@ export class MarketTools {
         message: userText(error.failure),
         problems: [],
       })
-      throw new Refusal('refused', `The Kettu Marketplace did not unlist it: ${message}`)
+      throw new Refusal('refused', `The Tutti Marketplace did not unlist it: ${message}`)
     }
     this.deps.settle(caller.sessionId, entryId, { kind: 'unlisted' })
     this.deps.changed()
@@ -1644,7 +1644,7 @@ export class MarketTools {
         message: userText(error.failure),
         problems: [],
       })
-      throw new Refusal('refused', `The Kettu Marketplace did not delete it: ${message}`)
+      throw new Refusal('refused', `The Tutti Marketplace did not delete it: ${message}`)
     }
     await this.deps.drafts.forget(listing.id)
     this.deps.settle(caller.sessionId, entryId, { kind: 'deleted' })
@@ -1781,14 +1781,14 @@ function stillWaiting(job: CardJob): CallToolResult {
         : `The user has not answered the card to unlist ${job.name} yet, and it stays listed. ${again} to keep waiting on the same card; it shows no second one.`
   return {
     content: [
-      { type: 'text', text: `${text} If your turn ends first, Kettu tells you the outcome.` },
+      { type: 'text', text: `${text} If your turn ends first, Tutti tells you the outcome.` },
     ],
     structuredContent: { waiting: true, confirmed: job.confirmed },
   }
 }
 
 /**
- * The version a draft keeps: a skill's or a workflow's, which Kettu chose; the others' manifests
+ * The version a draft keeps: a skill's or a workflow's, which Tutti chose; the others' manifests
  * say theirs.
  */
 function draftVersion(draft: PublishDraft | null): string | null {
@@ -1837,7 +1837,7 @@ function pluginLines(plugin: NonNullable<FolderCheck['plugin']>): string[] {
 
 /** What a conversion made, carried over and left out, for the agent. */
 function convertedLines({ path: folder, name, conversion }: PluginConverted): string[] {
-  const lines = [`Converted to the Kettu plugin "${name}", written to ${folder}.`]
+  const lines = [`Converted to the Tutti plugin "${name}", written to ${folder}.`]
   const carried = conversion.carried.map((group) => `${group.items.length} ${group.label}`)
   lines.push(
     carried.length > 0 ? `Carried over: ${carried.join(', ')}.` : 'Nothing was carried over.',
@@ -1918,7 +1918,7 @@ function serviceText(failure: MarketFailure): string {
   switch (failure.code) {
     case 'signed_out':
     case 'unauthorized':
-      return 'This computer is not signed in to a Kettu account, or Kettu’s cloud services are off.'
+      return 'This computer is not signed in to a Tutti account, or Tutti’s cloud services are off.'
     case 'storage_full':
       return 'The account’s cloud storage is full, which a listing for only the user counts against.'
     case 'too_many_listings':
@@ -1948,7 +1948,7 @@ const USER_TEXT = new Set([
   'conflict',
 ])
 
-/** A service's failure in the user's language: by its code when Kettu knows it, else as it said. */
+/** A service's failure in the user's language: by its code when Tutti knows it, else as it said. */
 export function userText(failure: MarketFailure): string {
   if (failure.code === 'network') return t('marketPublish.failure.network')
   if (!USER_TEXT.has(failure.code)) return failure.message

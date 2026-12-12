@@ -319,7 +319,7 @@ describe('SignIns', () => {
     expect(store.sites).toEqual([])
   })
 
-  it("offers the most recently used profile's sign-in, never Google's or one Kettu has", async () => {
+  it("offers the most recently used profile's sign-in, never Google's or one Tutti has", async () => {
     const entry = (profile: string, lastUsed: number, site = 'github.com') => ({
       site,
       browser: 'chrome',

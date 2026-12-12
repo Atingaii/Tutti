@@ -258,7 +258,7 @@ export const TaskRow = memo(function TaskRow({
   // The ring takes the agent's mark's place as the session becomes the task.
   const [fresh] = useState(() => Date.now() - task.createdAt < FRESH_MS)
   const mark = (
-    <span className={cn('ui-as-chat-row__logo relative', fresh && 'kettu-ring-in')}>
+    <span className={cn('ui-as-chat-row__logo relative', fresh && 'tutti-ring-in')}>
       <TaskRing task={task} />
     </span>
   )
@@ -314,7 +314,7 @@ export const TaskRow = memo(function TaskRow({
             data-task-bot-tag=""
             title={t('sidebar:row.botWorkTooltip', { bot: botBadgeLabel })}
             className={cn(
-              'kettu-bot-tag inline-flex h-4.25 max-w-20 shrink-0 items-center gap-0.75 rounded px-1.25 text-caption leading-none text-tertiary',
+              'tutti-bot-tag inline-flex h-4.25 max-w-20 shrink-0 items-center gap-0.75 rounded px-1.25 text-caption leading-none text-tertiary',
               current ? 'bg-surface' : 'bg-subtle',
             )}
           >
@@ -327,7 +327,7 @@ export const TaskRow = memo(function TaskRow({
             data-session-draft-tag=""
             title={t('sidebar:row.draftTooltip')}
             className={cn(
-              'kettu-draft-tag inline-flex h-4.25 shrink-0 items-center rounded px-1.25 text-caption leading-none text-tertiary',
+              'tutti-draft-tag inline-flex h-4.25 shrink-0 items-center rounded px-1.25 text-caption leading-none text-tertiary',
               current ? 'bg-surface' : 'bg-subtle',
             )}
           >
@@ -352,7 +352,7 @@ export const TaskRow = memo(function TaskRow({
       type="button"
       className={cn(
         'ui-as-side__item ui-as-chat-row__link',
-        context && 'kettu-activity-row__link',
+        context && 'tutti-activity-row__link',
         away && 'text-(--faint)!',
       )}
       data-sidebar-row=""
@@ -421,7 +421,7 @@ export const TaskRow = memo(function TaskRow({
 
   return (
     <motion.li
-      className={cn('flex flex-col', reorderGroup && 'kettu-sort-row')}
+      className={cn('flex flex-col', reorderGroup && 'tutti-sort-row')}
       data-sort-row-id={reorderGroup ? task.id : undefined}
       data-indent={reorderGroup && indent ? '' : undefined}
       data-dragging={sortState.dragging ? '' : undefined}
@@ -681,7 +681,7 @@ function OriginRowItem({
                     data-session-draft-tag=""
                     title={t('sidebar:row.draftTooltip')}
                     className={cn(
-                      'kettu-draft-tag inline-flex h-4.25 shrink-0 items-center rounded px-1.25 text-caption leading-none text-tertiary',
+                      'tutti-draft-tag inline-flex h-4.25 shrink-0 items-center rounded px-1.25 text-caption leading-none text-tertiary',
                       current ? 'bg-surface' : 'bg-subtle',
                     )}
                   >
@@ -872,7 +872,7 @@ function StepRowItem({
                     data-session-draft-tag=""
                     title={t('sidebar:row.draftTooltip')}
                     className={cn(
-                      'kettu-draft-tag inline-flex h-4.25 shrink-0 items-center rounded px-1.25 text-caption leading-none text-tertiary',
+                      'tutti-draft-tag inline-flex h-4.25 shrink-0 items-center rounded px-1.25 text-caption leading-none text-tertiary',
                       current ? 'bg-surface' : 'bg-subtle',
                     )}
                   >

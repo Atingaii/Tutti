@@ -1,8 +1,8 @@
-// The page runtime: the script Kettu runs first in every HTML file it serves from an artifact. It
+// The page runtime: the script Tutti runs first in every HTML file it serves from an artifact. It
 // gives the page `kettu.use`, and for the editor outlines and reports the element the client
 // points at and previews a style or text on it. The page only ever receives the client's messages;
 // what it sends goes through one transport, which the server chose: a POST to its own origin on the
-// desktop, or the port the web client hands it. Bundled on its own, it reaches nothing of Kettu's.
+// desktop, or the port the web client hands it. Bundled on its own, it reaches nothing of Tutti's.
 
 import type { RuntimeError } from '../artifact-capabilities'
 import {

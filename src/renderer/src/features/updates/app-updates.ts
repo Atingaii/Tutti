@@ -48,7 +48,7 @@ export type AppUpdateAction = 'restart' | 'update' | 'download' | 'whats-new'
 
 /** What the card and the review list say of the app's update in each state. */
 export interface AppUpdateText {
-  /** The card's first line: "Kettu 0.3.0 is ready". */
+  /** The card's first line: "Tutti 0.3.0 is ready". */
   title: string
   /** The card's second line. */
   note: string

@@ -43,14 +43,14 @@ export function useShortcutsSection(): SectionDef {
 
   const retryGlobal = useCallback(() => {
     if (!desktop) return
-    void window.kettu.shortcuts.retryGlobal().then(setGlobalStatus, () => {})
+    void window.tutti.shortcuts.retryGlobal().then(setGlobalStatus, () => {})
   }, [desktop])
 
   useEffect(() => {
     if (!desktop) return
-    const stop = window.kettu.shortcuts.onGlobalStatusChanged(setGlobalStatus)
+    const stop = window.tutti.shortcuts.onGlobalStatusChanged(setGlobalStatus)
     if (shown) {
-      void window.kettu.shortcuts.globalStatus().then(setGlobalStatus, () => {})
+      void window.tutti.shortcuts.globalStatus().then(setGlobalStatus, () => {})
     }
     return stop
   }, [desktop, shown])

@@ -19,7 +19,7 @@ afterEach(async () => {
 })
 
 async function userData(): Promise<string> {
-  const dir = await mkdtemp(path.join(tmpdir(), 'kettu-tools-'))
+  const dir = await mkdtemp(path.join(tmpdir(), 'tutti-tools-'))
   dirs.push(dir)
   return dir
 }
@@ -662,7 +662,7 @@ describe('what the user accepted', () => {
     expect(tools.changes('project:abc', 'hold')?.added).toEqual(['export_rows'])
   })
 
-  it('drops what Kettu did not write, and holds every tool of a server too large to read', () => {
+  it('drops what Tutti did not write, and holds every tool of a server too large to read', () => {
     const parsed = parseToolsFile({
       servers: {
         bad: { accepted: { search: { name: 'other' } }, latest: {}, since: null },

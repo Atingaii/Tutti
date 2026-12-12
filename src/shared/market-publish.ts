@@ -1,9 +1,9 @@
-// Publishing to the Kettu Marketplace: the shapes of the account service's Marketplace API, the
+// Publishing to the Tutti Marketplace: the shapes of the account service's Marketplace API, the
 // calls the agent host makes through main or the daemon, which alone hold the access token, and
 // the drafts a host keeps of what was not published.
 
 /** What a listing is: a skill, a workflow, a plugin of one harness, or an MCP server. */
-// `plugin` is a harness's own plugin; `agent-plugin` a Kettu plugin, in the Agent Plugins format.
+// `plugin` is a harness's own plugin; `agent-plugin` a Tutti plugin, in the Agent Plugins format.
 export type PublishKind = 'skill' | 'workflow' | 'plugin' | 'mcp-server' | 'agent-plugin'
 export type PublishHarness = 'claude-code' | 'codex'
 /** `unlisted`: taken out by its publisher; people who have it keep it and its updates. */
@@ -104,7 +104,7 @@ export interface MineVersion {
   checks: VersionCheck[]
   agent?: string
   session?: string
-  /** For a Kettu plugin: whether the version runs a script, and the permissions it declares. */
+  /** For a Tutti plugin: whether the version runs a script, and the permissions it declares. */
   script?: boolean
   permissions?: string[]
   /** Why a `held` version waits for review. */
@@ -116,7 +116,7 @@ export interface MineVersion {
   publishedAt: string
 }
 
-/** The image types a Kettu plugin's icon may have; SVG is never one, since it can carry scripts. */
+/** The image types a Tutti plugin's icon may have; SVG is never one, since it can carry scripts. */
 export type MarketIconType = 'image/png' | 'image/webp' | 'image/jpeg'
 export const MARKET_ICON_TYPES: readonly MarketIconType[] = [
   'image/png',
@@ -127,7 +127,7 @@ export const MARKET_ICON_TYPES: readonly MarketIconType[] = [
 export const MARKET_ICON_LIMITS = { bytes: 512 * 1024, min: 256, max: 1024 } as const
 
 /**
- * The icon the service stores with a Kettu plugin's version: a path on the account service, never
+ * The icon the service stores with a Tutti plugin's version: a path on the account service, never
  * another site's address, and the SHA-256 and type its bytes must have.
  */
 export interface MarketIcon {
@@ -149,7 +149,7 @@ export interface MineListing {
   description: string
   about?: string
   visibility: ListingVisibility
-  /** Published by Kettu's own publisher. */
+  /** Published by Tutti's own publisher. */
   official: boolean
   /** The version installs get. */
   current: string | null
@@ -227,7 +227,7 @@ export interface MarketListing {
   /** 运行时分层等级（云端可选返回）。 */
   runtimeTier?: MarketRuntimeTier
   visibility: ListingVisibility
-  /** Published by Kettu's own publisher. */
+  /** Published by Tutti's own publisher. */
   official: boolean
   version: string
   versions: string[]
@@ -339,7 +339,7 @@ export interface MarketResults {
 
 export type MarketCallAnswer = { result: unknown } | { error: MarketFailure }
 
-/** The host's Kettu account while it is signed in with Kettu's services on; else none. */
+/** The host's Tutti account while it is signed in with Tutti's services on; else none. */
 export interface MarketAccount {
   name: string | null
   email: string
@@ -357,7 +357,7 @@ export interface PublishOrigin {
 
 /** What Marketplace › Published shows of a host. */
 export interface MarketPublished {
-  /** Null while the host is signed out or Kettu's services are off, which hides the tab. */
+  /** Null while the host is signed out or Tutti's services are off, which hides the tab. */
   account: MarketAccount | null
   /** Null while signed out, or when the service could not be read. */
   mine: MarketMine | null

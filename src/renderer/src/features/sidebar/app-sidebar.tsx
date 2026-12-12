@@ -257,7 +257,7 @@ export function SidebarList() {
     : null
 
   return (
-    <div className="kettu-side-list" role="presentation" onKeyDown={moveRowFocus}>
+    <div className="tutti-side-list" role="presentation" onKeyDown={moveRowFocus}>
       <HostSwitchBar />
       <div
         role="group"
@@ -323,7 +323,7 @@ export function SidebarList() {
               />
             ) : (
               <SortableList
-                className="kettu-side-hosts"
+                className="tutti-side-hosts"
                 onMove={(from, to) => moveHost(hosts, from, to)}
                 onPress={toggleGroup}
               >
@@ -470,7 +470,7 @@ function ProjectSortButton({
             aria-label={label}
             title={label}
             data-active={active ? '' : undefined}
-            className={cn('ui-as-chat-row__tool kettu-projects-sort', className)}
+            className={cn('ui-as-chat-row__tool tutti-projects-sort', className)}
           />
         }
       >
@@ -588,11 +588,11 @@ function ActivityHostProjectList({
     <div className="flex shrink-0 flex-col">
       {entries.map((entry) =>
         entry.kind === 'no-project' ? (
-          <div key={entry.key} className="kettu-side-sortable">
+          <div key={entry.key} className="tutti-side-sortable">
             {renderNoProject()}
           </div>
         ) : entry.kind === 'project' ? (
-          <div key={entry.key} className="kettu-side-sortable">
+          <div key={entry.key} className="tutti-side-sortable">
             {renderProject(entry.project)}
           </div>
         ) : null,
@@ -782,16 +782,16 @@ function SingleHostProjects({
   const hasContextMenu = showSortControl || canManageGroups
   const headerBar = (
     <div
-      className="ui-as-side__label kettu-projects-label"
+      className="ui-as-side__label tutti-projects-label"
       data-menu={sortOpen || labelMenuOpen || undefined}
     >
       <span>{t('nav.projects')}</span>
       {showState ? (
-        <span className="kettu-projects-state">
+        <span className="tutti-projects-state">
           <HostStateText host={remoteHost} />
         </span>
       ) : (
-        <span className="kettu-projects-tools">
+        <span className="tutti-projects-tools">
           {showSortControl && (
             <ProjectSortButton
               value={projectSort}
@@ -927,26 +927,26 @@ function HostSection({
         if (event.key === 'ArrowRight' && !projectsOpen) toggleProjectsGroup(hostId)
         else if (event.key === 'ArrowLeft' && projectsOpen) toggleProjectsGroup(hostId)
       }}
-      className="kettu-host-sub__btn kettu-side-label"
+      className="tutti-host-sub__btn tutti-side-label"
     >
-      <span className="kettu-host-sub__title">{t('nav.projects')}</span>
+      <span className="tutti-host-sub__title">{t('nav.projects')}</span>
       {unpinnedCount > 0 && (
-        <span className="kettu-host-sub__count tabular-nums">{unpinnedCount}</span>
+        <span className="tutti-host-sub__count tabular-nums">{unpinnedCount}</span>
       )}
-      <span className="kettu-side-label__arrow" aria-hidden>
+      <span className="tutti-side-label__arrow" aria-hidden>
         <Glyph icon={ArrowRight01Icon} size={11} />
       </span>
     </button>
   ) : (
-    <div className="kettu-host-sub__btn kettu-host-sub__btn--static">
-      <span className="kettu-host-sub__title">{t('nav.projects')}</span>
-      <span className="kettu-host-sub__empty">{t('nav.emptyInline')}</span>
+    <div className="tutti-host-sub__btn tutti-host-sub__btn--static">
+      <span className="tutti-host-sub__title">{t('nav.projects')}</span>
+      <span className="tutti-host-sub__empty">{t('nav.emptyInline')}</span>
     </div>
   )
 
   const projectsHead = (
     <div
-      className="kettu-host-sub__head kettu-host-projects__head"
+      className="tutti-host-sub__head kettu-host-projects__head"
       data-menu={sortOpen || ctxOpen || undefined}
     >
       {hasContextMenu ? (
@@ -978,7 +978,7 @@ function HostSection({
       ) : (
         projectsHeaderLeft
       )}
-      <span className="kettu-host-sub__tools">
+      <span className="tutti-host-sub__tools">
         {showSortControl && (
           <ProjectSortButton
             value={projectSort}
@@ -1002,11 +1002,11 @@ function HostSection({
       disabled={false}
       as="section"
       label={label}
-      className="ui-as-side__group kettu-host-section"
+      className="ui-as-side__group tutti-host-section"
     >
       {(handleRef) => (
         <>
-          <div className="kettu-host-head kettu-host-head--computer">
+          <div className="tutti-host-head tutti-host-head--computer">
             <HostHeading
               hostId={hostId}
               open={open}
@@ -1016,10 +1016,10 @@ function HostSection({
             />
           </div>
           {open && (
-            <div className="kettu-host-body">
+            <div className="tutti-host-body">
               <HostBots hostId={hostId} away={away} />
               <div
-                className="kettu-host-sub kettu-host-projects"
+                className="tutti-host-sub kettu-host-projects"
                 role="group"
                 aria-label={t('nav.projects')}
               >
@@ -1605,7 +1605,7 @@ function ProjectGroup({
                 data-sidebar-row=""
                 tabIndex={-1}
                 onClick={() => showAllRows(key, !allShown)}
-                className="ui-as-side__item kettu-side-more"
+                className="ui-as-side__item tutti-side-more"
               >
                 <span className="ui-as-side__text">
                   {allShown ? t('list.showLess') : t('list.showMore', { count: limited.hidden })}
@@ -1853,10 +1853,10 @@ function PinnedGroup({
         if (event.key === 'ArrowRight' && !open) toggle()
         else if (event.key === 'ArrowLeft' && open) toggle()
       }}
-      className="ui-as-side__label kettu-side-label"
+      className="ui-as-side__label tutti-side-label"
     >
       {t('pinned.label')}
-      <span className="kettu-side-label__arrow" aria-hidden>
+      <span className="tutti-side-label__arrow" aria-hidden>
         <Glyph icon={ArrowRight01Icon} size={12} />
       </span>
     </button>
@@ -1867,7 +1867,7 @@ function PinnedGroup({
       role="group"
       aria-label={t('pinned.label')}
     >
-      <div className="kettu-pinned-head" data-menu={sortOpen || ctxOpen || undefined}>
+      <div className="tutti-pinned-head" data-menu={sortOpen || ctxOpen || undefined}>
         {showSortControl ? (
           <ContextMenu
             onOpenChange={setCtxOpen}
@@ -1896,7 +1896,7 @@ function PinnedGroup({
                   tabIndex={-1}
                   aria-label={t('pinned.sortLabel')}
                   title={t('pinned.sortLabel')}
-                  className="ui-as-chat-row__tool kettu-pinned-sort"
+                  className="ui-as-chat-row__tool tutti-pinned-sort"
                 />
               }
             >
@@ -1989,7 +1989,7 @@ function moveRowFocus(event: KeyboardEvent<HTMLDivElement>): void {
 
 /**
  * The cards over the account row: the web client's insecure page, agents that need sign-in, a
- * sign-in that ends soon, the offer to turn remote access on and one update card for Kettu and the
+ * sign-in that ends soon, the offer to turn remote access on and one update card for Tutti and the
  * harnesses, never stacked.
  */
 export function SidebarNotices() {

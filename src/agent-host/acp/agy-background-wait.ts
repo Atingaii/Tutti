@@ -320,7 +320,7 @@ export class AgyBackgroundWait {
     state.generation++
   }
 
-  /** Processes a raw ACP `session/update` (before hidden Kettu/brain tools are filtered out). */
+  /** Processes a raw ACP `session/update` (before hidden Tutti/brain tools are filtered out). */
   onUpdate(sessionId: string, update: acp.SessionUpdate, replaying: boolean): void {
     if (this.stopped || replaying) return
     const state = this.states.get(sessionId)

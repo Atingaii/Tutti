@@ -756,7 +756,7 @@ function selectSurface(panel: string, item: Pick<SurfaceItem, 'kind' | 'id' | 'k
   if (item.kind === 'terminal') showTerminal(panel, item.id)
   else if (item.kind === 'browser') {
     if (browserSessionId && item.id !== EXTERNAL_BROWSER_TAB_ID) {
-      void window.kettu.browser.selectTab(browserSessionId, item.id)
+      void window.tutti.browser.selectTab(browserSessionId, item.id)
     }
   } else if (sessionId) selectDevice(sessionId, item.id)
 }
@@ -863,8 +863,8 @@ export function SurfaceTabs({
           toast(i18n.t('control:note.closed.browserTab'), undefined, { tone: 'info' })
         }
         // The last tab closes the page with it.
-        if (pagesLeft > 1) void window.kettu.browser.closeTab(browserSessionId, item.id)
-        else void window.kettu.browser.close(browserSessionId)
+        if (pagesLeft > 1) void window.tutti.browser.closeTab(browserSessionId, item.id)
+        else void window.tutti.browser.close(browserSessionId)
       } else if (item.kind === 'devices') {
         if (sessionId) void closeDevice(sessionId, item.id)
       } else if (item.doc?.kind === 'artifact' || item.doc?.kind === 'plugin') {
@@ -1380,7 +1380,7 @@ function SurfaceTab({
               if (terminal) {
                 void host('terminals.revokeAccess', { sessionId, terminalId: terminal.id })
               } else if (item.kind === 'browser') {
-                void window.kettu.browser.revokeTab(sessionId, item.id)
+                void window.tutti.browser.revokeTab(sessionId, item.id)
               }
             }}
           >

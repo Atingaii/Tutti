@@ -395,7 +395,7 @@ let repo = ''
 const managers: SessionManager[] = []
 
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(tmpdir(), 'kettu-wake-config-'))
+  dir = await mkdtemp(path.join(tmpdir(), 'tutti-wake-config-'))
   repo = path.join(dir, 'repo')
   await mkdir(repo, { recursive: true })
 })

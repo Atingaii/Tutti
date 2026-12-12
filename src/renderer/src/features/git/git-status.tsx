@@ -138,7 +138,7 @@ export function BranchTrayLink({
             popoverKeys(event, branchName(status))
           }}
           onPointerMove={followPointer}
-          className="kettu-pop kettu-branch-pop max-h-[min(47rem,var(--available-height))] w-99 overflow-hidden"
+          className="tutti-pop tutti-branch-pop max-h-[min(47rem,var(--available-height))] w-99 overflow-hidden"
         >
           <LinkSessionContext value={sessionId}>
             <BranchPopover
@@ -196,13 +196,13 @@ function BranchSummary({ status }: { status: GitStatus }) {
     <>
       <Glyph icon={head.detached ? GitCommitIcon : GitBranchIcon} size={13} />
       {/* The name truncates first. */}
-      <span className="kettu-branch__name" title={head.branch ?? undefined}>
+      <span className="tutti-branch__name" title={head.branch ?? undefined}>
         {head.detached
           ? (head.oid?.slice(0, 7) ?? 'HEAD')
           : middleTruncate(head.branch ?? 'HEAD', 28)}
       </span>
       {unborn && !head.detached && (
-        <span className="kettu-branch__dim">{t('status.noCommits')}</span>
+        <span className="tutti-branch__dim">{t('status.noCommits')}</span>
       )}
       {/* A write takes the place of the counts, so the popover can close while it runs. */}
       {running && running !== 'fetch' ? (
@@ -212,7 +212,7 @@ function BranchSummary({ status }: { status: GitStatus }) {
       ) : (
         <>
           {!upstream && !head.detached && !unborn && (
-            <span className="kettu-branch__dim">
+            <span className="tutti-branch__dim">
               <Glyph icon={CloudUploadIcon} size={13} />
               <span className="sr-only">{t('status.notPublished')}</span>
             </span>
@@ -221,7 +221,7 @@ function BranchSummary({ status }: { status: GitStatus }) {
             <span
               key={`a${upstream.ahead}`}
               aria-label={t('status.ahead', { count: upstream.ahead })}
-              className={cn('kettu-branch__dim', ENTER)}
+              className={cn('tutti-branch__dim', ENTER)}
             >
               ↑{upstream.ahead}
             </span>
@@ -230,7 +230,7 @@ function BranchSummary({ status }: { status: GitStatus }) {
             <span
               key={`b${upstream.behind}`}
               aria-label={t('status.behind', { count: upstream.behind })}
-              className={cn('kettu-branch__dim', ENTER)}
+              className={cn('tutti-branch__dim', ENTER)}
             >
               ↓{upstream.behind}
             </span>
@@ -238,13 +238,13 @@ function BranchSummary({ status }: { status: GitStatus }) {
         </>
       )}
       {operation && (
-        <span className="kettu-branch__dim">
+        <span className="tutti-branch__dim">
           {t(OPERATION_KEY[operation.kind])}
           {operation.step && ` ${operation.step[0]}/${operation.step[1]}`}
         </span>
       )}
       {changes.conflicted > 0 && (
-        <span className="kettu-branch__danger">
+        <span className="tutti-branch__danger">
           <Glyph icon={Alert02Icon} size={13} />
           {changes.conflicted}
         </span>

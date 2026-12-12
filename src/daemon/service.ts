@@ -174,8 +174,8 @@ export function systemdUnit(command: ServiceCommand): string {
     .map(([name, value]) => systemdWord(`${name}=${value}`))
     .join(' ')
   return `[Unit]
-Description=Kettu daemon
-Documentation=https://github.com/KettuAI/Kettu
+Description=Tutti daemon
+Documentation=https://github.com/Atingaii/Tutti
 
 [Service]
 Type=simple

@@ -92,7 +92,7 @@ const TOOL_KINDS: Readonly<Record<string, RequestActionKind>> = {
   swarm: 'agent',
 }
 
-/** 去除 agy 在 USER_INPUT 外层包裹的 XML 提示标签与 Kettu 注入标签，还原用户原始消息。 */
+/** 去除 agy 在 USER_INPUT 外层包裹的 XML 提示标签与 Tutti 注入标签，还原用户原始消息。 */
 export function cleanAgyUserPrompt(raw: string): string {
   const withoutMeta = raw
     .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, ' ')

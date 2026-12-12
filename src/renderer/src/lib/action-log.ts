@@ -19,7 +19,7 @@ function flush(): void {
   if (queue.length === 0) return
   const batch = queue
   queue = []
-  window.kettu.diagnostics.recordActions(batch)
+  window.tutti.diagnostics.recordActions(batch)
 }
 
 export function recordAction(name: string, data?: ActionReport['data']): void {

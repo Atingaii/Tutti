@@ -1,4 +1,4 @@
-/* The state Kettu judges a plugin in: a dot and its words, wherever a plugin is listed */
+/* The state Tutti judges a plugin in: a dot and its words, wherever a plugin is listed */
 .k-plug-state {
   display: inline-flex;
   flex: none;

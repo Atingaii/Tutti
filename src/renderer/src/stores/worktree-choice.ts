@@ -17,7 +17,7 @@ interface WorktreeChoiceStore {
   manual: Record<string, Where>
   /** The base picked for each project's next worktree; none means its current branch. */
   base: Record<string, string>
-  /** What the user wrote for the next worktree's `{slug}`; null lets Kettu name it. */
+  /** What the user wrote for the next worktree's `{slug}`; null lets Tutti name it. */
   slug: string | null
   /** Each project's branch template, as last read from its host. */
   template: Record<string, string>
@@ -170,7 +170,7 @@ export function slugFrame(template: string): { before: string; after: (slug: str
 }
 
 /**
- * The branch the user named for a project's next worktree: null when Kettu names it, undefined
+ * The branch the user named for a project's next worktree: null when Tutti names it, undefined
  * while the project's template is unread.
  */
 export function namedBranch(

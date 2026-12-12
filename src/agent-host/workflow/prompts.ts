@@ -25,9 +25,9 @@ export const REMOTE_REPORT_FENCE = 'kettu-step-report'
 
 /** What every step session is told about how the flow works, once. */
 const HOW =
-  `Kettu moves the task along the workflow; you never start, skip or end steps yourself. When your ` +
+  `Tutti moves the task along the workflow; you never start, skip or end steps yourself. When your ` +
   `step is done, call \`${REPORT_TOOL}\` of the \`${SERVICE_NAME}\` MCP server with one of the ` +
-  `outcomes below and what the step hands in. Kettu checks the report and refuses it with what ` +
+  `outcomes below and what the step hands in. Tutti checks the report and refuses it with what ` +
   `to fix when something is missing; fix it and report again. Do not end your turn before your ` +
   `report is accepted. When the step made something for the user beyond its document, such as an ` +
   `installer or a build sent to a store, pass it in \`deliverables\`, so the user finds it when ` +
@@ -35,13 +35,13 @@ const HOW =
 
 /** 交互式步骤（interactive: true）的流程说明：允许与用户自由多轮对话，待用户确认后再上报。 */
 const HOW_INTERACTIVE =
-  `Kettu moves the task along the workflow; you never start, skip or end steps yourself. ` +
+  `Tutti moves the task along the workflow; you never start, skip or end steps yourself. ` +
   `This step is interactive and supports normal multi-turn conversation with the user in this ` +
   `session. Reply normally and end your turn whenever you need the user's feedback, edits or ` +
-  `confirmation — Kettu keeps this step and session alive while waiting for the user, so do not ` +
+  `confirmation — Tutti keeps this step and session alive while waiting for the user, so do not ` +
   `abuse blocking question cards just to keep the session open. Only after the user confirms this ` +
   `step is complete and ready to move on, call \`${REPORT_TOOL}\` of the \`${SERVICE_NAME}\` MCP ` +
-  `server with one of the outcomes below and what the step hands in. Kettu checks the report and ` +
+  `server with one of the outcomes below and what the step hands in. Tutti checks the report and ` +
   `refuses it with what to fix when something is missing; fix it and report again. When the step ` +
   `made something for the user beyond its document, such as an installer or a build sent to a ` +
   `store, pass it in \`deliverables\`, so the user finds it when the task ends.`
@@ -131,10 +131,10 @@ function whereText(round: RoundRecord, folder: string, branch: string | null): s
   }
   if (round.merge && (round.merge.conflicts.length > 0 || round.merge.lanes.length > 0)) {
     lines.push(
-      'Kettu is merging the parallel branches into this folder. These files conflict: ' +
+      'Tutti is merging the parallel branches into this folder. These files conflict: ' +
         round.merge.conflicts.map((file) => `\`${file}\``).join(', ') +
         '. Resolve the conflicts, keeping what both branches meant, and commit the merge before ' +
-        'anything else; Kettu refuses your report until the merge is committed.',
+        'anything else; Tutti refuses your report until the merge is committed.',
     )
   }
   return lines.join(' ')
@@ -149,7 +149,7 @@ export function stepPrompt(
   const step = stepOf(task.workflow, round.stepId)!
   const n = stepIndex(task.workflow, step.id) + 1
   const sections: string[] = [
-    `You are doing one step of a task that Kettu runs through the workflow "${task.workflow.name}". ${howText(step)}`,
+    `You are doing one step of a task that Tutti runs through the workflow "${task.workflow.name}". ${howText(step)}`,
     `## The task\n\n${task.text}`,
     `## Your step: ${step.name} (step ${n} of ${task.workflow.steps.length})\n\n${step.prompt.trim()}`,
     `## What you hand in\n\n${handInText(step)}`,
@@ -197,7 +197,7 @@ export function againPrompt(
 export function reminderPrompt(picking: boolean): string {
   return picking
     ? `Your report was accepted, but you have not picked who does the next steps. Call \`${PICK_TOOL}\` with a pick for each step the report's result listed.`
-    : `Your step is not reported yet. If it is done, call \`${REPORT_TOOL}\` now with an outcome and what the step hands in; if it is not, finish it first. Kettu stops the task for the user if this turn also ends without a report.`
+    : `Your step is not reported yet. If it is done, call \`${REPORT_TOOL}\` now with an outcome and what the step hands in; if it is not, finish it first. Tutti stops the task for the user if this turn also ends without a report.`
 }
 
 /** Sent when the user retries a step whose turn a used-up plan limit stopped. */
@@ -215,20 +215,20 @@ export function carryOnPrompt(picking: boolean, interactive = false): string {
 export function resumePrompt(owed: readonly string[] | null, interactive = false): string {
   if (owed) {
     return (
-      `Kettu restarted after it accepted your report, before you picked who does the next steps. ` +
+      `Tutti restarted after it accepted your report, before you picked who does the next steps. ` +
       `Call \`${PICK_TOOL}\` with a pick for each of these steps: ` +
       `${owed.map((id) => `"${id}"`).join(', ')}. Do not report the step again.`
     )
   }
   if (interactive) {
     return (
-      `Kettu restarted while you worked on this interactive step. Check where you stopped and ` +
+      `Tutti restarted while you worked on this interactive step. Check where you stopped and ` +
       `continue your reply or discussion with the user. Do not call \`${REPORT_TOOL}\` until the ` +
       `user confirms this step is done.`
     )
   }
   return (
-    `Kettu restarted while you worked on this step. Check where you stopped, finish the step and ` +
+    `Tutti restarted while you worked on this step. Check where you stopped, finish the step and ` +
     `call \`${REPORT_TOOL}\`.`
   )
 }
@@ -253,7 +253,7 @@ function remoteHowText(step: WorkflowStep, coordinatorName: string): string {
         `the \`${REMOTE_REPORT_FENCE}\` block after the user confirms this step is done.`
       : ''
   return (
-    `This workflow is coordinated by Kettu on "${coordinatorName}"; do not call \`${REPORT_TOOL}\` ` +
+    `This workflow is coordinated by Tutti on "${coordinatorName}"; do not call \`${REPORT_TOOL}\` ` +
     `on this host.${interactiveGuidance} When your step is done, end your reply with a fenced \`${REMOTE_REPORT_FENCE}\` ` +
     `JSON block so the coordinator can verify and advance the workflow:\n\n` +
     '```' +
@@ -342,7 +342,7 @@ export function remoteAgainPrompt(
   return parts.filter(Boolean).join('\n\n')
 }
 
-/** Shared fenced JSON report instructions for local sessions running without Kettu MCP. */
+/** Shared fenced JSON report instructions for local sessions running without Tutti MCP. */
 function localStructuredHowText(step: WorkflowStep): string {
   const outcomes = step.outcomes.map((o) => `"${o.name}"`).join(', ')
   const docField =
@@ -357,11 +357,11 @@ function localStructuredHowText(step: WorkflowStep): string {
         `the \`${REMOTE_REPORT_FENCE}\` block after the user confirms this step is done.`
       : ''
   return (
-    `Kettu moves the task along the workflow; you never start, skip or end steps yourself. ` +
-    `Kettu's MCP server is not attached to this session, so do not call \`${REPORT_TOOL}\`.` +
+    `Tutti moves the task along the workflow; you never start, skip or end steps yourself. ` +
+    `Tutti's MCP server is not attached to this session, so do not call \`${REPORT_TOOL}\`.` +
     `${interactiveGuidance} ` +
     `When your step is done, end your reply with a fenced \`${REMOTE_REPORT_FENCE}\` JSON block ` +
-    `so Kettu can verify and advance the workflow:\n\n` +
+    `so Tutti can verify and advance the workflow:\n\n` +
     '```' +
     REMOTE_REPORT_FENCE +
     '\n{\n' +
@@ -382,7 +382,7 @@ export function localStructuredStepPrompt(
   const step = stepOf(task.workflow, round.stepId)!
   const n = stepIndex(task.workflow, step.id) + 1
   const sections: string[] = [
-    `You are doing one step of a task that Kettu runs through the workflow "${task.workflow.name}".`,
+    `You are doing one step of a task that Tutti runs through the workflow "${task.workflow.name}".`,
     localStructuredHowText(step),
     `## The task\n\n${task.text}`,
     `## Your step: ${step.name} (step ${n} of ${task.workflow.steps.length})\n\n${step.prompt.trim()}`,
@@ -439,13 +439,13 @@ export function structuredCarryOnPrompt(interactive = false): string {
 export function structuredResumePrompt(interactive = false): string {
   if (interactive) {
     return (
-      `Kettu restarted while you worked on this interactive step. Check where you stopped and ` +
+      `Tutti restarted while you worked on this interactive step. Check where you stopped and ` +
       `continue your reply or discussion with the user. Only end your reply with a fenced ` +
       `\`${REMOTE_REPORT_FENCE}\` JSON block once the user confirms this step is done.`
     )
   }
   return (
-    `Kettu restarted while you worked on this step. Check where you stopped, finish the step ` +
+    `Tutti restarted while you worked on this step. Check where you stopped, finish the step ` +
     `and end your reply with a fenced \`${REMOTE_REPORT_FENCE}\` JSON block.`
   )
 }
@@ -455,7 +455,7 @@ export function remoteReminderPrompt(step: WorkflowStep, failures: readonly stri
   const outcomes = step.outcomes.map((o) => `"${o.name}"`).join(', ')
   const reasons =
     failures.length > 0
-      ? `Kettu could not accept your report:\n${failures.map((f) => `- ${f}`).join('\n')}\n\n`
+      ? `Tutti could not accept your report:\n${failures.map((f) => `- ${f}`).join('\n')}\n\n`
       : `Your step is not reported yet.\n\n`
   const docHint =
     step.handIn === 'document'
@@ -467,7 +467,7 @@ export function remoteReminderPrompt(step: WorkflowStep, failures: readonly stri
     REMOTE_REPORT_FENCE +
     `\n{\n  "outcome": <one of ${outcomes}>,\n  "note": "Summary of what you did and checked"${docHint}\n}\n` +
     '```\n\n' +
-    `Kettu stops the step for the user if this turn also ends without a valid report.`
+    `Tutti stops the step for the user if this turn also ends without a valid report.`
   )
 }
 
@@ -611,7 +611,7 @@ export function parseRemoteStepReport(reply: string): ParsedRemoteStepReport {
 }
 
 /**
- * Kettu's message to the agent of the conversation a task started from, when the user asks to
+ * Tutti's message to the agent of the conversation a task started from, when the user asks to
  * publish the workflow it wrote for that task: generalize it, then publish it by handing the text
  * to the Marketplace tools, so no file of the agent's own needs a permission. `general` says the
  * text is the general version the agent made when the user asked before.
@@ -624,7 +624,7 @@ export function publishWorkflowPrompt(
   const longest = Math.max(0, ...(workflow.match(/`+/g) ?? []).map((run) => run.length))
   const fence = '`'.repeat(Math.max(3, longest + 1))
   return (
-    `The user wants to publish the workflow you wrote for the task "${task.title}" to the Kettu ` +
+    `The user wants to publish the workflow you wrote for the task "${task.title}" to the Tutti ` +
     `Marketplace; the task ran on it and ended done. ` +
     (general
       ? `This is the general version you made of it when the user asked before:`
@@ -633,7 +633,7 @@ export function publishWorkflowPrompt(
     `Make it a general version: take out this project's names and paths and the request's own ` +
     `text, give it a name and description that fit any similar requirement, and write each ` +
     `step's prompt for one. Keep its steps and arrows unless they only fit this project. Write ` +
-    `no file: Kettu keeps the workflow for the task. Check it with marketplace_check, passing ` +
+    `no file: Tutti keeps the workflow for the task. Check it with marketplace_check, passing ` +
     `the whole general workflow.yaml as workflow and from_task "${task.id}", and fix what it ` +
     `finds. Then publish it with marketplace_publish, passing the same workflow and from_task ` +
     `and, in changes, one sentence on what you took out or changed. The user confirms the ` +

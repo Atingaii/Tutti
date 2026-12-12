@@ -1,5 +1,5 @@
 // Saving an artifact back to the Office file it was opened from: asked first unless the user said
-// not to for that file, or when the file changed outside Kettu, and kept in sync when asked.
+// not to for that file, or when the file changed outside Tutti, and kept in sync when asked.
 
 import type { ArtifactOfficeFile } from '@shared/artifact-office-file'
 import { toast } from '@renderer/components/ui/toast'
@@ -35,7 +35,7 @@ export function stopSaveBackSync(id: string, file: ArtifactOfficeFile): void {
   )
 }
 
-/** Syncing stopped on its own since the file changed outside Kettu; the file is left as it is. */
+/** Syncing stopped on its own since the file changed outside Tutti; the file is left as it is. */
 export function saveBackSyncStopped(path: string): void {
   const file = path.slice(path.lastIndexOf('/') + 1)
   toast(i18n.t('artifacts:saveBack.syncStopped', { file }), undefined, {

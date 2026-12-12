@@ -105,7 +105,7 @@ export class BrowserTools {
       tabContents: (tabId) => deps.external?.tabTarget(tabId) ?? deps.views.tabContents(tabId),
       load: async (sessionId, url) => {
         if (useExternal(sessionId) && deps.external) {
-          // External desktop browsers render in their own window; never force-open Kettu's side panel.
+          // External desktop browsers render in their own window; never force-open Tutti's side panel.
           return deps.external.load(sessionId, url)
         }
         const result = await deps.views.load(sessionId, url)
@@ -305,13 +305,13 @@ export class BrowserTools {
       if (isolated) {
         return error(
           'not_allowed',
-          'Isolated Bot sessions cannot control your desktop browser. Use Kettu built-in browser instead.',
+          'Isolated Bot sessions cannot control your desktop browser. Use Tutti built-in browser instead.',
         )
       }
       if (tool === 'browser_upload_file' && external.engineOf(sessionId) === 'extension') {
         return error(
           'unavailable',
-          'browser_upload_file is not supported in Desktop extension mode because the extension debugger bridge cannot inject local files directly. Use browser_ask_user to ask the user to choose the file manually, or switch to Kettu built-in browser or Chrome direct (autoconnect) with browser_select_target.',
+          'browser_upload_file is not supported in Desktop extension mode because the extension debugger bridge cannot inject local files directly. Use browser_ask_user to ask the user to choose the file manually, or switch to Tutti built-in browser or Chrome direct (autoconnect) with browser_select_target.',
         )
       }
       if (allowTab) external.allowTab(sessionId, allowTab, true)
@@ -502,14 +502,14 @@ export class BrowserTools {
     if (isolated && lower !== 'builtin') {
       return error(
         'not_allowed',
-        'Isolated Bot work sessions are restricted to Kettu built-in browser and cannot switch to an external desktop browser.',
+        'Isolated Bot work sessions are restricted to Tutti built-in browser and cannot switch to an external desktop browser.',
       )
     }
     if (lower === 'builtin') {
       const currentTarget = builtinBrowserTarget(builtinOnline)
       return {
         result: {
-          text: 'This session is already bound to Kettu built-in browser.',
+          text: 'This session is already bound to Tutti built-in browser.',
           value: {
             switched: false,
             engine: 'builtin',

@@ -1,5 +1,5 @@
 // This computer as a device of a host on a relay its owner runs: it reaches the host there with no
-// token whether or not it is signed in to a Kettu account, so the account's token never goes to
+// token whether or not it is signed in to a Tutti account, so the account's token never goes to
 // that relay; and it follows the host when the host moves to another relay.
 
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -37,7 +37,7 @@ afterEach(async () => {
 })
 
 function tempDir(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-own-relay-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-own-relay-'))
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
@@ -155,7 +155,7 @@ describe('a device of a host on its owner’s relay', () => {
       expect(t.connection()).toMatchObject({ relay: OWN, own: true })
       expect(t.relays.relay(OWN).deviceTokens.length).toBeGreaterThan(0)
       expect(t.relays.relay(OWN).deviceTokens.every((sent) => sent === null)).toBe(true)
-      // Nothing of the device went to the Kettu relay either.
+      // Nothing of the device went to the Tutti relay either.
       expect(t.relays.relay(MAIN).sockets).toHaveLength(0)
     })
   }
@@ -181,7 +181,7 @@ describe('a device of a host on its owner’s relay', () => {
   })
 })
 
-describe('a host offering both the official Kettu relay and its owner’s own relay', () => {
+describe('a host offering both the official Tutti relay and its owner’s own relay', () => {
   it('reaches the host via own relay without leaking tokens when official relay is unavailable or signed out', async () => {
     const relays = new FakeRelays()
     const officialToken = 'official-relay-token'

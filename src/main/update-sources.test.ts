@@ -212,7 +212,7 @@ describe('the source list', () => {
     }))
     expect(read({ ...LIST, sources: nine }).ok).toBe(false)
     expect(read({ ...LIST, sources: nine.slice(0, 8) }).ok).toBe(true)
-    for (const id of ['Kettu', 'kettu_1', '', 'a'.repeat(33), 7, undefined]) {
+    for (const id of ['Tutti', 'kettu_1', '', 'a'.repeat(33), 7, undefined]) {
       expect(read({ ...LIST, sources: [{ id, url: 'https://download.kettu.sh' }] }).ok).toBe(false)
     }
     expect(read({ ...LIST, sources: 'kettu' }).ok).toBe(false)

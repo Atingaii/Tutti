@@ -175,7 +175,7 @@ export interface Hello {
    */
   standby?: StandbyRequest
   /**
-   * The id of the Kettu account the device is signed in to; absent while it is signed out or in
+   * The id of the Tutti account the device is signed in to; absent while it is signed out or in
    * Local mode. Reported, not proven: a host of another account closes with `other_account`.
    */
   account?: string
@@ -232,7 +232,7 @@ export interface Welcome {
   /** Where the device may also connect directly, the owner's own first; none while it is off. */
   addresses: DirectAddress[]
   /**
-   * The host's id on the Kettu relay and the relays it signs in to, while it uses the relay;
+   * The host's id on the Tutti relay and the relays it signs in to, while it uses the relay;
    * devices paired before the relay learn it here. Older hosts send none.
    */
   relay?: HostRelay
@@ -247,10 +247,10 @@ export interface Welcome {
    * the host sent and the device did not receive follows the welcome.
    */
   resumed?: { request: number }
-  /** The id of the Kettu account the host is signed in to; absent while it is signed in to none. */
+  /** The id of the Tutti account the host is signed in to; absent while it is signed in to none. */
   account?: string
   /**
-   * The host's signed-in client id (`token_family.id`) at the Kettu account service, matching
+   * The host's signed-in client id (`token_family.id`) at the Tutti account service, matching
    * `AccountClient.id`; absent while signed out or from older hosts.
    */
   clientId?: string
@@ -346,7 +346,7 @@ export interface HostRenamed {
 export type ClosingReason =
   /** The device speaks only versions older than the host's oldest: update the app. */
   | 'update_client'
-  /** The device speaks only versions newer than the host's newest: update Kettu on the host. */
+  /** The device speaks only versions newer than the host's newest: update Tutti on the host. */
   | 'update_host'
   /** The device broke the protocol, as with a malformed hello. */
   | 'invalid'
@@ -356,7 +356,7 @@ export type ClosingReason =
   | 'rejected'
   /** The owner turned remote access off. */
   | 'remote_off'
-  /** Kettu on the host is quitting or restarting. */
+  /** Tutti on the host is quitting or restarting. */
   | 'stopping'
   /** The host cannot run sessions now, as while its agent host restarts; connect again. */
   | 'unavailable'
@@ -364,7 +364,7 @@ export type ClosingReason =
   | 'busy'
   /** The host of the account turned down too many devices in a row and takes none for a while. */
   | 'cooling_down'
-  /** The host is signed in to another Kettu account than the one the device's hello named. */
+  /** The host is signed in to another Tutti account than the one the device's hello named. */
   | 'other_account'
 
 /** The host's last message on a connection, saying why it ends. */
@@ -393,7 +393,7 @@ function isClientField(value: unknown): value is string {
 /** The longest account id a hello or a welcome may carry. */
 const MAX_ACCOUNT_ID = 128
 
-/** A Kettu account's id: 1 to 128 characters, none of them a control character. */
+/** A Tutti account's id: 1 to 128 characters, none of them a control character. */
 export function isAccountId(value: unknown): value is string {
   return (
     typeof value === 'string' &&

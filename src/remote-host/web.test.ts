@@ -20,7 +20,7 @@ let asked: { version: number | null; path: string }[]
 let strict: boolean
 
 beforeEach(async () => {
-  dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-web-frames-'))
+  dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-web-frames-'))
   const files: Record<string, string> = {
     'index.html': '<!doctype html><html><head></head><body><p>hi</p></body></html>',
     'style.css': 'p{}',
@@ -115,7 +115,7 @@ describe("the direct port's artifact frames", () => {
 
 describe('the direct port web client SPA routes with cache-busting query params', () => {
   it('serves index.html with no-cache for root and subpaths carrying _refresh query params', async () => {
-    const webRoot = mkdtempSync(path.join(os.tmpdir(), 'kettu-web-root-'))
+    const webRoot = mkdtempSync(path.join(os.tmpdir(), 'tutti-web-root-'))
     mkdirSync(path.join(webRoot, 'assets'), { recursive: true })
     writeFileSync(
       path.join(webRoot, 'index.html'),
@@ -174,7 +174,7 @@ describe('WebServer per-source and global HTTP connection limits', () => {
   }
 
   async function startLimitServer(options?: { requestTimeoutMs?: number }): Promise<LimitHarness> {
-    const webRoot = mkdtempSync(path.join(os.tmpdir(), 'kettu-web-limits-'))
+    const webRoot = mkdtempSync(path.join(os.tmpdir(), 'tutti-web-limits-'))
     writeFileSync(
       path.join(webRoot, 'index.html'),
       '<!doctype html><html><body>kettu-web</body></html>',

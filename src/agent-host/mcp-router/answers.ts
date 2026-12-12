@@ -1,6 +1,6 @@
 // What each command server last answered to `initialize` (or `server/discover`) and to its lists,
 // kept in the host's state so a session's agent can open the server and list its tools before
-// Kettu starts its process, which then waits for the first real call. An answer is kept against a
+// Tutti starts its process, which then waits for the first real call. An answer is kept against a
 // digest of what the server runs, so a changed command starts afresh; it never holds a key.
 
 import { createHash } from 'node:crypto'
@@ -60,7 +60,7 @@ function readAnswers(raw: unknown): ServerAnswers | null {
   return bytes(answers) <= MAX_ANSWER_BYTES ? answers : null
 }
 
-/** The file's servers, each dropped on its own when it is not what Kettu wrote. */
+/** The file's servers, each dropped on its own when it is not what Tutti wrote. */
 export function parseAnswersFile(data: Record<string, unknown>): AnswersFile | string {
   if (!isRecord(data.servers)) return 'servers is not an object'
   const servers: AnswersFile['servers'] = {}

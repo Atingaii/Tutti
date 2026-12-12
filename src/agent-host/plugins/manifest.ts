@@ -1,4 +1,4 @@
-// A plugin's `plugin.json`: the format's closed manifest, and Kettu's own entry under
+// A plugin's `plugin.json`: the format's closed manifest, and Tutti's own entry under
 // `extensions["sh.kettu"]`. An unknown top-level field is reported and ignored; anything else that
 // does not fit refuses the whole package, with the reason.
 
@@ -61,7 +61,7 @@ import {
 import { HostError } from '../errors'
 import { t } from '../i18n'
 
-/** The format versions Kettu reads, by the `$schema` each manifest names. */
+/** The format versions Tutti reads, by the `$schema` each manifest names. */
 const SCHEMAS: Readonly<Record<string, string>> = {
   'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json': '1.0.0',
   'https://agent-plugins.org/schemas/1.1.0/plugin.schema.json': '1.1.0',
@@ -129,9 +129,9 @@ const BOT_CHANNEL_FIELDS = new Set([
 ])
 const BOT_CONNECTION_FIELDS = new Set(['noun', 'help', 'fields', 'ownerIdentity'])
 
-/** Kettu's entry of the manifest, at format 1. */
-export interface KettuEntry {
-  /** The Kettu versions it supports, as a semver range; null when it says none. */
+/** Tutti's entry of the manifest, at format 1. */
+export interface TuttiEntry {
+  /** The Tutti versions it supports, as a semver range; null when it says none. */
   kettu: string | null
   /** 可选的 Marketplace 场景分类标识；未声明时为 null。 */
   category: string | null
@@ -150,7 +150,7 @@ export interface KettuEntry {
   script: string | null
   api: number | null
   permissions: string[]
-  /** The Kettu events that wake the script; each is one `PLUGIN_HOOK_EVENTS` names. */
+  /** The Tutti events that wake the script; each is one `PLUGIN_HOOK_EVENTS` names. */
   events: string[]
   /** The notification channels it declares; its script is told the notices the user sends to one. */
   channels: PluginChannelDecl[]
@@ -171,7 +171,7 @@ export interface PluginManifest {
   homepage: string | null
   repository: string | null
   license: string | null
-  kettu: KettuEntry | null
+  kettu: TuttiEntry | null
   warnings: string[]
 }
 
@@ -256,7 +256,7 @@ function textOrTexts(
 }
 
 /**
- * The settings a manifest declares. A field a later Kettu may add is passed over with a warning;
+ * The settings a manifest declares. A field a later Tutti may add is passed over with a warning;
  * `required` is taken only by a text or a secret, the kinds that can be left empty. With
  * `byLanguage`, titles and descriptions may also be written by language.
  */
@@ -335,7 +335,7 @@ function settings(
 
 /**
  * The views a manifest declares. An unknown kind is refused, since the script's data would not be
- * drawn; a field or an icon a later Kettu may add is passed over with a warning.
+ * drawn; a field or an icon a later Tutti may add is passed over with a warning.
  */
 export function parseViews(value: unknown, where: string, warnings: string[]): PluginViewDecl[] {
   if (value === undefined) return []
@@ -396,7 +396,7 @@ function shortTexts(value: unknown, field: string, max: number): PluginTexts {
 
 /**
  * The actions a manifest declares for Search. Each has a title in at least one language, and an
- * icon or a field a later Kettu may add is passed over with a warning.
+ * icon or a field a later Tutti may add is passed over with a warning.
  */
 export function parseActions(
   value: unknown,
@@ -522,7 +522,7 @@ export function parseLinks(
   })
 }
 
-/** The notification channels a manifest declares; a field a later Kettu may add is passed over. */
+/** The notification channels a manifest declares; a field a later Tutti may add is passed over. */
 export function parseChannels(
   value: unknown,
   where: string,
@@ -887,7 +887,7 @@ function kettuEntry(raw: Record<string, unknown>, appVersion: string, warnings: 
     }
     for (const event of raw.events as unknown[]) {
       if (typeof event !== 'string') throw badField(`${where}.events`)
-      // A later Kettu may know more events; this one passes over them.
+      // A later Tutti may know more events; this one passes over them.
       if (!isPluginHookEvent(event)) {
         warnings.push(t('plugins.warn.event', { event: event.slice(0, 100) }))
       } else if (!permissions.includes(PLUGIN_HOOK_EVENTS[event])) {
@@ -940,7 +940,7 @@ function kettuEntry(raw: Record<string, unknown>, appVersion: string, warnings: 
   if (syncBackend !== null && script === null) {
     throw refusal(t('plugins.syncBackendNeedsScript', { id: syncBackend.id }))
   }
-  const entry: KettuEntry = {
+  const entry: TuttiEntry = {
     kettu: range,
     category,
     titles: texts(raw.title, `${where}.title`),
@@ -963,8 +963,8 @@ function kettuEntry(raw: Record<string, unknown>, appVersion: string, warnings: 
 }
 
 /**
- * Reads a `plugin.json`. Throws with the reason when the manifest, or Kettu's entry in it, is
- * not one this app installs; `appVersion` is checked against the Kettu versions the entry names.
+ * Reads a `plugin.json`. Throws with the reason when the manifest, or Tutti's entry in it, is
+ * not one this app installs; `appVersion` is checked against the Tutti versions the entry names.
  */
 export function parseManifest(text: string, appVersion: string): PluginManifest {
   let raw: unknown
@@ -1011,7 +1011,7 @@ export function parseManifest(text: string, appVersion: string): PluginManifest 
       throw badField('keywords')
     }
   }
-  let kettu: KettuEntry | null = null
+  let kettu: TuttiEntry | null = null
   if (raw.extensions !== undefined) {
     if (!isRecord(raw.extensions)) {
       warnings.push(t('plugins.warn.extensions'))

@@ -115,7 +115,7 @@ steps:
         end: done
 `
 
-/** A step whose session is given a role of Kettu's. */
+/** A step whose session is given a role of Tutti's. */
 const ROLES = `format: 1
 name: Roles
 steps:
@@ -271,7 +271,7 @@ async function harness(
     now?: () => number
   } = {},
 ) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'kettu-tasks-'))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-tasks-'))
   dirs.push(dir)
   const data = emptyWorkflowsFile()
   const library = new WorkflowLibrary({
@@ -3295,7 +3295,7 @@ steps:
   })
 })
 
-describe('local structured-report fallback for harnesses without Kettu MCP', () => {
+describe('local structured-report fallback for harnesses without Tutti MCP', () => {
   const DOC_TO_BUILD = `format: 1
 name: Doc to Build
 steps:
@@ -4904,7 +4904,7 @@ steps:
   })
 
   it('#4546：真实双独立 Git 仓库多仓库容器端到端分叉、各自新提交与汇聚合并', async () => {
-    const fixture = mkdtempSync(path.join(os.tmpdir(), 'kettu-multi-wf-git-'))
+    const fixture = mkdtempSync(path.join(os.tmpdir(), 'tutti-multi-wf-git-'))
     dirs.push(fixture)
     const emptyConfig = path.join(fixture, 'empty.gitconfig')
     writeFileSync(emptyConfig, '')

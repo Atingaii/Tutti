@@ -1,5 +1,5 @@
 // Transport abstraction for driving any Chromium DevTools Protocol (CDP) target, whether an
-// Electron WebContents in Kettu's built-in browser or an external desktop browser tab.
+// Electron WebContents in Tutti's built-in browser or an external desktop browser tab.
 
 import type { WebContents } from 'electron'
 

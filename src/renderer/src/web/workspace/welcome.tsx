@@ -74,7 +74,7 @@ export function WorkspaceWelcome({
         event.defaultPrevented ||
         event.isComposing ||
         isShortcutRecordingActive() ||
-        !matchesShortcutEvent(event, currentShortcut('settings'), window.kettu.platform)
+        !matchesShortcutEvent(event, currentShortcut('settings'), window.tutti.platform)
       )
         return
       event.preventDefault()
@@ -94,7 +94,7 @@ export function WorkspaceWelcome({
   return (
     <div className="fixed inset-0 bg-sidebar">
       <AppShell
-        className="kettu-frame"
+        className="tutti-frame"
         chrome="mac"
         lights={false}
         workspacePlacement="none"
@@ -182,11 +182,11 @@ export function WorkspaceWelcome({
         }}
       >
         <main className={`${SHEET} flex h-full flex-col overflow-y-auto`}>
-          <section className="ui-as-start kettu-start" data-phase="start">
+          <section className="ui-as-start tutti-start" data-phase="start">
             <StartStyles />
             <h1 className="ui-as-start__title">{session('newSession.greeting.first')}</h1>
             <div
-              className="ui-as-start__composer kettu-composer [&_button[aria-haspopup=menu]:disabled]:hidden!"
+              className="ui-as-start__composer tutti-composer [&_button[aria-haspopup=menu]:disabled]:hidden!"
               data-composer=""
               data-variant="new"
             >

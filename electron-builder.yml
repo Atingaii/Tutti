@@ -1,5 +1,5 @@
-appId: sh.kettu.app
-productName: Kettu
+appId: cn.sparkon.tutti
+productName: Tutti
 directories:
   buildResources: build
   output: dist
@@ -43,16 +43,16 @@ electronFuses:
   enableNodeCliInspectArguments: false
 publish:
   provider: github
-  owner: KettuAI
-  repo: Kettu
+  owner: Atingaii
+  repo: Tutti
   releaseType: draft
 
 mac:
   category: public.app-category.developer-tools
   # Compiled by Xcode 26's actool into Assets.car and an .icns for older macOS.
-  icon: build/icon.icon
+  icon: build/icon.png
   # The text macOS shows when a command an agent or the terminal runs asks for Apple Events, the
-  # camera, the microphone, or protected folders/volumes, since it counts those requests as Kettu's.
+  # camera, the microphone, or protected folders/volumes, since it counts those requests as Tutti's.
   extendInfo:
     NSAppleEventsUsageDescription: A command that an agent or the terminal runs wants to use AppleScript.
     NSCameraUsageDescription: A command that an agent or the terminal runs wants to use the camera.
@@ -114,6 +114,7 @@ dmg:
       path: /Applications
 
 win:
+  icon: build/icon.png
   target: nsis
   files:
     - out/**/*
@@ -142,10 +143,10 @@ linux:
   # Standard Freedesktop hicolor icon sizes (16..512 px); a lone 1024 px PNG is ignored by desktop
   # loaders whose hicolor index.theme stops at 512x512.
   icon: build/icons
-  # Match Electron's lowercase app_id / WM_CLASS (from desktopName: kettu.desktop) and autostart entry.
+  # Match Electron's lowercase app_id / WM_CLASS (from desktopName: tutti.desktop) and autostart entry.
   desktop:
     entry:
-      StartupWMClass: kettu
+      StartupWMClass: tutti
   files:
     - out/**/*
     - package.json

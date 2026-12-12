@@ -19,7 +19,7 @@ import { createLogger } from './log'
 const log = createLogger('app-icon')
 
 // Must match appId in electron-builder.yml so Windows groups taskbar entries and notifications.
-export const APP_USER_MODEL_ID = 'sh.kettu.app'
+export const APP_USER_MODEL_ID = 'cn.sparkon.tutti'
 
 export interface AppIconPaths {
   isPackaged: boolean

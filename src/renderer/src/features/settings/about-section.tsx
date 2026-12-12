@@ -406,7 +406,7 @@ export function DownloadSource() {
         label={t('about.source.name')}
         value={githubOnly ? 'github' : 'auto'}
         options={options}
-        disabled={cloudOff}
+        disabled={cloudOff || !!window.tutti.workspaceRequest}
         onChange={(v) => apply({ updates: { source: v } })}
         className="k-select--wide"
       />

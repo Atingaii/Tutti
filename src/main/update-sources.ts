@@ -43,6 +43,7 @@ export const BUILT_IN_SOURCES: SourceList = {
 
 /** A signature under either key is accepted, so a key can be replaced without stranding anyone. */
 export const RELEASE_KEYS: readonly string[] = [KEYS.release.current, KEYS.release.next]
+const DESKTOP_KEYS: readonly string[] = [KEYS.desktop.current, KEYS.desktop.next]
 export const SOURCES_KEYS: readonly string[] = [KEYS.sources.current, KEYS.sources.next]
 
 const MAX_SOURCES = 8
@@ -94,7 +95,9 @@ export function verifyUpdateFile(
   name: string,
   file: Uint8Array,
   signatureFile: Uint8Array,
-  keys: readonly string[] = RELEASE_KEYS,
+  keys: readonly string[] = name === 'latest.yml' || name === 'latest-mac.yml'
+    ? DESKTOP_KEYS
+    : RELEASE_KEYS,
 ): boolean {
   const match = SIGNATURE_FILE.exec(Buffer.from(signatureFile).toString('latin1'))
   return (

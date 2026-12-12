@@ -10,7 +10,6 @@ import type {
   UpdateInfo,
 } from 'electron-updater'
 import type { ProviderRuntimeOptions } from 'electron-updater/out/providers/Provider'
-import keys from './update-keys.json'
 import { parse } from 'yaml'
 import { t, tEnglish } from './i18n'
 import type { Logger } from './log'
@@ -295,9 +294,9 @@ export function sourcesProvider(
         releaseFileUrl(source, version, `${name}.sig`),
         timeoutMs,
       )
-      if (!verifyUpdateFile(name, file, signature, [keys.desktop.current, keys.desktop.next])) {
+      if (!verifyUpdateFile(name, file, signature)) {
         file = await this.fetchSmall(releaseFileUrl(source, version, name), timeoutMs)
-        if (!verifyUpdateFile(name, file, signature, [keys.desktop.current, keys.desktop.next])) {
+        if (!verifyUpdateFile(name, file, signature)) {
           throw sourceError('updates.notSigned', { name }, true)
         }
       }

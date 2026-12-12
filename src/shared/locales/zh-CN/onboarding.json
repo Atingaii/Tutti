@@ -7,6 +7,7 @@
     "title": "欢迎使用 Tutti",
     "lead": "你已经在用的编码智能体的家：Claude Code、Codex、OpenCode 和 Pi 并排在一个窗口里。",
     "start": "开始",
+    "computers": "登录后可连接账号下的 Linux 电脑。无需登录也能直接使用本机。",
     "fine": "免费、开源，你的工作留在这台电脑上",
     "hello": "你好，我是 Tutti",
     "language": "语言"

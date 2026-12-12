@@ -15,6 +15,7 @@ import { Input } from '@renderer/components/ui/input'
 import { Spinner } from '@renderer/components/ui/spinner'
 import { addAccountConnections } from '@renderer/lib/host-connections'
 import { useHostsStore } from '@renderer/stores/hosts'
+import { useSettingsStore } from '@renderer/stores/settings'
 import { closeSettings } from '@renderer/stores/view'
 import { useWorkspaceStore } from '@renderer/stores/workspace'
 import { WorkspaceError, type WorkspaceSnapshot } from '@renderer/web/workspace/api'
@@ -207,6 +208,9 @@ export function DesktopWorkspace() {
         identifier: String(data.get('identifier')).trim(),
         password: String(data.get('password')),
       })
+      if (!useSettingsStore.getState().settings.onboarding.done) {
+        useWorkspaceStore.setState({ settingsOpen: false })
+      }
       await load()
     } catch (error) {
       setProblem(

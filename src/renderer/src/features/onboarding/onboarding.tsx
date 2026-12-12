@@ -53,6 +53,7 @@ import { cancelSignIn, signIn, useAccountStore } from '@renderer/stores/account'
 import { OnboardingStar } from '@renderer/features/github-star/star-prompts'
 import { menuAgents, useAgentsStore } from '@renderer/stores/agents'
 import { prefersReducedMotion, useSettingsStore } from '@renderer/stores/settings'
+import { useWorkspaceStore } from '@renderer/stores/workspace'
 import { AgentsStage, BrowserStage, CloudDiagram, FoxStage, NoAgentsStage } from './stage'
 
 type Choice = 'account' | 'self-hosted'
@@ -79,7 +80,10 @@ export default function Onboarding() {
   const { t } = useTranslation('onboarding')
   const saved = useSettingsStore((s) => s.settings.onboarding.step)
   const cloud = useSettingsStore((s) => s.settings.cloud.enabled)
-  const [step, setStep] = useState<OnboardingStep>(saved)
+  const desktop = !!window.tutti.workspaceRequest
+  const [step, setStep] = useState<OnboardingStep>(
+    desktop && saved !== 'agents' ? 'welcome' : saved,
+  )
   // An onboarding resumed past the choice keeps the one made; a fresh one has none yet.
   const [choice, setChoice] = useState<Choice | null>(
     saved === 'sign-in' || saved === 'agents' ? (cloud ? 'account' : 'self-hosted') : null,
@@ -90,7 +94,7 @@ export default function Onboarding() {
     save({ onboarding: { step: next } })
   }
   const finish = () => save({ onboarding: { done: true } })
-  const count = choice === 'self-hosted' ? 3 : 4
+  const count = desktop ? 2 : choice === 'self-hosted' ? 3 : 4
   const present = useIsPresent()
 
   return (
@@ -116,7 +120,7 @@ export default function Onboarding() {
           {...RISE}
           exit={{ opacity: 0, transition: { duration: 0.15 } }}
         >
-          {step === 'welcome' && <Welcome onStart={() => go('choose')} />}
+          {step === 'welcome' && <Welcome onStart={() => go(desktop ? 'agents' : 'choose')} />}
           {step === 'choose' && (
             <Choose
               choice={choice}
@@ -136,7 +140,9 @@ export default function Onboarding() {
             <Agents
               at={count}
               count={count}
-              onBack={() => go(choice === 'self-hosted' ? 'choose' : 'sign-in')}
+              onBack={() =>
+                go(desktop ? 'welcome' : choice === 'self-hosted' ? 'choose' : 'sign-in')
+              }
               onFinish={finish}
             />
           )}
@@ -203,6 +209,8 @@ function BackButton({ onClick }: { onClick: () => void }) {
 
 function Welcome({ onStart }: { onStart: () => void }) {
   const { t } = useTranslation('onboarding')
+  const { t: web } = useTranslation('web')
+  const email = useWorkspaceStore((s) => s.email)
   return (
     <Split
       stage={<FoxStage />}
@@ -220,10 +228,15 @@ function Welcome({ onStart }: { onStart: () => void }) {
           {t('welcome.start')}
           <Icon icon={ArrowRight01Icon} size={14} />
         </Button>
+        {window.tutti.workspaceRequest && !email && (
+          <Button variant="outline" size="lg" onClick={() => void signIn()}>
+            {web('workspace.auth.login')}
+          </Button>
+        )}
       </div>
       <p className="kob-fine">
         <Icon icon={SecurityCheckIcon} size={13} />
-        {t('welcome.fine')}
+        {email || (window.tutti.workspaceRequest ? t('welcome.computers') : t('welcome.fine'))}
       </p>
     </Split>
   )

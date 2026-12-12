@@ -59,20 +59,30 @@ try {
     const { data } = await send('Page.captureScreenshot')
     await writeFile('screens/' + name + '.png', Buffer.from(data, 'base64'))
   }
-  await waitFor(() => evaluate("!!document.querySelector('button.ui-as-user')"), 'sidebar')
-  await capture('sidebar')
+  await waitFor(() => evaluate("!!document.querySelector('.kob-cta button')"), 'welcome page')
+  await delay(800)
+  const login = await waitFor(
+    () =>
+      evaluate(`(() => {
+      const button = document.querySelector('.kob-cta button:nth-of-type(2)')
+      if (!button) return null
+      const rect = button.getBoundingClientRect()
+      const x = rect.x + rect.width / 2
+      const y = rect.y + rect.height / 2
+      return button.contains(document.elementFromPoint(x, y)) ? {x, y} : null
+    })()`),
+    'welcome page sign-in button',
+  )
+  await capture('welcome')
   assert.equal(await evaluate('window.tutti.client'), 'desktop')
   assert.equal(await evaluate('typeof window.require'), 'undefined')
   assert.equal(
     await evaluate('window.tutti.app.getInfo().then(info => info.version)'),
     process.env.VERSION,
   )
-  await evaluate("document.querySelector('button.ui-as-user').click()")
-  await waitFor(
-    () => evaluate("!!document.querySelector('.tutti-account [role=menuitem]')"),
-    'account menu',
-  )
-  await evaluate("document.querySelector('.tutti-account [role=menuitem]').click()")
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await send('Input.dispatchMouseEvent', { ...login, type, button: 'left', clickCount: 1 })
+  }
   await waitFor(
     () => evaluate("!!document.querySelector('input[autocomplete=username]')"),
     'Tutti sign-in',

@@ -1560,7 +1560,7 @@ export function useAboutSection(): SectionDef {
             },
           ] satisfies RowDef[])),
       { id: 'issues', setting: 'about.issues', group: contact, render: () => <NewIssue /> },
-      ...(isWorkspace
+      ...(isWorkspace || window.tutti.workspaceRequest
         ? []
         : ([
             {

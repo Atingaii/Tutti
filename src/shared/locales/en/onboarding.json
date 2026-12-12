@@ -7,6 +7,7 @@
     "title": "Welcome to Tutti",
     "lead": "A beautiful home for the coding agents you already use: Claude Code, Codex, OpenCode and Pi, side by side.",
     "start": "Get started",
+    "computers": "Sign in to use the Linux computers linked to your Tutti account. You can also work locally without an account.",
     "fine": "Free and open source. Your work stays on this computer.",
     "hello": "Hi, I'm Tutti",
     "language": "Language"

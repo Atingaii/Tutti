@@ -225,7 +225,7 @@ export function BrowserStage({ page }: { page: 'sign-in' | 'confirm' | 'devices'
           <i />
           <span className="kob-pic__url">
             <Icon icon={SquareLock02Icon} size={11} />
-            kettu.sh
+            tutti.sparkon.cn
           </span>
         </div>
         <div className="kob-pic__page">
@@ -341,7 +341,7 @@ export function CloudDiagram({ signedIn }: { signedIn: string }) {
         width={196}
         icon={BrowserIcon}
         name={t('stage.browser')}
-        hint="app.kettu.sh"
+        hint="tutti.sparkon.cn"
       />
       <Node
         left={494}

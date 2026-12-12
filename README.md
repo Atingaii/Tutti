@@ -16,7 +16,14 @@
 
 Tutti brings conversations from multiple Linux machines into one sidebar. Each conversation shows where it runs. Open a conversation and Tutti connects to that machine. Choose a different machine when you start a new task.
 
-For example, you can leave Codex implementing sign-in on a development server, start a payment integration on a workstation, then click the sign-in conversation to check its progress. Each machine keeps its own files, agent credentials and conversation history. **The machine must be online to open its full conversation or run a command.**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/screenshots/workspace-en-dark.png" />
+  <img src="./assets/screenshots/workspace-en-light.png" width="100%" alt="Tutti Web showing the Email sign-in conversation on atlas and payment sessions on studio in the same sidebar" />
+</picture>
+
+_Tutti Web with sample conversations. Select **Payment webhooks** to switch from the sign-in test on `atlas` to the payments project on `studio`._
+
+Each machine keeps its own files, agent credentials and conversation history. **The machine must be online to open its full conversation or run a command.**
 
 ## Get started
 
@@ -30,6 +37,11 @@ This release supports a **web client and a Linux background service**. Tutti has
 You can draft a task and adjust browser preferences before connecting a computer. If you joined with only an email, set a username once in **My account**. [Password recovery](https://kettu.sparkon.cn/forgot-password) uses your verified email.
 
 ## Working across machines
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/screenshots/hosts-en-dark.png" />
+  <img src="./assets/screenshots/hosts-en-light.png" width="100%" alt="Hosts settings with two online Linux computers, CPU and memory readings, and the Generate command button" />
+</picture>
 
 - **Hosts** shows connection status and available CPU and memory readings for each machine.
 - **Agents** and **Harnesses** let you choose which computer to configure. Check the selected computer before installing or updating a tool.

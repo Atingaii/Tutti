@@ -16,7 +16,14 @@
 
 Tutti 将多台 Linux 电脑上的会话放在同一个侧边栏里，每条会话都标明执行电脑。点击历史会话，Tutti 会自动连接原来的电脑。新建会话时，可以重新选择执行电脑。
 
-例如，你可以让开发服务器上的 Codex 继续实现登录功能，在工作站上新建会话接入支付，再点回登录功能的会话查看进度。每台电脑各自保存文件、智能体凭据和会话记录。**查看完整对话或执行命令时，对应电脑需要在线。**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/screenshots/workspace-zh-CN-dark.png" />
+  <img src="./assets/screenshots/workspace-zh-CN-light.png" width="100%" alt="Tutti 网页工作台打开了 atlas 上的邮箱登录测试，侧边栏同时列出 studio 上的支付项目会话" />
+</picture>
+
+_图中为 Tutti 网页工作台的示例会话。点击左侧的「支付回调处理」，就能从 `atlas` 上的登录测试切换到 `studio` 上的支付项目。_
+
+每台电脑各自保存文件、智能体凭据和会话记录。**查看完整对话或执行命令时，对应电脑需要在线。**
 
 ## 开始使用
 
@@ -30,6 +37,11 @@ Tutti 将多台 Linux 电脑上的会话放在同一个侧边栏里，每条会�
 尚未连接电脑时，也可以先写草稿、调整浏览器偏好。只用邮箱注册的用户可以在 **我的账号** 中补设一次用户名。[忘记密码](https://kettu.sparkon.cn/forgot-password)时，使用已验证的邮箱找回。
 
 ## 多机使用
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/screenshots/hosts-zh-CN-dark.png" />
+  <img src="./assets/screenshots/hosts-zh-CN-light.png" width="100%" alt="电脑设置中显示两台在线 Linux 电脑的 CPU 和内存使用率，以及添加电脑的「生成命令」按钮" />
+</picture>
 
 - **电脑** 页面显示各台电脑的在线状态，以及能够获取的 CPU 和内存使用率。
 - **智能体** 和 **Harness** 页面可以选择要配置的电脑。安装或更新工具前，请先核对当前选中的电脑。

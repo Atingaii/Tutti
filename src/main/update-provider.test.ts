@@ -28,7 +28,7 @@ const GITHUB = GITHUB_SOURCE.url
 
 function updateFile(version: string): Buffer {
   return Buffer.from(
-    `version: ${version}\nfiles:\n  - url: Kettu-${version}.zip\n    sha512: c2hh\n`,
+    `version: ${version}\nfiles:\n  - url: Tutti-${version}-arm64.dmg\n    sha512: c2hh\n`,
   )
 }
 
@@ -108,6 +108,7 @@ async function check(current: string, files: Map<string, Buffer>, options: Check
       log: quiet,
       choice: () => 'auto',
       desktop: options.desktop,
+      arch: 'arm64',
       manual: () => options.manual ?? false,
       readyVersion: () => options.readyVersion ?? null,
       now: () => 1_700_000_000_000,
@@ -126,6 +127,15 @@ async function check(current: string, files: Map<string, Buffer>, options: Check
 }
 
 describe('checking the sources in auto mode', () => {
+  it('skips a signed mirror manifest missing the local architecture', async () => {
+    const mirror = 'https://tutti.sparkon.cn/workspace/desktop'
+    const files = served({ [mirror]: '1.0.4', [GITHUB]: '1.0.3' })
+    const intel = Buffer.from(updateFile('1.0.4').toString().replace('arm64', 'x64'))
+    files.set(`${mirror}/latest/download/${NAME}`, intel)
+    files.set(`${mirror}/download/v1.0.4/${NAME}.sig`, signatureOf(intel))
+    expect(await check('1.0.2', files, { desktop: true })).toMatchObject({ source: 'github' })
+  })
+
   it('pins desktop feeds to Tutti and rejects a corrupt mirror signature', async () => {
     const mirror = 'https://tutti.sparkon.cn/workspace/desktop'
     const files = served({ [mirror]: '1.0.4', [GITHUB]: '1.0.3', [KETTU]: '8.0.0' })

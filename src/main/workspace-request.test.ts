@@ -3,6 +3,18 @@ import { validateWorkspaceRequest } from './workspace-request'
 
 describe('desktop workspace IPC', () => {
   const request = { method: 'POST', path: '/relay-token', sessionId: 'device', body: {} }
+  it('only allows session revocation when Tutti cloud is off', () => {
+    const logout = { ...request, path: '/logout' }
+    expect(validateWorkspaceRequest(logout, false)).toEqual(logout)
+    expect(() => validateWorkspaceRequest({ ...logout, sessionId: undefined }, false)).toThrow()
+    for (const input of [
+      request,
+      { method: 'GET', path: '' },
+      { method: 'POST', path: '/login', body: { identifier: 'test', password: 'abc' } },
+    ])
+      expect(() => validateWorkspaceRequest(input, false)).toThrow()
+  })
+
   it('only permits workspace actions and binds writes to a session', () => {
     expect(validateWorkspaceRequest(request)).toEqual(request)
     for (const patch of [

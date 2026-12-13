@@ -23,6 +23,7 @@ async function take(call: () => Promise<AccountStatus>, what: string): Promise<v
  * Called once at bootstrap.
  */
 export async function initAccount(): Promise<void> {
+  if (window.tutti.workspaceRequest) return
   window.tutti.account.onChanged((status) => useAccountStore.setState({ status }))
   window.addEventListener('focus', () => void checkAccount())
   window.addEventListener('online', () => void checkAccount())
@@ -32,6 +33,7 @@ export async function initAccount(): Promise<void> {
 
 /** Reads the account from the service again, as when Settings › Account shows. */
 export function checkAccount(): Promise<void> {
+  if (window.tutti.workspaceRequest) return Promise.resolve()
   return take(() => window.tutti.account.check(), 'check the account')
 }
 

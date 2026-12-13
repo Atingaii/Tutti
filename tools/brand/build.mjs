@@ -13,8 +13,7 @@ import { DMG_LAYOUT } from './dmg-layout.mjs'
 const root = resolve(import.meta.dirname, '../..')
 const INK = '#1c1b18'
 const PAPER = '#f4f3ee'
-const FOX_ORANGE = '#FA5615'
-const PAW_START = '#8593B0'
+const ACCENT_ORANGE = '#FA5615'
 // The desktop installer icon is also the master for the in-app and tray artwork.
 // Keep the old variant keys so existing appearance preferences still work.
 const mark = readFileSync(join(root, 'build/icon.png'))
@@ -24,7 +23,7 @@ const tiles = {
   kettu: null,
   ink: [INK, PAPER],
   paper: [PAPER, INK],
-  'orange-flat': [FOX_ORANGE, '#fff'],
+  'orange-flat': [ACCENT_ORANGE, '#fff'],
   'ink-sheets': ['#33343a', '#fafafa', '#161619'],
   'paper-sheets': ['#f8f7f4', '#383733', '#d5d1ca'],
   'origami-kettu': ['#ff813d', '#fff', '#e64214'],
@@ -101,55 +100,24 @@ const FIRST_LAUNCH_LINES = [
     steps: ['系统设置', '隐私与安全性', '仍要打开'],
   },
 ]
-const PAW_XS = [258, 287, 316, 345, 374]
 const SHIELD_ICON =
   `<svg width="18" height="18" viewBox="0 0 18 18">` +
-  `<path d="M9 1.6 L15.2 3.9 V8.4 C15.2 12.3 12.6 15.3 9 16.5 C5.4 15.3 2.8 12.3 2.8 8.4 V3.9 Z" fill="none" stroke="${FOX_ORANGE}" stroke-width="1.6" stroke-linejoin="round"/>` +
-  `<path d="M9 5.6 V9.4" stroke="${FOX_ORANGE}" stroke-width="1.7" stroke-linecap="round"/>` +
-  `<circle cx="9" cy="12" r="1.05" fill="${FOX_ORANGE}"/></svg>`
+  `<path d="M9 1.6 L15.2 3.9 V8.4 C15.2 12.3 12.6 15.3 9 16.5 C5.4 15.3 2.8 12.3 2.8 8.4 V3.9 Z" fill="none" stroke="${ACCENT_ORANGE}" stroke-width="1.6" stroke-linejoin="round"/>` +
+  `<path d="M9 5.6 V9.4" stroke="${ACCENT_ORANGE}" stroke-width="1.7" stroke-linecap="round"/>` +
+  `<circle cx="9" cy="12" r="1.05" fill="${ACCENT_ORANGE}"/></svg>`
 
 const escapeHtml = (text) => text.replaceAll('&', '&amp;')
 
-function mixHex(a, b, t) {
-  const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
-  const [from, to] = [channels(a), channels(b)]
-  return (
-    '#' +
-    from
-      .map((v, i) =>
-        Math.round(v + (to[i] - v) * t)
-          .toString(16)
-          .padStart(2, '0'),
-      )
-      .join('')
-  )
-}
-
-/** A single fox paw print with an offset white highlight behind it, as if pressed into snow. */
-function pawPrint(x, y, rotation, fill, opacity) {
-  const shape = (color) =>
-    `<path d="M6 13.4c-2.5 0-4.1-1.25-4.1-2.95 0-1.85 1.85-3.9 4.1-3.9s4.1 2.05 4.1 3.9c0 1.7-1.6 2.95-4.1 2.95z" fill="${color}"/>` +
-    `<ellipse cx="2.1" cy="5.5" rx="1.2" ry="1.6" transform="rotate(-20 2.1 5.5)" fill="${color}"/>` +
-    `<ellipse cx="4.75" cy="2.35" rx="1.28" ry="1.72" fill="${color}"/>` +
-    `<ellipse cx="7.25" cy="2.35" rx="1.28" ry="1.72" fill="${color}"/>` +
-    `<ellipse cx="9.9" cy="5.5" rx="1.2" ry="1.6" transform="rotate(20 9.9 5.5)" fill="${color}"/>`
-  return (
-    `<g transform="translate(${n(x)} ${n(y)}) rotate(${rotation}) scale(1.4) translate(-6 -7.5)">` +
-    `<g transform="translate(-0.7 0)" opacity="${n(Math.min(1, opacity + 0.25))}">${shape('#ffffff')}</g>` +
-    `<g opacity="${n(opacity)}">${shape(fill)}</g></g>`
-  )
-}
-
-/** Five fox paw prints walking from the app icon toward Applications. */
-function pawTrail(width, height, cy) {
-  const prints = PAW_XS.map((x, i) => {
-    const t = i / (PAW_XS.length - 1)
-    const y = cy + 2 - 6 * Math.sin(Math.PI * t) + (i % 2 ? 5.5 : -5.5)
-    const fill = mixHex(PAW_START, FOX_ORANGE, Math.pow(t, 1.4))
-    const opacity = 0.3 + 0.65 * t
-    return pawPrint(x, y, 90, fill, opacity)
-  }).join('')
-  return `<svg class="lyr" style="left:0;top:0;z-index:2" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${prints}</svg>`
+function installArrow(width, height, cy) {
+  const { app, applications } = DMG_LAYOUT
+  const cx = (app.x + applications.x) / 2
+  const arrows = [-22, 0, 22]
+    .map(
+      (x, i) =>
+        `<path transform="translate(${cx + x - 5} ${cy})" opacity="${0.35 + i * 0.28}" d="M0 -10L10 0L0 10"/>`,
+    )
+    .join('')
+  return `<svg class="lyr" style="left:0;top:0;z-index:2" width="${width}" height="${height}" fill="none" stroke="${INK}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">${arrows}</svg>`
 }
 
 /** The Inter the interface is set in, embedded so the page needs no font on the machine. */
@@ -181,7 +149,7 @@ function firstLaunchCard() {
 /**
  * The disk image's background at `scale` pixels to the point, drawn for the Finder window in
  * DMG_LAYOUT: Tutti's daytime snowfield illustration, a warm light and white veil behind the icon
- * row, and five fox paw prints between the icons. `firstLaunch` adds the frosted card that tells
+ * row, and a directional hint between the icons. `firstLaunch` adds the frosted card that tells
  * how to open a build macOS does not trust yet.
  */
 function dmgBackground(scale, firstLaunch) {
@@ -207,7 +175,7 @@ function dmgBackground(scale, firstLaunch) {
     `<img class="lyr photo" src="${snowfieldDataUri()}">` +
     `<div class="lyr sun"></div>` +
     `<div class="lyr veil"></div>` +
-    pawTrail(width, height, app.y) +
+    installArrow(width, height, app.y) +
     (firstLaunch ? firstLaunchCard() : '') +
     `</div>`
   )

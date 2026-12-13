@@ -1929,6 +1929,7 @@ export class Updater {
             userAgent: updaterUserAgent(current, process.platform, process.arch),
             log,
             desktop: this.desktopFeed,
+            arch: this.arch,
             choice: () => this.sourceChoice(),
             manual: () => this.manual,
             readyVersion: () =>
@@ -2149,7 +2150,7 @@ export class Updater {
   private async downloadDiskImage(cancellation: CancellationToken | null): Promise<void> {
     const { run, downloadFile, lastAvailable: version } = this
     if (!run || !downloadFile || !version) throw new Error(t('updates.checkFirst'))
-    const image = diskImageFor(this.lastFiles, process.arch)
+    const image = diskImageFor(this.lastFiles, this.arch)
     if (!image) throw new Error(t('updater.noDiskImage'))
     const abort = new AbortController()
     const cancel = (): void => abort.abort()

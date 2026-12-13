@@ -3,7 +3,7 @@
 
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { readdir, stat } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { EnvironmentInfo } from '@shared/agent-host'
@@ -419,9 +419,15 @@ async function readRegistryEnvironment(env: Env, timeoutMs: number): Promise<Reg
   return parseRegistryEnvironment(await runTool(powershell, args, timeoutMs))
 }
 
-function runProbe(shell: string, options: ResolveOptions, timeoutMs: number): Promise<Env> {
+function runProbe(
+  shell: string,
+  options: ResolveOptions,
+  timeoutMs: number,
+  interactive = true,
+): Promise<Env> {
   const mark = randomBytes(8).toString('hex')
   const args = shellProbeArgs(shell, options.nodeRuntime.command, mark)
+  if (!interactive && args[0] === '-i') args.shift()
   return new Promise((resolve, reject) => {
     const child = spawn(shell, args, {
       // No controlling terminal, so an interactive profile cannot stop the probe for input.
@@ -481,10 +487,18 @@ async function agentEnvironment(source: Env, platform: Platform): Promise<Env> {
   if (platform !== 'darwin') return env
   const home = env.HOME
   const paths = new Set((env.PATH || '/usr/bin:/bin:/usr/sbin:/sbin').split(':').filter(Boolean))
-  const extras = new Set(['/opt/homebrew/bin', '/usr/local/bin'])
+  const extras = new Set(['/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin'])
   if (home && path.posix.isAbsolute(home)) {
     for (const sub of [
       '.local/bin',
+      '.nodenv/shims',
+      '.proto/bin',
+      '.proto/shims',
+      '.yarn/bin',
+      '.cargo/bin',
+      '.nix-profile/bin',
+      'go/bin',
+      'n/bin',
       '.opencode/bin',
       '.bun/bin',
       '.volta/bin',
@@ -498,19 +512,57 @@ async function agentEnvironment(source: Env, platform: Platform): Promise<Env> {
     ])
       extras.add(path.posix.join(home, sub))
     const nvm = env.NVM_DIR || path.posix.join(home, '.nvm')
-    if (path.posix.isAbsolute(nvm)) {
-      const root = path.posix.join(nvm, 'versions/node')
-      const versions = await readdir(root).catch(() => [])
-      for (const v of versions
+    const fnmRoots = new Set([
+      env.FNM_DIR,
+      ...['Library/Application Support/fnm', '.local/share/fnm', '.fnm'].map((dir) =>
+        path.posix.join(home, dir),
+      ),
+    ])
+    const valid = (root: string | undefined): root is string =>
+      !!root && path.posix.isAbsolute(root) && !root.includes(':')
+    const installations = async (root: string, fnm: boolean) => {
+      const folder = path.posix.join(root, fnm ? 'node-versions' : 'versions/node')
+      const versions = (await readdir(folder).catch(() => []))
         .filter((v) => /^v\d+\.\d+\.\d+$/.test(v))
         .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
-        .slice(0, 12)) {
-        extras.add(path.posix.join(root, v, 'bin'))
+      if (!fnm && versions.length) {
+        const alias = (
+          await readFile(path.posix.join(root, 'alias/default'), 'utf8').catch(() => '')
+        )
+          .trim()
+          .replace(/^v/, '')
+        if (/^\d+(?:\.\d+){0,2}$/.test(alias)) {
+          const selected = versions.findIndex(
+            (v) => v === 'v' + alias || v.startsWith('v' + alias + '.'),
+          )
+          if (selected > 0) versions.unshift(...versions.splice(selected, 1))
+        }
       }
+      const bins = versions
+        .slice(0, 12)
+        .map((v) => path.posix.join(folder, v, fnm ? 'installation/bin' : 'bin'))
+      if (fnm) bins.unshift(path.posix.join(root, 'aliases/default/bin'))
+      return bins
     }
+    const bins = await Promise.all([
+      ...(valid(nvm) ? [installations(nvm, false)] : []),
+      ...[...fnmRoots].filter(valid).map((root) => installations(root, true)),
+    ])
+    for (const dir of bins.flat()) extras.add(dir)
+  }
+  for (const prefix of [env.ASDF_DATA_DIR, env.MISE_DATA_DIR, env.NODENV_ROOT, env.PROTO_HOME]) {
+    if (prefix) extras.add(path.posix.join(prefix, 'shims'))
   }
   if (env.PNPM_HOME) extras.add(env.PNPM_HOME)
-  for (const prefix of [env.VOLTA_HOME, env.npm_config_prefix, env.NPM_CONFIG_PREFIX]) {
+  for (const prefix of [
+    env.VOLTA_HOME,
+    env.BUN_INSTALL,
+    env.N_PREFIX,
+    env.PROTO_HOME,
+    env.CARGO_HOME,
+    env.npm_config_prefix,
+    env.NPM_CONFIG_PREFIX,
+  ]) {
     if (prefix) extras.add(path.posix.join(prefix, 'bin'))
   }
   const dirs = await Promise.all(
@@ -562,7 +614,15 @@ export async function resolveShellEnvironment(options: ResolveOptions): Promise<
   }
   const shell = defaultShell(platform, baseEnv)
   try {
-    const env = await runProbe(shell, options, options.timeoutMs ?? SHELL_ENV_TIMEOUT_MS)
+    const budget = options.timeoutMs ?? SHELL_ENV_TIMEOUT_MS
+    const retry = platform === 'darwin' && /\/(?:zsh|bash|sh|fish)$/.test(shell)
+    const env = await runProbe(shell, options, retry ? Math.ceil(budget * 0.8) : budget).catch(
+      (error) => {
+        const remaining = budget - (Date.now() - started)
+        if (!retry || remaining <= 0 || error.code === 'ENOENT') throw error
+        return runProbe(shell, options, remaining, false)
+      },
+    )
     return {
       env: await agentEnvironment(env, platform),
       source: 'login-shell',

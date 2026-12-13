@@ -13,6 +13,7 @@ import {
 import type { DirectAddress } from '@shared/remote/protocol'
 import { hostOwnRelay, RELAY_URL, trustedRelay } from '@shared/remote/relay'
 import { localizedRegionName } from '@shared/remote/relay-regions'
+import { TUTTI_ORIGIN } from '@shared/remote/workspace'
 import { mediumAgo } from '@renderer/lib/format'
 import { errorMessage } from '@renderer/lib/host'
 import { currentLocale } from '@renderer/lib/i18n'
@@ -58,6 +59,7 @@ export function configuredRelay(
 ): ConfiguredRelay {
   const { connection, relay } = host
   if (relay) {
+    if (relay.urls.length === 1 && relay.urls[0] === TUTTI_ORIGIN) return { kind: 'kettu' }
     const main = mainRelayUrl || mainRelayOrigin() || RELAY_URL
     const own = hostOwnRelay(relay, main)
     const hasOfficial = relay.urls.some((url) => trustedRelay(url, main))

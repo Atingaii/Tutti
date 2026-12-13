@@ -1,7 +1,7 @@
 // Unit tests for shell-env proxy resolution: global proxy, per-agent follow/direct/custom overrides,
 // case-insensitive stripping, Windows single-case writes, and loopback NO_PROXY guarantees (#3108).
 
-import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -281,7 +281,16 @@ it.skipIf(process.platform === 'win32')(
     try {
       const local = path.join(home, '.local/bin')
       const node = path.join(home, '.nvm/versions/node/v22.12.1/bin')
-      for (const dir of [local, node]) await mkdir(dir, { recursive: true })
+      const newer = path.join(home, '.nvm/versions/node/v24.1.1/bin')
+      const fnm = path.join(
+        home,
+        'Library/Application Support/fnm/node-versions/v24.1.1/installation/bin',
+      )
+      const bun = path.join(home, 'custom bun')
+      const alias = path.join(home, '.nvm/alias')
+      for (const dir of [local, node, newer, fnm, path.join(bun, 'bin'), alias])
+        await mkdir(dir, { recursive: true })
+      await writeFile(path.join(alias, 'default'), '22\n')
       const { env } = await resolveShellEnvironment({
         platform: 'darwin',
         nodeRuntime: { command: process.execPath, env: {} },
@@ -290,12 +299,16 @@ it.skipIf(process.platform === 'win32')(
           PATH: '/usr/bin:/bin',
           SHELL: path.join(home, 'missing'),
           PNPM_HOME: 'relative',
+          BUN_INSTALL: bun,
         },
       })
       const paths = env.PATH!.split(':')
       expect(paths.slice(0, 2)).toEqual(['/usr/bin', '/bin'])
       expect(paths).toContain(local)
       expect(paths).toContain(node)
+      expect(paths).toContain(fnm)
+      expect(paths).toContain(path.join(bun, 'bin'))
+      expect(paths.indexOf(node)).toBeLessThan(paths.indexOf(newer))
       expect(paths).not.toContain('relative')
       expect(paths).not.toContain('')
     } finally {
@@ -303,3 +316,18 @@ it.skipIf(process.platform === 'win32')(
     }
   },
 )
+
+it('discovers Windows npm shims without overriding inherited commands', async () => {
+  const prefix = 'D:\\Tutti Tools'
+  const { env } = await resolveShellEnvironment({
+    platform: 'win32',
+    nodeRuntime: { command: process.execPath, env: {} },
+    baseEnv: { Path: 'C:\\Windows', npm_config_prefix: prefix },
+    toolchainFs: {
+      isDir: async (dir) => dir === prefix,
+      isFile: async () => false,
+      readDir: async () => [],
+    },
+  })
+  expect(env.PATH ?? env.Path).toBe('C:\\Windows;' + prefix)
+})

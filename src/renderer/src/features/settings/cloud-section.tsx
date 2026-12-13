@@ -29,6 +29,7 @@ import {
 import { errorMessage } from '@renderer/lib/host'
 import { signOut, useAccountStore } from '@renderer/stores/account'
 import { useSettingsStore } from '@renderer/stores/settings'
+import { useWorkspaceStore } from '@renderer/stores/workspace'
 import { CONFIRM, ControlError, SettingSwitch } from './controls'
 import { BlockLine } from './rows'
 
@@ -74,9 +75,11 @@ export function CloudSwitchRow() {
   const { t } = useTranslation(['settings', 'common'])
   const on = useSettingsStore((s) => s.settings.cloud.enabled)
   const hidden = useSettingsStore((s) => s.settings.privacy.hideAccount)
-  const email = useAccountStore((s) =>
+  const workspaceEmail = useWorkspaceStore((s) => s.email)
+  const serviceEmail = useAccountStore((s) =>
     s.status?.state === 'signed-in' ? s.status.account.email : null,
   )
+  const email = window.tutti.workspaceRequest ? workspaceEmail : serviceEmail
   const shown = email && (hidden ? MASK : email)
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -97,9 +100,22 @@ export function CloudSwitchRow() {
   const turnOff = async (): Promise<void> => {
     setAsking(false)
     setBusy(true)
-    await signOut()
-    await apply(false)
-    setBusy(false)
+    try {
+      if (window.tutti.workspaceRequest) {
+        const logout = useWorkspaceStore.getState().desktopSignOut
+        if (!logout) throw new Error(t('general.cloud.signedOut'))
+        await logout()
+        await useSettingsStore.getState().update({ cloud: { enabled: false } })
+        location.reload()
+      } else {
+        await signOut()
+        await apply(false)
+      }
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
   }
   const description = !on
     ? t('general.cloud.off')

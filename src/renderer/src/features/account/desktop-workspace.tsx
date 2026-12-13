@@ -35,6 +35,13 @@ function Connected({ initial, version }: { initial: WorkspaceSnapshot; version: 
   )
   const session = useMemo(() => new WorkspaceSession(initial, client), [initial, client])
   const { t } = useTranslation('web')
+  useEffect(() => {
+    useWorkspaceStore.setState({
+      email: initial.account.email,
+      desktopSignOut: () => session.signOut(),
+    })
+    return () => useWorkspaceStore.setState({ email: '', desktopSignOut: null })
+  }, [initial, session])
   const [attempt, setAttempt] = useState(0)
   const [peers, setPeers] = useState<ReturnType<typeof workspacePeers>>()
   const [failed, setFailed] = useState(false)
@@ -62,11 +69,11 @@ function Connected({ initial, version }: { initial: WorkspaceSnapshot; version: 
         .map((host) => host.clientId)
         .join(',') ?? '',
   )
+  const connected = useMemo(() => new Set(online.split(',').filter(Boolean)), [online])
   const desktop = useMemo(
     () => ({
       async refresh(snapshot: WorkspaceSnapshot) {
         await peers?.reconcile(snapshot)
-        return new Set(online.split(',').filter(Boolean))
       },
       open(id: string) {
         const host = useHostsStore
@@ -83,7 +90,7 @@ function Connected({ initial, version }: { initial: WorkspaceSnapshot; version: 
         newSession(null, true, host.id)
       },
     }),
-    [peers, initial, online],
+    [peers, initial],
   )
   if (failed)
     return (
@@ -105,6 +112,7 @@ function Connected({ initial, version }: { initial: WorkspaceSnapshot; version: 
       preferredKey=""
       unavailable={false}
       desktop={desktop}
+      desktopOnline={connected}
     />
   )
 }
@@ -113,11 +121,13 @@ function Access({
   loading,
   problem,
   retry,
+  retryLabel,
   login,
 }: {
   loading: boolean
   problem?: string
   retry?: () => void
+  retryLabel?: string
   login?: (event: FormEvent<HTMLFormElement>) => void
 }) {
   const { t } = useTranslation('web')
@@ -138,7 +148,7 @@ function Access({
           </p>
         )}
         {retry ? (
-          <Button onClick={retry}>{t('workspace.auth.retry')}</Button>
+          <Button onClick={retry}>{retryLabel ?? t('workspace.auth.retry')}</Button>
         ) : login ? (
           <form className="grid gap-4" onSubmit={login}>
             <label className="grid gap-1.5 text-sm">
@@ -171,6 +181,26 @@ function Access({
 }
 
 export function DesktopWorkspace() {
+  const enabled = useSettingsStore((state) => state.settings.cloud.enabled)
+  const { t } = useTranslation('settings')
+  const [error, setError] = useState('')
+  if (enabled) return <WorkspaceAccount />
+  return (
+    <Access
+      loading={false}
+      problem={error || t('general.cloud.off')}
+      retry={() => {
+        void useSettingsStore
+          .getState()
+          .update({ cloud: { enabled: true } })
+          .catch(() => setError(t('general.cloud.off')))
+      }}
+      retryLabel={t('general.cloud.name')}
+    />
+  )
+}
+
+function WorkspaceAccount() {
   const { t } = useTranslation('web')
   const [identity, setIdentity] = useState<{ initial: WorkspaceSnapshot; version: string } | null>()
   const [failed, setFailed] = useState(false)
@@ -186,7 +216,6 @@ export function DesktopWorkspace() {
             return
           }
           const [info] = await Promise.all([window.tutti.app.getInfo(), loadPlatformPrimitives()])
-          useWorkspaceStore.setState({ email: initial.account.email })
           setIdentity({ initial, version: info.version })
         })
         .catch(() => setFailed(true)),

@@ -102,22 +102,26 @@ function AntigravityLoginDialogBody({
   const [showTerminalFallback, setShowTerminalFallback] = useState(false)
   const [shell, setShell] = useState<FallbackShell>(() => defaultFallbackShell(targetPlatform))
   const codeInputRef = useRef<HTMLInputElement>(null)
-  const startSeqRef = useRef(0)
+  const activeStart = useRef<symbol | null>(null)
 
   const cancelActive = useCallback((): void => {
+    // Switching to the terminal also unmounts the dialog. Cancel the login only once.
+    if (!activeStart.current) return
+    activeStart.current = null
     void request('agents.cancelAgyLogin', { agentId: status.id }).catch(() => {})
   }, [request, status.id])
 
   const runStart = useCallback((): void => {
-    const seq = ++startSeqRef.current
+    const attempt = Symbol()
+    activeStart.current = attempt
     void request('agents.startAgyLogin', { agentId: status.id })
       .then((result) => {
-        if (startSeqRef.current !== seq) return
+        if (activeStart.current !== attempt) return
         setUrl(result.url)
         setStarting(false)
       })
       .catch((e: unknown) => {
-        if (startSeqRef.current !== seq) return
+        if (activeStart.current !== attempt) return
         setError(errorMessage(e))
         setStarting(false)
       })
@@ -136,15 +140,10 @@ function AntigravityLoginDialogBody({
     if (unsupported) return
     // Defer by a tick so React StrictMode's instant mount/cleanup cycle does not spawn and kill
     // an extra `agy acp --login` child process before the real mount runs.
-    let started = false
-    const timer = setTimeout(() => {
-      started = true
-      runStart()
-    }, 0)
+    const timer = setTimeout(runStart, 0)
     return () => {
       clearTimeout(timer)
-      startSeqRef.current++
-      if (started) cancelActive()
+      cancelActive()
     }
   }, [unsupported, runStart, cancelActive])
 

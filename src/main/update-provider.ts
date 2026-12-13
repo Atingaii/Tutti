@@ -39,6 +39,7 @@ const RELEASE_VERSION = /^\d+\.\d+\.\d+$/
 
 export interface FeedDeps {
   desktop?: boolean
+  arch?: string
   /** The version running, which no source may offer to go back from. */
   current: string
   userAgent: string
@@ -312,6 +313,14 @@ export function sourcesProvider(
       }
       if (!Array.isArray(info.files) || info.files.length === 0 || !info.files.every(isFileInfo)) {
         throw sourceError('updates.noFiles', { name }, true)
+      }
+      if (deps.desktop) {
+        // electron-updater falls back to the first file when it cannot find a native build.
+        const ext = name === 'latest-mac.yml' ? '.dmg' : '-setup.exe'
+        const asset = `Tutti-${version}-${deps.arch ?? process.arch}${ext}`
+        const matches = info.files.filter((file) => file.url === asset)
+        if (matches.length !== 1) throw sourceError('updates.noFiles', { name }, true)
+        return { ...info, files: matches }
       }
       return info
     }

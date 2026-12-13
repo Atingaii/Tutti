@@ -41,7 +41,16 @@ for (const name of manifests) {
     for await (const chunk of createReadStream(path)) hash.update(chunk)
     assert.equal(hash.digest('base64'), item.sha512)
     files.push(filename)
-    if (!mac) files.push(filename + '.blockmap')
+    if (
+      !mac &&
+      (
+        await stat(path + '.blockmap').catch((error) => {
+          if (error.code !== 'ENOENT') throw error
+          return null
+        })
+      )?.isFile()
+    )
+      files.push(filename + '.blockmap')
   }
   files.push(name, name + '.sig')
 }

@@ -23,7 +23,14 @@ function combined(local: HostsStatus): HostsStatus {
   return {
     ...local,
     hosts: [
-      ...hosts.filter((h) => !isAccountHost(h.id)),
+      ...hosts
+        .filter((h) => !isAccountHost(h.id))
+        .map((host) => {
+          // A live manual pairing keeps its transport. Only the same key may add account metadata.
+          const peer = remote?.find((h) => h.id === host.id && h.publicKey === host.publicKey)
+          if (!peer || (host.account && host.account !== peer.account)) return host
+          return { ...host, account: peer.account, clientId: peer.clientId }
+        }),
       ...remote.filter((h) => isAccountHost(h.id)),
     ],
   }

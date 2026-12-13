@@ -377,3 +377,20 @@ service's HTTP security tests. Verify a fresh browser can open an enrolled machi
 accounts in the same workspace, confirm `tutti-workspace hosts` lists the peer and delegate a
 small task in both directions. Revoke one machine and confirm the other drops the peer. Re-run a
 fresh join command from the owning account to recover the same machine identity.
+
+## Desktop release feeds
+
+Use the Tutti clients workflow in `.github/workflows/desktop.yml`. Download and verify the four
+artifact digests for the same revision, then unpack each archive under its artifact name in
+`artifacts/`. Each build contains just one architecture. Merge them on the signing host before
+publishing either manifest. Supply the desktop private key through `UPDATE_SIGNING_KEY` only for
+the signing step.
+
+```sh
+node tools/workspace/desktop-manifests.mjs "$version" artifacts release notes.md
+node tools/workflow/sign-update-files.mjs --desktop release/latest.yml release/latest-mac.yml
+node tools/workspace/desktop-feed.mjs "$version" release feed
+```
+
+Upload the release files to GitHub. Publish `feed/download/v<version>` before atomically replacing
+`workspace/desktop/latest` with `feed/latest`. Keep previous versions available while clients update.

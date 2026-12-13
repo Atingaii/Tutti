@@ -38,7 +38,7 @@ const REFRESH_MS = 8_000
 const TOKEN_RENEW_MS = 15_000
 
 export class WorkspaceSession {
-  private signedOut = false
+  private signingOut: Promise<void> | null = null
   private key: Promise<KeyPair> | null = null
   private token: Awaited<ReturnType<typeof issueRelayToken>> | null = null
   private issuing: Promise<string> | null = null
@@ -211,8 +211,15 @@ export class WorkspaceSession {
     })
   }
 
-  async signOut(): Promise<void> {
-    await locked(async () => {
+  signOut(): Promise<void> {
+    return (this.signingOut ??= this.revokeSession().catch((error: unknown) => {
+      this.signingOut = null
+      throw error
+    }))
+  }
+
+  private revokeSession(): Promise<void> {
+    return locked(async () => {
       try {
         await workspaceWrite('/logout', 'POST', {}, this.identity.sessionId)
       } catch (error) {
@@ -223,7 +230,6 @@ export class WorkspaceSession {
         }
         return
       }
-      this.signedOut = true
       clearBrowserState()
       changed()
       await this.clearDevice()
@@ -232,14 +238,15 @@ export class WorkspaceSession {
   }
 
   returnToLogin(): void {
-    // The logout broadcast can wake this tab's own account and connection watchers.
+    // An explicit logout owns navigation. Its caller may still need to persist the cloud switch.
+    if (this.signingOut) return
     void this.discard()
       .catch(() => {})
-      .finally(() =>
-        window.tutti?.workspaceRequest
-          ? location.reload()
-          : location.replace(this.signedOut ? '/login' : workspaceHome('session-ended')),
-      )
+      .finally(() => {
+        if (this.signingOut) return
+        if (window.tutti?.workspaceRequest) location.reload()
+        else location.replace(workspaceHome('session-ended'))
+      })
   }
 
   private discard(): Promise<void> {

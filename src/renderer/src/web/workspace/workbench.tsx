@@ -89,6 +89,7 @@ export function WorkspaceWorkbench({
   unavailable,
   connect,
   desktop,
+  desktopOnline,
 }: {
   initial: WorkspaceSnapshot
   session: WorkspaceSession
@@ -96,7 +97,8 @@ export function WorkspaceWorkbench({
   target: string | null
   preferredKey: string
   unavailable: boolean
-  desktop?: { refresh(snapshot: WorkspaceSnapshot): Promise<Set<string>>; open(id: string): void }
+  desktopOnline?: ReadonlySet<string>
+  desktop?: { refresh(snapshot: WorkspaceSnapshot): Promise<void>; open(id: string): void }
   connect?(root: HTMLElement, snapshot: WorkspaceSnapshot, machine: WorkspaceMachine): Promise<void>
 }) {
   const { t } = useTranslation('web')
@@ -104,7 +106,15 @@ export function WorkspaceWorkbench({
   const [snapshot, setSnapshot] = useState(initial)
   const initialOnline = useRef(prepared?.online)
   const initialDevice = useRef(prepared?.device)
-  const [presence, setPresence] = useState<Presence>({ kind: 'loading' })
+  const [reported, setPresence] = useState<Presence>({ kind: 'loading' })
+  const presence = useMemo<Presence>(
+    () =>
+      desktopOnline && reported.kind === 'known'
+        ? { kind: 'known', online: desktopOnline }
+        : reported,
+    [desktopOnline, reported],
+  )
+  const connected = useEffectEvent(() => desktopOnline ?? new Set<string>())
   const [device, setDevice] = useState<DeviceState>('registering')
   const [listError, setListError] = useState(false)
   const [dialog, setDialog] = useState<DialogState | null>(null)
@@ -241,8 +251,9 @@ export function WorkspaceWorkbench({
         try {
           const pending = next === initial ? initialOnline.current : undefined
           initialOnline.current = undefined
+          if (desktop) await desktop.refresh(next)
           const online = desktop
-            ? await desktop.refresh(next)
+            ? connected()
             : await (pending ?? session.onlineMachines(next.machines))
           if (current()) updatePresence(next, online)
         } catch (error) {

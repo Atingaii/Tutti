@@ -261,7 +261,10 @@ async function detectUserToolDirs(env: Env, fs: WindowsToolchainFs): Promise<str
   const cargoHome = envDir(env, 'CARGO_HOME')
   const goPath = envDir(env, 'GOPATH')
   const candidates = uniqueDirs([
+    envDir(env, 'NPM_CONFIG_PREFIX'),
     appData ? path.win32.join(appData, 'npm') : null,
+    userProfile ? path.win32.join(userProfile, '.opencode', 'bin') : null,
+    userProfile ? path.win32.join(userProfile, '.npm-global') : null,
     pnpmHome,
     localAppData ? path.win32.join(localAppData, 'pnpm') : null,
     localAppData ? path.win32.join(localAppData, 'Yarn', 'bin') : null,

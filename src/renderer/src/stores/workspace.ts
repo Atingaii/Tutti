@@ -23,6 +23,7 @@ interface ComputerList {
 // Marketplace sign-in, which must never become the identity shown by the workspace.
 export const useWorkspaceStore = create(() => ({
   email: '',
+  desktopSignOut: null as (() => Promise<void>) | null,
   updateNotice: null as UpdateNotice | null,
   historyScope: null as { browser: string; primary: string } | null,
   settingsOpen: false,

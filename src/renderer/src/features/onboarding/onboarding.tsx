@@ -30,10 +30,6 @@ import {
 import type { AgentStatus } from '@shared/agent-host'
 import type { AccountStatus } from '@shared/account'
 import type { OnboardingStep } from '@shared/settings'
-import sceneAccountDay from '@renderer/assets/onboarding/scene-account-day.webp'
-import sceneAccountNight from '@renderer/assets/onboarding/scene-account-night.webp'
-import sceneSelfHostedDay from '@renderer/assets/onboarding/scene-self-hosted-day.webp'
-import sceneSelfHostedNight from '@renderer/assets/onboarding/scene-self-hosted-night.webp'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { AgentTile } from '@renderer/components/agents/agent-mark'
 import { BrandIcon } from '@renderer/components/brand'
@@ -260,35 +256,13 @@ function Choose({
   return (
     <div className="kob-desk">
       <div className="kob-card">
-        <div className="kob-scene" data-choice={self ? 'self-hosted' : 'account'}>
-          <img
-            className="kob-scene__img"
-            data-scene="account"
-            data-time="day"
-            src={sceneAccountDay}
-            alt=""
-          />
-          <img
-            className="kob-scene__img"
-            data-scene="account"
-            data-time="night"
-            src={sceneAccountNight}
-            alt=""
-          />
-          <img
-            className="kob-scene__img"
-            data-scene="self-hosted"
-            data-time="day"
-            src={sceneSelfHostedDay}
-            alt=""
-          />
-          <img
-            className="kob-scene__img"
-            data-scene="self-hosted"
-            data-time="night"
-            src={sceneSelfHostedNight}
-            alt=""
-          />
+        <div
+          className="kob-scene flex items-center justify-center gap-4 text-muted-foreground"
+          aria-hidden
+        >
+          <BrandIcon size={76} />
+          <Icon icon={ArrowRight01Icon} size={24} />
+          <Icon icon={self ? Home01Icon : CloudIcon} size={64} />
         </div>
         <div className="kob-card__in">
           <Steps at={2} count={self ? 3 : 4} />

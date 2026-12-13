@@ -1,4 +1,7 @@
-name: Release
+name: Upstream packaging (legacy)
+
+# Tutti clients use desktop.yml and the separately signed, merged desktop feed.
+# This upstream packaging recipe uses a different signing identity.
 
 # The gate before a release: the core tests pass once and every installer builds and packages on its
 # own runner. With a version, a run on main then uploads everything to a draft release of that

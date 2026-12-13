@@ -17,11 +17,13 @@ const fields = new Map<string, string[]>([
   ['PUT /device-key', ['key']],
 ])
 
-export function validateWorkspaceRequest(value: unknown): WorkspaceRequest {
+export function validateWorkspaceRequest(value: unknown, cloudEnabled = true): WorkspaceRequest {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Invalid workspace request')
   const input = value as WorkspaceRequest
   const { path, method, body, sessionId } = input
+  if (!cloudEnabled && !(method === 'POST' && path === '/logout'))
+    throw new Error('Tutti cloud is disabled')
   if (method === 'GET' && path === '' && body === undefined && sessionId === undefined) return input
   if (
     typeof path !== 'string' ||
@@ -72,8 +74,9 @@ export function validateWorkspaceRequest(value: unknown): WorkspaceRequest {
 export async function workspaceRequest(
   input: unknown,
   cookies: Cookies,
+  cloudEnabled: boolean,
 ): Promise<WorkspaceResponse> {
-  const { path, method, sessionId, body } = validateWorkspaceRequest(input)
+  const { path, method, sessionId, body } = validateWorkspaceRequest(input, cloudEnabled)
   const [cookie] = await cookies.get({ url: TUTTI_ORIGIN, name: COOKIE })
   if (!cookie && path !== '/login') return { status: 401, text: '' }
   const result = await fetch(TUTTI_ORIGIN + '/api/workspace' + path, {

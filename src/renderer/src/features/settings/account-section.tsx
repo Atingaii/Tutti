@@ -50,7 +50,11 @@ export function AccountRow() {
   const { t } = useTranslation('web')
   if (!window.tutti.workspaceRequest) return <ServiceAccountRow />
   return (
-    <RowFrame tile={ACCOUNT_TILE} name={t('workspace.account.title')} line={email || 'Tutti'}>
+    <RowFrame
+      tile={ACCOUNT_TILE}
+      name={t('workspace.account.title')}
+      line={email ? <Masked>{email}</Masked> : 'Tutti'}
+    >
       <SetButton onClick={openWorkspaceSettings}>
         {email ? t('workspace.computers.title') : t('workspace.auth.login')}
       </SetButton>

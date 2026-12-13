@@ -1469,7 +1469,11 @@ export function registerIpcHandlers({
   registerConfigSyncIpc(handle, configSync)
 
   handle('workspace:request', 1, (_, input) =>
-    workspaceRequest(input, workspaceSession.fromPartition('persist:tutti-workspace').cookies),
+    workspaceRequest(
+      input,
+      workspaceSession.fromPartition('persist:tutti-workspace').cookies,
+      settings.get().cloud.enabled,
+    ),
   )
   handle('hosts:status', 0, () => hostsStatus())
   // Each pairing belongs to the page that pasted its link or typed the SSH address, which alone

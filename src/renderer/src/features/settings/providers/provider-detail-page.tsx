@@ -11,6 +11,7 @@ import type {
   ProviderSyncModelsResult,
 } from '@shared/providers'
 import type { AgentId } from '@shared/thread'
+import { ModelSelection } from './model-selection'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { AgentTile } from '@renderer/components/agents/agent-mark'
 import { useRefresh } from '@renderer/components/refresh'
@@ -234,14 +235,19 @@ function ProviderDetailBody({
       .finally(() => setSyncLoading(false))
   }
 
-  const toggleModelEnabled = (modelId: string, enabled: boolean) => {
+  const [savingModels, setSavingModels] = useState(false)
+  const saveModels = (models: ProviderModel[]) => {
     setActionError(null)
-    const nextModels = provider.models.map((m) =>
-      m.id === modelId ? { ...m, enabled, userModified: true } : m,
-    )
+    setSavingModels(true)
     void actions
-      .updateProvider(provider.id, { models: nextModels })
+      .updateProvider(provider.id, { models })
       .catch((e: unknown) => setActionError(errorMessage(e)))
+      .finally(() => setSavingModels(false))
+  }
+  const toggleModelEnabled = (modelId: string, enabled: boolean) => {
+    saveModels(
+      provider.models.map((m) => (m.id === modelId ? { ...m, enabled, userModified: true } : m)),
+    )
   }
 
   const upsertModel = async (nextModel: ProviderModel) => {
@@ -506,6 +512,7 @@ function ProviderDetailBody({
                   <SetButton
                     variant="ghost"
                     icon={<Icon icon={RefreshIcon} size={14} />}
+                    disabled={savingModels || syncLoading}
                     onClick={openSync}
                   >
                     {t('providers.detail.models.sync')}
@@ -513,6 +520,7 @@ function ProviderDetailBody({
                   <SetButton
                     variant="ghost"
                     icon={<Icon icon={Add01Icon} size={14} />}
+                    disabled={savingModels || syncLoading}
                     onClick={() => setModelDialogTarget({ open: true, model: null })}
                   >
                     {t('providers.detail.models.add')}
@@ -520,6 +528,11 @@ function ProviderDetailBody({
                 </>
               ),
             }}
+          />
+          <ModelSelection
+            models={provider.models}
+            busy={savingModels || syncLoading}
+            onChange={saveModels}
           />
           <RowGroup>
             {provider.models.length === 0 ? (
@@ -533,6 +546,7 @@ function ProviderDetailBody({
                   {model.contextWindow === null && (
                     <SetButton
                       variant="ghost"
+                      disabled={savingModels || syncLoading}
                       onClick={() => setModelDialogTarget({ open: true, model })}
                     >
                       {t('providers.detail.models.fillContext')}
@@ -540,6 +554,7 @@ function ProviderDetailBody({
                   )}
                   <SettingSwitch
                     label={model.id}
+                    disabled={savingModels || syncLoading}
                     checked={model.enabled}
                     onChange={(next) => toggleModelEnabled(model.id, next)}
                   />

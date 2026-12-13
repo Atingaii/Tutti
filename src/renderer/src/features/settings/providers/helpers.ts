@@ -137,6 +137,7 @@ export function endpointUrls(endpoints: ProviderEndpoints): string[] {
     const url = endpoints[protocol]
     if (!url) return []
     const base = url.replace(/\/+$/, '')
+    if (protocol === 'gemini') return [base]
     if (protocol === 'anthropic')
       return [base + (base.endsWith('/v1') ? '/messages' : '/v1/messages')]
     return [base + (protocol === 'chat' ? '/chat/completions' : '/responses')]

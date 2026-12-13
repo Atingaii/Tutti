@@ -241,7 +241,8 @@ export interface KeptModels {
 export interface ModelLists {
   /** Every model the agent lists, but one shown as another, in the agent's order. */
   all: ModelRead[]
-  /** The main list, at most `MAIN_MODELS`, in the order it shows them. */
+  /** All pinned favorites, or at most `MAIN_MODELS` automatic choices. */
+  hasFavorites: boolean
   main: ModelRead[]
   /** The chosen model's row. */
   chosen: ModelRead | null
@@ -275,7 +276,7 @@ export function modelLists(
     if (read && picked.length < MAIN_MODELS && !picked.includes(read)) picked.push(read)
   }
   const favorites = (kept.pinned ?? []).flatMap((v) => byValue.get(v) ?? [])
-  favorites.forEach(take)
+  picked.push(...new Set(favorites))
   const self = (read: ModelRead) => read
   if (picked.length === 0) {
     const currentModels = all.filter((r) => !r.older)
@@ -296,12 +297,30 @@ export function modelLists(
   return {
     all,
     main,
+    hasFavorites: favorites.length > 0,
     chosen,
     extra: chosen && !main.includes(chosen) ? chosen : null,
     more: all.filter((r) => !main.includes(r)),
     several,
     defaultValue: shownAs && byValue.has(shownAs) ? shownAs : null,
   }
+}
+
+/**
+ * Primary rows shown in a model menu before More models. When the user has pinned favorites,
+ * keeps all of them in their configured order and appends an unpinned active model as a temporary
+ * trailing row; in auto mode caps the primary list at `limit`.
+ */
+export function visibleMainModels(
+  lists: Pick<ModelLists, 'main' | 'extra' | 'hasFavorites'>,
+  limit: number = MAIN_MODELS,
+): { models: ModelRead[]; extra: ModelRead | null } {
+  const cap = Math.max(1, limit)
+  if (!lists.extra) return { models: lists.main, extra: null }
+  if (lists.hasFavorites) {
+    return { models: [...lists.main, lists.extra], extra: lists.extra }
+  }
+  return { models: [...lists.main.slice(0, cap - 1), lists.extra], extra: null }
 }
 
 /** The model a number key chooses among the main list's first four, for 1 to 4. */

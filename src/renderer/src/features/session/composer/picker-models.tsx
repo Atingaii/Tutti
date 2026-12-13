@@ -2,10 +2,10 @@ import type { TFunction } from 'i18next'
 import type { AgentId } from '@shared/thread'
 import type { PickerModel } from '@renderer/components/affect/model-picker'
 import {
-  MAIN_MODELS,
   defaultUses,
   moreInOrder,
   splitQualifier,
+  visibleMainModels,
   type ModelLists,
   type ModelRead,
 } from './model-list'
@@ -13,9 +13,9 @@ import { ModelMark } from './model-mark'
 import { modelRating } from './model-ratings'
 
 /**
- * The Model Picker's rows for an agent's lists: at most four in the main list, a chosen model the
- * list leaves out taking its last row, and the rest for More models, grouped by provider when the
- * models come from several.
+ * The Model Picker's rows for an agent's lists: keeps all pinned favorites in order and appends an
+ * unpinned active model as a temporary trailing row, or caps auto mode at `limit`, with the rest
+ * in More models grouped by provider when the models come from several.
  */
 export function pickerModels(
   lists: ModelLists,
@@ -50,9 +50,7 @@ export function pickerModels(
       ...(rating ?? {}),
     }
   }
-  // Four rows at most: a chosen model the main list leaves out takes a row after it, or its last
-  // row when it has four, which moves to More.
-  const shown = lists.extra ? [...lists.main.slice(0, MAIN_MODELS - 1), lists.extra] : lists.main
+  const { models: shown } = visibleMainModels(lists)
   const left = lists.all.filter((read) => !shown.includes(read))
   return {
     models: shown.map(row),

@@ -829,10 +829,10 @@ span[data-slot='spinner'] {
     margin-top: 0.5333em;
   }
   & > .markdown-chunk + .markdown-chunk > [data-streamdown='heading-1']:first-child {
-    margin-top: max(0px, calc(1.2em - 0.8em / var(--type-ratio-h1)));
+    margin-top: 0.6em;
   }
   & > .markdown-chunk + .markdown-chunk > [data-streamdown='heading-2']:first-child {
-    margin-top: max(0px, calc(1.3333em - 0.8em / var(--type-ratio-h2)));
+    margin-top: 0.606em;
   }
   &
     > .markdown-chunk
@@ -843,7 +843,7 @@ span[data-slot='spinner'] {
       [data-streamdown='heading-5'],
       [data-streamdown='heading-6']
     ):first-child {
-    margin-top: max(0px, calc(1.2em - 0.8em / var(--type-ratio-h3)));
+    margin-top: 0.4em;
   }
   /* Outrank the block rules below so not even a heading adds space above the first block or below
      the last. */

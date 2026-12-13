@@ -20,6 +20,7 @@ import {
   type ProviderTestInput,
   type ProviderTestResult,
 } from '@shared/providers'
+import { ModelSelection } from './model-selection'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { Checkbox } from '@renderer/components/ui/checkbox'
 import { Dialog } from '@renderer/components/ui/dialog'
@@ -250,6 +251,14 @@ export function AddProviderDialog({
       authKind: effectiveAuthKind,
       headers: preset?.headers ?? headersToRecord(headers),
       apiKey: trimmedKey || null,
+      ...(probeMode === 'minimal_request'
+        ? {
+            modelId:
+              testResult?.models[0]?.id ??
+              models.find((model) => model.enabled)?.id ??
+              preset?.models[0]?.id,
+          }
+        : {}),
       probeMode,
     }
   }
@@ -744,6 +753,12 @@ export function AddProviderDialog({
                 clearLabel={t('page.clearSearch')}
               />
 
+              <ModelSelection
+                models={models}
+                visible={filteredModels}
+                busy={saving}
+                onChange={setModels}
+              />
               {canAddTypedModel && (
                 <button type="button" className="kmp-add" onClick={addTypedModel}>
                   <Icon icon={Add01Icon} size={14} />
@@ -771,6 +786,7 @@ export function AddProviderDialog({
                     <div key={model.id} className="tutti-sd__row kmp-pick">
                       <Checkbox
                         id={checkId}
+                        disabled={saving}
                         checked={model.enabled}
                         onCheckedChange={(next) => toggleModel(model.id, next === true)}
                         aria-label={model.id}

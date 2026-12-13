@@ -113,7 +113,7 @@ function stillLinked(hostId: string | null): boolean {
   return (
     !isWorkspace ||
     hostId === null ||
-    !!useHostsStore.getState().status?.hosts.some((host) => host.id === hostId)
+    !!useHostsStore.getState().status?.hosts?.some((host) => host.id === hostId)
   )
 }
 

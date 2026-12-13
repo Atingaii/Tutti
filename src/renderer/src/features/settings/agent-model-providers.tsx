@@ -62,6 +62,8 @@ function protocolDisplayName(protocol: ProviderProtocol): string {
       return 'Anthropic'
     case 'chat':
       return 'OpenAI Chat'
+    case 'gemini':
+      return 'Gemini'
     case 'responses':
       return 'OpenAI Responses'
   }
@@ -823,7 +825,8 @@ function ProviderBindingDialog({
 
   const native =
     compat.compatible && supportedProtocolsForHarness(status.harnessId).includes(compat.protocol)
-  const configFile = native ? terminalConfigFileLabel(status.harnessId) : null
+  const configFile =
+    native && status.harnessId !== 'gemini' ? terminalConfigFileLabel(status.harnessId) : null
 
   const handleSave = async (): Promise<void> => {
     setError(null)

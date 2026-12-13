@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react'
-import type { MemoryEntry, MemoryImportScan, MemoryOverview, MemoryScope } from '@shared/memory'
+import type {
+  MemoryEntry,
+  MemoryImportScan,
+  MemoryOverview,
+  MemoryProject,
+  MemoryScope,
+} from '@shared/memory'
 import { basename } from '@renderer/lib/format'
 import { onHost } from '@renderer/lib/host-paths'
 import { memoryErrorText } from '@renderer/lib/memory-errors'
@@ -19,7 +25,10 @@ export interface MemoryRead<T> {
  * Reads from the Settings host again whenever its memory changes. `key` names what `read` reads,
  * null for nothing; a new key starts from nothing rather than show what the last one read.
  */
-function useMemoryRead<T>(key: string | null, read: (() => Promise<T>) | null): MemoryRead<T> {
+function useMemoryRead<T>(
+  key: string | null,
+  read: ((active: () => boolean) => Promise<T>) | null,
+): MemoryRead<T> {
   const { hostId } = useHostScope()
   const changes = useMemoryChanges(hostId)
   const [attempt, setAttempt] = useState(0)
@@ -32,7 +41,7 @@ function useMemoryRead<T>(key: string | null, read: (() => Promise<T>) | null): 
   useEffect(() => {
     if (at === null || read === null) return
     let live = true
-    read().then(
+    read(() => live).then(
       (value) => {
         if (live) setState({ at, value, error: null })
       },
@@ -65,6 +74,12 @@ export function useMemoryOverview(enabled = true): MemoryRead<MemoryOverview> {
   return useMemoryRead(enabled ? 'overview' : null, () => request('memory.overview', undefined))
 }
 
+/** A project memory entry paired with the project it belongs to. */
+export interface ProjectMemoryItem {
+  project: MemoryProject
+  entry: MemoryEntry
+}
+
 /** The entries of a layer, newest first; null scope reads nothing. */
 export function useMemoryEntries(scope: MemoryScope | null): MemoryRead<MemoryEntry[]> {
   const { request } = useHostScope()
@@ -77,6 +92,50 @@ export function useMemoryEntries(scope: MemoryScope | null): MemoryRead<MemoryEn
           ? `bot\n${scope.botId}`
           : `project\n${scope.project}`,
     scope === null ? null : () => request('memory.list', { scope }),
+  )
+}
+
+/**
+ * Entries across the given non-empty projects, newest updated first; pass null to read nothing.
+ */
+export function useAllProjectMemories(
+  projects: readonly MemoryProject[] | null,
+): MemoryRead<ProjectMemoryItem[]> {
+  const { request } = useHostScope()
+  const key =
+    projects === null ? null : `all-projects\n${projects.map((project) => project.path).join('\n')}`
+  return useMemoryRead(
+    key,
+    projects === null
+      ? null
+      : async (active) => {
+          const items: ProjectMemoryItem[] = []
+          let next = 0
+          // Limit concurrent reads on relay connections and stop when the search changes.
+          await Promise.all(
+            Array.from({ length: Math.min(projects.length, 4) }, async () => {
+              while (active()) {
+                const project = projects[next++]
+                if (!project) return
+                try {
+                  const entries = await request('memory.list', {
+                    scope: { layer: 'project', project: project.path },
+                  })
+                  for (const entry of entries) items.push({ project, entry })
+                } catch (error) {
+                  next = projects.length
+                  throw error
+                }
+              }
+            }),
+          )
+          return items.sort(
+            (a, b) =>
+              b.entry.updatedAt - a.entry.updatedAt ||
+              a.entry.id.localeCompare(b.entry.id) ||
+              a.project.path.localeCompare(b.project.path),
+          )
+        },
   )
 }
 

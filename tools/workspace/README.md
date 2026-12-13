@@ -135,12 +135,24 @@ cancels commands issued in that session. Changing the password cancels all unuse
 replaces the current cookie and signs out all other sessions. Revoke a computer separately to
 withdraw its access. The owner binding remains reserved even after revocation.
 
+## After deployment
+
+1. Check the active release path for each live origin, including any migration origin. Verify the
+   site, account and relay services, installer signature, daemon checksum and downloads referenced
+   by each active update feed. Keep the last working release if any check fails.
+2. Once the rollout succeeds and in-flight downloads finish, keep only the active release per
+   origin and the latest verified package per platform and architecture. Recheck the active paths
+   before removing superseded release directories. Keep all files from the current build, including
+   lazy-loaded assets, signatures, source archives and files referenced by active manifests.
+3. Remove the run's staging copies, test fixtures and intermediate builds. Leave published GitHub
+   Releases, account data, signing material, tools and dependencies intact.
+
 ## Move the workspace to a new HTTPS origin
 
 1. Back up the database using SQLite's backup API. Keep its grant keys, registration key, mail sender, release signing key and relay credentials. Configure DNS, TLS and both Turnstile hostnames before switching the site.
 2. Set `TUTTI_WORKSPACE_ORIGIN` on the account service and `KETTU_RELAY_URL` on the relay to the new origin. Set `TUTTI_PREVIOUS_ORIGIN` to the previous HTTPS origin on both services. Use the [dual-origin relay source](https://tutti.sparkon.cn/workspace/relay-source.tar.gz) with its build instructions and license. Both sites must reach the same service instances.
 3. In each TLS server block, overwrite the proxied Host header with that site's literal hostname for the accounts and relay routes. Forward the browser Origin unchanged. Verify that a mismatched Origin is rejected. The mail template always uses the canonical site for the logo and verification instructions.
-4. Export a common `TUTTI_WORKSPACE_REVISION=$(date +%s)` for both packages. Run `pack.sh` for the new origin without a migration target. For the previous origin only, set `TUTTI_WORKSPACE_MIGRATE_TO` to the exact new HTTPS origin when running `pack.sh`. Sign both installers with the original release key. Publish the destination first. The old installer verifies the signed destination and its revision before the daemon attempts a single trial connection. Only a successful connection to the destination commits the new binding. Preserve old hashed assets and archives. Redirect only browser entry pages after validating login, pairing, and signed downloads. Computers authenticate against the origin they enrolled with, so their relay, token and update endpoints must remain available. A browser needs to sign in once at the new site because its cookies are host-only.
+4. Export a common `TUTTI_WORKSPACE_REVISION=$(date +%s)` for both packages. Run `pack.sh` for the new origin without a migration target. For the previous origin only, set `TUTTI_WORKSPACE_MIGRATE_TO` to the exact new HTTPS origin when running `pack.sh`. Sign both installers with the original release key. Publish the destination first. The old installer verifies the signed destination and its revision before the daemon attempts a single trial connection. Only a successful connection to the destination commits the new binding. Keep old hashed assets and archives until the [deployment checks](#after-deployment) pass for both origins. Redirect only browser entry pages after validating login, pairing, and signed downloads. Computers authenticate against the origin they enrolled with, so their relay, token and update endpoints must remain available. A browser needs to sign in once at the new site because its cookies are host-only.
 5. Retire the previous origin only after all computers using it have migrated.
 
 ## Move an existing daemon's data
@@ -393,4 +405,5 @@ node tools/workspace/desktop-feed.mjs "$version" release feed
 ```
 
 Upload the release files to GitHub. Publish `feed/download/v<version>` before atomically replacing
-`workspace/desktop/latest` with `feed/latest`. Keep previous versions available while clients update.
+`workspace/desktop/latest` with `feed/latest`. Keep previous versions available while clients update,
+then follow the [cleanup checks](#after-deployment).

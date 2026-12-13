@@ -1,4 +1,4 @@
-// The Tutti wordmark and how it pairs with the icon, whose drawing is tools/brand/fox.mjs. The
+// The Tutti wordmark and how it pairs with the icon, whose drawing is build/icon.png. The
 // renderer draws the lockup through components/brand.tsx; tools/brand builds the images from both.
 
 /**

@@ -9,29 +9,6 @@ import { parseTokens } from './contrast.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const SCANNED = /\.(?:css|html|svg)$/i
-// The drawings tools/brand/build.mjs writes keep the brand's own colors: the app icon, its fox,
-// and the glyphs, whose colors only set their masks.
-const BRAND_FILES = [
-  'src/renderer/src/assets/kettu-icon.svg',
-  'src/renderer/src/assets/kettu-icon-ink.svg',
-  'src/renderer/src/assets/kettu-icon-paper.svg',
-  'src/renderer/src/assets/kettu-icon-orange-flat.svg',
-  'src/renderer/src/assets/kettu-icon-ink-sheets.svg',
-  'src/renderer/src/assets/kettu-icon-paper-sheets.svg',
-  'src/renderer/src/assets/kettu-icon-origami-kettu.svg',
-  'src/renderer/src/assets/kettu-icon-origami-warm.svg',
-  'src/renderer/src/assets/kettu-icon-origami-orange.svg',
-  'src/renderer/src/assets/kettu-icon-origami-ink.svg',
-  'src/renderer/src/assets/kettu-icon-origami-paper.svg',
-  'src/renderer/src/assets/kettu-icon-origami-night.svg',
-  'src/renderer/src/assets/kettu-icon-origami-sage.svg',
-  'src/renderer/src/assets/kettu-icon-origami-indigo.svg',
-  'src/renderer/src/assets/kettu-icon-origami-rose.svg',
-  'src/renderer/src/assets/kettu-fox.svg',
-  'src/renderer/src/assets/kettu-glyph-on-dark.svg',
-  'src/renderer/src/assets/kettu-glyph-on-light.svg',
-]
-
 /**
  * @param {string} text
  * @param {number} index
@@ -105,11 +82,10 @@ function checkThemeColors(path, text, backgrounds) {
  * @param {string} path forward-slash path from the repository root
  * @param {string} text
  * @param {{ light: string, dark: string }} backgrounds
- * @returns {string[]} one `path:line:col message` per literal; none for the token file or the
- *   brand's drawings
+ * @returns {string[]} one `path:line:col message` per literal; none for the token file
  */
 export function checkFile(path, text, backgrounds) {
-  if (path === TOKEN_FILE || BRAND_FILES.includes(path)) return []
+  if (path === TOKEN_FILE) return []
   const markup = !path.toLowerCase().endsWith('.css')
   const meta = markup ? checkThemeColors(path, text, backgrounds) : { text, problems: [] }
   const literals = findColorLiterals(meta.text, { css: true, markup }).map(({ index, match }) => {

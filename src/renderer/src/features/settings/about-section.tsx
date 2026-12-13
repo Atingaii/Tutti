@@ -1,11 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import {
-  GithubIcon,
-  NewTwitterIcon,
-  RefreshIcon,
-  Tick02Icon,
-  WechatIcon,
-} from '@hugeicons/core-free-icons'
+import { GithubIcon, RefreshIcon, Tick02Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import type { AppInfo } from '@shared/ipc'
 import type { SettingsFile } from '@shared/settings'
@@ -31,27 +25,14 @@ import { useWebHostStore } from '@renderer/stores/web-host'
 import { AboutStarButton } from '@renderer/features/github-star/star-prompts'
 import { AboutCrossHostBanner } from '@renderer/features/updates/fleet-update-card'
 import { refreshWebCache } from '@renderer/web/cache-refresh'
-import {
-  ControlError,
-  CopyAction,
-  LinkButton,
-  LoadingDots,
-  SetButton,
-  SettingSelect,
-  Skel,
-} from './controls'
+import { ControlError, LinkButton, LoadingDots, SetButton, SettingSelect, Skel } from './controls'
 import { FlashMark, PageHeader, RowText } from './rows'
 import { useApply } from './use-apply'
 import { useCloudOffHere } from './use-cloud-off-here'
 import { useGitHubOnly } from './use-github-only'
 
 const SOURCE_URL = 'https://github.com/Atingaii/Tutti'
-const NEW_ISSUE_URL = `${SOURCE_URL}/issues/new/choose`
-const CONTACT_EMAIL = 'hello@kettu.sh'
-const X_URL = 'https://x.com/KettuAI'
-// The group's QR code expires weekly, so it lives on the website, replaced there without a release.
-const WECHAT_URL = 'https://www.kettu.sh/community/'
-const WECHAT_URL_ZH = 'https://www.kettu.sh/zh-CN/community/'
+const NEW_ISSUE_URL = `${SOURCE_URL}/issues/new`
 
 /**
  * The top of the About page: its title, then a card with Tutti's icon, name, line, version and
@@ -396,7 +377,7 @@ export function DownloadSource() {
         label={t('about.source.name')}
         value={githubOnly ? 'github' : 'auto'}
         options={options}
-        disabled={cloudOff || !!window.tutti.workspaceRequest}
+        disabled={cloudOff}
         onChange={(v) => apply({ updates: { source: v } })}
         className="k-select--wide"
       />
@@ -409,37 +390,6 @@ export function NewIssue() {
   return (
     <LinkButton href={NEW_ISSUE_URL} icon={<Icon icon={GithubIcon} size={14} />}>
       {t('about.issues.open')}
-    </LinkButton>
-  )
-}
-
-/** The address, selectable, since the app opens no mail links. */
-export function ContactEmailText() {
-  return <span data-selectable="">{CONTACT_EMAIL}</span>
-}
-
-export function CopyContactEmail() {
-  const { t } = useTranslation('settings')
-  return <CopyAction text={CONTACT_EMAIL} label={t('about.email.copy')} />
-}
-
-export function FollowOnX() {
-  const { t } = useTranslation('settings')
-  return (
-    <LinkButton href={X_URL} icon={<Icon icon={NewTwitterIcon} size={14} />}>
-      {t('about.x.open')}
-    </LinkButton>
-  )
-}
-
-export function JoinWeChat() {
-  const { t, i18n } = useTranslation('settings')
-  return (
-    <LinkButton
-      href={i18n.language.startsWith('zh') ? WECHAT_URL_ZH : WECHAT_URL}
-      icon={<Icon icon={WechatIcon} size={14} />}
-    >
-      {t('about.wechat.open')}
     </LinkButton>
   )
 }

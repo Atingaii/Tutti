@@ -40,9 +40,9 @@
     "lead": "Use email, GitHub, Google or Apple. It's free.",
     "browser": "Continue in browser",
     "later": "Sign in later",
-    "fine": "Opens www.kettu.sh in your browser, then brings you back.",
+    "fine": "Opens Tutti in your browser, then brings you back.",
     "waiting": "Waiting for your browser…",
-    "waitingHint": "Finish signing in at www.kettu.sh, then come back.",
+    "waitingHint": "Finish signing in at Tutti, then come back.",
     "openAgain": "Open again",
     "cancel": "Cancel",
     "failed": "Sign-in didn't finish",
@@ -51,7 +51,7 @@
     "doneLead": "Tutti cloud is on for this computer. Pair your phone or open the web app whenever you like.",
     "devices": "Devices",
     "devicesUsed": "{{used}} of {{max}}",
-    "manage": "Manage your account at kettu.sh",
+    "manage": "Manage your account through the publishing service",
     "open": "Open"
   },
   "agents": {

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useTranslation } from 'react-i18next'
 import { BROWSER_PAIRING_PATH } from '@shared/remote/pairing'
-import { BrandFox } from '@renderer/components/brand'
+import { BrandMark } from '@renderer/components/brand'
 import { Button, buttonVariants } from '@renderer/components/ui/button'
 import { preloadWhenIdle } from '@renderer/features/session/markdown/preload'
 import { isRelayPage, isWeb, isWorkspace } from '@renderer/lib/platform'
@@ -44,7 +44,7 @@ export function LaunchCover() {
           transition={{ duration: SLOW, ease: EASE }}
           className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-sidebar px-4 pb-10 app-region-drag"
         >
-          <BrandFox className="size-14 animate-breathe" />
+          <BrandMark className="size-14 animate-breathe" />
           {recovery ? (
             <div className="flex max-w-md flex-col items-center gap-4 text-center app-region-no-drag">
               <p className="text-sm text-secondary">{web('connection.stillWaiting')}</p>

@@ -65,6 +65,7 @@ interface DownloadRequest {
 }
 
 interface CheckOptions {
+  desktop?: boolean
   manual?: boolean
   readyVersion?: string | null
   sourcesJson?: Buffer
@@ -106,6 +107,7 @@ async function check(current: string, files: Map<string, Buffer>, options: Check
       userAgent: 'Kettu/test',
       log: quiet,
       choice: () => 'auto',
+      desktop: options.desktop,
       manual: () => options.manual ?? false,
       readyVersion: () => options.readyVersion ?? null,
       now: () => 1_700_000_000_000,
@@ -124,6 +126,21 @@ async function check(current: string, files: Map<string, Buffer>, options: Check
 }
 
 describe('checking the sources in auto mode', () => {
+  it('pins desktop feeds to Tutti and rejects a corrupt mirror signature', async () => {
+    const mirror = 'https://tutti.sparkon.cn/workspace/desktop'
+    const files = served({ [mirror]: '1.0.4', [GITHUB]: '1.0.3', [KETTU]: '8.0.0' })
+    expect(await check('1.0.2', files, { desktop: true })).toMatchObject({
+      version: '1.0.4',
+      source: 'tutti',
+    })
+    files.set(`${mirror}/download/v1.0.4/${NAME}.sig`, Buffer.from('broken'))
+    const result = await check('1.0.2', files, { desktop: true })
+    expect(result).toMatchObject({ version: '1.0.3', source: 'github' })
+    expect(result.asked.every(({ url }) => url.startsWith(mirror) || url.startsWith(GITHUB))).toBe(
+      true,
+    )
+  })
+
   it('moves on to GitHub when the download service answers 404, as it does while lagging', async () => {
     const result = await check('0.1.20', served({ [GITHUB]: '0.1.23' }))
     expect(result).toMatchObject({ version: '0.1.23', source: 'github' })

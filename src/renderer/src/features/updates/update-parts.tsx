@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentId } from '@shared/thread'
 import { AgentMark } from '@renderer/components/agents/agent-mark'
-import { BrandFox } from '@renderer/components/brand'
+import { BrandMark } from '@renderer/components/brand'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -23,7 +23,7 @@ export function UpdateMark({ agentId, size }: { agentId: AgentId | null; size: n
   if (agentId === null) {
     return (
       <span aria-hidden style={{ width: size, height: size }} className="flex shrink-0">
-        <BrandFox className="size-full" />
+        <BrandMark className="size-full" />
       </span>
     )
   }

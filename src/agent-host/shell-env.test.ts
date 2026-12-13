@@ -1,6 +1,9 @@
 // Unit tests for shell-env proxy resolution: global proxy, per-agent follow/direct/custom overrides,
 // case-insensitive stripping, Windows single-case writes, and loopback NO_PROXY guarantees (#3108).
 
+import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Platform } from '@shared/platform'
 import type { AgentProxySettings, ProxySettings } from '@shared/settings'
@@ -11,6 +14,7 @@ import {
   ensureLoopbackNoProxy,
   EnvironmentService,
   mergeLoopbackNoProxy,
+  resolveShellEnvironment,
   stripProxyEnv,
 } from './shell-env'
 
@@ -269,3 +273,33 @@ describe('EnvironmentService per-agent proxy isolation (#3108)', () => {
     expect(service.agentEnv('claude-code~work').CLAUDE_CONFIG_DIR).toBe('/tmp/claude-work')
   })
 })
+
+it.skipIf(process.platform === 'win32')(
+  'keeps explicit command precedence and ignores relative tool paths after a failed Mac login shell',
+  async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'tutti-tools-'))
+    try {
+      const local = path.join(home, '.local/bin')
+      const node = path.join(home, '.nvm/versions/node/v22.12.1/bin')
+      for (const dir of [local, node]) await mkdir(dir, { recursive: true })
+      const { env } = await resolveShellEnvironment({
+        platform: 'darwin',
+        nodeRuntime: { command: process.execPath, env: {} },
+        baseEnv: {
+          HOME: home,
+          PATH: '/usr/bin:/bin',
+          SHELL: path.join(home, 'missing'),
+          PNPM_HOME: 'relative',
+        },
+      })
+      const paths = env.PATH!.split(':')
+      expect(paths.slice(0, 2)).toEqual(['/usr/bin', '/bin'])
+      expect(paths).toContain(local)
+      expect(paths).toContain(node)
+      expect(paths).not.toContain('relative')
+      expect(paths).not.toContain('')
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  },
+)

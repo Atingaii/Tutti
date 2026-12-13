@@ -142,7 +142,7 @@
     "introOwnRelay": "Enter this relay’s access key to list online computers with no Tutti account required, or pair with a link.",
     "linkLabel": "Pairing link or 8-character code",
     "linkPlaceholder": "http://…/pair#…",
-    "linkPlaceholderHosted": "K7M9-P4X2 or https://kettu.sh/pair#…",
+    "linkPlaceholderHosted": "K7M9-P4X2 or https://tutti.sparkon.cn/pair#…",
     "linkToggle": "Pair with a code or link instead",
     "notLink": "Enter a valid 8-character code or Tutti pairing link from Add device or kettu pair.",
     "submit": "Pair",
@@ -316,7 +316,7 @@
       "reasons": {
         "account-page": "This browser was signed out from your account page.",
         "admin": "Tutti’s support team ended this browser’s sign-in.",
-        "disabled": "Your Tutti account is disabled. Contact hello@kettu.sh for help.",
+        "disabled": "Your Tutti account is disabled. Contact the maintainers via Tutti’s GitHub Issues.",
         "reused": "A sign-in token was used twice, so this browser was signed out to protect your account.",
         "expired": "The sign-in expired. Sign in again to go on.",
         "invalid": "The sign-in is no longer valid, for example because the account was deleted."
@@ -324,7 +324,7 @@
       "failures": {
         "network": "Tutti couldn’t reach the account service. Check your connection, then try again.",
         "service": "The account service couldn’t finish the sign-in. Try again.",
-        "disabled": "This Tutti account is disabled. Contact hello@kettu.sh for help.",
+        "disabled": "This Tutti account is disabled. Contact the maintainers via Tutti’s GitHub Issues.",
         "device-limit": "This account’s devices are full. Sign one out, then sign in again.",
         "timeout": "The sign-in wasn’t finished. Try again.",
         "local": "The sign-in didn’t finish. Try again."

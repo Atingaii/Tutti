@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react'
 import { CloudUploadIcon } from '@hugeicons/core-free-icons'
+import { AccountRow } from './account-section'
 import { useTranslation } from 'react-i18next'
 import { isWeb } from '@renderer/lib/platform'
 import {
@@ -123,6 +124,21 @@ export function useSyncSection(): SectionDef {
   }
 
   // ---- 形态一：Free 或未登录态
+  if (mode === 'free' && window.tutti.workspaceRequest) {
+    return {
+      ...base,
+      description: t('pages.workspaceSync'),
+      rows: [
+        {
+          id: 'account',
+          setting: 'account.account',
+          group: group('account', t('account.name')),
+          layout: 'custom',
+          render: () => <AccountRow />,
+        },
+      ],
+    }
+  }
   if (mode === 'free') {
     const heroGroup = group('free-hero', t('sync.free.heroGroup'), {
       unlabeled: true,

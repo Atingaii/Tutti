@@ -1,6 +1,7 @@
 // Pairing codes: what a code carries to the device, as the fragment of a link, and how the host
 // reports a code's progress to whoever opened Add device. The fragment never reaches a server.
 
+import { TUTTI_ORIGIN } from './workspace'
 import type { PairedDevice } from './device'
 import { currentPrimitives } from './primitives'
 import type { DirectAddress } from './protocol'
@@ -30,7 +31,8 @@ export const DUAL_RELAY_PAIRING_VERSION = 4
 export const DIRECT_PAIRING_VERSION = 1
 
 /** The page that opens a code, in the app where it is installed or in the web client. */
-export const PAIRING_URL = 'https://kettu.sh/pair'
+export const PAIRING_URL = TUTTI_ORIGIN + '/pair'
+const LEGACY_PAIRING_URL = 'https://kettu.sh/pair'
 
 /**
  * Unambiguous uppercase alphabet for 8-character short pairing codes (excludes 0, O, 1, I, L),
@@ -333,7 +335,9 @@ export function pairingLink(payload: PairingPayload): string {
 /** The payload of a pairing link, or null when the text is not one. */
 export function parsePairingLink(link: string): PairingPayload | null {
   const at = link.indexOf('#')
-  if (at < 0 || link.slice(0, at) !== PAIRING_URL) return null
+  if (at < 0) return null
+  const page = link.slice(0, at)
+  if (page !== PAIRING_URL && page !== LEGACY_PAIRING_URL) return null
   return decodePairing(link.slice(at + 1))
 }
 
@@ -341,7 +345,7 @@ export function parsePairingLink(link: string): PairingPayload | null {
 export const BROWSER_PAIRING_PATH = '/pair'
 
 /** The hosted web client, which reaches hosts through the Tutti relay from any network. */
-export const HOSTED_WEB_URL = 'https://app.kettu.sh'
+export const HOSTED_WEB_URL = TUTTI_ORIGIN
 
 /** The link a browser opens a code with on any network: the hosted web client, for a relay code. */
 export function hostedPairingLink(payload: PairingPayload): string | null {

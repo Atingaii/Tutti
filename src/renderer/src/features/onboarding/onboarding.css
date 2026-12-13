@@ -625,8 +625,16 @@
   );
   filter: blur(12px);
 }
-.kob-fox {
-  filter: drop-shadow(0 22px 26px var(--onboarding-fox-shadow));
+.kob-product {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border-radius: 24%;
+  background: var(--bg-surface);
+  box-shadow: var(--thread-float-shadow);
+}
+.kob-product img {
+  width: 78%;
 }
 .kob-bubble {
   padding: 10px 14px;

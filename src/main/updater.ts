@@ -54,6 +54,7 @@ import { diskImageFor, downloadDiskImage, type DownloadFile } from './update-dmg
 import { guardUpdaterHttpExecutor } from './update-http'
 import {
   BUILT_IN_SOURCES,
+  TUTTI_SOURCE,
   GITHUB_SOURCE,
   SourceRun,
   SourcesFailed,
@@ -1521,6 +1522,7 @@ export class Updater {
   }
 
   private releaseNotesMirrorSources(): { sources: readonly UpdateSource[]; timeoutMs: number } {
+    if (this.desktopFeed) return { sources: [TUTTI_SOURCE], timeoutMs: RELEASE_NOTES_TIMEOUT_MS }
     let list = BUILT_IN_SOURCES
     const signed = this.deps.appState.get().updateSources
     if (signed) {
@@ -1838,9 +1840,11 @@ export class Updater {
   }
 
   /** GitHub only, as chosen or because Tutti's services are off on this computer. */
+  private get desktopFeed(): boolean {
+    return this.platform === 'darwin' || this.platform === 'win32'
+  }
+
   private sourceChoice(): SourceChoice {
-    // The official desktop builds publish their signed feeds only on GitHub.
-    if (this.platform === 'darwin' || this.platform === 'win32') return 'github'
     const { cloud, updates } = this.deps.settings()
     return cloud.enabled ? updates.source : 'github'
   }
@@ -1924,6 +1928,7 @@ export class Updater {
             current,
             userAgent: updaterUserAgent(current, process.platform, process.arch),
             log,
+            desktop: this.desktopFeed,
             choice: () => this.sourceChoice(),
             manual: () => this.manual,
             readyVersion: () =>
@@ -2180,6 +2185,7 @@ export class Updater {
   }
 
   private defaultStallMs(): number {
+    if (this.desktopFeed) return DEFAULT_DOWNLOAD_STALL_MS
     const signed = this.deps.appState.get().updateSources
     if (signed) {
       const verified = verifySourceList(signed, BUILT_IN_SOURCES.serial)

@@ -246,7 +246,7 @@
       "offBody": "Everything on this computer keeps working.",
       "offSignOut": "You’ll be signed out of {{email}} on this computer.",
       "offDevices": "Your devices reach this computer only over your own network: Wi-Fi, Tailscale or SSH.",
-      "offSharing": "New artifacts stop publishing to Tutti. Pages you already published stay online until you unpublish them at kettu.sh.",
+      "offSharing": "New artifacts stop publishing to Tutti. Pages you already published stay online until you unpublish them through the publishing service.",
       "offConfirm": "Turn off"
     },
     "others": {
@@ -459,12 +459,12 @@
       "nameMac": "Menu bar icon",
       "nameWindows": "Notification area icon",
       "nameLinux": "System tray icon",
-      "descriptionMac": "Shown in the macOS menu bar. Follows the wallpaper by default, or switch to the colored fox or a custom color.",
+      "descriptionMac": "Shown in the macOS menu bar. Follows the wallpaper by default, or switch to the colored icon or a custom color.",
       "descriptionWindows": "Shown in the Windows notification area. Switch styles or tint colors to keep it clear on any taskbar.",
       "descriptionLinux": "Shown in the Linux system tray. Switch styles or tint colors for your desktop panel.",
       "colorName": "Tray icon color",
       "colorDescription": "Custom hex color used when the tray or menu bar icon style is set to Custom color.",
-      "keywords": "menu bar tray notification area icon color tint monochrome white black orange fox follow app icon",
+      "keywords": "menu bar tray notification area icon color tint monochrome white black orange follow app icon",
       "colorKeywords": "menu bar tray icon color hex custom tint",
       "previewGroup": "Preview background",
       "defaultBadge": "Default",
@@ -473,7 +473,7 @@
         "default": "Platform default",
         "auto": "Automatic",
         "autoMac": "Auto (template)",
-        "brand": "Colored fox",
+        "brand": "Colored icon",
         "app-icon": "Follow app icon",
         "white": "White",
         "black": "Black",
@@ -502,7 +502,7 @@
       },
       "swatches": {
         "label": "Curated colors",
-        "fox": "Fox orange",
+        "fox": "Warm orange",
         "blue": "Control blue",
         "mint": "Mint green",
         "violet": "Violet",
@@ -514,7 +514,7 @@
       "contrast": {
         "low": "Low contrast",
         "warning": "Color {{color}} has {{ratio}}:1 contrast on this bar and may be hard to spot.",
-        "suggestFox": "Use fox orange",
+        "suggestFox": "Use warm orange",
         "suggestWhite": "Use white",
         "suggestBlack": "Use black"
       },
@@ -922,7 +922,7 @@
     "reasons": {
       "account-page": "This computer was signed out from your account page.",
       "admin": "Tutti’s support team ended this computer’s sign-in.",
-      "disabled": "Your Tutti account is disabled. Contact hello@kettu.sh for help.",
+      "disabled": "Your Tutti account is disabled. Contact the maintainers via Tutti’s GitHub Issues.",
       "reused": "A sign-in token was used twice, so Tutti was signed out to protect your account.",
       "expired": "The sign-in expired. Sign in again to go on.",
       "invalid": "The sign-in is no longer valid, for example because the account was deleted."
@@ -931,7 +931,7 @@
       "timeout": "The sign-in wasn’t finished in the browser within 10 minutes.",
       "network": "Tutti couldn’t reach the account service. Check your connection or proxy, then try again.",
       "service": "The account service couldn’t finish the sign-in. Try again.",
-      "disabled": "This Tutti account is disabled. Contact hello@kettu.sh for help.",
+      "disabled": "This Tutti account is disabled. Contact the maintainers via Tutti’s GitHub Issues.",
       "device-limit": "This account’s devices are full. Sign one out on the website, then sign in again.",
       "local": "Tutti couldn’t open the sign-in page in your browser."
     },
@@ -995,9 +995,9 @@
         "autoconnect": "Chrome direct"
       },
       "extensionDownloadTitle": "Tutti browser extension",
-      "extensionDownloadHint": "Download the official Chrome & Edge package from kettu.sh with setup steps.",
-      "extensionDownloadConnectedHint": "Get the latest package from kettu.sh for another browser or read the setup guide.",
-      "extensionDownloadAutoconnectHint": "Want orange Tutti tab groups or Edge support? Download the official extension from kettu.sh.",
+      "extensionDownloadHint": "Use an existing compatible extension, the built-in browser or Chrome direct. Tutti has no separate extension download yet.",
+      "extensionDownloadConnectedHint": "Manage the connected extension in your browser.",
+      "extensionDownloadAutoconnectHint": "Chrome direct works without an extension.",
       "downloadExtension": "Download",
       "extensionSetupGuide": "Setup guide",
       "defaultExternalTarget": "Default target",
@@ -2349,13 +2349,13 @@
     },
     "email": {
       "name": "Email",
-      "description": "hello@kettu.sh",
+      "description": "GitHub Issues",
       "keywords": "email mail contact address feedback",
       "copy": "Copy address"
     },
     "x": {
       "name": "X",
-      "description": "@KettuAI",
+      "description": "Atingaii/Tutti",
       "keywords": "x twitter follow news contact",
       "open": "Follow"
     },
@@ -2372,6 +2372,7 @@
     }
   },
   "pages": {
+    "workspaceSync": "Display preferences follow your account. Projects, sessions and agents stay on each computer.",
     "agentsWorkspace": "Agents use the accounts and programs on the selected computer.",
     "harnessesWorkspace": "Install and update programs on the selected computer. Other computers are unaffected.",
     "general": "Language, how you type, and what new sessions and launches do.",
@@ -2622,7 +2623,7 @@
       "otherKettu": "Published with {{email}}. Sign in with that account to change it.",
       "otherKettuUnnamed": "Published with another Tutti account. Sign in with that account to change it.",
       "signedOut": "Sign in to Tutti with the account that published it to change it.",
-      "cloudOff": "Tutti cloud is off on this computer. Unpublish this page at kettu.sh.",
+      "cloudOff": "Tutti cloud is off on this computer. Unpublish this page through the publishing service.",
       "otherAccountBadge": "Another account"
     },
     "none": {
@@ -2745,7 +2746,7 @@
       "title": "Add computer",
       "hint": "In Tutti on that host, open Settings › Remote access › Add device, or run <code>kettu pair</code> on a Linux server, and enter the 8-character code or paste the link it shows here.",
       "label": "Pairing link or 8-character code",
-      "placeholder": "K7M9-P4X2 or https://kettu.sh/pair#…",
+      "placeholder": "K7M9-P4X2 or https://tutti.sparkon.cn/pair#…",
       "add": "Add",
       "connecting": "Connecting…",
       "waiting": "Waiting for the host…",

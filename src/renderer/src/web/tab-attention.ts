@@ -6,8 +6,7 @@
 import { ATTENTION_SETTING, attentionTarget } from '@shared/attention'
 import type { HostAttention } from '@shared/remote/host-admin'
 import type { SettingsFile } from '@shared/settings'
-import icon from '@renderer/assets/kettu-icon.svg'
-import { productName, workspaceIcon } from '@renderer/lib/product'
+import { productName, productIcon } from '@renderer/lib/product'
 
 const ICON_SIZE = 64
 const DOT_RING = 18
@@ -39,7 +38,7 @@ function lightColor(token: string): string {
 /** Draws the page's icon with a dot in its corner. */
 async function drawDotIcon(): Promise<string> {
   const image = new Image()
-  image.src = workspaceIcon ?? icon
+  image.src = productIcon
   await image.decode()
   const canvas = document.createElement('canvas')
   canvas.width = ICON_SIZE

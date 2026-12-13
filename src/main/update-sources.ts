@@ -32,6 +32,10 @@ export interface SignedSourceList {
 /** Automatic tries the list's sources in order; GitHub only never reaches the download service. */
 export type SourceChoice = 'auto' | 'github'
 
+export const TUTTI_SOURCE: UpdateSource = {
+  id: 'tutti',
+  url: 'https://tutti.sparkon.cn/workspace/desktop',
+}
 export const GITHUB_SOURCE: UpdateSource = { id: 'github', url: RELEASES_URL }
 
 export const BUILT_IN_SOURCES: SourceList = {
@@ -266,7 +270,7 @@ export function releaseFileUrl(source: UpdateSource, version: string, name: stri
 
 /** What the updater's requests say they are, which tells the service an update from a download. */
 export function updaterUserAgent(version: string, platform: string, arch: string): string {
-  return `Kettu/${version} (${platform}; ${arch})`
+  return `Tutti/${version} (${platform}; ${arch})`
 }
 
 /** A check that no source could answer; `githubUnreachable` when GitHub, the only one, did not. */

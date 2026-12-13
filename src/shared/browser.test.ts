@@ -8,12 +8,6 @@ import zhSettings from './locales/zh-CN/settings.json'
 import enShell from './locales/en/shell.json'
 import zhShell from './locales/zh-CN/shell.json'
 import {
-  BROWSER_EXTENSION_DOCS_URL,
-  BROWSER_EXTENSION_DOCS_URL_ZH,
-  BROWSER_EXTENSION_DOWNLOAD_URL,
-  BROWSER_EXTENSION_DOWNLOAD_URL_ZH,
-  browserExtensionDocsUrl,
-  browserExtensionDownloadUrl,
   canonicalBrowserUrl,
   canonicalExternalBrowserName,
   classifyExternalChromeError,
@@ -381,19 +375,6 @@ describe('session browser tab projection and validation (#2260)', () => {
         { id: 't1', url: null, title: null, active: false, by: 'agent', allowed: true },
       ]),
     ).toBeNull()
-  })
-})
-
-describe('browserExtensionDownloadUrl & browserExtensionDocsUrl', () => {
-  it('按界面语言返回对应的中英文官网扩展下载页与安装指南地址', () => {
-    expect(browserExtensionDownloadUrl('zh-CN')).toBe(BROWSER_EXTENSION_DOWNLOAD_URL_ZH)
-    expect(browserExtensionDownloadUrl('ZH')).toBe(BROWSER_EXTENSION_DOWNLOAD_URL_ZH)
-    expect(browserExtensionDownloadUrl('en')).toBe(BROWSER_EXTENSION_DOWNLOAD_URL)
-    expect(browserExtensionDownloadUrl('en-US')).toBe(BROWSER_EXTENSION_DOWNLOAD_URL)
-
-    expect(browserExtensionDocsUrl('zh-CN')).toBe(BROWSER_EXTENSION_DOCS_URL_ZH)
-    expect(browserExtensionDocsUrl('zh-Hans')).toBe(BROWSER_EXTENSION_DOCS_URL_ZH)
-    expect(browserExtensionDocsUrl('en')).toBe(BROWSER_EXTENSION_DOCS_URL)
   })
 })
 

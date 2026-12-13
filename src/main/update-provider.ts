@@ -17,6 +17,7 @@ import type { DownloadFile } from './update-dmg'
 import { compareVersions, errorMessage } from './update-state'
 import {
   BUILT_IN_SOURCES,
+  TUTTI_SOURCE,
   GITHUB_SOURCE,
   latestFileUrl,
   parseSourceList,
@@ -37,6 +38,7 @@ const MAX_SMALL_FILE = 256 * 1024
 const RELEASE_VERSION = /^\d+\.\d+\.\d+$/
 
 export interface FeedDeps {
+  desktop?: boolean
   /** The version running, which no source may offer to go back from. */
   current: string
   userAgent: string
@@ -250,6 +252,10 @@ export function sourcesProvider(
 
     /** GitHub alone, or the latest signed list from the service, else the kept or built-in one. */
     private async sources(): Promise<{ sources: UpdateSource[]; list: SourceList }> {
+      if (deps.desktop) {
+        const sources = deps.choice() === 'github' ? [GITHUB_SOURCE] : [TUTTI_SOURCE, GITHUB_SOURCE]
+        return { sources, list: BUILT_IN_SOURCES }
+      }
       const kept = cached()
       if (deps.choice() === 'github') return { sources: [GITHUB_SOURCE], list: kept }
       let list = kept

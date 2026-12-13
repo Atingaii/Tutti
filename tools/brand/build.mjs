@@ -1,5 +1,5 @@
-// Builds the app icons, the tray's images, the renderer's icon, fox and glyphs, the README's lockups
-// and the macOS disk image's backgrounds from the icon's drawing in tools/brand/fox.mjs, Tutti's
+// Builds the app icons, the tray's images, the README's lockups
+// and the macOS disk image's backgrounds from the product mark in build/icon.png, Tutti's
 // daytime snowfield illustration in tools/brand/snowfield-day.jpg and the wordmark in
 // src/shared/brand.ts, with `pnpm exec electron tools/brand/build.mjs`. No dependencies but the
 // Inter font the backgrounds' text is set in.
@@ -10,25 +10,33 @@ import { join, resolve } from 'node:path'
 import { app, BrowserWindow } from 'electron'
 import { lockupGeometry, WORDMARK } from '../../src/shared/brand.ts'
 import { DMG_LAYOUT } from './dmg-layout.mjs'
-import {
-  APP_ICON_VARIANTS,
-  appIconSvg,
-  foxMarkSvg,
-  foxSvg,
-  GLYPH_CANVAS,
-  glyphSvg,
-  trayBrandGlyphSvg,
-  trayGlyphSvg,
-} from './fox.mjs'
-
 const root = resolve(import.meta.dirname, '../..')
 const INK = '#1c1b18'
 const PAPER = '#f4f3ee'
 const FOX_ORANGE = '#FA5615'
 const PAW_START = '#8593B0'
-// The icon's canvas, and the tile centred on it.
-const ICON_CANVAS = 1024
-const ICON_TILE = 960
+// The desktop installer icon is also the master for the in-app and tray artwork.
+// Keep the old variant keys so existing appearance preferences still work.
+const mark = readFileSync(join(root, 'build/icon.png'))
+const source = `data:image/png;base64,${mark.toString('base64')}`
+const GLYPH_CANVAS = 18
+const tiles = {
+  kettu: null,
+  ink: [INK, PAPER],
+  paper: [PAPER, INK],
+  'orange-flat': [FOX_ORANGE, '#fff'],
+  'ink-sheets': ['#33343a', '#fafafa', '#161619'],
+  'paper-sheets': ['#f8f7f4', '#383733', '#d5d1ca'],
+  'origami-kettu': ['#ff813d', '#fff', '#e64214'],
+  'origami-warm': ['#ffebcf', '#e5521d', '#ffcd9a'],
+  'origami-orange': ['#ff9d54', '#fff', '#ff631e'],
+  'origami-ink': ['#363638', '#e6e5e3', '#111113'],
+  'origami-paper': ['#faf9f6', '#665f55', '#e1dfd9'],
+  'origami-night': ['#343c67', '#cedaff', '#151933'],
+  'origami-sage': ['#e0edda', '#386747', '#adc7a3'],
+  'origami-indigo': ['#858cfc', '#fff', '#4544b8'],
+  'origami-rose': ['#ffdae6', '#ac3459', '#ffb6cc'],
+}
 
 const n = (v) => +v.toFixed(3)
 
@@ -36,17 +44,31 @@ function svg(width, height, body) {
   return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${body}</svg>`
 }
 
-/** The icon's tile framing, its canvas `size` wide with its top left at x, y. */
 function icon(x, y, size, variant = 'kettu') {
-  const text = appIconSvg(variant, 'tile')
-  const body = text.slice(text.indexOf('>') + 1, text.lastIndexOf('</svg>'))
-  return `<svg x="${n(x)}" y="${n(y)}" width="${n(size)}" height="${n(size)}" viewBox="0 0 ${ICON_CANVAS} ${ICON_CANVAS}">${body}</svg>`
+  const tile = tiles[variant]
+  const image = `<image width="1024" height="1024" href="${source}"/>`
+  const body = tile
+    ? `<rect width="1024" height="1024" rx="235" fill="${tile[0]}"/>` +
+      (tile[2]
+        ? `<path d="M0 640L1024 370V789Q1024 1024 789 1024H235Q0 1024 0 789Z" fill="${tile[2]}"/>`
+        : '') +
+      `<mask id="mark" style="mask-type:alpha">${image}</mask>` +
+      `<rect width="1024" height="1024" fill="${tile[1]}" mask="url(#mark)" transform="translate(128 128) scale(.75)"/>`
+    : image
+  return `<svg x="${n(x)}" y="${n(y)}" width="${n(size)}" height="${n(size)}" viewBox="0 0 1024 1024">${body}</svg>`
 }
 
-/** The icon with its tile `tile` wide and centred on cx, cy. */
-function centredTile(cx, cy, tile, variant = 'kettu') {
-  const size = (tile * ICON_CANVAS) / ICON_TILE
-  return icon(cx - size / 2, cy - size / 2, size, variant)
+function trayBrandGlyphSvg(_frame, { size }) {
+  return svg(size, size, icon(0, 0, size))
+}
+
+function trayGlyphSvg(_frame, { size, color = INK }) {
+  return svg(
+    size,
+    size,
+    `<mask id="tray" style="mask-type:alpha">${icon(0, 0, size)}</mask>` +
+      `<rect width="${size}" height="${size}" fill="${color}" mask="url(#tray)"/>`,
+  )
 }
 
 /** A lockup with the wordmark at `fontSize`, on a transparent ground. */
@@ -64,42 +86,8 @@ function lockupSvg(layout, fontSize, color) {
   return svg(n(l.width), n(l.height), l.body)
 }
 
-/** Linux's icon, on Apple's grid before Liquid Glass: an 824 px tile on 1024 px with a soft shadow. */
-function linuxIcon(size, variant = 'kettu') {
-  const k = size / 1024
-  const body = `
-<defs><filter id="s" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="${n(10 * k)}" stdDeviation="${n(12 * k)}" flood-color="#000" flood-opacity="0.3"/></filter></defs>
-<g filter="url(#s)">${centredTile(size / 2, size / 2, 824 * k, variant)}</g>`
-  return svg(size, size, body)
-}
-
-/** The Windows icon: the tile filling the canvas, with its own corners. */
-function windowsIcon(size, variant = 'kettu') {
-  return svg(size, size, centredTile(size / 2, size / 2, size, variant))
-}
-
-/**
- * The macOS icon as an Icon Composer document, which macOS 26 draws in Liquid Glass and actool
- * compiles for older versions. The system draws the tile, so the 1024 px canvas is the tile: the
- * background behind the fox, each a layer without glass or shadow so the drawing keeps its own
- * lighting. They are PNGs because the drawing relies on SVG filters.
- */
-async function iconComposer(dir) {
-  rmSync(dir, { recursive: true, force: true })
-  mkdirSync(join(dir, 'Assets'), { recursive: true })
-  for (const part of ['fox', 'background']) {
-    writeFileSync(join(dir, 'Assets', `${part}.png`), await render(foxSvg(part), 1024, 1024))
-  }
-  const layer = (name) => ({
-    layers: [{ glass: false, 'image-name': `${name}.png`, name }],
-    shadow: { kind: 'none', opacity: 0.5 },
-  })
-  // Groups run from front to back.
-  const document = {
-    groups: [layer('fox'), layer('background')],
-    'supported-platforms': { squares: 'shared' },
-  }
-  writeFileSync(join(dir, 'icon.json'), `${JSON.stringify(document, null, 2)}\n`)
+function tileSvg(size, variant) {
+  return svg(size, size, icon(0, 0, size, variant))
 }
 
 // The first-launch lines of a build that is not signed with a Developer ID.
@@ -277,28 +265,6 @@ async function main() {
   const write = (path, text) => writeFileSync(path, `${text}\n`)
   write(join(assets, 'lockup-horizontal.svg'), lockupSvg('horizontal', 100, INK))
   write(join(assets, 'lockup-horizontal-dark.svg'), lockupSvg('horizontal', 100, PAPER))
-  writeFileSync(join(root, 'src/renderer/src/assets/kettu-icon.svg'), foxSvg('tile'))
-  for (const variant of APP_ICON_VARIANTS) {
-    if (variant === 'kettu') continue
-    writeFileSync(
-      join(root, `src/renderer/src/assets/kettu-icon-${variant}.svg`),
-      appIconSvg(variant, 'tile'),
-    )
-  }
-  // The fox without its tile, one drawing for light and dark grounds.
-  writeFileSync(join(root, 'src/renderer/src/assets/kettu-fox.svg'), foxMarkSvg())
-  // The launch cover's fox, masks the renderer fills with the theme's text color.
-  for (const ground of ['dark', 'light']) {
-    writeFileSync(
-      join(root, `src/renderer/src/assets/kettu-glyph-on-${ground}.svg`),
-      glyphSvg('tray', { color: '#fff', ground }),
-    )
-  }
-
-  await iconComposer(join(build, 'icon.icon'))
-
-  writeFileSync(join(build, 'icon.png'), await render(linuxIcon(1024), 1024, 1024))
-
   const linuxSizes = [16, 24, 32, 48, 64, 128, 256, 512]
   const linuxIconsDir = join(build, 'icons')
   rmSync(linuxIconsDir, { recursive: true, force: true })
@@ -306,14 +272,14 @@ async function main() {
   for (const size of linuxSizes) {
     writeFileSync(
       join(linuxIconsDir, `${size}x${size}.png`),
-      await render(linuxIcon(size), size, size),
+      await render(tileSvg(size), size, size),
     )
   }
 
   const windowsSizes = [16, 24, 32, 48, 64, 128, 256]
   const pngs = []
   for (const size of windowsSizes) {
-    pngs.push({ size, data: await render(windowsIcon(size), size, size) })
+    pngs.push({ size, data: await render(tileSvg(size), size, size) })
   }
   writeFileSync(join(build, 'icon.ico'), ico(pngs))
 
@@ -321,14 +287,14 @@ async function main() {
   const appIconsDir = join(root, 'resources', 'app-icons')
   rmSync(appIconsDir, { recursive: true, force: true })
   mkdirSync(appIconsDir, { recursive: true })
-  for (const variant of APP_ICON_VARIANTS) {
+  for (const variant of Object.keys(tiles)) {
     writeFileSync(
       join(appIconsDir, `${variant}.png`),
-      await render(linuxIcon(512, variant), 512, 512),
+      variant === 'kettu' ? mark : await render(tileSvg(512, variant), 512, 512),
     )
     const variantPngs = []
     for (const size of windowsSizes) {
-      variantPngs.push({ size, data: await render(windowsIcon(size, variant), size, size) })
+      variantPngs.push({ size, data: await render(tileSvg(size, variant), size, size) })
     }
     writeFileSync(join(appIconsDir, `${variant}.ico`), ico(variantPngs))
   }
@@ -360,7 +326,7 @@ async function main() {
       await render(trayGlyphSvg('tray', { size, color: '#fff' }), size, size),
     )
   }
-  // Flat three-tone brand orange fox for Windows (.ico) and Linux (padded PNG).
+  // Color tray icons for Windows and Linux.
   {
     const sizes = []
     for (const size of [16, 20, 24, 32, 40, 48]) {

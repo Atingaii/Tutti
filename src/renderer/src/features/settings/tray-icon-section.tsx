@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { Toggle } from '@base-ui/react/toggle'
 import { ToggleGroup } from '@base-ui/react/toggle-group'
 import { Tick02Icon } from '@hugeicons/core-free-icons'
@@ -18,14 +18,13 @@ import {
   DARK_TILE_APP_ICONS,
   evaluateTrayContrast,
   LIGHT_TILE_APP_ICONS,
-  TRAY_BRAND_LAYERS,
   TRAY_ICON_SWATCHES,
-  TRAY_MONO_LAYERS,
   TRAY_MONOCHROME_HEX,
   TRAY_PREVIEW_BAR_HEX,
   type TrayPreviewSceneId,
 } from '@shared/tray-icon'
 import { Icon } from '@renderer/components/affect/app-shell'
+import { productIcon } from '@renderer/lib/product'
 import { appIconUrl } from '@renderer/lib/app-icons'
 import { isMac, isWeb, isWindows, platform } from '@renderer/lib/platform'
 import { useHostScope } from '@renderer/stores/host-scope'
@@ -56,48 +55,23 @@ const LINUX_SCENES: readonly PreviewScene[] = [
   { id: 'lin-kde', dark: false },
 ]
 
-const FOX_TRANSFORM = 'translate(9 9.1) scale(0.0274) translate(-620 -626.5)'
-
-function LayeredFoxSvg({ fill, size }: { fill: string; size: number }) {
-  const maskId = useId()
+function MonoMark({ fill, size }: { fill: string; size: number }) {
   return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width={size}
-      height={size}
-      viewBox="0 0 18 18"
-      className="k-tray-fox-svg"
+    <span
       aria-hidden
-    >
-      <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="18" height="18">
-        <g transform={FOX_TRANSFORM}>
-          {TRAY_MONO_LAYERS.map(([d, level], i) => (
-            <path key={i} d={d} fill={level} />
-          ))}
-        </g>
-      </mask>
-      <rect x="0" y="0" width="18" height="18" fill={fill} mask={`url(#${maskId})`} />
-    </svg>
+      style={{
+        width: size,
+        height: size,
+        display: 'inline-block',
+        background: fill,
+        mask: `url("${productIcon}") center / contain no-repeat`,
+      }}
+    />
   )
 }
 
-function BrandFoxSvg({ size }: { size: number }) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width={size}
-      height={size}
-      viewBox="0 0 18 18"
-      className="k-tray-fox-svg"
-      aria-hidden
-    >
-      <g transform={FOX_TRANSFORM}>
-        {TRAY_BRAND_LAYERS.map(([d, fill], i) => (
-          <path key={i} d={d} fill={fill} />
-        ))}
-      </g>
-    </svg>
-  )
+function ColorMark({ size }: { size: number }) {
+  return <img src={productIcon} alt="" width={size} height={size} draggable={false} />
 }
 
 function TrayPreviewGlyph({
@@ -113,7 +87,7 @@ function TrayPreviewGlyph({
   size: number
   barDark: boolean
 }) {
-  if (style === 'brand') return <BrandFoxSvg size={size} />
+  if (style === 'brand') return <ColorMark size={size} />
   if (style === 'app-icon') {
     const needsLightEdge = DARK_TILE_APP_ICONS.has(appIcon) && barDark
     const needsDarkEdge = LIGHT_TILE_APP_ICONS.has(appIcon) && !barDark
@@ -137,7 +111,7 @@ function TrayPreviewGlyph({
             ? TRAY_MONOCHROME_HEX.white
             : TRAY_MONOCHROME_HEX.black
           : color
-  return <LayeredFoxSvg fill={fill} size={size} />
+  return <MonoMark fill={fill} size={size} />
 }
 
 function SimulatedSystemBar({
@@ -490,15 +464,15 @@ export function TrayIconSection() {
               {id === 'auto' ? (
                 <span className="k-tray-tile__stage k-tray-tile__stage--split" aria-hidden>
                   <span className="k-tray-tile__half k-tray-tile__half--light">
-                    <LayeredFoxSvg fill={TRAY_MONOCHROME_HEX.black} size={22} />
+                    <MonoMark fill={TRAY_MONOCHROME_HEX.black} size={22} />
                   </span>
                   <span className="k-tray-tile__half k-tray-tile__half--dark">
-                    <LayeredFoxSvg fill={TRAY_MONOCHROME_HEX.white} size={22} />
+                    <MonoMark fill={TRAY_MONOCHROME_HEX.white} size={22} />
                   </span>
                 </span>
               ) : id === 'brand' ? (
                 <span className="k-tray-tile__stage k-tray-tile__stage--dark" aria-hidden>
-                  <BrandFoxSvg size={24} />
+                  <ColorMark size={24} />
                 </span>
               ) : id === 'app-icon' ? (
                 <span className="k-tray-tile__stage k-tray-tile__stage--neutral" aria-hidden>
@@ -512,15 +486,15 @@ export function TrayIconSection() {
                 </span>
               ) : id === 'white' ? (
                 <span className="k-tray-tile__stage k-tray-tile__stage--dark" aria-hidden>
-                  <LayeredFoxSvg fill={TRAY_MONOCHROME_HEX.white} size={24} />
+                  <MonoMark fill={TRAY_MONOCHROME_HEX.white} size={24} />
                 </span>
               ) : id === 'black' ? (
                 <span className="k-tray-tile__stage k-tray-tile__stage--light" aria-hidden>
-                  <LayeredFoxSvg fill={TRAY_MONOCHROME_HEX.black} size={24} />
+                  <MonoMark fill={TRAY_MONOCHROME_HEX.black} size={24} />
                 </span>
               ) : (
                 <span className="k-tray-tile__stage k-tray-tile__stage--dark" aria-hidden>
-                  <LayeredFoxSvg fill={activeColor} size={24} />
+                  <MonoMark fill={activeColor} size={24} />
                 </span>
               )}
 

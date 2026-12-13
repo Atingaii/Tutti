@@ -109,6 +109,17 @@ try {
     await delay(500)
     await capture(theme)
   }
+  if (!store) {
+    await evaluate(
+      'window.tutti.updates.check().then(status => { window.checkResult = status.state }); true',
+    )
+    const result = await waitFor(
+      () => evaluate('window.checkResult'),
+      'signed desktop update check',
+    )
+    console.log('Update check', result)
+    assert(result.kind === 'available' || (result.kind === 'idle' && result.checkedAt))
+  }
   socket.close()
 } finally {
   if (app.exitCode === null) app.kill()

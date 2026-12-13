@@ -1,23 +1,23 @@
-import inkSheetsUrl from '@renderer/assets/kettu-icon-ink-sheets.svg'
-import inkUrl from '@renderer/assets/kettu-icon-ink.svg'
-import orangeFlatUrl from '@renderer/assets/kettu-icon-orange-flat.svg'
-import origamiIndigoUrl from '@renderer/assets/kettu-icon-origami-indigo.svg'
-import origamiInkUrl from '@renderer/assets/kettu-icon-origami-ink.svg'
-import origamiKettuUrl from '@renderer/assets/kettu-icon-origami-kettu.svg'
-import origamiNightUrl from '@renderer/assets/kettu-icon-origami-night.svg'
-import origamiOrangeUrl from '@renderer/assets/kettu-icon-origami-orange.svg'
-import origamiPaperUrl from '@renderer/assets/kettu-icon-origami-paper.svg'
-import origamiRoseUrl from '@renderer/assets/kettu-icon-origami-rose.svg'
-import origamiSageUrl from '@renderer/assets/kettu-icon-origami-sage.svg'
-import origamiWarmUrl from '@renderer/assets/kettu-icon-origami-warm.svg'
-import paperSheetsUrl from '@renderer/assets/kettu-icon-paper-sheets.svg'
-import paperUrl from '@renderer/assets/kettu-icon-paper.svg'
-import kettuUrl from '@renderer/assets/kettu-icon.svg'
+import inkSheetsUrl from '../../../../resources/app-icons/ink-sheets.png'
+import inkUrl from '../../../../resources/app-icons/ink.png'
+import orangeFlatUrl from '../../../../resources/app-icons/orange-flat.png'
+import origamiIndigoUrl from '../../../../resources/app-icons/origami-indigo.png'
+import origamiInkUrl from '../../../../resources/app-icons/origami-ink.png'
+import origamiKettuUrl from '../../../../resources/app-icons/origami-kettu.png'
+import origamiNightUrl from '../../../../resources/app-icons/origami-night.png'
+import origamiOrangeUrl from '../../../../resources/app-icons/origami-orange.png'
+import origamiPaperUrl from '../../../../resources/app-icons/origami-paper.png'
+import origamiRoseUrl from '../../../../resources/app-icons/origami-rose.png'
+import origamiSageUrl from '../../../../resources/app-icons/origami-sage.png'
+import origamiWarmUrl from '../../../../resources/app-icons/origami-warm.png'
+import paperSheetsUrl from '../../../../resources/app-icons/paper-sheets.png'
+import paperUrl from '../../../../resources/app-icons/paper.png'
+import { productIcon } from './product'
 import { DEFAULT_SETTINGS, normalizeAppIcon, type AppIcon } from '@shared/settings'
 
-/** Vector preview URL for each selectable desktop app icon. */
+/** Packaged preview URL for each selectable desktop app icon. */
 export const APP_ICON_URLS: Readonly<Record<AppIcon, string>> = {
-  kettu: kettuUrl,
+  kettu: productIcon,
   ink: inkUrl,
   paper: paperUrl,
   'orange-flat': orangeFlatUrl,

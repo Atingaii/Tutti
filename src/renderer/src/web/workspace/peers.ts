@@ -142,6 +142,10 @@ export function workspacePeers(
         platform: 'linux',
         version: '',
         addresses: [],
+        relay: {
+          id: machine.relayId,
+          urls: [window.tutti?.workspaceRequest ? TUTTI_ORIGIN : location.origin],
+        },
         deviceName: '',
         addedAt: Date.now(),
         lastOnlineAt: null,
@@ -195,7 +199,6 @@ export function workspacePeers(
           connection: {
             state: 'online',
             relay: window.tutti?.workspaceRequest ? TUTTI_ORIGIN : location.origin,
-            own: true,
             features: welcome.features,
             ...(welcome.terminal ? { terminal: true } : {}),
           },

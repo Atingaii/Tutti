@@ -1,8 +1,7 @@
-import foxUrl from '@renderer/assets/kettu-fox.svg'
-import { lockupGeometry, WORDMARK, type LockupLayout } from '@shared/brand'
+import type { LockupLayout } from '@shared/brand'
 import type { AppIcon } from '@shared/settings'
 import { appIconUrl } from '@renderer/lib/app-icons'
-import { productName, workspaceIcon } from '@renderer/lib/product'
+import { productName, productIcon } from '@renderer/lib/product'
 import { cn } from '@renderer/lib/utils'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 
@@ -10,12 +9,11 @@ function isWebRuntime(): boolean {
   return typeof window !== 'undefined' && window.tutti?.client === 'web'
 }
 
-/** The icon's shaded fox without its tile; one drawing holds on light and dark grounds. Decorative. */
-export function BrandFox({ className }: { className?: string }) {
+export function BrandMark({ className }: { className?: string }) {
   return (
     <img
       alt=""
-      src={workspaceIcon ?? foxUrl}
+      src={productIcon}
       draggable={false}
       className={cn('inline-block shrink-0', className)}
     />
@@ -40,7 +38,7 @@ export function BrandIcon({
   return (
     <img
       alt=""
-      src={workspaceIcon ?? appIconUrl(effective)}
+      src={appIconUrl(effective)}
       width={size}
       height={size}
       draggable={false}
@@ -59,41 +57,17 @@ export function BrandLockup({
   layout?: LockupLayout
   className?: string
 }) {
-  if (workspaceIcon)
-    return (
-      <span
-        className={cn(
-          'inline-flex items-center gap-2 font-semibold text-primary',
-          layout === 'vertical' && 'flex-col',
-          className,
-        )}
-        style={{ fontSize }}
-      >
-        <img src={workspaceIcon} width={fontSize} height={fontSize} alt="" />
-        {productName}
-      </span>
-    )
-  const g = lockupGeometry(layout)
-  const scale = fontSize / 100
-  const { icon, text } = g
   return (
-    <svg
-      role="img"
-      aria-label="Tutti"
-      viewBox={`0 0 ${g.width} ${g.height}`}
-      width={g.width * scale}
-      height={g.height * scale}
-      fill="currentColor"
-      className={cn('shrink-0 text-primary', className)}
+    <span
+      className={cn(
+        'inline-flex items-center gap-2 font-semibold text-primary',
+        layout === 'vertical' && 'flex-col',
+        className,
+      )}
+      style={{ fontSize }}
     >
-      <image
-        href={appIconUrl('kettu')}
-        x={icon.x}
-        y={icon.y}
-        width={icon.size}
-        height={icon.size}
-      />
-      <path transform={`translate(${text.x} ${text.y})`} d={WORDMARK.path} />
-    </svg>
+      <img src={productIcon} width={fontSize} height={fontSize} alt="" />
+      {productName}
+    </span>
   )
 }

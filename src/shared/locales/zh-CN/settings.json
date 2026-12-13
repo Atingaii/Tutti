@@ -245,7 +245,7 @@
       "offBody": "这台电脑上的功能都照常。",
       "offSignOut": "会在这台电脑上退出 {{email}}。",
       "offDevices": "设备只能经你自己的网络连这台电脑：Wi-Fi、Tailscale 或 SSH。",
-      "offSharing": "新的产物不再发布到 Tutti，已经发布的页面留在线上，到 kettu.sh 取消发布。",
+      "offSharing": "新的产物不再发布到 Tutti，已经发布的页面留在线上，通过发布服务取消发布。",
       "offConfirm": "关闭"
     },
     "others": {
@@ -445,7 +445,7 @@
         "paper-sheets": "叠纸白",
         "origami-kettu": "折纸橙",
         "origami-warm": "折纸暖杏",
-        "origami-orange": "折纸白狐",
+        "origami-orange": "折纸蜜橙",
         "origami-ink": "折纸墨黑",
         "origami-paper": "折纸素纸",
         "origami-night": "折纸雪夜",
@@ -458,12 +458,12 @@
       "nameMac": "菜单栏图标",
       "nameWindows": "通知区域图标",
       "nameLinux": "系统托盘图标",
-      "descriptionMac": "显示在系统顶部菜单栏。默认由系统随壁纸着色，也可切换彩色狐狸或自定义颜色。",
+      "descriptionMac": "显示在系统顶部菜单栏。默认由系统随壁纸着色，也可切换彩色图标或自定义颜色。",
       "descriptionWindows": "显示在任务栏右下角通知区域。可按任务栏背景自由切换样式或自定义配色。",
       "descriptionLinux": "显示在系统托盘中。可按桌面面板背景切换样式或自定义配色。",
       "colorName": "托盘图标颜色",
       "colorDescription": "当菜单栏或托盘图标样式设为「自定义颜色」时使用的十六进制颜色。",
-      "keywords": "菜单栏 托盘 通知区域 图标 颜色 调色 换色 单色 纯白 纯黑 彩色狐狸 跟随应用图标 menu bar tray icon color",
+      "keywords": "菜单栏 托盘 通知区域 图标 颜色 调色 换色 单色 纯白 纯黑 彩色图标 跟随应用图标 menu bar tray icon color",
       "colorKeywords": "菜单栏 托盘 图标 颜色 十六进制 调色 color hex",
       "previewGroup": "预览背景",
       "defaultBadge": "默认",
@@ -472,7 +472,7 @@
         "default": "系统默认",
         "auto": "自动单色",
         "autoMac": "自动（模板）",
-        "brand": "彩色狐狸",
+        "brand": "彩色图标",
         "app-icon": "跟随应用图标",
         "white": "纯白",
         "black": "纯黑",
@@ -501,7 +501,7 @@
       },
       "swatches": {
         "label": "精选配色",
-        "fox": "狐狸橙",
+        "fox": "暖橙色",
         "blue": "控件蓝",
         "mint": "松青绿",
         "violet": "紫罗兰",
@@ -513,7 +513,7 @@
       "contrast": {
         "low": "对比度偏低",
         "warning": "当前颜色 {{color}} 与此背景对比度仅 {{ratio}}:1，可能不易看清。",
-        "suggestFox": "改用狐狸橙",
+        "suggestFox": "改用暖橙色",
         "suggestWhite": "改用纯白",
         "suggestBlack": "改用纯黑"
       },
@@ -921,7 +921,7 @@
     "reasons": {
       "account-page": "这台电脑已在账号页面上被退出登录。",
       "admin": "Tutti 支持团队结束了这台电脑上的登录。",
-      "disabled": "你的 Tutti 账号已被停用。如需帮助，请联系 hello@kettu.sh。",
+      "disabled": "你的 Tutti 账号已被停用。如需帮助，请通过 Tutti 的 GitHub Issues 反馈。",
       "reused": "登录凭据被使用了两次，为保护你的账号，Tutti 已退出登录。",
       "expired": "登录已过期，请重新登录。",
       "invalid": "登录已失效，比如账号已被删除。"
@@ -930,7 +930,7 @@
       "timeout": "10 分钟内没有在浏览器中完成登录。",
       "network": "Tutti 连不上账号服务。请检查网络或代理后重试。",
       "service": "账号服务没能完成登录，请重试。",
-      "disabled": "这个 Tutti 账号已被停用。如需帮助，请联系 hello@kettu.sh。",
+      "disabled": "这个 Tutti 账号已被停用。如需帮助，请通过 Tutti 的 GitHub Issues 反馈。",
       "device-limit": "这个账号的设备已满。请先在官网登出一台，再重新登录。",
       "local": "Tutti 没能在浏览器中打开登录页面。"
     },
@@ -993,9 +993,9 @@
         "autoconnect": "Chrome 直连"
       },
       "extensionDownloadTitle": "Tutti 浏览器扩展",
-      "extensionDownloadHint": "前往官网下载 Chrome / Edge 官方扩展包并查看安装步骤。",
-      "extensionDownloadConnectedHint": "前往官网获取最新扩展包、在其他浏览器安装或查看使用指南。",
-      "extensionDownloadAutoconnectHint": "需要橙色 Tutti 标签组或 Edge 支持？前往官网下载官方扩展包并查看安装步骤。",
+      "extensionDownloadHint": "可连接已安装的兼容扩展，也可用内置浏览器或 Chrome 直连。Tutti 暂未单独发布扩展。",
+      "extensionDownloadConnectedHint": "可在浏览器中管理已连接的扩展。",
+      "extensionDownloadAutoconnectHint": "Chrome 直连无需安装扩展。",
       "downloadExtension": "下载扩展",
       "extensionSetupGuide": "安装指南",
       "defaultExternalTarget": "默认外部目标",
@@ -2335,13 +2335,13 @@
     },
     "email": {
       "name": "邮箱",
-      "description": "hello@kettu.sh",
+      "description": "GitHub Issues",
       "keywords": "邮箱 邮件 联系 地址 反馈 email mail contact",
       "copy": "复制邮箱地址"
     },
     "x": {
       "name": "X",
-      "description": "@KettuAI",
+      "description": "Atingaii/Tutti",
       "keywords": "推特 关注 动态 联系 x twitter follow",
       "open": "关注"
     },
@@ -2358,6 +2358,7 @@
     }
   },
   "pages": {
+    "workspaceSync": "账号会同步显示偏好。项目、会话和智能体保留在各自的电脑上。",
     "agentsWorkspace": "智能体使用所选电脑上的程序和账号配置。",
     "harnessesWorkspace": "在所选电脑上安装或更新程序，不影响其他电脑。",
     "general": "语言、输入方式，以及新会话和启动时的行为。",
@@ -2599,7 +2600,7 @@
       "otherKettu": "用 {{email}} 发布。用该账号登录后才能修改。",
       "otherKettuUnnamed": "用另一个 Tutti 账号发布。用该账号登录后才能修改。",
       "signedOut": "用发布它的 Tutti 账号登录后才能修改。",
-      "cloudOff": "这台电脑关闭了 Tutti 云服务，到 kettu.sh 取消发布这个页面。",
+      "cloudOff": "这台电脑关闭了 Tutti 云服务，通过发布服务取消发布这个页面。",
       "otherAccountBadge": "其他账号"
     },
     "none": {
@@ -2720,7 +2721,7 @@
       "title": "添加电脑",
       "hint": "在那台电脑的 Tutti 里打开 设置 › 远程访问 › 添加设备，或在 Linux 服务器上运行 <code>kettu pair</code>，把显示的 8 位配对码或链接填到这里。",
       "label": "配对链接或 8 位配对码",
-      "placeholder": "K7M9-P4X2 或 https://kettu.sh/pair#…",
+      "placeholder": "K7M9-P4X2 或 https://tutti.sparkon.cn/pair#…",
       "add": "添加",
       "connecting": "正在连接…",
       "waiting": "等那台电脑确认…",

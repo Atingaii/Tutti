@@ -1,8 +1,8 @@
 // @ts-check
 // Writes the Swift source the helper takes from the renderer at build time: every agent mark in
-// the dark theme's colors, so the island draws the window's marks, the icon's fox, and the dark
+// the dark theme's colors, so the island draws the window's marks, the product icon, and the dark
 // theme's values of the tokens it draws with. Marks are SVG, except those with filters or masks,
-// which CoreSVG does not draw, and the fox, whose filters take CoreSVG about 140 ms: Chromium draws
+// which CoreSVG does not draw, and other complex marks: Chromium draws
 // those to PNG through rasterize.mjs.
 
 import { spawnSync } from 'node:child_process'
@@ -15,8 +15,8 @@ import { fileURLToPath } from 'node:url'
 
 const MARKS_DIR = 'src/renderer/src/components/agents/marks'
 const TOKENS = 'src/renderer/src/styles/tokens.css'
-// The icon's shaded fox without its tile, which the island shows while nothing needs a mark.
-const BRAND_FOX = 'src/renderer/src/assets/kettu-fox.svg'
+// The product icon, which the island shows while nothing needs a mark.
+const BRAND_ICON = 'build/icons/128x128.png'
 // Marks drawn in `currentColor` take the island's primary text color.
 const TEXT_COLOR = '#f2f2f7'
 
@@ -181,7 +181,6 @@ function hex(tokens, name) {
 }
 
 const NEEDS_CHROMIUM = /<(filter|mask)\b/
-const FOX_KEY = '@fox'
 
 /** The SVG documents given as base64 PNGs, drawn by Chromium in the repository's Electron. */
 function rasterize(root, svgs) {
@@ -212,11 +211,10 @@ function rasterize(root, svgs) {
 export async function generatedSwift(root) {
   const { marks, tokens } = await renderMarks(root)
   const vector = Object.entries(marks).filter(([, svg]) => !NEEDS_CHROMIUM.test(svg))
-  const drawn = rasterize(root, {
+  const pngs = rasterize(root, {
     ...Object.fromEntries(Object.entries(marks).filter(([, svg]) => NEEDS_CHROMIUM.test(svg))),
-    [FOX_KEY]: readFileSync(join(root, BRAND_FOX), 'utf8'),
   })
-  const { [FOX_KEY]: fox, ...pngs } = drawn
+  const icon = readFileSync(join(root, BRAND_ICON)).toString('base64')
   const lit = (text) => JSON.stringify(text)
   const table = (name, entries) => [
     `let ${name}: [String: String] = [`,
@@ -237,7 +235,7 @@ export async function generatedSwift(root) {
       'tokenHex',
       TOKENS_USED.map((name) => [name, hex(tokens, name)]),
     ),
-    `let brandFoxPNG = ${lit(fox)}`,
+    `let brandFoxPNG = ${lit(icon)}`,
     '',
   ].join('\n')
 }

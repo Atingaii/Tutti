@@ -609,7 +609,7 @@
     "selfHosted": {
       "connect": "发布到你自己的 Cloudflare 账号，在 设置 › 分享 里连接。",
       "openSettings": "打开设置",
-      "published": "这台电脑关闭了 Tutti 云服务，到 kettu.sh 取消发布这个页面。"
+      "published": "这台电脑关闭了 Tutti 云服务，通过发布服务取消发布这个页面。"
     }
   },
   "tools": {

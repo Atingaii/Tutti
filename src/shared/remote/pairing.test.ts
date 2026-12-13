@@ -36,8 +36,10 @@ const payload: PairingPayload = {
 describe('pairing codes', () => {
   it('carry the version, key, secret and addresses in the fragment, in base64url', () => {
     const link = pairingLink(payload)
-    expect(link.startsWith('https://kettu.sh/pair#')).toBe(true)
+    expect(link.startsWith('https://tutti.sparkon.cn/pair#')).toBe(true)
     const fragment = link.slice(link.indexOf('#') + 1)
+    expect(parsePairingLink('https://kettu.sh/pair#' + fragment)).toEqual(payload)
+    expect(parsePairingLink('https://example.org/pair#' + fragment)).toBeNull()
     expect(fragment).toMatch(/^[A-Za-z0-9_-]+$/)
     expect(parsePairingLink(link)).toEqual(payload)
   })
@@ -379,7 +381,7 @@ describe('browser pairing links', () => {
       relay: { id: 'aeiscmkbkfqxdamrugy4dupb6e', urls: ['https://relay.kettu.sh'] },
     }
     const link = hostedPairingLink(relayed)!
-    expect(link.startsWith('https://app.kettu.sh/pair#')).toBe(true)
+    expect(link.startsWith('https://tutti.sparkon.cn/pair#')).toBe(true)
     expect(parseBrowserPairingLink(link)).toEqual(relayed)
   })
 

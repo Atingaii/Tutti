@@ -74,11 +74,7 @@ import { availablePage, pageRow } from '@renderer/features/sidebar/sidebar-pages
 import {
   AboutHero,
   AutomaticUpdates,
-  ContactEmailText,
-  CopyContactEmail,
   DownloadSource,
-  FollowOnX,
-  JoinWeChat,
   NewIssue,
   NoUpdates,
   RefreshWebCache,
@@ -125,6 +121,7 @@ import {
   AccountHostsActions,
   AccountHostsState,
 } from './host-account'
+import { isAccountHost } from '@renderer/lib/host-connections'
 import { useDiscoveredHosts } from './use-discovered'
 import {
   AddHostButton,
@@ -1570,19 +1567,6 @@ export function useAboutSection(): SectionDef {
             },
           ] satisfies RowDef[])),
       { id: 'issues', setting: 'about.issues', group: contact, render: () => <NewIssue /> },
-      ...(isWorkspace || window.tutti.workspaceRequest
-        ? []
-        : ([
-            {
-              id: 'email',
-              setting: 'about.email',
-              rich: <ContactEmailText />,
-              group: contact,
-              render: () => <CopyContactEmail />,
-            },
-            { id: 'x', setting: 'about.x', group: contact, render: () => <FollowOnX /> },
-            { id: 'wechat', setting: 'about.wechat', group: contact, render: () => <JoinWeChat /> },
-          ] satisfies RowDef[])),
       {
         id: 'github',
         setting: 'about.github',
@@ -1731,7 +1715,8 @@ function useDesktopHostsSection(): SectionDef {
   const active = useViewStore((s) => s.settings.open && s.settings.section === 'hosts')
   const status = useHostsStore((s) => s.status)
   const relayPreference = useSettingsStore((s) => s.settings.remote.relayPreference)
-  const discovered = useDiscoveredHosts(active)
+  const workspace = !!window.tutti.workspaceRequest
+  const discovered = useDiscoveredHosts(active && !workspace)
   const cloudOff = useCloudOff()
   const ownRelayActive = useSettingsStore(
     (s) => s.settings.remote.ownRelayEnabled && s.settings.remote.ownRelay !== null,
@@ -1742,7 +1727,7 @@ function useDesktopHostsSection(): SectionDef {
     void loadHosts()
   }, [active])
   const hosts = status?.hosts
-  const hasRemoteHosts = (hosts?.length ?? 0) > 0
+  const hasRemoteHosts = hosts?.some((host) => !isAccountHost(host.id))
   const hasSshHosts = (hosts ?? []).some((host) => Boolean(host.ssh))
   const list = group('hosts', t('hosts.connectedGroup'), {
     count: status ? 1 + (hosts?.length ?? 0) : undefined,
@@ -1828,7 +1813,7 @@ function useDesktopHostsSection(): SectionDef {
     note: <GroupNote>{t('hosts.account.note')}</GroupNote>,
   })
   // Placed directly below connected computers so 1-click discovery (account or own relay) is never buried.
-  if (!cloudOff || ownRelayActive) {
+  if ((!workspace && !cloudOff) || ownRelayActive) {
     rows.push(
       {
         id: 'account-hosts',
@@ -1866,7 +1851,7 @@ function useDesktopHostsSection(): SectionDef {
     )
   }
   const relayNodes = status?.relayNodes
-  if (!cloudOff && relayNodes && relayNodes.official.length > 0) {
+  if (!workspace && !cloudOff && relayNodes && relayNodes.official.length > 0) {
     const relayNodesGroup = group('relay-nodes', t('hosts.relayNodes.group'))
     rows.push({
       id: 'relay-nodes',

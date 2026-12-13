@@ -54,7 +54,7 @@ import { OnboardingStar } from '@renderer/features/github-star/star-prompts'
 import { menuAgents, useAgentsStore } from '@renderer/stores/agents'
 import { prefersReducedMotion, useSettingsStore } from '@renderer/stores/settings'
 import { useWorkspaceStore } from '@renderer/stores/workspace'
-import { AgentsStage, BrowserStage, CloudDiagram, FoxStage, NoAgentsStage } from './stage'
+import { AgentsStage, BrowserStage, CloudDiagram, WelcomeStage, NoAgentsStage } from './stage'
 
 type Choice = 'account' | 'self-hosted'
 
@@ -213,7 +213,7 @@ function Welcome({ onStart }: { onStart: () => void }) {
   const email = useWorkspaceStore((s) => s.email)
   return (
     <Split
-      stage={<FoxStage />}
+      stage={<WelcomeStage />}
       foot={
         <div className="kob-lang" aria-label={t('welcome.language')}>
           <Language />

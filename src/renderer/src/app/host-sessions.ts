@@ -5,7 +5,7 @@
 // Its agents and their cached options are read and followed the same way, but kept in memory only,
 // and its terminals' events go to the terminals, which attach again on each new connection.
 
-import { hostConnections, isAccountHost } from '@renderer/lib/host-connections'
+import { hostConnections, excludeFromLocalCache } from '@renderer/lib/host-connections'
 import type { HostEvent, Project, ProjectGroup, SessionSummary } from '@shared/agent-host'
 import type { HostStatus } from '@shared/remote/hosts'
 import type { TerminalEvent } from '@shared/terminal-host'
@@ -237,7 +237,7 @@ function save(): void {
     projectsState.projects,
     projectsState.projectGroups,
   )
-  for (const id of Object.keys(lists)) if (isAccountHost(id)) delete lists[id]
+  for (const id of Object.keys(lists)) if (excludeFromLocalCache(id)) delete lists[id]
   const text = JSON.stringify(lists)
   if (text === saved) return
   if (writeRaw(CACHE_KEY, text)) saved = text

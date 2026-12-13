@@ -3,6 +3,7 @@
 
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { readdir, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { EnvironmentInfo } from '@shared/agent-host'
@@ -473,6 +474,54 @@ function runProbe(shell: string, options: ResolveOptions, timeoutMs: number): Pr
   })
 }
 
+// Dock launches and shells that skip their interactive init can both miss user-installed CLIs.
+// Keep the login shell's ordering and never add a relative or empty search directory.
+async function agentEnvironment(source: Env, platform: Platform): Promise<Env> {
+  const env = withoutElectronVars(source, platform)
+  if (platform !== 'darwin') return env
+  const home = env.HOME
+  const paths = new Set((env.PATH || '/usr/bin:/bin:/usr/sbin:/sbin').split(':').filter(Boolean))
+  const extras = new Set(['/opt/homebrew/bin', '/usr/local/bin'])
+  if (home && path.posix.isAbsolute(home)) {
+    for (const sub of [
+      '.local/bin',
+      '.opencode/bin',
+      '.bun/bin',
+      '.volta/bin',
+      '.npm-global/bin',
+      '.npm/bin',
+      'Library/pnpm',
+      '.local/share/pnpm',
+      '.asdf/shims',
+      '.local/share/mise/shims',
+      '.claude/local',
+    ])
+      extras.add(path.posix.join(home, sub))
+    const nvm = env.NVM_DIR || path.posix.join(home, '.nvm')
+    if (path.posix.isAbsolute(nvm)) {
+      const root = path.posix.join(nvm, 'versions/node')
+      const versions = await readdir(root).catch(() => [])
+      for (const v of versions
+        .filter((v) => /^v\d+\.\d+\.\d+$/.test(v))
+        .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+        .slice(0, 12)) {
+        extras.add(path.posix.join(root, v, 'bin'))
+      }
+    }
+  }
+  if (env.PNPM_HOME) extras.add(env.PNPM_HOME)
+  for (const prefix of [env.VOLTA_HOME, env.npm_config_prefix, env.NPM_CONFIG_PREFIX]) {
+    if (prefix) extras.add(path.posix.join(prefix, 'bin'))
+  }
+  const dirs = await Promise.all(
+    [...extras]
+      .filter((dir) => path.posix.isAbsolute(dir) && !dir.includes(':') && !paths.has(dir))
+      .map(async (dir) => ((await stat(dir).catch(() => null))?.isDirectory() ? dir : null)),
+  )
+  for (const dir of dirs) if (dir) paths.add(dir)
+  return { ...env, PATH: [...paths].join(':') }
+}
+
 /**
  * The login shell's environment on macOS and Linux, and the inherited one on Windows. On
  * timeout or failure the inherited environment is used, with a warning for Settings.
@@ -515,7 +564,7 @@ export async function resolveShellEnvironment(options: ResolveOptions): Promise<
   try {
     const env = await runProbe(shell, options, options.timeoutMs ?? SHELL_ENV_TIMEOUT_MS)
     return {
-      env: withoutElectronVars(env, platform),
+      env: await agentEnvironment(env, platform),
       source: 'login-shell',
       shell,
       durationMs: Date.now() - started,
@@ -523,7 +572,7 @@ export async function resolveShellEnvironment(options: ResolveOptions): Promise<
     }
   } catch (error) {
     return {
-      env: withoutElectronVars(baseEnv, platform),
+      env: await agentEnvironment(baseEnv, platform),
       source: 'fallback',
       shell,
       durationMs: Date.now() - started,

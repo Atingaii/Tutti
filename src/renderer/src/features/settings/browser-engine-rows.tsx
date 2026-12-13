@@ -4,8 +4,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  ArrowUpRight01Icon,
-  BookOpen01Icon,
   Cancel01Icon,
   CheckmarkCircle02Icon,
   Copy01Icon,
@@ -15,8 +13,6 @@ import {
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import {
-  browserExtensionDocsUrl,
-  browserExtensionDownloadUrl,
   classifyExternalChromeError,
   filterRemainingInstalledBrowsers,
   type BrowserEngineMode,
@@ -33,14 +29,7 @@ import { BrowserMark } from '@renderer/features/browser/sign-in-parts'
 import { TurnDots } from '@renderer/features/session/turn-dots'
 import { useHostScope } from '@renderer/stores/host-scope'
 import { loadSources } from '@renderer/stores/sign-ins'
-import {
-  ControlError,
-  LinkButton,
-  Segmented,
-  SetButton,
-  SettingSelect,
-  SettingSwitch,
-} from './controls'
+import { ControlError, Segmented, SetButton, SettingSelect, SettingSwitch } from './controls'
 import { ItemLine, Thing } from './rows'
 import { useApply } from './use-apply'
 import '@renderer/features/browser/external-browser.css'
@@ -190,13 +179,10 @@ function ExtensionProfileRow({
   )
 }
 
-type ExtensionDownloadVariant = 'empty' | 'connected' | 'autoconnect'
+type ExtensionStatusVariant = 'empty' | 'connected' | 'autoconnect'
 
-/** 展示官方浏览器扩展的官网下载与安装指南入口行，随界面语言自动切换中英文官网地址。 */
-function ExtensionDownloadRow({ variant }: { variant: ExtensionDownloadVariant }) {
-  const { t, i18n } = useTranslation('settings')
-  const downloadUrl = browserExtensionDownloadUrl(i18n.language)
-  const docsUrl = browserExtensionDocsUrl(i18n.language)
+function ExtensionStatusRow({ variant }: { variant: ExtensionStatusVariant }) {
+  const { t } = useTranslation('settings')
   const hint =
     variant === 'connected'
       ? t('browser.engine.extensionDownloadConnectedHint')
@@ -211,18 +197,6 @@ function ExtensionDownloadRow({ variant }: { variant: ExtensionDownloadVariant }
       >
         <ItemLine>{hint}</ItemLine>
       </Thing>
-      <div className="k-ext-step__acts">
-        <LinkButton href={docsUrl} variant="ghost" icon={<Icon icon={BookOpen01Icon} size={14} />}>
-          {t('browser.engine.extensionSetupGuide')}
-        </LinkButton>
-        <LinkButton
-          href={downloadUrl}
-          variant={variant === 'empty' ? 'primary' : 'secondary'}
-          icon={<Icon icon={ArrowUpRight01Icon} size={14} />}
-        >
-          {t('browser.engine.downloadExtension')}
-        </LinkButton>
-      </div>
     </div>
   )
 }
@@ -361,7 +335,7 @@ export function BrowserExternalConnectionRow() {
 
       {showExtension && extInstances.length === 0 && (
         <>
-          <ExtensionDownloadRow variant="empty" />
+          <ExtensionStatusRow variant="empty" />
           <div className="ui-sg-row">
             <Thing
               mark={
@@ -514,8 +488,8 @@ export function BrowserExternalConnectionRow() {
         )
       })}
 
-      {showExtension && extInstances.length > 0 && <ExtensionDownloadRow variant="connected" />}
-      {mode === 'autoconnect' && <ExtensionDownloadRow variant="autoconnect" />}
+      {showExtension && extInstances.length > 0 && <ExtensionStatusRow variant="connected" />}
+      {mode === 'autoconnect' && <ExtensionStatusRow variant="autoconnect" />}
 
       <div className="k-ext-card-note">
         <span className="inline-flex h-4.5 shrink-0 items-center" aria-hidden>

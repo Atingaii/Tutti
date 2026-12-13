@@ -142,7 +142,7 @@
     "introOwnRelay": "输入这台自建中继的访问密钥即可免账号发现所有在线电脑，也可以改用配对链接。",
     "linkLabel": "配对链接或 8 位配对码",
     "linkPlaceholder": "http://…/pair#…",
-    "linkPlaceholderHosted": "K7M9-P4X2 或 https://kettu.sh/pair#…",
+    "linkPlaceholderHosted": "K7M9-P4X2 或 https://tutti.sparkon.cn/pair#…",
     "linkToggle": "改用配对码或链接",
     "notLink": "请输入有效的 8 位配对码或 Tutti 配对链接。",
     "submit": "配对",
@@ -316,7 +316,7 @@
       "reasons": {
         "account-page": "这个浏览器已在账号页面上被退出登录。",
         "admin": "Tutti 支持团队结束了这个浏览器上的登录。",
-        "disabled": "你的 Tutti 账号已被停用。如需帮助，请联系 hello@kettu.sh。",
+        "disabled": "你的 Tutti 账号已被停用。如需帮助，请通过 Tutti 的 GitHub Issues 反馈。",
         "reused": "登录凭据被使用了两次，为保护你的账号，这个浏览器已退出登录。",
         "expired": "登录已过期，请重新登录。",
         "invalid": "登录已失效，比如账号已被删除。"
@@ -324,7 +324,7 @@
       "failures": {
         "network": "Tutti 连不上账号服务。请检查网络后重试。",
         "service": "账号服务没能完成登录，请重试。",
-        "disabled": "这个 Tutti 账号已被停用。如需帮助，请联系 hello@kettu.sh。",
+        "disabled": "这个 Tutti 账号已被停用。如需帮助，请通过 Tutti 的 GitHub Issues 反馈。",
         "device-limit": "这个账号的设备已满。先登出一台，再重新登录。",
         "timeout": "登录没有完成，请重试。",
         "local": "登录没有完成，请重试。"

@@ -4,7 +4,7 @@ import type { AppIcon } from './settings'
 export const TRAY_ICON_STYLES = ['auto', 'brand', 'app-icon', 'white', 'black', 'color'] as const
 export type TrayIconStyle = (typeof TRAY_ICON_STYLES)[number]
 
-/** Default custom tint color (Tutti fox orange). */
+/** Default custom tint color (warm orange). */
 export const DEFAULT_TRAY_ICON_COLOR = '#FA5615'
 
 /** Curated custom tint presets shown in Settings > Appearance. */
@@ -18,46 +18,6 @@ export const TRAY_ICON_SWATCHES = [
 ] as const
 
 export type TrayIconSwatchId = (typeof TRAY_ICON_SWATCHES)[number]['id']
-
-/** Flat-layered fox glyph paths on the 1024-unit icon geometry (100 / 85 / 55 / 62% opacity). */
-export const TRAY_FOX_PATHS = {
-  earLeft:
-    'M 328 324.5 C 353 323.5 493.8 388.3 559.5 494.5 C 526 560.5 425 635.5 350.5 638.5 C 311.5 583.8 292.6 489.2 300 408 C 307.2 358.1 316.5 325.1 328 324.5 Z',
-  innerLeft:
-    'M 328 324.5 C 382 369.5 426 446.5 454.5 540.5 C 425 580 380 617 350.5 638.5 C 311.5 583.8 292.6 489.2 300 408 C 307.2 358.1 316.5 325.1 328 324.5 Z',
-  earRight:
-    'M 912 324.5 C 887 323.5 746.2 388.3 680.5 494.5 C 714 560.5 815 635.5 889.5 638.5 C 928.5 583.8 947.4 489.2 940 408 C 932.8 358.1 923.5 325.1 912 324.5 Z',
-  innerRight:
-    'M 912 324.5 C 858 369.5 814 446.5 785.5 540.5 C 815 580 860 617 889.5 638.5 C 928.5 583.8 947.4 489.2 940 408 C 932.8 358.1 923.5 325.1 912 324.5 Z',
-  forehead:
-    'M 362 633 C 417.3 543.8 521.9 488 620 488 C 718.1 488 822.7 543.8 878 633 C 882 651 861.6 709.9 847.6 719.9 C 786.5 754.8 730.1 804.6 687.6 847.9 C 657.2 879.4 630 928 620 928 C 610 928 582.8 879.4 552.4 847.9 C 509.9 804.6 453.5 754.8 392.4 719.9 C 378.4 709.9 358 651 362 633 Z',
-  cheekLeft:
-    'M 360.5 624.5 C 413.1 605.5 475.4 636.9 512.5 675.5 C 589.4 755.3 595 844.1 620 922 L 624 925 L 626.9 928.8 C 622.9 929.5 623 929.5 620 929.5 C 590.6 929.5 568.5 890.1 539.5 860.5 C 497.5 817.6 443.1 769.4 383.5 735.5 C 359.9 722.1 339.5 712.3 323.5 700.5 C 306.7 688.1 309.8 670 319.5 657.5 C 330.1 643.8 345.8 629.8 360.5 624.5 Z',
-  cheekRight:
-    'M 879.5 624.5 C 826.9 605.5 764.6 636.9 727.5 675.5 C 650.6 755.3 645 844.1 620 922 L 616 925 L 613.1 928.8 C 617.1 929.5 617 929.5 620 929.5 C 649.4 929.5 671.5 890.1 700.5 860.5 C 742.5 817.6 796.9 769.4 856.5 735.5 C 880.1 722.1 900.5 712.3 916.5 700.5 C 933.3 688.1 930.2 670 920.5 657.5 C 909.9 643.8 894.2 629.8 879.5 624.5 Z',
-} as const
-
-/** Luminance mask levels for the monochrome/tinted layered tray fox. */
-export const TRAY_MONO_LAYERS: ReadonlyArray<readonly [string, string]> = [
-  [TRAY_FOX_PATHS.earLeft, 'rgb(217,217,217)'],
-  [TRAY_FOX_PATHS.innerLeft, 'rgb(140,140,140)'],
-  [TRAY_FOX_PATHS.earRight, 'rgb(217,217,217)'],
-  [TRAY_FOX_PATHS.innerRight, 'rgb(140,140,140)'],
-  [TRAY_FOX_PATHS.forehead, 'rgb(255,255,255)'],
-  [TRAY_FOX_PATHS.cheekLeft, 'rgb(158,158,158)'],
-  [TRAY_FOX_PATHS.cheekRight, 'rgb(158,158,158)'],
-]
-
-/** High-contrast flat 3-tone brand orange fox layers tuned for 16–48 px tray/menu bar clarity. */
-export const TRAY_BRAND_LAYERS: ReadonlyArray<readonly [string, string]> = [
-  [TRAY_FOX_PATHS.earLeft, '#FF863E'],
-  [TRAY_FOX_PATHS.innerLeft, '#FFD4B4'],
-  [TRAY_FOX_PATHS.earRight, '#F5722C'],
-  [TRAY_FOX_PATHS.innerRight, '#FFC49C'],
-  [TRAY_FOX_PATHS.forehead, '#FA5615'],
-  [TRAY_FOX_PATHS.cheekLeft, '#FFF0E2'],
-  [TRAY_FOX_PATHS.cheekRight, '#FFE0C7'],
-]
 
 /** App icon tile luminance hints used to add a subtle 0.5 px adaptive outline on matching bars. */
 export const DARK_TILE_APP_ICONS: ReadonlySet<AppIcon> = new Set<AppIcon>([
@@ -106,7 +66,7 @@ export function normalizeTrayIconStyle(value: unknown): TrayIconStyle | null {
   return isTrayIconStyle(value) ? value : null
 }
 
-/** Platform default tray style: brand fox on Windows, monochrome auto on macOS and Linux. */
+/** Platform default tray style: product icon on Windows, monochrome auto on macOS and Linux. */
 export function defaultTrayIconStyle(platform: string): TrayIconStyle {
   return platform === 'win32' ? 'brand' : 'auto'
 }

@@ -13,7 +13,7 @@ import en from '@shared/locales/en/web.json'
 import zh from '@shared/locales/zh-CN/web.json'
 import { Button } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'
-import { productName, workspaceIcon } from '@renderer/lib/product'
+import { productName, productIcon } from '@renderer/lib/product'
 import {
   requestEmailCode,
   validUsername,
@@ -512,7 +512,7 @@ export function AccountPage({ state }: { state: 'loading' | 'login' | 'error' })
       <Ribbon />
       <section>
         <div className="account-brand">
-          <img src={workspaceIcon} alt="" width={44} height={44} />
+          <img src={productIcon} alt="" width={44} height={44} />
           {productName}
         </div>
         {state === 'login' ? (

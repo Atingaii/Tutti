@@ -40,9 +40,9 @@
     "lead": "用邮箱、GitHub、Google 或 Apple 登录，账号免费。",
     "browser": "在浏览器中继续",
     "later": "稍后登录",
-    "fine": "在浏览器里打开 www.kettu.sh，完成后回到这里",
+    "fine": "在浏览器里打开 Tutti，完成后回到这里",
     "waiting": "等待浏览器…",
-    "waitingHint": "在 www.kettu.sh 完成登录后回来",
+    "waitingHint": "在 Tutti 完成登录后回来",
     "openAgain": "再次打开",
     "cancel": "取消",
     "failed": "登录没有完成",
@@ -51,7 +51,7 @@
     "doneLead": "这台电脑已经用上 Tutti 云服务，随时可以配对手机或打开网页版。",
     "devices": "设备",
     "devicesUsed": "{{used}} / {{max}}",
-    "manage": "在 kettu.sh 管理账号",
+    "manage": "在 Tutti 管理账号",
     "open": "打开"
   },
   "agents": {

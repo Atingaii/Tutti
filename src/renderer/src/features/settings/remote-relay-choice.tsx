@@ -78,7 +78,8 @@ export function RelayCard() {
   const officialSetting = useSettingsStore((s) => s.settings.remote.relay)
   const ownSetting = useSettingsStore((s) => s.settings.remote.ownRelayEnabled)
   const savedOwn = useSettingsStore((s) => s.settings.remote.ownRelay)
-  const cloudOff = useCloudOffHere()
+  const cloudDisabled = useCloudOffHere()
+  const cloudOff = cloudDisabled || !!window.tutti.workspaceRequest
   const onHost = useHostContext()
   const canOwn = useHostHas('ownRelay') !== false
   const dualRelay = useHostHas('dualRelay') !== false
@@ -228,27 +229,29 @@ export function RelayCard() {
   return (
     <>
       <RowGroup>
-        <RowShell id="relay">
-          <RowLine
-            text={
-              <RowText name={t('remote.relay.official.name')} description={officialDescription} />
-            }
-          >
-            {readOnly ? (
-              <RemoteBooleanPill value={officialChecked} />
-            ) : (
-              <>
-                <ControlError error={error} />
-                <SettingSwitch
-                  label={t('remote.relay.official.name')}
-                  checked={officialChecked}
-                  disabled={cloudOff}
-                  onChange={toggleOfficial}
-                />
-              </>
-            )}
-          </RowLine>
-        </RowShell>
+        {!window.tutti.workspaceRequest && (
+          <RowShell id="relay">
+            <RowLine
+              text={
+                <RowText name={t('remote.relay.official.name')} description={officialDescription} />
+              }
+            >
+              {readOnly ? (
+                <RemoteBooleanPill value={officialChecked} />
+              ) : (
+                <>
+                  <ControlError error={error} />
+                  <SettingSwitch
+                    label={t('remote.relay.official.name')}
+                    checked={officialChecked}
+                    disabled={cloudOff}
+                    onChange={toggleOfficial}
+                  />
+                </>
+              )}
+            </RowLine>
+          </RowShell>
+        )}
         {officialChecked && regions && (
           <RowShell id="relay-regions">
             <div className="k-block">
@@ -376,7 +379,8 @@ function useRelayNote(): string {
   const officialEnabled = useSettingsStore((s) => s.settings.remote.relay)
   const ownEnabled = useSettingsStore((s) => s.settings.remote.ownRelayEnabled)
   const own = useOwnReport()
-  const cloudOff = useCloudOffHere()
+  const cloudDisabled = useCloudOffHere()
+  const cloudOff = cloudDisabled || !!window.tutti.workspaceRequest
   const onHost = useHostContext()
   if (cloudOff) return t('remote.relay.note.local')
   if (officialEnabled && ownEnabled) {

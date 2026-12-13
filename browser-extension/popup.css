@@ -1,0 +1,64 @@
+:root {
+  color-scheme: light dark;
+  font: menu;
+}
+body {
+  width: 296px;
+  margin: 16px;
+  line-height: 1.5;
+}
+header,
+form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+header b {
+  font-size: 1.3em;
+  flex: 1;
+}
+#status,
+label {
+  color: GrayText;
+}
+p {
+  overflow-wrap: anywhere;
+}
+button,
+input {
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid ButtonBorder;
+  font: inherit;
+}
+button {
+  cursor: pointer;
+  margin: 4px 0;
+  width: 100%;
+}
+button:hover {
+  filter: brightness(0.94);
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+button:active {
+  transform: translateY(1px);
+}
+#connect,
+#shareTab {
+  background: Highlight;
+  color: HighlightText;
+  border-color: Highlight;
+}
+input {
+  flex: 1;
+  min-width: 0;
+}
+form {
+  margin-top: 12px;
+}
+form button {
+  width: auto;
+}

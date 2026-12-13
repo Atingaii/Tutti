@@ -18,7 +18,7 @@ import {
   type ExternalBrowserSessionState,
 } from '@shared/browser'
 import { emitAppEvent } from '@renderer/app/events'
-import { toast } from '@renderer/components/ui/toast'
+import { dismissToast, showToast, toast } from '@renderer/components/ui/toast'
 import { addDraftBrowserAnnotation } from '@renderer/features/session/composer/browser-annotations'
 import { newSessionDraftId } from '@renderer/features/session/composer/drafts'
 import { allPanes, focusedPane } from '@renderer/features/split/layout'
@@ -540,12 +540,25 @@ export function initBrowser(): void {
     }
     useBrowserStore.getState().receiveExternal(state)
   })
+  let shareNotice: ReturnType<typeof showToast> | undefined
   window.tutti.browser.onExternalNotice((notice: ExternalBrowserNotice) => {
+    if (shareNotice !== undefined) dismissToast(shareNotice)
+    shareNotice = undefined
     const title = notice.tabTitle || i18n.t('browser:tabs.blank')
     if (notice.kind === 'shared') {
-      toast(i18n.t('browser:external.noticeShared', { title }), undefined, { tone: 'success' })
+      shareNotice = showToast(i18n.t('browser:external.noticeShared', { title }), undefined, {
+        tone: 'success',
+      })
     } else if (notice.kind === 'pending-shared') {
-      toast(i18n.t('browser:external.noticePendingShared', { title }), undefined, { tone: 'info' })
+      shareNotice = showToast(
+        i18n.t('browser:external.noticePendingShared', { title }),
+        undefined,
+        { tone: 'info' },
+      )
+    } else if (notice.kind === 'revoked') {
+      shareNotice = showToast(i18n.t('browser:external.noticeRevoked', { title }), undefined, {
+        tone: 'info',
+      })
     } else if (notice.kind === 'rejected' && notice.reason === 'bot-isolated') {
       toast(i18n.t('browser:external.noticeBotIsolated'), undefined, { tone: 'warning' })
     }

@@ -77,6 +77,33 @@ try {
   await capture('welcome')
   assert.equal(await evaluate('window.tutti.client'), 'desktop')
   assert.equal(await evaluate('typeof window.require'), 'undefined')
+  assert(
+    await evaluate(`(async () => {
+      const image = new Image()
+      image.src = './winkfold/doodles-side-eye-5db74716.png'
+      await image.decode()
+      return image.naturalWidth > 0
+    })()`),
+    'Missing packaged Bot artwork',
+  )
+  if (!store && process.env.GITHUB_REPOSITORY === 'Atingaii/Tutti') {
+    // Exercise the real window proxy and request filter without sending credentials or joining.
+    const probe = `new Promise(resolve => {
+      const id = Array.from(crypto.getRandomValues(new Uint8Array(26)),
+        byte => 'abcdefghijklmnopqrstuvwxyz234567'[byte % 32]).join('')
+      const relay = new WebSocket('wss://tutti.sparkon.cn/workspace/relay/v1/hosts/' + id + '/connect')
+      const timer = setTimeout(() => finish(false), 7000)
+      function finish(open) {
+        clearTimeout(timer)
+        relay.close()
+        resolve(open)
+      }
+      relay.onopen = () => finish(true)
+      relay.onerror = () => finish(false)
+    })`
+    assert((await evaluate(probe)) || (await evaluate(probe)), 'Workspace relay handshake failed')
+    console.log('Packaged Bot artwork and workspace relay handshake verified')
+  }
   if (store) {
     assert.deepEqual(await evaluate('window.tutti.updates.getStatus().then(s => s.state)'), {
       kind: 'off',

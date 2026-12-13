@@ -9,6 +9,8 @@ import {
   ARTIFACT_STRICT_CSP,
   artifactCsp,
 } from '@shared/artifact-policy'
+import { connectSocketPath, RELAY_HOST_ID } from '@shared/remote/relay'
+import { TUTTI_ORIGIN, WORKSPACE_RELAY_PATH } from '@shared/remote/workspace'
 import { ARTIFACT_SCHEME, artifactHost } from './origins'
 
 export { ARTIFACT_CDNS, ARTIFACT_CSP, ARTIFACT_STRICT_CSP }
@@ -25,6 +27,52 @@ export const WINDOW_PROXY: ProxyConfig = {
   mode: 'fixed_servers',
   proxyRules: 'http://127.0.0.1:9',
   proxyBypassRules: [...CDN_HOSTS, 'localhost', '127.0.0.1', '[::1]', '*.gvt1.com'].join(','),
+}
+
+const relayOrigin = TUTTI_ORIGIN.replace(/^https:/, 'wss:')
+
+// Chromium proxy rules can select a scheme, host and port but not the page or path.
+// Keep thumbnails on WINDOW_PROXY and narrow this exception in the window request filter.
+export const APP_WINDOW_PROXY: ProxyConfig = {
+  ...WINDOW_PROXY,
+  proxyBypassRules: WINDOW_PROXY.proxyBypassRules + ',' + relayOrigin + ':443',
+}
+
+interface SocketRequest {
+  url: string
+  resourceType: string
+  frame?: { url: string } | null
+  webContents?: { mainFrame: { url: string } }
+}
+
+export function refuseWorkspaceSocket(
+  request: SocketRequest,
+  cloudEnabled: boolean,
+  isAppPage: (url: string) => boolean,
+): boolean {
+  if (!request.url.startsWith('wss:')) return false
+  const url = URL.parse(request.url)
+  if (!url) return true
+  if (url.origin !== relayOrigin) return false
+  const id = url.pathname.split('/').at(-2)
+  if (
+    !cloudEnabled ||
+    request.resourceType !== 'webSocket' ||
+    !id ||
+    !RELAY_HOST_ID.test(id) ||
+    request.url !== relayOrigin + WORKSPACE_RELAY_PATH + connectSocketPath(id)
+  )
+    return true
+  try {
+    return (
+      !request.frame ||
+      request.frame !== request.webContents?.mainFrame ||
+      !isAppPage(request.frame.url)
+    )
+  } catch {
+    // The initiating frame may have gone away during navigation.
+    return true
+  }
 }
 
 /** The headers of every response on an artifact origin; `strict` keeps the CDNs out. */

@@ -17,6 +17,9 @@ export const isRelayPage = isWeb && window.tutti.relayPage === true
 export const isWorkspace =
   typeof __KETTU_WORKSPACE__ !== 'undefined' && __KETTU_WORKSPACE__ && !isRelayPage
 
+export const isWorkspaceDesktop = !isWeb && !!window.tutti.workspaceRequest
+export const usesWorkspaceAccount = isWorkspace || isWorkspaceDesktop
+
 export type WebClientMode = 'hosted' | 'relay' | 'direct' | 'workspace'
 
 /** How the web client reaches its hosts. */

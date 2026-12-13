@@ -11,7 +11,8 @@
 <p align="center">
   <a href="https://tutti.sparkon.cn/login">Open Tutti</a> ·
   <a href="https://github.com/Atingaii/Tutti/releases/latest">Download for macOS or Windows</a> ·
-  <a href="https://github.com/Atingaii/Tutti/releases/tag/android-v1.0.5">Android 1.0.5</a> ·
+  <a href="https://github.com/Atingaii/Tutti/releases/tag/v1.0.6">Android 1.0.6</a> ·
+  <a href="./browser-extension/README.md">Install the browser extension</a> ·
   <a href="./README.zh-CN.md">简体中文</a> ·
   <a href="./tools/workspace/README.md">Self-hosting guide</a>
 </p>
@@ -31,7 +32,7 @@ Each machine keeps its own files, agent credentials and conversation history. **
 
 On macOS and Windows, use local agents and terminals straight away. Select **Sign in** in the bottom-left account menu to connect your Linux computers. Use the same account on all clients to see the same paired computers. Registration and password recovery open in the system browser. Desktop downloads are preview builds. macOS uses ad hoc signing without notarization and Windows installers are unsigned.
 
-Use **Tutti Web** or [download Tutti for Android 8.0+](https://tutti.sparkon.cn/workspace/android/Tutti-1.0.5.apk). Sign in with the same account to see the same Linux computers without pairing them again. [Android source](https://tutti.sparkon.cn/workspace/android/Tutti-1.0.5-source.tar.gz) · [SHA-256 checksums](https://tutti.sparkon.cn/workspace/android/SHA256SUMS)
+Use **Tutti Web** or [download Tutti for Android 8.0+](https://tutti.sparkon.cn/workspace/android/Tutti-1.0.6.apk). Sign in with the same account to see the same Linux computers without pairing them again. [Android source](https://tutti.sparkon.cn/workspace/android/Tutti-1.0.6-source.tar.gz) · [SHA-256 checksums](https://tutti.sparkon.cn/workspace/android/SHA256SUMS)
 
 1. [Create an account](https://tutti.sparkon.cn/register) with your email, the code sent to your inbox and a password. A username is optional. Sign in with either your email or username and the same password.
 2. Open **Settings → Hosts** and generate a one-time command under **Add computer**. Run it as your regular user on the Linux machine that will run your agents. Keep the command private.

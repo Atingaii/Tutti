@@ -27,7 +27,7 @@ import { locale, t } from '../i18n'
 import { ArtifactFiles, parseVersion } from './files'
 import { filterArtifactRequests, guardArtifactFrames } from './guards'
 import { ARTIFACT_SCHEME, ArtifactOrigins, originId } from './origins'
-import { WINDOW_PROXY } from './policy'
+import { APP_WINDOW_PROXY } from './policy'
 import { serveArtifacts, type ArtifactSource } from './protocol'
 import { parseLayout, parsePage, parseSize, THUMBNAIL_PARTITION, Thumbnails } from './thumbnails'
 import { ViewerFiles } from './viewers'
@@ -168,7 +168,7 @@ export class Artifacts {
     session.on('will-download', (_, item) => {
       item.setSaveDialogOptions({ defaultPath: join(app.getPath('downloads'), item.getFilename()) })
     })
-    await session.setProxy(WINDOW_PROXY)
+    await session.setProxy(APP_WINDOW_PROXY)
     await this.thumbnails.install(sessions.fromPartition(THUMBNAIL_PARTITION))
   }
 

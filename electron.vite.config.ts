@@ -35,6 +35,8 @@ export default defineConfig({
     },
   },
   renderer: {
+    // Share the workspace artwork, including its license, without copying the web entry point.
+    publicDir: resolve('src/renderer/web/workspace-public/assets'),
     resolve: {
       alias: [
         { find: '@shared', replacement: resolve('src/shared') },
@@ -53,6 +55,7 @@ export default defineConfig({
       pdfjsData(),
     ],
     build: {
+      copyPublicDir: true,
       minify: true,
       rolldownOptions: {
         input: {

@@ -46,6 +46,7 @@ import { signIn, useAccountStore } from '@renderer/stores/account'
 import { useHostScope } from '@renderer/stores/host-scope'
 import { canChange } from '@renderer/stores/sharing'
 import { CONFIRM, ControlError, Masked, Pill, SetButton, SetInput, SettingSwitch } from './controls'
+import { usesWorkspaceAccount } from '@renderer/lib/platform'
 import { useCloudOffHere } from './use-cloud-off-here'
 import { BlockLine, EmptyCard, ItemLine, Notice, PendingCard, RowText, Thing } from './rows'
 
@@ -468,7 +469,7 @@ export function PublishedRow({ page, title }: { page: PublishedArtifact; title?:
   const { sharing } = useHostScope()
   const { t } = useTranslation(['settings', 'artifacts', 'common'])
   const status = sharing.useSharingStore((s) => s.status)
-  const cloudOff = useCloudOffHere()
+  const cloudOff = useCloudOffHere() || (usesWorkspaceAccount && !status?.kettu.account)
   // Self-hosted, a page on Tutti is unpublished on kettu.sh, since nothing here reaches Tutti.
   const changeable =
     status !== null && canChange(page, status) && !(cloudOff && page.target === 'kettu')

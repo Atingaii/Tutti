@@ -153,7 +153,9 @@ export function CloudSwitchRow() {
               {t('general.cloud.offSignOut', { email: shown ?? '' })}
             </TileLine>
             <TileLine icon={Wifi01Icon}>{t('general.cloud.offDevices')}</TileLine>
-            <TileLine icon={Share08Icon}>{t('general.cloud.offSharing')}</TileLine>
+            {!window.tutti.workspaceRequest && (
+              <TileLine icon={Share08Icon}>{t('general.cloud.offSharing')}</TileLine>
+            )}
           </ul>
           <AlertDialogFooter>
             <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>

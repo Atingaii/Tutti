@@ -604,8 +604,11 @@ export function HostsNote() {
       <GroupNote>
         <Trans
           t={t}
-          i18nKey="hosts.note"
+          i18nKey={window.tutti.workspaceRequest ? 'hosts.desktopNote' : 'hosts.note'}
           components={{
+            devices: (
+              <button type="button" onClick={() => openSettings('devices')} className="k-link" />
+            ),
             link: (
               <button type="button" onClick={() => openSettings('remote')} className="k-link" />
             ),

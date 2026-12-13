@@ -47,6 +47,8 @@ export interface ExtensionDesktopStatePayload {
   activeTabId: number | null
   ownedTabIds: number[]
   sharedTabIds: number[]
+  /** Grants across sessions, including a chat that is no longer focused. */
+  permittedTabIds?: number[]
   isolateTabs: boolean
   autoTakeOverOnInteract: boolean
   idleDetachMs: number | null

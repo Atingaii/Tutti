@@ -11,7 +11,7 @@ import {
 } from '@shared/bots'
 import { cn } from '@renderer/lib/utils'
 import { useBotsStore } from '@renderer/stores/bots'
-import { isWorkspace } from '@renderer/lib/platform'
+import { usesWorkspaceAccount } from '@renderer/lib/platform'
 import { winkfoldPreset } from './winkfold'
 import { BotFigure, type FigureState } from './bot-figure'
 
@@ -172,7 +172,7 @@ export function BotAvatar({
   const still = quiet || size < 40
   // From 28 px up an animal names its state in its corner; smaller ones and the other kinds
   // keep the badge, and the sidebar row needs neither.
-  const marks = !isWorkspace && !quiet && preset !== null && size >= 28
+  const marks = !usesWorkspaceAccount && !quiet && preset !== null && size >= 28
   const badge = quiet || marks ? undefined : status
 
   return (
@@ -213,7 +213,7 @@ export function BotAvatar({
                 : undefined
             }
           />
-        ) : isWorkspace && avatar.kind === 'preset' && preset ? (
+        ) : usesWorkspaceAccount && avatar.kind === 'preset' && preset ? (
           <img
             src={winkfoldPreset(preset, avatar.palette)}
             alt={name}

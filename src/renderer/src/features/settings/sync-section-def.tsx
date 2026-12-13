@@ -112,7 +112,7 @@ export function useSyncSection(): SectionDef {
   const setDomainEnabled = useConfigSyncStore((s) => s.setDomainEnabled)
 
   useEffect(() => {
-    void refresh()
+    if (!window.tutti.workspaceRequest) void refresh()
   }, [refresh])
 
   const mode = resolveSyncPageMode(state)

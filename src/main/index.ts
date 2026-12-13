@@ -77,6 +77,8 @@ import { accountFile, loadAccountDeviceId } from './account/store'
 import { AgentFolders } from './agent-folders'
 import { AgentHost } from './agent-host'
 import { Artifacts, disableDnsPrefetching } from './artifacts'
+import { refuseWorkspaceSocket } from './artifacts/policy'
+import { refuseRequests } from './request-filter'
 import { artifactScheme } from './artifacts/protocol'
 import { RemoteArtifacts } from './artifacts/remote'
 import { GenUiFrames, genUiScheme, guardGenUiFrames, serveGenUiFrames } from './genui/frames'
@@ -1999,6 +2001,9 @@ async function start(): Promise<void> {
         : remoteArtifacts.exportVersion(hostId, id, version, format, sheet, results)
     },
   })
+  refuseRequests(session.defaultSession, (request) =>
+    refuseWorkspaceSocket(request, cloudOn(), (url) => rendererPage(url) === 'index'),
+  )
   await artifacts.install(session.defaultSession)
   renderArtifactFrame = (id, version, frame) => artifacts.renderFramePng(id, version, frame)
   const genUiFrames = new GenUiFrames()

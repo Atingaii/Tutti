@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Icon, type AppShellProps } from '@renderer/components/affect/app-shell'
 import { InsecureMark } from '@renderer/features/sidebar/insecure-card'
 import { useCloudOff } from '@renderer/lib/cloud'
-import { isHosted, isWeb, isWorkspace } from '@renderer/lib/platform'
+import { isHosted, isWeb, usesWorkspaceAccount } from '@renderer/lib/platform'
 import { useFormattedShortcut } from '@renderer/lib/shortcuts'
 import { useWorkspaceStore } from '@renderer/stores/workspace'
 import { useAccountStore } from '@renderer/stores/account'
@@ -41,20 +41,19 @@ export function useAccountShell(): Pick<
   // The standalone web client names its host. The workspace names the signed-in user.
   const plain = isWeb && !isHosted
   const email = useWorkspaceStore((s) => s.email)
-  const name =
-    isWorkspace || !!window.tutti.workspaceRequest
-      ? hidden
-        ? MASK
-        : email || t('account.signedOut')
-      : plain
-        ? self
-        : cloudOff
-          ? t('account.selfHosted')
-          : !identity.name
-            ? t('account.signedOut')
-            : hidden
-              ? MASK
-              : identity.name
+  const name = usesWorkspaceAccount
+    ? hidden
+      ? MASK
+      : email || t('account.signedOut')
+    : plain
+      ? self
+      : cloudOff
+        ? t('account.selfHosted')
+        : !identity.name
+          ? t('account.signedOut')
+          : hidden
+            ? MASK
+            : identity.name
   const person = plain || cloudOff || !identity.name || hidden
   const settingsShortcut = useFormattedShortcut('settings')
 
@@ -80,7 +79,7 @@ export function useAccountShell(): Pick<
       <>
         <InsecureMark />
         <PlanRing />
-        {!isWorkspace && <RemoteButton />}
+        {!usesWorkspaceAccount && <RemoteButton />}
       </>
     ),
   }

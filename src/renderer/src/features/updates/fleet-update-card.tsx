@@ -335,11 +335,7 @@ export function FleetUpdateCard() {
       )
       break
     default:
-      title = t('fleet.titleAvailable', {
-        count: counts.triggerable,
-        version: highestTargetVersion ?? '',
-      })
-      subtitle = t('fleet.subAvailableRemoteOnly')
+      return null
   }
 
   const showProgressBar =

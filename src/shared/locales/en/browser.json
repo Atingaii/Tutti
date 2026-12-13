@@ -261,6 +261,7 @@
     "privateHidden_one": "1 other Chrome tab is hidden from agents",
     "privateHidden_other": "{{count}} other Chrome tabs are hidden from agents",
     "noticeShared": "Shared “{{title}}” with this session via Desktop extension",
+    "noticeRevoked": "Stopped sharing “{{title}}”",
     "noticePendingShared": "Staged “{{title}}” — it will attach to your next chat automatically",
     "noticeBotIsolated": "Isolated Bot sessions cannot use shared desktop browser tabs. Switch to a regular chat first."
   },

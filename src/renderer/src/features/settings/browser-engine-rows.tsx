@@ -29,7 +29,14 @@ import { BrowserMark } from '@renderer/features/browser/sign-in-parts'
 import { TurnDots } from '@renderer/features/session/turn-dots'
 import { useHostScope } from '@renderer/stores/host-scope'
 import { loadSources } from '@renderer/stores/sign-ins'
-import { ControlError, Segmented, SetButton, SettingSelect, SettingSwitch } from './controls'
+import {
+  ControlError,
+  LinkButton,
+  Segmented,
+  SetButton,
+  SettingSelect,
+  SettingSwitch,
+} from './controls'
 import { ItemLine, Thing } from './rows'
 import { useApply } from './use-apply'
 import '@renderer/features/browser/external-browser.css'
@@ -197,6 +204,17 @@ function ExtensionStatusRow({ variant }: { variant: ExtensionStatusVariant }) {
       >
         <ItemLine>{hint}</ItemLine>
       </Thing>
+      <div className="ui-sg-control">
+        <LinkButton href="https://github.com/Atingaii/Tutti/tree/main/browser-extension">
+          {t('browser.engine.connectorGuide')}
+        </LinkButton>
+        <LinkButton
+          variant="primary"
+          href="https://github.com/Atingaii/Tutti/releases/latest/download/Tutti-Browser-Connector.zip"
+        >
+          {t('browser.engine.connectorDownload')}
+        </LinkButton>
+      </div>
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import { isWorkspace } from '@renderer/lib/platform'
+import { isWorkspace, isWorkspaceDesktop } from '@renderer/lib/platform'
 import { useSettingsHostStore } from '@renderer/stores/host-scope'
 import {
   openSettings,
@@ -25,7 +25,7 @@ export const HOST_SECTIONS: ReadonlySet<SettingsSection> = new Set([
   'computer-use',
   'system-permissions',
   'project-config',
-  'remote',
+  ...(isWorkspaceDesktop ? [] : ['remote' as const]),
   'advanced',
 ])
 

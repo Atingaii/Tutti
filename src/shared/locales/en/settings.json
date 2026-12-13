@@ -15,6 +15,7 @@
     "archived": "Archived",
     "artifacts": "Artifacts",
     "sharing": "Sharing",
+    "incoming": "Access to this computer",
     "remote": "Remote & Relay",
     "marketplace": "Marketplace",
     "browser": "Browser",
@@ -237,15 +238,15 @@
     },
     "cloud": {
       "name": "Use Tutti cloud",
-      "note": "The services Tutti runs, with a free Tutti account: the relay that reaches this computer from anywhere, iPhone notifications, the web app, sharing to Tutti and problem reports.",
-      "keywords": "kettu cloud account sign in relay anywhere push notifications web app sharing publish reports local self-hosted offline",
+      "note": "Connect to computers on your Tutti account and sync display preferences. Access to this computer is managed separately under Hosts.",
+      "keywords": "tutti cloud account sign in relay anywhere push notifications web app sharing publish reports local self-hosted offline",
       "signedIn": "Signed in as {{email}}.",
       "signedOut": "Not signed in.",
-      "off": "Off. Nothing goes to Tutti’s servers: devices reach this computer over your own network, and artifacts publish to your own Cloudflare.",
+      "off": "Off. You can still use manual pairing and SSH.",
       "offTitle": "Turn off Tutti cloud?",
       "offBody": "Everything on this computer keeps working.",
       "offSignOut": "You’ll be signed out of {{email}} on this computer.",
-      "offDevices": "Your devices reach this computer only over your own network: Wi-Fi, Tailscale or SSH.",
+      "offDevices": "This device will disconnect from your account’s computers. Manual pairings and SSH remain available.",
       "offSharing": "New artifacts stop publishing to Tutti. Pages you already published stay online until you unpublish them through the publishing service.",
       "offConfirm": "Turn off"
     },
@@ -432,7 +433,7 @@
       "description": "Shown in the Dock and inside Tutti.",
       "descriptionWindows": "Shown on the taskbar, window and inside Tutti.",
       "descriptionLinux": "Shown on the taskbar, window and inside Tutti.",
-      "keywords": "app icon dock taskbar window logo kettu ink paper orange flat sheets origami warm night sage indigo rose",
+      "keywords": "app icon dock taskbar window logo tutti ink paper orange flat sheets origami warm night sage indigo rose",
       "groups": {
         "classic": "Classic",
         "origami": "Origami"
@@ -898,14 +899,14 @@
     "testUnsupported": "This system does not show notifications",
     "sent": "Sent",
     "previewTitle": "Claude Code needs your approval",
-    "previewBody": "kettu · run {{command}}",
+    "previewBody": "Tutti · run {{command}}",
     "previewTime": "now",
     "footerWeb": "Shows only while this page is not in front. While it is, a session you are not looking at says on the page when its turn ends or it needs you."
   },
   "account": {
     "name": "Tutti account",
     "description": "Not signed in. Signing in opens your browser.",
-    "keywords": "account sign in log in login sign out log out kettu cloud profile email",
+    "keywords": "account sign in log in login sign out log out tutti cloud profile email",
     "signIn": "Sign in",
     "signOut": "Sign out",
     "cancel": "Cancel",
@@ -995,7 +996,7 @@
         "autoconnect": "Chrome direct"
       },
       "extensionDownloadTitle": "Tutti browser extension",
-      "extensionDownloadHint": "Use an existing compatible extension, the built-in browser or Chrome direct. Tutti has no separate extension download yet.",
+      "extensionDownloadHint": "Unzip the download and load its folder in Chrome or Edge to share selected tabs.",
       "extensionDownloadConnectedHint": "Manage the connected extension in your browser.",
       "extensionDownloadAutoconnectHint": "Chrome direct works without an extension.",
       "downloadExtension": "Download",
@@ -1043,7 +1044,9 @@
       "portReady": "Remote debugging on",
       "installed": "Installed",
       "notInstalled": "Not detected",
-      "chromiumNote": "Supports Chrome, Edge, Brave and Arc (Chromium). For Firefox and Safari, continue using Tutti built-in or Bring sign-ins below."
+      "chromiumNote": "Supports Chrome, Edge, Brave and Arc (Chromium). For Firefox and Safari, continue using Tutti built-in or Bring sign-ins below.",
+      "connectorDownload": "Download extension",
+      "connectorGuide": "Install guide"
     },
     "externalSafety": {
       "isolateTabs": {
@@ -2372,6 +2375,7 @@
     }
   },
   "pages": {
+    "incoming": "Let paired devices connect to this computer. You can access other computers on your account with this turned off.",
     "workspaceSync": "Display preferences follow your account. Projects, sessions and agents stay on each computer.",
     "agentsWorkspace": "Agents use the accounts and programs on the selected computer.",
     "harnessesWorkspace": "Install and update programs on the selected computer. Other computers are unaffected.",
@@ -2560,7 +2564,7 @@
     "auto": {
       "name": "Publish privately by default",
       "description": "When this is on, new artifacts are published to Tutti as private, and every page on Tutti follows its artifact’s latest version. Only you can open a private page, signed in to your Tutti account.",
-      "keywords": "share publish automatic automatically private default sync latest version kettu",
+      "keywords": "share publish automatic automatically private default sync latest version tutti",
       "blockedFull_one": "{{count}} artifact was not published: your cloud storage is full.",
       "blockedFull_other": "{{count}} artifacts were not published: your cloud storage is full.",
       "blockedLarge_one": "{{count}} artifact was not published: it is too large.",
@@ -2570,7 +2574,7 @@
       "name": "Tutti account",
       "description": "Artifacts publish to Tutti with the Tutti account this computer is signed in to.",
       "description_web": "Artifacts publish to Tutti with the Tutti account {{host}} is signed in to.",
-      "keywords": "share publish link kettu account cloud storage",
+      "keywords": "share publish link tutti account cloud storage",
       "signedOut": "Sign in to a Tutti account to publish artifacts to Tutti.",
       "signedOut_web": "Sign in to a Tutti account on {{host}} to publish artifacts to Tutti.",
       "signIn": "Sign in",
@@ -2623,7 +2627,7 @@
       "otherKettu": "Published with {{email}}. Sign in with that account to change it.",
       "otherKettuUnnamed": "Published with another Tutti account. Sign in with that account to change it.",
       "signedOut": "Sign in to Tutti with the account that published it to change it.",
-      "cloudOff": "Tutti cloud is off on this computer. Unpublish this page through the publishing service.",
+      "cloudOff": "Manage this link on the original publishing service.",
       "otherAccountBadge": "Another account"
     },
     "none": {
@@ -2634,6 +2638,7 @@
   "hosts": {
     "keywords": "hosts host computer computers connect pair pairing link remote other machine ssh",
     "connectedGroup": "Connected computers",
+    "desktopNote": "Use My computers to manage your account computers. For this computer, manage <link>incoming access</link> or <devices>mobile device permissions</devices>.",
     "connectPhone": {
       "button": "Connect phone…",
       "title": "Connect phone",
@@ -3554,7 +3559,7 @@
       "relay": "Relay"
     },
     "relay": {
-      "keywords": "relay cloud anywhere internet region node latency speed account kettu self-hosted own server access key",
+      "keywords": "relay cloud anywhere internet region node latency speed account tutti self-hosted own server access key",
       "regions": "Official relay regions",
       "regionsDescription": "For phones or other computers to reach this computer. Automatically connects to the main relay, the fastest regions here, and regions preferred by paired devices.",
       "regionsDescription_web": "For phones or other computers to reach {{host}}. Automatically connects to the main relay, the fastest regions there, and regions preferred by paired devices.",

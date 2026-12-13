@@ -6,6 +6,9 @@ import {
   type BotAvatarPreset,
 } from '@shared/bots'
 
+import { isWorkspaceDesktop } from '@renderer/lib/platform'
+
+const base = isWorkspaceDesktop ? './winkfold/' : '/assets/winkfold/'
 const groups: Record<string, [string, string][]> = {
   Doodles: [
     ['doodles-side-eye-5db74716.png', 'Side-Eye'],
@@ -141,7 +144,7 @@ const groups: Record<string, [string, string][]> = {
 
 export const winkfoldPacks = Object.entries(groups).map(([pack, images]) => ({
   pack,
-  images: images.map(([file, name]) => ({ url: '/assets/winkfold/' + file, name })),
+  images: images.map(([file, name]) => ({ url: base + file, name })),
 }))
 
 // Keep the order stable for existing bots stored as a palette and preset pair.

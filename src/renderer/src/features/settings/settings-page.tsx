@@ -26,7 +26,13 @@ import { css as securityCss } from '@renderer/components/affect/settings-securit
 import { usePhoneWindow } from '@renderer/features/shell/narrow'
 import { useCloudOff } from '@renderer/lib/cloud'
 import { usePersistentStyles, type PersistentStyleSheet } from '@renderer/lib/persistent-styles'
-import { formatShortcut, isMod, isWeb, isWorkspace } from '@renderer/lib/platform'
+import {
+  formatShortcut,
+  isMod,
+  isWeb,
+  isWorkspace,
+  isWorkspaceDesktop,
+} from '@renderer/lib/platform'
 import { isShortcutRecordingActive } from '@renderer/lib/shortcuts'
 import {
   hostScope,
@@ -133,6 +139,7 @@ function SettingsStyles() {
 export function SettingsContent({ titleId }: { titleId?: string }) {
   const cloudOff = useCloudOff()
   const account = useAccountSection()
+  const sync = useSyncSection()
   const client = [
     useGeneralSection(),
     useConversationSection(),
@@ -140,10 +147,11 @@ export function SettingsContent({ titleId }: { titleId?: string }) {
     useShortcutsSection(),
     useNotificationsSection(),
     ...(cloudOff ? [] : [account]),
-    useSyncSection(),
+    ...(isWorkspaceDesktop ? [] : [sync]),
     useHostsSection(),
     useBrowserSection(),
     useDevicesSection(),
+    useRemoteSection(),
   ]
   const about = useAboutSection()
   const hostId = useShownHost()
@@ -229,7 +237,7 @@ function ConnectedSettings({
       ...(systemPermissions ? [systemPermissions] : []),
       projectConfig,
     ],
-    [useRemoteSection(), useAdvancedSection()],
+    [useAdvancedSection()],
     [about],
   ]
   // The list and the page come from the same sections, so the web client lists only its own.
@@ -261,7 +269,14 @@ function SettingsLayout({
     : []
   const hitCount = searching ? hits.reduce((sum, s) => sum + s.rows.length, 0) : 0
   const shown = useViewStore((s) => s.settings.section)
-  const active = shown ?? 'general'
+  const active =
+    isWorkspaceDesktop && shown === 'sync'
+      ? sections.some((s) => s.id === 'account')
+        ? 'account'
+        : 'general'
+      : (shown ?? 'general')
+  const computerDetail = (id: SettingsSection) =>
+    isWorkspaceDesktop && (id === 'remote' || id === 'devices')
   const phone = usePhoneWindow()
   // A phone shows one screen at a time: the list, the search over it with its results, or a page.
   const phoneView = searching ? 'results' : shown ? 'page' : 'list'
@@ -401,12 +416,15 @@ function SettingsLayout({
             <div key={i} className="tutti-settings__group">
               {picker && i === 1 && <HostPicker hostId={scope.hostId} />}
               {group.map((section) => {
+                if (computerDetail(section.id)) return null
                 const count = hits.find((h) => h.id === section.id)?.rows.length ?? 0
                 return (
                   <NavRow
                     key={section.id}
                     section={section}
-                    selected={!searching && section.id === page.id}
+                    selected={
+                      !searching && section.id === (computerDetail(page.id) ? 'hosts' : page.id)
+                    }
                     dim={searching && count === 0}
                     count={searching && count > 0 ? count : null}
                     onChoose={() => choose(section.id)}
@@ -459,6 +477,12 @@ function SettingsLayout({
                 className="ui-as-page ui-sg ui-ss ui-sm ui-spf tutti-settings__body"
                 data-section={!searching && !item ? page.id : undefined}
               >
+                {!searching && !item && computerDetail(page.id) && (
+                  <button type="button" className="k-back" onClick={() => choose('hosts')}>
+                    <Icon icon={ArrowLeft01Icon} size={16} />
+                    {t('sections.hosts')}
+                  </button>
+                )}
                 {memory && (
                   <>
                     <PageHeader id="settings-memory" title={page.title}>

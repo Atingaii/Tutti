@@ -1835,7 +1835,7 @@ export class ExternalBrowserManager {
     } else if (res.registeredBrowsers.length > 0) {
       this.deps.log(
         'info',
-        `Registered sh.kettu.browser Native Messaging host for: ${res.registeredBrowsers.join(', ')}`,
+        `Registered cn.sparkon.tutti.browser Native Messaging host for: ${res.registeredBrowsers.join(', ')}`,
       )
     }
   }
@@ -2274,6 +2274,9 @@ export class ExternalBrowserManager {
         activeParsed && activeParsed.instanceId === conn.instanceId ? activeParsed.tabId : null,
       ownedTabIds: session ? toNumeric(session.ownedTabs) : [],
       sharedTabIds,
+      permittedTabIds: toNumeric(
+        [...this.sessions.values()].flatMap((entry) => [...entry.ownedTabs, ...entry.allowedTabs]),
+      ),
       isolateTabs: browserSettings.isolateTabs,
       autoTakeOverOnInteract: false,
       idleDetachMs: idleDetachMs(browserSettings.idleDetach),
@@ -2502,6 +2505,8 @@ export class ExternalBrowserManager {
         })
         this.extTargets.set(targetId, target)
       }
+      // The connector checks explicit grants even for an attachment before the first state update.
+      conn.sendStateSync(this.buildExtensionDesktopState(conn))
       await target.ensureAttached()
       const off = target.onMessage((method, params) => {
         if (method === 'Page.javascriptDialogOpening') {

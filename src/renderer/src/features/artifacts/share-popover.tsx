@@ -42,7 +42,7 @@ import { useHostContext } from '@renderer/lib/host-features'
 import { SettingsStyles } from '@renderer/features/routines/kit'
 import { useCloudOffHere } from '@renderer/features/settings/use-cloud-off-here'
 import { useHostScope } from '@renderer/stores/host-scope'
-import { isWeb } from '@renderer/lib/platform'
+import { isWeb, usesWorkspaceAccount } from '@renderer/lib/platform'
 import { readJson, writeJson } from '@renderer/lib/storage'
 import { useNow } from '@renderer/lib/use-now'
 import { signIn, useAccountStore } from '@renderer/stores/account'
@@ -171,7 +171,7 @@ function ShareButtonBody({
   const open = asked ?? own
   const setOpen = onOpenChange ?? setOwn
   const [chosen, setChosen] = useState<SharingTarget>('kettu')
-  const cloudOff = useCloudOffHere()
+  const cloudOff = useCloudOffHere() || (usesWorkspaceAccount && !kettu)
   // Without a Cloudflare account there is no choice: pages go to Tutti. Self-hosted, they go only
   // to the own Cloudflare account.
   const target: SharingTarget = cloudOff ? 'cloudflare' : account ? chosen : 'kettu'

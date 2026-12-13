@@ -76,7 +76,7 @@ class MockExtensionClient {
       ...(overrides?.browserId ? { browserId: overrides.browserId } : {}),
       browserVersion: '144.0.7500.12',
       extensionVersion: '0.1.0',
-      extensionId: 'icabonnjfbldjdjdlidaagfclkhgakhe',
+      extensionId: 'ndanhjefcflcldnnlbieokoehnlkgmhm',
     })
   }
 

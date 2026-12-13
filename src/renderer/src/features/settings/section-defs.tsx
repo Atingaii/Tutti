@@ -40,6 +40,7 @@ import {
   isWeb,
   isWindows,
   isWorkspace,
+  usesWorkspaceAccount,
   platform,
 } from '@renderer/lib/platform'
 import { useAppInfo } from '@renderer/lib/use-app-info'
@@ -56,6 +57,7 @@ import { artifactListShown, useArtifactsStore } from '@renderer/stores/artifacts
 import { findProjectForPath, useProjectsStore } from '@renderer/stores/projects'
 import { useSettingsStore } from '@renderer/stores/settings'
 import { loadHosts, useHostsStore } from '@renderer/stores/hosts'
+import { openWorkspaceSettings } from '@renderer/stores/workspace'
 import { useWebHostStore } from '@renderer/stores/web-host'
 import { useHostScope } from '@renderer/stores/host-scope'
 import { useUpdatesStore } from '@renderer/stores/updates'
@@ -948,10 +950,10 @@ export function useAccountSection(): SectionDef {
   return {
     id: 'account',
     title: t('sections.account'),
-    description: t('pages.account'),
+    description: t(window.tutti.workspaceRequest ? 'pages.workspaceSync' : 'pages.account'),
     icon: UserCircleIcon,
     rows,
-    footer: <AccountNote />,
+    footer: window.tutti.workspaceRequest ? undefined : <AccountNote />,
   }
 }
 
@@ -1716,11 +1718,11 @@ function useDesktopHostsSection(): SectionDef {
   const status = useHostsStore((s) => s.status)
   const relayPreference = useSettingsStore((s) => s.settings.remote.relayPreference)
   const workspace = !!window.tutti.workspaceRequest
-  const discovered = useDiscoveredHosts(active && !workspace)
   const cloudOff = useCloudOff()
   const ownRelayActive = useSettingsStore(
     (s) => s.settings.remote.ownRelayEnabled && s.settings.remote.ownRelay !== null,
   )
+  const discovered = useDiscoveredHosts(active && (!workspace || ownRelayActive))
   // 仅在切到电脑设置页时读取主机列表与发现列表，避免打开设置即触发系统硬件探测。
   useEffect(() => {
     if (!active) return
@@ -1734,7 +1736,7 @@ function useDesktopHostsSection(): SectionDef {
     actions: (
       <>
         {hasRemoteHosts && <CheckAllUpdatesButton />}
-        <ConnectPhoneButton />
+        {!workspace && <ConnectPhoneButton />}
         <AddHostButton />
       </>
     ),
@@ -1782,7 +1784,8 @@ function useDesktopHostsSection(): SectionDef {
       group: list,
       layout: 'custom',
       render: () => <HostRow host={host} />,
-      open: () => openSettingsItem('hosts', host.id),
+      open: () =>
+        isAccountHost(host.id) ? openWorkspaceSettings() : openSettingsItem('hosts', host.id),
     })),
   ]
   const folded = status?.otherAccount ?? 0
@@ -1883,12 +1886,12 @@ function useDesktopHostsSection(): SectionDef {
   return {
     id: 'hosts',
     title: t('sections.hosts'),
-    description: t('pages.hosts'),
+    description: t(workspace ? 'pages.hostsWorkspace' : 'pages.hosts'),
     icon: ServerStack02Icon,
     hero: (
       <>
         <PageHeader id="settings-hosts" title={t('sections.hosts')}>
-          {t('pages.hosts')}
+          {t(workspace ? 'pages.hostsWorkspace' : 'pages.hosts')}
         </PageHeader>
         <FleetUpdateCard />
       </>
@@ -1927,7 +1930,7 @@ export function useSharingSection(): SectionDef {
   // 仅在分享设置页激活时请求产物标题列表。
   const titles = usePublishedTitles(active && hostId === null && pages.length > 0)
   const shares = useHostHas('sharing')
-  const cloudOff = useCloudOffHere()
+  const cloudOff = useCloudOffHere() || (usesWorkspaceAccount && !kettu)
   const base = {
     id: 'sharing' as const,
     title: t('sections.sharing'),

@@ -1,4 +1,4 @@
-// Cross-platform Native Messaging host binary sync and manifest registration for sh.kettu.browser.
+// Cross-platform Native Messaging host binary sync and manifest registration for cn.sparkon.tutti.browser.
 // Uses only async fs/child_process APIs so the Electron main process is never blocked.
 
 import { execFile } from 'node:child_process'
@@ -38,17 +38,17 @@ export function currentNativeHostEnv(): NativeHostEnv {
 /** Stable user-local directory where Tutti copies kettu-browser-host so updates never break manifests. */
 export function stableNativeHostDir(env: NativeHostEnv): string {
   if (env.platform === 'darwin') {
-    return join(env.home, 'Library', 'Application Support', 'Kettu', 'native-host')
+    return join(env.home, 'Library', 'Application Support', 'Tutti', 'native-host')
   }
   if (env.platform === 'win32') {
     const base = env.localAppData ?? join(env.home, 'AppData', 'Local')
-    return join(base, 'Kettu', 'native-host')
+    return join(base, 'Tutti', 'native-host')
   }
   const data =
     env.xdgDataHome && env.xdgDataHome.startsWith('/')
       ? env.xdgDataHome
       : join(env.home, '.local', 'share')
-  return join(data, 'kettu', 'native-host')
+  return join(data, 'tutti', 'native-host')
 }
 
 export function stableNativeHostBinaryPath(env: NativeHostEnv): string {
@@ -60,7 +60,7 @@ export function connectDescriptorPath(env: NativeHostEnv): string {
 }
 
 export function defaultUnixSocketPath(env: NativeHostEnv): string {
-  return join(env.home, '.kettu', 'browser.sock')
+  return join(env.home, '.tutti', 'browser.sock')
 }
 
 export interface BrowserManifestTarget {
@@ -233,7 +233,7 @@ export interface NativeHostRegistrationResult {
 }
 
 /**
- * Syncs `kettu-browser-host` and registers the `sh.kettu.browser` Native Messaging host manifest
+ * Syncs `kettu-browser-host` and registers the `cn.sparkon.tutti.browser` Native Messaging host manifest
  * for installed Chromium browsers (always registering Google Chrome as baseline on macOS/Linux).
  */
 export async function registerNativeMessagingHosts(options: {

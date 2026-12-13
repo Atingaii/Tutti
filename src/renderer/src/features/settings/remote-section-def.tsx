@@ -78,7 +78,9 @@ export function useRemoteSection(): SectionDef {
   const hostName = onHost.host ?? ''
   const resettable = useHostHas('remoteReset')
   // Finding this computer and the relay are the account's, so self-hosted it shows neither.
-  const cloudOff = useCloudOffHere()
+  const cloudDisabled = useCloudOffHere()
+  const localAccess = !!window.tutti.workspaceRequest && hostId === null
+  const cloudOff = cloudDisabled || localAccess
   const state = group('status', t('remote.switch'), {
     unlabeled: true,
     note: (
@@ -98,8 +100,8 @@ export function useRemoteSection(): SectionDef {
   }
   const base = {
     id: 'remote' as const,
-    title: t('sections.remote'),
-    description: t('pages.remote', onHost),
+    title: t(localAccess ? 'sections.incoming' : 'sections.remote'),
+    description: localAccess ? t('pages.incoming') : t('pages.remote', onHost),
     icon: Wifi01Icon,
     itemPage: (id: string) => <DevicePage id={id} />,
   }
@@ -361,5 +363,10 @@ export function useRemoteSection(): SectionDef {
       render: () => <ResetRemote />,
     })
   }
-  return { ...base, rows }
+  return {
+    ...base,
+    rows: localAccess
+      ? rows.filter((row) => row.id !== 'relay' && (row.id !== 'discoverable' || ownRelayEnabled))
+      : rows,
+  }
 }

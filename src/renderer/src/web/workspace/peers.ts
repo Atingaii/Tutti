@@ -23,6 +23,7 @@ export function workspaceDial(
   machine: WorkspaceMachine,
   lifetime: AbortSignal,
   welcomed: () => boolean,
+  onRelayResult?: (unreachable: boolean) => void,
 ): Dial {
   const origin = window.tutti?.workspaceRequest ? TUTTI_ORIGIN : location.origin
   let firstJoin: number | undefined
@@ -62,6 +63,7 @@ export function workspaceDial(
     if (joined.kind === 'forbidden') session.forgetRelayToken()
     if (signal.aborted) socket?.close()
     signal.throwIfAborted()
+    onRelayResult?.(joined.kind === 'unreachable')
     if (joined.kind !== 'joined') throw new Error(`Could not reach the computer: ${joined.kind}`)
     firstJoin ??= performance.now()
     return webSocketTransport(joined.socket, true)
@@ -130,7 +132,16 @@ export function workspacePeers(
     const abort = new AbortController()
     const hostKey = decodeRelayBytes(machine.hostKey)!
     let welcomed = false
-    const dial = workspaceDial(session, machine, abort.signal, () => welcomed)
+    let unreachable = false
+    const dial = workspaceDial(
+      session,
+      machine,
+      abort.signal,
+      () => welcomed,
+      (failed) => {
+        unreachable = failed
+      },
+    )
     const link = new HostLink({
       dial,
       routes: () => [{ key: 'host', relay: true, dial }],
@@ -139,8 +150,19 @@ export function workspacePeers(
       hello: hello(client, undefined, account),
       retryDelay(failures, resuming) {
         // HostLink stays in its initial connecting state until its first welcome.
-        if (!abort.signal.aborted && peer.status.connection.state === 'connecting') {
-          peer.status = { ...peer.status, connection: { state: 'offline' } }
+        const { connection } = peer.status
+        if (
+          !abort.signal.aborted &&
+          (connection.state === 'connecting' ||
+            (connection.state === 'offline' &&
+              (connection.relay === 'unreachable') !== unreachable))
+        ) {
+          peer.status = {
+            ...peer.status,
+            connection: unreachable
+              ? { state: 'offline', relay: 'unreachable' }
+              : { state: 'offline' },
+          }
           publish()
         }
         return retryDelay(failures, resuming)

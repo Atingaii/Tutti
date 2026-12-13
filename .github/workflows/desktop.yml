@@ -93,6 +93,21 @@ jobs:
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm build
+      - name: Package the browser connector
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          node --check browser-extension/worker.js
+          node --check browser-extension/popup.js
+          node browser-extension/package.mjs
+          cd out/browser-extension
+          test "$(node -p 'require("./manifest.json").version')" = "$VERSION"
+          zip -q ../Tutti-Browser-Connector.zip *
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Tutti-Browser-Connector
+          path: out/Tutti-Browser-Connector.zip
+          if-no-files-found: error
       - run: pnpm test
       - name: Test the workspace account service
         run: node --test tools/workspace/account-service.test.mjs
@@ -166,6 +181,16 @@ jobs:
       - run: pnpm build:only
         env:
           MAIN_VITE_UPDATE_MODE: ${{ matrix.target == 'mac' && 'link' || 'install' }}
+      - name: Prepare the native messaging toolchain
+        shell: bash
+        run: |
+          if ! command -v cargo >/dev/null && [[ "$RUNNER_OS" == Windows ]]; then
+            curl -fsSL https://win.rustup.rs -o "$RUNNER_TEMP/rustup-init.exe"
+            "$RUNNER_TEMP/rustup-init.exe" -y --profile minimal
+            echo "$USERPROFILE\.cargo\bin" >> "$GITHUB_PATH"
+          else
+            cargo --version
+          fi
       - run: node tools/install/device-helpers.mjs
       - run: pnpm exec electron-builder --${{ matrix.target }} --${{ matrix.arch }} --publish never
         env:

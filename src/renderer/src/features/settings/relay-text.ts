@@ -28,7 +28,7 @@ export function useRelayLine(status: RemoteStatus | null): {
   const relay = status?.relay
   const own = relay?.own ?? null
   const host = own ? relayHostName(own.url) : ''
-  const officialRelay = cloudOff ? undefined : relay
+  const officialRelay = cloudOff || window.tutti.workspaceRequest ? undefined : relay
   const officialStates =
     officialRelay?.state === 'on' ? officialRelay.relays.map((r) => r.connection) : []
   const ownConn = own?.connection ?? null

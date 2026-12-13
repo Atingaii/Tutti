@@ -6,6 +6,8 @@ import {
   artifactHeaders,
   mayRequest,
   WINDOW_PROXY,
+  APP_WINDOW_PROXY,
+  refuseWorkspaceSocket,
 } from './policy'
 
 const HOST = '0123456789abcdef0123456789'
@@ -100,5 +102,49 @@ describe('WINDOW_PROXY', () => {
     expect(bypass).toEqual(expect.arrayContaining(['localhost', '127.0.0.1', '[::1]']))
     expect(bypass).not.toContain('*')
     expect(WINDOW_PROXY.proxyRules).toBe('http://127.0.0.1:9')
+  })
+})
+
+describe('desktop workspace relay isolation', () => {
+  const target =
+    'wss://tutti.sparkon.cn/workspace/relay/v1/hosts/aaaaaaaaaaaaaaaaaaaaaaaaaa/connect'
+  it('only adds the TLS socket endpoint to the app window proxy, never previews or thumbnails', () => {
+    expect(APP_WINDOW_PROXY).toEqual({
+      ...WINDOW_PROXY,
+      proxyBypassRules: WINDOW_PROXY.proxyBypassRules + ',wss://tutti.sparkon.cn:443',
+    })
+    expect(WINDOW_PROXY.proxyBypassRules).not.toContain('tutti.sparkon.cn')
+    expect(mayRequest(HOST, target)).toBe(false)
+    expect(mayRequest(HOST, target, true)).toBe(false)
+  })
+
+  it('only accepts the exact device path from an enabled app main frame', () => {
+    const frame = { url: 'file:///app/index.html' }
+    const allowed = (url: string) => url === frame.url
+    const request = {
+      url: target,
+      resourceType: 'webSocket',
+      frame,
+      webContents: { mainFrame: frame },
+    }
+    expect(refuseWorkspaceSocket(request, true, allowed)).toBe(false)
+    expect(refuseWorkspaceSocket(request, false, allowed)).toBe(true)
+    expect(refuseWorkspaceSocket(request, true, () => false)).toBe(true)
+    for (const change of [
+      { frame: null },
+      { webContents: undefined },
+      { frame: { ...frame } },
+      { resourceType: 'xhr' },
+      { url: target.replace('/connect', '/accept') },
+      { url: target + '?x' },
+      { url: target.replace('aaaa', 'AAAA') },
+      { url: target.replace('wss://', 'wss://user@') },
+      { url: target.replace('/workspace/relay', '') },
+      { url: target.replace('/connect', '/connect/') },
+    ])
+      expect(refuseWorkspaceSocket({ ...request, ...change }, true, allowed)).toBe(true)
+    expect(
+      refuseWorkspaceSocket({ ...request, url: 'wss://localhost:5173/' }, false, allowed),
+    ).toBe(false)
   })
 })

@@ -332,6 +332,8 @@ export function runNpm(options: NpmOptions): Promise<NpmRun> {
 export function npmFailure(output: TextRing): string {
   const lines = output.lastLines(40)
   const errors = lines.filter((line) => /^npm (error|ERR!)/.test(line))
+  const cause = errors.filter((line) => /^npm (error|ERR!) (code|syscall|path|errno) /.test(line))
+  if (cause.length > 0) return cause.slice(0, 4).join(' ')
   return (errors.length > 0 ? errors.slice(-3) : lines.slice(-3)).join(' ')
 }
 
@@ -414,18 +416,34 @@ export interface InstallOptions {
  * install directory is either whole or absent.
  */
 export async function installAdapter(options: InstallOptions): Promise<InstalledAdapter> {
+  return installAttempt(options, false)
+}
+
+async function installAttempt(
+  options: InstallOptions,
+  isolated: boolean,
+): Promise<InstalledAdapter> {
   const { root, agentId, platform } = options
   const agentDir = path.join(root, agentId)
   await mkdir(agentDir, { recursive: true })
   await removeStalePartials(agentDir, options.timeoutMs)
   const partial = path.join(agentDir, `${PARTIAL_PREFIX}${randomBytes(6).toString('hex')}`)
   await mkdir(partial)
+  const cache = path.join(partial, '.npm-cache')
+  const env = isolated
+    ? {
+        ...Object.fromEntries(
+          Object.entries(options.env).filter(([key]) => key.toLowerCase() !== 'npm_config_cache'),
+        ),
+        npm_config_cache: cache,
+      }
+    : options.env
   const run = (args: readonly string[], timeoutMs: number, progress: boolean): Promise<NpmRun> =>
     runNpm({
       npm: options.npm,
       args,
       cwd: partial,
-      env: options.env,
+      env,
       platform,
       timeoutMs,
       ...(options.signal ? { signal: options.signal } : {}),
@@ -452,8 +470,23 @@ export async function installAdapter(options: InstallOptions): Promise<Installed
     )
     const args = options.withoutCli ? [...NPM_INSTALL_ARGS, OMIT_CLI_ARG] : NPM_INSTALL_ARGS
     const result = await run(args, options.timeoutMs, true)
+    // npm can fail on a shared cache owned by another user. Retry once from a clean
+    // directory, without changing permissions or forcing writes into the user's cache.
+    if (
+      !isolated &&
+      !result.aborted &&
+      !result.timedOut &&
+      !options.signal?.aborted &&
+      result.code !== 0 &&
+      (result.code === 243 ||
+        /\b(EACCES|EEXIST|EPERM|ENOTEMPTY)\b/.test(result.output.lastLines(40).join('\n')))
+    ) {
+      await removeTree(partial)
+      return installAttempt(options, true)
+    }
     const failure = programFailure('npm', result, options.timeoutMs)
     if (failure) throw new Error(failure)
+    if (isolated) await removeTree(cache)
     if (!(await binEntry(partial, options.package))) {
       throw new Error(t('agent.noProgram', { name: options.package }))
     }

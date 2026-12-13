@@ -261,6 +261,7 @@
     "privateHidden_one": "Chrome 中其余 1 个私人标签对智能体不可见",
     "privateHidden_other": "Chrome 中其余 {{count}} 个私人标签对智能体不可见",
     "noticeShared": "已共享标签「{{title}}」给当前会话，并已切换为桌面扩展模式",
+    "noticeRevoked": "已停止共享「{{title}}」",
     "noticePendingShared": "已暂存标签「{{title}}」，打开或新建会话后自动生效",
     "noticeBotIsolated": "隔离的 Bot 工作会话不支持共享桌面浏览器标签，请切换到普通会话"
   },

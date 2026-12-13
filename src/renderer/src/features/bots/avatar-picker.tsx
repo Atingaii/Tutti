@@ -15,7 +15,7 @@ import {
 } from '@shared/bots'
 import { Button } from '@renderer/components/ui/button'
 import { Glyph } from '@renderer/features/shell/glyph'
-import { isWorkspace } from '@renderer/lib/platform'
+import { usesWorkspaceAccount } from '@renderer/lib/platform'
 import { winkfoldPacks, winkfoldPreset } from './winkfold'
 import { BotAvatar, BotPresetGlyph } from './bot-avatar'
 import './bot-editor.css'
@@ -192,12 +192,12 @@ export function AvatarPicker({
       <div className="kbe-row kbe-row--attached">
         <span className="kbe-label">
           <b>{t('avatar.title')}</b>
-          <small>{t(isWorkspace ? 'avatar.winkfoldSubtitle' : 'avatar.subtitle')}</small>
+          <small>{t(usesWorkspaceAccount ? 'avatar.winkfoldSubtitle' : 'avatar.subtitle')}</small>
         </span>
         <div className="kbe-seg" role="tablist" aria-label={t('avatar.title')}>
           {(
             [
-              ['preset', isWorkspace ? 'Winkfold' : t('avatar.tabPresets')],
+              ['preset', usesWorkspaceAccount ? 'Winkfold' : t('avatar.tabPresets')],
               ['monogram', t('avatar.tabMonogram')],
               ['upload', t('avatar.tabUpload')],
             ] as const
@@ -212,7 +212,7 @@ export function AvatarPicker({
                 selection.current++
                 setUploadError(null)
                 setTab(id)
-                if (id === 'preset' && isWorkspace) return
+                if (id === 'preset' && usesWorkspaceAccount) return
                 if (id === 'preset') {
                   onUploadReady(null)
                   onChange({ kind: 'preset', preset: currentPreset, palette: currentPalette })
@@ -234,7 +234,7 @@ export function AvatarPicker({
       </div>
 
       <div className="kbe-subblock">
-        {tab === 'preset' && isWorkspace && (
+        {tab === 'preset' && usesWorkspaceAccount && (
           <>
             <div className="kbe-seg mb-2 w-full flex-wrap">
               {winkfoldPacks.map((group) => (
@@ -284,7 +284,7 @@ export function AvatarPicker({
             )}
           </>
         )}
-        {tab === 'preset' && !isWorkspace && (
+        {tab === 'preset' && !usesWorkspaceAccount && (
           <div className="kbe-origami-grid">
             {BOT_AVATAR_PRESETS.map((preset) => {
               const active = value.kind === 'preset' && currentPreset === preset
@@ -312,7 +312,7 @@ export function AvatarPicker({
           </div>
         )}
         {tab === 'preset' &&
-          !isWorkspace &&
+          !usesWorkspaceAccount &&
           paletteRow((palette) => onChange({ kind: 'preset', preset: currentPreset, palette }))}
 
         {tab === 'monogram' && (

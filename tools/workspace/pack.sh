@@ -77,6 +77,7 @@ if [ -d out/web-workspace ]; then
   # Vite can preserve private build permissions on the manifest and viewer.
   # Normalize only the staged public tree, never the build or signing files.
   cp -R out/web-workspace "$work/web"
+  sh tools/workspace/precompress.sh "$work/web"
   chmod -R u=rwX,go=rX "$work/web"
   cp -Rp "$work/web/." "$target/"
 fi

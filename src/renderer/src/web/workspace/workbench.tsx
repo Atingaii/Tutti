@@ -55,6 +55,7 @@ import {
   type WorkspaceMachine,
   type WorkspaceSnapshot,
 } from './api'
+import type { WorkspacePreparation } from './prepare'
 import { ComputerUpdateControl } from './computer-update'
 import { WorkspaceWarning } from './warning'
 import { WorkspaceWelcome } from './welcome'
@@ -82,6 +83,7 @@ type DeviceState = 'registering' | 'ready' | 'conflict' | 'failed'
 export function WorkspaceWorkbench({
   initial,
   session,
+  prepared,
   target,
   preferredKey,
   unavailable,
@@ -90,6 +92,7 @@ export function WorkspaceWorkbench({
 }: {
   initial: WorkspaceSnapshot
   session: WorkspaceSession
+  prepared?: WorkspacePreparation
   target: string | null
   preferredKey: string
   unavailable: boolean
@@ -99,6 +102,8 @@ export function WorkspaceWorkbench({
   const { t } = useTranslation('web')
   const { t: common } = useTranslation('common')
   const [snapshot, setSnapshot] = useState(initial)
+  const initialOnline = useRef(prepared?.online)
+  const initialDevice = useRef(prepared?.device)
   const [presence, setPresence] = useState<Presence>({ kind: 'loading' })
   const [device, setDevice] = useState<DeviceState>('registering')
   const [listError, setListError] = useState(false)
@@ -234,9 +239,11 @@ export function WorkspaceWorkbench({
           return
         }
         try {
+          const pending = next === initial ? initialOnline.current : undefined
+          initialOnline.current = undefined
           const online = desktop
             ? await desktop.refresh(next)
-            : await session.onlineMachines(next.machines)
+            : await (pending ?? session.onlineMachines(next.machines))
           if (current()) updatePresence(next, online)
         } catch (error) {
           if (!mounted) return
@@ -258,7 +265,9 @@ export function WorkspaceWorkbench({
   useEffect(() => {
     if (device !== 'registering') return
     let mounted = true
-    void session.deviceKey().then(
+    const request = initialDevice.current ?? session.deviceKey()
+    initialDevice.current = undefined
+    void request.then(
       () => {
         if (mounted) setDevice('ready')
       },

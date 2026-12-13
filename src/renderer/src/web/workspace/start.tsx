@@ -1,5 +1,5 @@
+import { webBase, type WorkspacePreparation } from './prepare'
 import '../web.css'
-import { loadPlatformPrimitives } from '@shared/remote/primitives'
 import { createRoot } from 'react-dom/client'
 import { deviceId } from '@shared/remote/device'
 import type { HostLink } from '@shared/remote/link'
@@ -18,17 +18,18 @@ import {
   expiredSession,
   watchWorkspace,
   workspaceHome,
-  WorkspaceSession,
+  type WorkspaceSession,
 } from './session'
 
 export async function startWorkspace(
-  base: RelayPageBase,
   snapshot: WorkspaceSnapshot,
+  prepared: WorkspacePreparation,
 ): Promise<void> {
+  const { session } = prepared
+  const base = webBase
   document.documentElement.dataset.platform = window.tutti.platform
   document.documentElement.dataset.client = window.tutti.client
-  await Promise.all([initSettings(), loadPlatformPrimitives()])
-  const session = new WorkspaceSession(snapshot, base.client)
+  await initSettings()
   const params = new URLSearchParams(location.search)
   useWorkspaceStore.setState({ email: snapshot.account.email, settingsOpen: params.has('manage') })
   if (params.has('manage') || params.has('notice')) history.replaceState(null, '', workspaceHome())
@@ -37,6 +38,7 @@ export async function startWorkspace(
     <WorkspaceWorkbench
       initial={snapshot}
       session={session}
+      prepared={prepared}
       target={params.get('computer')}
       preferredKey={preferredKey}
       unavailable={params.get('notice') === 'computer-unavailable'}

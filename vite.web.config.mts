@@ -125,6 +125,34 @@ export default defineConfig(({ mode }) => {
           },
         },
       },
+      workspace && {
+        name: 'tutti-workspace-account-preload',
+        apply: 'build',
+        transformIndexHtml(html, { bundle }) {
+          // Fetch the account UI with the entry, without making session lookup wait for React.
+          if (!bundle) return
+          const account = Object.values(bundle).find(
+            (item) =>
+              item.type === 'chunk' &&
+              item.facadeModuleId ===
+                normalizePath(source('src/renderer/src/web/workspace/account-page.tsx')),
+          )
+          if (account?.type !== 'chunk') return
+          const files = new Set<string>()
+          function visit(file: string): void {
+            const chunk = bundle?.[file]
+            if (chunk?.type !== 'chunk' || files.has(file) || html.includes(`"/${file}"`)) return
+            files.add(file)
+            chunk.imports.forEach(visit)
+          }
+          visit(account.fileName)
+          return [...files].map((file) => ({
+            tag: 'link',
+            attrs: { rel: 'modulepreload', crossorigin: true, href: '/' + file },
+            injectTo: 'head' as const,
+          }))
+        },
+      },
       devSourceLinks(),
       react(),
       tailwindcss(),

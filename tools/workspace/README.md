@@ -81,6 +81,7 @@ location ~ ^/(?:login|register|forgot-password|pair/?|pair\.html|index\.html)?$ 
 
 location /assets/ {
     gzip on;
+    gzip_static on;
     gzip_min_length 1024;
     gzip_vary on;
     gzip_types application/javascript text/javascript text/css application/wasm image/svg+xml;

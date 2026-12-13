@@ -1,11 +1,13 @@
 // 按智能体与按会话选用纯静态模型服务商的共享契约与兼容规则。
 // 仅直连上游（或用户自用的本地反代如 Magpie / CLIProxy），不包含内置本地网关概念。
 
+import { carriedEffort } from './effort'
 import {
   PROVIDER_PROTOCOLS,
   isOpenAIResponsesEndpoint,
   type DiscoveredConfigProvider,
   type ModelProvider,
+  type ProviderModel,
   type ProviderBalance,
   type ProviderEndpoints,
   type ProviderProtocol,
@@ -119,6 +121,7 @@ export const HARNESS_SUPPORTED_PROTOCOLS: Partial<Record<HarnessId, readonly Pro
   {
     'claude-code': ['anthropic'],
     codex: ['responses'],
+    gemini: ['gemini'],
     opencode: ['anthropic', 'chat', 'responses'],
     pi: ['anthropic', 'chat', 'responses'],
     deepseek: ['chat', 'responses', 'anthropic'],
@@ -155,7 +158,7 @@ export function checkHarnessProviderCompatibility(
       return { compatible: true, protocol: proto }
     }
   }
-  if (harnessId === 'claude-code' || harnessId === 'codex') {
+  if (harnessId === 'claude-code' || harnessId === 'codex' || harnessId === 'gemini') {
     // OpenAI exposes both APIs, but some reasoning models only accept Responses.
     if (harnessId === 'claude-code' && isOpenAIResponsesEndpoint(endpoints.responses)) {
       return { compatible: true, protocol: 'responses' }
@@ -308,6 +311,124 @@ export function sameSessionProvider(
   if (left === null && right === null) return true
   if (left === null || right === null) return false
   return left.providerId === right.providerId && left.model === right.model
+}
+
+const CODEX_EFFORT_LEVELS: readonly string[] = [
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+  'ultra',
+]
+const CODEX_DEFAULT_EFFORT_LEVELS: readonly string[] = ['low', 'medium', 'high', 'xhigh']
+const CLAUDE_EFFORT_LEVELS: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max']
+const CLAUDE_DEFAULT_EFFORT_LEVELS: readonly string[] = ['low', 'medium', 'high', 'max']
+const PI_EFFORT_LEVELS: readonly string[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh']
+const PI_DEFAULT_EFFORT_LEVELS: readonly string[] = ['off', 'low', 'medium', 'high', 'xhigh']
+
+function capitalizeEffort(level: string): string {
+  return level.charAt(0).toUpperCase() + level.slice(1)
+}
+
+/** Returns the harness's `thought_level` config option id when custom provider effort is supported. */
+export function providerEffortOptionId(harnessId: HarnessId): string | null {
+  switch (harnessId) {
+    case 'codex':
+      return 'reasoning_effort'
+    case 'claude-code':
+      return 'effort'
+    case 'pi':
+      return 'thought_level'
+    case 'opencode':
+      return 'effort'
+    default:
+      return null
+  }
+}
+
+/**
+ * Resolves the tunable reasoning effort levels for a model from a custom provider on a given harness.
+ * Returns `[]` when the model explicitly declares `reasoning: false` or the harness has no tunable effort.
+ */
+export function providerModelEffortLevels(
+  harnessId: HarnessId,
+  model?: Pick<ProviderModel, 'id' | 'reasoning' | 'reasoningLevels'> | null,
+): string[] {
+  if (model?.reasoning === false) return []
+
+  const normalize = (
+    raw: readonly string[],
+    allowed: readonly string[],
+    remap?: Readonly<Record<string, string>>,
+  ): string[] => {
+    const out: string[] = []
+    for (const item of raw) {
+      const mapped = remap?.[item] ?? item
+      if (allowed.includes(mapped) && !out.includes(mapped)) out.push(mapped)
+    }
+    return out
+  }
+
+  switch (harnessId) {
+    case 'codex': {
+      if (model?.reasoningLevels && model.reasoningLevels.length > 0) {
+        const levels = normalize(model.reasoningLevels, CODEX_EFFORT_LEVELS)
+        if (levels.length > 0) return levels
+      }
+      return [...CODEX_DEFAULT_EFFORT_LEVELS]
+    }
+    case 'claude-code': {
+      if (model?.reasoningLevels && model.reasoningLevels.length > 0) {
+        const levels = normalize(model.reasoningLevels, CLAUDE_EFFORT_LEVELS)
+        if (levels.length > 0) return levels
+      }
+      return [...CLAUDE_DEFAULT_EFFORT_LEVELS]
+    }
+    case 'pi': {
+      if (model?.reasoningLevels && model.reasoningLevels.length > 0) {
+        const levels = normalize(model.reasoningLevels, PI_EFFORT_LEVELS, {
+          none: 'off',
+          max: 'xhigh',
+        })
+        if (levels.length > 0) return levels
+      }
+      if (model?.reasoning === true) return [...PI_DEFAULT_EFFORT_LEVELS]
+      return []
+    }
+    default:
+      return []
+  }
+}
+
+/**
+ * Builds a `thought_level` `ConfigOption` for a third-party provider model on `harnessId`,
+ * carrying `currentValue` when supported (or lowering to the nearest supported tier).
+ */
+export function buildProviderEffortOption(
+  harnessId: HarnessId,
+  model?: Pick<ProviderModel, 'id' | 'reasoning' | 'reasoningLevels'> | null,
+  currentValue?: string | null,
+): ConfigOption | null {
+  const optionId = providerEffortOptionId(harnessId)
+  if (!optionId) return null
+  const levels = providerModelEffortLevels(harnessId, model)
+  if (levels.length === 0) return null
+  const carried = currentValue ? carriedEffort(levels, currentValue) : null
+  const value = carried ?? (levels.includes('medium') ? 'medium' : levels[0]!)
+  return {
+    id: optionId,
+    name: harnessId === 'codex' ? 'Reasoning effort' : harnessId === 'pi' ? 'Thinking' : 'Effort',
+    category: 'thought_level',
+    type: 'select',
+    value,
+    choices: levels.map((level) => ({
+      value: level,
+      name: harnessId === 'pi' ? `Thinking: ${level}` : capitalizeEffort(level),
+    })),
+  }
 }
 
 export interface AgentProvidersApi {

@@ -2,6 +2,7 @@
 // session lifecycle, sub-sessions, and the session index.
 
 import {
+  buildProviderEffortOption,
   classifyProviderSwitch,
   decodeProviderModelChoice,
   sameSessionProvider,
@@ -12816,6 +12817,7 @@ export class SessionManager {
         agentId: record.agentId,
         providerId: record.provider.providerId,
         model: record.provider.model,
+        projectTrusted: project.trusted,
       })
       record.provider = {
         providerId: prepared.providerId,
@@ -21340,6 +21342,9 @@ export class SessionManager {
     const nextPid = provider?.providerId ?? null
     const hasTurns = live.thread.order.some((id) => live.thread.byId[id]?.kind === 'user')
 
+    const providerRecord = provider
+      ? await this.deps.agentProviders?.getProvider(provider.providerId)
+      : null
     if (provider) {
       live.record.provider = { ...provider }
       delete live.record.explicitOfficial
@@ -21352,9 +21357,47 @@ export class SessionManager {
       delete live.record.cache
       live.lastCacheSample = null
     }
+    let nextConfig: ConfigOption[] | undefined
+    if (provider) {
+      const modelMeta = providerRecord?.models.find((m) => m.id === provider.model) ?? null
+      const curConfig = live.thread.session.config
+      const prevEffort = curConfig.find((o) => o.category === 'thought_level')
+      const prevEffortVal = typeof prevEffort?.value === 'string' ? prevEffort.value : null
+      const harnessId = harnessOf(live.record.agentId)
+      const cachedKnownLevel =
+        harnessId !== 'codex' &&
+        harnessId !== 'claude-code' &&
+        modelMeta?.reasoning !== false &&
+        !modelMeta?.reasoningLevels?.length
+          ? this.deps.options?.get(live.record.agentId)?.levels?.[provider.model]
+          : undefined
+      const nextEffort =
+        cachedKnownLevel && cachedKnownLevel.type === 'select' && cachedKnownLevel.choices?.length
+          ? {
+              ...cachedKnownLevel,
+              value:
+                (prevEffortVal && cachedKnownLevel.choices.some((c) => c.value === prevEffortVal)
+                  ? prevEffortVal
+                  : cachedKnownLevel.value) ?? cachedKnownLevel.choices[0]!.value,
+            }
+          : buildProviderEffortOption(harnessId, modelMeta, prevEffortVal)
+      if (nextEffort) {
+        const idx = curConfig.findIndex((o) => o.category === 'thought_level')
+        if (idx >= 0) {
+          nextConfig = curConfig.map((o, i) => (i === idx ? nextEffort : o))
+        } else {
+          const modelIdx = curConfig.findIndex((o) => o.category === 'model')
+          const insertAt = modelIdx >= 0 ? modelIdx + 1 : curConfig.length
+          nextConfig = [...curConfig.slice(0, insertAt), nextEffort, ...curConfig.slice(insertAt)]
+        }
+      } else if (modelMeta?.reasoning === false && prevEffort) {
+        nextConfig = curConfig.filter((o) => o.category !== 'thought_level')
+      }
+    }
     this.update(live, {
       provider: live.record.provider ? { ...live.record.provider } : null,
       pendingProvider: null,
+      ...(nextConfig ? { config: nextConfig } : {}),
       ...(prevPid !== nextPid ? { cacheDrop: null } : {}),
       ...(prevPid && !nextPid
         ? {

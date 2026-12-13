@@ -1,6 +1,6 @@
 {
-  "sequence": 1,
-  "updatedAt": "2026-12-07T00:00:00Z",
+  "sequence": 2,
+  "updatedAt": "2026-12-13T00:00:00Z",
   "pricesAsOf": "2026-12-01",
   "presets": [
     {
@@ -418,6 +418,69 @@
             "currency": "CNY",
             "input": 2,
             "output": 8
+          }
+        }
+      ]
+    },
+    {
+      "id": "gemini",
+      "name": "Google Gemini",
+      "icon": "gemini",
+      "category": "official",
+      "currency": "USD",
+      "keyUrl": "https://aistudio.google.com/apikey",
+      "endpoints": {
+        "chat": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "gemini": "https://generativelanguage.googleapis.com/v1beta"
+      },
+      "authKind": "bearer",
+      "balance": null,
+      "models": [
+        {
+          "id": "gemini-3-flash-preview",
+          "contextWindow": 1000000,
+          "reasoning": true,
+          "recommended": true,
+          "price": {
+            "currency": "USD",
+            "input": 0.5,
+            "output": 3,
+            "cacheRead": 0.05
+          }
+        },
+        {
+          "id": "gemini-3.1-pro-preview",
+          "contextWindow": 1000000,
+          "reasoning": true,
+          "recommended": true,
+          "price": {
+            "currency": "USD",
+            "input": 2,
+            "output": 12,
+            "cacheRead": 0.2
+          }
+        },
+        {
+          "id": "gemini-3.1-flash-lite",
+          "contextWindow": 1000000,
+          "reasoning": true,
+          "recommended": true,
+          "price": {
+            "currency": "USD",
+            "input": 0.25,
+            "output": 1.5,
+            "cacheRead": 0.025
+          }
+        },
+        {
+          "id": "gemini-flash-latest",
+          "contextWindow": 1000000,
+          "reasoning": true,
+          "price": {
+            "currency": "USD",
+            "input": 0.75,
+            "output": 3.75,
+            "cacheRead": 0.075
           }
         }
       ]

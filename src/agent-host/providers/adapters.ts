@@ -13,10 +13,14 @@ import {
   stringify as stringifyToml,
 } from '@decimalturn/toml-patch'
 import type { AgentProviderBinding, DiscoveredConfigProvider } from '@shared/agent-providers'
-import { checkHarnessProviderCompatibility } from '@shared/agent-providers'
+import {
+  checkHarnessProviderCompatibility,
+  providerModelEffortLevels,
+} from '@shared/agent-providers'
 import type { Platform } from '@shared/platform'
 import {
   isLoopbackUrl,
+  splitGeminiEndpoint,
   type ModelProvider,
   type ProviderAuthKind,
   type ProviderProtocol,
@@ -123,6 +127,7 @@ export interface DshProviderLaunchPayload {
 export interface SessionProviderLaunchSpec {
   /** 合并到智能体进程环境的变量。 */
   env: Record<string, string>
+  args?: string[]
   /** Claude Code `--settings` 标志级环境变量覆盖（优先级高于用户 settings.json）。 */
   claudeFlagEnv?: Record<string, string>
   /** Codex `thread/start` / `thread/resume` 的 `config` 覆盖与 provider 标识。 */
@@ -141,6 +146,8 @@ export interface SessionProviderLaunchSpec {
   piProvider?: PiRegisteredProviderPayload
   /** DeepSeek Harness 会话级临时 `--patch` 服务商直连负载（零侵入，不改写用户原 `cordis.patch.yml`）。 */
   dshProvider?: DshProviderLaunchPayload
+  /** Tunable reasoning effort levels for the chosen provider model on this harness (`[]` when explicitly disabled). */
+  effortLevels?: readonly string[]
 }
 
 export interface TerminalConfigContext {
@@ -367,6 +374,8 @@ export function buildSessionProviderLaunch(
   const token = input.apiKey ? validateSecretToken(input.apiKey) : null
   const baseUrl = validateBaseUrl(input.baseUrl)
   const contextWindow = resolveBindingContextWindow(input.provider, input.binding, model)
+  const modelMeta = input.provider.models.find((m) => m.id === model) ?? null
+  const effortLevels = providerModelEffortLevels(input.harnessId, modelMeta)
   const providerKey = managedProviderKey(input.provider.id)
   const customHeaders = sanitizeCustomHeaders(input.provider.headers)
 
@@ -405,6 +414,7 @@ export function buildSessionProviderLaunch(
       return {
         env: claudeEnv,
         claudeFlagEnv: claudeEnv,
+        effortLevels,
       }
     }
 
@@ -444,6 +454,7 @@ export function buildSessionProviderLaunch(
           model,
           config,
         },
+        effortLevels,
       }
     }
 
@@ -624,6 +635,27 @@ export function buildSessionProviderLaunch(
       return {
         env: {},
         dshProvider,
+      }
+    }
+
+    case 'gemini': {
+      // Google's SDK adds the API version to the base URL itself.
+      const { base, version } = splitGeminiEndpoint(baseUrl)
+      const headers = Object.entries(customHeaders)
+        .map(([name, value]) => `${name}: ${value}`)
+        .join(', ')
+      const trimmedModel = model.trim()
+      return {
+        env: {
+          GOOGLE_GEMINI_BASE_URL: base,
+          GOOGLE_GENAI_API_VERSION: version,
+          // Set even when empty, so a key from the shell or a `.env` never reaches this endpoint.
+          GEMINI_API_KEY: input.provider.authKind === 'none' ? '' : (token ?? ''),
+          GEMINI_MODEL: trimmedModel,
+          // Gateway auth and model.name come from the settings of the home Tutti gives the process (gemini-home.ts).
+          ...(headers ? { GEMINI_CLI_CUSTOM_HEADERS: headers } : {}),
+        },
+        ...(trimmedModel ? { args: ['--model', trimmedModel] } : {}),
       }
     }
 

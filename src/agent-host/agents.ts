@@ -67,7 +67,12 @@ import {
   type CodexPlace,
   type CodexWhamUsage,
 } from './vendor-usage/codex'
-import { chatGptPlanLabel, mergeCodexWhamSupplement, planName } from './codex/account'
+import {
+  chatGptPlanLabel,
+  mergeCodexWhamSupplement,
+  planName,
+  pruneStaleCodexSpendLimits,
+} from './codex/account'
 import type { VendorUsage } from './vendor-usage/common'
 import type { ToolListing } from './tool-gateway'
 import {
@@ -79,6 +84,12 @@ import {
   antigravitySignInMethod,
 } from './vendor-usage/antigravity'
 import { agyVersionSupportsFork, agyVersionSupportsForkAtMessage } from './acp/agy-fork'
+import {
+  GEMINI_UNVERIFIED_OAUTH_INITIALIZE_MS,
+  geminiOAuthAuthError,
+  inspectGeminiSavedAuth,
+  isGeminiOAuthPromptStderr,
+} from './acp/gemini-auth'
 import {
   antigravityAuthFailureKind,
   antigravityLimitsErrorAction,
@@ -781,6 +792,8 @@ class Slot {
   resetsReadAt = 0
   resetsRetry: ReturnType<typeof setTimeout> | null = null
   optionsRun: Promise<void> | null = null
+  /** Queued background options re-read when an account/plan transition occurs mid-start or mid-read. */
+  optionsRefreshPending = false
   firstOptionsRun: Promise<void> | null = null
   /** Last OpenCode user-config fingerprint reflected in cached options, or null before baseline. */
   openCodeOptionsFingerprint: string | null = null
@@ -841,6 +854,8 @@ class Slot {
   progress = new TextRing(8 * 1024)
   /** Stderr written during the agent's current or most recent run, reset on each launch. */
   runStderr = new TextRing(16 * 1024)
+  /** Active hook invoked when stderr indicates interactive OAuth blocking during `initialize`. */
+  onStartAuthPrompt: (() => void) | null = null
   /** Snapshot of the last unexpected agent exit, cleared on the next launch. */
   lastExit: { at: number; info: ExitInfo } | null = null
   /** Snapshot of the last unexpected hosted child exit (for per-session hosted drivers). */
@@ -1086,6 +1101,40 @@ function accountIdentityChanged(before: AccountSnapshot, after: AccountSnapshot)
     ) {
       return true
     }
+  }
+  return false
+}
+
+/**
+ * Whether a signed-in agent's account changed in a way that can unlock or change its available
+ * models (subscription plan/tier change, auth kind switch, or account email switch). Initial
+ * discovery (`before === null`), sign-out, and pure metadata enrichment (filling in a previously
+ * unset email/tier or resolving a generic OAuth placeholder label) return false.
+ */
+function accountModelsMayHaveChanged(
+  slot: Slot,
+  before: AgentAccount | null,
+  after: AgentAccount | null,
+): boolean {
+  if (!before || !after) return false
+  if (before.kind === 'none' || after.kind === 'none') return false
+  if (before.kind !== after.kind) return true
+  if (
+    before.label &&
+    after.label &&
+    before.label !== OAUTH_ACCOUNT_LABEL &&
+    before.label !== after.label
+  ) {
+    return true
+  }
+  if (before.tier && after.tier && before.tier !== after.tier) return true
+  if (
+    slot.def.id === 'codex' &&
+    before.email !== null &&
+    after.email !== null &&
+    before.email !== after.email
+  ) {
+    return true
   }
   return false
 }
@@ -2141,6 +2190,19 @@ export class AgentManager {
     this.registeredSlot(agentId)
     this.assertEnabled(agentId)
     if (this.stopped) throw new Error(t('agent.hostStopping', { agent: slot.name }))
+    const mergedStartEnv = spec.env ? { ...env, ...spec.env } : env
+    const geminiSavedAuth =
+      slot.def.id === 'gemini'
+        ? await inspectGeminiSavedAuth({
+            env: mergedStartEnv,
+            home: this.ownHome(slot),
+            platform: this.deps.platform,
+          })
+        : null
+    if (geminiSavedAuth && !geminiSavedAuth.ok) {
+      this.authRequired(slot.id, { credentialExpired: geminiSavedAuth.reason === 'expired' })
+      throw agentError(geminiOAuthAuthError(geminiSavedAuth.reason))
+    }
     slot.state = 'starting'
     slot.detail = null
     slot.progress.clear()
@@ -2153,7 +2215,7 @@ export class AgentManager {
     this.emit(slot)
     diagnostics.event(agentId, 'start', formatCommand(spec.display, this.deps.platform))
     const folderConfigOff = await this.folderConfigOff(slot, env)
-    const openCodeStartEnv = spec.env ? { ...env, ...spec.env } : env
+    const openCodeStartEnv = mergedStartEnv
     const openCodeStartSnapshot =
       slot.def.id === 'opencode'
         ? await fingerprintOpenCodeUserConfig({
@@ -2183,21 +2245,33 @@ export class AgentManager {
     void launched.exited.then((info) => this.onExit(slot, launched, connection, info))
 
     const abort = new AbortController()
-    const timeoutMs = this.timings.initializeMs
+    const geminiUnverifiedOAuth =
+      geminiSavedAuth?.ok === true && geminiSavedAuth.localOAuthUnverified === true
+    const timeoutMs = geminiUnverifiedOAuth
+      ? Math.min(this.timings.initializeMs, GEMINI_UNVERIFIED_OAUTH_INITIALIZE_MS)
+      : this.timings.initializeMs
     let timer: ReturnType<typeof setTimeout> | null = null
     try {
       const init = await Promise.race([
         connection.initialize(this.deps.appVersion, abort.signal),
         new Promise<never>((_, reject) => {
+          if (slot.def.id === 'gemini') {
+            slot.onStartAuthPrompt = () => {
+              abort.abort()
+              reject(geminiOAuthAuthError('missing'))
+            }
+          }
           timer = setTimeout(() => {
             abort.abort()
             reject(
-              new Error(
-                t('agent.initializeTimeout', {
-                  agent: slot.name,
-                  seconds: String(timeoutMs / 1000),
-                }),
-              ),
+              geminiUnverifiedOAuth
+                ? geminiOAuthAuthError('missing')
+                : new Error(
+                    t('agent.initializeTimeout', {
+                      agent: slot.name,
+                      seconds: String(timeoutMs / 1000),
+                    }),
+                  ),
             )
           }, timeoutMs)
         }),
@@ -2293,16 +2367,25 @@ export class AgentManager {
       void this.readSignInMethod(slot)
       diagnostics.event(agentId, 'ready', init.version ?? undefined)
       this.emit(slot)
+      if (slot.optionsRefreshPending) {
+        slot.optionsRefreshPending = false
+        this.scheduleOptionsRefresh(slot)
+      }
       return runtime
     } catch (error) {
       slot.intentionalStop = true
       connection.close()
       const info = await launched.stop(this.tools())
       if (!launched.hasExited) this.letGo(slot, launched, info)
+      if (error instanceof AgentRequestError && error.kind === 'auth_required') {
+        this.authRequired(slot.id, { credentialExpired: /\bexpired\b/i.test(error.message) })
+        throw agentError(error)
+      }
       throw error instanceof AgentRequestError
         ? new Error(t('agent.initializeFailed', { agent: slot.name, reason: error.message }))
         : error
     } finally {
+      slot.onStartAuthPrompt = null
       if (timer) clearTimeout(timer)
     }
   }
@@ -2513,6 +2596,7 @@ export class AgentManager {
     this.clearCodexRuntimeState(slot)
     this.clearClaudeRuntimeState(slot)
     slot.proxyRestartPending = false
+    if (!slot.starting) slot.optionsRefreshPending = false
     this.emitProcesses()
     if (slot.intentionalStop || slot.starting) {
       // A stop we asked for, or a start that failed and reports itself.
@@ -4992,6 +5076,7 @@ export class AgentManager {
     this.clearCodexRuntimeState(slot)
     this.clearClaudeRuntimeState(slot)
     slot.proxyRestartPending = false
+    slot.optionsRefreshPending = false
     this.givenUp.set(launched, slot)
     this.emitProcesses()
     void this.reapTree(slot, launched)
@@ -5226,20 +5311,35 @@ export class AgentManager {
       slot.signIn = 'signed-in'
     }
     const identityChanged = accountIdentityChanged(beforeSnapshot, accountSnapshot(slot))
+    const modelsMayHaveChanged = accountModelsMayHaveChanged(slot, before, slot.account)
+    const codexWorkspaceChanged =
+      slot.def.id === 'codex' &&
+      before !== null &&
+      (identityChanged ||
+        (before.kind === 'account' &&
+          slot.account.kind === 'account' &&
+          before.label !== 'ChatGPT' &&
+          slot.account.label !== 'ChatGPT' &&
+          before.label !== slot.account.label))
     if (before?.kind !== slot.account?.kind || identityChanged) {
       this.resetLimitsBackoff(slot)
-      if (slot.def.id === 'codex' && before !== null && identityChanged) {
-        slot.balances = []
-        slot.resets = null
-        slot.resetsError = null
-        slot.resetsReadAt = 0
-      }
+    }
+    if (codexWorkspaceChanged) {
+      slot.limits.clear()
+      slot.limitsReadAt = 0
+      slot.balances = []
+      slot.resets = null
+      slot.resetsError = null
+      slot.resetsReadAt = 0
     }
     this.emit(slot)
     if (identityChanged) {
       void this.hooks.accountChanged(slot.id)
     }
     if (wasRequired && slot.signIn === 'signed-in') this.hooks.signedIn(slot.id)
+    if (modelsMayHaveChanged) {
+      this.scheduleOptionsRefresh(slot)
+    }
     if (slot.def.id === 'claude-code' && account.kind === 'account') {
       void this.readTier(slot, slot.account)
     }
@@ -5273,10 +5373,14 @@ export class AgentManager {
     const tier = profile.tier
     if (account.label === label && account.email === email && (account.tier ?? null) === tier)
       return
+    const before = slot.account
     slot.account = { kind: account.kind, label, email }
     if (tier) slot.account.tier = tier
     if (account.signInEnds !== undefined) slot.account.signInEnds = account.signInEnds
     this.emit(slot)
+    if (accountModelsMayHaveChanged(slot, before, slot.account)) {
+      this.scheduleOptionsRefresh(slot)
+    }
   }
 
   /** Sets or clears when the agent's subscription sign-in ends; only a subscription has one. */
@@ -5468,6 +5572,15 @@ export class AgentManager {
       Math.abs(before.resetsAt - limit.resetsAt) < 60_000
     const keep = limit.usedPercent === null && before?.usedPercent != null && samePeriod
     slot.limits.set(limit.window, keep ? { ...limit, usedPercent: before.usedPercent } : limit)
+    if (slot.def.id === 'codex') {
+      const current = [...slot.limits.values()]
+      const pruned = pruneStaleCodexSpendLimits(current, {
+        olderThanObservedAt: limit.observedAt,
+      })
+      if (pruned.length !== current.length) {
+        slot.limits = new Map(pruned.map((item) => [item.window, item]))
+      }
+    }
     this.emit(slot)
   }
 
@@ -6013,9 +6126,13 @@ export class AgentManager {
     const now = Date.now()
     slot.limitsReadAt = now
     this.clearLimitsError(slot)
-    const merged = throughGateway(slot)
+    const mergedRaw = throughGateway(slot)
       ? []
       : mergeReadLimits([...slot.limits.values()], limits, now)
+    const merged =
+      slot.def.id === 'codex' && limits.length === 0
+        ? pruneStaleCodexSpendLimits(mergedRaw)
+        : mergedRaw
     slot.limits.clear()
     for (const limit of merged) slot.limits.set(limit.window, limit)
     this.emit(slot)
@@ -6093,6 +6210,7 @@ export class AgentManager {
       slot.resetsRetry.unref?.()
     }
     let usageChanged = false
+    let planChanged = false
     if (
       whamUsage &&
       !throughGateway(slot) &&
@@ -6116,7 +6234,9 @@ export class AgentManager {
         planName(whamUsage.planType) !== null &&
         slot.account.label === 'ChatGPT'
       ) {
-        slot.account = { ...slot.account, label: chatGptPlanLabel(whamUsage.planType) }
+        const nextAccount = { ...slot.account, label: chatGptPlanLabel(whamUsage.planType) }
+        planChanged = accountModelsMayHaveChanged(slot, slot.account, nextAccount)
+        slot.account = nextAccount
         usageChanged = true
       }
     }
@@ -6128,6 +6248,9 @@ export class AgentManager {
     slot.resets = resets
     slot.resetsError = error
     this.emit(slot)
+    if (planChanged) {
+      this.scheduleOptionsRefresh(slot)
+    }
   }
 
   /**
@@ -7302,6 +7425,26 @@ export class AgentManager {
   }
 
   /**
+   * Schedules a background options re-read after a meaningful account or subscription-plan change
+   * on a signed-in running agent. Coalesces concurrent requests so an in-flight read runs one
+   * fresh follow-up instead of looping or dropping the newer plan's model list.
+   */
+  private scheduleOptionsRefresh(slot: Slot): void {
+    if (this.stopped || !this.has(slot.id) || this.isDisabled(slot.id)) return
+    if (slot.signIn === 'required') return
+    if (!slot.runtime) {
+      if (slot.starting) slot.optionsRefreshPending = true
+      return
+    }
+    if (!slot.runtime.connection.unpromptedSessions) return
+    if (slot.optionsRun) {
+      slot.optionsRefreshPending = true
+      return
+    }
+    void this.readOptions(slot.id)
+  }
+
+  /**
    * Reads a running agent's config options for the agent menu again, from `session/new` in a
    * hidden session in `folder`, or in the hidden folder, that is removed at once. An agent that is
    * not running is not started for it, and only one whose hidden sessions can be removed without
@@ -7313,6 +7456,10 @@ export class AgentManager {
       .then(() => {})
       .finally(() => {
         slot.optionsRun = null
+        if (slot.optionsRefreshPending) {
+          slot.optionsRefreshPending = false
+          this.scheduleOptionsRefresh(slot)
+        }
       })
     return slot.optionsRun
   }
@@ -8433,9 +8580,10 @@ export class AgentManager {
       slot.account = entry.account
       // Drop persisted limits for harnesses that do not read plan limits, and any window an
       // earlier run kept under one of Claude Code's other names.
-      const kept = this.hasLimits(agentId)
+      const keptRaw = this.hasLimits(agentId)
         ? entry.limits.filter((limit) => planWindow(limit.window) === limit.window)
         : []
+      const kept = slot.def.id === 'codex' ? pruneStaleCodexSpendLimits(keptRaw) : keptRaw
       if (kept.length !== entry.limits.length) pruned = true
       slot.limits = new Map(kept.map((limit) => [limit.window, limit]))
       if (slot.def.id === 'antigravity' && kept.length > 0) {
@@ -10086,6 +10234,32 @@ export class AgentManager {
           : null)
       authMethods.splice(0, authMethods.length, ...(terminal ? [terminal] : []), ...kept)
     }
+    if (slot.def.id === 'gemini' && this.has(agentId) && authMethods.length === 0) {
+      const launched = slot.def.launch.kind === 'package' ? (slot.def.launch.args ?? []) : []
+      authMethods.push(
+        {
+          id: 'gemini-terminal-login',
+          name: t('agent.signIn.terminal'),
+          type: 'terminal',
+          command: formatCommand(
+            { ...display, args: display.args.slice(0, display.args.length - launched.length) },
+            platform,
+          ),
+        },
+        {
+          id: 'gemini-api-key',
+          name: 'Gemini API Key',
+          type: 'env',
+          envVars: [
+            {
+              name: 'GEMINI_API_KEY',
+              optional: false,
+              set: this.deps.envKeyIsSet?.(agentId, 'GEMINI_API_KEY') ?? false,
+            },
+          ],
+        },
+      )
+    }
     if (slot.def.id === 'qwen' && this.has(agentId)) {
       // Tutti's own copy runs as node and its script, which stays; only the launch words go.
       const launched = slot.def.launch.kind === 'package' ? (slot.def.launch.args ?? []) : []
@@ -10585,7 +10759,14 @@ export class AgentManager {
   private onStderr(slot: Slot, text: string): void {
     this.deps.diagnostics.stderr(slot.id, text)
     slot.runStderr.push(text)
-    if (slot.state === 'starting') this.onProgress(slot, text)
+    if (slot.state === 'starting') {
+      if (slot.def.id === 'gemini' && slot.onStartAuthPrompt && isGeminiOAuthPromptStderr(text)) {
+        const trigger = slot.onStartAuthPrompt
+        slot.onStartAuthPrompt = null
+        trigger()
+      }
+      this.onProgress(slot, text)
+    }
   }
 
   /** npm's output while installing, or the agent's stderr while starting. */

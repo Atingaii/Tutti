@@ -32,6 +32,7 @@ import {
   type AcpTransport,
 } from './connection'
 import { formatRpcErrorMessage } from './rpc-error'
+import { geminiOAuthAuthError, inspectGeminiSavedAuth } from './gemini-auth'
 import { AcpV2Connection, v2ClientCapabilities } from './v2/connection'
 
 const UNSUPPORTED_PROTOCOL_VERSION = -32022
@@ -372,6 +373,14 @@ export class DualAcpConnection implements AgentConnection {
   async initialize(appVersion: string, signal?: AbortSignal): Promise<AgentInit> {
     if (this.delegate) {
       return this.delegate.initialize(appVersion, signal)
+    }
+    if (this.hooks.agentId && harnessOf(this.hooks.agentId) === 'gemini') {
+      const auth = await inspectGeminiSavedAuth({
+        env: this.hooks.env,
+        home: this.hooks.home,
+        platform: this.hooks.platform,
+      })
+      if (!auth.ok) throw geminiOAuthAuthError(auth.reason)
     }
     const negotiated = await this.probeInitialize(appVersion, signal)
     let localInitId: string | number | null = null

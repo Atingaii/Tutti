@@ -77,7 +77,7 @@ export function validateOptionalSessionProvider(
   const model = validateModelId(o.model, 'provider.model')
   if (o.protocol !== undefined) {
     if (!isProviderProtocol(o.protocol)) {
-      throw invalidParams('provider.protocol must be anthropic, chat, or responses')
+      throw invalidParams('provider.protocol must be anthropic, chat, responses, or gemini')
     }
     return { providerId, model, protocol: o.protocol }
   }

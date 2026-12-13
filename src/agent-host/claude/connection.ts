@@ -335,6 +335,8 @@ interface Session {
   ultracodeDefault: boolean | null
   /** What a session at its default effort runs at, besides the model's own default. */
   inheritedEffort: InheritedEffort
+  /** Tunable effort levels from a third-party provider model when launched via providerLaunch. */
+  customEffortLevels?: readonly string[]
   /** Set for a session opened only to read from. */
   quiet: boolean
   /** Its Claude Code process, while it runs. */
@@ -1288,6 +1290,7 @@ export class ClaudeConnection implements AgentConnection {
         env: this.env.CLAUDE_CODE_EFFORT_LEVEL,
         modelSettings: settings.values.modelSettings,
       },
+      customEffortLevels: options.providerLaunch?.effortLevels,
       quiet: how.quiet === true,
       process: null,
       version: undefined,
@@ -1625,6 +1628,7 @@ export class ClaudeConnection implements AgentConnection {
       modes,
       session.ultracodeDefault,
       session.inheritedEffort,
+      session.customEffortLevels,
     )
     this.sessions.set(sessionId, session)
     if (!session.quiet) {
@@ -2681,7 +2685,10 @@ export class ClaudeConnection implements AgentConnection {
         session.choices.model = value
         // The effort and fast mode a model offers are its own: a chosen effort it lacks goes to the
         // nearest lower level it offers, else to its default.
-        const levels = effortLevelsForModel(session.models, value)
+        const levels =
+          session.customEffortLevels !== undefined
+            ? [...session.customEffortLevels]
+            : effortLevelsForModel(session.models, value)
         const effort = session.choices.effort
         if (effort !== DEFAULT_EFFORT && !levels.includes(effort)) {
           const carried = carriedEffort(levels, effort)
@@ -2704,6 +2711,7 @@ export class ClaudeConnection implements AgentConnection {
           session.modes,
           session.ultracodeDefault,
           session.inheritedEffort,
+          session.customEffortLevels,
         )
         return
       }
@@ -2717,6 +2725,7 @@ export class ClaudeConnection implements AgentConnection {
           session.modes,
           session.ultracodeDefault,
           session.inheritedEffort,
+          session.customEffortLevels,
         )
         return
       case OPTION_IDS.fast:
@@ -2728,6 +2737,7 @@ export class ClaudeConnection implements AgentConnection {
           session.modes,
           session.ultracodeDefault,
           session.inheritedEffort,
+          session.customEffortLevels,
         )
         return
       case OPTION_IDS.ultracode: {
@@ -2741,6 +2751,7 @@ export class ClaudeConnection implements AgentConnection {
           session.modes,
           session.ultracodeDefault,
           session.inheritedEffort,
+          session.customEffortLevels,
         )
         return
       }
@@ -2805,6 +2816,7 @@ export class ClaudeConnection implements AgentConnection {
       session.modes,
       session.ultracodeDefault,
       session.inheritedEffort,
+      session.customEffortLevels,
     )
     const config = session.config
     this.deliver({
@@ -2832,6 +2844,7 @@ export class ClaudeConnection implements AgentConnection {
       session.modes,
       session.ultracodeDefault,
       session.inheritedEffort,
+      session.customEffortLevels,
     )
   }
 

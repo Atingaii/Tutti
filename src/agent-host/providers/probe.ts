@@ -1,10 +1,12 @@
 // Connectivity testing and `/v1/models` synchronization for model providers and local gateways.
 
 import {
+  PROVIDER_PROTOCOLS,
   isLocalEndpoints,
   isOpenAIResponsesEndpoint,
   isModelReasoningLevel,
   isProviderProtocol,
+  splitGeminiEndpoint,
   type ModelReasoningLevel,
   type ProviderAuthKind,
   type ProviderDiscoveredModel,
@@ -33,17 +35,29 @@ function stripTrailingSlash(url: string): string {
 /** Builds the `/models` URL from a protocol base URL. */
 export function modelsEndpointUrl(baseUrl: string, protocol: ProviderProtocol): string {
   const base = stripTrailingSlash(baseUrl)
+  if (protocol === 'gemini') {
+    const { base: root, version } = splitGeminiEndpoint(base)
+    return `${root}/${version}/models?pageSize=1000`
+  }
   if (protocol === 'anthropic') {
     return base.endsWith('/v1') ? `${base}/models` : `${base}/v1/models`
   }
-  if (/\/v\d+$/.test(base)) return `${base}/models`
+  if (/\/v\d+(?:beta\d*)?(?:\/openai)?$/i.test(base)) return `${base}/models`
   return `${base}/v1/models`
 }
 
-/** Builds the inference endpoint URL for a minimal probe. */
-export function inferenceEndpointUrl(baseUrl: string, protocol: ProviderProtocol): string {
+/** Builds the inference endpoint URL for a protocol probe; Gemini names the model in its path. */
+export function inferenceEndpointUrl(
+  baseUrl: string,
+  protocol: ProviderProtocol,
+  model = 'test',
+): string {
   const base = stripTrailingSlash(baseUrl)
   switch (protocol) {
+    case 'gemini': {
+      const { base: root, version } = splitGeminiEndpoint(base)
+      return `${root}/${version}/models/${encodeURIComponent(model)}:generateContent`
+    }
     case 'anthropic':
       return base.endsWith('/v1') ? `${base}/messages` : `${base}/v1/messages`
     case 'chat':
@@ -64,6 +78,7 @@ export function buildProviderAuthHeaders(
     headers['anthropic-version'] = ANTHROPIC_VERSION
   }
   if (!apiKey || authKind === 'none') return headers
+  if (protocol === 'gemini') return { ...headers, 'x-goog-api-key': apiKey }
   if (authKind === 'x-api-key') {
     headers['x-api-key'] = apiKey
   } else {
@@ -100,8 +115,23 @@ function extractDiscoveredModels(body: unknown): ProviderDiscoveredModel[] {
   const seen = new Set<string>()
   const out: ProviderDiscoveredModel[] = []
   for (const item of list) {
-    if (!isRecord(item) || typeof item.id !== 'string') continue
-    const id = item.id.trim()
+    if (!isRecord(item)) continue
+    // Gemini lists `models/<id>` names, including models that cannot generate content; Google's
+    // OpenAI-compatible listing uses the same prefix on its ids.
+    const geminiListing =
+      typeof item.id !== 'string' &&
+      typeof item.name === 'string' &&
+      item.name.startsWith('models/')
+    const rawId = geminiListing ? (item.name as string) : item.id
+    if (typeof rawId !== 'string') continue
+    if (
+      geminiListing &&
+      Array.isArray(item.supportedGenerationMethods) &&
+      !item.supportedGenerationMethods.includes('generateContent')
+    ) {
+      continue
+    }
+    const id = rawId.trim().replace(/^models\//, '')
     if (id.length === 0 || id.length > 256 || /\s|\0/.test(id) || seen.has(id)) continue
     seen.add(id)
     const contextWindow =
@@ -110,15 +140,26 @@ function extractDiscoveredModels(body: unknown): ProviderDiscoveredModel[] {
       parsePositiveInt(item.context_length) ??
       parsePositiveInt(item.max_context_length) ??
       parsePositiveInt(item.max_input_tokens) ??
+      parsePositiveInt(item.inputTokenLimit) ??
       null
     const maxOutputTokens =
       parsePositiveInt(item.max_output_tokens) ??
       parsePositiveInt(item.maxOutputTokens) ??
-      parsePositiveInt(item.max_completion_tokens)
+      parsePositiveInt(item.max_completion_tokens) ??
+      parsePositiveInt(item.outputTokenLimit)
+    const displayName =
+      typeof item.display_name === 'string'
+        ? item.display_name
+        : typeof item.displayName === 'string'
+          ? item.displayName
+          : ''
     const name =
-      typeof item.display_name === 'string' && item.display_name.trim().length > 0
-        ? item.display_name.trim()
-        : typeof item.name === 'string' && item.name.trim().length > 0 && item.name.trim() !== id
+      displayName.trim().length > 0
+        ? displayName.trim()
+        : !geminiListing &&
+            typeof item.name === 'string' &&
+            item.name.trim().length > 0 &&
+            item.name.trim() !== id
           ? item.name.trim()
           : undefined
     const reasoning =
@@ -126,7 +167,9 @@ function extractDiscoveredModels(body: unknown): ProviderDiscoveredModel[] {
         ? item.reasoning
         : typeof item.supports_reasoning === 'boolean'
           ? item.supports_reasoning
-          : undefined
+          : typeof item.thinking === 'boolean'
+            ? item.thinking
+            : undefined
     let reasoningLevels: ModelReasoningLevel[] | undefined
     if (
       Array.isArray(item.reasoning_levels) &&
@@ -156,6 +199,7 @@ function extractDiscoveredModels(body: unknown): ProviderDiscoveredModel[] {
 function pickProbeTarget(
   endpoints: ProviderEndpoints,
 ): { protocol: ProviderProtocol; baseUrl: string } | null {
+  if (endpoints.gemini?.trim()) return { protocol: 'gemini', baseUrl: endpoints.gemini.trim() }
   if (endpoints.responses && isOpenAIResponsesEndpoint(endpoints.responses)) {
     return { protocol: 'responses', baseUrl: endpoints.responses }
   }
@@ -189,24 +233,30 @@ async function runMinimalProbe(
   isLocal: boolean,
 ): Promise<ProviderTestResult> {
   const started = Date.now()
-  const url = inferenceEndpointUrl(target.baseUrl, target.protocol)
+  const url = inferenceEndpointUrl(target.baseUrl, target.protocol, options.modelId)
   const headers: Record<string, string> = {
     ...buildProviderAuthHeaders(target.protocol, options.authKind, options.apiKey, options.headers),
     'content-type': 'application/json',
   }
   const model = options.modelId || 'test'
   const payload =
-    target.protocol === 'anthropic'
-      ? { model, max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }
-      : target.protocol === 'responses'
-        ? { model, input: 'hi', max_output_tokens: 16, store: false }
-        : { model, [chatTokenLimitKey(model)]: 1, messages: [{ role: 'user', content: 'hi' }] }
+    target.protocol === 'gemini'
+      ? {
+          contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+          generationConfig: { maxOutputTokens: 1 },
+        }
+      : target.protocol === 'anthropic'
+        ? { model, max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }
+        : target.protocol === 'responses'
+          ? { model, input: 'hi', max_output_tokens: 16, store: false }
+          : { model, [chatTokenLimitKey(model)]: 1, messages: [{ role: 'user', content: 'hi' }] }
 
   try {
     const response = await (options.fetch ?? fetch)(url, {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
+      redirect: 'error',
       signal: AbortSignal.timeout(options.timeoutMs ?? PROBE_TIMEOUT_MS),
     })
     const latencyMs = Date.now() - started
@@ -273,6 +323,32 @@ export async function testProviderConnection(
   }
 
   const started = Date.now()
+  const signal = AbortSignal.timeout(options.timeoutMs ?? PROBE_TIMEOUT_MS)
+  const first = await probeListing(target, options, isLocal, started, signal)
+  if (first.httpStatus !== 403) return first
+  // A key may be restricted to a protocol. Only retry read-only listings on the same origin.
+  const origin = new URL(target.baseUrl).origin
+  const tried = new Set([modelsEndpointUrl(target.baseUrl, target.protocol)])
+  for (const protocol of PROVIDER_PROTOCOLS) {
+    const baseUrl = options.endpoints[protocol]?.trim()
+    if (!baseUrl || new URL(baseUrl).origin !== origin) continue
+    const url = modelsEndpointUrl(baseUrl, protocol)
+    if (tried.has(url)) continue
+    tried.add(url)
+    const next = await probeListing({ protocol, baseUrl }, options, isLocal, started, signal)
+    if (next.outcome === 'ok') return next
+    if (signal.aborted || next.httpStatus === 401 || next.httpStatus === 429) break
+  }
+  return first
+}
+
+async function probeListing(
+  target: { protocol: ProviderProtocol; baseUrl: string },
+  options: ProbeProviderOptions,
+  isLocal: boolean,
+  started: number,
+  signal: AbortSignal,
+): Promise<ProviderTestResult> {
   const url = modelsEndpointUrl(target.baseUrl, target.protocol)
   const headers = buildProviderAuthHeaders(
     target.protocol,
@@ -285,7 +361,8 @@ export async function testProviderConnection(
     const response = await (options.fetch ?? fetch)(url, {
       method: 'GET',
       headers,
-      signal: AbortSignal.timeout(options.timeoutMs ?? PROBE_TIMEOUT_MS),
+      redirect: 'error',
+      signal,
     })
     const latencyMs = Date.now() - started
     if (response.status === 401 || response.status === 403) {

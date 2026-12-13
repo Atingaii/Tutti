@@ -3,13 +3,13 @@
 import { chmod, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
-import { describe, expect, it } from 'vitest'
-import type { AgentStatus } from '@shared/agent-host'
+import { describe, expect, it, vi } from 'vitest'
+import type { AgentAccount, AgentStatus } from '@shared/agent-host'
 import { DEFAULT_SETTINGS, type HostSettings } from '@shared/settings'
 import type { AgentId, ConfigOption } from '@shared/thread'
 import { AgentManager } from './agents'
 import type { ExitInfo, SpawnedAgent } from './agent-process'
-import type { AgentConnection, AgentInit } from './connection'
+import type { AgentConnection, AgentInit, ConnectionHooks, SessionOptions } from './connection'
 import type { Env } from './find-command'
 import { setLocale } from './i18n'
 import { ANTIGRAVITY } from './agents/antigravity'
@@ -664,5 +664,410 @@ describe('AgentManager per-agent proxy lifecycle (#3108)', () => {
     } finally {
       await agents.stopAll()
     }
+  })
+})
+
+describe('AgentManager automatic model-options refresh on plan upgrade (#5362)', () => {
+  async function createCodexPlanHarness(options: {
+    initialAccount: AgentAccount
+    modelsForPlan: (label: string) => ConfigOption[]
+    onNewSession?: (planLabel: string) => Promise<void>
+  }) {
+    const root = await tempFolder('kettu-agents-codex-plan-')
+    const program = path.join(root, process.platform === 'win32' ? 'codex.cmd' : 'codex')
+    await writeFile(program, '')
+    await chmod(program, 0o755)
+    const platform = process.platform === 'win32' ? 'win32' : process.platform
+    const nodeRuntime = { command: process.execPath, env: {} }
+    const env = new EnvironmentService({
+      platform,
+      nodeRuntime,
+      baseEnv: { PATH: '', HOME: root, CODEX_HOME: path.join(root, '.codex') },
+      resolve: async ({ baseEnv }) => ({
+        env: baseEnv,
+        source: 'inherited',
+        shell: null,
+        durationMs: 0,
+        warning: null,
+      }),
+      probe: async () => ({ nodeVersion: null, npmPath: null, nodePath: null }),
+    })
+
+    let currentAccount = options.initialAccount
+    let connHooks: ConnectionHooks | null = null
+    let hiddenSessionReads = 0
+    const seenOptions: ConfigOption[][] = []
+
+    const agents = new AgentManager({
+      catalog: [CODEX],
+      platform,
+      nodeRuntime,
+      appVersion: '0.0.0-test',
+      env,
+      diagnostics: new Diagnostics(),
+      launcher: {
+        launch: () => {
+          let resolveExit!: (info: ExitInfo) => void
+          const exited = new Promise<ExitInfo>((resolve) => {
+            resolveExit = resolve
+          })
+          let stopped = false
+          return {
+            pid: 3001,
+            startedAt: Date.now(),
+            exited,
+            get hasExited() {
+              return stopped
+            },
+            stop: async () => {
+              stopped = true
+              const info: ExitInfo = { code: 0, signal: null }
+              resolveExit(info)
+              return info
+            },
+            kill: async () => {
+              stopped = true
+              resolveExit({ code: 0, signal: 'SIGKILL' })
+            },
+            transport: {
+              kind: 'stdio',
+              stdin: new PassThrough(),
+              stdout: new PassThrough(),
+            },
+            child: {} as SpawnedAgent['child'],
+          }
+        },
+      },
+      drivers: {
+        'codex-app-server': {
+          kind: 'process',
+          reads: { limits: true },
+          connect: (_transport, context) => {
+            const { hooks } = context
+            connHooks = hooks
+            return {
+              unpromptedSessions: true,
+              initialize: async (): Promise<AgentInit> => ({
+                name: 'codex',
+                version: '0.177.0',
+                authMethods: [],
+                raw: {},
+                capabilities: {
+                  authStatus: true,
+                  loadSession: true,
+                  listSessions: true,
+                  listAllSessions: true,
+                  resumeSession: true,
+                  closeSession: true,
+                  deleteSession: true,
+                  forkSession: true,
+                  forkAtMessage: false,
+                  ownTitles: null,
+                  logout: true,
+                  steering: true,
+                  mcpHttp: true,
+                  mcpSse: false,
+                  mcpStdio: true,
+                  prompt: { image: true, audio: false, embeddedContext: true },
+                },
+              }),
+              readAuthStatus: async () => {
+                hooks.account(currentAccount)
+              },
+              readLimits: async () => {
+                hooks.account(currentAccount)
+                return [
+                  {
+                    window: '5h',
+                    usedPercent: 10,
+                    resetsAt: Date.now() + 3_600_000,
+                    observedAt: Date.now(),
+                    pool: 'codex',
+                  },
+                ]
+              },
+              newSession: async (_cwd: string, sessionOpts?: SessionOptions) => {
+                if (sessionOpts?.hidden === 'options') {
+                  hiddenSessionReads++
+                  const planAtStart = currentAccount.label
+                  await options.onNewSession?.(planAtStart)
+                  return {
+                    sessionId: `hidden-${hiddenSessionReads}`,
+                    config: options.modelsForPlan(planAtStart),
+                    commands: [],
+                    modelLevels: {},
+                  }
+                }
+                return {
+                  sessionId: 'session-1',
+                  config: options.modelsForPlan(currentAccount.label),
+                  commands: [],
+                  modelLevels: {},
+                }
+              },
+              removeHidden: async () => {},
+              close: () => {},
+            } as unknown as AgentConnection
+          },
+        },
+      },
+      settings: () => makeSettings({ agents: { codex: { enabled: true } } }),
+      reportsDir: path.join(root, 'reports'),
+      adaptersDir: root,
+      detect: async () => availableBinaryDetection(program),
+      probeCli: async () => ({ version: '0.177.0' }),
+      timings: { optionsMs: 5_000, limitsMs: 0 },
+      status: () => {},
+      processes: () => {},
+      authCommands: () => {},
+    })
+
+    agents.hooks = {
+      liveSessions: () => 0,
+      agentExited: () => {},
+      signedIn: () => {},
+      accountChanged: () => {},
+      optionsKnown: () => seenOptions.length > 0,
+      optionsSeen: (_id, config) => {
+        seenOptions.push(config)
+      },
+      configChanged: () => {},
+    }
+
+    return {
+      agents,
+      seenOptions,
+      hiddenSessionReads: () => hiddenSessionReads,
+      setAccountOnServer: (next: AgentAccount) => {
+        currentAccount = next
+      },
+      emitAccount: (next: AgentAccount) => {
+        currentAccount = next
+        connHooks?.account(next)
+      },
+      cleanup: async () => {
+        await agents.stopAll()
+      },
+    }
+  }
+
+  function modelConfig(values: string[]): ConfigOption[] {
+    return [
+      {
+        id: 'model',
+        name: 'Model',
+        category: 'model',
+        type: 'select',
+        value: values[0]!,
+        choices: values.map((value) => ({ value, name: value })),
+      },
+    ]
+  }
+
+  it('refreshes cached Codex model options automatically when ChatGPT plan upgrades from Free to Plus without looping', async () => {
+    const h = await createCodexPlanHarness({
+      initialAccount: { kind: 'account', label: 'ChatGPT Free', email: 'user@example.com' },
+      modelsForPlan: (label) =>
+        label === 'ChatGPT Free'
+          ? modelConfig(['gpt-5.3-mini'])
+          : modelConfig(['gpt-5.3-mini', 'gpt-5.4-pro']),
+    })
+    try {
+      await h.agents.detectAll()
+      await h.agents.ensureReady('codex')
+      // Initial discovery does not trigger an extra background options refresh.
+      expect(h.hiddenSessionReads()).toBe(0)
+
+      await h.agents.readOptions('codex')
+      expect(h.hiddenSessionReads()).toBe(1)
+      expect(h.seenOptions.at(-1)?.[0]?.choices?.map((c) => c.value)).toEqual(['gpt-5.3-mini'])
+
+      // Upgrade account from Free to Plus and trigger refreshLimits().
+      h.setAccountOnServer({ kind: 'account', label: 'ChatGPT Plus', email: 'user@example.com' })
+      await h.agents.refreshLimits('codex', { force: true })
+
+      await vi.waitFor(() => {
+        expect(h.seenOptions.at(-1)?.[0]?.choices?.map((c) => c.value)).toEqual([
+          'gpt-5.3-mini',
+          'gpt-5.4-pro',
+        ])
+      })
+      expect(h.hiddenSessionReads()).toBe(2)
+      expect(h.agents.status('codex').account?.label).toBe('ChatGPT Plus')
+
+      // Repeated limits refresh with unchanged ChatGPT Plus plan does not trigger redundant reads.
+      await h.agents.refreshLimits('codex', { force: true })
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      expect(h.hiddenSessionReads()).toBe(2)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('runs one fresh follow-up options read when a plan upgrade arrives mid-flight during readOptions', async () => {
+    let releaseFirstRead: (() => void) | null = null
+    const h = await createCodexPlanHarness({
+      initialAccount: { kind: 'account', label: 'ChatGPT Free', email: 'user@example.com' },
+      modelsForPlan: (label) =>
+        label === 'ChatGPT Free'
+          ? modelConfig(['gpt-5.3-mini'])
+          : modelConfig(['gpt-5.3-mini', 'gpt-5.4-pro']),
+      onNewSession: async (planAtStart) => {
+        if (planAtStart === 'ChatGPT Free' && releaseFirstRead === null) {
+          await new Promise<void>((resolve) => {
+            releaseFirstRead = resolve
+          })
+        }
+      },
+    })
+    try {
+      await h.agents.detectAll()
+      await h.agents.ensureReady('codex')
+
+      // Start a readOptions() call while still on Free plan.
+      const firstRead = h.agents.readOptions('codex')
+      await vi.waitFor(() => {
+        expect(releaseFirstRead).not.toBeNull()
+      })
+
+      // While that Free read is still in flight, the account upgrades to Plus.
+      h.emitAccount({ kind: 'account', label: 'ChatGPT Plus', email: 'user@example.com' })
+      releaseFirstRead!()
+      await firstRead
+
+      // Coalesced follow-up read completes automatically with the Plus model list.
+      await vi.waitFor(() => {
+        expect(h.seenOptions.at(-1)?.[0]?.choices?.map((c) => c.value)).toEqual([
+          'gpt-5.3-mini',
+          'gpt-5.4-pro',
+        ])
+      })
+      expect(h.hiddenSessionReads()).toBe(2)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('clears cached Codex limits when switching ChatGPT plans/workspaces so stale monthly caps do not carry over', async () => {
+    const h = await createCodexPlanHarness({
+      initialAccount: {
+        kind: 'account',
+        label: 'ChatGPT Enterprise',
+        email: 'member@corp.example',
+      },
+      modelsForPlan: () => modelConfig(['gpt-5.3-mini']),
+    })
+    try {
+      await h.agents.detectAll()
+      await h.agents.ensureReady('codex')
+      h.agents.setLimit('codex', {
+        window: 'monthly',
+        label: 'Monthly',
+        usedPercent: 100,
+        resetsAt: 1_798_761_600_000,
+        state: 'reached',
+        observedAt: 1_770_000_000_000,
+      })
+      expect(h.agents.limitsOf('codex').map((l) => l.window)).toEqual(['monthly'])
+
+      h.emitAccount({
+        kind: 'account',
+        label: 'ChatGPT Business Premium',
+        email: 'member@corp.example',
+      })
+      expect(h.agents.limitsOf('codex')).toEqual([])
+    } finally {
+      await h.cleanup()
+    }
+  })
+})
+
+describe('Codex plan limits', () => {
+  it('prunes stale reached Codex monthly spend-control limits on restore and live setLimit', async () => {
+    const detect = vi.fn(async (): Promise<Detection> => ({
+      state: 'not-installed',
+      detail: 'missing',
+      reason: { kind: 'not-installed' },
+    }))
+    const enterpriseFolder = await tempFolder('kettu-codex-ent-')
+    const settings = makeSettings({
+      addedAgents: [
+        {
+          id: 'codex~ent',
+          name: 'Codex Enterprise',
+          configDir: enterpriseFolder,
+          created: true,
+        },
+      ],
+    })
+    const { agents } = await createManager({
+      catalog: [CODEX],
+      settings: () => settings,
+      detect,
+    })
+
+    // 1. restore(): stale reached monthly alongside active 7d (1% used) is pruned on Codex,
+    // whereas pure-Enterprise monthly (no 5h/7d window) is preserved.
+    agents.restore({
+      version: 1,
+      agents: {
+        codex: {
+          account: {
+            kind: 'account',
+            label: 'ChatGPT Business Premium',
+            email: 'member@biz.example',
+          },
+          limits: [
+            {
+              window: 'seven_day',
+              label: 'Weekly',
+              usedPercent: 1,
+              resetsAt: 1_770_600_000_000,
+              state: 'ok',
+              observedAt: 1_770_000_000_000,
+            },
+            {
+              window: 'monthly',
+              label: 'Monthly',
+              usedPercent: 100,
+              resetsAt: 1_798_761_600_000,
+              state: 'reached',
+              observedAt: 1_770_000_000_000,
+            },
+          ],
+        },
+        'codex~ent': {
+          account: {
+            kind: 'account',
+            label: 'ChatGPT Enterprise',
+            email: 'member@ent.example',
+          },
+          limits: [
+            {
+              window: 'monthly',
+              label: 'Monthly',
+              usedPercent: 100,
+              resetsAt: 1_798_761_600_000,
+              state: 'reached',
+              observedAt: 1_770_000_000_000,
+            },
+          ],
+        },
+      },
+    })
+
+    expect(agents.limitsOf('codex').map((l) => l.window)).toEqual(['seven_day'])
+    expect(agents.limitsOf('codex~ent').map((l) => l.window)).toEqual(['monthly'])
+
+    // 2. setLimit(): a fresher live 7d update clears an older stale reached monthly limit.
+    agents.setLimit('codex~ent', {
+      window: 'seven_day',
+      label: 'Weekly',
+      usedPercent: 1,
+      resetsAt: 1_770_600_000_000,
+      state: 'ok',
+      observedAt: 1_770_000_060_000,
+    })
+    expect(agents.limitsOf('codex~ent').map((l) => l.window)).toEqual(['seven_day'])
   })
 })

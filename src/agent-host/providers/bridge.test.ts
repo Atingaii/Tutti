@@ -283,3 +283,181 @@ describe('inference endpoints', () => {
     })
   })
 })
+
+describe('Gemini session boundaries', () => {
+  it('accepts only authenticated generation requests and translates streamed tool calls', async () => {
+    const server = new ProviderBridge()
+    const requests: unknown[] = []
+    try {
+      const route = await server.route({
+        agentId: 'gemini',
+        providerId: 'test',
+        from: 'gemini',
+        to: 'chat',
+        url: 'https://gateway.test/v1/chat/completions',
+        headers: { Authorization: 'Bearer upstream' },
+        fetch: async (url, init) => {
+          requests.push([
+            String(url),
+            new Headers(init?.headers).get('authorization'),
+            JSON.parse(String(init?.body)),
+          ])
+          return Response.json({
+            choices: [
+              {
+                message: {
+                  content: 'hello',
+                  tool_calls: [{ id: 'c', function: { name: 'run', arguments: '{"a":1}' } }],
+                },
+                finish_reason: 'tool_calls',
+              },
+            ],
+            usage: { prompt_tokens: 9, completion_tokens: 2 },
+          })
+        },
+      })
+      const body = JSON.stringify({
+        model: 'wrong',
+        contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+        tools: [{ functionDeclarations: [{ name: 'run', parameters: { type: 'object' } }] }],
+      })
+      const request = (path: string, key: string) =>
+        fetch(route.baseUrl + path, { method: 'POST', headers: { 'x-goog-api-key': key }, body })
+      const path = '/models/actual:streamGenerateContent?alt=sse'
+      expect((await request(path, 'wrong')).status).toBe(403)
+      expect((await request('/models/actual:delete', route.apiKey)).status).toBe(404)
+      const response = await request(path, route.apiKey)
+      expect(response.status).toBe(200)
+      const frames = (await response.text())
+        .trim()
+        .split('\n\n')
+        .map((frame) => JSON.parse(frame.slice(6)))
+      expect(frames).toMatchObject([
+        { candidates: [{ content: { parts: [{ text: 'hello' }] } }] },
+        {
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: { parts: [{ functionCall: { name: 'run', args: { a: 1 } } }] },
+            },
+          ],
+          usageMetadata: { totalTokenCount: 11 },
+        },
+      ])
+      expect(requests).toMatchObject([
+        [
+          'https://gateway.test/v1/chat/completions',
+          'Bearer upstream',
+          {
+            model: 'actual',
+            stream: true,
+            messages: [{ role: 'user', content: 'hi' }],
+            tools: [{ function: { name: 'run' } }],
+          },
+        ],
+      ])
+    } finally {
+      server.dispose()
+    }
+  })
+  it('keeps native tool signatures within a provider route and counts cached tokens', async () => {
+    const bridge = new ProviderBridge()
+    const sent: unknown[] = []
+    try {
+      const route = await bridge.route({
+        agentId: 'claude-code',
+        providerId: 'google',
+        from: 'anthropic',
+        to: 'gemini',
+        url: 'https://gateway.test/v1beta',
+        headers: {},
+        fetch: async (url, init) => {
+          sent.push([String(url), JSON.parse(String(init?.body))])
+          return Response.json({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { thought: true, text: 'hidden' },
+                    { thoughtSignature: 'opaque', functionCall: { name: 'run', args: { a: 1 } } },
+                  ],
+                },
+                finishReason: 'STOP',
+              },
+            ],
+            usageMetadata: {
+              promptTokenCount: 10,
+              cachedContentTokenCount: 6,
+              candidatesTokenCount: 4,
+            },
+          })
+        },
+      })
+      const post = async (messages: unknown[]) =>
+        (
+          await fetch(route.baseUrl + '/v1/messages', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + route.apiKey },
+            body: JSON.stringify({ model: 'gemini-test', messages }),
+          })
+        ).json()
+      const user = { role: 'user', content: 'hi' }
+      const reply = (await post([user])) as { content: [{ id: string }] }
+      expect(reply).toMatchObject({
+        content: [{ type: 'tool_use', name: 'run', input: { a: 1 } }],
+        usage: { input_tokens: 4, cache_read_input_tokens: 6, output_tokens: 4 },
+      })
+      expect(JSON.stringify(reply)).not.toMatch(/hidden|opaque/)
+      await post([
+        user,
+        { role: 'assistant', content: reply.content },
+        {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: reply.content[0].id, content: 'ok' }],
+        },
+      ])
+      expect(sent[1]).toMatchObject([
+        'https://gateway.test/v1beta/models/gemini-test:generateContent',
+        {
+          contents: [
+            { role: 'user' },
+            {
+              role: 'model',
+              parts: [{ thoughtSignature: 'opaque', functionCall: { name: 'run' } }],
+            },
+            {
+              role: 'user',
+              parts: [{ functionResponse: { name: 'run', response: { output: 'ok' } } }],
+            },
+          ],
+        },
+      ])
+    } finally {
+      bridge.dispose()
+    }
+  })
+})
+
+it('tries alternate model listings after a 403 only on the configured origin', async () => {
+  const requested: string[] = []
+  const result = await testProviderConnection({
+    endpoints: {
+      chat: 'https://gateway.test/v1',
+      responses: 'https://other.test/v1',
+      anthropic: 'https://gateway.test/claude',
+    },
+    authKind: 'bearer',
+    apiKey: 'fake',
+    fetch: async (url) => {
+      requested.push(String(url))
+      return requested.length === 1
+        ? new Response(null, { status: 403 })
+        : Response.json({ data: [{ id: 'example' }] })
+    },
+  })
+  expect(requested).toEqual([
+    'https://gateway.test/v1/models',
+    'https://gateway.test/claude/v1/models',
+  ])
+  expect(result.models[0]?.id).toBe('example')
+})

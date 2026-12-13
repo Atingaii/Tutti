@@ -327,4 +327,48 @@ describe('codex speed tiers config', () => {
       mode: 'read-only',
     })
   })
+
+  it('exposes and applies custom effort levels for third-party provider models absent from Codex catalog', () => {
+    const customLevels = ['low', 'medium', 'high', 'xhigh', 'max']
+    const settings: Settings = {
+      mode: 'agent',
+      collaboration: 'default',
+      model: 'gpt-6.2-custom-provider',
+      effort: 'high',
+      serviceTier: null,
+    }
+    const config = buildConfig(settings, MODELS, customLevels)
+    const effortOpt = config.find((o) => o.category === 'thought_level')
+    expect(effortOpt?.id).toBe('reasoning_effort')
+    expect(effortOpt?.value).toBe('high')
+    expect(effortOpt?.choices?.map((c) => c.value)).toEqual(customLevels)
+
+    const updated = applyOption(settings, MODELS, 'reasoning_effort', 'max', customLevels)
+    expect(updated.effort).toBe('max')
+
+    expect(() => applyOption(settings, MODELS, 'reasoning_effort', 'ultra', customLevels)).toThrow()
+
+    // Explicit empty custom levels (e.g. non-reasoning provider model) omits thought_level.
+    const noEffortConfig = buildConfig(settings, MODELS, [])
+    expect(noEffortConfig.find((o) => o.category === 'thought_level')).toBeUndefined()
+  })
+})
+
+it('respects explicit provider effort levels even for an id also listed by Codex', () => {
+  const settings: Settings = {
+    mode: 'agent',
+    collaboration: 'default',
+    model: MULTI_TIER_MODEL.id,
+    effort: 'medium',
+    serviceTier: null,
+  }
+  const models = [MULTI_TIER_MODEL]
+  const levels = ['low', 'high']
+  const option = (custom?: string[]) =>
+    buildConfig(settings, models, custom).find((o) => o.category === 'thought_level')
+  expect(option(levels)?.choices?.map((c) => c.value)).toEqual(levels)
+  expect(option([])).toBeUndefined()
+  expect(applyOption(settings, models, 'reasoning_effort', 'high', levels).effort).toBe('high')
+  expect(() => applyOption(settings, models, 'reasoning_effort', 'medium', levels)).toThrow()
+  expect(option()?.choices?.map((c) => c.value)).toEqual(['medium'])
 })

@@ -136,7 +136,12 @@ export function normalizeEndpointForMatch(rawUrl: string): string | null {
 export function matchesEndpointMap(rawUrl: string, endpoints: ProviderEndpoints): boolean {
   const target = normalizeEndpointForMatch(rawUrl)
   if (!target) return false
-  for (const candidate of [endpoints.anthropic, endpoints.chat, endpoints.responses]) {
+  for (const candidate of [
+    endpoints.anthropic,
+    endpoints.chat,
+    endpoints.responses,
+    endpoints.gemini,
+  ]) {
     if (!candidate) continue
     const normalized = normalizeEndpointForMatch(candidate)
     if (!normalized) continue

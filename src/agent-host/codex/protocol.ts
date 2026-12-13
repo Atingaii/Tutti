@@ -156,6 +156,7 @@ export type ThreadSourceKind = 'cli' | 'vscode' | 'exec' | 'appServer' | 'unknow
 export interface ThreadListParams {
   cursor?: string | null
   limit?: number | null
+  modelProviders?: string[] | null
   sourceKinds?: ThreadSourceKind[] | null
   cwd?: string | string[] | null
 }
@@ -509,6 +510,8 @@ export interface RateLimitSnapshot {
   spendControlReached?: boolean | null
   /** 后端上报的限额触达类型（如 `workspace_member_usage_limit_reached`）。 */
   rateLimitReachedType?: string | null
+  allowed?: boolean | null
+  limitReached?: boolean | null
 }
 
 export interface GetAccountRateLimitsResponse {

@@ -328,9 +328,18 @@ function capitalize(value: string): string {
 
 /**
  * The effort a model runs `wanted` at: the same when it supports it, else the nearest lower one it
- * supports, else its default.
+ * supports, else its default. Provider capabilities take precedence over a matching catalog id.
  */
-export function effortFor(model: Model | undefined, wanted: string | null): string | null {
+export function effortFor(
+  model: Model | undefined,
+  wanted: string | null,
+  customEffortLevels?: readonly string[],
+): string | null {
+  if (customEffortLevels !== undefined) {
+    if (customEffortLevels.length === 0) return null
+    const carried = wanted ? carriedEffort(customEffortLevels, wanted) : null
+    return carried ?? (customEffortLevels.includes('medium') ? 'medium' : customEffortLevels[0]!)
+  }
   if (!model) return wanted
   const supported = model.supportedReasoningEfforts.map((e) => e.reasoningEffort)
   const carried = wanted ? carriedEffort(supported, wanted) : null
@@ -429,7 +438,26 @@ export function olderModels(models: readonly Model[]): Set<string> {
   return older
 }
 
-export function buildConfig(settings: Settings, models: readonly Model[]): ConfigOption[] {
+function buildCustomEffortOption(levels: readonly string[], effort: string): ConfigOption {
+  return {
+    id: EFFORT_ID,
+    name: t('codex.option.effort'),
+    description: t('codex.option.effortDescription'),
+    category: 'thought_level',
+    type: 'select',
+    value: effort,
+    choices: levels.map((level) => ({
+      value: level,
+      name: capitalize(level),
+    })),
+  }
+}
+
+export function buildConfig(
+  settings: Settings,
+  models: readonly Model[],
+  customEffortLevels?: readonly string[],
+): ConfigOption[] {
   const listed = models.filter((model) => !model.hidden)
   const current = findModel(models, settings.model)
   const older = olderModels(listed)
@@ -489,7 +517,10 @@ export function buildConfig(settings: Settings, models: readonly Model[]): Confi
     },
   ]
   const efforts = current?.supportedReasoningEfforts ?? []
-  if (efforts.length > 0 && settings.effort) {
+  if (customEffortLevels !== undefined) {
+    const resolved = effortFor(current, settings.effort, customEffortLevels)
+    if (resolved) options.push(buildCustomEffortOption(customEffortLevels, resolved))
+  } else if (efforts.length > 0 && settings.effort) {
     options.push({
       id: EFFORT_ID,
       name: t('codex.option.effort'),
@@ -557,6 +588,7 @@ export function applyOption(
   models: readonly Model[],
   optionId: string,
   value: string | boolean,
+  customEffortLevels?: readonly string[],
 ): Settings {
   switch (optionId) {
     case MODE_ID:
@@ -569,13 +601,19 @@ export function applyOption(
       if (typeof value !== 'string' || value === '') throw new ConfigValueError(optionId, value)
       const model = findModel(models, value)
       if (models.length > 0 && !model) throw new ConfigValueError(optionId, value)
-      return { ...settings, model: value, effort: effortFor(model, settings.effort) }
+      return {
+        ...settings,
+        model: value,
+        effort: effortFor(model, settings.effort, customEffortLevels),
+      }
     }
     case EFFORT_ID: {
       const model = findModel(models, settings.model)
       const supported =
         typeof value === 'string' &&
-        (!model || model.supportedReasoningEfforts.some((e) => e.reasoningEffort === value))
+        (customEffortLevels !== undefined
+          ? customEffortLevels.includes(value)
+          : !model || model.supportedReasoningEfforts.some((e) => e.reasoningEffort === value))
       if (!supported) throw new ConfigValueError(optionId, value)
       return { ...settings, effort: value as string }
     }

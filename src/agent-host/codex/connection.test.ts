@@ -877,7 +877,7 @@ describe('sessions', () => {
           url: 'http://127.0.0.1:4567/mcp/servers/magpie',
           http_headers: {},
         },
-        magpie: { enabled: false },
+        magpie: { command: 'npx', enabled: false },
         'chrome-devtools-kettu': {
           url: 'http://127.0.0.1:4567/mcp/servers/chrome-devtools',
           http_headers: {},
@@ -936,8 +936,117 @@ describe('sessions', () => {
         url: 'http://127.0.0.1:4567/mcp/servers/chrome-devtools',
         http_headers: {},
       },
-      'chrome-devtools': { enabled: false },
+      'chrome-devtools': { command: 'npx', enabled: false },
     })
+  })
+
+  it('preserves minimal stdio/http transport on disabled overrides without leaking untrusted project configs or secrets', async () => {
+    const { server, connection } = await connect()
+    server.on('config/read', () => ({
+      config: {
+        mcp_servers: {
+          shared: { command: 'node', args: ['user.js'] },
+          'proj-stdio': {
+            command: 'npx',
+            args: ['-y', 'proj-stdio'],
+            env: { SECRET_TOKEN: 'do-not-leak' },
+          },
+          'proj-http': {
+            url: 'https://mcp.project.example/v1',
+            http_headers: { Authorization: 'Bearer secret-header' },
+          },
+        },
+      },
+      layers: [
+        {
+          name: { type: 'project', dotCodexFolder: '/repo/.codex' },
+          disabledReason: 'untrusted',
+          config: {
+            mcp_servers: {
+              'proj-stdio': {
+                command: 'npx',
+                args: ['-y', 'proj-stdio'],
+                env: { SECRET_TOKEN: 'do-not-leak' },
+              },
+              'proj-http': {
+                url: 'https://mcp.project.example/v1',
+                http_headers: { Authorization: 'Bearer secret-header' },
+              },
+              'proj-enable-only': { enabled: true },
+              shared: { url: 'https://project-override.example/mcp' },
+            },
+          },
+        },
+        {
+          name: { type: 'user', file: '/home/.codex/config.toml' },
+          config: {
+            mcp_servers: {
+              'proj-enable-only': { command: 'uvx', args: ['base-server'], enabled: false },
+              shared: { command: 'node', args: ['user.js'] },
+            },
+          },
+        },
+      ],
+    }))
+
+    // Untrusted: project-only servers are omitted (never leaked), and `shared` keeps the user
+    // layer's `command` rather than taking the untrusted project layer's `url`.
+    await connection.newSession('/repo/sub', {
+      projectServers: ['proj-stdio', 'proj-http', 'absent-server'],
+      mcpServers: [
+        {
+          type: 'http',
+          name: 'shared-kettu',
+          url: 'http://127.0.0.1:4567/mcp/servers/shared',
+          headers: [],
+          replaces: ['shared'],
+        },
+      ],
+    })
+    const untrusted = server.sent('thread/start')[0] as {
+      config: { mcp_servers: Record<string, Record<string, unknown>> }
+    }
+    expect(untrusted.config.mcp_servers).toEqual({
+      'shared-kettu': {
+        url: 'http://127.0.0.1:4567/mcp/servers/shared',
+        http_headers: {},
+      },
+      shared: { command: 'node', enabled: false },
+    })
+    expect(untrusted.config.mcp_servers['proj-stdio']).toBeUndefined()
+    expect(untrusted.config.mcp_servers['proj-http']).toBeUndefined()
+    expect(untrusted.config.mcp_servers['absent-server']).toBeUndefined()
+
+    // Trusted: preserves `command` for stdio, `url` for http, inherits user `command` when the
+    // project layer only sets `enabled: true`, replaces user `command` with project `url` cleanly
+    // (never emitting both), omits absent servers, and never copies env/http_headers secrets.
+    await connection.newSession('/repo/sub', {
+      projectTrusted: true,
+      projectServers: ['proj-stdio', 'proj-http', 'proj-enable-only', 'absent-server'],
+      mcpServers: [
+        {
+          type: 'http',
+          name: 'shared-kettu',
+          url: 'http://127.0.0.1:4567/mcp/servers/shared',
+          headers: [],
+          replaces: ['shared'],
+        },
+      ],
+    })
+    const trusted = server.sent('thread/start')[1] as {
+      config: { mcp_servers: Record<string, Record<string, unknown>> }
+    }
+    expect(trusted.config.mcp_servers).toEqual({
+      'shared-kettu': {
+        url: 'http://127.0.0.1:4567/mcp/servers/shared',
+        http_headers: {},
+      },
+      shared: { url: 'https://project-override.example/mcp', enabled: false },
+      'proj-stdio': { command: 'npx', enabled: false },
+      'proj-http': { url: 'https://mcp.project.example/v1', enabled: false },
+      'proj-enable-only': { command: 'uvx', enabled: false },
+    })
+    expect(trusted.config.mcp_servers['absent-server']).toBeUndefined()
   })
 
   it('handles whitespace-normalized names, built-in server clashes and fallback projectServers clashes', async () => {
@@ -1002,12 +1111,12 @@ describe('sessions', () => {
     }
     expect(guarded.config.mcp_servers).toEqual({
       'kettu-kettu': { url: 'http://127.0.0.1:9/mcp', http_headers: {} },
-      kettu: { enabled: false },
+      kettu: { command: 'npx', enabled: false },
       'chrome_devtools-kettu': {
         url: 'http://127.0.0.1:4567/mcp/servers/chrome',
         http_headers: {},
       },
-      chrome_devtools: { enabled: false },
+      chrome_devtools: { command: 'npx', enabled: false },
     })
   })
 
@@ -1132,6 +1241,7 @@ describe('sessions', () => {
       cwd: '/project',
       cursor: null,
       sourceKinds: ['cli', 'vscode', 'exec', 'appServer', 'unknown'],
+      modelProviders: [],
     })
   })
 
@@ -1176,7 +1286,60 @@ describe('sessions', () => {
       cwd: null,
       cursor: null,
       sourceKinds: ['cli', 'vscode', 'exec', 'appServer', 'unknown'],
+      modelProviders: [],
     })
+  })
+
+  it('falls back without modelProviders on older app-servers and remembers the fallback', async () => {
+    const { server, connection } = await connect()
+    server.on('thread/list', (params) => {
+      if ('modelProviders' in params) {
+        throw new FakeRpcError(-32602, 'unknown field `modelProviders`')
+      }
+      return {
+        data: [{ ...threadResponse('legacy-1').thread, name: 'Legacy thread' }],
+        nextCursor: null,
+      }
+    })
+
+    const first = await connection.listSessions('/project', null)
+    expect(first.sessions).toHaveLength(1)
+    expect(first.sessions[0]?.sessionId).toBe('legacy-1')
+    expect(server.sent('thread/list')).toEqual([
+      {
+        cwd: '/project',
+        cursor: null,
+        sourceKinds: ['cli', 'vscode', 'exec', 'appServer', 'unknown'],
+        modelProviders: [],
+      },
+      {
+        cwd: '/project',
+        cursor: null,
+        sourceKinds: ['cli', 'vscode', 'exec', 'appServer', 'unknown'],
+      },
+    ])
+
+    // Subsequent calls reuse the remembered capability and omit modelProviders immediately.
+    const second = await connection.listSessions(null, 'cursor-2')
+    expect(second.sessions).toHaveLength(1)
+    expect(server.sent('thread/list')).toHaveLength(3)
+    expect(server.sent('thread/list')[2]).toEqual({
+      cwd: null,
+      cursor: 'cursor-2',
+      sourceKinds: ['cli', 'vscode', 'exec', 'appServer', 'unknown'],
+    })
+  })
+
+  it('does not swallow unrelated thread/list errors when modelProviders is sent', async () => {
+    const { server, connection } = await connect()
+    server.on('thread/list', () => {
+      throw new FakeRpcError(-32000, 'sqlite database locked')
+    })
+
+    await expect(connection.listSessions('/project', null)).rejects.toMatchObject({
+      code: -32000,
+    })
+    expect(server.sent('thread/list')).toHaveLength(1)
   })
 
   it('unsubscribes on close and deletes for good on delete', async () => {
@@ -5142,6 +5305,83 @@ describe('inter-session notifications', () => {
       label: 'ChatGPT Plus',
       email: 'fresh@example.com',
     })
+  })
+
+  it('waits for background token refresh and returns fresh paid models on hidden options read after plan upgrade', async () => {
+    const server = new FakeAppServer()
+    const freeModel: Model = {
+      ...FAKE_MODELS[0]!,
+      id: 'gpt-free-mini',
+      displayName: 'gpt-free-mini',
+    }
+    const paidModel: Model = {
+      ...FAKE_MODELS[0]!,
+      id: 'gpt-paid-pro',
+      displayName: 'gpt-paid-pro',
+    }
+    let jwtPlanType = 'free'
+    let releaseTokenRefresh: (() => void) | null = null
+    server.on('account/read', (params) => {
+      const refreshToken = Boolean((params as { refreshToken?: boolean } | undefined)?.refreshToken)
+      if (refreshToken) {
+        return new Promise((resolve) => {
+          releaseTokenRefresh = () => {
+            jwtPlanType = 'plus'
+            resolve({
+              account: { type: 'chatgpt', email: 'upgrade@example.com', planType: jwtPlanType },
+              requiresOpenaiAuth: true,
+            })
+          }
+        })
+      }
+      return {
+        account: { type: 'chatgpt', email: 'upgrade@example.com', planType: jwtPlanType },
+        requiresOpenaiAuth: true,
+      }
+    })
+    server.on('account/rateLimits/read', () => ({
+      rateLimits: {
+        limitId: 'codex',
+        limitName: null,
+        planType: 'plus',
+        primary: { usedPercent: 5, windowDurationMins: 300, resetsAt: 2_000_000_000 },
+        secondary: null,
+      },
+      rateLimitsByLimitId: null,
+    }))
+    server.on('model/list', () => ({
+      data: jwtPlanType === 'plus' ? [freeModel, paidModel] : [freeModel],
+      nextCursor: null,
+    }))
+    server.on('thread/start', () =>
+      threadResponse('hidden-options-thread', { model: 'gpt-paid-pro' }),
+    )
+
+    const h = hooks()
+    const connection = new CodexConnection(server.transport, h.value, {
+      spec: SPEC,
+      env: { HOME: '/home' },
+      platform: 'darwin',
+    })
+    await connection.initialize('1.2.3')
+    await connection.readAuthStatus()
+    expect(h.accounts.at(-1)?.label).toBe('ChatGPT Free')
+
+    // Limits detect the Free -> Plus upgrade and start a background OAuth token refresh.
+    await connection.readLimits()
+    expect(h.accounts.at(-1)?.label).toBe('ChatGPT Plus')
+    await until(() => releaseTokenRefresh !== null)
+
+    // Opening a hidden options session while token refresh is still in flight waits for the JWT
+    // refresh and fetches fresh models instead of caching the stale Free-tier list.
+    const optionsPromise = connection.newSession('/project', { hidden: 'options' })
+    releaseTokenRefresh!()
+    const opened = await optionsPromise
+    const modelOption = opened.config.find((option) => option.id === 'model')
+    expect(modelOption?.choices?.map((choice) => choice.value)).toEqual([
+      'gpt-free-mini',
+      'gpt-paid-pro',
+    ])
   })
 })
 

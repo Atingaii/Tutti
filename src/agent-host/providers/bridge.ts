@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { ProviderProtocol } from '@shared/providers'
 import { readLimited } from '../registry'
+import { inferenceEndpointUrl } from './probe'
 import { decode, row, translateRequest, WireReply, type ClientProtocol } from './wire'
 
 interface Route {
@@ -65,7 +66,7 @@ function fail(res: ServerResponse, status: number): void {
 // Each random capability identifies one fixed upstream. No proxy URL, upstream key or
 // forwarded headers ever come from a client request.
 export class ProviderBridge {
-  private readonly routes = new Map<string, Route>()
+  private readonly routes = new Map<string, Route & { signatures: Map<string, string> }>()
   private readonly server = createServer((req, res) => {
     void this.handle(req, res).catch(() => fail(res, 502))
   })
@@ -79,7 +80,10 @@ export class ProviderBridge {
     await this.listening
     const addr = this.server.address()
     if (!addr || typeof addr === 'string') throw new Error('No local provider endpoint')
-    const baseUrl = 'http://127.0.0.1:' + addr.port + (route.from === 'responses' ? '/v1' : '')
+    const baseUrl =
+      'http://127.0.0.1:' +
+      addr.port +
+      (route.from === 'responses' ? '/v1' : route.from === 'gemini' ? '/v1beta' : '')
     let apiKey = token()
     for (const [key, existing] of this.routes) {
       if (
@@ -96,7 +100,10 @@ export class ProviderBridge {
         else this.routes.delete(key)
       }
     }
-    this.routes.set(apiKey, route)
+    this.routes.set(apiKey, {
+      ...route,
+      signatures: this.routes.get(apiKey)?.signatures ?? new Map(),
+    })
     return { apiKey, baseUrl }
   }
 
@@ -121,10 +128,16 @@ export class ProviderBridge {
   }
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const auth = req.headers.authorization
-    const route = auth?.startsWith('Bearer ') ? this.routes.get(auth.slice(7)) : null
+    const google = req.headers['x-goog-api-key']
+    const route = auth?.startsWith('Bearer ')
+      ? this.routes.get(auth.slice(7))
+      : typeof google === 'string'
+        ? this.routes.get(google)
+        : null
     const addr = this.server.address()
     if (
       !route ||
+      (google !== undefined && (route.from !== 'gemini' || auth !== undefined)) ||
       req.headers.origin !== undefined ||
       !addr ||
       typeof addr === 'string' ||
@@ -132,7 +145,13 @@ export class ProviderBridge {
     )
       return fail(res, 403)
     const path = route.from === 'anthropic' ? '/v1/messages' : '/v1/responses'
-    if (req.method !== 'POST' || req.url?.split('?')[0] !== path) return fail(res, 404)
+    const received = req.url?.split('?')[0] ?? ''
+    const generation =
+      route.from === 'gemini'
+        ? /^\/v1beta\/models\/([^:?#]+):(streamGenerateContent|generateContent)$/.exec(received)
+        : null
+    if (req.method !== 'POST' || (route.from === 'gemini' ? !generation : received !== path))
+      return fail(res, 404)
     const abort = new AbortController()
     res.once('close', () => abort.abort())
     const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(15 * 60 * 1000)])
@@ -145,15 +164,23 @@ export class ProviderBridge {
     }
     let request
     try {
-      request = translateRequest(
-        row(JSON.parse(Buffer.concat(chunks).toString('utf8'))),
-        route.from,
-        route.to,
-      )
+      const input = row(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      if (generation) {
+        input.model = decodeURIComponent(generation[1]!)
+        input.stream = generation[2] === 'streamGenerateContent'
+      }
+      request = translateRequest(input, route.from, route.to, route.signatures)
     } catch {
       return fail(res, 400)
     }
-    const upstream = await route.fetch(route.url, {
+    const url =
+      route.to === 'gemini'
+        ? inferenceEndpointUrl(route.url, route.to, request.model).replace(
+            /:generateContent$/,
+            request.stream ? ':streamGenerateContent?alt=sse' : ':generateContent',
+          )
+        : route.url
+    const upstream = await route.fetch(url, {
       method: 'POST',
       headers: { ...route.headers, 'content-type': 'application/json' },
       redirect: 'error',
@@ -171,13 +198,14 @@ export class ProviderBridge {
     )
     if (upstream.headers.get('content-type')?.includes('text/event-stream')) {
       for await (const event of events(upstream)) {
-        for (const part of decode(event, route.to, true)) reply.add(part)
+        for (const part of decode(event, route.to, true, route.signatures)) reply.add(part)
         if (res.writableNeedDrain) await once(res, 'drain', { signal })
       }
     } else {
       const payload = await readLimited(upstream, limit)
       if (!payload) return fail(res, 502)
-      for (const part of decode(row(JSON.parse(payload)), route.to, false)) reply.add(part)
+      for (const part of decode(row(JSON.parse(payload)), route.to, false, route.signatures))
+        reply.add(part)
     }
     const result = reply.finish()
     res.end(request.stream ? undefined : JSON.stringify(result))

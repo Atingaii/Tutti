@@ -1,10 +1,10 @@
-// Only the two single-protocol harnesses need translation. Keep provider credentials,
-// client headers and transport-specific options out of the message representation.
+// Keep provider credentials and transport options out of the message representation.
+import { randomUUID } from 'node:crypto'
 import type { ProviderProtocol } from '@shared/providers'
 import { validateModelId } from './backup'
 import { chatTokenLimitKey } from './probe'
 
-export type ClientProtocol = 'anthropic' | 'responses'
+export type ClientProtocol = 'anthropic' | 'responses' | 'gemini'
 type Row = Record<string, unknown>
 export function row(value: unknown): Row {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Row) : {}
@@ -169,14 +169,121 @@ function encodeTurns(turns: Turn[], to: ProviderProtocol): Row[] {
   return result
 }
 
-export function translateRequest(input: Row, from: ClientProtocol, to: ProviderProtocol) {
+function geminiInput(input: Row): Row {
+  const pending = new Map<string, string[]>()
+  const messages = list(input.contents).map(({ role, parts }) => {
+    const content: Row[] = []
+    for (const part of list(parts)) {
+      if (part.thought) continue
+      if (part.functionCall) {
+        const call = row(part.functionCall)
+        const name = str(call.name)
+        const id = str(call.id) || randomUUID()
+        const queue = pending.get(name) ?? []
+        queue.push(id)
+        pending.set(name, queue)
+        content.push({ type: 'tool_use', name, id, input: call.args })
+      } else if (part.functionResponse) {
+        const result = row(part.functionResponse)
+        const queue = pending.get(str(result.name)) ?? []
+        const index = result.id ? queue.indexOf(str(result.id)) : 0
+        const id = index >= 0 ? queue.splice(index, 1)[0] : str(result.id)
+        if (!id) throw new Error('Missing tool call')
+        content.push({
+          type: 'tool_result',
+          tool_use_id: id,
+          content: JSON.stringify(result.response),
+        })
+      } else if (part.inlineData) {
+        const data = row(part.inlineData)
+        content.push({
+          type: 'image',
+          source: { type: 'base64', media_type: data.mimeType, data: data.data },
+        })
+      } else if (typeof part.text === 'string') content.push({ type: 'text', text: part.text })
+    }
+    return { role: role === 'model' ? 'assistant' : 'user', content }
+  })
+  const config = row(input.generationConfig)
+  const choice = row(row(input.toolConfig).functionCallingConfig)
+  const tools = list(input.tools)
+    .flatMap((t) => list(t.functionDeclarations))
+    .map((t) => ({
+      name: t.name,
+      description: t.description,
+      input_schema: t.parametersJsonSchema ?? t.parameters ?? { type: 'object', properties: {} },
+    }))
+  return {
+    model: input.model,
+    stream: input.stream,
+    messages,
+    system: text(row(input.systemInstruction).parts),
+    tools,
+    tool_choice: str(choice.mode).toLowerCase(),
+    max_tokens: config.maxOutputTokens,
+    temperature: config.temperature,
+    top_p: config.topP,
+    stop_sequences: config.stopSequences,
+  }
+}
+
+function geminiTurns(turns: Turn[], signatures?: Map<string, string>): Row[] {
+  const names = new Map<string, string>()
+  const contents: { role: string; parts: Row[] }[] = []
+  for (const turn of turns) {
+    if (turn.role === 'tool') {
+      const name = names.get(turn.id)
+      if (!name) throw new Error('Missing tool name')
+      const part = { functionResponse: { name, response: { output: turn.result } } }
+      const previous = contents.at(-1)
+      if (previous?.role === 'user') previous.parts.push(part)
+      else contents.push({ role: 'user', parts: [part] })
+      continue
+    }
+    const parts: Row[] = turn.content.map((part) => {
+      if ('text' in part) return part
+      const src = imageSource(part.image)
+      if (src.type !== 'base64') throw new Error('Inline media required')
+      return { inlineData: { mimeType: src.media_type, data: src.data } }
+    })
+    for (const call of turn.calls) {
+      names.set(call.id, call.name)
+      parts.push({
+        functionCall: { name: call.name, args: args(call.arguments) },
+        thoughtSignature: signatures?.get(call.id),
+      })
+    }
+    contents.push({ role: turn.role === 'assistant' ? 'model' : 'user', parts })
+  }
+  return contents
+}
+
+export function translateRequest(
+  input: Row,
+  from: ClientProtocol,
+  to: ProviderProtocol,
+  signatures?: Map<string, string>,
+) {
+  if (from === 'gemini') {
+    input = geminiInput(input)
+    from = 'anthropic'
+  }
   const { system, turns } = messages(input, from)
-  const messagesOut = encodeTurns(turns, to)
+  const messagesOut = to === 'gemini' ? geminiTurns(turns, signatures) : encodeTurns(turns, to)
   const model = validateModelId(str(input.model))
   const stream = input.stream === true
-  const body: Row = { model, stream }
+  const body: Row = to === 'gemini' ? {} : { model, stream }
   const max = input.max_tokens ?? input.max_output_tokens
-  if (to === 'responses') {
+  if (to === 'gemini') {
+    body.contents = messagesOut
+    if (system) body.systemInstruction = { parts: [{ text: system }] }
+    body.generationConfig = {
+      maxOutputTokens: max,
+      temperature: input.temperature,
+      topP: input.top_p,
+      stopSequences: input.stop_sequences,
+    }
+  } else if (to === 'responses') {
     body.input = messagesOut
     body.store = false
     if (system) body.instructions = system
@@ -193,7 +300,7 @@ export function translateRequest(input: Row, from: ClientProtocol, to: ProviderP
     body.messages = messagesOut
   }
   for (const key of ['temperature', 'top_p'])
-    if (typeof input[key] === 'number') body[key] = input[key]
+    if (to !== 'gemini' && typeof input[key] === 'number') body[key] = input[key]
   if (to === 'chat' && input.stop_sequences) body.stop = input.stop_sequences
   const custom = new Set<string>()
   const tools: Row[] = []
@@ -209,6 +316,10 @@ export function translateRequest(input: Row, from: ClientProtocol, to: ProviderP
         ? { type: 'object', properties: { input: { type: 'string' } }, required: ['input'] }
         : { type: 'object', properties: {} })
     const fn = { name, description: str(tool.description), parameters }
+    if (to === 'gemini') {
+      tools.push({ name, description: fn.description, parametersJsonSchema: parameters })
+      continue
+    }
     tools.push(
       to === 'anthropic'
         ? { name, description: fn.description, input_schema: parameters }
@@ -221,7 +332,21 @@ export function translateRequest(input: Row, from: ClientProtocol, to: ProviderP
     body.tools = tools
     const choice = row(input.tool_choice)
     const mode = str(choice.type) || str(input.tool_choice)
-    if (choice.name)
+    if (to === 'gemini') {
+      body.tools = [{ functionDeclarations: tools }]
+      const selected = choice.name ? [choice.name] : undefined
+      body.toolConfig = {
+        functionCallingConfig: {
+          mode:
+            selected || mode === 'any' || mode === 'required'
+              ? 'ANY'
+              : mode === 'none'
+                ? 'NONE'
+                : 'AUTO',
+          allowedFunctionNames: selected,
+        },
+      }
+    } else if (choice.name)
       body.tool_choice =
         to === 'chat'
           ? { type: 'function', function: { name: choice.name } }
@@ -231,7 +356,7 @@ export function translateRequest(input: Row, from: ClientProtocol, to: ProviderP
         mode === 'any' || mode === 'required' ? (to === 'anthropic' ? 'any' : 'required') : mode
       body.tool_choice = to === 'anthropic' ? { type: value } : value
     }
-    if (to !== 'anthropic' && choice.disable_parallel_tool_use === true)
+    if (to !== 'anthropic' && to !== 'gemini' && choice.disable_parallel_tool_use === true)
       body.parallel_tool_calls = false
   }
   return { body, model, stream, custom }
@@ -256,9 +381,41 @@ export function* decode(
   event: Row,
   protocol: ProviderProtocol,
   streaming: boolean,
+  signatures?: Map<string, string>,
 ): Generator<Piece> {
   if (event.error || event.type === 'error' || event.type === 'response.failed')
     throw new Error('Upstream error')
+  if (protocol === 'gemini') {
+    const candidate = list(event.candidates)[0]
+    const usage = row(event.usageMetadata)
+    if (event.usageMetadata)
+      yield {
+        usage: {
+          input_tokens: usage.promptTokenCount,
+          output_tokens:
+            Number(usage.candidatesTokenCount ?? 0) + Number(usage.thoughtsTokenCount ?? 0),
+          input_tokens_details: { cached_tokens: usage.cachedContentTokenCount },
+        },
+      }
+    for (const part of list(row(candidate?.content).parts)) {
+      if (part.thought) continue
+      if (part.text) yield { text: str(part.text) }
+      if (part.functionCall) {
+        const call = row(part.functionCall)
+        const id = 'call_' + randomUUID()
+        const signature = str(part.thoughtSignature)
+        // The next tool result must carry the opaque signature back to this route only.
+        if (signature && signatures && signature.length <= 65536) {
+          if (signatures.size >= 128) signatures.delete(signatures.keys().next().value!)
+          signatures.set(id, signature)
+        }
+        yield { index: -1, id, name: str(call.name), arguments: JSON.stringify(call.args ?? {}) }
+      }
+    }
+    if (candidate?.finishReason)
+      yield { stop: candidate.finishReason === 'MAX_TOKENS' ? 'length' : 'stop' }
+    return
+  }
   if (event.usage) yield { usage: row(event.usage) }
   if (protocol === 'chat') {
     const choice = list(event.choices)[0]
@@ -403,12 +560,18 @@ export class WireReply {
     } else if ('stop' in piece) {
       if (!this.stop) this.stop = piece.stop || 'stop'
     } else if ('index' in piece) {
-      const call = this.calls.get(piece.index) ?? { id: '', name: '', arguments: '' }
+      const index = piece.index === -1 ? this.calls.size : piece.index
+      const call = this.calls.get(index) ?? { id: '', name: '', arguments: '' }
       call.id ||= piece.id || ''
       call.name += piece.name || ''
       call.arguments += piece.arguments || ''
-      this.calls.set(piece.index, call)
+      this.calls.set(index, call)
     } else if (piece.text) {
+      if (this.from === 'gemini') {
+        this.content += piece.text
+        this.geminiFrame([{ text: piece.text }], false)
+        return
+      }
       const msgId = 'msg_' + this.id
       if (!this.content) {
         this.start()
@@ -449,9 +612,44 @@ export class WireReply {
     }
   }
 
+  private geminiFrame(parts: Row[], complete: boolean): Row {
+    const usage = row(this.envelope([], true).usage)
+    const frame = {
+      candidates: [
+        {
+          index: 0,
+          content: { role: 'model', parts },
+          finishReason: complete
+            ? this.stop === 'length' || this.stop === 'incomplete' || this.stop === 'max_tokens'
+              ? 'MAX_TOKENS'
+              : 'STOP'
+            : undefined,
+        },
+      ],
+      usageMetadata: complete
+        ? {
+            promptTokenCount: usage.input_tokens,
+            cachedContentTokenCount: row(usage.input_tokens_details).cached_tokens,
+            candidatesTokenCount: usage.output_tokens,
+            totalTokenCount: usage.total_tokens,
+          }
+        : undefined,
+    }
+    if (this.request.stream) this.write('data: ' + JSON.stringify(frame) + '\n\n')
+    return frame
+  }
+
   finish(): Row {
     if (!this.stop || (!this.content && !this.calls.size)) throw new Error('Incomplete reply')
     const output: Row[] = []
+    if (this.from === 'gemini') {
+      if (!this.request.stream && this.content) output.push({ text: this.content })
+      for (const call of this.calls.values()) {
+        if (!call.name) throw new Error('Invalid tool call')
+        output.push({ functionCall: { id: call.id, name: call.name, args: args(call.arguments) } })
+      }
+      return this.geminiFrame(output, true)
+    }
     if (!this.content) this.start()
     else if (this.from === 'anthropic') {
       output.push({ type: 'text', text: this.content })

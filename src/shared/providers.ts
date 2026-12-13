@@ -3,11 +3,19 @@
 
 import type { AgentId, HarnessId } from './agents'
 
-export type ProviderProtocol = 'anthropic' | 'chat' | 'responses'
+export type ProviderProtocol = 'anthropic' | 'chat' | 'responses' | 'gemini'
 
-export const PROVIDER_PROTOCOLS: readonly ProviderProtocol[] = ['anthropic', 'chat', 'responses']
+export const PROVIDER_PROTOCOLS: readonly ProviderProtocol[] = [
+  'anthropic',
+  'chat',
+  'responses',
+  'gemini',
+]
 
-/** Base URL per protocol (up to the API version segment, e.g. `/v1` or `/anthropic`). */
+/**
+ * Base URL per protocol (up to the API version segment, e.g. `/v1`, `/anthropic` or `/v1beta`).
+ * Gemini endpoints always take the key in `x-goog-api-key`; `authKind` applies to the others.
+ */
 export type ProviderEndpoints = Partial<Record<ProviderProtocol, string>>
 
 export type ProviderAuthKind = 'bearer' | 'x-api-key' | 'none'
@@ -356,7 +364,7 @@ export const PROVIDER_MAX_HEADER_VALUE_CHARS = 4096
 export const PROVIDER_MIN_MASKED_KEY_LEN = 8
 
 export function isProviderProtocol(value: unknown): value is ProviderProtocol {
-  return value === 'anthropic' || value === 'chat' || value === 'responses'
+  return value === 'anthropic' || value === 'chat' || value === 'responses' || value === 'gemini'
 }
 
 export function isProviderAuthKind(value: unknown): value is ProviderAuthKind {
@@ -406,6 +414,16 @@ export function isLocalEndpoints(endpoints: ProviderEndpoints): boolean {
   return urls.length > 0 && urls.every(isLoopbackUrl)
 }
 
+/**
+ * Splits a Gemini endpoint into its base and API version segment (`v1beta`, `v1`, ...). Google's
+ * SDKs add `v1beta` to a base without one, so that is the version assumed then.
+ */
+export function splitGeminiEndpoint(url: string): { base: string; version: string } {
+  const trimmed = url.trim().replace(/\/+$/, '')
+  const match = /^(.*)\/(v\d+(?:alpha|beta)?\d*)$/i.exec(trimmed)
+  return match ? { base: match[1]!, version: match[2]! } : { base: trimmed, version: 'v1beta' }
+}
+
 /** Protocols that a provider has a non-empty endpoint for. */
 export function providerProtocols(provider: Pick<ModelProvider, 'endpoints'>): ProviderProtocol[] {
   return PROVIDER_PROTOCOLS.filter((protocol) => {
@@ -452,6 +470,12 @@ export function inferProviderEndpoints(raw: string): ProviderEndpoints {
     url.hash
   )
     return {}
+  if (url.hostname === 'generativelanguage.googleapis.com' && !url.pathname.endsWith('/openai')) {
+    const { base: root, version } = splitGeminiEndpoint(base)
+    const gemini = root + '/' + version
+    return { gemini, chat: gemini + '/openai' }
+  }
+  if (/\/v\d+(?:beta|alpha)\d*$/i.test(url.pathname)) return { gemini: base }
   if (url.pathname.endsWith('/chat/completions'))
     return { chat: base.slice(0, -'/chat/completions'.length) }
   if (url.pathname.endsWith('/responses')) return { responses: base.slice(0, -'/responses'.length) }

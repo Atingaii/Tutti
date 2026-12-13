@@ -14,7 +14,11 @@ import type { Platform } from '@shared/platform'
 import type { ModelProvider } from '@shared/providers'
 import type { AgentId, HarnessId } from '@shared/thread'
 import type { SealedConfigBackups, SealedConfigBackupSummary } from '../config-backup'
-import type { Env } from '../find-command'
+import { createHash } from 'node:crypto'
+import path from 'node:path'
+import os from 'node:os'
+import { geminiProviderHome } from './gemini-home'
+import { getEnv, type Env } from '../find-command'
 import {
   buildOpenCodeProviderEntry,
   buildSessionProviderLaunch,
@@ -52,6 +56,7 @@ export interface AgentProviderManagerDeps {
   persistence: AgentProvidersPersistence
   platform: Platform
   home?: string
+  harnessHomes?: string
   port: ProviderLibraryPort
   backups: SealedConfigBackups
   log?: (level: 'info' | 'warn' | 'error', message: string) => void
@@ -145,6 +150,10 @@ export class AgentProviderManager {
 
   getConfig(agentId: AgentId): AgentProvidersConfig {
     return this.deps.persistence.read(agentId)
+  }
+
+  getProvider(providerId: string): Promise<ModelProvider | null> {
+    return this.port.getProvider(providerId).catch(() => null)
   }
 
   private async saveConfig(agentId: AgentId, next: AgentProvidersConfig): Promise<void> {
@@ -523,6 +532,7 @@ export class AgentProviderManager {
     agentId: AgentId
     providerId: string
     model: string
+    projectTrusted?: boolean
   }): Promise<PreparedSessionProviderLaunch> {
     const harnessId = this.deps.agents.harnessOf(params.agentId)
     if (!harnessId || !supportsModelProviders(harnessId)) {
@@ -549,14 +559,18 @@ export class AgentProviderManager {
     }
     const resolvedModel = params.model || binding.mainModel
     const convert = !supportedProtocolsForHarness(harnessId).includes(protocol)
-    const from = harnessId === 'claude-code' ? 'anthropic' : 'responses'
+    const from =
+      harnessId === 'claude-code' ? 'anthropic' : harnessId === 'gemini' ? 'gemini' : 'responses'
     const local = convert
       ? await this.bridge.route({
           agentId: params.agentId,
           providerId: provider.id,
           from,
           to: protocol,
-          url: inferenceEndpointUrl(validateBaseUrl(endpoint), protocol),
+          url:
+            protocol === 'gemini'
+              ? validateBaseUrl(endpoint)
+              : inferenceEndpointUrl(validateBaseUrl(endpoint), protocol),
           headers: buildProviderAuthHeaders(
             protocol,
             provider.authKind,
@@ -595,10 +609,64 @@ export class AgentProviderManager {
     }
 
     return {
-      launch,
+      launch: await this.withHarnessHome(params.agentId, harnessId, launch, params.projectTrusted),
       providerId: params.providerId,
       protocol,
       model: resolvedModel,
+    }
+  }
+
+  private async withHarnessHome(
+    agentId: AgentId,
+    harnessId: HarnessId,
+    launch: SessionProviderLaunchSpec,
+    projectTrusted?: boolean,
+  ): Promise<SessionProviderLaunchSpec> {
+    if (harnessId !== 'gemini') return launch
+    if (!this.deps.harnessHomes) {
+      throw new Error('Gemini CLI cannot use a model provider on this host')
+    }
+    const agentEnv = this.deps.agents.envOf(agentId)
+    const userHome =
+      getEnv(agentEnv, 'GEMINI_CLI_HOME', this.deps.platform)?.trim() ||
+      this.deps.home ||
+      os.homedir()
+    const held = projectTrusted === false
+    const safeAgentId = createHash('sha256')
+      .update(JSON.stringify([agentId, launch.env.GEMINI_MODEL]))
+      .digest('hex')
+    const root = path.join(
+      this.deps.harnessHomes,
+      'gemini',
+      held ? `${safeAgentId}-held` : safeAgentId,
+    )
+    const home = await geminiProviderHome(
+      root,
+      userHome,
+      launch.env.GEMINI_MODEL,
+      held
+        ? { platform: this.deps.platform, ignoreLocalEnv: true, enforceFolderTrust: true }
+        : { platform: this.deps.platform },
+    )
+    // For trusted folders, point Gemini CLI directly at the user's real trustedFolders.json so
+    // trust updates apply immediately even on Windows where file symlinks fall back to copyFile.
+    // For untrusted (held) folders, leave GEMINI_CLI_TRUSTED_FOLDERS_PATH unset so folderConfigOff's
+    // empty trust list stays in effect.
+    const existingTrustedPath =
+      getEnv(launch.env, 'GEMINI_CLI_TRUSTED_FOLDERS_PATH', this.deps.platform)?.trim() ||
+      getEnv(agentEnv, 'GEMINI_CLI_TRUSTED_FOLDERS_PATH', this.deps.platform)?.trim()
+    const p = this.deps.platform === 'win32' ? path.win32 : path.posix
+    return {
+      ...launch,
+      env: {
+        ...launch.env,
+        GEMINI_CLI_HOME: home,
+        ...(held || existingTrustedPath
+          ? {}
+          : {
+              GEMINI_CLI_TRUSTED_FOLDERS_PATH: p.join(userHome, '.gemini', 'trustedFolders.json'),
+            }),
+      },
     }
   }
 

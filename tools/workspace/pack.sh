@@ -28,6 +28,13 @@ if (destination && (url.protocol !== 'https:' || destination === text ||
 JS
 
 cd "$(dirname "$0")/../.."
+if [ -d out/web-workspace ]; then
+  # Check the final bytes, including preload links and their integrity attributes.
+  if ! head -c 1024 out/web-workspace/index.html | LC_ALL=C grep -Eiq '<meta charset="UTF-8"[[:space:]]*/?>'; then
+    echo 'The workspace must declare UTF-8 within the first 1024 bytes of index.html.' >&2
+    exit 1
+  fi
+fi
 mkdir -p "$target"
 target=$(cd "$target" && pwd -P)
 work=$(mktemp -d)

@@ -87,6 +87,7 @@ are immutable. Keep account responses and installation files out of browser cach
 location ~ ^/(login|register|forgot-password)/$ { return 302 /$1; }
 
 location ~ ^/(?:login|register|forgot-password|pair/?|pair\.html|index\.html)?$ {
+    charset utf-8;
     add_header Cache-Control "no-cache" always;
     add_header Content-Security-Policy "frame-ancestors 'none'" always;
     add_header Cross-Origin-Opener-Policy "same-origin" always;

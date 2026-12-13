@@ -230,6 +230,7 @@ export default defineConfig(({ mode }) => {
             ],
             { minDepBytes: 16 * 1024 },
           )
+          // Vite prepends tags by default. Keep the charset before the expanded preload list.
           return [
             ...account.js.map(preloadJs),
             {
@@ -242,7 +243,7 @@ export default defineConfig(({ mode }) => {
               attrs: { id: 'workspace-app-preloads' },
               children: app.js.map(preloadJs),
             },
-          ]
+          ].map((tag) => ({ ...tag, injectTo: 'head' as const }))
         },
       },
       devSourceLinks(),

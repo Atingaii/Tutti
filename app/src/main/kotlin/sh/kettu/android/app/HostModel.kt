@@ -15,11 +15,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import cn.sparkon.tutti.ui.common.HostLinkVisual
 import sh.kettu.kit.account.DaemonDelegationMode
@@ -218,6 +220,13 @@ import sh.kettu.kit.remote.RelayProblem
 import sh.kettu.kit.remote.RelayRegionService
 import sh.kettu.kit.remote.RemoteChannel
 import sh.kettu.kit.remote.SESSION_LIST_DELTA_FEATURE
+
+/** Persisted reading scroll position for a session across navigation and reconnects. */
+data class SessionReadAnchor(
+    val rowKey: String,
+    val offsetPx: Int,
+    val followBottom: Boolean,
+)
 
 /** 电脑列表与管理入口展示的更新实时徽标。 */
 data class HostUpdateBadge(
@@ -635,6 +644,8 @@ class HostModel(
         internal const val MAX_RETAINED_SESSION_MODELS = 6
         internal const val MAX_RESIDENT_OFFSCREEN_THREADS = 4
         internal const val STALE_SESSION_TTL_MS = 3 * 60_000L
+        private const val MAX_SESSION_READ_ANCHORS = 48
+        private const val NOTIFICATION_RECONNECT_WAIT_MS = 5_000L
 
         private fun isExpectedRestartDisconnect(error: HostRpcException): Boolean =
             error.code == "offline" || error.code == "host_restarted"
@@ -655,6 +666,10 @@ class HostModel(
     private val browserTabsTracker = SessionBrowserTabsTracker()
     private val gitHubIssueCache = LinkedHashMap<String, IssueLookup>()
     private val sessionModels = LinkedHashMap<String, SessionModel>()
+    private val sessionReadAnchors = object : LinkedHashMap<String, SessionReadAnchor>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SessionReadAnchor>?): Boolean =
+            size > MAX_SESSION_READ_ANCHORS
+    }
     private val shownSessionIds = LinkedHashSet<String>()
     private var lastReportedShownIds: List<String>? = null
     private var isAppForeground = true
@@ -882,12 +897,59 @@ class HostModel(
         }
     }
 
+    /**
+     * Fast-probes the transport when the Activity resumes without having gone through a full
+     * ProcessLifecycleOwner background cycle (e.g. screen unlock, quick app switch, or split-screen).
+     */
+    fun onActivityResumed() {
+        isAppForeground = true
+        remote?.probeOnResume()
+        if (isOnline) {
+            syncShownSessions()
+            sessionModels.values.toList().forEach { model ->
+                runCatching { model.onHostResumed() }
+            }
+        }
+    }
+
     /** 应用退入后台时触发：切为后台保活节奏、向主机声明当前无在屏会话并裁剪过期会话内存。 */
     fun onEnterBackground() {
         isAppForeground = false
         remote?.setForeground(false)
         syncShownSessions()
         trimOldSessionModels()
+    }
+
+    /** Releases off-screen session memory under Android memory pressure while preserving drafts and read anchors. */
+    fun trimMemory(aggressive: Boolean) {
+        trimOldSessionModels()
+        if (aggressive) {
+            sessionModels.values.toList().forEach { model ->
+                model.releaseThreadIfIdle()
+            }
+            if (gitHubIssueCache.size > 16) {
+                gitHubIssueCache.clear()
+            }
+        }
+    }
+
+    /** Reads the saved reading position anchor for [sessionId], if any. */
+    fun readSessionAnchor(sessionId: String): SessionReadAnchor? = synchronized(sessionReadAnchors) {
+        sessionReadAnchors[sessionId]
+    }
+
+    /** Saves the current reading position anchor for [sessionId]. */
+    fun saveSessionAnchor(sessionId: String, anchor: SessionReadAnchor) {
+        synchronized(sessionReadAnchors) {
+            sessionReadAnchors[sessionId] = anchor
+        }
+    }
+
+    /** Clears the saved reading position anchor for [sessionId]. */
+    fun clearSessionAnchor(sessionId: String) {
+        synchronized(sessionReadAnchors) {
+            sessionReadAnchors.remove(sessionId)
+        }
     }
 
     /** 记录会话进入前台屏幕并去重发送 `sessions.show`，防止空闲 Agent 被主机提前释放。 */
@@ -1198,6 +1260,7 @@ class HostModel(
                     shownSessionIds.clear()
                     lastReportedShownIds = null
                     sessionModels.clear()
+                    synchronized(sessionReadAnchors) { sessionReadAnchors.clear() }
                     _state.update {
                         it.copy(
                             browserTabsBySession = emptyMap(),
@@ -1310,6 +1373,7 @@ class HostModel(
                         sessionsRevision = maxOf(currentRev, eventRev)
                     }
                     sessionModels.remove(parsed.sessionId)
+                    clearSessionAnchor(parsed.sessionId)
                     browserTabsTracker.removeSession(parsed.sessionId)
                     _state.update { cur ->
                         cur.copy(
@@ -1698,59 +1762,127 @@ class HostModel(
      * with the notification; Deny reads the request's own options first, since agents name them
      * differently. An answer that does not get through is said in a notification of its own.
      */
-    /** Sends an inline notification question reply or concise option choice to this computer. */
-    fun answerQuestionFromNotification(sessionId: String, requestId: String, answer: QuestionAnswer) {
-        val computerName = _state.value.name
-        answers.send(
-            sessionId = sessionId,
-            requestId = requestId,
-            allows = false,
-            call = { it.respondToQuestions(sessionId, requestId, listOf(answer)) },
-            onFailed = {
-                app?.notifications?.showAnswerNotSent(
-                    hostId = id,
-                    sessionId = sessionId,
-                    text = KettuStrings.tf("%@ didn't get your answer. Open the request to answer it.", computerName),
-                )
-            },
-        )
+    /** Wakes the channel if offline and waits briefly for Online before dispatching a notification reply. */
+    private suspend fun ensureOnlineForNotificationAction(timeoutMs: Long = NOTIFICATION_RECONNECT_WAIT_MS): Boolean {
+        if (isOnline) return true
+        val ch = remote ?: return isOnline
+        ch.retry()
+        return withTimeoutOrNull(timeoutMs) {
+            state.first { it.linkVisual == HostLinkVisual.Online }
+            true
+        } ?: isOnline
     }
 
-    fun answerFromNotification(sessionId: String, requestId: String, allowOptionId: String?, allow: Boolean) {
-        val notSent = { words: String -> app?.notifications?.showAnswerNotSent(id, sessionId, words) }
+    /** Sends an inline notification question reply or concise option choice to this computer. */
+    fun answerQuestionFromNotification(
+        sessionId: String,
+        requestId: String,
+        answer: QuestionAnswer,
+        onSettled: () -> Unit = {},
+    ) {
+        val computerName = _state.value.name
+        val notSent = {
+            app?.notifications?.showAnswerNotSent(
+                hostId = id,
+                sessionId = sessionId,
+                text = KettuStrings.tf("%@ didn't get your answer. Open the request to answer it.", computerName),
+                requestId = requestId,
+            )
+        }
+        scope.launch {
+            if (!ensureOnlineForNotificationAction()) {
+                notSent()
+                onSettled()
+                return@launch
+            }
+            val started = answers.send(
+                sessionId = sessionId,
+                requestId = requestId,
+                allows = false,
+                call = { it.respondToQuestions(sessionId, requestId, listOf(answer)) },
+                onFailed = { notSent() },
+                onSettled = {
+                    runCatching { app?.syncWidgetsAndLiveNotifications() }
+                    onSettled()
+                },
+            )
+            if (!started) {
+                onSettled()
+            }
+        }
+    }
+
+    fun answerFromNotification(
+        sessionId: String,
+        requestId: String,
+        allowOptionId: String?,
+        allow: Boolean,
+        onSettled: () -> Unit = {},
+    ) {
+        val notSent = { words: String ->
+            app?.notifications?.showAnswerNotSent(id, sessionId, words, requestId = requestId)
+        }
         // A notification posted before verification was turned on may still offer Allow.
         if (allow && app?.lock?.confirmApprovals?.value == true) {
             notSent(KettuStrings.t("Open Kettu to allow this request."))
+            onSettled()
             return
         }
         val didNotGet = {
             notSent(KettuStrings.tf("%@ didn't get your answer. Open the request to answer it.", _state.value.name))
         }
-        if (allow && allowOptionId != null) {
-            answers.send(
-                sessionId = sessionId,
-                requestId = requestId,
-                allows = true,
-                call = { it.respondToPermission(sessionId, requestId, allowOptionId) },
-                onFailed = { didNotGet() },
-            )
-            return
-        }
         scope.launch {
+            if (!ensureOnlineForNotificationAction()) {
+                didNotGet()
+                onSettled()
+                return@launch
+            }
+            if (allow && allowOptionId != null) {
+                val started = answers.send(
+                    sessionId = sessionId,
+                    requestId = requestId,
+                    allows = true,
+                    call = { it.respondToPermission(sessionId, requestId, allowOptionId) },
+                    onFailed = { didNotGet() },
+                    onSettled = {
+                        runCatching { app?.syncWidgetsAndLiveNotifications() }
+                        onSettled()
+                    },
+                )
+                if (!started) onSettled()
+                return@launch
+            }
             val request = try {
                 waitingRequest(sessionId, requestId)
             } catch (e: CancellationException) {
+                onSettled()
                 throw e
             } catch (e: Throwable) {
                 didNotGet()
+                onSettled()
                 return@launch
-            } ?: return@launch
+            }
+            if (request == null) {
+                onSettled()
+                return@launch
+            }
             val decision = if (allow) "allow_once" else "reject_once"
             if (answerCall(sessionId, request, decision, emptyMap()) == null) {
                 didNotGet()
+                onSettled()
                 return@launch
             }
-            answers.answer(sessionId, request, decision, onFailed = { didNotGet() })
+            val started = answers.answer(
+                sessionId = sessionId,
+                request = request,
+                decision = decision,
+                onFailed = { didNotGet() },
+                onSettled = {
+                    runCatching { app?.syncWidgetsAndLiveNotifications() }
+                    onSettled()
+                },
+            )
+            if (!started) onSettled()
         }
     }
 

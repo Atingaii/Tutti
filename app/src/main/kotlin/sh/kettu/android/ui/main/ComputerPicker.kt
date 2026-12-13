@@ -76,11 +76,14 @@ import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.RelayDisplay
+import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.HostSystemIcon
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AttentionDot
 import cn.sparkon.tutti.ui.common.ConnectionStatusDot
 import cn.sparkon.tutti.ui.common.DropdownMenu
 import cn.sparkon.tutti.ui.common.HostLinkVisual
@@ -93,6 +96,8 @@ import cn.sparkon.tutti.ui.common.kettuPressScale
 import cn.sparkon.tutti.ui.common.kettuShadow
 import cn.sparkon.tutti.ui.common.rememberKettuHaptics
 import cn.sparkon.tutti.ui.home.hostHomeDerivedCache
+import sh.kettu.kit.model.SessionSummary
+import sh.kettu.kit.model.sessionTitle
 import sh.kettu.kit.remote.ClosingReason
 import sh.kettu.kit.remote.HostReach
 import sh.kettu.kit.remote.Relay
@@ -904,6 +909,26 @@ internal fun ComputerPickerSheet(
                     }
                 }
 
+                // Quick-jump recent sessions across paired computers for 1-tap switching.
+                val recentSessions = remember(orderedHosts, hostStates) {
+                    collectRecentSwitchSessions(
+                        hosts = orderedHosts,
+                        hostStates = hostStates,
+                        excludeSession = null,
+                        limit = 4,
+                    )
+                }
+                if (recentSessions.isNotEmpty()) {
+                    RecentSessionsQuickCard(
+                        items = recentSessions,
+                        showHostName = orderedHosts.size > 1,
+                        onSelect = { item ->
+                            onDismiss()
+                            onNavigate(AppRoute.Session(item.ref))
+                        },
+                    )
+                }
+
                 // 底部紧凑操作卡：有电脑时只留单行“管理电脑”（添加由顶栏 + 承担）；零电脑空态补充蓝色“添加电脑”。
                 KettuCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -1077,6 +1102,300 @@ private fun PickerActionRow(
         )
         if (showChevron) {
             KettuIconView(icon = KettuIcon.ChevronRight, size = 14.dp, tint = colors.faint)
+        }
+    }
+}
+
+/** Lightweight item for the 1-tap recent session switcher across paired computers. */
+internal data class QuickSwitchSessionItem(
+    val ref: SessionRef,
+    val title: String,
+    val agentId: String,
+    val hostName: String,
+    val projectName: String?,
+    val isWaiting: Boolean,
+    val isRunning: Boolean,
+    val sortTime: Double,
+)
+
+/** Collects the most recently active non-archived sessions across [hosts] (prioritizing waiting/running). */
+internal fun collectRecentSwitchSessions(
+    hosts: List<HostModel>,
+    hostStates: Map<String, HostUiState>,
+    excludeSession: SessionRef?,
+    limit: Int = 6,
+): List<QuickSwitchSessionItem> {
+    val out = ArrayList<QuickSwitchSessionItem>()
+    for (host in hosts) {
+        val st = hostStates[host.id] ?: continue
+        for (s in st.visibleSessions) {
+            val ref = SessionRef(host.id, s.id)
+            if (ref == excludeSession) continue
+            val resolvedTitle = sessionTitle(s, null)?.takeIf { it.isNotBlank() } ?: KettuStrings.t("New session")
+            val proj = if (s.scratch) null else st.projectName(s.projectPath).takeIf { it.isNotBlank() }
+            out += QuickSwitchSessionItem(
+                ref = ref,
+                title = resolvedTitle,
+                agentId = s.agentId,
+                hostName = st.name,
+                projectName = proj,
+                isWaiting = s.permissionCount > 0,
+                isRunning = s.status.isRunning,
+                sortTime = maxOf(s.updatedAt, s.createdAt),
+            )
+        }
+    }
+    return out
+        .sortedWith(
+            compareByDescending<QuickSwitchSessionItem> { it.isWaiting }
+                .thenByDescending { it.isRunning }
+                .thenByDescending { it.sortTime },
+        )
+        .take(limit)
+}
+
+@Composable
+private fun RecentSessionsQuickCard(
+    items: List<QuickSwitchSessionItem>,
+    showHostName: Boolean,
+    onSelect: (QuickSwitchSessionItem) -> Unit,
+) {
+    val colors = Palette.colors
+    val headerText = if (KettuStrings.isChinese()) "最近会话" else "Recent sessions"
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = headerText,
+            style = KettuType.tag.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.ink3,
+            modifier = Modifier.padding(horizontal = 6.dp),
+        )
+        KettuCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = PickerCardRadius,
+            borderColor = colors.lineSubtle,
+            padding = PaddingValues(0.dp),
+        ) {
+            items.forEachIndexed { idx, item ->
+                if (idx > 0) {
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = colors.lineSubtle,
+                        modifier = Modifier.padding(start = PickerDividerStartIndent),
+                    )
+                }
+                val statusText = when {
+                    item.isWaiting -> KettuStrings.t("Waiting")
+                    item.isRunning -> KettuStrings.t("Running")
+                    else -> null
+                }
+                val subtitle = listOfNotNull(
+                    statusText,
+                    if (showHostName) item.hostName else null,
+                    item.projectName,
+                ).joinToString(" · ")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable { onSelect(item) }
+                        .padding(horizontal = PickerRowHorizontalPadding, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(PickerLeadingGap),
+                ) {
+                    Box(
+                        modifier = Modifier.width(PickerLeadingSlotWidth),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AgentMark(agentId = item.agentId, size = 18.dp)
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        Text(
+                            text = item.title,
+                            style = KettuType.rowTitle.copy(fontSize = 14.5.sp, lineHeight = 19.sp),
+                            color = colors.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (subtitle.isNotEmpty()) {
+                            Text(
+                                text = subtitle,
+                                style = KettuType.facts.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                                color = if (item.isWaiting) colors.att else colors.ink3,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (item.isWaiting) {
+                        AttentionDot(size = 7.dp)
+                    } else if (item.isRunning) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(colors.control),
+                        )
+                    }
+                    KettuIconView(icon = KettuIcon.ChevronRight, size = 14.dp, tint = colors.faint)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact quick-switcher sheet launched from inside an active session (long-press title or title menu),
+ * allowing 1-tap switching across recent sessions and paired computers.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuickSessionAndDeviceSwitcherSheet(
+    app: AppModel,
+    currentSessionRef: SessionRef?,
+    onSelectSession: (SessionRef) -> Unit,
+    onDismiss: () -> Unit,
+    onNavigate: (AppRoute) -> Unit,
+) {
+    val colors = Palette.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scopeSlice by app.state.collectSliceAsState { it.hostFilter to it.hosts }
+    val pickedId = scopeSlice.first
+    val hosts = scopeSlice.second
+    val regionSnapshot by app.regionSnapshot.collectAsState()
+    val hostStates = hosts.associate { it.id to it.state.collectAsState().value }
+    val recentSessions = remember(hosts, hostStates, currentSessionRef) {
+        collectRecentSwitchSessions(
+            hosts = hosts,
+            hostStates = hostStates,
+            excludeSession = currentSessionRef,
+            limit = 6,
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.desk,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 14.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .padding(horizontal = 11.dp),
+            ) {
+                PickerHeaderCircleButton(
+                    icon = KettuIcon.Close,
+                    iconSize = 14.dp,
+                    tint = colors.ink2,
+                    contentDescription = KettuStrings.t("Close"),
+                    onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.CenterStart),
+                )
+                Text(
+                    text = if (KettuStrings.isChinese()) "快速切换" else "Quick switch",
+                    style = KettuType.navTitle.copy(fontSize = 16.sp, lineHeight = 22.sp),
+                    color = colors.ink,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (recentSessions.isNotEmpty()) {
+                    RecentSessionsQuickCard(
+                        items = recentSessions,
+                        showHostName = hosts.size > 1,
+                        onSelect = { item ->
+                            onDismiss()
+                            onSelectSession(item.ref)
+                        },
+                    )
+                }
+
+                if (hosts.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = KettuStrings.t("Computers"),
+                            style = KettuType.tag.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.ink3,
+                            modifier = Modifier.padding(horizontal = 6.dp),
+                        )
+                        KettuCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            cornerRadius = PickerCardRadius,
+                            borderColor = colors.lineSubtle,
+                            padding = PaddingValues(0.dp),
+                        ) {
+                            hosts.forEachIndexed { idx, host ->
+                                val st = hostStates[host.id] ?: return@forEachIndexed
+                                if (idx > 0) {
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = colors.lineSubtle,
+                                        modifier = Modifier.padding(start = PickerDividerStartIndent),
+                                    )
+                                }
+                                val counts = computeHostHomeCounts(host, st)
+                                PickerChoiceRow(
+                                    selected = pickedId == host.id,
+                                    needs = counts.needs,
+                                    onClick = {
+                                        onDismiss()
+                                        app.pickComputer(host.id)
+                                        onNavigate(AppRoute.Host(host.id))
+                                    },
+                                    leadingIcon = {
+                                        HostSystemIcon(system = st.platform, size = 18.dp, tint = colors.ink)
+                                    },
+                                ) {
+                                    Text(
+                                        text = st.name,
+                                        style = KettuType.rowTitle.copy(fontSize = 15.sp, lineHeight = 20.sp),
+                                        color = colors.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        ComputerDot(hostState = st, size = 6.5.dp)
+                                        Text(
+                                            text = ComputerLines.host(
+                                                hostState = st,
+                                                running = counts.running,
+                                                needs = 0,
+                                                regionSnapshot = regionSnapshot,
+                                                main = app.regions.main,
+                                            ),
+                                            style = KettuType.facts.copy(fontSize = 12.5.sp, lineHeight = 17.sp),
+                                            color = if (st.needsKettuUpdate) colors.warning else colors.ink3,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

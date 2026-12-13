@@ -270,28 +270,55 @@ internal fun diagramThemeVariables(dark: Boolean): Map<String, String> {
 }
 
 /** Bounded LRU cache used by [RichBlockRenderer] (extracted for deterministic unit testing). */
-internal class RichRenderLruCache<K, V>(private val maxEntries: Int) {
+internal class RichRenderLruCache<K, V>(
+    private val maxEntries: Int,
+    private val maxBytes: Long = Long.MAX_VALUE,
+    private val sizeOf: (V) -> Long = { 0L },
+) {
     private val map = LinkedHashMap<K, V>(maxEntries.coerceAtLeast(1), 0.75f, true)
+    private var totalBytes: Long = 0L
 
     fun get(key: K): V? = map[key]
 
     fun contains(key: K): Boolean = map.containsKey(key)
 
-    /** Inserts [key] -> [value] and returns any keys evicted to stay within [maxEntries]. */
+    /** Inserts [key] -> [value] and returns any keys evicted to stay within [maxEntries] and [maxBytes]. */
     fun put(key: K, value: V): List<K> {
-        map[key] = value
-        if (map.size <= maxEntries) return emptyList()
+        val prev = map.put(key, value)
+        if (prev != null) {
+            totalBytes = (totalBytes - sizeOf(prev)).coerceAtLeast(0L)
+        }
+        totalBytes += sizeOf(value).coerceAtLeast(0L)
+        return trimTo(maxEntries, maxBytes)
+    }
+
+    /** Evicts least-recently-used entries until count <= [targetEntries] and bytes <= [targetBytes]. */
+    fun trimTo(targetEntries: Int, targetBytes: Long): List<K> {
+        val safeEntries = targetEntries.coerceAtLeast(0)
+        val safeBytes = targetBytes.coerceAtLeast(0L)
+        if (map.size <= safeEntries && totalBytes <= safeBytes) return emptyList()
         val evicted = ArrayList<K>()
         val iter = map.entries.iterator()
-        while (map.size > maxEntries && iter.hasNext()) {
-            val oldest = iter.next().key
+        while ((map.size > safeEntries || totalBytes > safeBytes) && iter.hasNext()) {
+            val entry = iter.next()
             iter.remove()
-            evicted.add(oldest)
+            totalBytes = (totalBytes - sizeOf(entry.value)).coerceAtLeast(0L)
+            evicted.add(entry.key)
         }
         return evicted
     }
 
+    /** Clears all cached entries and returns the evicted keys. */
+    fun clear(): List<K> {
+        if (map.isEmpty()) return emptyList()
+        val evicted = ArrayList<K>(map.keys)
+        map.clear()
+        totalBytes = 0L
+        return evicted
+    }
+
     val size: Int get() = map.size
+    val currentBytes: Long get() = totalBytes
 }
 
 /**
@@ -307,7 +334,10 @@ internal class RichRenderLruCache<K, V>(private val maxEntries: Int) {
 // detach, so no Activity instance is ever retained across its lifecycle.
 @SuppressLint("StaticFieldLeak")
 internal object RichBlockRenderer {
-    private const val MAX_CACHED_RESULTS = 128
+    private const val MAX_CACHED_RESULTS = 96
+    private const val MAX_CACHED_BITMAP_BYTES = 24L * 1024L * 1024L
+    private const val BACKGROUND_TRIM_RESULTS = 24
+    private const val BACKGROUND_TRIM_BITMAP_BYTES = 8L * 1024L * 1024L
     private const val RENDER_ASSET_URL = "file:///android_asset/render/render.html"
     private const val BRIDGE_NAME = "KettuRenderHost"
     private const val JS_TIMEOUT_MS = 10_000L
@@ -322,7 +352,16 @@ internal object RichBlockRenderer {
     /** Compose-observable cache of rendered results keyed by [RichRenderKey]. */
     val results = mutableStateMapOf<RichRenderKey, RichRenderResult>()
 
-    private val lru = RichRenderLruCache<RichRenderKey, RichRenderResult>(MAX_CACHED_RESULTS)
+    private val lru = RichRenderLruCache<RichRenderKey, RichRenderResult>(
+        maxEntries = MAX_CACHED_RESULTS,
+        maxBytes = MAX_CACHED_BITMAP_BYTES,
+        sizeOf = { result ->
+            when (result) {
+                is RichRenderResult.Drawn -> result.bitmap.width.toLong() * result.bitmap.height.toLong() * 4L
+                is RichRenderResult.Failed -> 256L
+            }
+        },
+    )
     private val queue = ArrayDeque<Pair<RichRenderKey, WeakReference<Context>>>()
     private val queuedKeys = HashSet<RichRenderKey>()
     private var working = false
@@ -336,7 +375,24 @@ internal object RichBlockRenderer {
     private var activeJsDeferred: CompletableDeferred<String?>? = null
 
     /** Returns a cached result for [key], or null while queued for off-screen rendering. */
-    fun peek(key: RichRenderKey): RichRenderResult? = results[key]
+    fun peek(key: RichRenderKey): RichRenderResult? {
+        val hit = results[key] ?: return null
+        lru.get(key)
+        return hit
+    }
+
+    /** Trims cached rich-block bitmaps and idle WebView backing memory under Android memory pressure. */
+    fun trimMemory(aggressive: Boolean) {
+        scope.launch {
+            val evicted = if (aggressive) {
+                lru.clear()
+            } else {
+                lru.trimTo(BACKGROUND_TRIM_RESULTS, BACKGROUND_TRIM_BITMAP_BYTES)
+            }
+            evicted.forEach { results.remove(it) }
+            shrinkWebViewToDefaultIfNeeded()
+        }
+    }
 
     /** Schedules off-screen rendering for [key] if not already cached or queued. */
     fun request(context: Context, key: RichRenderKey) {

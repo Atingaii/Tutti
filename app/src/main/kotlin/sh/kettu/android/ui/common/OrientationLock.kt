@@ -50,9 +50,9 @@ internal class OrientationPolicyState {
 object AppOrientationLock {
     private val policy = OrientationPolicyState()
 
-    /** 判断当前窗口所属设备是否为平板（标准 Android 600dp 最小宽度阈值）。 */
+    /** 判断当前窗口所属设备是否为平板或处于分屏/多窗口模式（均应自由适配方向）。 */
     fun isTablet(activity: Activity): Boolean =
-        activity.resources.configuration.smallestScreenWidthDp >= 600
+        activity.isInMultiWindowMode || activity.resources.configuration.smallestScreenWidthDp >= 600
 
     /** 将当前策略同步到目标 Activity（手机默认锁竖屏，平板自由旋转）。 */
     fun apply(activity: Activity) {

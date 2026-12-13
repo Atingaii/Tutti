@@ -1,6 +1,7 @@
 package cn.sparkon.tutti.app
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
@@ -141,6 +142,16 @@ class MainActivity : AppCompatActivity() {
         outState.putString(SECTION, appModel.state.value.section.name)
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        AppOrientationLock.apply(this)
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        AppOrientationLock.apply(this)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -181,6 +192,15 @@ class MainActivity : AppCompatActivity() {
                 appModel.openDiscoveryRequest(notice.host)
                 return
             }
+            val pushSessionId = notice?.sessionId
+            if (notice != null && !pushSessionId.isNullOrBlank()) {
+                appModel.openExternalSession(
+                    hostId = notice.host,
+                    sessionId = pushSessionId,
+                    requestIdHint = intent.getStringExtra(KettuNotificationManager.EXTRA_REQUEST_ID),
+                )
+                return
+            }
         }
         if (intent.getBooleanExtra(AppShortcutsController.EXTRA_OPEN_SEARCH, false)) {
             appModel.openExternalShortcut(ExternalShortcutDestination.Search())
@@ -217,7 +237,8 @@ class MainActivity : AppCompatActivity() {
         }
         val sessionId = intent.getStringExtra(KettuNotificationManager.EXTRA_SESSION_ID)
         if (!hostId.isNullOrBlank() && !sessionId.isNullOrBlank()) {
-            appModel.openExternalSession(hostId, sessionId)
+            val requestId = intent.getStringExtra(KettuNotificationManager.EXTRA_REQUEST_ID)
+            appModel.openExternalSession(hostId, sessionId, requestIdHint = requestId)
         }
     }
 }

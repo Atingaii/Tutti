@@ -1565,6 +1565,32 @@ private fun TabletMainShell(
         { onNavigate(AppRoute.NewSession(NewSessionTarget(hostId = hostFilter))) }
     }
 
+    fun cycleActiveSession(step: Int) {
+        val scopedHosts = if (hostFilter != null) {
+            hosts.filter { it.id == hostFilter }.ifEmpty { hosts }
+        } else {
+            hosts
+        }
+        val recentRefs = scopedHosts.flatMap { h ->
+            h.state.value.visibleSessions.map { s ->
+                SessionRef(h.id, s.id) to maxOf(s.updatedAt, s.createdAt)
+            }
+        }
+            .sortedByDescending { it.second }
+            .map { it.first }
+        if (recentRefs.isEmpty()) return
+        val currentIdx = activeSessionRef?.let { ref -> recentRefs.indexOf(ref) } ?: -1
+        val targetIdx = if (currentIdx < 0) {
+            0
+        } else {
+            ((currentIdx + step) % recentRefs.size + recentRefs.size) % recentRefs.size
+        }
+        val target = recentRefs[targetIdx]
+        if (target != activeSessionRef) {
+            onNavigate(AppRoute.Session(target))
+        }
+    }
+
     val shortcutHandlers = remember(
         openNewSession,
         onNavigate,
@@ -1572,6 +1598,8 @@ private fun TabletMainShell(
         workbenchState,
         activeSessionRef,
         sessionActionBridge,
+        hosts,
+        hostFilter,
     ) {
         TabletKeyboardShortcutHandlers(
             newSession = openNewSession,
@@ -1585,6 +1613,8 @@ private fun TabletMainShell(
                     onBack()
                 }
             },
+            previousSession = { cycleActiveSession(-1) },
+            nextSession = { cycleActiveSession(1) },
             stopActiveSession = {
                 if (workbenchState.shortcutsSheetOpen) {
                     workbenchState.closeShortcuts()
@@ -1870,7 +1900,7 @@ private fun TabletMainShell(
             },
         )
 
-        // Centered 640dp New Session modal sheet on tablets (matching g14-tablet / TABLET_NEW_SESSION_SHEET_MAX_WIDTH).
+        // Centered responsive New Session modal sheet on tablets and split-screen windows.
         if (newSessionRoute != null) {
             ModalBottomSheet(
                 onDismissRequest = onBack,
@@ -1878,20 +1908,27 @@ private fun TabletMainShell(
                 sheetMaxWidth = TABLET_NEW_SESSION_SHEET_MAX_WIDTH,
                 containerColor = colors.app,
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(680.dp),
-                ) {
-                    NewSessionScreen(
-                        app = app,
-                        target = newSessionRoute.target,
-                        onBack = onBack,
-                        onNavigate = { next ->
-                            onBack()
-                            onNavigate(next)
-                        },
-                    )
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val sheetHeight = if (maxHeight.value.isFinite()) {
+                        (maxHeight * 0.88f).coerceAtMost(680.dp)
+                    } else {
+                        680.dp
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(sheetHeight),
+                    ) {
+                        NewSessionScreen(
+                            app = app,
+                            target = newSessionRoute.target,
+                            onBack = onBack,
+                            onNavigate = { next ->
+                                onBack()
+                                onNavigate(next)
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -2052,9 +2089,13 @@ private fun RouteDispatcher(
     onBack: () -> Unit,
     onNavigate: (AppRoute) -> Unit,
 ) {
+    val hosts by app.state.collectSliceAsState { it.hosts }
+    fun resolveHost(hostId: String): HostModel? =
+        hosts.firstOrNull { it.id == hostId } ?: app.hostById(hostId)
+
     when (route) {
         is AppRoute.Session -> {
-            val host = remember(route.ref.hostId) { app.hostById(route.ref.hostId) }
+            val host = resolveHost(route.ref.hostId)
             if (host != null) {
                 SessionRouteWithWorkbenchHost(
                     app = app,
@@ -2068,7 +2109,7 @@ private fun RouteDispatcher(
             }
         }
         is AppRoute.RoutineRun -> {
-            val host = remember(route.runRef.hostId) { app.hostById(route.runRef.hostId) }
+            val host = resolveHost(route.runRef.hostId)
             if (host != null) {
                 SessionRouteWithWorkbenchHost(
                     app = app,

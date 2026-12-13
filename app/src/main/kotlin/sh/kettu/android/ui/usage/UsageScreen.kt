@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -111,6 +112,7 @@ import sh.kettu.kit.client.syncUsage
 import sh.kettu.kit.client.usageStatus
 import sh.kettu.kit.client.usageSummary
 import sh.kettu.kit.client.usageTotal
+import sh.kettu.kit.core.str
 import sh.kettu.kit.model.AccountResets
 import sh.kettu.kit.model.AgentProvider
 import sh.kettu.kit.model.AgentStatus
@@ -377,14 +379,62 @@ fun UsageTabScreen(
     val anyOnline = targetHosts.any { it.isOnline }
     val offlineHosts = remember(targetHosts, hostStatesKey) { targetHosts.filter { !it.isOnline } }
 
-    // Subscribe to usage.changed / usage.status events for automatic refreshes
+    // Subscribe to usage.changed / usage.status events (supporting both envelope name and payload type) with burst debounce.
     targetHosts.forEach { host ->
         LaunchedEffect(host.id) {
+            var pendingReloadJob: kotlinx.coroutines.Job? = null
             host.channel.events.collect { ev ->
-                if (ev.name == "usage.changed" || ev.name == "usage.status") {
-                    reloadNonce++
+                val eventType = ev.payload.str("type") ?: ev.name
+                if (eventType == "usage.changed" || eventType == "usage.status") {
+                    pendingReloadJob?.cancel()
+                    pendingReloadJob = launch {
+                        delay(450L)
+                        reloadNonce++
+                    }
                 }
             }
+        }
+    }
+
+    // Auto-refresh stale usage snapshots on foreground resume (>60s old) and stale plan limits (>5m old or past reset).
+    LifecycleResumeEffect(targetHosts.map { it.id }) {
+        val now = System.currentTimeMillis().toDouble()
+        val hasStaleUsage = targetHosts.any { host ->
+            host.isOnline && (now - (UsageSessionCache.saved[host.id]?.readAtMs ?: 0.0)) >= 60_000.0
+        }
+        if (hasStaleUsage) {
+            reloadNonce++
+        }
+        onPauseOrDispose { }
+    }
+
+    val staleLimitRefreshKey = remember(targetHosts, hostStatesKey) {
+        targetHosts.filter { it.isOnline }.joinToString(",") { it.id }
+    }
+    LaunchedEffect(staleLimitRefreshKey) {
+        val online = targetHosts.filter { it.isOnline }
+        if (online.isEmpty()) return@LaunchedEffect
+        val now = System.currentTimeMillis().toDouble()
+        val staleHosts = online.mapNotNull { host ->
+            val staleAgentIds = host.state.value.agents.listedAgents()
+                .filter { ag ->
+                    val hasAccountLimits = ag.limits.isNotEmpty() || ag.account?.kind == "account"
+                    if (!hasAccountLimits) return@filter false
+                    val readAt = ag.limitsReadAt ?: 0.0
+                    ag.limits.any { it.isStale(now) } || (now - readAt) >= 5 * 60_000.0
+                }
+                .map { it.id }
+            if (staleAgentIds.isEmpty()) null else host to staleAgentIds
+        }
+        if (staleHosts.isEmpty()) return@LaunchedEffect
+        coroutineScope {
+            staleHosts.map { (host, agentIds) ->
+                async {
+                    for (agentId in agentIds) {
+                        runCatching { host.client.refreshLimits(agentId) }
+                    }
+                }
+            }.awaitAll()
         }
     }
 
@@ -722,11 +772,23 @@ fun UsageTabScreen(
         reportTopBarScrolled?.invoke(allHosts.isNotEmpty() && listScrolled)
     }
 
+    val latestUsageReadAtMs = remember(targetHosts, activeSnapshot, reloadNonce, syncing) {
+        targetHosts.mapNotNull { UsageSessionCache.saved[it.id]?.readAtMs }.maxOrNull()
+    }
+    val freshnessLabel = remember(latestUsageReadAtMs, nowMs, isZh, loading, syncing) {
+        when {
+            syncing || loading -> null
+            latestUsageReadAtMs == null -> null
+            else -> formatUsageFreshness(latestUsageReadAtMs, nowMs, isZh)
+        }
+    }
+
     val usageSubtitle = buildUsageSubtitle(
         hosts = targetHosts,
         effectiveHostId = effectiveHostId,
         agentName = selectedAgentFilter?.let { agentNameMap[it] ?: it },
         scope = usageScope,
+        freshness = freshnessLabel,
         isZh = isZh,
     )
 
@@ -4809,11 +4871,27 @@ private fun SmallOptionPill(
 
 private fun trU(isZh: Boolean, en: String, zh: String): String = if (isZh) zh else en
 
+private fun formatUsageFreshness(readAtMs: Double, nowMs: Double, isZh: Boolean): String {
+    val ageSec = ((nowMs - readAtMs) / 1000.0).toLong().coerceAtLeast(0L)
+    return when {
+        ageSec < 60L -> trU(isZh, "Updated just now", "刚刚更新")
+        ageSec < 3600L -> {
+            val mins = (ageSec / 60L).toInt()
+            trU(isZh, "Updated ${mins}m ago", "${mins} 分钟前更新")
+        }
+        else -> {
+            val hours = (ageSec / 3600L).toInt()
+            trU(isZh, "Updated ${hours}h ago", "${hours} 小时前更新")
+        }
+    }
+}
+
 private fun buildUsageSubtitle(
     hosts: List<HostModel>,
     effectiveHostId: String?,
     agentName: String?,
     scope: UsageScope,
+    freshness: String? = null,
     isZh: Boolean,
 ): String {
     val parts = mutableListOf<String>()
@@ -4824,6 +4902,7 @@ private fun buildUsageSubtitle(
     }
     if (!agentName.isNullOrBlank()) parts.add(agentName)
     if (scope == UsageScope.KETTU) parts.add(trU(isZh, "Only Tutti", "仅 Tutti"))
+    if (!freshness.isNullOrBlank()) parts.add(freshness)
     return parts.joinToString(" · ")
 }
 

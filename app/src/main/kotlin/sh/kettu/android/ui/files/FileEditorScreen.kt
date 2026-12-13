@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,9 +43,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -111,6 +117,7 @@ fun FileEditorScreen(
 
     val undoStack = remember(filePath) { mutableStateListOf<TextFieldValue>() }
     val redoStack = remember(filePath) { mutableStateListOf<TextFieldValue>() }
+    var lastUndoPushMs by remember(filePath) { mutableLongStateOf(0L) }
 
     var saving by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
@@ -126,7 +133,7 @@ fun FileEditorScreen(
 
     val dirty = editorValue.text != baseText
     val byteLimit = remember(filePath) { FileWriteLimits.limitForPath(filePath) }
-    val currentBytes = remember(editorValue.text) { editorValue.text.toByteArray(Charsets.UTF_8).size }
+    val currentBytes = remember(editorValue.text) { utf8ByteLength(editorValue.text) }
     val overLimit = currentBytes > byteLimit
 
     val findResult = remember(editorValue.text, findQuery, findOptions, showFindBar) {
@@ -147,17 +154,36 @@ fun FileEditorScreen(
         }
     }
 
-    fun pushUndoSnapshot(prev: TextFieldValue) {
-        if (undoStack.lastOrNull()?.text != prev.text) {
+    fun trimHistoryStack(stack: MutableList<TextFieldValue>) {
+        while (stack.size > MAX_EDITOR_UNDO_ENTRIES) {
+            stack.removeAt(0)
+        }
+        var totalChars = stack.sumOf { it.text.length }
+        while (stack.size > MIN_EDITOR_UNDO_ENTRIES && totalChars > MAX_EDITOR_HISTORY_CHARS) {
+            val dropped = stack.removeAt(0)
+            totalChars -= dropped.text.length
+        }
+    }
+
+    fun pushUndoSnapshot(prev: TextFieldValue, next: TextFieldValue) {
+        val now = System.currentTimeMillis()
+        val delta = kotlin.math.abs(next.text.length - prev.text.length)
+        val shouldCoalesce = undoStack.isNotEmpty() &&
+            delta == 1 &&
+            (now - lastUndoPushMs) < UNDO_COALESCE_WINDOW_MS &&
+            !prev.text.endsWith("\n") &&
+            !next.text.endsWith("\n")
+        if (!shouldCoalesce && undoStack.lastOrNull()?.text != prev.text) {
             undoStack.add(prev)
-            if (undoStack.size > 100) undoStack.removeAt(0)
+            trimHistoryStack(undoStack)
+            lastUndoPushMs = now
         }
         redoStack.clear()
     }
 
     fun updateText(next: TextFieldValue, recordUndo: Boolean = true) {
         if (recordUndo && next.text != editorValue.text) {
-            pushUndoSnapshot(editorValue)
+            pushUndoSnapshot(editorValue, next)
         }
         editorValue = next
     }
@@ -165,12 +191,16 @@ fun FileEditorScreen(
     fun performUndo() {
         val prev = undoStack.removeLastOrNull() ?: return
         redoStack.add(editorValue)
+        trimHistoryStack(redoStack)
+        lastUndoPushMs = 0L
         editorValue = prev
     }
 
     fun performRedo() {
         val next = redoStack.removeLastOrNull() ?: return
         undoStack.add(editorValue)
+        trimHistoryStack(undoStack)
+        lastUndoPushMs = 0L
         editorValue = next
     }
 
@@ -281,7 +311,8 @@ fun FileEditorScreen(
 
     BackHandler(enabled = true) { requestCancel() }
 
-    val lines = remember(editorValue.text) { editorValue.text.split('\n') }
+    val lineCount = remember(editorValue.text) { countTextLines(editorValue.text) }
+    val lineNumbersText = remember(lineCount) { buildLineNumbersText(lineCount) }
     val activeLineNumber = remember(editorValue.text, editorValue.selection.start) {
         val caret = editorValue.selection.start.coerceIn(0, editorValue.text.length)
         var line = 1
@@ -290,7 +321,7 @@ fun FileEditorScreen(
         }
         line
     }
-    val gutterDigits = remember(lines.size) { lines.size.coerceAtLeast(1).toString().length.coerceAtLeast(2) }
+    val gutterDigits = remember(lineCount) { lineCount.coerceAtLeast(1).toString().length.coerceAtLeast(2) }
     val vScroll = rememberScrollState()
     val hScroll = rememberScrollState()
 
@@ -562,65 +593,69 @@ fun FileEditorScreen(
                     .padding(vertical = 10.dp),
                 verticalAlignment = Alignment.Top,
             ) {
-                // Line numbers + Git diff gutter column (fixed width so inner fillMaxWidth never starves editor)
-                Column(
+                // Line numbers + Git diff gutter drawn in a single lightweight pass instead of O(N) composables.
+                Box(
                     modifier = Modifier
                         .width((gutterDigits * 9 + 30).dp)
-                        .padding(start = 6.dp, end = 8.dp),
-                ) {
-                    lines.indices.forEach { idx ->
-                        val lineNo = idx + 1
-                        val isActive = lineNo == activeLineNumber
-                        val isChanged = lineNo in codeChanges.changed
-                        val hasRemovedAbove = lineNo in codeChanges.removedBefore
-                        Box(
-                            modifier = Modifier
-                                .height(20.dp)
-                                .fillMaxWidth()
-                                .background(if (isActive) colors.controlTint else Color.Transparent),
-                            contentAlignment = Alignment.CenterEnd,
-                        ) {
-                            if (isChanged) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.CenterStart)
-                                        .width(3.dp)
-                                        .height(18.dp)
-                                        .clip(RoundedCornerShape(1.5.dp))
-                                        .background(colors.added),
-                                )
-                            } else if (hasRemovedAbove) {
-                                androidx.compose.foundation.Canvas(
-                                    modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .size(7.dp),
-                                ) {
-                                    val triangle = Path().apply {
-                                        moveTo(0f, 0f)
-                                        lineTo(size.width, size.height / 2f)
-                                        lineTo(0f, size.height)
-                                        close()
-                                    }
-                                    drawPath(triangle, color = colors.removed)
+                        .padding(start = 6.dp, end = 8.dp)
+                        .drawBehind {
+                            val rowH = 20.sp.toPx()
+                            val activeTop = (activeLineNumber - 1).coerceAtLeast(0) * rowH
+                            drawRect(
+                                color = colors.controlTint,
+                                topLeft = Offset(0f, activeTop),
+                                size = Size(size.width, rowH),
+                            )
+                            val barW = 3.dp.toPx()
+                            val barH = (rowH - 2.dp.toPx()).coerceAtLeast(2f)
+                            val barRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+                            for (changedLine in codeChanges.changed) {
+                                if (changedLine in 1..lineCount) {
+                                    val top = (changedLine - 1) * rowH + (rowH - barH) / 2f
+                                    drawRoundRect(
+                                        color = colors.added,
+                                        topLeft = Offset(0f, top),
+                                        size = Size(barW, barH),
+                                        cornerRadius = barRadius,
+                                    )
                                 }
                             }
-                            Text(
-                                text = lineNo.toString(),
-                                fontFamily = KettuMonoFont,
-                                fontSize = 11.5.sp,
-                                lineHeight = 20.sp,
-                                color = if (isActive) colors.control else colors.faint,
-                                textAlign = TextAlign.End,
-                                modifier = Modifier.padding(start = 8.dp),
-                            )
-                        }
-                    }
+                            val tri = 7.dp.toPx()
+                            val triPath = Path()
+                            for (removedLine in codeChanges.removedBefore) {
+                                if (removedLine in 1..lineCount && removedLine !in codeChanges.changed) {
+                                    val top = (removedLine - 1) * rowH
+                                    triPath.reset()
+                                    triPath.moveTo(0f, top)
+                                    triPath.lineTo(tri, top + tri / 2f)
+                                    triPath.lineTo(0f, top + tri)
+                                    triPath.close()
+                                    drawPath(triPath, color = colors.removed)
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.TopEnd,
+                ) {
+                    Text(
+                        text = lineNumbersText,
+                        fontFamily = KettuMonoFont,
+                        fontSize = 11.5.sp,
+                        lineHeight = 20.sp,
+                        color = colors.faint,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 8.dp),
+                    )
                 }
 
+                val dividerHeightDp = with(LocalDensity.current) {
+                    (20.sp.toPx() * lineCount.coerceAtLeast(1)).toDp()
+                }
                 Box(
                     modifier = Modifier
                         .width(0.5.dp)
-                        .height((lines.size.coerceAtLeast(1) * 20).dp)
+                        .height(dividerHeightDp)
                         .background(colors.lineSubtle),
                 )
 
@@ -923,4 +958,50 @@ private fun EditorTextChip(
             color = if (enabled) colors.primaryInk else colors.disabled,
         )
     }
+}
+
+private const val MAX_EDITOR_UNDO_ENTRIES = 60
+private const val MIN_EDITOR_UNDO_ENTRIES = 4
+private const val MAX_EDITOR_HISTORY_CHARS = 1_500_000
+private const val UNDO_COALESCE_WINDOW_MS = 600L
+
+/** Computes UTF-8 byte length of [text] in O(n) without allocating a byte array. */
+private fun utf8ByteLength(text: CharSequence): Int {
+    var bytes = 0
+    var i = 0
+    val len = text.length
+    while (i < len) {
+        val c = text[i].code
+        when {
+            c <= 0x7F -> bytes += 1
+            c <= 0x7FF -> bytes += 2
+            c in 0xD800..0xDBFF && i + 1 < len && text[i + 1].code in 0xDC00..0xDFFF -> {
+                bytes += 4
+                i++
+            }
+            else -> bytes += 3
+        }
+        i++
+    }
+    return bytes
+}
+
+/** Counts lines in [text] without allocating a split list. */
+private fun countTextLines(text: CharSequence): Int {
+    var count = 1
+    for (i in 0 until text.length) {
+        if (text[i] == '\n') count++
+    }
+    return count
+}
+
+/** Builds a newline-delimited 1..[lineCount] gutter label string in one allocation. */
+private fun buildLineNumbersText(lineCount: Int): String {
+    val safe = lineCount.coerceAtLeast(1)
+    val sb = StringBuilder(safe * 5)
+    for (n in 1..safe) {
+        if (n > 1) sb.append('\n')
+        sb.append(n)
+    }
+    return sb.toString()
 }

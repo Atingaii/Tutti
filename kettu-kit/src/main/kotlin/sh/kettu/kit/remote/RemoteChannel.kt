@@ -724,6 +724,41 @@ class RemoteChannel private constructor(
         }
     }
 
+    /**
+     * Fast-probes an already-foreground channel on Activity resume (e.g. screen unlock, quick app
+     * switch under the ProcessLifecycleOwner 700ms window, or split-screen focus return) so
+     * half-open sockets drop promptly and backoff timers wake immediately.
+     */
+    fun probeOnResume() {
+        var staleTransport: Transport? = null
+        synchronized(lock) {
+            if (stopped || ended) return
+            val now = nowMonotonicMs()
+            val current = session
+            if (current == null) {
+                if (pairing == null) {
+                    failures = 0
+                    if (currentAttemptJob != null && now - attemptStartedMs >= timing.waitingQuietMs) {
+                        interruptAttemptLocked()
+                    }
+                    wakeLocked()
+                }
+                return
+            }
+            if (current.version >= KEEPALIVE_VERSION) {
+                if ((now - sentAtMs) >= timing.hostSilenceMs || (now - heardAtMs) >= timing.hostSilenceMs) {
+                    current.staleOnWake = true
+                    staleTransport = current.transport
+                } else if ((now - heardAtMs) >= timing.waitingQuietMs) {
+                    pingNowLocked(fast = true)
+                }
+            }
+            if (quiet) showQuietDropLocked()
+            wakeLocked()
+        }
+        staleTransport?.close()
+    }
+
     /** 更新当前网络是否仅使用蜂窝移动网络（无 Wi-Fi / 以太网 / VPN）；仅更新状态，不触发切网探测。 */
     fun setCellularOnly(cellularOnly: Boolean) {
         synchronized(lock) {

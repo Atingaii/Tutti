@@ -2609,45 +2609,6 @@ fun SessionInfoSheet(
                     }
                 }
 
-                view?.config?.firstOrNull { it.id == "codex_context_window" }?.let { option ->
-                    var expanded by remember(sessionModel) { mutableStateOf(false) }
-                    var confirm by remember(sessionModel) { mutableStateOf<String?>(null) }
-                    val queued = (option.pending?.get("value") as? kotlinx.serialization.json.JsonPrimitive)?.content
-                    val selected = queued ?: (option.value as? ConfigValue.Text)?.value
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(KettuStrings.t("Context window"), modifier = Modifier.weight(1f), style = KettuType.section, color = colors.ink)
-                        Box {
-                            androidx.compose.material3.TextButton(onClick = { expanded = true }) {
-                                val caption = option.choices?.find { it.value == selected }?.name ?: option.valueName
-                                Text((if (queued != null) KettuStrings.t("Next turn") + " · " else "") + caption + " ▾")
-                            }
-                            androidx.compose.material3.DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                                option.choices.orEmpty().forEach { choice ->
-                                    androidx.compose.material3.DropdownMenuItem(text = { Text(choice.name) }, onClick = {
-                                        expanded = false
-                                        val cap = choice.value.toLongOrNull()
-                                        if (choice.value != selected) {
-                                            if ((usage?.used ?: 0) > 0 && (cap == null || usage!!.used >= cap * 0.85)) {
-                                                confirm = choice.value
-                                            } else sessionModel.setConfigOption(option.id, ConfigValue.Text(choice.value))
-                                        }
-                                    })
-                                }
-                            }
-                        }
-                    }
-                    confirm?.let { target ->
-                        androidx.compose.material3.AlertDialog(
-                            onDismissRequest = { confirm = null },
-                            text = { Text(KettuStrings.t("Changing the window may compact earlier messages. Continue?")) },
-                            confirmButton = { androidx.compose.material3.TextButton(onClick = {
-                                confirm = null
-                                sessionModel.setConfigOption(option.id, ConfigValue.Text(target))
-                            }) { Text(KettuStrings.t("Continue")) } },
-                            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirm = null }) { Text(KettuStrings.t("Cancel")) } },
-                        )
-                    }
-                }
                 // 1. Context 分区
                 if (usage != null && usage.size > 0) {
                     val fraction = usage.share.toFloat()

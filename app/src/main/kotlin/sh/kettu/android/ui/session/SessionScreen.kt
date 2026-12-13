@@ -121,6 +121,7 @@ import cn.sparkon.tutti.app.MarketTabKind
 import cn.sparkon.tutti.app.RoutineRunRef
 import cn.sparkon.tutti.app.SessionModel
 import cn.sparkon.tutti.app.SessionPanelKind
+import cn.sparkon.tutti.app.SessionReadAnchor
 import cn.sparkon.tutti.app.SessionRef
 import cn.sparkon.tutti.system.Traces
 import cn.sparkon.tutti.theme.AgentMark
@@ -177,6 +178,7 @@ import cn.sparkon.tutti.ui.composer.ComposerTray
 import cn.sparkon.tutti.ui.composer.SessionInfoSheet
 import cn.sparkon.tutti.ui.composer.resolveComposerTightestLimitWindow
 import cn.sparkon.tutti.ui.genui.GenUiTimelineCard
+import cn.sparkon.tutti.ui.main.QuickSessionAndDeviceSwitcherSheet
 import cn.sparkon.tutti.ui.requests.DecisionCompareSheet
 import cn.sparkon.tutti.ui.requests.DecisionThreadCard
 import cn.sparkon.tutti.ui.requests.InlineQuestionsThreadCard
@@ -534,9 +536,46 @@ fun SessionScreen(
     var hasNewBelow by remember(scrollStateKey) { mutableStateOf(false) }
     var scrollJob by remember(scrollStateKey) { mutableStateOf<Job?>(null) }
     var pageAsked by remember(scrollStateKey) { mutableStateOf<Int?>(null) }
+    var lastObservedVisibleRows by remember(scrollStateKey) {
+        mutableStateOf<List<VisibleTranscriptRow>>(emptyList())
+    }
+    var lastAnchoredSnapshotRevision by remember(scrollStateKey) {
+        mutableStateOf(sessionState.snapshotRevision)
+    }
 
     val followSlop = with(LocalDensity.current) { 24.dp.toPx() }
     val readerScroll = remember(scrollStateKey) { ReaderScroll() }
+
+    fun captureVisibleRows(): List<VisibleTranscriptRow> =
+        listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+            val key = info.key as? String ?: return@mapNotNull null
+            VisibleTranscriptRow(key = key, offsetPx = info.offset)
+        }
+
+    fun persistReadAnchor(followingBottom: Boolean, rows: List<VisibleTranscriptRow>) {
+        if (followingBottom) {
+            host.clearSessionAnchor(sessionRef.sessionId)
+            return
+        }
+        val preferred = rows.firstOrNull { !it.key.startsWith("work:") } ?: rows.firstOrNull() ?: return
+        host.saveSessionAnchor(
+            sessionRef.sessionId,
+            SessionReadAnchor(
+                rowKey = preferred.key,
+                offsetPx = preferred.offsetPx,
+                followBottom = false,
+            ),
+        )
+    }
+
+    DisposableEffect(scrollStateKey) {
+        onDispose {
+            if (initialScrollDone) {
+                val rows = captureVisibleRows().ifEmpty { lastObservedVisibleRows }
+                persistReadAnchor(followingBottom = followBottom, rows = rows)
+            }
+        }
+    }
 
     val isNearBottom by remember(listState, followSlop) {
         derivedStateOf {
@@ -582,15 +621,54 @@ fun SessionScreen(
         }
     }
 
-    // Scroll to tail on first non-empty frame; skipped when returning from pushed routes because
-    // initialScrollDone and listState are restored via rememberSaveable.
+    // Restore saved reading anchor if the user left this session scrolled up; otherwise jump to tail.
     LaunchedEffect(scrollStateKey, timelineItems.isNotEmpty()) {
         if (timelineItems.isEmpty() || initialScrollDone) return@LaunchedEffect
+        val savedAnchor = host.readSessionAnchor(sessionRef.sessionId)
+        val headerCount = if (sessionState.hasOlder) 1 else 0
+        if (savedAnchor != null && !savedAnchor.followBottom) {
+            val restored = resolveHistoryScrollAnchor(
+                visibleRows = listOf(VisibleTranscriptRow(savedAnchor.rowKey, savedAnchor.offsetPx)),
+                newItems = timelineItems,
+                headerCount = headerCount,
+            )
+            if (restored != null) {
+                listState.scrollToItem(restored.lazyListIndex, restored.scrollOffsetPx)
+                initialScrollDone = true
+                followBottom = false
+                lastObservedVisibleRows = listOf(VisibleTranscriptRow(savedAnchor.rowKey, savedAnchor.offsetPx))
+                return@LaunchedEffect
+            }
+        }
         val targetIndex = listState.layoutInfo.totalItemsCount.let { if (it > 0) it - 1 else timelineItems.lastIndex }
         listState.scrollToItem(targetIndex.coerceAtLeast(0))
         listState.scrollToEnd()
         initialScrollDone = true
         followBottom = true
+    }
+
+    // Re-anchor the reader's visible row when a reconnect/resync snapshot replaces the thread while scrolled up.
+    LaunchedEffect(scrollStateKey, sessionState.snapshotRevision) {
+        val rev = sessionState.snapshotRevision
+        if (rev == lastAnchoredSnapshotRevision) return@LaunchedEffect
+        lastAnchoredSnapshotRevision = rev
+        if (!initialScrollDone || followBottom || pageAsked != null || timelineItems.isEmpty()) return@LaunchedEffect
+        val anchorRows = lastObservedVisibleRows.ifEmpty {
+            host.readSessionAnchor(sessionRef.sessionId)
+                ?.takeIf { !it.followBottom }
+                ?.let { listOf(VisibleTranscriptRow(it.rowKey, it.offsetPx)) }
+                .orEmpty()
+        }
+        if (anchorRows.isEmpty()) return@LaunchedEffect
+        val headerCount = if (sessionState.hasOlder) 1 else 0
+        val anchor = resolveHistoryScrollAnchor(
+            visibleRows = anchorRows,
+            newItems = timelineItems,
+            headerCount = headerCount,
+        )
+        if (anchor != null) {
+            listState.requestScrollToItem(anchor.lazyListIndex, anchor.scrollOffsetPx)
+        }
     }
 
     // Mark new unseen tail activity whenever new entries arrive while the reader scrolled up.
@@ -617,6 +695,19 @@ fun SessionScreen(
                 scrollJob = null
             }
             followBottom = update.nextFollowBottom
+            if (initialScrollDone) {
+                val visibleRows = info.visibleItemsInfo.mapNotNull { item ->
+                    val key = item.key as? String ?: return@mapNotNull null
+                    VisibleTranscriptRow(key = key, offsetPx = item.offset)
+                }
+                if (visibleRows.isNotEmpty() && !update.nextFollowBottom) {
+                    lastObservedVisibleRows = visibleRows
+                    persistReadAnchor(followingBottom = false, rows = visibleRows)
+                } else if (update.nextFollowBottom) {
+                    lastObservedVisibleRows = emptyList()
+                    host.clearSessionAnchor(sessionRef.sessionId)
+                }
+            }
             if (update.clearHasNewBelow) hasNewBelow = false
             if (update.scrollToEndNow) {
                 launch { listState.scrollToEnd() }
@@ -776,6 +867,7 @@ fun SessionScreen(
 
     // 各类菜单、弹窗与状态
     var showTitleMenu by remember { mutableStateOf(false) }
+    var showQuickSwitcher by remember { mutableStateOf(false) }
     var showPanelsSheet by remember { mutableStateOf(false) }
     var showOutlineSheet by remember { mutableStateOf(false) }
     var showBranchesSheet by remember { mutableStateOf(false) }
@@ -933,6 +1025,7 @@ fun SessionScreen(
             isSubSession = !parentId.isNullOrBlank(),
             onBack = onBack,
             onTitleClick = { showTitleMenu = true },
+            onTitleLongClick = { showQuickSwitcher = true },
             onPanelsClick = {
                 if (onOpenWorkbench != null) {
                     onOpenWorkbench()
@@ -2210,6 +2303,10 @@ fun SessionScreen(
             hasOutline = outlineEntries.isNotEmpty(),
             hasBranches = branchesResult?.hasBranches == true,
             branchCount = branchesResult?.branchCount ?: 0,
+            onQuickSwitch = {
+                showTitleMenu = false
+                showQuickSwitcher = true
+            },
             onOutline = {
                 showTitleMenu = false
                 showOutlineSheet = true
@@ -2321,6 +2418,20 @@ fun SessionScreen(
                 showDeleteConfirm = true
             },
             onDismiss = { showTitleMenu = false },
+        )
+    }
+
+    if (showQuickSwitcher) {
+        QuickSessionAndDeviceSwitcherSheet(
+            app = app,
+            currentSessionRef = sessionRef,
+            onSelectSession = { targetRef ->
+                if (targetRef != sessionRef) {
+                    onNavigate(AppRoute.Session(targetRef))
+                }
+            },
+            onDismiss = { showQuickSwitcher = false },
+            onNavigate = onNavigate,
         )
     }
 
@@ -3012,6 +3123,7 @@ private fun SessionTitleMenuSheet(
     hasOutline: Boolean,
     hasBranches: Boolean,
     branchCount: Int,
+    onQuickSwitch: (() -> Unit)? = null,
     onOutline: () -> Unit,
     onBranches: () -> Unit,
     onRename: () -> Unit,
@@ -3067,6 +3179,13 @@ private fun SessionTitleMenuSheet(
             HorizontalDivider(color = colors.lineSubtle, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 4.dp))
 
             // Group 1: Navigation & reading
+            if (onQuickSwitch != null) {
+                MenuSheetRow(
+                    icon = KettuIcon.Layers,
+                    label = if (KettuStrings.isChinese()) "快速切换设备与会话" else "Switch device or session",
+                    onClick = onQuickSwitch,
+                )
+            }
             if (hasOutline) {
                 MenuSheetRow(KettuIcon.Outline, KettuStrings.t("Outline"), onClick = onOutline)
             }

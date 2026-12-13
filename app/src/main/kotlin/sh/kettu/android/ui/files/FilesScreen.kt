@@ -98,6 +98,7 @@ import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuGlassStyle
 import cn.sparkon.tutti.ui.common.KettuMarkdown
+import cn.sparkon.tutti.ui.common.LazyKettuMarkdown
 import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
@@ -1470,7 +1471,7 @@ fun FileViewerScreen(
                                 }
                             } else {
                                 imageBitmap = withContext(Dispatchers.Default) {
-                                    BitmapFactory.decodeByteArray(read.bytes, 0, read.bytes.size)?.asImageBitmap()
+                                    decodeSampledImageBitmap(read.bytes)
                                 }
                             }
                         }
@@ -1707,16 +1708,26 @@ fun FileViewerScreen(
                     }
 
                     if (isPreviewRendered && previewKind == FilePreviewKind.MARKDOWN) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = if (showBottomCapsule) 84.dp else 20.dp),
-                        ) {
-                            KettuMarkdown(
+                        val bottomPad = if (showBottomCapsule) 84.dp else 20.dp
+                        if (effectiveSourceText.length > LARGE_MARKDOWN_VIRTUALIZE_CHARS) {
+                            LazyKettuMarkdown(
                                 markdown = effectiveSourceText,
                                 onLinkClick = ::handlePreviewLink,
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomPad),
+                                modifier = Modifier.fillMaxSize(),
                             )
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomPad),
+                            ) {
+                                KettuMarkdown(
+                                    markdown = effectiveSourceText,
+                                    onLinkClick = ::handlePreviewLink,
+                                )
+                            }
                         }
                     } else if (isPreviewRendered && (previewKind == FilePreviewKind.HTML || previewKind == FilePreviewKind.SVG)) {
                         FilePreviewWebView(
@@ -2109,8 +2120,24 @@ private fun HighlightedCodeScroller(
     val listState = rememberLazyListState()
     val hScroll = rememberScrollState()
 
-    val highlightedLines = remember(code, language, colors.isDark) {
-        buildHighlightedLines(code, language, colors)
+    val plainLines = remember(code) { buildPlainAnnotatedLines(code) }
+    var highlightedLines by remember(code, language, colors.isDark) {
+        mutableStateOf(
+            if (code.length <= ASYNC_HIGHLIGHT_THRESHOLD_CHARS && language != null) {
+                buildHighlightedLines(code, language, colors)
+            } else {
+                plainLines
+            },
+        )
+    }
+    LaunchedEffect(code, language, colors.isDark) {
+        if (language != null && code.length in (ASYNC_HIGHLIGHT_THRESHOLD_CHARS + 1)..MAX_FULL_HIGHLIGHT_CHARS) {
+            highlightedLines = withContext(Dispatchers.Default) {
+                buildHighlightedLines(code, language, colors)
+            }
+        } else if (language == null || code.length > MAX_FULL_HIGHLIGHT_CHARS) {
+            highlightedLines = plainLines
+        }
     }
     val gutterDigits = remember(highlightedLines.size) {
         highlightedLines.size.coerceAtLeast(1).toString().length.coerceAtLeast(3)
@@ -2191,16 +2218,61 @@ private fun HighlightedCodeScroller(
 // Shared Syntax Highlighting & Git Status Badge Helpers (used by Files & Changes)
 // ============================================================================
 
+private const val LARGE_MARKDOWN_VIRTUALIZE_CHARS = 8_000
+private const val ASYNC_HIGHLIGHT_THRESHOLD_CHARS = 20_000
+private const val MAX_FULL_HIGHLIGHT_CHARS = 120_000
+private const val MAX_DISPLAY_LINE_CHARS = 4_000
+private const val MAX_FILE_IMAGE_SIDE_PX = 2048
+
+/** Decodes an image byte array downsampled to fit [maxSidePx], preventing OOM on multi-megapixel files. */
+private fun decodeSampledImageBitmap(bytes: ByteArray, maxSidePx: Int = MAX_FILE_IMAGE_SIDE_PX): ImageBitmap? {
+    if (bytes.isEmpty()) return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sampleSize = 1
+    while (bounds.outWidth / sampleSize > maxSidePx || bounds.outHeight / sampleSize > maxSidePx) {
+        sampleSize *= 2
+    }
+    val opts = BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+    }
+    return runCatching {
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+    }.getOrNull()
+}
+
+private fun buildPlainAnnotatedLines(code: String): List<AnnotatedString> {
+    val normalized = if ('\r' in code) code.replace("\r\n", "\n").replace('\r', '\n') else code
+    val rawLines = TextLines.split(normalized)
+    if (rawLines.isEmpty()) return listOf(AnnotatedString(""))
+    return rawLines.map { line ->
+        if (line.length > MAX_DISPLAY_LINE_CHARS) {
+            AnnotatedString(line.substring(0, MAX_DISPLAY_LINE_CHARS) + "\u2026")
+        } else {
+            AnnotatedString(line)
+        }
+    }
+}
+
 /** Splits highlighted source code into per-line `AnnotatedString`s preserving multi-line spans. */
 internal fun buildHighlightedLines(
     code: String,
     language: CodeLanguage?,
     colors: KettuColors,
 ): List<AnnotatedString> {
-    val normalized = code.replace("\r\n", "\n").replace('\r', '\n')
-    val spans = CodeHighlighter.highlight(normalized, language)
+    val normalized = if ('\r' in code) code.replace("\r\n", "\n").replace('\r', '\n') else code
+    if (language == null || normalized.length > MAX_FULL_HIGHLIGHT_CHARS) {
+        return buildPlainAnnotatedLines(normalized)
+    }
     val rawLines = TextLines.split(normalized)
     if (rawLines.isEmpty()) return listOf(AnnotatedString(""))
+    // Skip full-file lexer on minified single-line bundles to prevent UI freeze and giant span arrays.
+    if (rawLines.any { it.length > MAX_DISPLAY_LINE_CHARS }) {
+        return buildPlainAnnotatedLines(normalized)
+    }
+    val spans = CodeHighlighter.highlight(normalized, language)
+    val styleTable = cachedHighlightStyles(colors)
 
     val out = ArrayList<AnnotatedString>(rawLines.size)
     var lineStart = 0
@@ -2217,7 +2289,7 @@ internal fun buildHighlightedLines(
                 val s = (sp.start - lineStart).coerceIn(0, line.length)
                 val e = (sp.end - lineStart).coerceIn(0, line.length)
                 if (e > s) {
-                    addStyle(highlightSpanStyle(sp.type, colors), s, e)
+                    addStyle(styleTable[sp.type.ordinal], s, e)
                 }
                 if (sp.end > lineEnd) break
                 k++
@@ -2235,15 +2307,16 @@ internal fun highlightCodeBlock(
     language: CodeLanguage?,
     colors: KettuColors,
 ): AnnotatedString {
-    if (code.isEmpty() || language == null) return AnnotatedString(code)
+    if (code.isEmpty() || language == null || code.length > MAX_FULL_HIGHLIGHT_CHARS) return AnnotatedString(code)
     val spans: List<HighlightSpan> = CodeHighlighter.highlight(code, language)
     if (spans.isEmpty()) return AnnotatedString(code)
+    val styleTable = cachedHighlightStyles(colors)
     return buildAnnotatedString {
         append(code)
         for (sp in spans) {
             val s = sp.start.coerceIn(0, code.length)
             val e = sp.end.coerceIn(0, code.length)
-            if (e > s) addStyle(highlightSpanStyle(sp.type, colors), s, e)
+            if (e > s) addStyle(styleTable[sp.type.ordinal], s, e)
         }
     }
 }
@@ -2254,17 +2327,31 @@ internal fun highlightSingleLine(
     language: CodeLanguage?,
     colors: KettuColors,
 ): AnnotatedString {
-    if (line.isEmpty() || language == null) return AnnotatedString(line)
+    if (line.isEmpty() || language == null || line.length > MAX_DISPLAY_LINE_CHARS) return AnnotatedString(line)
     val spans: List<HighlightSpan> = CodeHighlighter.highlight(line, language)
+    if (spans.isEmpty()) return AnnotatedString(line)
+    val styleTable = cachedHighlightStyles(colors)
     return buildAnnotatedString {
         append(line)
         for (sp in spans) {
             val s = sp.start.coerceIn(0, line.length)
             val e = sp.end.coerceIn(0, line.length)
-            if (e > s) addStyle(highlightSpanStyle(sp.type, colors), s, e)
+            if (e > s) addStyle(styleTable[sp.type.ordinal], s, e)
         }
     }
 }
+
+private data class HighlightStyleCacheKey(val isDark: Boolean, val ink2: Color)
+
+private val highlightStyleTableCache =
+    java.util.concurrent.ConcurrentHashMap<HighlightStyleCacheKey, Array<SpanStyle>>()
+
+private fun cachedHighlightStyles(colors: KettuColors): Array<SpanStyle> =
+    highlightStyleTableCache.computeIfAbsent(HighlightStyleCacheKey(colors.isDark, colors.ink2)) {
+        Array(HighlightTokenType.entries.size) { ordinal ->
+            highlightSpanStyle(HighlightTokenType.entries[ordinal], colors)
+        }
+    }
 
 private fun highlightSpanStyle(type: HighlightTokenType, colors: KettuColors): SpanStyle {
     val isDark = colors.isDark

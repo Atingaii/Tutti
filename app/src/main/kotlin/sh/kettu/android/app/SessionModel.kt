@@ -155,6 +155,8 @@ data class SessionUiState(
     val thread: ThreadState? = null,
     /** 每次对话线程状态发生变化递增的修订号，用于原地更新补丁时驱动状态流发射。 */
     val threadRevision: Long = thread?.revision ?: 0L,
+    /** Increments whenever a full snapshot or resync replaces the thread state. */
+    val snapshotRevision: Long = 0L,
     /** 当前帧凝固的不可变对话条目快照。 */
     val entries: List<ThreadEntry> = thread?.entries ?: emptyList(),
     /** 当前帧凝固的主机完整会话视图。 */
@@ -470,6 +472,24 @@ class SessionModel(
     private val promptSuggestion = PromptSuggestionState()
     /** Per-ID instant disclosure state isolated per row for LazyColumn tool/thought/work/changes rows. */
     val disclosures = ComposeSessionDisclosures()
+    /** Request ID requested by a notification jump, applied as soon as that request is present. */
+    private var pendingFocusRequestId: String? = null
+
+    /** Focuses a specific pending request by its answer key, deferring until the snapshot loads if needed. */
+    fun focusPendingRequest(requestId: String) {
+        val clean = requestId.trim()
+        if (clean.isEmpty()) return
+        pendingFocusRequestId = clean
+        _state.update { applyPendingFocusRequest(it) }
+    }
+
+    private fun applyPendingFocusRequest(cur: SessionUiState): SessionUiState {
+        val targetId = pendingFocusRequestId ?: return cur
+        val idx = cur.pendingRequests.indexOfFirst { it.answerKey == targetId }
+        if (idx < 0) return cur
+        pendingFocusRequestId = null
+        return if (cur.activeRequestIndex == idx) cur else cur.copy(activeRequestIndex = idx)
+    }
 
     private fun syncSuggestion(cur: SessionUiState): SessionUiState {
         val view = cur.sessionView
@@ -758,7 +778,7 @@ class SessionModel(
                 cur.apply(batches, partial = cur.older != null)
                 optimistic.onPatchesApplied(cur, batches, host.ownDeviceId)
                 toolTimes.observe(cur, nowMs())
-                _state.update { syncSuggestion(it.withThread(cur)) }
+                _state.update { applyPendingFocusRequest(syncSuggestion(it.withThread(cur))) }
                 host.cacheThread(cur)
             }.onFailure {
                 // Sequence gap or patch mismatch: invalidate live state and fetch a fresh snapshot.
@@ -878,7 +898,7 @@ class SessionModel(
                 discardPendingPatches()
 
                 val previousThread = _state.value.thread
-                if (preserveHistory && threadFromHost && previousThread != null) {
+                if (preserveHistory && previousThread != null) {
                     thread.preserveOlderPrefixFrom(previousThread)
                 }
 
@@ -905,11 +925,14 @@ class SessionModel(
                 optimistic.onSnapshotLoaded(thread, host.ownDeviceId)
                 toolTimes.observe(thread, nowMs())
                 _state.update { cur ->
-                    syncSuggestion(
-                        cur.withThread(thread).copy(
-                            summary = host.sessionSummary(ref.sessionId) ?: cur.summary,
-                            loading = false,
-                            error = null,
+                    applyPendingFocusRequest(
+                        syncSuggestion(
+                            cur.withThread(thread).copy(
+                                snapshotRevision = cur.snapshotRevision + 1L,
+                                summary = host.sessionSummary(ref.sessionId) ?: cur.summary,
+                                loading = false,
+                                error = null,
+                            ),
                         ),
                     )
                 }

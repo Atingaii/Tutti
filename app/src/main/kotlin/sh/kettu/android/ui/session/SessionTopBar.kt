@@ -1,8 +1,10 @@
 package cn.sparkon.tutti.ui.session
 import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +42,9 @@ import cn.sparkon.tutti.ui.common.HostLinkVisual
 import cn.sparkon.tutti.ui.common.KettuGlassIconButton
 import cn.sparkon.tutti.ui.common.ProjectIconMark
 import cn.sparkon.tutti.ui.common.collectSliceAsState
+import cn.sparkon.tutti.ui.main.LocalTabletSidebarToggle
+import cn.sparkon.tutti.ui.main.LocalTabletWorkbenchState
+import cn.sparkon.tutti.ui.main.TabletSidebarToggleButton
 import sh.kettu.kit.model.ProjectIcon
 import sh.kettu.kit.model.PullRequest
 import sh.kettu.kit.model.PullRequestRef
@@ -231,6 +236,7 @@ internal fun SessionTopBar(
     onBack: () -> Unit,
     onTitleClick: () -> Unit,
     onPanelsClick: () -> Unit,
+    onTitleLongClick: (() -> Unit)? = null,
 ) {
     SessionTopBarFrame(
         title = title,
@@ -245,6 +251,7 @@ internal fun SessionTopBar(
             )
         },
         onTitleClick = onTitleClick,
+        onTitleLongClick = onTitleLongClick,
         onPanelsClick = onPanelsClick,
     )
 }
@@ -258,6 +265,7 @@ internal fun SessionTopBar(
     onBack: () -> Unit,
     onTitleClick: () -> Unit,
     onPanelsClick: () -> Unit,
+    onTitleLongClick: (() -> Unit)? = null,
 ) {
     SessionTopBarFrame(
         title = title,
@@ -270,6 +278,7 @@ internal fun SessionTopBar(
             )
         },
         onTitleClick = onTitleClick,
+        onTitleLongClick = onTitleLongClick,
         onPanelsClick = onPanelsClick,
     )
 }
@@ -281,9 +290,12 @@ private fun SessionTopBarFrame(
     isSubSession: Boolean,
     backButton: @Composable () -> Unit,
     onTitleClick: () -> Unit,
+    onTitleLongClick: (() -> Unit)?,
     onPanelsClick: () -> Unit,
 ) {
     val colors = Palette.colors
+    val tabletSidebarToggle = LocalTabletSidebarToggle.current
+    val tabletWorkbench = LocalTabletWorkbenchState.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -298,6 +310,12 @@ private fun SessionTopBarFrame(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (tabletSidebarToggle != null) {
+                TabletSidebarToggleButton(
+                    isOpen = tabletWorkbench?.sidebarCurrentlyVisible == true,
+                    onClick = tabletSidebarToggle,
+                )
+            }
             // Leading 48dp slot: circular Back button with corner-anchored waiting-elsewhere badge
             backButton()
 
@@ -307,6 +325,7 @@ private fun SessionTopBarFrame(
                 subtitle = subtitle,
                 showChevron = !isSubSession,
                 onClick = onTitleClick,
+                onLongClick = onTitleLongClick,
                 modifier = Modifier.weight(1f),
             )
 
@@ -377,19 +396,24 @@ internal fun SessionBackButton(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SessionTitleLabel(
     title: String,
     subtitle: SessionTitleSubtitle,
     showChevron: Boolean,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = Palette.colors
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
             .padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(1.dp),

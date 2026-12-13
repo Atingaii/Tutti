@@ -118,8 +118,72 @@ val TABLET_WORKBENCH_WIDTH: Dp = 412.dp
 /** Maximum centered sheet width for New Session presented as a bottom sheet on tablet. */
 val TABLET_NEW_SESSION_SHEET_MAX_WIDTH: Dp = 640.dp
 
+/** Minimum comfortable detail width reserved for Column 2 before floating Column 3. */
+val TABLET_MIN_DETAIL_WIDTH: Dp = 420.dp
+
 /** Comfortable reading width cap for conversation content on wide tablets (matches desktop). */
 val TABLET_CONVERSATION_MAX_WIDTH: Dp = 720.dp
+
+/** Resolved responsive pane widths and Column 3 docking mode for tablets and Android split-screen. */
+data class TabletPaneLayout(
+    val sidebarWidth: Dp,
+    val workbenchWidth: Dp,
+    val dockColumn3: Boolean,
+)
+
+/**
+ * Computes responsive sidebar/workbench widths and whether Column 3 can dock side-by-side without
+ * starving Column 2 below [TABLET_MIN_DETAIL_WIDTH] on narrow tablets or split-screen windows.
+ */
+fun resolveTabletPaneLayout(
+    availableWidth: Dp,
+    mode: TabletLayoutMode,
+    showingYou: Boolean,
+    sidebarVisible: Boolean,
+    column3Open: Boolean,
+    isFullScreenArtifact: Boolean,
+): TabletPaneLayout {
+    val baseSidebar = resolveTabletSidebarWidth(showingYou)
+    if (mode != TabletLayoutMode.Wide) {
+        val maxFloatSidebar = (availableWidth - TABLET_RAIL_WIDTH - 16.dp).coerceIn(260.dp, baseSidebar)
+        val maxFloatWorkbench = (availableWidth - TABLET_RAIL_WIDTH - 24.dp).coerceIn(280.dp, TABLET_WORKBENCH_WIDTH)
+        return TabletPaneLayout(
+            sidebarWidth = maxFloatSidebar,
+            workbenchWidth = maxFloatWorkbench,
+            dockColumn3 = false,
+        )
+    }
+    if (isFullScreenArtifact) {
+        return TabletPaneLayout(
+            sidebarWidth = baseSidebar,
+            workbenchWidth = TABLET_WORKBENCH_WIDTH,
+            dockColumn3 = false,
+        )
+    }
+    val compactSidebar = if (showingYou) 328.dp else 312.dp
+    val compactWorkbench = 360.dp
+    val canDockWithCompact = !sidebarVisible || !column3Open ||
+        (availableWidth - TABLET_RAIL_WIDTH - compactSidebar - compactWorkbench) >= TABLET_MIN_DETAIL_WIDTH
+    val canDockWithFull = !sidebarVisible || !column3Open ||
+        (availableWidth - TABLET_RAIL_WIDTH - baseSidebar - TABLET_WORKBENCH_WIDTH) >= TABLET_MIN_DETAIL_WIDTH
+    return when {
+        canDockWithFull -> TabletPaneLayout(
+            sidebarWidth = baseSidebar,
+            workbenchWidth = TABLET_WORKBENCH_WIDTH,
+            dockColumn3 = true,
+        )
+        canDockWithCompact -> TabletPaneLayout(
+            sidebarWidth = compactSidebar,
+            workbenchWidth = compactWorkbench,
+            dockColumn3 = true,
+        )
+        else -> TabletPaneLayout(
+            sidebarWidth = compactSidebar,
+            workbenchWidth = compactWorkbench,
+            dockColumn3 = false,
+        )
+    }
+}
 
 /** Adaptive shell layout tiers matching g14-tablet specs and iOS SplitMain breakpoints. */
 enum class TabletLayoutMode {
@@ -192,6 +256,9 @@ class TabletWorkbenchState {
 
     /** Whether Column 1 slide-over drawer is open in [TabletLayoutMode.Medium] mode. */
     var sidebarOpenMedium: Boolean by mutableStateOf(false)
+
+    /** Latest effective sidebar visibility for the active layout mode (used by detail top bars). */
+    var sidebarCurrentlyVisible: Boolean by mutableStateOf(false)
 
     /** Active tool page open inside Column 3 (`null` renders the Workbench tile grid). */
     var selectedPanel: SessionPanelKind? by mutableStateOf(null)
@@ -374,11 +441,23 @@ fun TabletAdaptiveShell(
 ) {
     val colors = Palette.colors
     val mode = resolveTabletLayoutMode(availableWidth)
-    val sidebarWidth = resolveTabletSidebarWidth(showingYouSidebar)
-    val dockedColumn3 = shouldDockTabletColumn3(mode, isFullScreenArtifact)
+    val sidebarVisibleNow = workbenchState.isSidebarVisible(mode)
+    val column3OpenNow = workbenchState.isOpen && column3Context !is TabletColumn3Context.None
+    val paneLayout = resolveTabletPaneLayout(
+        availableWidth = availableWidth,
+        mode = mode,
+        showingYou = showingYouSidebar,
+        sidebarVisible = sidebarVisibleNow,
+        column3Open = column3OpenNow,
+        isFullScreenArtifact = isFullScreenArtifact,
+    )
+    val sidebarWidth = paneLayout.sidebarWidth
+    val workbenchWidth = paneLayout.workbenchWidth
+    val dockedColumn3 = paneLayout.dockColumn3
 
     SideEffect {
         workbenchState.isDocked = dockedColumn3
+        workbenchState.sidebarCurrentlyVisible = sidebarVisibleNow
     }
 
     var lastContext by remember { mutableStateOf(column3Context) }
@@ -477,9 +556,43 @@ fun TabletAdaptiveShell(
                                 onNewSession = onNewSession,
                                 onOpenShortcuts = { workbenchState.openShortcuts() },
                             )
+
+                            // Float Column 3 over the trailing edge when Wide window is too narrow for 3 docked columns.
+                            val showFloatingInWide = !dockedColumn3 && column3OpenNow
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = showFloatingInWide,
+                                enter = slideInHorizontally(initialOffsetX = { it / 2 }) + fadeIn(),
+                                exit = slideOutHorizontally(targetOffsetX = { it / 2 }) + fadeOut(),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .topSafeInsetPadding()
+                                    .padding(top = 56.dp, bottom = 108.dp, end = 10.dp),
+                            ) {
+                                TabletWorkbenchColumn(
+                                    context = column3Context,
+                                    state = workbenchState,
+                                    floating = true,
+                                    onOpenPanel = { panel ->
+                                        workbenchState.open(panel)
+                                        onOpenWorkbenchPanel?.invoke(panel)
+                                    },
+                                    onSideChat = onSideChat,
+                                    onOutline = onOutline,
+                                    onFindInSession = onFindInSession,
+                                    onSessionInfo = onSessionInfo,
+                                    workbenchGridContent = workbenchGridContent,
+                                    workbenchPanelContent = workbenchPanelContent,
+                                    botColumnContent = botColumnContent,
+                                    overviewDetailContent = overviewDetailContent,
+                                    modifier = Modifier
+                                        .widthIn(max = workbenchWidth)
+                                        .width(workbenchWidth)
+                                        .fillMaxHeight(),
+                                )
+                            }
                         }
 
-                        val showDockedColumn3 = workbenchState.isOpen && column3Context !is TabletColumn3Context.None
+                        val showDockedColumn3 = dockedColumn3 && column3OpenNow
                         AnimatedVisibility(
                             visible = showDockedColumn3,
                             enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
@@ -504,7 +617,7 @@ fun TabletAdaptiveShell(
                                     botColumnContent = botColumnContent,
                                     overviewDetailContent = overviewDetailContent,
                                     modifier = Modifier
-                                        .width(TABLET_WORKBENCH_WIDTH)
+                                        .width(workbenchWidth)
                                         .fillMaxHeight(),
                                 )
                             }
@@ -553,8 +666,8 @@ fun TabletAdaptiveShell(
                                     botColumnContent = botColumnContent,
                                     overviewDetailContent = overviewDetailContent,
                                     modifier = Modifier
-                                        .widthIn(max = TABLET_WORKBENCH_WIDTH)
-                                        .width(TABLET_WORKBENCH_WIDTH)
+                                        .widthIn(max = workbenchWidth)
+                                        .width(workbenchWidth)
                                         .fillMaxHeight(),
                                 )
                             }

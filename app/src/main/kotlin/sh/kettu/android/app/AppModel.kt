@@ -485,11 +485,21 @@ class AppModel(val context: Context) {
     }
 
     private fun wireNotificationQuickAnswer() {
-        NotificationActionReceiver.onQuickAnswer = { hostId, sessionId, requestId, optionId, allow ->
-            hostModels[hostId]?.answerFromNotification(sessionId, requestId, optionId, allow)
+        NotificationActionReceiver.onQuickAnswer = { hostId, sessionId, requestId, optionId, allow, onSettled ->
+            val host = hostModels[hostId]
+            if (host != null) {
+                host.answerFromNotification(sessionId, requestId, optionId, allow, onSettled = onSettled)
+            } else {
+                onSettled()
+            }
         }
-        NotificationActionReceiver.onQuestionAnswer = { hostId, sessionId, requestId, answer ->
-            hostModels[hostId]?.answerQuestionFromNotification(sessionId, requestId, answer)
+        NotificationActionReceiver.onQuestionAnswer = { hostId, sessionId, requestId, answer, onSettled ->
+            val host = hostModels[hostId]
+            if (host != null) {
+                host.answerQuestionFromNotification(sessionId, requestId, answer, onSettled = onSettled)
+            } else {
+                onSettled()
+            }
         }
     }
 
@@ -778,12 +788,15 @@ class AppModel(val context: Context) {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
         runCatching {
             val initial = cm.activeNetwork
-            lastCellularOnly = isCellularOnlyCapabilities(initial?.let(cm::getNetworkCapabilities))
+            val initialCaps = initial?.let(cm::getNetworkCapabilities)
+            lastCellularOnly = isCellularOnlyCapabilities(initialCaps)
             cm.registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
                     private var current = initial
                     private var properties: LinkProperties? = null
                     private var changed = false
+                    private var lastValidated =
+                        initialCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 
                     // Android 8+ follows onAvailable with capabilities and link properties.
                     // Reopening sockets for all three interrupts the same handshake twice.
@@ -797,12 +810,17 @@ class AppModel(val context: Context) {
                         if (network != current) return
                         current = null
                         properties = null
+                        lastValidated = false
+                        clearIdleConnections()
                     }
 
                     override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                         if (network != current) return
                         val cellular = isCellularOnlyCapabilities(networkCapabilities)
-                        if (changed || cellular != lastCellularOnly) {
+                        val validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                        val becameValidated = validated && !lastValidated
+                        lastValidated = validated
+                        if (changed || cellular != lastCellularOnly || becameValidated) {
                             changed = false
                             lastCellularOnly = cellular
                             handleNetworkTransition(cellularOnly = cellular)
@@ -1288,9 +1306,13 @@ class AppModel(val context: Context) {
         hintRoutine: Boolean = false,
         routineIdHint: String? = null,
         routineNameHint: String? = null,
+        requestIdHint: String? = null,
     ) {
         if (_state.value.phase == AppPhase.Welcome && hostModels.isNotEmpty()) {
             finishWelcome()
+        }
+        if (!requestIdHint.isNullOrBlank()) {
+            hostModels[hostId]?.sessionModel(sessionId)?.focusPendingRequest(requestIdHint)
         }
         val context = buildExternalSessionContext(hostId, sessionId, routineIdHint = routineIdHint)
         val projectStyle = _state.value.homeProjectStyle
@@ -1742,10 +1764,11 @@ class AppModel(val context: Context) {
         syncWidgetsAndLiveNotifications()
     }
 
-    /** Stop keep-alive, refresh install permission and clear any abandoned browser sign-in. */
+    /** Stop keep-alive, fast-probe channels on resume, refresh install permission and clear any abandoned browser sign-in. */
     fun onActivityResumed() {
         inBackground = false
         KettuKeepAliveService.stop(context)
+        hostModels.values.toList().forEach { it.onActivityResumed() }
         syncWidgetsAndLiveNotifications()
         updater.onActivityResumed()
         if (!BuildConfig.BENCH && updater.state.value !is cn.sparkon.tutti.system.AppUpdateState.Idle) {
@@ -2130,6 +2153,14 @@ class AppModel(val context: Context) {
         drafts.flush()
         // ProcessLifecycleOwner.onStop 约延迟 700ms 才回调，此时已处深后台：仅维持/更新已启动的保活，不再新起服务
         syncWidgetsAndLiveNotifications(allowKeepAliveStart = false)
+    }
+
+    /** Releases off-screen host session caches under Android memory pressure. */
+    fun onTrimMemory(aggressive: Boolean) {
+        hostModels.values.toList().forEach { it.trimMemory(aggressive = aggressive) }
+        if (aggressive) {
+            clearIdleConnections()
+        }
     }
 
     /** Synchronizes Android Live Updates, on-demand keep-alive service, and Glance widgets. */

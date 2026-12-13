@@ -37,10 +37,12 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import cn.sparkon.tutti.BuildConfig
 import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostManagePage
 import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
@@ -65,6 +67,7 @@ import sh.kettu.kit.model.HostDiagnosticsStatus
 import sh.kettu.kit.model.HostSettings
 import sh.kettu.kit.model.HostSettingsPatch
 import sh.kettu.kit.model.ReportRecording
+import sh.kettu.kit.remote.RelayRegionService
 import kotlin.math.floor
 
 /**
@@ -266,6 +269,27 @@ internal fun HostDiagnosticsSection(
                         onCopy = { copyValue("logs", logsPath) },
                     )
                 }
+
+                // Redacted Android <-> host connection diagnostics summary for weak-network troubleshooting
+                Spacer(Modifier.height(12.dp))
+                HostCardDivider(startIndent = 0.dp)
+                Spacer(Modifier.height(12.dp))
+                val regionSnapshot by app.regionSnapshot.collectAsState()
+                val connSummary = remember(hostUi, regionSnapshot, nowMs) {
+                    buildConnectionDiagnosticsSummary(
+                        host = host,
+                        hostUi = hostUi,
+                        regionSnapshot = regionSnapshot,
+                        main = app.regions.main,
+                        nowMs = nowMs,
+                    )
+                }
+                CopyableDiagnosticsRow(
+                    label = if (KettuStrings.isChinese()) "连接诊断摘要" else "Connection diagnostics",
+                    value = connSummary.displayLine,
+                    copied = copiedKey == "conn_diag",
+                    onCopy = { copyValue("conn_diag", connSummary.clipboardReport) },
+                )
 
                 // Report a problem shortcut
                 Spacer(Modifier.height(12.dp))
@@ -750,4 +774,52 @@ private fun DebugPortRow(
             }
         }
     }
+}
+
+private data class ConnectionDiagnosticsSummary(
+    val displayLine: String,
+    val clipboardReport: String,
+)
+
+private fun buildConnectionDiagnosticsSummary(
+    host: HostModel,
+    hostUi: HostUiState,
+    regionSnapshot: RelayRegionService.Snapshot,
+    main: String,
+    nowMs: Long,
+): ConnectionDiagnosticsSummary {
+    val visual = hostUi.effectiveLinkVisual(nowMs)
+    val routeLabel = hostUi.displayConnectionShort(regionSnapshot, main)
+        .ifBlank { hostUi.displayReachLabel(regionSnapshot, main) }
+        .ifBlank { visual.name }
+    val syncTs = host.lastLiveSyncTimestampMs
+    val syncAgeSec = if (syncTs > 0L) ((nowMs - syncTs) / 1000L).coerceAtLeast(0L) else null
+    val syncDisplay = when {
+        syncAgeSec == null -> if (KettuStrings.isChinese()) "未同步" else "Not synced"
+        syncAgeSec < 60L -> if (KettuStrings.isChinese()) "${syncAgeSec}秒前同步" else "Synced ${syncAgeSec}s ago"
+        else -> {
+            val mins = syncAgeSec / 60L
+            if (KettuStrings.isChinese()) "${mins}分钟前同步" else "Synced ${mins}m ago"
+        }
+    }
+    val displayParts = buildList {
+        add(routeLabel)
+        add(syncDisplay)
+        if (hostUi.retryAttempt > 0 && visual != cn.sparkon.tutti.ui.common.HostLinkVisual.Online) {
+            add(if (KettuStrings.isChinese()) "重试 #${hostUi.retryAttempt}" else "Retry #${hostUi.retryAttempt}")
+        }
+        hostUi.failureReason?.rawValue?.let { add(it) }
+    }
+    val report = buildString {
+        appendLine("Tutti Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+        appendLine("hostPlatform=${hostUi.platform ?: "unknown"} hostVersion=${hostUi.effectiveVersion ?: "unknown"}")
+        appendLine("state=${visual.name} route=$routeLabel hasStandby=${host.remote?.hasStandby == true}")
+        appendLine("relayPref=${hostUi.relayRoutePreference.name} officialActive=${hostUi.officialRelayActive} ownRelay=${hostUi.ownRelay != null}")
+        appendLine("retryAttempt=${hostUi.retryAttempt} failure=${hostUi.failureReason?.rawValue ?: "none"} closing=${hostUi.closingReason?.rawValue ?: "none"}")
+        append("lastLiveSyncAgeSec=${syncAgeSec?.toString() ?: "none"}")
+    }
+    return ConnectionDiagnosticsSummary(
+        displayLine = displayParts.joinToString(" · "),
+        clipboardReport = report,
+    )
 }

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -40,6 +41,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -556,8 +559,6 @@ fun KettuMarkdown(
 ) {
     val parser = remember { IncrementalMarkdownParser() }
     val blocks = remember(markdown, streaming) { parser.parse(markdown, streaming = streaming) }
-    val colors = Palette.colors
-    // Match ReplyType: 16sp system body text with 1.65x line height (26.4sp).
     val proseStyle = KettuType.body.copy(fontSize = 16.sp, lineHeight = 26.4.sp)
 
     SelectionContainer {
@@ -566,209 +567,265 @@ fun KettuMarkdown(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             blocks.forEachIndexed { blockIdx, block ->
-                when (block) {
-                    is MdBlock.Heading -> {
-                        val size = when (block.level) {
-                            1 -> 19.sp
-                            2 -> 17.5.sp
-                            3 -> 16.5.sp
-                            4 -> 16.sp
-                            5 -> 15.sp
-                            else -> 14.5.sp
-                        }
-                        if (blockIdx > 0) Spacer(Modifier.height(4.dp))
-                        InlineMarkdownText(
-                            text = block.text,
+                MarkdownBlockContent(
+                    block = block,
+                    blockIdx = blockIdx,
+                    proseStyle = proseStyle,
+                    highlightQuery = highlightQuery,
+                    onLinkClick = onLinkClick,
+                    onRunShellCommand = onRunShellCommand,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Virtualized Markdown document viewer for long Markdown files in [FileViewerScreen],
+ * composing only visible blocks inside a [LazyColumn] to keep memory and frame time bounded.
+ */
+@Composable
+fun LazyKettuMarkdown(
+    markdown: String,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(16.dp),
+    highlightQuery: String = "",
+    onLinkClick: ((String) -> Unit)? = null,
+    onRunShellCommand: ((command: String, mode: String) -> Unit)? = null,
+) {
+    val blocks = remember(markdown) { parseMarkdownBlocks(markdown, streaming = false) }
+    val proseStyle = KettuType.body.copy(fontSize = 16.sp, lineHeight = 26.4.sp)
+
+    SelectionContainer {
+        LazyColumn(
+            modifier = modifier,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            itemsIndexed(blocks, key = { idx, _ -> idx }) { blockIdx, block ->
+                MarkdownBlockContent(
+                    block = block,
+                    blockIdx = blockIdx,
+                    proseStyle = proseStyle,
+                    highlightQuery = highlightQuery,
+                    onLinkClick = onLinkClick,
+                    onRunShellCommand = onRunShellCommand,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkdownBlockContent(
+    block: MdBlock,
+    blockIdx: Int,
+    proseStyle: TextStyle,
+    highlightQuery: String,
+    onLinkClick: ((String) -> Unit)?,
+    onRunShellCommand: ((command: String, mode: String) -> Unit)?,
+) {
+    val colors = Palette.colors
+    when (block) {
+        is MdBlock.Heading -> {
+            val size = when (block.level) {
+                1 -> 19.sp
+                2 -> 17.5.sp
+                3 -> 16.5.sp
+                4 -> 16.sp
+                5 -> 15.sp
+                else -> 14.5.sp
+            }
+            if (blockIdx > 0) Spacer(Modifier.height(4.dp))
+            InlineMarkdownText(
+                text = block.text,
+                style = proseStyle.copy(
+                    fontSize = size,
+                    lineHeight = (size.value * 1.38f).sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = if (block.level >= 6) colors.ink2 else colors.threadInk,
+                highlightQuery = highlightQuery,
+                onLinkClick = onLinkClick,
+            )
+        }
+        is MdBlock.Paragraph -> {
+            InlineMarkdownText(
+                text = block.text,
+                style = proseStyle,
+                color = colors.prose,
+                highlightQuery = highlightQuery,
+                onLinkClick = onLinkClick,
+            )
+        }
+        is MdBlock.Quote -> {
+            val alertKind = block.alertKind
+            val accentColor = when (alertKind) {
+                MarkdownAlertKind.NOTE -> colors.primaryInk
+                MarkdownAlertKind.TIP -> colors.success
+                MarkdownAlertKind.IMPORTANT -> colors.merged
+                MarkdownAlertKind.WARNING -> colors.warning
+                MarkdownAlertKind.CAUTION -> colors.danger
+                null -> colors.lineStrong
+            }
+            val barModifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    val barWidth = 2.dp.toPx()
+                    val radius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+                    drawRoundRect(
+                        color = accentColor,
+                        topLeft = Offset(0f, 2.dp.toPx()),
+                        size = Size(barWidth, (size.height - 4.dp.toPx()).coerceAtLeast(12.dp.toPx())),
+                        cornerRadius = radius,
+                    )
+                }
+                .padding(start = if (alertKind != null) 14.dp else 12.dp)
+
+            if (alertKind != null) {
+                val alertIcon = when (alertKind) {
+                    MarkdownAlertKind.NOTE -> KettuIcon.Info
+                    MarkdownAlertKind.TIP -> KettuIcon.Bulb
+                    MarkdownAlertKind.IMPORTANT -> KettuIcon.AlertCircle
+                    MarkdownAlertKind.WARNING -> KettuIcon.Alert
+                    MarkdownAlertKind.CAUTION -> KettuIcon.StopCircle
+                }
+                Column(
+                    modifier = barModifier,
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        KettuIconView(icon = alertIcon, size = 15.dp, tint = accentColor)
+                        Text(
+                            text = KettuStrings.t(alertKind.titleKey),
                             style = proseStyle.copy(
-                                fontSize = size,
-                                lineHeight = (size.value * 1.38f).sp,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
                                 fontWeight = FontWeight.SemiBold,
                             ),
-                            color = if (block.level >= 6) colors.ink2 else colors.threadInk,
-                            highlightQuery = highlightQuery,
-                            onLinkClick = onLinkClick,
+                            color = accentColor,
                         )
                     }
-                    is MdBlock.Paragraph -> {
+                    if (block.lines.isNotEmpty()) {
                         InlineMarkdownText(
-                            text = block.text,
+                            text = block.lines.joinToString("\n"),
                             style = proseStyle,
                             color = colors.prose,
                             highlightQuery = highlightQuery,
                             onLinkClick = onLinkClick,
                         )
                     }
-                    is MdBlock.Quote -> {
-                        val alertKind = block.alertKind
-                        val accentColor = when (alertKind) {
-                            MarkdownAlertKind.NOTE -> colors.primaryInk
-                            MarkdownAlertKind.TIP -> colors.success
-                            MarkdownAlertKind.IMPORTANT -> colors.merged
-                            MarkdownAlertKind.WARNING -> colors.warning
-                            MarkdownAlertKind.CAUTION -> colors.danger
-                            null -> colors.lineStrong
-                        }
-                        val barModifier = Modifier
+                }
+            } else {
+                Box(modifier = barModifier) {
+                    InlineMarkdownText(
+                        text = block.lines.joinToString("\n"),
+                        style = proseStyle,
+                        color = colors.ink2,
+                        highlightQuery = highlightQuery,
+                        onLinkClick = onLinkClick,
+                    )
+                }
+            }
+        }
+        is MdBlock.BulletList -> {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                block.entries.forEach { entry ->
+                    val checked = entry.taskChecked
+                    Row(
+                        modifier = Modifier
                             .fillMaxWidth()
-                            .drawBehind {
-                                val barWidth = 2.dp.toPx()
-                                val radius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
-                                drawRoundRect(
-                                    color = accentColor,
-                                    topLeft = Offset(0f, 2.dp.toPx()),
-                                    size = Size(barWidth, (size.height - 4.dp.toPx()).coerceAtLeast(12.dp.toPx())),
-                                    cornerRadius = radius,
-                                )
-                            }
-                            .padding(start = if (alertKind != null) 14.dp else 12.dp)
-
-                        if (alertKind != null) {
-                            val alertIcon = when (alertKind) {
-                                MarkdownAlertKind.NOTE -> KettuIcon.Info
-                                MarkdownAlertKind.TIP -> KettuIcon.Bulb
-                                MarkdownAlertKind.IMPORTANT -> KettuIcon.AlertCircle
-                                MarkdownAlertKind.WARNING -> KettuIcon.Alert
-                                MarkdownAlertKind.CAUTION -> KettuIcon.StopCircle
-                            }
-                            Column(
-                                modifier = barModifier,
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    KettuIconView(icon = alertIcon, size = 15.dp, tint = accentColor)
-                                    Text(
-                                        text = KettuStrings.t(alertKind.titleKey),
-                                        style = proseStyle.copy(
-                                            fontSize = 14.sp,
-                                            lineHeight = 20.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                        color = accentColor,
-                                    )
-                                }
-                                if (block.lines.isNotEmpty()) {
-                                    InlineMarkdownText(
-                                        text = block.lines.joinToString("\n"),
-                                        style = proseStyle,
-                                        color = colors.prose,
-                                        highlightQuery = highlightQuery,
-                                        onLinkClick = onLinkClick,
-                                    )
-                                }
-                            }
-                        } else {
-                            Box(modifier = barModifier) {
-                                InlineMarkdownText(
-                                    text = block.lines.joinToString("\n"),
-                                    style = proseStyle,
-                                    color = colors.ink2,
-                                    highlightQuery = highlightQuery,
-                                    onLinkClick = onLinkClick,
-                                )
-                            }
-                        }
-                    }
-                    is MdBlock.BulletList -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            block.entries.forEach { entry ->
-                                val checked = entry.taskChecked
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = (entry.depth * 16).dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.Top,
-                                ) {
-                                    if (checked != null) {
-                                        Box(
-                                            modifier = Modifier
-                                                .padding(top = 5.dp)
-                                                .size(16.dp)
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .then(
-                                                    if (checked) {
-                                                        Modifier.background(colors.primaryInk)
-                                                    } else {
-                                                        Modifier.border(
-                                                            width = 1.5.dp,
-                                                            color = colors.lineStrong,
-                                                            shape = RoundedCornerShape(4.dp),
-                                                        )
-                                                    },
-                                                ),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            if (checked) {
-                                                KettuIconView(
-                                                    icon = KettuIcon.Check,
-                                                    size = 11.dp,
-                                                    tint = colors.onFill,
-                                                )
-                                            }
-                                        }
-                                    } else {
-                                        val marker = if (entry.ordered) {
-                                            "${entry.ordinal}."
+                            .padding(start = (entry.depth * 16).dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        if (checked != null) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 5.dp)
+                                    .size(16.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .then(
+                                        if (checked) {
+                                            Modifier.background(colors.primaryInk)
                                         } else {
-                                            when (entry.depth) {
-                                                0 -> "•"
-                                                1 -> "◦"
-                                                else -> "▪"
-                                            }
-                                        }
-                                        Text(
-                                            text = marker,
-                                            style = proseStyle,
-                                            color = colors.ink3,
-                                        )
-                                    }
-                                    InlineMarkdownText(
-                                        text = entry.text,
-                                        style = if (checked == true) {
-                                            proseStyle.copy(textDecoration = TextDecoration.LineThrough)
-                                        } else {
-                                            proseStyle
+                                            Modifier.border(
+                                                width = 1.5.dp,
+                                                color = colors.lineStrong,
+                                                shape = RoundedCornerShape(4.dp),
+                                            )
                                         },
-                                        color = if (checked == true) colors.ink3 else colors.prose,
-                                        highlightQuery = highlightQuery,
-                                        onLinkClick = onLinkClick,
-                                        modifier = Modifier.weight(1f),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (checked) {
+                                    KettuIconView(
+                                        icon = KettuIcon.Check,
+                                        size = 11.dp,
+                                        tint = colors.onFill,
                                     )
                                 }
                             }
-                        }
-                    }
-                    is MdBlock.Rule -> {
-                        HorizontalDivider(color = colors.line, thickness = 0.5.dp)
-                    }
-                    is MdBlock.Table -> {
-                        MarkdownTableView(
-                            table = block,
-                            highlightQuery = highlightQuery,
-                            onLinkClick = onLinkClick,
-                        )
-                    }
-                    is MdBlock.MathBlock -> {
-                        RichRenderCard(kind = "math", source = block.latex)
-                    }
-                    is MdBlock.CodeBlock -> {
-                        val langLower = block.language.lowercase()
-                        if (langLower == "mermaid" || langLower == "svg" || (langLower == "math" && block.code.isNotBlank())) {
-                            RichRenderCard(kind = langLower, source = block.code, closed = block.closed)
                         } else {
-                            MarkdownCodeCard(
-                                language = block.language,
-                                code = block.code,
-                                closed = block.closed,
-                                title = block.title,
-                                onRunShellCommand = onRunShellCommand,
+                            val marker = if (entry.ordered) {
+                                "${entry.ordinal}."
+                            } else {
+                                when (entry.depth) {
+                                    0 -> "•"
+                                    1 -> "◦"
+                                    else -> "▪"
+                                }
+                            }
+                            Text(
+                                text = marker,
+                                style = proseStyle,
+                                color = colors.ink3,
                             )
                         }
+                        InlineMarkdownText(
+                            text = entry.text,
+                            style = if (checked == true) {
+                                proseStyle.copy(textDecoration = TextDecoration.LineThrough)
+                            } else {
+                                proseStyle
+                            },
+                            color = if (checked == true) colors.ink3 else colors.prose,
+                            highlightQuery = highlightQuery,
+                            onLinkClick = onLinkClick,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
+            }
+        }
+        is MdBlock.Rule -> {
+            HorizontalDivider(color = colors.line, thickness = 0.5.dp)
+        }
+        is MdBlock.Table -> {
+            MarkdownTableView(
+                table = block,
+                highlightQuery = highlightQuery,
+                onLinkClick = onLinkClick,
+            )
+        }
+        is MdBlock.MathBlock -> {
+            RichRenderCard(kind = "math", source = block.latex)
+        }
+        is MdBlock.CodeBlock -> {
+            val langLower = block.language.lowercase()
+            if (langLower == "mermaid" || langLower == "svg" || (langLower == "math" && block.code.isNotBlank())) {
+                RichRenderCard(kind = langLower, source = block.code, closed = block.closed)
+            } else {
+                MarkdownCodeCard(
+                    language = block.language,
+                    code = block.code,
+                    closed = block.closed,
+                    title = block.title,
+                    onRunShellCommand = onRunShellCommand,
+                )
             }
         }
     }
@@ -1046,6 +1103,31 @@ private fun InlineMarkdownText(
 
 private const val CODE_COLLAPSE_THRESHOLD = 20
 private const val CODE_COLLAPSED_PREVIEW_LINES = 7
+private const val CODE_COLLAPSED_RENDER_LINES = 9
+private const val CODE_COLLAPSED_MAX_CHARS = 2_400
+private const val CODE_COMMAND_BAR_MAX_LINES = 12
+private const val CODE_COMMAND_BAR_MAX_CHARS = 1_200
+private const val CODE_EXPANDED_INITIAL_LINES = 200
+private const val CODE_EXPANDED_INITIAL_CHARS = 24_000
+private const val CODE_MAX_HIGHLIGHT_CHARS = 60_000
+
+/** Returns a bounded prefix of [source] containing at most [maxLines] lines and [maxChars] chars. */
+private fun sliceCodePrefix(source: String, maxLines: Int, maxChars: Int): String {
+    if (source.isEmpty()) return ""
+    val hardLimit = minOf(source.length, maxChars)
+    var linesSeen = 1
+    var i = 0
+    while (i < hardLimit) {
+        if (source[i] == '\n') {
+            if (linesSeen >= maxLines) {
+                return source.substring(0, i)
+            }
+            linesSeen++
+        }
+        i++
+    }
+    return if (hardLimit < source.length) source.substring(0, hardLimit) + "\u2026" else source
+}
 
 private val NUMERIC_TABLE_CELL_REGEX = Regex(
     """^[~≈±+\-$€£¥]?\d[\d,_.\s]*(?:[%kKmMbBgGtT]|ms|s|px|pt|dp|KB|MB|GB|TB|GiB|MiB)?(?:\s*/\s*\w+)?$""",
@@ -1113,19 +1195,38 @@ fun MarkdownCodeCard(
     val clipboard = LocalClipboardManager.current
     var copied by remember(code) { mutableStateOf(false) }
     var expanded by remember(code) { mutableStateOf(false) }
+    var showFullExpanded by remember(code) { mutableStateOf(false) }
     val headerLabel = title?.takeIf { it.isNotBlank() } ?: language
     val isShell = language.lowercase() in setOf("sh", "bash", "zsh", "shell", "console")
     val trimmedCode = remember(code) { if (code.endsWith("\n")) code.dropLast(1) else code }
     val lineCount = remember(trimmedCode) { if (trimmedCode.isEmpty()) 0 else trimmedCode.count { it == '\n' } + 1 }
-    val isCommandBar = isShell && title.isNullOrBlank() && onRunShellCommand != null
+    val isCommandBar = isShell &&
+        title.isNullOrBlank() &&
+        onRunShellCommand != null &&
+        lineCount <= CODE_COMMAND_BAR_MAX_LINES &&
+        trimmedCode.length <= CODE_COMMAND_BAR_MAX_CHARS
     val isCompact = !isCommandBar && headerLabel.isBlank() && lineCount <= 3
     val canCollapse = !isCommandBar && closed && lineCount > CODE_COLLAPSE_THRESHOLD
     val isCollapsed = canCollapse && !expanded
+    val needsExpandedSlice = !isCollapsed &&
+        !showFullExpanded &&
+        (lineCount > CODE_EXPANDED_INITIAL_LINES || trimmedCode.length > CODE_EXPANDED_INITIAL_CHARS)
+    val displayCode = remember(trimmedCode, isCollapsed, needsExpandedSlice) {
+        when {
+            isCollapsed -> sliceCodePrefix(trimmedCode, CODE_COLLAPSED_RENDER_LINES, CODE_COLLAPSED_MAX_CHARS)
+            needsExpandedSlice -> sliceCodePrefix(trimmedCode, CODE_EXPANDED_INITIAL_LINES, CODE_EXPANDED_INITIAL_CHARS)
+            else -> trimmedCode
+        }
+    }
     val resolvedLanguage = remember(language, title) {
         CodeLanguage.fromName(language) ?: title?.let { CodeLanguage.fromPath(it) }
     }
-    val highlightedCode = remember(trimmedCode, resolvedLanguage, colors.isDark) {
-        highlightCodeBlock(trimmedCode, resolvedLanguage, colors)
+    val highlightedCode = remember(displayCode, resolvedLanguage, colors.isDark) {
+        if (displayCode.length > CODE_MAX_HIGHLIGHT_CHARS) {
+            AnnotatedString(displayCode)
+        } else {
+            highlightCodeBlock(displayCode, resolvedLanguage, colors)
+        }
     }
     val shape = RoundedCornerShape(12.dp)
     val ringModifier = if (colors.codeBlockRing != Color.Transparent) {
@@ -1290,38 +1391,67 @@ fun MarkdownCodeCard(
                 }
             }
         }
-        if (canCollapse) {
+        if (canCollapse || needsExpandedSlice) {
             val remaining = (lineCount - CODE_COLLAPSED_PREVIEW_LINES).coerceAtLeast(1)
-            Box(
+            val expandedRemaining = (lineCount - CODE_EXPANDED_INITIAL_LINES).coerceAtLeast(1)
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp),
-                contentAlignment = Alignment.Center,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(colors.card.copy(alpha = 0.85f))
-                        .border(0.5.dp, colors.lineSubtle, RoundedCornerShape(999.dp))
-                        .clickable { expanded = !expanded }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = if (expanded) {
-                            KettuStrings.t("Show less")
-                        } else {
-                            KettuStrings.tf("Show ^[%lld more line](inflect: true)", remaining)
-                        },
-                        style = KettuType.tag.copy(fontWeight = FontWeight.Medium),
-                        color = colors.ink2,
-                    )
-                    KettuIconView(
-                        icon = if (expanded) KettuIcon.ChevronUp else KettuIcon.ChevronDown,
-                        size = 12.dp,
-                        tint = colors.ink3,
-                    )
+                if (needsExpandedSlice) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(colors.card.copy(alpha = 0.85f))
+                            .border(0.5.dp, colors.lineSubtle, RoundedCornerShape(999.dp))
+                            .clickable { showFullExpanded = true }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = KettuStrings.tf("Show ^[%lld more line](inflect: true)", expandedRemaining),
+                            style = KettuType.tag.copy(fontWeight = FontWeight.Medium),
+                            color = colors.control,
+                        )
+                    }
+                }
+                if (canCollapse) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(colors.card.copy(alpha = 0.85f))
+                            .border(0.5.dp, colors.lineSubtle, RoundedCornerShape(999.dp))
+                            .clickable {
+                                if (expanded) {
+                                    expanded = false
+                                    showFullExpanded = false
+                                } else {
+                                    expanded = true
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = if (expanded) {
+                                KettuStrings.t("Show less")
+                            } else {
+                                KettuStrings.tf("Show ^[%lld more line](inflect: true)", remaining)
+                            },
+                            style = KettuType.tag.copy(fontWeight = FontWeight.Medium),
+                            color = colors.ink2,
+                        )
+                        KettuIconView(
+                            icon = if (expanded) KettuIcon.ChevronUp else KettuIcon.ChevronDown,
+                            size = 12.dp,
+                            tint = colors.ink3,
+                        )
+                    }
                 }
             }
         }

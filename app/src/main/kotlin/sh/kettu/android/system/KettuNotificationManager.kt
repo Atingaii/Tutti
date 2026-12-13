@@ -11,6 +11,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
@@ -24,6 +26,7 @@ import sh.kettu.kit.model.SessionAttention
 import sh.kettu.kit.model.SessionSummary
 import sh.kettu.kit.push.HostAttention
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Android 原生通知与 Live Updates 管理器（对应 iOS Notifications + Live Activity）。
@@ -85,12 +88,20 @@ class KettuNotificationManager(private val context: Context) {
             )
         }
 
-        /** Opens a session of a computer in Kettu. */
-        fun sessionIntent(context: Context, hostId: String, sessionId: String): Intent =
+        /** Opens a session of a computer in Kettu, optionally focusing [requestId]. */
+        fun sessionIntent(
+            context: Context,
+            hostId: String,
+            sessionId: String,
+            requestId: String? = null,
+        ): Intent =
             Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra(EXTRA_HOST_ID, hostId)
                 putExtra(EXTRA_SESSION_ID, sessionId)
+                if (!requestId.isNullOrBlank()) {
+                    putExtra(EXTRA_REQUEST_ID, requestId)
+                }
             }
 
         /** Opens Kettu and prioritizes the pending discovery pairing sheet for [hostId]. */
@@ -256,7 +267,7 @@ class KettuNotificationManager(private val context: Context) {
         val contentPi = PendingIntent.getActivity(
             context,
             notifId,
-            sessionIntent(context, hostId, sessionId),
+            sessionIntent(context, hostId, sessionId, requestId = resolvedDenyId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -424,14 +435,19 @@ class KettuNotificationManager(private val context: Context) {
     }
 
     /** An answer from a notification that did not get through: it opens the request and offers no answers. */
-    fun showAnswerNotSent(hostId: String, sessionId: String, text: String) {
+    fun showAnswerNotSent(
+        hostId: String,
+        sessionId: String,
+        text: String,
+        requestId: String? = null,
+    ) {
         if (!enabled || !hasPermission()) return
         ensureChannels()
         val notifId = notificationId(hostId, sessionId)
         val contentPi = PendingIntent.getActivity(
             context,
             notifId,
-            sessionIntent(context, hostId, sessionId),
+            sessionIntent(context, hostId, sessionId, requestId = requestId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ATTENTION)
@@ -442,6 +458,7 @@ class KettuNotificationManager(private val context: Context) {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(contentPi)
+            .addAction(0, KettuStrings.t("Open"), contentPi)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build()
         post(hostId, sessionId, HostAttention.Kind.PERMISSION, notification)
@@ -581,6 +598,11 @@ class KettuNotificationManager(private val context: Context) {
         ensureChannels()
         // The timer counts from when requests started waiting, not from each update.
         if (waitingSince == 0L) waitingSince = System.currentTimeMillis()
+        val cached = if (latestHostId != null && latestSessionId != null) {
+            PendingWidgetApprovalCache.get(latestHostId, latestSessionId)
+        } else {
+            null
+        }
         val openIntent = if (waitingCount > 1) {
             Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -591,6 +613,7 @@ class KettuNotificationManager(private val context: Context) {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 if (latestHostId != null) putExtra(EXTRA_HOST_ID, latestHostId)
                 if (latestSessionId != null) putExtra(EXTRA_SESSION_ID, latestSessionId)
+                if (!cached?.requestId.isNullOrBlank()) putExtra(EXTRA_REQUEST_ID, cached?.requestId)
             }
         }
         val pi = PendingIntent.getActivity(
@@ -606,11 +629,6 @@ class KettuNotificationManager(private val context: Context) {
         )
         val tapToAnswer = KettuStrings.t("Tap to answer in Kettu")
         val showsDetails = details && showLockScreenDetails
-        val cached = if (latestHostId != null && latestSessionId != null) {
-            PendingWidgetApprovalCache.get(latestHostId, latestSessionId)
-        } else {
-            null
-        }
         val detailSummary = cached?.summary?.takeIf { it.isNotBlank() } ?: latestSummary?.takeIf { it.isNotBlank() }
         val body = if (showsDetails && detailSummary != null) {
             listOfNotNull(latestSessionTitle?.takeIf { it.isNotBlank() }, detailSummary).joinToString(" · ")
@@ -803,14 +821,29 @@ class KettuNotificationManager(private val context: Context) {
 /** Handles notification quick actions (Deny, Allow once, question choice, inline RemoteInput reply, and dismiss). */
 class NotificationActionReceiver : BroadcastReceiver() {
     companion object {
+        private const val GO_ASYNC_TIMEOUT_MS = 8_000L
+
         @Volatile
         var onQuickAnswer: (
-            (hostId: String, sessionId: String, requestId: String, optionId: String?, allow: Boolean) -> Unit
+            (
+                hostId: String,
+                sessionId: String,
+                requestId: String,
+                optionId: String?,
+                allow: Boolean,
+                onSettled: () -> Unit,
+            ) -> Unit
         )? = null
 
         @Volatile
         var onQuestionAnswer: (
-            (hostId: String, sessionId: String, requestId: String, answer: QuestionAnswer) -> Unit
+            (
+                hostId: String,
+                sessionId: String,
+                requestId: String,
+                answer: QuestionAnswer,
+                onSettled: () -> Unit,
+            ) -> Unit
         )? = null
 
         @Volatile
@@ -843,14 +876,16 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 val rawText = results?.getCharSequence(KettuNotificationManager.KEY_QUESTION_REPLY_TEXT)
                 val answer = NotificationReplySupport.parseQuestionTextReply(rawText) ?: return
                 dismissNotificationAfterAction(context, hostId, sessionId, notifId)
-                dispatchQuestionAnswer(context, hostId, sessionId, requestId, answer)
+                val finishAsync = beginGuardedAsync()
+                dispatchQuestionAnswer(context, hostId, sessionId, requestId, answer, finishAsync)
                 return
             }
             KettuNotificationManager.ACTION_QUESTION_CHOICE -> {
                 val choiceIndex = intent.getIntExtra(KettuNotificationManager.EXTRA_CHOICE_INDEX, -1)
                 val answer = NotificationReplySupport.parseQuestionChoiceReply(choiceIndex) ?: return
                 dismissNotificationAfterAction(context, hostId, sessionId, notifId)
-                dispatchQuestionAnswer(context, hostId, sessionId, requestId, answer)
+                val finishAsync = beginGuardedAsync()
+                dispatchQuestionAnswer(context, hostId, sessionId, requestId, answer, finishAsync)
                 return
             }
         }
@@ -861,29 +896,52 @@ class NotificationActionReceiver : BroadcastReceiver() {
             context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == true
         ) {
             context.startActivity(
-                KettuNotificationManager.sessionIntent(context, hostId, sessionId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                KettuNotificationManager.sessionIntent(context, hostId, sessionId, requestId = requestId)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
             return
         }
         dismissNotificationAfterAction(context, hostId, sessionId, notifId)
+        val finishAsync = beginGuardedAsync()
+        val optionId = intent.getStringExtra(KettuNotificationManager.EXTRA_OPTION_ID)
         val callback = onQuickAnswer
         if (callback != null) {
-            callback.invoke(
-                hostId,
-                sessionId,
-                requestId,
-                intent.getStringExtra(KettuNotificationManager.EXTRA_OPTION_ID),
-                allow,
-            )
+            callback.invoke(hostId, sessionId, requestId, optionId, allow, finishAsync)
         } else {
             val app = (context.applicationContext as? KettuApplication)?.appModel
-            app?.hostById(hostId)?.answerFromNotification(
-                sessionId = sessionId,
-                requestId = requestId,
-                allowOptionId = intent.getStringExtra(KettuNotificationManager.EXTRA_OPTION_ID),
-                allow = allow,
-            )
+            val host = app?.hostById(hostId)
+            if (host != null) {
+                host.answerFromNotification(
+                    sessionId = sessionId,
+                    requestId = requestId,
+                    allowOptionId = optionId,
+                    allow = allow,
+                    onSettled = finishAsync,
+                )
+            } else {
+                finishAsync()
+            }
         }
+    }
+
+    /**
+     * Keeps the receiver process active while the encrypted RPC answer completes in background,
+     * with a hard ceiling below Android's 10-second BroadcastReceiver ANR timeout.
+     */
+    private fun beginGuardedAsync(): () -> Unit {
+        val pending = runCatching { goAsync() }.getOrNull() ?: return {}
+        val finished = AtomicBoolean(false)
+        val handler = Handler(Looper.getMainLooper())
+        lateinit var timeoutRunnable: Runnable
+        val complete = {
+            if (finished.compareAndSet(false, true)) {
+                handler.removeCallbacks(timeoutRunnable)
+                runCatching { pending.finish() }
+            }
+        }
+        timeoutRunnable = Runnable { complete() }
+        handler.postDelayed(timeoutRunnable, GO_ASYNC_TIMEOUT_MS)
+        return complete
     }
 
     private fun dismissNotificationAfterAction(
@@ -893,13 +951,16 @@ class NotificationActionReceiver : BroadcastReceiver() {
         notifId: Int,
     ) {
         PendingWidgetApprovalCache.remove(hostId, sessionId)
+        val nm = NotificationManagerCompat.from(context)
+        val sessionNotifId = KettuNotificationManager.sessionNotificationId(hostId, sessionId)
         // Avoid cancelling the promoted Live Update card directly so single-island keep-alive stays intact.
         if (notifId == LiveUpdatesController.LIVE_PROMOTED_NOTIFICATION_ID || notifId == 0) {
-            NotificationManagerCompat.from(context).cancel(
-                KettuNotificationManager.sessionNotificationId(hostId, sessionId),
-            )
+            nm.cancel(sessionNotifId)
         } else {
-            NotificationManagerCompat.from(context).cancel(notifId)
+            nm.cancel(notifId)
+            if (notifId != sessionNotifId) {
+                nm.cancel(sessionNotifId)
+            }
         }
     }
 
@@ -909,27 +970,24 @@ class NotificationActionReceiver : BroadcastReceiver() {
         sessionId: String,
         requestId: String,
         answer: QuestionAnswer,
+        onSettled: () -> Unit,
     ) {
         val hook = onQuestionAnswer
         if (hook != null) {
-            hook.invoke(hostId, sessionId, requestId, answer)
+            hook.invoke(hostId, sessionId, requestId, answer, onSettled)
             return
         }
-        val app = (context.applicationContext as? KettuApplication)?.appModel ?: return
-        val host = app.hostById(hostId) ?: return
-        val computerName = host.state.value.name
-        host.answers.send(
+        val app = (context.applicationContext as? KettuApplication)?.appModel
+        val host = app?.hostById(hostId)
+        if (host == null) {
+            onSettled()
+            return
+        }
+        host.answerQuestionFromNotification(
             sessionId = sessionId,
             requestId = requestId,
-            allows = false,
-            call = { it.respondToQuestions(sessionId, requestId, listOf(answer)) },
-            onFailed = {
-                app.notifications.showAnswerNotSent(
-                    hostId = hostId,
-                    sessionId = sessionId,
-                    text = KettuStrings.tf("%@ didn't get your answer. Open the request to answer it.", computerName),
-                )
-            },
+            answer = answer,
+            onSettled = onSettled,
         )
     }
 }

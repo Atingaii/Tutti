@@ -630,7 +630,6 @@
   "Content pack": "内容包",
   "Context & session info": "上下文与会话信息",
   "Context per agent": "各智能体上下文占用",
-  "Changing the window may compact earlier messages. Continue?": "切换上下文窗口可能压缩早先的消息。继续吗？",
   "Manage computers in Tutti": "去 Tutti 管理电脑",
   "Context window": "上下文窗口",
   "Context window tokens (optional)": "上下文窗口 Token 数（可选）",

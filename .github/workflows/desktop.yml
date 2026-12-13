@@ -94,6 +94,20 @@ jobs:
       - run: pnpm lint
       - run: pnpm build
       - run: pnpm test
+      - name: Test the workspace account service
+        run: node --test tools/workspace/account-service.test.mjs
+      - name: Build and verify the Web and Linux workspace
+        run: |
+          pnpm build:workspace
+          node --check out/daemon/workspace-update.cjs
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          openssl genpkey -algorithm ED25519 -out "$work/test.key"
+          TUTTI_WORKSPACE_SIGNING_KEY="$work/test.key" sh tools/workspace/pack.sh https://workspace.example.test "$work/web"
+          cmp out/web-workspace/index.html "$work/web/index.html"
+          sh -n "$work/web/workspace/install.sh"
+          test -s "$work/web/workspace/install.sh.sig"
+          tar -tzf "$work"/web/workspace/daemon-*.tar.gz | grep -Fx 'daemon/workspace-update.cjs'
   compile:
     if: inputs.compile_only && !inputs.android_only && !inputs.verify_only
     strategy:

@@ -84,7 +84,7 @@ class RelayDisplayWordingTest {
     }
 
     @Test
-    fun `outdated computer shows Update Kettu to connect and inline Add a computer shows for 0 or 1 host`() {
+    fun `outdated computer shows Update Tutti to connect and inline Add a computer shows for 0 or 1 host`() {
         KettuStrings.currentLocale = "en"
         val outdatedHost = HostUiState(
             id = "h3",
@@ -92,7 +92,7 @@ class RelayDisplayWordingTest {
             linkVisual = HostLinkVisual.Failed,
             closingReason = ClosingReason.UPDATE_HOST,
         )
-        assertEquals("Update Kettu to connect", outdatedHost.pickerConnection())
+        assertEquals("Update Tutti to connect", outdatedHost.pickerConnection())
 
         assertTrue(shouldShowInlineAddComputerAction(0))
         assertTrue(shouldShowInlineAddComputerAction(1))

@@ -1499,6 +1499,8 @@ interface PendingRequest {
   outsideTurn: boolean
   /** The agent waits for nothing: the request outlasts its turn and never holds the session. */
   nonBlocking: boolean
+  /** Whether Tutti's command-safety heuristic flagged this request as high-risk/destructive. */
+  heuristicRisky: boolean
   /** Tutti-synthesized session-level "Always allow in this session" metadata when offered. */
   sessionAllow?: {
     allowOnceId: string
@@ -8125,6 +8127,11 @@ export class SessionManager {
         : null
     const initialNativeMode = explicitMode ?? inheritedAgentMode ?? agyNativeMode
     const autoTitle = params.autoTitle === true && !params.outside
+    const resolvedProvider = this.resolveInitialProvider(
+      params.bot.agentId,
+      undefined,
+      params.bot.model ? { model: params.bot.model } : undefined,
+    )
     const record: SessionRecord = {
       id: randomUUID(),
       agentId: params.bot.agentId,
@@ -8149,6 +8156,8 @@ export class SessionManager {
       },
       description: null,
       branch: null,
+      ...(resolvedProvider.provider ? { provider: resolvedProvider.provider } : {}),
+      ...(resolvedProvider.explicitOfficial ? { explicitOfficial: true as const } : {}),
     }
     const live = this.makeLive(record, false, 'starting')
     live.unread = false
@@ -8163,16 +8172,23 @@ export class SessionManager {
     }
     this.touch(live.id)
     try {
-      const built = this.buildBotStartOptions(
-        params.bot.agentId,
-        this.deps.options?.rememberedOf(params.bot.agentId) ?? {},
-        {
-          model: params.bot.model,
-          effort: params.bot.effort,
-        },
-      )
+      const rawRemembered = this.deps.options?.rememberedOf(params.bot.agentId) ?? {}
+      const remembered = record.provider
+        ? this.withoutRememberedModels(params.bot.agentId, rawRemembered)
+        : rawRemembered
+      const resolvedBotModel = resolvedProvider.provider ? null : (params.bot.model ?? null)
+      const built = this.buildBotStartOptions(params.bot.agentId, remembered, {
+        model: resolvedBotModel,
+        effort: params.bot.effort,
+      })
       if (built.explicitCategories.size > 0) live.explicitStartCategories = built.explicitCategories
-      if (built.explicitKeys.size > 0) live.skipRememberKeys = built.explicitKeys
+      const skipRemember = new Set(built.explicitKeys)
+      if (record.provider) {
+        for (const modelId of this.modelOptionIdsOf(params.bot.agentId)) {
+          skipRemember.add(modelId)
+        }
+      }
+      if (skipRemember.size > 0) live.skipRememberKeys = skipRemember
       live.startValues = this.scopedStartValues(params.bot.agentId, built.values)
       if (initialNativeMode) {
         const modeId =
@@ -8242,6 +8258,15 @@ export class SessionManager {
     const projectOwner =
       params.registerProject === false ? undefined : this.projectOwnerOf(projectPath)
     const folders = worktree ? undefined : await this.sessionFoldersOf(projectPath, projectOwner)
+    const rawExtraOptions = params.options ?? {}
+    const resolvedProvider = this.resolveInitialProvider(
+      params.agentId,
+      undefined,
+      params.model ? { ...rawExtraOptions, model: params.model } : rawExtraOptions,
+    )
+    const extraOptions = { ...resolvedProvider.options }
+    const resolvedWorkModel = resolvedProvider.provider ? null : (params.model ?? null)
+    if (params.model) delete extraOptions.model
     const record: SessionRecord = {
       id: randomUUID(),
       agentId: params.agentId,
@@ -8260,12 +8285,13 @@ export class SessionManager {
       bot: params.bot,
       description: null,
       branch: worktree?.branch ?? null,
+      ...(resolvedProvider.provider ? { provider: resolvedProvider.provider } : {}),
+      ...(resolvedProvider.explicitOfficial ? { explicitOfficial: true as const } : {}),
     }
     const live = this.makeLive(record, false, 'starting')
     live.unread = false
     live.used = true
     const requestedMode = params.mode ?? null
-    const extraOptions = params.options ?? {}
     this.configureBotLevel(live, params.agentId, level, requestedMode)
     const content: UserContent[] = [{ type: 'text', text: params.prompt }]
     const fromBot = this.botWorkFromSession(params.bot)
@@ -8277,15 +8303,20 @@ export class SessionManager {
     this.touch(live.id)
     if (newWorktree && worktree) this.prepareWorktree(projectPath, worktree)
     try {
+      const rawRemembered = this.deps.options?.rememberedOf(params.agentId) ?? {}
+      const remembered = record.provider
+        ? this.withoutRememberedModels(params.agentId, rawRemembered)
+        : rawRemembered
       const built = this.buildBotStartOptions(
         params.agentId,
         {
-          ...this.deps.options?.rememberedOf(params.agentId),
+          ...remembered,
           ...extraOptions,
         },
-        { model: params.model, effort: params.effort ?? null },
+        { model: resolvedWorkModel, effort: params.effort ?? null },
       )
       if (built.explicitCategories.size > 0) live.explicitStartCategories = built.explicitCategories
+      if (record.provider) live.skipRememberKeys = this.modelOptionIdsOf(params.agentId)
       const mergedOptions = built.values
       if (live.routineScope !== null || live.routineMode !== null) {
         live.startValues = this.scopedStartValues(params.agentId, mergedOptions)
@@ -14833,8 +14864,12 @@ export class SessionManager {
       // sessions carry only their explicit options so stale remembered model_config values (such
       // as a removed Codex speed tier) never leak in and block auto-start.
       if (params.scope || params.bot) {
+        const rawRemembered = this.deps.options?.rememberedOf(params.agentId) ?? {}
+        const remembered = record.provider
+          ? this.withoutRememberedModels(params.agentId, rawRemembered)
+          : rawRemembered
         const base = {
-          ...this.deps.options?.rememberedOf(params.agentId),
+          ...remembered,
           ...options,
         }
         if (params.bot) {
@@ -14993,6 +15028,11 @@ export class SessionManager {
     const now = this.now()
     const worktree = params.worktree ? cloneWorktreeRecord(params.worktree) : undefined
     if (worktree) delete worktree.pending
+    const resolvedProvider = this.resolveInitialProvider(
+      params.agentId,
+      params.provider,
+      params.options,
+    )
     const record: SessionRecord = {
       id: randomUUID(),
       agentId: params.agentId,
@@ -15009,6 +15049,8 @@ export class SessionManager {
       task: { ...params.task },
       description: null,
       branch: null,
+      ...(resolvedProvider.provider ? { provider: resolvedProvider.provider } : {}),
+      ...(resolvedProvider.explicitOfficial ? { explicitOfficial: true as const } : {}),
     }
     const kept = joinNeeds(null, roleTools)
     if (kept) record.commandTools = kept
@@ -15077,7 +15119,12 @@ export class SessionManager {
     this.deps.task?.current?.sessionCreated(live.id, params.task)
     if (worktree && params.prepare) this.prepareWorktree(projectPath, worktree)
     try {
-      live.startValues = { ...this.scopedStartValues(params.agentId, params.options) }
+      live.startValues = {
+        ...this.scopedStartValues(params.agentId, resolvedProvider.options),
+      }
+      if (record.provider) {
+        live.skipRememberKeys = this.modelOptionIdsOf(params.agentId)
+      }
       await this.startNew(live)
     } catch (error) {
       if (this.live.get(live.id) === live) {
@@ -15182,6 +15229,11 @@ export class SessionManager {
     }
     const now = this.now()
     const projectOwner = this.projectOwnerOf(projectPath)
+    const resolvedProvider = this.resolveInitialProvider(
+      params.agentId,
+      params.provider,
+      params.options,
+    )
     const record: SessionRecord = {
       id: randomUUID(),
       agentId: params.agentId,
@@ -15200,6 +15252,8 @@ export class SessionManager {
       ...(params.allowSubsessions ? { routineAllowSubsessions: true } : {}),
       description: null,
       branch: worktree?.branch ?? null,
+      ...(resolvedProvider.provider ? { provider: resolvedProvider.provider } : {}),
+      ...(resolvedProvider.explicitOfficial ? { explicitOfficial: true as const } : {}),
     }
     const live = this.makeLive(record, false, 'starting')
     live.unread = false
@@ -15224,7 +15278,10 @@ export class SessionManager {
     // to go from its first moment.
     this.deps.routine?.current?.sessionCreated(live.id, params.routine)
     try {
-      live.startValues = params.options
+      live.startValues = resolvedProvider.options
+      if (record.provider) {
+        live.skipRememberKeys = this.modelOptionIdsOf(params.agentId)
+      }
       await this.startNew(live)
     } catch (error) {
       if (this.live.get(live.id) === live) {
@@ -20699,8 +20756,9 @@ export class SessionManager {
     if (!hasTurns || sameProtocol) {
       // 断开当前进程但保留 acpSessionId，下一轮连接时自动注入新的静态上游配置。
       await this.letGo(live)
-      if (live.thread.session.status !== 'closed') {
-        this.update(live, { status: 'closed' })
+      live.failure = null
+      if (live.thread.session.status !== 'closed' || live.thread.session.error !== null) {
+        this.update(live, { status: 'closed', error: null })
       }
       return {
         applied: hasTurns ? 'next-turn' : 'in-place',
@@ -20773,7 +20831,14 @@ export class SessionManager {
         pending: true,
       }
     }
-    if (!canSend(status)) throw busyError(status)
+    const prev = live.record.provider ?? null
+    const providerChanged = (prev?.providerId ?? null) !== (provider?.providerId ?? null)
+    const hasTurns = live.thread.order.some((id) => live.thread.byId[id]?.kind === 'user')
+    const canRecoverWithProvider =
+      (status === 'failed' || status === 'auth_required') &&
+      providerChanged &&
+      (!hasTurns || sameProtocol)
+    if (!canSend(status) && !canRecoverWithProvider) throw busyError(status)
     live.pendingProviderSwitch = null
     return this.applyProviderSwitch(live, provider, sameProtocol)
   }
@@ -20909,19 +20974,23 @@ export class SessionManager {
     const hydrated = this.hydrate(params.content)
     const live = await this.revive(sessionId)
     const { status } = live.thread.session
-    if (!canSend(status) || live.turn || this.blockingWaitingCount(live) > 0)
-      throw busyError(status)
     const providerChanged =
       params.provider !== undefined &&
       ((live.record.provider?.providerId ?? null) !== (params.provider?.providerId ?? null) ||
         (live.record.provider?.model ?? null) !== (params.provider?.model ?? null))
+    const switching =
+      live.record.agentId !== agentId || Boolean(live.record.carry) || providerChanged
+    const canTakeOver =
+      canSend(status) || (switching && (status === 'failed' || status === 'auth_required'))
+    if (!canTakeOver || live.opening || live.turn || this.blockingWaitingCount(live) > 0)
+      throw busyError(status)
     // The agent it had keeps its session cut where the edit went back to, should it come back.
     if ((live.record.agentId !== agentId || providerChanged) && live.record.rewound) {
       await this.applyRewind(live).catch((error: unknown) => {
         throw agentError(error)
       })
     }
-    if (live.record.agentId !== agentId || live.record.carry || providerChanged) {
+    if (switching) {
       await this.handOver(
         live,
         agentId,
@@ -20961,6 +21030,7 @@ export class SessionManager {
     const isProviderHandoff = provider !== undefined
     await this.closeAll(this.descendants(live.id, 'subagent'), true)
     await this.letGo(live)
+    live.failure = null
     delete record.carried
     delete record.noRewind
     delete record.cancelledLimit
@@ -25988,6 +26058,7 @@ export class SessionManager {
     projectPath: string
     title: string
     prompt: string
+    provider?: SessionProviderView | null
     signal?: AbortSignal
     timeoutMs?: number
   }): Promise<{ ok: boolean; sessionId: string | null; error: string | null }> {
@@ -26004,6 +26075,7 @@ export class SessionManager {
       return { ok: false, sessionId: null, error: 'AutoFix run cancelled' }
     }
     const now = this.now()
+    const resolvedProvider = this.resolveInitialProvider(params.agentId, params.provider)
     const record: SessionRecord = {
       id: randomUUID(),
       agentId: params.agentId,
@@ -26018,6 +26090,8 @@ export class SessionManager {
       origin: 'task',
       description: null,
       branch: null,
+      ...(resolvedProvider.provider ? { provider: resolvedProvider.provider } : {}),
+      ...(resolvedProvider.explicitOfficial ? { explicitOfficial: true as const } : {}),
     }
     const live = this.makeLive(record, false, 'starting')
     live.unread = false
@@ -29575,8 +29649,9 @@ export class SessionManager {
         ...(request.questions ? { questions: request.questions } : {}),
         plan: plan !== null,
         ...(elicitation ? { elicitation } : {}),
-        outsideTurn: live.turn === null && !request.nonBlocking,
+        outsideTurn: live.turn === null && !live.childRunning && !request.nonBlocking,
         nonBlocking: request.nonBlocking === true,
+        heuristicRisky,
         ...(sessionAllowAction && allowOnceForSession
           ? { sessionAllow: { allowOnceId: allowOnceForSession.id, action: sessionAllowAction } }
           : {}),
@@ -30715,15 +30790,18 @@ export class SessionManager {
     return targets
   }
 
-  /**
-   * 返回完全访问可自动放行的普通阻塞式工具权限请求的 `allow_once` 选项；
-   * 提问、计划、MCP 表单/链接、非阻塞卡片以及标为 `destructive` 的高危待审批卡片均返回 `null`，留待用户手动确认。
-   */
   private autoAllowOptionForFullAccess(
     target: Live,
     pending: PendingRequest,
   ): PermissionOption | null {
-    if (pending.questions || pending.plan || pending.elicitation || pending.nonBlocking) {
+    if (
+      pending.questions ||
+      pending.plan ||
+      pending.elicitation ||
+      pending.nonBlocking ||
+      pending.outsideTurn ||
+      pending.heuristicRisky
+    ) {
       return null
     }
     const entry = target.thread.byId[pending.toolEntryId]
@@ -30785,10 +30863,6 @@ export class SessionManager {
     return this.workingSubagents(live).length > 0
   }
 
-  /**
-   * 在 Tutti 门控会话选择「本会话始终允许」后，自动放行挂起的普通非 `destructive` 工具权限请求，
-   * 跳过提问、计划、MCP 表单/链接、非阻塞及 `destructive` 高危卡片。
-   */
   private allowPendingForSessionGate(live: Live): void {
     let changed = false
     for (const [requestId, pending] of [...live.permissions]) {
@@ -30796,17 +30870,11 @@ export class SessionManager {
       if (!allow) continue
       this.settlePermission(live, requestId, { optionId: allow.id, kind: allow.kind, by: 'task' })
       pending.answer({ optionId: allow.id })
-      if (pending.outsideTurn) this.afterAnswer(live)
       changed = true
     }
     if (changed) this.touch(live.id)
   }
 
-  /**
-   * 在切换为完全访问时，对齐 `allowPendingForSessionGate()` 的安全口径，仅对 `root` 及其原生子代理中
-   * 普通非 `destructive` 的阻塞式工具权限请求自动用 `allow_once` 结算放行；
-   * 跳过提问、计划、MCP 表单/链接、非阻塞卡片以及 `risk === 'destructive'` 的高危待审批卡片，留待用户手动确认。
-   */
   private allowPendingForFullAccess(root: Live): void {
     for (const target of this.fullAccessTargets(root)) {
       let changed = false
@@ -30815,7 +30883,6 @@ export class SessionManager {
         if (!allow) continue
         this.settlePermission(target, requestId, { optionId: allow.id, kind: allow.kind })
         pending.answer({ optionId: allow.id })
-        if (pending.outsideTurn) this.afterAnswer(target)
         changed = true
       }
       if (changed) this.touch(target.id)

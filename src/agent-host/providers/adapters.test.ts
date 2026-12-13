@@ -334,6 +334,19 @@ describe('静态模型服务商 adapters（直连、本机反代、终端直写�
     expect(afterClear).toEqual({ theme: 'dark', env: { FOO: 'bar' } })
   })
 
+  it('keeps a custom Claude endpoint paired with its key helper', () => {
+    expect(
+      buildOfficialClaudeIsolationEnv(
+        {
+          apiKeyHelper: '/bin/helper',
+          env: { ANTHROPIC_BASE_URL: 'https://gateway.example.test' },
+        },
+        {},
+        'linux',
+      ),
+    ).toEqual({})
+  })
+
   it('显式切官方隔离仅清理非官方 ANTHROPIC_*，不对官方 api.anthropic.com 生效', () => {
     expect(
       buildOfficialClaudeIsolationEnv(

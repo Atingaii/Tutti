@@ -641,6 +641,8 @@ export function buildOfficialClaudeIsolationEnv(
   shellEnv: Readonly<Env>,
   platform: Platform,
 ): Record<string, string> {
+  // Keep helper credentials paired with the endpoint they were issued for.
+  if (typeof userSettings.apiKeyHelper === 'string' && userSettings.apiKeyHelper.trim()) return {}
   const settingsEnv = isObject(userSettings.env) ? userSettings.env : {}
   const rawBaseUrl =
     (typeof settingsEnv.ANTHROPIC_BASE_URL === 'string'

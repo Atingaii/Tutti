@@ -137,6 +137,25 @@ export interface UsageCard {
 /** How the page's own read of a card's limits went, by the card's key. */
 export type LimitRead = 'reading' | 'failed'
 
+/** Keep the list of computers stable even if the newest successful reading changes hands. */
+function mergeWorkspaceCard(current: UsageCard, next: UsageCard): void {
+  const place = next.places[0]!
+  if (!current.places.some((p) => p.hostId === place.hostId && p.agentId === place.agentId)) {
+    current.places.push(place)
+  }
+  // A failed poll can carry an earlier snapshot. Prefer a live reading from either computer.
+  if (current.state === 'ready' && next.state !== 'ready') return
+  if (
+    (current.state === 'ready') === (next.state === 'ready') &&
+    (current.readAt ?? 0) >= (next.readAt ?? 0)
+  )
+    return
+  current.rings = next.rings
+  current.balances = next.balances
+  current.state = next.state
+  current.readAt = next.readAt
+}
+
 const normalizeName = (name: string): string => name.trim().toLowerCase()
 
 /**
@@ -192,6 +211,7 @@ export function usageCards(
   now: number,
 ): { cards: UsageCard[]; unreported: AgentStatus[]; limitsOff: AgentStatus[] } {
   const cards: UsageCard[] = []
+  const workspaces = new Map<string, UsageCard>()
   const unreportedCandidates: AgentStatus[] = []
   const limitsOffCandidates: AgentStatus[] = []
   // Unidentified cards keyed by their disambiguation group (harness, or opencode provider) so we
@@ -222,8 +242,12 @@ export function usageCards(
         for (const provider of providers) {
           const limits = provider.usage!.limits
           const rings = cardRings(limits, now)
+          const workspace = provider.id === 'opencode' ? provider.usage!.workspaceKey : undefined
+          const shared = workspace && /^[0-9a-f]{64}$/.test(workspace) ? workspace : null
           const card: UsageCard = {
-            key: ownKey(hostId, `${agent.id}:${provider.id}`),
+            key: shared
+              ? `opencode:workspace:${shared}`
+              : ownKey(hostId, `${agent.id}:${provider.id}`),
             agentId: agent.id,
             harnessId: agent.harnessId,
             hostId,
@@ -246,6 +270,14 @@ export function usageCards(
             places: [place],
             resets: null,
             showHostLabel: false,
+          }
+          if (shared) {
+            const same = workspaces.get(shared)
+            if (same) {
+              mergeWorkspaceCard(same, card)
+              continue
+            }
+            workspaces.set(shared, card)
           }
           cards.push(card)
           unidentifiedGroups.push({ card, group: `${agent.harnessId}:${provider.id}` })
@@ -323,7 +355,7 @@ export function usageCards(
     set.add(card.hostId)
   }
   for (const { card, group } of unidentifiedGroups) {
-    if (hostsByGroup.get(group)!.size > 1) card.showHostLabel = true
+    if (card.places.length === 1 && hostsByGroup.get(group)!.size > 1) card.showHostLabel = true
   }
   for (const card of cards) {
     const account = accountByCardKey.get(card.key)

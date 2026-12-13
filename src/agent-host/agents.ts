@@ -9018,6 +9018,7 @@ export class AgentManager {
             accounts,
             usage: {
               ...provider.usage,
+              ...(previous.usage.workspaceKey ? { workspaceKey: previous.usage.workspaceKey } : {}),
               limits: previous.usage.limits,
               balances: previous.usage.balances,
               observedAt: previous.usage.observedAt,

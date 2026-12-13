@@ -106,6 +106,42 @@ const OPENROUTER = {
 }
 
 describe('OpenCodeClient.providers', () => {
+  it('identifies the Console workspace across local credentials without exposing its ID', async () => {
+    async function read(workspace: string, credential: string) {
+      const cli = runner({
+        integrations: [
+          {
+            ...OPENCODE,
+            connections: [{ ...OPENCODE.connections[0], id: credential }],
+          },
+        ],
+        native: run(
+          JSON.stringify({
+            data: {
+              workspace: { id: workspace },
+              go: { weekly: { percent: 50, resetsAt: '2026-11-10T00:00:00Z' } },
+            },
+          }),
+        ),
+      })
+      const client = new OpenCodeClient({
+        program: '/bin/opencode',
+        env: {},
+        platform: 'linux',
+        runProgram: cli.run,
+      })
+      return (await client.providers())[0]?.usage
+    }
+    const first = await read('ws_private_alpha', 'cred_a')
+    expect(first?.workspaceKey).toMatch(/^[a-f0-9]{64}$/)
+    expect(JSON.stringify(first)).not.toContain('ws_private_alpha')
+    expect((await read('ws_private_alpha', 'cred_b'))?.workspaceKey).toBe(first?.workspaceKey)
+    const other = await read('ws_private_beta', 'cred_a')
+    expect(other?.workspaceKey).toBeDefined()
+    expect(other?.workspaceKey).not.toBe(first?.workspaceKey)
+    expect((await read(' ', 'cred_a'))?.workspaceKey).toBeUndefined()
+  })
+
   it('reports a local OAuth connection before requesting quota from OpenCode', async () => {
     const cli = runner({ integrations: [OPENCODE] })
     const client = new OpenCodeClient({

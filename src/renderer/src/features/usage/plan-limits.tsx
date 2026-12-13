@@ -213,7 +213,7 @@ function HostPlanLimits({ used }: { used: Readonly<Record<string, readonly Agent
   // 停留 Usage 页期间若任意卡片的重置窗口到期，立即按窗口签名去重触发补刷。
   const expiredRef = useRef<Map<string, string>>(new Map())
   const expiredTokens = cards
-    .map((card) => {
+    .flatMap((card) => {
       const expired = card.rings
         .filter(
           (ring) =>
@@ -222,9 +222,14 @@ function HostPlanLimits({ used }: { used: Readonly<Record<string, readonly Agent
             ring.limit.observedAt < ring.limit.resetsAt,
         )
         .map((ring) => `${ring.limit.window}@${ring.limit.resetsAt}`)
-      return expired.length > 0 ? `${card.key}=${expired.join(',')}` : null
+      if (!expired.length) return []
+      const signature = expired.join(',')
+      // The workspace card may span machines, but each OpenCode refresh is per local agent.
+      if (card.harnessId === 'opencode') {
+        return card.places.map((place) => `${ownKey(place.hostId, place.agentId)}=${signature}`)
+      }
+      return [`${card.key}=${signature}`]
     })
-    .filter((entry): entry is string => entry !== null)
     .join('\n')
   useEffect(() => {
     if (away || !expiredTokens) {

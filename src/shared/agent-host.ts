@@ -452,6 +452,8 @@ export interface AgentProvider {
   }[]
   loginCommand: string
   usage: {
+    /** Opaque identity of the Console workspace that supplied this reading, when known. */
+    workspaceKey?: string
     state: 'ready' | 'unsupported' | 'error'
     limits: PlanLimit[]
     balances: ProviderBalance[]

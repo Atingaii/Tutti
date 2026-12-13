@@ -1,6 +1,7 @@
 // OpenCode provider usage: the Console limits it reports itself, and the balance endpoints of the
 // vendors whose keys it stores. Secrets stay in the request headers and never reach a result.
 
+import { createHash } from 'node:crypto'
 import type { AgentProvider, PlanLimit, ProviderBalance } from '@shared/agent-host'
 import { t } from '../i18n'
 import { readBody } from '../vendor-usage/common'
@@ -116,7 +117,8 @@ export function mapNativeUsage(value: unknown, now: number): ProviderUsage {
   const body = record(value)
   if (!body) return failedUsage(now)
   const workspace = record(body.workspace)
-  if (!workspace || typeof workspace.id !== 'string') return failedUsage(now)
+  if (!workspace || typeof workspace.id !== 'string' || !workspace.id.trim())
+    return failedUsage(now)
 
   const limits: PlanLimit[] = []
   const go = record(body.go)
@@ -138,7 +140,12 @@ export function mapNativeUsage(value: unknown, now: number): ProviderUsage {
       ),
     )
   }
-  return readyUsage(now, limits)
+  // Credential IDs are local to each installation. The Console workspace owns the allowance.
+  const workspaceKey = createHash('sha256')
+    .update('opencode:workspace:')
+    .update(workspace.id)
+    .digest('hex')
+  return { ...readyUsage(now, limits), workspaceKey }
 }
 
 interface Endpoint {

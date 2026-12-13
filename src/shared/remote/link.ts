@@ -111,9 +111,11 @@ export function channelUrl(location: { protocol: string; host: string }): string
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${CHANNEL_PATH}`
 }
 
-/** About 1 s after the first failure, doubling to 30 s, give or take a fifth. */
-export function retryDelay(failures: number): number {
-  const base = Math.min(MAX_RETRY_MS, 1000 * 2 ** Math.max(0, failures - 1))
+/** Give a resumable session one fast try before the normal jittered backoff. */
+export function retryDelay(failures: number, resuming = false): number {
+  if (resuming && failures === 1) return Math.round(150 + Math.random() * 150)
+  const attempt = resuming ? failures - 1 : failures
+  const base = Math.min(MAX_RETRY_MS, 1000 * 2 ** Math.max(0, attempt - 1))
   return Math.round(base * (0.8 + Math.random() * 0.4))
 }
 
@@ -311,7 +313,7 @@ export interface HostLinkOptions {
   adopt?: { opened: Opened; welcome: Welcome; later: Later[]; route?: LinkRoute }
   /** Whether the page is in front; a link in the back waits to reconnect until it is. */
   visible?: () => boolean
-  retryDelay?: (failures: number) => number
+  retryDelay?: (failures: number, resuming: boolean) => number
   /** When a quiet host is pinged and given up, DEVICE_KEEPALIVE unless a test shortens it. */
   keepalive?: KeepaliveTimings
 }
@@ -603,7 +605,10 @@ export class HostLink {
       this.setState({ kind: 'reconnecting', reason, kept: this.resumeToken !== null })
     }
     if (this.options.visible && !this.options.visible()) return
-    const delay = (this.options.retryDelay ?? retryDelay)(++this.failures)
+    const delay = (this.options.retryDelay ?? retryDelay)(
+      ++this.failures,
+      this.resumeToken !== null,
+    )
     this.timer = setTimeout(() => {
       this.timer = null
       void this.connect()

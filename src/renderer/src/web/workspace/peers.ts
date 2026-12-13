@@ -16,6 +16,7 @@ import type { WorkspaceSession } from './session'
 
 const ROSTER_GRACE_MS = 12_000
 const RELAY_TIMEOUT_MS = 15_000
+const RESUME_GRACE_MS = 5_000
 
 export function workspaceDial(
   session: WorkspaceSession,
@@ -57,6 +58,7 @@ type Peer = {
   link: HostLink
   abort: AbortController
   status: HostStatus
+  recovery?: { since: number; timer: number; pending: AbortController }
 }
 
 // Bridge the account's other computers to the same per-host requests, path mapping and
@@ -92,8 +94,17 @@ export function workspacePeers(
   function send(id: string, change: HostSessionChange) {
     for (const notify of sessions) notify(id, change)
   }
+  function finishRecovery(peer: Peer, resumed: boolean) {
+    const recovery = peer.recovery
+    if (!recovery) return
+    delete peer.recovery
+    window.clearTimeout(recovery.timer)
+    // Requests made during the gap may only run on the original session.
+    if (!resumed) recovery.pending.abort()
+  }
   function drop(id: string, peer: Peer) {
     peers.delete(id)
+    finishRecovery(peer, false)
     peer.abort.abort()
     peer.link.stop()
     if (peer.status.connection.state === 'online') send(id, { kind: 'closed' })
@@ -110,13 +121,13 @@ export function workspacePeers(
       hostKey,
       key,
       hello: hello(client, undefined, account),
-      retryDelay(failures) {
+      retryDelay(failures, resuming) {
         // HostLink stays in its initial connecting state until its first welcome.
         if (!abort.signal.aborted && peer.status.connection.state === 'connecting') {
           peer.status = { ...peer.status, connection: { state: 'offline' } }
           publish()
         }
-        return retryDelay(failures)
+        return retryDelay(failures, resuming)
       },
       visible: () => document.visibilityState === 'visible',
     })
@@ -142,9 +153,30 @@ export function workspacePeers(
     }
     peers.set(id, peer)
     const online = () => peers.get(id) === peer && peer.status.connection.state === 'online'
+    function disconnected(connection: HostStatus['connection']) {
+      const wasOnline = online()
+      const lastOnlineAt = wasOnline
+        ? (peer.recovery?.since ?? Date.now())
+        : peer.status.lastOnlineAt
+      finishRecovery(peer, false)
+      if (!wasOnline && peer.status.connection.state === connection.state) return
+      peer.status = { ...peer.status, lastOnlineAt, connection }
+      publish()
+      if (wasOnline) send(id, { kind: 'closed' })
+    }
     link.onState((state) => {
       if (abort.signal.aborted || state.kind === 'connecting') return
       const wasOnline = online()
+      // A kept session replays missed events before its next connected notification.
+      // Keep its subscriptions alive, but never extend the grace period on retries.
+      if (state.kind === 'reconnecting' && state.kept && wasOnline) {
+        peer.recovery ??= {
+          since: Date.now(),
+          pending: new AbortController(),
+          timer: window.setTimeout(() => disconnected({ state: 'offline' }), RESUME_GRACE_MS),
+        }
+        return
+      }
       if (state.kind === 'connected') {
         const { welcome } = state
         if (welcome.account !== account || welcome.clientId !== machine.id) {
@@ -153,6 +185,7 @@ export function workspacePeers(
           return
         }
         welcomed = true
+        finishRecovery(peer, welcome.resumed !== undefined)
         peer.status = {
           ...peer.status,
           platform: welcome.host.platform,
@@ -167,17 +200,15 @@ export function workspacePeers(
             ...(welcome.terminal ? { terminal: true } : {}),
           },
         }
+        publish()
+        if (!wasOnline) send(id, { kind: 'open' })
       } else {
-        peer.status = {
-          ...peer.status,
-          connection:
-            state.kind === 'stopped'
-              ? { state: 'stopped', reason: state.reason }
-              : { state: 'offline' },
-        }
+        disconnected(
+          state.kind === 'stopped'
+            ? { state: 'stopped', reason: state.reason }
+            : { state: 'offline' },
+        )
       }
-      publish()
-      if (online() !== wasOnline) send(id, { kind: online() ? 'open' : 'closed' })
     })
     link.onHostEvent((event) => {
       if (online()) send(id, { kind: 'event', event: event as HostEvent })
@@ -254,6 +285,9 @@ export function workspacePeers(
     }
   }
   window.addEventListener('online', wake, { signal })
+  window.addEventListener('pageshow', wake, { signal })
+  const network = (navigator as Navigator & { connection?: EventTarget }).connection
+  network?.addEventListener('change', wake, { signal })
   document.addEventListener('visibilitychange', wake, { signal })
   signal.addEventListener(
     'abort',
@@ -302,17 +336,20 @@ export function workspacePeers(
         }
         const request = new AbortController()
         const cancel = () => request.abort()
+        const pending = peer.recovery?.pending.signal
+        pending?.addEventListener('abort', cancel, { once: true })
         peer.abort.signal.addEventListener('abort', cancel, { once: true })
         try {
           return await peer.link.request(method, params, request.signal)
         } finally {
+          pending?.removeEventListener('abort', cancel)
           peer.abort.signal.removeEventListener('abort', cancel)
         }
       },
       async retry() {
         if (main?.state.kind === 'reconnecting') main.wake()
         for (const peer of peers.values()) {
-          if (peer.status.connection.state === 'offline') peer.link.wake()
+          if (peer.recovery || peer.status.connection.state === 'offline') peer.link.wake()
         }
       },
     }

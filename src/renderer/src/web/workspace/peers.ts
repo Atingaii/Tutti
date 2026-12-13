@@ -21,23 +21,39 @@ const RESUME_GRACE_MS = 5_000
 export function workspaceDial(
   session: WorkspaceSession,
   machine: WorkspaceMachine,
-  signal: AbortSignal,
+  lifetime: AbortSignal,
   welcomed: () => boolean,
 ): Dial {
   const origin = window.tutti?.workspaceRequest ? TUTTI_ORIGIN : location.origin
   let firstJoin: number | undefined
-  return async () => {
+  return async (attempt) => {
+    const signal = attempt ? AbortSignal.any([lifetime, attempt]) : lifetime
+    signal.throwIfAborted()
     // A freshly registered browser may reach a computer before its next roster refresh.
     if (!welcomed() && firstJoin !== undefined) {
       const wait = ROSTER_GRACE_MS - (performance.now() - firstJoin)
-      if (wait > 0) await new Promise<void>((resolve) => window.setTimeout(resolve, wait))
+      if (wait > 0) {
+        await new Promise<void>((resolve, reject) => {
+          const timer = window.setTimeout(() => {
+            signal.removeEventListener('abort', abort)
+            resolve()
+          }, wait)
+          function abort() {
+            window.clearTimeout(timer)
+            reject(signal.reason)
+          }
+          signal.addEventListener('abort', abort, { once: true })
+        })
+      }
     }
+    signal.throwIfAborted()
+    const token = await session.relayToken()
     signal.throwIfAborted()
     let socket: WebSocket | undefined
     const joined = await dialRelay({
       relays: [origin],
       id: machine.relayId,
-      token: await session.relayToken(),
+      token,
       openSocket: (url) => (socket = new WebSocket(workspaceRelayAddress(origin, url))),
       timeoutMs: RELAY_TIMEOUT_MS,
       drained: () => socket?.close(),
@@ -240,7 +256,16 @@ export function workspacePeers(
     link.start()
   }
 
-  async function reconcile(snapshot: WorkspaceSnapshot) {
+  // A focus refresh can overlap a roster poll while device IDs are being derived.
+  // Apply snapshots in order so each host has at most one live link.
+  let sync = Promise.resolve()
+  function reconcile(snapshot: WorkspaceSnapshot) {
+    const next = sync.then(() => applyRoster(snapshot))
+    sync = next.catch(() => {})
+    return next
+  }
+
+  async function applyRoster(snapshot: WorkspaceSnapshot) {
     if (signal.aborted || snapshot.account.id !== account) return
     const machines = new Map(snapshot.machines.map((m) => [m.id, m]))
     const labels = computerLabels(snapshot.machines)
@@ -275,6 +300,7 @@ export function workspacePeers(
     for (const machine of machines.values()) {
       const id = await deviceId(decodeRelayBytes(machine.hostKey)!)
       if (signal.aborted) return
+      if (peers.has(id)) continue
       connect(id, machine, labels.get(machine.id)!)
       dirty = true
     }

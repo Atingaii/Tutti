@@ -12,12 +12,10 @@ import { BoardDragOverlay } from '@renderer/features/board/drag-overlay'
 import { FileDragOverlay } from '@renderer/features/files/file-drag-overlay'
 import { TransferTray } from '@renderer/features/files/transfer-tray'
 import { LinkConfirmHost } from '@renderer/features/session/link-confirm'
-import { MediaViewer } from '@renderer/features/session/media/media-viewer'
 import { HostBanner } from '@renderer/features/shell/host-banner'
 import { LaunchCover } from '@renderer/features/shell/launch-cover'
 import { SplitDragProvider } from '@renderer/features/split/session-drag'
 import { MainArea } from '@renderer/features/shell/main-area'
-import { ShortcutsDialog } from '@renderer/features/shell/shortcuts-dialog'
 import { DebugRestartDialog } from '@renderer/features/shell/debug-mode'
 import {
   CornerControls,
@@ -47,7 +45,6 @@ import { ArchiveConfirmDialog } from '@renderer/features/sidebar/archive-confirm
 import { CloseAllTerminalsDialog } from '@renderer/features/terminal/close-all-terminals'
 import { RemoveWorktreeDialog } from '@renderer/features/worktrees/remove-worktree-dialog'
 import { WorktreeSettingsDialog } from '@renderer/features/worktrees/worktree-settings-dialog'
-import { SearchDialog } from '@renderer/features/search/search-dialog'
 import { ReportDialog } from '@renderer/features/report/report-dialog'
 import { SignInsDialog } from '@renderer/features/browser/sign-ins-dialog'
 import { DiscoveryRequestDialog } from '@renderer/features/settings/discovery-request'
@@ -65,12 +62,22 @@ import { cn } from '@renderer/lib/utils'
 import { useOverlayPresence } from '@renderer/stores/overlays'
 import { prefersReducedMotion, useSettingsStore } from '@renderer/stores/settings'
 import { showSearch, useViewStore } from '@renderer/stores/view'
+import { useViewerStore } from '@renderer/stores/viewer'
 import { usePathRequest } from '@renderer/web/host-path-request'
 import { useKeyboardShortcuts } from './shortcuts'
 import { useAttentionNotices } from './attention-notices'
 import { useActionLog, useAppCommands } from './commands'
 import { QuitHint } from './quit-hint'
 
+const MediaViewer = lazy(async () => ({
+  default: (await import('@renderer/features/session/media/media-viewer')).MediaViewer,
+}))
+const ShortcutsDialog = lazy(async () => ({
+  default: (await import('@renderer/features/shell/shortcuts-dialog')).ShortcutsDialog,
+}))
+const SearchDialog = lazy(async () => ({
+  default: (await import('@renderer/features/search/search-dialog')).SearchDialog,
+}))
 const SettingsPage = lazy(() => import('@renderer/features/settings/settings-page'))
 // The picker for a folder or a program on a host reached over the channel, in place of a system
 // dialog; loaded once first asked for.
@@ -79,6 +86,44 @@ const HostPathDialog = lazy(() => import('@renderer/web/host-path-dialog'))
 const Onboarding = lazy(() => import('@renderer/features/onboarding/onboarding'))
 // What an install of a harness brings, shown before it runs; loaded once an Install first opens it.
 const InstallWindow = lazy(() => import('@renderer/features/settings/install-window'))
+
+// Keep each dialog mounted after first use so focus restoration and exit transitions still run.
+function DeferredDialogs() {
+  const media = useViewerStore((s) => s.request !== null)
+  const shortcuts = useViewStore((s) => s.shortcutsOpen)
+  const search = useViewStore((s) => s.searchOpen)
+  const [mounted, setMounted] = useState({ media, shortcuts, search })
+  if (
+    (media && !mounted.media) ||
+    (shortcuts && !mounted.shortcuts) ||
+    (search && !mounted.search)
+  ) {
+    setMounted({
+      media: mounted.media || media,
+      shortcuts: mounted.shortcuts || shortcuts,
+      search: mounted.search || search,
+    })
+  }
+  return (
+    <>
+      {mounted.media && (
+        <Suspense fallback={null}>
+          <MediaViewer />
+        </Suspense>
+      )}
+      {mounted.shortcuts && (
+        <Suspense fallback={null}>
+          <ShortcutsDialog />
+        </Suspense>
+      )}
+      {mounted.search && (
+        <Suspense fallback={null}>
+          <SearchDialog />
+        </Suspense>
+      )}
+    </>
+  )
+}
 
 export function App() {
   const settingsOpen = useViewStore((s) => s.settings.open)
@@ -158,9 +203,7 @@ export function App() {
         <ArtifactDialogs />
         <ArtifactConsentDialog />
         {cloud && <AutoPublishNotice />}
-        <MediaViewer />
-        <ShortcutsDialog />
-        <SearchDialog />
+        <DeferredDialogs />
         <ArchiveConfirmDialog />
         <CloseAllTerminalsDialog />
         <RemoveWorktreeDialog />

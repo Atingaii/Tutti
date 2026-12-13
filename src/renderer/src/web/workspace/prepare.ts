@@ -6,14 +6,15 @@ import { WorkspaceSession } from './session'
 
 export { webBase }
 
-export async function prepareWorkspace(snapshot: WorkspaceSnapshot) {
+export async function prepareWorkspace(snapshot: WorkspaceSnapshot, localeReady: Promise<void>) {
   await loadPlatformPrimitives()
   const session = new WorkspaceSession(snapshot, webBase.client)
   const online = session.onlineMachines(snapshot.machines)
   const device = session.deviceKey()
   // Either request may fail before React mounts. Keep the original promises so the workbench
   // still handles expired sessions, key conflicts and retries through its usual paths.
-  void Promise.allSettled([online, device]).then(([presence, key]) => {
+  void Promise.allSettled([online, device, localeReady]).then(([presence, key, language]) => {
+    if (language.status !== 'fulfilled') return
     if (presence.status !== 'fulfilled' || key.status !== 'fulfilled') return
     const params = new URLSearchParams(location.search)
     if (params.has('manage') || params.has('notice')) return

@@ -41,15 +41,19 @@ async function enter(): Promise<void> {
       return
     }
     if (snapshot && location.pathname !== '/') history.replaceState(null, '', workspaceHome())
+    const ready = import('./locale-resources').then(({ localeReady }) => localeReady)
     if (snapshot) {
+      const hints = document.querySelector<HTMLTemplateElement>('#workspace-preloads')
+      if (hints) document.head.append(hints.content)
       // Start the authenticated device and presence checks during the renderer download.
       const [prepared, { startWorkspace }] = await Promise.all([
-        import('./prepare').then(({ prepareWorkspace }) => prepareWorkspace(snapshot)),
-        import('./start'),
+        import('./prepare').then(({ prepareWorkspace }) => prepareWorkspace(snapshot, ready)),
+        ready.then(() => import('./start')),
       ])
       clearTimeout(delayed)
       await startWorkspace(snapshot, prepared)
     } else {
+      await ready
       const { start } = await import('../main')
       clearTimeout(delayed)
       await start()

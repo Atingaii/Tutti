@@ -120,7 +120,7 @@ export function retryDelay(failures: number, resuming = false): number {
 }
 
 /** Opens a transport to the host; tests give one of their own. */
-export type Dial = () => Promise<Transport>
+export type Dial = (signal?: AbortSignal) => Promise<Transport>
 
 /** One way to the host: a key that names it for ranking, whether a relay carries it, its dial. */
 export interface LinkRoute {
@@ -323,6 +323,7 @@ export class HostLink {
   private session: Session | null = null
   private current: LinkState = { kind: 'connecting' }
   private connecting = false
+  private dialing: { started: number; controller: AbortController } | null = null
   private stopped = false
   private failures = 0
   private drops = 0
@@ -400,7 +401,15 @@ export class HostLink {
    * pings the host, so a connection that went is noticed soon, and compares the routes again.
    */
   wake(): void {
-    if (this.stopped || this.connecting || this.taking) return
+    if (this.stopped || this.taking) return
+    if (this.connecting) {
+      // Online and visibility events often arrive together. Keep a fresh dial, and
+      // never interrupt a hello that may already have spent the resume token.
+      if (this.dialing && Date.now() - this.dialing.started >= 3000) {
+        this.dialing.controller.abort()
+      }
+      return
+    }
     const session = this.session
     if (session) {
       session.keepalive?.pingNow()
@@ -413,6 +422,7 @@ export class HostLink {
 
   stop(): void {
     this.stopped = true
+    this.dialing?.controller.abort()
     if (this.timer) clearTimeout(this.timer)
     this.compares.stop()
     this.acks.pause()
@@ -547,6 +557,8 @@ export class HostLink {
   private async connect(): Promise<void> {
     if (this.stopped || this.session || this.connecting || this.taking) return
     this.connecting = true
+    const controller = new AbortController()
+    this.dialing = { started: Date.now(), controller }
     let opened: Opened
     let route: LinkRoute
     const resume = this.resumeToken
@@ -564,12 +576,25 @@ export class HostLink {
           ? routes.filter((entry) => entry.relay && entry.key !== preferred)
           : []
       try {
-        ;({ opened, route } = await this.race(primary.length > 0 ? primary : routes))
+        ;({ opened, route } = await this.race(
+          primary.length > 0 ? primary : routes,
+          controller.signal,
+        ))
       } catch (primaryError) {
-        if (this.stopped || fallback.length === 0 || primaryError instanceof HandshakeDropped) {
+        if (
+          controller.signal.aborted ||
+          fallback.length === 0 ||
+          primaryError instanceof HandshakeDropped
+        ) {
           throw primaryError
         }
-        ;({ opened, route } = await this.race(fallback))
+        ;({ opened, route } = await this.race(fallback, controller.signal))
+      }
+      this.dialing = null
+      if (controller.signal.aborted) {
+        opened.channel.close()
+        this.connecting = false
+        return void this.connect()
       }
       // Said on the winner alone, so a losing route never spends the token.
       void opened.channel
@@ -577,6 +602,8 @@ export class HostLink {
         .catch(() => opened.channel.close())
     } catch (error) {
       this.connecting = false
+      this.dialing = null
+      if (controller.signal.aborted) return void this.connect()
       // The host took the WebSocket and dropped the handshake: it may not know this key now.
       if (error instanceof HandshakeDropped && ++this.drops >= DROPS_UNKNOWN) {
         return this.end('removed')
@@ -851,17 +878,29 @@ export class HostLink {
   }
 
   /** Every route at once; the first to finish its handshake wins and the others are closed. */
-  private race(routes: LinkRoute[]): Promise<{ opened: Opened; route: LinkRoute }> {
+  private race(
+    routes: LinkRoute[],
+    signal: AbortSignal,
+  ): Promise<{ opened: Opened; route: LinkRoute }> {
     return new Promise((resolve, reject) => {
       let failed = 0
       let dropped = false
       let done = false
+      signal.addEventListener(
+        'abort',
+        () => {
+          done = true
+          reject(signal.reason)
+        },
+        { once: true },
+      )
       for (const route of routes) {
         void (async () => {
           let transport: Transport | null = null
           try {
-            transport = await route.dial()
+            transport = await route.dial(signal)
             if (done) return transport.close()
+            signal.addEventListener('abort', () => transport?.close(), { once: true })
             const { opened } = await startDeviceChannel({
               transport,
               hostKey: this.options.hostKey,

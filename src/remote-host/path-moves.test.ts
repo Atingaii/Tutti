@@ -327,6 +327,32 @@ describe('a device moving its session between paths', () => {
 })
 
 describe("the web client's link moving between relay regions", () => {
+  it('replaces only a stale pending dial on wake and cancels it on stop', async () => {
+    const attempts: AbortSignal[] = []
+    const link = new HostLink({
+      dial: (signal?: AbortSignal) =>
+        new Promise<Transport>((_, reject) => {
+          if (signal) {
+            attempts.push(signal)
+            signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+          }
+        }),
+      hostKey: (await generateKeyPair()).publicKey,
+      key: await generateKeyPair(),
+      hello: hello({ kind: 'web', version: '1.0.0', platform: 'Chrome' }),
+    })
+    cleanups.push(() => link.stop())
+    link.start()
+    link.wake()
+    expect(attempts).toHaveLength(1)
+    await new Promise((resolve) => setTimeout(resolve, 3100))
+    link.wake()
+    await expect.poll(() => attempts.length).toBe(2)
+    expect(attempts[0]!.aborted).toBe(true)
+    link.stop()
+    expect(attempts[1]!.aborted).toBe(true)
+  }, 10_000)
+
   it(
     'moves to a faster route, and off one that drains, losing and repeating nothing',
     { timeout: 60_000 },

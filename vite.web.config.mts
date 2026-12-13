@@ -15,6 +15,8 @@ import { cn } from 'cn/vite'
 import { pageRuntime } from './tools/build/page-runtime'
 import { sandboxShim } from './tools/build/sandbox-shim'
 import { webSandbox } from './tools/build/web-sandbox'
+import { workspaceCatalog } from './tools/build/workspace-catalog'
+import { tuttiCatalog } from './src/shared/workspace-brand'
 import { integrity } from './tools/build/integrity'
 import { pdfjsData } from './tools/build/pdfjs-data'
 import { agentMarkNotice, standaloneThirdPartyNotices } from './tools/build/third-party-notices'
@@ -99,6 +101,14 @@ export default defineConfig(({ mode }) => {
     },
     resolve: {
       alias: [
+        ...(workspace
+          ? [
+              {
+                find: '@renderer/lib/locale-resources',
+                replacement: source('src/renderer/src/web/workspace/locale-resources.ts'),
+              },
+            ]
+          : []),
         { find: '@shared', replacement: source('src/shared') },
         { find: '@renderer', replacement: source('src/renderer/src') },
         // The shadcn CLI imports cn from the package; give it the theme-aware instance.
@@ -107,6 +117,7 @@ export default defineConfig(({ mode }) => {
     },
     // The renderer's build writes the same tables; both read the renderer's sources.
     plugins: [
+      workspace && workspaceCatalog(source('src/shared/locales'), tuttiCatalog),
       workspace && {
         name: 'kettu-workspace-entry',
         transformIndexHtml: {
@@ -126,31 +137,47 @@ export default defineConfig(({ mode }) => {
         },
       },
       workspace && {
-        name: 'tutti-workspace-account-preload',
+        name: 'tutti-workspace-preloads',
         apply: 'build',
         transformIndexHtml(html, { bundle }) {
           // Fetch the account UI with the entry, without making session lookup wait for React.
           if (!bundle) return
-          const account = Object.values(bundle).find(
-            (item) =>
-              item.type === 'chunk' &&
-              item.facadeModuleId ===
-                normalizePath(source('src/renderer/src/web/workspace/account-page.tsx')),
-          )
-          if (account?.type !== 'chunk') return
-          const files = new Set<string>()
-          function visit(file: string): void {
-            const chunk = bundle?.[file]
-            if (chunk?.type !== 'chunk' || files.has(file) || html.includes(`"/${file}"`)) return
-            files.add(file)
-            chunk.imports.forEach(visit)
+          const seen = new Set<string>()
+          function dependencies(name: string) {
+            const id = normalizePath(source('src/renderer/src/web/workspace/' + name + '.tsx'))
+            const entry = Object.values(bundle ?? {}).find(
+              (item) => item.type === 'chunk' && item.facadeModuleId === id,
+            )
+            const files: string[] = []
+            function visit(file: string): void {
+              const chunk = bundle?.[file]
+              if (chunk?.type !== 'chunk' || seen.has(file) || html.includes(`"/${file}"`)) return
+              seen.add(file)
+              files.push(file)
+              chunk.imports.forEach(visit)
+            }
+            if (entry) visit(entry.fileName)
+            return files
           }
-          visit(account.fileName)
-          return [...files].map((file) => ({
+          const preload = (file: string) => ({
             tag: 'link',
             attrs: { rel: 'modulepreload', crossorigin: true, href: '/' + file },
-            injectTo: 'head' as const,
-          }))
+          })
+          const account = dependencies('account-page')
+          // Inert until authentication succeeds. Warm large dependencies while the selected
+          // language downloads, without evaluating the renderer before translations are ready.
+          const workspace = dependencies('start').filter((file) => {
+            const chunk = bundle[file]
+            return chunk?.type === 'chunk' && chunk.code.length >= 16 * 1024
+          })
+          return [
+            ...account.map(preload),
+            {
+              tag: 'template',
+              attrs: { id: 'workspace-preloads' },
+              children: workspace.map(preload),
+            },
+          ]
         },
       },
       devSourceLinks(),

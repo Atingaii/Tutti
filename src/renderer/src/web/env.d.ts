@@ -18,3 +18,8 @@ declare module 'virtual:kettu-sandbox-shim' {
   const script: string
   export default script
 }
+
+declare module 'virtual:tutti-catalog/*' {
+  const resources: import('i18next').Resource
+  export default resources
+}

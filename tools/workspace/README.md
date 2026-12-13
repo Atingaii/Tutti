@@ -64,11 +64,30 @@ before falling back to the original Relay. The browser selects `/login`, `/regis
 pairing link with its original fragment or an explicit `/pair?legacy=1` opens the legacy client.
 The fragment must stay in the browser. Avoid logging query strings or request bodies with secrets.
 
+Packaging precompresses large assets for both Brotli and gzip. In the Nginx HTTP context,
+select Brotli only when the browser accepts it. Keep the encoding in the cache key with
+`Vary`. Disable dynamic gzip for the precompressed types to avoid encoding them twice.
+
+```nginx
+map $http_accept_encoding $tutti_br {
+    default "";
+    "~*(?:^|,)\s*br\s*(?:;\s*q\s*=\s*(?:1(?:\.0{1,3})?|0\.(?=[0-9]{1,3}\s*(?:,|$))0*[1-9][0-9]*))?\s*(?:,|$)" .br;
+}
+
+map $uri $tutti_content_encoding {
+    default "";
+    ~\.br$ br;
+}
+```
+
+In the HTTPS server block, revalidate the public HTML on each visit. Only the hashed assets
+are immutable. Keep account responses and installation files out of browser caches.
+
 ```nginx
 location ~ ^/(login|register|forgot-password)/$ { return 302 /$1; }
 
 location ~ ^/(?:login|register|forgot-password|pair/?|pair\.html|index\.html)?$ {
-    add_header Cache-Control "no-store" always;
+    add_header Cache-Control "no-cache" always;
     add_header Content-Security-Policy "frame-ancestors 'none'" always;
     add_header Cross-Origin-Opener-Policy "same-origin" always;
     add_header Cross-Origin-Resource-Policy "same-origin" always;
@@ -83,11 +102,28 @@ location /assets/ {
     gzip on;
     gzip_static on;
     gzip_min_length 1024;
-    gzip_vary on;
     gzip_types application/javascript text/javascript text/css application/wasm image/svg+xml;
+    add_header Vary Accept-Encoding always;
+    add_header Content-Encoding $tutti_content_encoding;
     add_header Cache-Control "public, max-age=31536000, immutable";
     add_header X-Content-Type-Options nosniff always;
     try_files $uri @legacy_kettu;
+
+    location ~ \.js$ {
+        gzip off;
+        types { application/javascript js br; }
+        try_files $uri$tutti_br $uri @legacy_kettu;
+    }
+    location ~ \.css$ {
+        gzip off;
+        types { text/css css br; }
+        try_files $uri$tutti_br $uri @legacy_kettu;
+    }
+    location ~ \.wasm$ {
+        gzip off;
+        types { application/wasm wasm br; }
+        try_files $uri$tutti_br $uri @legacy_kettu;
+    }
 }
 ```
 

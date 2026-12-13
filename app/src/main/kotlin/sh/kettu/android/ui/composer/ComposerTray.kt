@@ -58,7 +58,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -506,23 +505,20 @@ fun ComposerTray(
         onLauncherUnavailable = { msg -> host.reportActionError(msg) },
     )
 
-    // 显式维护 TextFieldValue（含选区与 IME composing），并在外部草稿变化时当帧同步，避免 1 帧滞后与光标停留在旧前缀
-    val rawDraft = sessionState.draft
     val editorFocusRequester = remember { FocusRequester() }
-    var textFieldValue by remember(sessionState.ref.sessionId) {
-        mutableStateOf(programmaticDraftValue(rawDraft))
+    var textFieldValue by remember(sessionModel) {
+        mutableStateOf(programmaticDraftValue(sessionState.draft))
     }
-    val draftSync = reconcileComposerDraft(
-        current = textFieldValue,
-        composedDraft = rawDraft,
-        latestModelDraft = sessionModel.state.value.draft,
-    )
-    val effectiveTextFieldValue = draftSync.value
-    if (draftSync.shouldCommit) {
-        SideEffect {
-            textFieldValue = draftSync.value
+    // Read external edits directly from the flow. A previous composition can
+    // still hold the draft from before the most recent keyboard event.
+    LaunchedEffect(sessionModel) {
+        sessionModel.state.collect { model ->
+            if (textFieldValue.text != model.draft) {
+                textFieldValue = programmaticDraftValue(model.draft)
+            }
         }
     }
+    val effectiveTextFieldValue = textFieldValue
     val draft = effectiveTextFieldValue.text
 
     fun applyProgrammaticDraftValue(nextValue: TextFieldValue, requestFocus: Boolean = false) {

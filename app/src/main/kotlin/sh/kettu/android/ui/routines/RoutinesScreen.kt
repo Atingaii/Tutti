@@ -101,6 +101,7 @@ import cn.sparkon.tutti.ui.common.TypingDotsCapsule
 import cn.sparkon.tutti.ui.common.quantizedPingPongPhase
 import cn.sparkon.tutti.ui.common.remember30FpsTimeMsState
 import cn.sparkon.tutti.ui.common.rememberLazyListScrolledState
+import cn.sparkon.tutti.ui.common.collectSliceAsState
 import sh.kettu.kit.client.cancelRun
 import sh.kettu.kit.client.createRoutine
 import sh.kettu.kit.client.deleteRoutine
@@ -698,13 +699,13 @@ fun RoutinesTabScreen(
                     // 按电脑分组展示所有定时任务（每台电脑内将启用的任务置顶、停用/已完成排在后面）
                     targetHosts.forEach { host ->
                         val snap = snapshots[host.id]
-                        val hState = host.state.value
                         val list = snap?.list?.routines.orEmpty()
                         val ordered = Routine.on(list) + Routine.off(list)
                         val showGroup = ordered.isNotEmpty() || snap?.error != null || snap?.list?.problem != null || !host.isOnline
 
                         if (showGroup) {
                             item(key = "header_${host.id}", contentType = "routine_host_header") {
+                                val hState by host.state.collectAsState()
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -980,6 +981,7 @@ fun RoutinesTabScreen(
     val delPair = deleteTarget
     if (delPair != null) {
         val (host, routine) = delPair
+        val hostName by host.state.collectSliceAsState { it.name }
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
             containerColor = colors.card,
@@ -994,8 +996,8 @@ fun RoutinesTabScreen(
                 Text(
                     text = tr(
                         isZh,
-                        "\"${routine.name}\" will stop running and be removed from ${host.state.value.name}. Past sessions remain intact.",
-                        "「${routine.name}」将停止运行并从 ${host.state.value.name} 移除，历史已生成的会话不会被删除。",
+                        "\"${routine.name}\" will stop running and be removed from $hostName. Past sessions remain intact.",
+                        "「${routine.name}」将停止运行并从 $hostName 移除，历史已生成的会话不会被删除。",
                     ),
                     style = KettuType.facts,
                     color = colors.ink2,

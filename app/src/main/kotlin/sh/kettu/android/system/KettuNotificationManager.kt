@@ -397,7 +397,7 @@ class KettuNotificationManager(private val context: Context) {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(lockScreenVersion(CHANNEL_ATTENTION, genericTitle, genericBody, contentPi))
             .build()
-        runCatching { NotificationManagerCompat.from(context).notify(notifId, notif) }
+        notifyIfPermitted(notifId, notif)
     }
 
     /** Withdraws the notification for a resolved or expired discovery request. */
@@ -463,7 +463,7 @@ class KettuNotificationManager(private val context: Context) {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(lockScreenVersion(CHANNEL_LIVE, title, tapToAnswer, pi, since = waitingSince))
             .build()
-        runCatching { nm.notify(LIVE_NOTIFICATION_ID, notif) }
+        if (!notifyIfPermitted(LIVE_NOTIFICATION_ID, notif)) waitingSince = 0L
     }
 
     private fun key(hostId: String, sessionId: String) = "$hostId:$sessionId"
@@ -471,8 +471,20 @@ class KettuNotificationManager(private val context: Context) {
     private fun notificationId(hostId: String, sessionId: String) = sessionNotificationId(hostId, sessionId)
 
     private fun post(hostId: String, sessionId: String, kind: HostAttention.Kind, notification: Notification) {
-        shown[key(hostId, sessionId)] = Shown(kind)
-        runCatching { NotificationManagerCompat.from(context).notify(notificationId(hostId, sessionId), notification) }
+        if (notifyIfPermitted(notificationId(hostId, sessionId), notification)) {
+            shown[key(hostId, sessionId)] = Shown(kind)
+        }
+    }
+
+    private fun notifyIfPermitted(id: Int, notification: Notification): Boolean {
+        if (!hasPermission()) return false
+        return try {
+            NotificationManagerCompat.from(context).notify(id, notification)
+            true
+        } catch (_: SecurityException) {
+            // Permission can be revoked between the check and the system call.
+            false
+        }
     }
 
     /** What a secure Lock Screen shows in place of a notification: no session, request or reply. */

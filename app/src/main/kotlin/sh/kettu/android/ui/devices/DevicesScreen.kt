@@ -92,6 +92,7 @@ import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.collectSliceAsState
 import cn.sparkon.tutti.ui.main.SecondaryTopBar
 import sh.kettu.kit.core.str
 import sh.kettu.kit.model.MobileDevice
@@ -415,7 +416,7 @@ fun DevicesPanelScreen(
     ) {
         SecondaryTopBar(
             title = KettuStrings.t("Devices"),
-            subtitle = selectedDevice?.name ?: host.state.value.name,
+            subtitle = selectedDevice?.name ?: host.state.collectSliceAsState { it.name }.value,
             onBack = onBack,
             trailing = {
                 val refreshLabel = KettuStrings.t("Refresh")

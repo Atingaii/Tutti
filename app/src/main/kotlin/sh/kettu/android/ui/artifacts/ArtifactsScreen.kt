@@ -341,6 +341,7 @@ fun ArtifactsTabScreen(
     // 采集各主机连接状态以便连接变更时重新拉取
     val hostStates = scopedHosts.map { it to it.state.collectAsState().value }
     val hostStateById = remember(hostStates) { hostStates.associate { (h, st) -> h.id to st } }
+    val hostNames = if (scopedHosts.size > 1) hostStateById.mapValues { it.value.name } else emptyMap()
     val onlineHosts = hostStates.filter { it.second.linkVisual == cn.sparkon.tutti.ui.common.HostLinkVisual.Online }.map { it.first }
     val offlineHosts = hostStates.filter { it.second.linkVisual != cn.sparkon.tutti.ui.common.HostLinkVisual.Online }.map { it.first }
     val onlineKey = onlineHosts.joinToString(",") { it.id }
@@ -830,7 +831,7 @@ fun ArtifactsTabScreen(
                     ) { pair ->
                         ArtifactTwoColumnRow(
                             pair = pair,
-                            showHostName = scopedHosts.size > 1,
+                            hostNames = hostNames,
                             inTrash = true,
                             sessionTagId = null,
                             onClick = { item ->
@@ -851,7 +852,7 @@ fun ArtifactsTabScreen(
                             ) { pair ->
                                 ArtifactTwoColumnRow(
                                     pair = pair,
-                                    showHostName = scopedHosts.size > 1,
+                                    hostNames = hostNames,
                                     inTrash = false,
                                     sessionTagId = null,
                                     onClick = { item ->
@@ -867,6 +868,7 @@ fun ArtifactsTabScreen(
                             }.values.toList()
                             groups.forEach { groupItems ->
                                 val first = groupItems.first()
+                                val groupHost = hostStateById.getValue(first.host.id)
                                 val projTitle = artifactHostProjectName(
                                     first.host,
                                     first.artifact.project,
@@ -875,7 +877,7 @@ fun ArtifactsTabScreen(
                                 val projIcon = if (first.artifact.scratch) {
                                     null
                                 } else {
-                                    hostStateById[first.host.id]?.projectIcon(first.artifact.project)
+                                    groupHost.projectIcon(first.artifact.project)
                                 }
                                 item(
                                     key = "proj_hdr_${first.host.id}_${first.artifact.project}_${first.artifact.scratch}",
@@ -917,12 +919,12 @@ fun ArtifactsTabScreen(
                                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         ) {
                                             HostSystemIcon(
-                                                system = first.host.state.value.platform,
+                                                system = groupHost.platform,
                                                 size = 12.dp,
                                                 tint = colors.ink3,
                                             )
                                             Text(
-                                                text = first.host.state.value.name,
+                                                text = groupHost.name,
                                                 style = KettuType.facts,
                                                 color = colors.ink3,
                                             )
@@ -937,7 +939,7 @@ fun ArtifactsTabScreen(
                                 ) { pair ->
                                     ArtifactTwoColumnRow(
                                         pair = pair,
-                                        showHostName = false,
+                                        hostNames = emptyMap(),
                                         inTrash = false,
                                         sessionTagId = null,
                                         onClick = { item ->
@@ -966,7 +968,7 @@ fun ArtifactsTabScreen(
                                 ) { pair ->
                                     ArtifactTwoColumnRow(
                                         pair = pair,
-                                        showHostName = scopedHosts.size > 1,
+                                        hostNames = hostNames,
                                         inTrash = false,
                                         sessionTagId = null,
                                         onClick = { item ->
@@ -984,7 +986,7 @@ fun ArtifactsTabScreen(
                 offlineHosts.forEach { host ->
                     item(key = "offline_${host.id}") {
                         Text(
-                            text = KettuStrings.tf("%@ is offline. Its artifacts show here once it is back.", host.state.value.name),
+                            text = KettuStrings.tf("%@ is offline. Its artifacts show here once it is back.", hostStateById.getValue(host.id).name),
                             style = KettuType.facts,
                             color = colors.ink3,
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
@@ -997,7 +999,7 @@ fun ArtifactsTabScreen(
                         item(key = "err_${host.id}") {
                             SelectionContainer {
                                 Text(
-                                    text = "${host.state.value.name}: $err",
+                                    text = "${hostStateById.getValue(host.id).name}: $err",
                                     style = KettuType.facts,
                                     color = colors.danger,
                                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
@@ -1658,7 +1660,7 @@ fun SessionArtifactsPanelScreen(
                 items(pairs, key = { row -> "sess_art_" + row.joinToString("_") { it.key } }) { pair ->
                     ArtifactTwoColumnRow(
                         pair = pair,
-                        showHostName = false,
+                        hostNames = emptyMap(),
                         inTrash = false,
                         sessionTagId = sessionRef.sessionId,
                         onClick = { item ->
@@ -1683,7 +1685,7 @@ fun SessionArtifactsPanelScreen(
 @Composable
 private fun ArtifactTwoColumnRow(
     pair: List<GalleryArtifactItem>,
-    showHostName: Boolean,
+    hostNames: Map<String, String>,
     inTrash: Boolean,
     sessionTagId: String?,
     onClick: (GalleryArtifactItem) -> Unit,
@@ -1698,7 +1700,7 @@ private fun ArtifactTwoColumnRow(
         pair.forEach { item ->
             ArtifactGalleryCard(
                 item = item,
-                showHostName = showHostName,
+                hostName = hostNames[item.host.id],
                 inTrash = inTrash,
                 isFromThisSession = sessionTagId != null && item.artifact.sessionId == sessionTagId,
                 onClick = { onClick(item) },
@@ -1716,7 +1718,7 @@ private fun ArtifactTwoColumnRow(
 @Composable
 private fun ArtifactGalleryCard(
     item: GalleryArtifactItem,
-    showHostName: Boolean,
+    hostName: String?,
     inTrash: Boolean,
     isFromThisSession: Boolean,
     onClick: () -> Unit,
@@ -1813,7 +1815,7 @@ private fun ArtifactGalleryCard(
             modifier = Modifier.padding(top = 2.dp),
         ) {
             Text(
-                text = if (showHostName) "$projectName · ${item.host.state.value.name}" else projectName,
+                text = if (hostName != null) "$projectName · $hostName" else projectName,
                 style = KettuType.tag,
                 color = colors.faint,
                 maxLines = 1,

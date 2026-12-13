@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,7 +57,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import cn.sparkon.tutti.app.AppModel
-import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.PairingAnswerResult
 import cn.sparkon.tutti.app.PairingRequestCard
@@ -69,10 +69,28 @@ import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.collectSliceAsState
 import sh.kettu.kit.remote.MAX_DEVICE_NAME
 import java.util.Locale
 
 private enum class PairingSubmitAction { Allow, Decline }
+
+private data class PairingHost(val name: String, val platform: String?)
+
+@Composable
+private fun pairingHosts(app: AppModel, card: PairingRequestCard): List<PairingHost> {
+    val hosts by app.state.collectSliceAsState { it.hosts }
+    return card.requests.map { request ->
+        val host = hosts.firstOrNull { it.id == request.hostId } ?: app.hostById(request.hostId)
+        if (host == null) {
+            PairingHost(request.hostId, null)
+        } else {
+            key(host) {
+                host.state.collectSliceAsState { PairingHost(it.name, it.platform) }.value
+            }
+        }
+    }
+}
 
 /**
  * Root host that displays the front pending same-account discovery approval sheet above all tabs.
@@ -106,15 +124,9 @@ fun PendingPairingBanner(
     val first = dismissedCards.firstOrNull() ?: return
     val colors = Palette.colors
 
-    val targetNames = remember(first.id, first.requests) {
-        val names = first.requests.mapNotNull { req -> app.hostById(req.hostId)?.state?.value?.name }
-        if (names.isEmpty()) {
-            KettuStrings.t("your computer")
-        } else {
-            val sep = if (KettuStrings.isChinese()) "、" else ", "
-            names.joinToString(sep)
-        }
-    }
+    val targetNames = pairingHosts(app, first)
+        .joinToString(if (KettuStrings.isChinese()) "、" else ", ") { it.name }
+        .ifEmpty { KettuStrings.t("your computer") }
     val prefix = if (dismissedCards.size == 1) {
         KettuStrings.t("1 pending approval: ")
     } else {
@@ -184,16 +196,9 @@ internal fun PairingRequestSheet(
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    val hosts: List<HostModel> = remember(card.id, card.requests) {
-        card.requests.mapNotNull { app.hostById(it.hostId) }
-    }
-    val hostNames: List<String> = hosts.map { it.state.value.name }.ifEmpty {
-        card.requests.map { it.hostId }
-    }
-    val joinedHostNames = remember(hostNames) {
-        val separator = if (KettuStrings.isChinese()) "、" else ", "
-        hostNames.joinToString(separator)
-    }
+    val hosts = pairingHosts(app, card)
+    val hostNames = hosts.map { it.name }
+    val joinedHostNames = hostNames.joinToString(if (KettuStrings.isChinese()) "、" else ", ")
 
     var deviceName by remember(card.id) {
         mutableStateOf(
@@ -410,7 +415,7 @@ internal fun PairingRequestSheet(
                     Spacer(Modifier.weight(1f))
                     if (hosts.size == 1) {
                         HostSystemIcon(
-                            system = hosts.first().state.value.platform,
+                            system = hosts.first().platform,
                             size = 15.dp,
                             tint = colors.ink2,
                         )
@@ -541,7 +546,7 @@ internal fun PairingRequestSheet(
 }
 
 @Composable
-private fun PairingHostMarks(hosts: List<HostModel>) {
+private fun PairingHostMarks(hosts: List<PairingHost>) {
     val colors = Palette.colors
     if (hosts.size > 1) {
         Row(
@@ -559,7 +564,7 @@ private fun PairingHostMarks(hosts: List<HostModel>) {
                     contentAlignment = Alignment.Center,
                 ) {
                     HostSystemIcon(
-                        system = host.state.value.platform,
+                        system = host.platform,
                         size = 20.dp,
                         tint = colors.ink2,
                     )
@@ -567,7 +572,7 @@ private fun PairingHostMarks(hosts: List<HostModel>) {
             }
         }
     } else {
-        val platform = hosts.firstOrNull()?.state?.value?.platform
+        val platform = hosts.firstOrNull()?.platform
         Box(
             modifier = Modifier
                 .size(52.dp)

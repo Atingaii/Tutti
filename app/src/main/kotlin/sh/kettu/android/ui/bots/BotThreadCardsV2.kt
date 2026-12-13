@@ -1775,6 +1775,7 @@ private fun BotSettledCardLine(
 fun BotWorkReadOnlyBar(
     sessionId: String,
     sessionTitle: String,
+    sourceChatId: String?,
     botRef: BotSessionRef,
     bot: BotView?,
     homeHostId: String,
@@ -1796,14 +1797,7 @@ fun BotWorkReadOnlyBar(
     var copying by remember { mutableStateOf(false) }
 
     val botDisplayName = bot?.name ?: botRef.botName ?: KettuStrings.t("Bot")
-    val resolvedChatId = remember(bot, botRef.requestId, host.state.value.botRequests) {
-        val req = botRef.requestId?.let { rid ->
-            (homeHost ?: host).state.value.botRequests.firstOrNull { it.id == rid }
-        }
-        req?.source?.chatId?.takeIf { it.isNotBlank() }
-            ?: bot?.defaultChat?.id
-            ?: "main"
-    }
+    val resolvedChatId = sourceChatId?.takeIf { it.isNotBlank() } ?: bot?.defaultChat?.id ?: "main"
 
     val trayShape = RoundedCornerShape(26.dp)
     Box(

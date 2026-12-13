@@ -838,6 +838,7 @@ fun SessionScreen(
             botSessionRef?.botId?.let { bid -> botHomeState.bot(bid) }
         }
         val matchingBotWorkRequest = remember(
+            isBotWorkSession,
             botHomeState.botRequests,
             sessionRef.sessionId,
             botSessionRef?.requestId,
@@ -1799,6 +1800,7 @@ fun SessionScreen(
                                 cn.sparkon.tutti.ui.bots.BotWorkReadOnlyBar(
                                     sessionId = sessionRef.sessionId,
                                     sessionTitle = title,
+                                    sourceChatId = matchingBotWorkRequest?.source?.chatId,
                                     botRef = botSessionRef,
                                     bot = owningBot,
                                     homeHostId = botHomeHostId,

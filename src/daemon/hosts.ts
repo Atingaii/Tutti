@@ -2626,7 +2626,7 @@ export class Hosts {
         const resolve = this.agentBusyRequests.get(message.requestId)
         if (resolve) {
           this.agentBusyRequests.delete(message.requestId)
-          resolve(Array.isArray(message.sessions) ? message.sessions : [])
+          resolve(Array.isArray(message.sessions) ? message.sessions : null)
         }
         break
       }

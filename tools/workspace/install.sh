@@ -212,9 +212,15 @@ previous=$(readlink "$base/current" 2>/dev/null || true)
 if "$migrate" || [ "$base" = "$legacy" ] || [ "$previous" != "$package" ] ||
   ! "$package/bin/kettu" status | grep -q ' is running as a service '; then
   if "$automatic" || "$bootstrap"; then
-    # The package is installed side by side. Keep the old service and its
-    # children intact until the control socket confirms a safe restart.
-    "$package/node/bin/node" "$package/daemon/workspace-update.cjs" --wait-idle || {
+    # Only the enrolled signed updater can hand off a running turn. Domain changes,
+    # legacy installs and older hosts still require a completely idle computer.
+    set -- --wait-idle
+    unset TUTTI_WORKSPACE_RESUME_REVISION
+    if "$automatic" && ! "$migrate" && [ "$base" = "$target" ]; then
+      set -- "$@" --resume-safe
+      export TUTTI_WORKSPACE_RESUME_REVISION="$revision"
+    fi
+    "$package/node/bin/node" "$package/daemon/workspace-update.cjs" "$@" || {
       status=$?
       if [ "$status" -eq 75 ]; then exit 0; fi
       exit "$status"

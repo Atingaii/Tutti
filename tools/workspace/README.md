@@ -206,12 +206,20 @@ upgrade. A systemd user timer checks after two minutes and then hourly, with up 
 of jitter. Only a newer installer signed for the enrolled origin is accepted. The installer
 verifies the archive checksum and stages the package beside the running release. During
 an automatic update it checks for active turns, approvals, background work and terminal
-commands locally every 15 seconds for up to four minutes per attempt. It needs two idle
-reports from the same service, two seconds apart, and checks again just before restart.
-If work is still running, the old service stays up and the next attempt can reuse the
-package. A long-running job can delay activation indefinitely. Hosts still on an older
-updater may defer the initial download until idle. If the new service fails to connect,
-the installer attempts to restore the previous version.
+commands locally every 15 seconds for up to four minutes per attempt. Two reports from
+the same service, two seconds apart, must agree. The installer checks again immediately
+before restart. An idle computer switches immediately. After 30 seconds the signed updater
+can also switch when every active turn has a resumable harness session. Approvals, active
+tools, queued messages, terminal and background jobs block the restart. An older host
+without recovery support, a migration or a bootstrap must wait for idle.
+
+The installer saves only session identifiers, turn start times and release metadata. The
+new service matches this one-shot record against the final graceful shutdown snapshot.
+After a successful relay connection commits the target revision, each matching session
+gets one continuation prompt. This may consume tokens. The original prompt and shell
+commands are never replayed by the installer. An agent may need to inspect previous work.
+On failed startup the installer attempts to restore the previous version. Unconfirmed or
+interrupted recovery stays manual.
 
 ```sh
 systemctl --user list-timers kettu-workspace-update.timer

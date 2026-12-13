@@ -2966,6 +2966,7 @@ export class SessionManager {
   private readonly configQueues = new Map<string, Promise<void>>()
   /** Running-session snapshot loaded from the prior host launch, consumed once at startup. */
   private previousRunning: RunningSessionsFile | null = null
+  private workspaceHandoff: { revision: number; at: number; ids: string[] } | null = null
   /** Last serialized running-session snapshot key to avoid redundant disk writes. */
   private lastRunningSnapshotKey: string | null = null
   /** Heartbeat timer refreshing `running-sessions.json` while any user turn is active. */
@@ -36325,8 +36326,45 @@ export class SessionManager {
 
   // For main.
 
+  /** Never interrupt an approval, tool, queued message or a turn without a durable harness id. */
+  private canResumeAfterUpdate(live: Live): boolean {
+    const {
+      turn,
+      record,
+      thread: { session },
+    } = live
+    if (
+      !turn ||
+      turn.ended ||
+      turn.cancelRequested ||
+      !turn.entryId ||
+      turn.interSession ||
+      !live.saved ||
+      !record.acpSessionId ||
+      live.prepared ||
+      live.closing ||
+      live.removing ||
+      !isRecoverableInterruptedOrigin(record.origin) ||
+      this.isArchived(record) ||
+      this.isProjectArchived(record) ||
+      session.status !== 'running' ||
+      !session.turnStartedAt ||
+      session.waitingBackground ||
+      session.queue.length ||
+      session.pendingInterSession?.length ||
+      this.waitingCountOf(live) ||
+      this.waitsForWorktree(live) ||
+      this.backgroundWork(live) ||
+      this.hasActiveNonSleepWork(live) ||
+      this.hasInterruptibleWait(live)
+    )
+      return false
+    const capabilities = this.deps.agents.runtime(record.agentId)?.init.capabilities
+    return !!(capabilities?.resumeSession || capabilities?.loadSession)
+  }
+
   /** The sessions quitting would stop: a turn runs or waits, or work runs beside one. */
-  busy(): BusySession[] {
+  busy(workspace = false): BusySession[] {
     const out: BusySession[] = []
     for (const live of this.live.values()) {
       const status = live.thread.session.status
@@ -36339,6 +36377,9 @@ export class SessionManager {
           agentId: live.record.agentId,
           title: live.record.customTitle ?? live.thread.session.title,
           turnStartedAt: turn ? live.thread.session.turnStartedAt : null,
+          ...(workspace && !background && this.canResumeAfterUpdate(live)
+            ? { canResumeAfterUpdate: true }
+            : {}),
           background,
         })
       }
@@ -36352,7 +36393,7 @@ export class SessionManager {
    * prepared drafts, unsaved sessions, user-cancelled turns, workflow/routine/subagent sessions,
    * and idle ready sessions only holding finished-turn background shell commands.
    */
-  activeRunningSnapshots(): RunningSessionSnapshot[] {
+  activeRunningSnapshots(shutdown = false): RunningSessionSnapshot[] {
     const out: RunningSessionSnapshot[] = []
     for (const live of this.live.values()) {
       if (
@@ -36385,6 +36426,12 @@ export class SessionManager {
       out.push({
         sessionId: live.id,
         startedAt: turnStartedAt ?? live.turn?.startedAt ?? this.now(),
+        ...(shutdown &&
+        !waitingForUser &&
+        !snapshotWaitingBackground &&
+        this.canResumeAfterUpdate(live)
+          ? { canResumeAfterUpdate: true }
+          : {}),
         waitingForUser,
         ...(snapshotWaitingBackground ? { waitingBackground: true } : {}),
       })
@@ -36432,7 +36479,9 @@ export class SessionManager {
       return
     }
 
-    const sessions = this.activeRunningSnapshots()
+    const sessions = this.activeRunningSnapshots(
+      gracefulShutdown && process.env.TUTTI_WORKSPACE === '1',
+    )
     if (gracefulShutdown || sessions.length === 0) {
       this.stopRunningHeartbeat()
     } else if (this.runningHeartbeatTimer === null && this.timings.runningHeartbeatMs > 0) {
@@ -36492,7 +36541,40 @@ export class SessionManager {
       }
     }
 
-    if (pendingUpdate && pendingUpdate.sessions.length > 0) {
+    // A workspace plan predates shutdown. Intersect it with the final snapshot so a completed,
+    // cancelled or replaced turn is never resurrected. A crash always needs manual recovery.
+    if (pendingUpdate?.workspaceRevision !== undefined) {
+      if (
+        previous?.gracefulShutdown &&
+        previous.updatedAt >= pendingUpdate.createdAt &&
+        previous.updatedAt - pendingUpdate.createdAt < 90_000
+      ) {
+        const planned = new Map(
+          pendingUpdate.sessions.map((item) => [item.sessionId, item.startedAt]),
+        )
+        const ids: string[] = []
+        for (const item of previous.sessions) {
+          if (
+            !item.canResumeAfterUpdate ||
+            item.waitingForUser ||
+            item.waitingBackground ||
+            planned.get(item.sessionId) !== item.startedAt
+          )
+            continue
+          ids.push(item.sessionId)
+          candidates.set(item.sessionId, {
+            at: previous.updatedAt,
+            reason: 'update',
+            fromVersion: pendingUpdate.fromVersion,
+          })
+        }
+        this.workspaceHandoff = {
+          revision: pendingUpdate.workspaceRevision,
+          at: previous.updatedAt,
+          ids,
+        }
+      }
+    } else if (pendingUpdate && pendingUpdate.sessions.length > 0) {
       const updateAt = pendingUpdate.createdAt > 0 ? pendingUpdate.createdAt : now
       const fromVersion = pendingUpdate.fromVersion || undefined
       if (previous?.gracefulShutdown) {
@@ -36568,6 +36650,37 @@ export class SessionManager {
     return marked
   }
 
+  /** Called once the signed installer has confirmed connectivity and committed this revision. */
+  async resumeWorkspaceUpdate(revision: number): Promise<void> {
+    const handoff = this.workspaceHandoff
+    if (!handoff || handoff.revision !== revision) return
+    this.workspaceHandoff = null
+    for (const id of handoff.ids) {
+      if (this.stopped || this.now() - handoff.at > 120_000) return
+      const record = this.records.get(id)
+      const interrupted = record?.interrupted
+      if (
+        !record ||
+        !interrupted ||
+        interrupted.reason !== 'update' ||
+        interrupted.at !== handoff.at ||
+        interrupted.waitingForUser ||
+        interrupted.waitingBackground ||
+        this.isArchived(record) ||
+        this.isProjectArchived(record)
+      )
+        continue
+      try {
+        await this.resumeInterrupted(id)
+      } catch {
+        this.deps.diagnostics.log(
+          'warn',
+          'Could not continue an interrupted workspace session. Manual recovery is available.',
+        )
+      }
+    }
+  }
+
   /** Clears any persisted interrupted-by-restart marker on a session. */
   private clearInterrupted(
     sessionId: string,
@@ -36598,8 +36711,7 @@ export class SessionManager {
   }
 
   /**
-   * Explicitly resumes a session interrupted by a host restart, update, or crash.
-   * Never invoked automatically on startup — only in response to an explicit user click.
+   * Resumes an interrupted session after a user request or a confirmed workspace handoff.
    */
   async resumeInterrupted(
     sessionId: string,
@@ -36621,7 +36733,7 @@ export class SessionManager {
       if (!interrupted) return { resumed: false }
       this.reportsSent.delete(sessionId)
       const live = await this.revive(sessionId)
-      if (!live.record.interrupted) return { resumed: false }
+      if (this.stopped || live.record.interrupted !== interrupted) return { resumed: false }
       if (
         !canSend(live.thread.session.status) ||
         live.turn !== null ||

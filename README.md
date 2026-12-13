@@ -74,7 +74,7 @@ Use an x86-64 or ARM64 Linux host with systemd user services. The installer uses
 | Service status                                             | `~/.local/bin/tutti-workspace status` |
 | Connection status                                          | `~/.local/bin/tutti-workspace relay`  |
 
-Computers enrolled with signed updates check for new releases as they report in, even when the web app is closed. An hourly timer also checks for updates. Tutti downloads and verifies a new package while you work. It switches versions automatically after active sessions, terminal commands and background jobs finish. A long-running job can delay this switch. Check progress in **Settings → Hosts**. Agent CLI updates are managed separately.
+Computers enrolled with signed updates check for new releases as they report in, even when the web app is closed. An hourly timer also checks for updates. Tutti downloads and verifies a new package while you work. After 30 seconds, an eligible foreground session can continue after the update. Tutti checks the saved turn and reconnects before asking the agent to continue, which may use additional tokens. Terminal commands, tools in progress, approvals and background jobs delay the switch. Computers without this recovery capability update when idle. Check progress in **Settings → Hosts**. Agent CLI updates are managed separately.
 
 Older computers without a signed updater need **Update now** once, with terminal access and an existing project or session folder. An update from the old domain verifies the new connection before moving your computer. Your pairing and conversations stay intact.
 

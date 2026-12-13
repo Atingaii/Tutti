@@ -406,6 +406,7 @@ export function createAccountService({
   registration,
   release = async () => null,
   releaseKey = async () => null,
+  onUpdated,
   now = Date.now,
   bodyTimeoutMs = 5000,
 } = {}) {
@@ -974,6 +975,12 @@ export function createAccountService({
     const migration = hostname === previous?.hostname
     const last = reports.get(familyId)
     let job = last?.generation === generation ? last.job : null
+    // Correlate a successful upgrade only within this release. Keep machine and account
+    // identifiers, names and session details out of the operational log.
+    if (job && !migration && revision === job.target && last.revision < revision) {
+      const receipt = digest(`${revision}/${familyId}`).toString('hex').slice(0, 16)
+      onUpdated?.({ revision, receipt })
+    }
     if (job && (now() - job.start >= updateWindow || (revision >= job.target && !migration)))
       job = null
     if (job && !job.result) {
@@ -1401,6 +1408,8 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   const server = createAccountService({
     origin: process.env.TUTTI_WORKSPACE_ORIGIN ?? process.env.KETTU_WORKSPACE_ORIGIN,
     previousOrigin: process.env.TUTTI_PREVIOUS_ORIGIN,
+    onUpdated: ({ revision, receipt }) =>
+      console.info(`Workspace updated revision=${revision} receipt=${receipt}`),
     releaseKey: async () => {
       const file = process.env.TUTTI_WORKSPACE_INSTALLER
       if (!file) return null

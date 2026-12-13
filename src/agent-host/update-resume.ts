@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import {
   isFreshUpdateResume,
   parseUpdateResumeFile,
@@ -73,4 +74,21 @@ export async function consumeUpdateResume(
 
   if (parsed.sessions.length === 0) return null
   return parsed
+}
+
+/** update-trust is replaced atomically only after the new service passes the relay check. */
+export async function waitForWorkspaceUpdate(
+  data: string,
+  plan: UpdateResumeFile,
+): Promise<boolean> {
+  if (!plan.workspaceRevision || !isFreshUpdateResume(plan, Date.now(), 120_000)) return false
+  const file = path.join(data, '..', 'update-trust')
+  const deadline = performance.now() + 90_000
+  do {
+    const revision = (await readFile(file, 'utf8')).trim().split('\n')[1]
+    if (revision === String(plan.workspaceRevision)) return true
+    if (revision !== plan.fromVersion) return false
+    await delay(1000, undefined, { ref: false })
+  } while (performance.now() < deadline)
+  return false
 }

@@ -54,7 +54,7 @@ import {
 } from './host-cli'
 import { NO_SYSTEM_ENCRYPTION, prepareDataFolder, privateFolder } from './key'
 import { enrollWorkspace, readWorkspaceBinding, workspaceAccountFile } from './workspace'
-import { idleWorkspaceService } from './workspace-idle'
+import { prepareWorkspaceRestart } from './workspace-idle'
 import { followLogs, parseTime, readLogs, type LogFilter } from './logs'
 import { pairDevice, sshTarget } from './pair'
 import { daemonPart, logsOnlyReport, reportsFolder, submitBundle } from './problem-report'
@@ -1091,10 +1091,17 @@ async function run(command: Exclude<Command, { kind: 'help' | 'version' | 'usage
       const guard =
         process.env.TUTTI_WORKSPACE_GUARD === '1'
           ? async () => {
-              const idle =
-                workspace && running && (await idleWorkspaceService(socket).catch(() => null))
-              if (!idle || idle !== running?.pid)
-                throw new Failure('Workspace restart deferred', 75)
+              const revision = process.env.TUTTI_WORKSPACE_RESUME_REVISION
+              const ready =
+                workspace &&
+                running &&
+                (await prepareWorkspaceRestart(
+                  socket,
+                  data,
+                  running.pid,
+                  revision ? Number(revision) : null,
+                ).catch(() => false))
+              if (!ready) throw new Failure('Workspace restart deferred', 75)
             }
           : undefined
       const installed = await installService(service, launch, data, guard)

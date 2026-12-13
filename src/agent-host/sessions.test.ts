@@ -60,6 +60,7 @@ import {
   projectMcpFile,
   projectsFile,
   returnedFile,
+  runningSessionsFile,
   sessionsFile,
   type SessionRecord,
   type SessionsFile,
@@ -106,6 +107,7 @@ function manager(
     outside?: OutsideReader
     cacheTtl?: SessionManagerDeps['cacheTtl']
     idleRelease?: SessionManagerDeps['idleRelease']
+    runningSessions?: SessionManagerDeps['runningSessions']
     threads?: Partial<ThreadStore>
     usage?: SessionManagerDeps['usage']
     settings?: Record<string, unknown>
@@ -163,6 +165,7 @@ function manager(
         }) as unknown as Projects,
     scratch: extra.scratch ?? ({ contains: () => false } as unknown as ScratchFolders),
     file: sessionsFile(dir, log),
+    runningSessions: extra.runningSessions,
     returned: returnedFile(dir, log),
     portOpen: () => false,
     threads: (extra.threads ?? null) as ThreadStore | null,
@@ -4878,6 +4881,146 @@ describe('agent-started turns and empty turn_end deduplication', () => {
     }
     return { agents, targets }
   }
+
+  it('only offers an attached foreground turn for update recovery while no tool is running', async () => {
+    const harness = fakeAgentHarness()
+    const started = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    harness.agents.runtime().connection.prompt = async () => {
+      started.resolve()
+      await finish.promise
+      return { stopReason: 'end_turn', tokens: null, models: [] }
+    }
+    const { sessions } = manager({}, { agents: harness.agents })
+    await sessions.load()
+    const created = await sessions.create({ agentId: 'claude-code', projectPath: '/repo' })
+    await sessions.prompt(created.id, [{ type: 'text', text: 'Continue work' }])
+    await started.promise
+    try {
+      expect(sessions.busy(true)[0]?.canResumeAfterUpdate).toBe(true)
+      const target = harness.targets.get('acp-1')!
+      target.apply({
+        patches: [
+          {
+            op: 'entry.add',
+            entry: {
+              kind: 'tool',
+              id: 'busy-command',
+              title: 'Run build',
+              toolKind: 'execute',
+              status: 'in_progress',
+              content: [],
+              locations: [],
+              permission: null,
+              permissionResult: null,
+            },
+          },
+        ],
+        effects: [],
+      })
+      expect(sessions.busy(true)[0]?.canResumeAfterUpdate).not.toBe(true)
+      target.apply({
+        patches: [{ op: 'entry.update', id: 'busy-command', changes: { status: 'completed' } }],
+        effects: [],
+      })
+      expect(sessions.busy(true)[0]?.canResumeAfterUpdate).toBe(true)
+    } finally {
+      finish.resolve()
+    }
+  })
+
+  it('continues just the matching clean workspace checkpoint once, with no replay of the original request', async () => {
+    const harness = fakeAgentHarness()
+    const runtime = harness.agents.runtime()
+    const prompt = vi.fn(runtime.connection.prompt)
+    runtime.connection.prompt = prompt
+    const now = Date.now()
+    const repo = path.join(dir, 'handoff')
+    await mkdir(repo)
+    const runningSessions = runningSessionsFile(dir, log)
+    const turns = ['ok', 'waiting', 'tool', 'changed', 'completed', 'dismissed'].map(
+      (sessionId) => ({ sessionId, startedAt: now - 60_000, waitingForUser: false }),
+    )
+    const checkpoint = turns
+      .filter((t) => t.sessionId !== 'completed')
+      .map((t) => ({
+        ...t,
+        startedAt: t.sessionId === 'changed' ? now - 3000 : t.startedAt,
+        waitingForUser: t.sessionId === 'waiting',
+        canResumeAfterUpdate: t.sessionId !== 'tool',
+      }))
+    runningSessions.save({
+      version: 1,
+      updatedAt: now,
+      gracefulShutdown: true,
+      sessions: checkpoint,
+    })
+    const { file, sessions } = manager(
+      {},
+      {
+        agents: harness.agents,
+        runningSessions,
+        threads: {
+          load: async (id) => ({
+            head: { agentId: 'claude-code', acpSessionId: 'acp-' + id },
+            session: EMPTY_SESSION,
+            entries: [
+              {
+                pos: 0,
+                entry: {
+                  kind: 'user',
+                  id: 'u:1',
+                  content: [{ type: 'text', text: 'Original task' }],
+                },
+              },
+            ],
+            setAside: [],
+          }),
+          write: async () => undefined,
+          putOrigin: async () => undefined,
+        },
+      },
+    )
+    file.save({
+      version: 1,
+      sessions: turns.map(({ sessionId: id }) => ({
+        id,
+        agentId: 'claude-code',
+        acpSessionId: 'acp-' + id,
+        projectPath: repo,
+        title: id,
+        createdAt: now - 70000,
+        updatedAt: now,
+        lastViewedAt: now,
+        parentId: null,
+        origin: 'user',
+        description: null,
+        branch: null,
+      })),
+    })
+    await Promise.all([file.flush(), runningSessions.flush()])
+    await sessions.load()
+    const plan = {
+      version: 1 as const,
+      createdAt: now - 1000,
+      fromVersion: '41',
+      workspaceRevision: 42,
+      sessions: turns,
+    }
+    const marked = await sessions.reconcileInterruptedOnStartup(plan)
+    expect(marked).not.toContain('completed')
+    sessions.dismissInterrupted('dismissed')
+    await sessions.resumeWorkspaceUpdate(42)
+    await sessions.resumeWorkspaceUpdate(42)
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalledTimes(1))
+    expect(prompt.mock.calls[0]).toMatchObject({
+      0: 'acp-ok',
+      1: [{ type: 'text', text: expect.stringContaining('avoid repeating') }],
+    })
+    expect(sessions.summary('waiting').interrupted?.waitingForUser).toBe(true)
+    expect(sessions.summary('tool').interrupted).toBeDefined()
+    expect(sessions.summary('changed').interrupted).toBeDefined()
+  })
 
   it('omits turn_end for empty background Claude Code agentTurns while settling state, draining queue, and reporting real turns', async () => {
     const { sdk, connection, sessions } = await claudeSetup()

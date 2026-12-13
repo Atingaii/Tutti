@@ -446,7 +446,7 @@ import type { ImageMode } from './threads/model'
 import { ThreadStore, type ThreadWorkerFactory } from './threads/store'
 import { UsageManager, type UsageTimings } from './usage/manager'
 import type { LogReader } from './usage/model'
-import { consumeUpdateResume } from './update-resume'
+import { consumeUpdateResume, waitForWorkspaceUpdate } from './update-resume'
 import { LimitNotices, limitNoticeText, type LimitNotice } from './limit-notices'
 import { LOG_READERS } from './usage/readers'
 import { AGY_EXTRA_HOMES_ENV } from './usage/readers/antigravity'
@@ -4038,7 +4038,7 @@ export class AgentHost {
       writeLog(
         'info',
         'host',
-        `Flagged ${interruptedIds.length} interrupted session(s) for explicit recovery`,
+        `Flagged ${interruptedIds.length} interrupted session(s) for recovery`,
       )
     }
     const pendingFileAccessReopen = await consumeFileAccessReopen(options.userDataPath, {
@@ -4116,6 +4116,19 @@ export class AgentHost {
     host.sendServicePorts()
     await host.writeConnect()
     options.send({ type: 'host:ready' })
+    if (
+      process.env.TUTTI_WORKSPACE === '1' &&
+      pendingUpdateResume?.workspaceRevision &&
+      interruptedIds.length
+    ) {
+      const revision = pendingUpdateResume.workspaceRevision
+      // Never block host:ready or relay connection on the installer, which waits for both.
+      host.updateResumePromise = waitForWorkspaceUpdate(options.userDataPath, pendingUpdateResume)
+        .then(async (online) => {
+          if (online) await host.sessions.resumeWorkspaceUpdate(revision)
+        })
+        .catch(() => writeLog('warn', 'host', 'Workspace update recovery needs manual attention'))
+    }
     // Re-sync Bot channel plugins now that pluginScripts.sync() has registered every script.
     void host.bots.syncChannels()
     host.tasks.startRemote()
@@ -6654,7 +6667,11 @@ export class AgentHost {
   }
 
   busy(requestId: number): void {
-    this.options.send({ type: 'host:busy', requestId, sessions: this.sessions.busy() })
+    this.options.send({
+      type: 'host:busy',
+      requestId,
+      sessions: this.sessions.busy(process.env.TUTTI_WORKSPACE === '1'),
+    })
   }
 
   updateResumeSnapshot(requestId: number): void {

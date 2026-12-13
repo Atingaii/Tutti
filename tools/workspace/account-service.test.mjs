@@ -1179,7 +1179,12 @@ test('update requests are owner-only, expire and target exactly one reporting da
 test('signed hosts automatically check newer releases without a browser or a terminal claim', async (t) => {
   let time = Date.now()
   let target = 100
-  const api = await start(t, { now: () => time, release: async () => target })
+  const receipts = []
+  const api = await start(t, {
+    now: () => time,
+    release: async () => target,
+    onUpdated: (receipt) => receipts.push(receipt),
+  })
   const user = await api.register('account@example.test')
   const host = (await api.enroll(identity('Linux')((await api.enrollment(user.cookie)).token))).body
   const signal = async (revision, result) =>
@@ -1209,7 +1214,18 @@ test('signed hosts automatically check newer releases without a browser or a ter
   time += 6_000
   const latest = await signal(90)
   assert.ok(latest && latest !== next)
+  assert.deepEqual(receipts, [])
   assert.equal(await signal(102), undefined)
+  assert.equal(await signal(102), undefined)
+  assert.deepEqual(receipts, [
+    {
+      revision: 102,
+      receipt: createHash('sha256')
+        .update('102/' + host.familyId)
+        .digest('hex')
+        .slice(0, 16),
+    },
+  ])
   target = null
   time += 6_000
   assert.equal(await signal(90), undefined)

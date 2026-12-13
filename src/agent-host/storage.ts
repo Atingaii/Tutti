@@ -933,6 +933,8 @@ export interface ReturnedFile {
 
 /** One recoverable session actively executing or waiting on background work when snapshotted. */
 export interface RunningSessionSnapshot {
+  /** Final check at graceful shutdown, never inferred from an earlier heartbeat. */
+  canResumeAfterUpdate?: boolean
   sessionId: string
   /** Epoch ms when the turn started, or when it was last recorded active. */
   startedAt: number
@@ -2272,11 +2274,15 @@ export function parseRunningSessionsFile(
     if (existing) {
       if (item.waitingForUser) existing.waitingForUser = true
       if (waitingBackground) existing.waitingBackground = true
+      delete existing.canResumeAfterUpdate
       if (startedAt > existing.startedAt) existing.startedAt = startedAt
     } else if (byId.size < RUNNING_SESSIONS_MAX) {
       byId.set(item.sessionId, {
         sessionId: item.sessionId,
         startedAt,
+        ...(gracefulShutdown && item.canResumeAfterUpdate === true && isTime(item.startedAt)
+          ? { canResumeAfterUpdate: true }
+          : {}),
         waitingForUser: item.waitingForUser,
         ...(waitingBackground ? { waitingBackground: true } : {}),
       })

@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 import { callControl } from './control'
 import { controlSocketPath, DATA_ENV } from './paths'
 import { readWorkspaceBinding } from './workspace'
-import { idleWorkspaceService } from './workspace-idle'
+import { workspaceRestartPlan } from './workspace-idle'
 import { writeFileAtomic } from '../main/json-file'
 import { verifyMigrationRelease, workspaceRelease } from './workspace-release'
 
@@ -18,16 +18,22 @@ const data = path.join(base, 'data')
 
 // Check only the local control socket while work drains. Bound the wait so a newer
 // release can supersede this one and systemd still has time for a failed launch and rollback.
-async function waitForIdle(directory: string, wait: boolean): Promise<boolean> {
+async function waitForRestart(directory: string, wait: boolean, resume: boolean): Promise<boolean> {
   const socket = controlSocketPath(directory)
   if (!socket) return false
-  const deadline = performance.now() + 4 * 60_000
+  const start = performance.now()
+  const deadline = start + 4 * 60_000
   for (;;) {
-    const pid = await idleWorkspaceService(socket)
-    if (pid) {
-      // Do not restart on a momentary gap between turns or across a daemon restart.
+    const allowResume = resume && performance.now() - start >= 30_000
+    const plan = await workspaceRestartPlan(socket, allowResume)
+    if (plan) {
       await delay(2_000)
-      if ((await idleWorkspaceService(socket)) === pid) return true
+      const check = await workspaceRestartPlan(socket, allowResume)
+      if (
+        check?.pid === plan.pid &&
+        JSON.stringify(check.sessions) === JSON.stringify(plan.sessions)
+      )
+        return true
     }
     if (!wait || performance.now() >= deadline) return false
     await delay(15_000)
@@ -99,7 +105,13 @@ async function main(): Promise<void> {
   }
   if (process.argv[2] === '--idle' || process.argv[2] === '--wait-idle') {
     const directory = process.env[DATA_ENV] ?? data
-    if (!(await waitForIdle(directory, process.argv[2] === '--wait-idle'))) {
+    if (
+      !(await waitForRestart(
+        directory,
+        process.argv[2] === '--wait-idle',
+        process.argv[3] === '--resume-safe',
+      ))
+    ) {
       console.log('Workspace still in use or not ready. Keeping the running service.')
       process.exitCode = 75
     }

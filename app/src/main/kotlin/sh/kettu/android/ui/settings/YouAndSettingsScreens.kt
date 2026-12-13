@@ -1316,7 +1316,7 @@ fun YouScreen(
             }
 
             // 5. Connection relay & routing
-            item(key = "you_connection") {
+            if (app.account.workspace == null || relayUse.hasOwnRelay) item(key = "you_connection") {
                 val deviceWord = if (KettuStrings.isChinese()) "设备" else "device"
                 val connFooter = if (signedInAccount == null) {
                     if (relayUse.hasOwnRelay) {

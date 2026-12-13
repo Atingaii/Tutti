@@ -645,9 +645,106 @@ internal data class BotOrigamiFigure(
     }
 }
 
-/**
- * Renders one of the 12 flat origami animals directly on a Compose [Canvas].
- */
+// Artwork from https://github.com/AdityaKodez/winkfold (MIT, see raw/winkfold_license.txt).
+// Match the web and desktop ordering of stored preset and palette pairs.
+private val winkfold = intArrayOf(
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_side_eye_5db74716,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_frustrated_f30d9b34,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_frowning_9b5b7376,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_gritting_teeth_5d9050fc,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_outraged_a681fea5,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_grimacing_517cee7c,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_unimpressed_7636f453,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_sulking_3b3a3e76,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_squealing_991d57b6,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_tongue_out_59a63974,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_winking_06717e3f,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_sparkling_e8861424,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_starry_grin_803bf007,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_smirking_244e56aa,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_blissful_76162958,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_beaming_0ae550d1,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_laughing_tear_f06c926b,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_sunglasses_47e94497,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_heart_eyes_7ad026cc,
+    cn.sparkon.tutti.R.drawable.winkfold_doodles_shy_cebdde39,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_dismayed_towers_310b2b72,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_bright_eyed_3de0ead5,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_bummed_stagger_5aaa4133,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_tall_deadpan_66f9c68e,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_side_eye_smirk_1f5eb37c,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_suspicious_glare_f58c60b6,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_squint_grumble_5257d24d,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_manic_glee_a10faf3a,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_unbothered_lids_1496d112,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_shocked_monolith_9755f742,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_mischievous_plot_c25919df,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_zen_bliss_45acadf5,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_existential_void_abcb3aef,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_furious_furnace_af362e4b,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_shy_glance_b24b0980,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_wink_swagger_38e5f58c,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_dizzy_scale_cb122118,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_snooze_drift_ff88f78c,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_cheeky_bleb_0e82aa9e,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_ecstatic_pop_1c0ab4aa,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_sunny_grin_5f4b82bb,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_curious_tilt_26109af1,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_cozy_doze_a2eee01c,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_gentle_calm_7ac0157e,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_starry_beam_d081ff99,
+    cn.sparkon.tutti.R.drawable.winkfold_blocks_thoughtful_hm_8c3a6381,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_bald_moustache_39c604c1,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_blue_boater_07476547,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_blue_visor_258873b3,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_brush_pompadour_9df12859,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_charcoal_fade_7764de4c,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_chestnut_fringe_ee5e3227,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_combed_side_part_867fb555,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_copper_side_part_228de8e0,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_crown_tuft_fc83c54a,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_felt_fedora_f80ea8ae,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_first_curl_816f1209,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_flat_top_5367869a,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_floppy_dog_d5dcf164,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_flower_bob_6da297e3,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_golden_quiff_89a111b9,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_green_helmet_758ce081,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_grey_ball_cap_2af9670a,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_hero_side_part_57196823,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_hero_yellow_band_f43bedba,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_notched_fringe_63db7a93,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_rolled_quiff_f9b9dce2,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_round_frames_320ad160,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_scalloped_bob_c9bc47c3,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_silver_bun_91bb5aeb,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_square_frames_1f23c742,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_swept_bun_e7677c23,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_tabby_cat_901c6ea2,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_temple_comb_f333c454,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_victory_roll_439e5794,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_warm_receding_fca00df9,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_yellow_bow_91e2a591,
+    cn.sparkon.tutti.R.drawable.winkfold_profiles_yellow_hard_hat_0ab74793,
+    cn.sparkon.tutti.R.drawable.winkfold_bloom_chuckle_cccea1de,
+    cn.sparkon.tutti.R.drawable.winkfold_bloom_peeking_3f48b67e,
+    cn.sparkon.tutti.R.drawable.winkfold_bloom_drowsy_4d942b2e,
+    cn.sparkon.tutti.R.drawable.winkfold_bloom_wink_2a98b41c,
+    cn.sparkon.tutti.R.drawable.winkfold_bloom_oops_e55126a6,
+    cn.sparkon.tutti.R.drawable.winkfold_bloom_pout_66b0bf1a,
+    cn.sparkon.tutti.R.drawable.winkfold_bloom_smirk_41d7ced8,
+    cn.sparkon.tutti.R.drawable.winkfold_bloom_giddy_5f01bf0a,
+    cn.sparkon.tutti.R.drawable.winkfold_stamps_wink_b397f506,
+    cn.sparkon.tutti.R.drawable.winkfold_stamps_smirk_25fd4c1d,
+    cn.sparkon.tutti.R.drawable.winkfold_stamps_deadpan_4ac14bea,
+    cn.sparkon.tutti.R.drawable.winkfold_stamps_side_eye_329759f3,
+    cn.sparkon.tutti.R.drawable.winkfold_stamps_shades_26fca101,
+    cn.sparkon.tutti.R.drawable.winkfold_stamps_beaming_0a5cb2eb,
+    cn.sparkon.tutti.R.drawable.winkfold_stamps_dissociate_7ab3e06c,
+    cn.sparkon.tutti.R.drawable.winkfold_stamps_under_review_6881c350,
+    cn.sparkon.tutti.R.drawable.winkfold_stamps_bluffing_1afb1c13,
+    cn.sparkon.tutti.R.drawable.winkfold_stamps_stifled_laugh_9836e76b,
+)
 @Composable
 fun BotOrigamiFigureView(
     preset: BotAvatarPreset,
@@ -656,6 +753,18 @@ fun BotOrigamiFigureView(
     status: BotStatus? = null,
     unread: Boolean = false,
 ) {
+    val presets = BotAvatarPreset.ALL_PRESETS
+    val index = presets.indexOf(preset)
+    if (index >= 0) {
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(winkfold[palette.ordinal * presets.size + index]),
+            contentDescription = null,
+            modifier = modifier,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            alpha = if (status == BotStatus.PAUSED) 0.62f else 1f,
+        )
+        return
+    }
     val figure = BotOrigamiFigure.forPreset(preset)
     val paletteColors = BotOrigamiPaletteColors.forPalette(palette)
     val eyeStyle = resolveEyeStyle(status, unread)

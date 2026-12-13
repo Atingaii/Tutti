@@ -331,7 +331,7 @@ fun SearchScreen(
 
     // 构造全量本地设置索引（包含本机设置 + 每台电脑管理入口）
     val settingsIndex = remember(ui.hosts, hostStates, langVersion) {
-        buildSettingsIndex(ui.hosts, hostStates)
+        buildSettingsIndex(ui.hosts, hostStates, app.account.workspace != null)
     }
 
     // 最近打开会话（空查询时展示）
@@ -1352,6 +1352,7 @@ internal fun buildHighlightedText(
 private fun buildSettingsIndex(
     hosts: List<HostModel>,
     hostStates: Map<String, HostUiState>,
+    workspace: Boolean,
 ): List<SettingIndexEntry> = buildList {
     // 手机本机设置页索引
     add(
@@ -1414,7 +1415,7 @@ private fun buildSettingsIndex(
             route = AppRoute.YouPage(YouSubPage.Security),
         ),
     )
-    add(
+    if (!workspace || hostStates.values.any { it.ownRelay != null }) add(
         SettingIndexEntry(
             id = "set/connection",
             title = KettuStrings.t("Connection"),
@@ -1498,7 +1499,7 @@ private fun buildSettingsIndex(
                 route = AppRoute.HostManage(host.id, HostManagePage.Harnesses),
             ),
         )
-        add(
+        if (!workspace || host.knownHost.accountId == null) add(
             SettingIndexEntry(
                 id = "host/${host.id}/remote",
                 title = KettuStrings.t("Remote access"),

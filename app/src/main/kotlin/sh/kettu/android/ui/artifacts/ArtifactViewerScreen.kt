@@ -3903,7 +3903,7 @@ private fun ShareBottomSheet(
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val hostUi by host.state.collectAsState()
-    val cloudEnabled = hostUi.cloudEnabled
+    val cloudEnabled = hostUi.cloudEnabled && (app.account.workspace == null || sharing?.kettu?.account != null)
 
     LaunchedEffect(host.id, host.isOnline) {
         if (host.isOnline) host.refreshCloudEnabled()
@@ -4138,7 +4138,9 @@ private fun ShareBottomSheet(
                 )
             } else if (availableTargets.isEmpty()) {
                 Text(
-                    text = if (!cloudEnabled) {
+                    text = if (app.account.workspace != null && sharing?.kettu?.account == null) {
+                        KettuStrings.t("Connect a Cloudflare account in Settings › Sharing.")
+                    } else if (!cloudEnabled) {
                         KettuStrings.tf(
                             "Tutti cloud is off on %@. Connect a Cloudflare account in Settings › Sharing to publish.",
                             hostUi.name,

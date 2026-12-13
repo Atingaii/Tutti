@@ -4507,7 +4507,7 @@ private fun HostSharingPage(
                 item { HostLoadingCard(KettuStrings.t("Loading sharing status…")) }
             } else {
                 val st = status
-                val cloudEnabled = hostUi.cloudEnabled
+                val cloudEnabled = hostUi.cloudEnabled && (app.account.workspace == null || st?.kettu?.account != null)
                 // Kettu Cloud sharing section (hidden when host cloud.enabled is false)
                 if (cloudEnabled) {
                     item {
@@ -6549,18 +6549,20 @@ fun HostSettingsScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     KettuCard(modifier = Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
-                        HostNavRow(
-                            title = if (KettuStrings.isChinese()) "远程与中继" else "Remote & Relay",
-                            icon = KettuIcon.Relay,
-                            onClick = { onNavigate(AppRoute.HostManage(host.id, HostManagePage.RemoteAccess)) },
-                        )
-                        HostCardDivider()
-                        HostNavRow(
-                            title = if (KettuStrings.isChinese()) "云与同步" else "Cloud & Sync",
-                            icon = KettuIcon.Cloud,
-                            onClick = { onNavigate(AppRoute.HostManage(host.id, HostManagePage.CloudSync)) },
-                        )
-                        HostCardDivider()
+                        if (app.account.workspace == null || hostUi.accountId == null) {
+                            HostNavRow(
+                                title = if (KettuStrings.isChinese()) "远程与中继" else "Remote & Relay",
+                                icon = KettuIcon.Relay,
+                                onClick = { onNavigate(AppRoute.HostManage(host.id, HostManagePage.RemoteAccess)) },
+                            )
+                            HostCardDivider()
+                            HostNavRow(
+                                title = if (KettuStrings.isChinese()) "云与同步" else "Cloud & Sync",
+                                icon = KettuIcon.Cloud,
+                                onClick = { onNavigate(AppRoute.HostManage(host.id, HostManagePage.CloudSync)) },
+                            )
+                            HostCardDivider()
+                        }
                         HostNavRow(
                             title = KettuStrings.t("Sharing"),
                             icon = KettuIcon.Share,

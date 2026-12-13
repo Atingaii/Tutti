@@ -27,7 +27,7 @@ import type nodeNet from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import type tls from 'node:tls'
-import { cp, mkdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
+import { cp, mkdir, readFile, realpath, rename, rm, stat, statfs } from 'node:fs/promises'
 import WebSocket from 'ws'
 import type {
   AgentOptions,
@@ -371,7 +371,7 @@ import { opencodeModelRequests } from './model-requests/opencode'
 import { piModelRequests } from './model-requests/pi'
 import { byHarness } from './model-requests/reader'
 import { AcpMessages, acpModelRequests } from './model-requests/acp-messages'
-import { IdleRelease } from './idle-release'
+import { IdleRelease, readMemory } from './idle-release'
 import { LoadMonitor } from './load/monitor'
 import { SystemReader } from './load/system'
 import { PortHub, type Handlers, type RequestContext } from './rpc'
@@ -3286,7 +3286,28 @@ export class AgentHost {
       if (outcome.ok) this.sessions.noteDiskWriteSucceeded(outcome.file)
       else if (isDiskFullError(outcome.error)) this.sessions.reportDiskFull(outcome.file)
     })
+    let pressureReported = false
     this.routines = new RoutinesManager({
+      resourcePressure: async () => {
+        const [memory, disk] = await Promise.all([
+          readMemory(options.platform).catch(() => null),
+          statfs(options.userDataPath).catch(() => null),
+        ])
+        const [recent, sustained] = os.loadavg()
+        const ceiling = os.availableParallelism() * 1.5
+        const busy =
+          memory?.state === 'critical' ||
+          (disk !== null && disk.bavail * disk.bsize < 512 * 1024 * 1024) ||
+          (recent > ceiling && sustained > ceiling)
+        if (busy && !pressureReported)
+          writeLog(
+            'warn',
+            'host',
+            'Scheduled runs deferred under resource pressure. Rechecking in one minute.',
+          )
+        pressureReported = busy
+        return busy
+      },
       userDataPath: options.userDataPath,
       file: routinesFile(options.userDataPath, log),
       threads: this.threads,

@@ -203,6 +203,8 @@ jobs:
       - run: node tools/install/device-helpers.mjs
       - run: pnpm exec electron-builder --${{ matrix.target }} --${{ matrix.arch }} --publish never
         env:
+          # Native build metadata advances independently from the public semver update feed.
+          BUILD_NUMBER: ${{ github.run_number }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - name: Launch the installed renderer and open Tutti sign-in
         env:

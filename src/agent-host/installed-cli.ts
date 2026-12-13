@@ -191,6 +191,43 @@ function isWindowsProgram(file: string): boolean {
   return /\.(?:exe|com)$/i.test(file)
 }
 
+/**
+ * Normalizes a user-supplied CLI path from an env var or Settings override: strips matching
+ * surrounding quotes, removes Windows extended-length prefixes (`\\?\`), and expands a leading `~`.
+ */
+export function normalizeCliPath(raw: string, env: Env, platform: Platform): string {
+  let value = raw.trim()
+  if (
+    value.length >= 2 &&
+    ((value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'")))
+  ) {
+    value = value.slice(1, -1).trim()
+  }
+  if (!value) return value
+  if (platform === 'win32') {
+    if (/^\\\\\?\\UNC\\/i.test(value)) value = `\\\\${value.slice(8)}`
+    else if (value.startsWith('\\\\?\\')) value = value.slice(4)
+  }
+  if (
+    value === '~' ||
+    value.startsWith('~/') ||
+    (platform === 'win32' && value.startsWith('~\\'))
+  ) {
+    const home =
+      (platform === 'win32'
+        ? (getEnv(env, 'USERPROFILE', platform) ?? getEnv(env, 'HOME', platform))
+        : getEnv(env, 'HOME', platform)) ?? os.homedir()
+    const rest = value.slice(2)
+    const p = platform === 'win32' ? path.win32 : path.posix
+    value = rest ? p.join(home, rest) : home
+  }
+  if (platform === 'win32' && (/^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\'))) {
+    value = path.win32.normalize(value)
+  }
+  return value
+}
+
 /** `~/.local/bin/<command>` off Windows, from the home folder the environment names. */
 function localBin(env: Env, platform: Platform, command: string): string {
   const home = getEnv(env, 'HOME', platform) ?? os.homedir()
@@ -198,7 +235,9 @@ function localBin(env: Env, platform: Platform, command: string): string {
 }
 
 // Its install script puts `claude` in `~/.local/bin` (and legacy `claude migrate-installer` in
-// `~/.claude/local`), or `%USERPROFILE%\.local\bin` on Windows.
+// `~/.claude/local`), Homebrew puts it in `/opt/homebrew/bin` or `/usr/local/bin` on macOS, and
+// Windows installers put it in `%USERPROFILE%\.local\bin`, `%LOCALAPPDATA%\Microsoft\WinGet\Links`,
+// or `%LOCALAPPDATA%\Programs\claude`.
 // Enforce only the fixed stream-json / apply_flag_settings protocol floor rather than locking the
 // user's CLI to the SDK package's rolling `claudeCodeVersion`.
 export const CLAUDE_CLI: AdapterCli = {
@@ -211,13 +250,31 @@ export const CLAUDE_CLI: AdapterCli = {
   installedAt: (env, platform) => {
     if (platform !== 'win32') {
       const home = getEnv(env, 'HOME', platform) ?? os.homedir()
-      return [
+      const paths = [
         localBin(env, platform, 'claude'),
         path.posix.join(home, '.claude', 'local', 'claude'),
       ]
+      if (platform === 'darwin') {
+        paths.push('/opt/homebrew/bin/claude', '/usr/local/bin/claude')
+      }
+      return paths
     }
-    const profile = getEnv(env, 'USERPROFILE', platform)
-    return profile ? [path.win32.join(profile, '.local', 'bin', 'claude')] : []
+    const paths: string[] = []
+    const profile = getEnv(env, 'USERPROFILE', platform) ?? getEnv(env, 'HOME', platform)
+    if (profile) {
+      paths.push(
+        path.win32.join(profile, '.local', 'bin', 'claude'),
+        path.win32.join(profile, '.claude', 'local', 'claude'),
+      )
+    }
+    const local = getEnv(env, 'LOCALAPPDATA', platform)
+    if (local) {
+      paths.push(
+        path.win32.join(local, 'Microsoft', 'WinGet', 'Links', 'claude'),
+        path.win32.join(local, 'Programs', 'claude', 'claude'),
+      )
+    }
+    return paths
   },
   // The SDK spawns it as a program, so on Windows it must be one itself.
   resolve: async (found, platform, files) => {
@@ -536,7 +593,8 @@ export async function findInstalledCli(
   ctx: FindCliContext,
   usable: (found: FoundCli) => boolean | Promise<boolean> = (found) => !found.installed.problem,
 ): Promise<FoundCli | null> {
-  const named = cli.variable ? getEnv(ctx.env, cli.variable, ctx.platform)?.trim() : undefined
+  const rawNamed = cli.variable ? getEnv(ctx.env, cli.variable, ctx.platform) : undefined
+  const named = rawNamed ? normalizeCliPath(rawNamed, ctx.env, ctx.platform) : ''
   if (cli.variable && named) {
     const checkDesktopApp =
       ctx.isDesktopApp ?? ((candidate: string) => isDesktopAppBinary(candidate, ctx.platform))
@@ -547,6 +605,32 @@ export async function findInstalledCli(
           { error: t('agent.program.desktopApp', { file: named }) },
         ),
         env: {},
+      }
+    }
+    if (cli.requiresNativeWindowsBinary && needsShell(named, ctx.platform)) {
+      const resolved = await cli.resolve(
+        named,
+        ctx.platform,
+        ctx.files,
+        ctx.node?.nodePath ?? null,
+        ctx.env,
+      )
+      if (!resolved) {
+        return {
+          installed: {
+            path: named,
+            version: null,
+            variable: cli.variable,
+            problem: { kind: 'unsupported', reason: 'windows-shim' },
+          },
+          env: {},
+        }
+      }
+      const env = { ...ctx.env, ...resolved.env }
+      const answer = await ctx.probe(resolved.path, env)
+      return {
+        installed: answered({ path: resolved.path, variable: cli.variable }, answer),
+        env: resolved.env,
       }
     }
     if (SCRIPT_EXT_RE.test(named)) {
@@ -574,6 +658,8 @@ export async function findInstalledCli(
     return { installed: answered({ path: named, variable: cli.variable }, answer), env: {} }
   }
   const chosen = ctx.binaryOverride
+    ? normalizeCliPath(ctx.binaryOverride, ctx.env, ctx.platform)
+    : ''
   if (chosen) {
     const found = await findCandidateFile(chosen, ctx)
     return found ? (await askCli(cli, found, ctx)).found : null

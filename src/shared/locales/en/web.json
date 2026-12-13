@@ -66,6 +66,16 @@
       "usernameInfo": "Use your username or email to sign in. Usernames are case-insensitive and cannot be changed once set."
     },
     "update": {
+      "wait": {
+        "connection": "Waiting for the host and relay",
+        "terminal": "Waiting for a terminal or separate process",
+        "background": "Waiting for background work or subagents",
+        "approval": "Waiting for approval or input",
+        "tool": "Waiting for tools to finish",
+        "queue": "Waiting for queued messages",
+        "session": "Waiting for a resumable session. Will retry automatically.",
+        "saving": "Checking the recovery point before updating and continuing"
+      },
       "title": "Tutti update · {{name}}",
       "now": "Update now",
       "available": "Automatic update available",

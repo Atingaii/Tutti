@@ -124,20 +124,41 @@ export interface DiffJobResult {
 
 // Diffs are counted in a worker, a batch at a time, since diffing a large file takes long enough
 // to drop frames; opening a thread full of edits spends no frame on them.
+const WORKER_IDLE_MS = 30_000
 const waiting = new Set<DiffContent>()
 const listeners = new Set<() => void>()
 const jobs = new Map<number, DiffContent[]>()
 let batch: DiffContent[] = []
 let worker: Worker | null = null
+let workerIdleTimer: ReturnType<typeof setTimeout> | null = null
 // Set once the worker failed to start: the rest are counted here.
 let workerFailed = false
 let nextJob = 1
+
+function clearWorkerIdleTimer(): void {
+  if (workerIdleTimer !== null) {
+    clearTimeout(workerIdleTimer)
+    workerIdleTimer = null
+  }
+}
+
+function scheduleWorkerIdleDispose(): void {
+  clearWorkerIdleTimer()
+  if (!worker || jobs.size > 0 || batch.length > 0) return
+  workerIdleTimer = setTimeout(() => {
+    workerIdleTimer = null
+    if (!worker || jobs.size > 0 || batch.length > 0) return
+    worker.terminate()
+    worker = null
+  }, WORKER_IDLE_MS)
+}
 
 function startWorker(): Worker {
   const started = new DiffStatsWorker()
   started.onmessage = (event: MessageEvent<DiffJobResult>) => settle(event.data)
   started.onerror = (event) => {
     console.warn(`The diff counting worker failed: ${event.message}`)
+    clearWorkerIdleTimer()
     workerFailed = true
     worker = null
     started.terminate()
@@ -155,6 +176,7 @@ function send(): void {
     void countHere(id)
     return
   }
+  clearWorkerIdleTimer()
   worker ??= startWorker()
   const job: DiffJob = {
     id,
@@ -202,6 +224,7 @@ function settle({ id, stats }: DiffJobResult): void {
     } else statsCache.set(diff, counted)
   })
   for (const listener of [...listeners]) listener()
+  scheduleWorkerIdleDispose()
 }
 
 function count(diffs: DiffContent[]): void {

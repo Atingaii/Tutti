@@ -14,6 +14,7 @@ import {
 } from 'shiki'
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
 import { normalizeCodeLanguage } from '@shared/code-language'
+import { subscribePageVisibility } from '@renderer/lib/page-visibility'
 import type {
   CodeHighlighterPlugin,
   CodePluginOptions,
@@ -34,11 +35,17 @@ import CodeHighlightWorker from './code-highlight-worker?worker'
 
 const CHARS_PER_COST = 64
 const MAX_STREAM_PREFIXES = 8
+const STREAM_PREFIX_TTL_MS = 30_000
+const WORKER_IDLE_MS_DESKTOP = 120_000
+const WORKER_IDLE_MS_WEB = 45_000
+const WORKER_HIDDEN_IDLE_MS_WEB = 5_000
 const BUILTIN_PLAIN_LANGS = new Set(['text', 'plaintext', 'txt', 'ansi'])
 
-const isWebClient = (): boolean =>
-  typeof window !== 'undefined' &&
-  (window as { kettu?: { client?: string } }).kettu?.client === 'web'
+const isWebClient = (): boolean => {
+  if (typeof window === 'undefined') return false
+  const win = window as { tutti?: { client?: string }; kettu?: { client?: string } }
+  return (win.tutti?.client ?? win.kettu?.client) === 'web'
+}
 
 const ALIASES: Record<string, BundledLanguage> = Object.fromEntries(
   bundledLanguagesInfo.flatMap((info) =>
@@ -76,6 +83,7 @@ interface StreamPrefix {
   grammarState: GrammarState | undefined
   lastCode: string
   lastResult: HighlightResult
+  updatedAt: number
 }
 
 interface WorkerPendingJob {
@@ -104,6 +112,7 @@ const streamPrefixes: StreamPrefix[] = []
 
 // Web Worker 懒加载单例、已发送资源集合与在途任务去重表。
 let workerInstance: Worker | null = null
+let workerIdleTimer: ReturnType<typeof setTimeout> | null = null
 let workerDisabled = false
 let nextWorkerJobId = 1
 const workerSentLangs = new Set<string>()
@@ -111,6 +120,51 @@ const workerSentThemes = new Set<string>()
 const workerJobsById = new Map<number, WorkerPendingJob>()
 const workerJobsByKey = new Map<string, WorkerPendingJob>()
 let workerFactoryOverride: (() => Worker) | null = null
+let visibilitySubscribed = false
+
+function clearWorkerIdleTimer(): void {
+  if (workerIdleTimer !== null) {
+    clearTimeout(workerIdleTimer)
+    workerIdleTimer = null
+  }
+}
+
+function scheduleWorkerIdleDispose(delayMs?: number): void {
+  clearWorkerIdleTimer()
+  if (!workerInstance || workerJobsByKey.size > 0) return
+  const wait = delayMs ?? (isWebClient() ? WORKER_IDLE_MS_WEB : WORKER_IDLE_MS_DESKTOP)
+  workerIdleTimer = setTimeout(() => {
+    workerIdleTimer = null
+    if (!workerInstance || workerJobsByKey.size > 0) return
+    disposeWorker()
+  }, wait)
+}
+
+function trimCacheToFraction(fraction: number): void {
+  const { maxEntries, maxCost } = cacheLimits()
+  const targetEntries = Math.max(1, Math.floor(maxEntries * fraction))
+  const targetCost = Math.max(1, Math.floor(maxCost * fraction))
+  while ((totalCost > targetCost || tokenCache.size > targetEntries) && tokenCache.size > 0) {
+    const oldest = tokenCache.keys().next().value
+    if (oldest === undefined) break
+    removeCached(oldest)
+  }
+}
+
+function ensureVisibilityCleanup(): void {
+  if (visibilitySubscribed) return
+  visibilitySubscribed = true
+  subscribePageVisibility((hidden) => {
+    if (!hidden) return
+    pruneStaleStreamPrefixes(Date.now(), true)
+    if (isWebClient()) {
+      trimCacheToFraction(0.5)
+      if (workerInstance && workerJobsByKey.size === 0) {
+        scheduleWorkerIdleDispose(WORKER_HIDDEN_IDLE_MS_WEB)
+      }
+    }
+  })
+}
 
 function cacheLimits(): { maxEntries: number; maxCost: number } {
   return isWebClient() ? { maxEntries: 120, maxCost: 24_000 } : { maxEntries: 240, maxCost: 60_000 }
@@ -197,7 +251,20 @@ async function ensureLanguage(highlighter: Highlighter, language: string): Promi
   await pending
 }
 
+function pruneStaleStreamPrefixes(now = Date.now(), clearAll = false): void {
+  if (clearAll) {
+    streamPrefixes.length = 0
+    return
+  }
+  for (let i = streamPrefixes.length - 1; i >= 0; i--) {
+    if (now - streamPrefixes[i]!.updatedAt > STREAM_PREFIX_TTL_MS) {
+      streamPrefixes.splice(i, 1)
+    }
+  }
+}
+
 function putStreamPrefix(entry: StreamPrefix): void {
+  pruneStaleStreamPrefixes(entry.updatedAt)
   streamPrefixes.push(entry)
   if (streamPrefixes.length > MAX_STREAM_PREFIXES) {
     streamPrefixes.splice(0, streamPrefixes.length - MAX_STREAM_PREFIXES)
@@ -279,6 +346,7 @@ function highlightWith(
   // 仅流式代码块保留增量行前缀，并限制在小型 LRU 槽位内。
   const previous = takeMatchingStreamPrefix(lang, light, dark, code)
   if (previous && code === previous.lastCode) {
+    previous.updatedAt = Date.now()
     putStreamPrefix(previous)
     return previous.lastResult
   }
@@ -321,6 +389,7 @@ function highlightWith(
     grammarState,
     lastCode: code,
     lastResult: result,
+    updatedAt: Date.now(),
   })
   return result
 }
@@ -371,6 +440,7 @@ async function resolveLangRegs(lang: string): Promise<LanguageRegistration[] | n
 }
 
 function disposeWorker(): void {
+  clearWorkerIdleTimer()
   if (workerInstance) {
     workerInstance.terminate()
     workerInstance = null
@@ -425,6 +495,7 @@ function getWorker(): Worker | null {
           job.callbacks,
         )
       }
+      scheduleWorkerIdleDispose()
     }
     worker.onerror = () => {
       workerDisabled = true
@@ -544,6 +615,7 @@ function offloadToWorker(
     callbacks: new Set([callback]),
   }
   workerJobsByKey.set(key, job)
+  clearWorkerIdleTimer()
   dispatchWorkerJob(worker, job)
   return true
 }
@@ -556,6 +628,7 @@ function offloadToWorker(
  *   按需复用主线程拆包的语言与主题 JSON，避免主线程掉帧且零包体膨胀。
  */
 export function createCodePlugin(options: CodePluginOptions = {}): CodeHighlighterPlugin {
+  ensureVisibilityCleanup()
   const defaultThemes: [ThemeInput, ThemeInput] = options.themes ?? ['github-light', 'github-dark']
   return {
     name: 'shiki',

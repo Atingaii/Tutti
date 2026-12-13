@@ -1145,12 +1145,13 @@ test('update requests are owner-only, expire and target exactly one reporting da
     (await api.enroll(identity(name)((await api.enrollment(alice.cookie)).token))).body
   const a = await add('First')
   const b = await add('Second')
-  const poll = (host, revision = 90, result) =>
+  const poll = (host, revision = 90, result, waiting) =>
     api.call(API + '/roster', {
       token: host.access_token,
       headers: {
         'x-tutti-revision': String(revision),
         ...(result && { 'x-tutti-result': result }),
+        ...(waiting && { 'x-tutti-wait': waiting }),
       },
     })
   const request = (user) =>
@@ -1165,6 +1166,12 @@ test('update requests are owner-only, expire and target exactly one reporting da
   const id = (await poll(a)).body.updateRequest
   assert.match(id, /^[0-9a-f-]{36}$/)
   assert.equal((await poll(a)).body.updateRequest, id)
+  await poll(a, 90, undefined, '100:terminal')
+  assert.equal((await list())[a.familyId].waiting, 'terminal')
+  for (const invalid of ['99:terminal', '100:private', '100:tool:/etc/info']) {
+    await poll(a, 90, undefined, invalid)
+    assert.equal((await list())[a.familyId].waiting, undefined)
+  }
   assert.equal((await poll(a, 90, id + ':deferred')).body.updateRequest, undefined)
   assert.equal((await list())[a.familyId].state, 'deferred')
   time += 31_000
@@ -1387,4 +1394,36 @@ test('memory sync isolates accounts by default and respects an explicit opt-out'
   assert.deepEqual((await write(a, {})).body.retired, [change.removed])
   assert.deepEqual((await write(b, {})).body.retired, [])
   assert.deepEqual((await write(a, { removed: '', restored: change.removed })).body.retired, [])
+})
+
+test('sidebar sync accepts only machine IDs owned by the signed-in account', async (t) => {
+  const api = await start(t)
+  const owner = await api.register('owner@example.test')
+  const other = await api.register('other@example.test')
+  const add = async (name) =>
+    (await api.enroll(identity(name, false)((await api.enrollment(owner.cookie)).token))).body
+      .familyId
+  const first = await add('First')
+  const second = await add('Second')
+  const save = (user, body) =>
+    api.browserWrite('/sidebar', {
+      cookie: user.cookie,
+      body,
+      method: 'PUT',
+      headers: { 'X-Tutti-Session': user.sessionId },
+    })
+  const layout = { machines: [second, first], projectSort: 'activity' }
+  assert.equal((await save(other, layout)).status, 400)
+  assert.equal((await save(owner, { machines: [first, first] })).status, 400)
+  assert.equal((await save(owner, { path: '/private' })).status, 400)
+  assert.equal((await save(owner, layout)).status, 200)
+  assert.equal((await save(owner, { projectSort: 'manual' })).status, 200)
+  const snapshot = (await api.call(API, { cookie: owner.cookie })).body
+  assert.deepEqual(snapshot.sidebarLayout, { ...layout, projectSort: 'manual' })
+  assert.deepEqual(snapshot.preferences, DEFAULT_PREFERENCES)
+  assert.deepEqual(
+    snapshot.machines.map((m) => m.id),
+    layout.machines,
+  )
+  assert.equal((await api.call(API, { cookie: other.cookie })).body.sidebarLayout, undefined)
 })

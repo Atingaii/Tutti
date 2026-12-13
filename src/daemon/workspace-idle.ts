@@ -1,5 +1,6 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import {
   UPDATE_RESUME_FILE,
   UPDATE_RESUME_MAX_SESSIONS,
@@ -23,17 +24,34 @@ export function workspaceRestartSessions(
   )
     return null
   const sessions: UpdateResumeSession[] = []
+  const ids = new Set<string>()
   for (const { sessionId, turnStartedAt, background, canResumeAfterUpdate } of work.sessions) {
     if (
       canResumeAfterUpdate !== true ||
       background ||
+      !sessionId ||
+      ids.has(sessionId) ||
       !turnStartedAt ||
+      turnStartedAt < 0 ||
       !Number.isSafeInteger(turnStartedAt)
     )
       return null
+    ids.add(sessionId)
     sessions.push({ sessionId, startedAt: turnStartedAt, waitingForUser: false })
   }
-  return sessions
+  return sessions.sort((a, b) =>
+    a.sessionId < b.sessionId ? -1 : a.sessionId === b.sessionId ? 0 : 1,
+  )
+}
+
+export function workspaceWaitReason(work: DaemonBusyWorkReport | undefined) {
+  if (!work || work.incomplete) return 'connection'
+  if (work.terminals.length) return 'terminal'
+  if (work.sessions.some((s) => s.background)) return 'background'
+  if (work.sessions.some((s) => s.updateBlock === 'approval')) return 'approval'
+  if (work.sessions.some((s) => s.updateBlock === 'tool')) return 'tool'
+  if (work.sessions.some((s) => s.updateBlock === 'queue')) return 'queue'
+  return workspaceRestartSessions(work, true) ? 'saving' : 'session'
 }
 
 export async function workspaceRestartSample(socket: string) {
@@ -68,15 +86,23 @@ export async function previousWorkspaceRevision(data: string, target: number | n
   return current && /^[1-9]\d{0,14}$/.test(current) && Number(current) < target ? current : null
 }
 
+export function restartFingerprint(plan: { pid: number; sessions: UpdateResumeSession[] }) {
+  return createHash('sha256')
+    .update(JSON.stringify([plan.pid, plan.sessions]))
+    .digest('hex')
+}
+
 /** Called under the install lock, after loading the new unit and immediately before restart. */
 export async function prepareWorkspaceRestart(
   socket: string,
   data: string,
   pid: number,
   target: number | null,
+  expected?: string,
 ): Promise<boolean> {
   const plan = await workspaceRestartPlan(socket, target !== null)
   if (!plan || plan.pid !== pid) return false
+  if (expected && expected !== restartFingerprint(plan)) return false
   if (!plan.sessions.length) return true
   // Never cut short a new turn that arrived after the two readiness samples.
   if (plan.sessions.some((item) => !item.startedAt || Date.now() - item.startedAt < 30_000))
@@ -90,6 +116,11 @@ export async function prepareWorkspaceRestart(
     workspaceRevision: target,
     sessions: plan.sessions,
   }
-  await writeFileAtomic(path.join(data, UPDATE_RESUME_FILE), JSON.stringify(payload), 0o600)
-  return true
+  const file = path.join(data, UPDATE_RESUME_FILE)
+  await writeFileAtomic(file, JSON.stringify(payload), 0o600)
+  // Storage may have stalled. A tool, cancellation or new turn invalidates the handoff.
+  const final = await workspaceRestartPlan(socket, true).catch(() => null)
+  if (final && restartFingerprint(final) === restartFingerprint(plan)) return true
+  await rm(file, { force: true })
+  return false
 }

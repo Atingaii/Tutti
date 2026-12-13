@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef } from 'react'
+import { lazy, memo, Suspense, useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { findBotWorkRequest, isBotWorkSession, resolveBotWorkPermissionDisplay } from '@shared/bots'
 import { Icon } from '@renderer/components/affect/app-shell'
@@ -9,15 +9,28 @@ import { useSessionsStore } from '@renderer/stores/sessions'
 import { toolMedia } from '../media/named'
 import { TurnDots } from '../turn-dots'
 import { useEntry, useEntryAnimation } from '../use-thread'
-import { ElicitationCard, ElicitationSettled } from './elicitation-card'
 import { revealWaiting } from './helpers'
 import { PermissionEntry } from './permission-card'
-import { PlanCard, PlanSettled } from './plan-card'
 import { AnsweredAsk, OptionQuestionCard, QuestionCard } from './question-card'
-import { WorkflowToolCard } from './workflow-cards'
 import { workflowCardOf } from './workflow-tools'
 import { StepCard } from './tool-call'
 import { stepFacts, useToolCallLabels } from './tool-call-model'
+
+// Defer heavy interactive cards (calendar/date-fns, workflow suggestion cards, plan diff cards)
+// until a session actually renders one.
+const loadElicitation = () => import('./elicitation-card')
+const ElicitationCard = lazy(() =>
+  loadElicitation().then((mod) => ({ default: mod.ElicitationCard })),
+)
+const ElicitationSettled = lazy(() =>
+  loadElicitation().then((mod) => ({ default: mod.ElicitationSettled })),
+)
+const loadPlan = () => import('./plan-card')
+const PlanCard = lazy(() => loadPlan().then((mod) => ({ default: mod.PlanCard })))
+const PlanSettled = lazy(() => loadPlan().then((mod) => ({ default: mod.PlanSettled })))
+const WorkflowToolCard = lazy(() =>
+  import('./workflow-cards').then((mod) => ({ default: mod.WorkflowToolCard })),
+)
 
 export interface ToolCardProps {
   sessionId: string
@@ -106,8 +119,20 @@ export const ToolCard = memo(function ToolCard({
     const workQuestionOverride = botWork
       ? { agentIdOverride: summary?.agentId ?? null, hostIdOverride: workHostId }
       : {}
-    if (permission.plan) return <PlanCard key={permission.requestId} {...props} />
-    if (permission.elicitation) return <ElicitationCard key={permission.requestId} {...props} />
+    if (permission.plan) {
+      return (
+        <Suspense fallback={<div ref={ref} data-entry-id={entryId} className="min-h-16" />}>
+          <PlanCard key={permission.requestId} {...props} />
+        </Suspense>
+      )
+    }
+    if (permission.elicitation) {
+      return (
+        <Suspense fallback={<div ref={ref} data-entry-id={entryId} className="min-h-16" />}>
+          <ElicitationCard key={permission.requestId} {...props} />
+        </Suspense>
+      )
+    }
     if (permission.questions) {
       return <QuestionCard key={permission.requestId} {...props} {...workQuestionOverride} />
     }
@@ -118,26 +143,32 @@ export const ToolCard = memo(function ToolCard({
   // Tutti's own workflow tools, once a call ended, as cards of their own.
   if (workflowCardOf(entry)) {
     return (
-      <WorkflowToolCard
-        ref={ref}
-        sessionId={sessionId}
-        entry={entry}
-        agentName={agentName}
-        className={animation}
-      />
+      <Suspense fallback={<div ref={ref} data-entry-id={entryId} className="min-h-10" />}>
+        <WorkflowToolCard
+          ref={ref}
+          sessionId={sessionId}
+          entry={entry}
+          agentName={agentName}
+          className={animation}
+        />
+      </Suspense>
     )
   }
   if (entry.planVersion !== undefined) {
     return (
       <div ref={ref} className={cn('min-w-0', animation)}>
-        <PlanSettled sessionId={sessionId} entry={entry} />
+        <Suspense fallback={null}>
+          <PlanSettled sessionId={sessionId} entry={entry} />
+        </Suspense>
       </div>
     )
   }
   if (entry.elicitation) {
     return (
       <div ref={ref} className={cn('min-w-0', animation)}>
-        <ElicitationSettled sessionId={sessionId} entry={entry} />
+        <Suspense fallback={null}>
+          <ElicitationSettled sessionId={sessionId} entry={entry} />
+        </Suspense>
       </div>
     )
   }

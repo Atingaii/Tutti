@@ -66,6 +66,7 @@ export interface SchedulerRoutine {
 }
 
 export interface SchedulerDeps {
+  resourcePressure?(): Promise<boolean>
   clock: RoutineClock
   routines(): readonly SchedulerRoutine[]
   /**
@@ -91,6 +92,8 @@ const keyOf = (agentId: AgentId, model: string | null): string => JSON.stringify
 export class RoutineScheduler {
   private timer: unknown = null
   private started = false
+  private checking = false
+  private retryAt = 0
   private first = true
   private gapped = false
   private readonly pauses = new Map<string, LimitPause>()
@@ -178,10 +181,35 @@ export class RoutineScheduler {
     }
   }
 
-  private evaluate(): void {
+  private evaluate(checked = false): void {
     this.clear()
-    if (!this.started) return
+    if (!this.started || this.checking) return
     const now = this.deps.clock.now()
+    if (this.retryAt > now) {
+      this.arm()
+      return
+    }
+    this.retryAt = 0
+    if (
+      !checked &&
+      this.deps.resourcePressure &&
+      this.deps
+        .routines()
+        .some((r) => r.enabled && occurrencesBetween(r.schedule, r.checkedThrough, now))
+    ) {
+      // Leave checkedThrough untouched so work deferred under pressure is still due.
+      this.checking = true
+      void this.deps
+        .resourcePressure()
+        .catch(() => false)
+        .then((busy) => {
+          this.checking = false
+          if (!this.started) return
+          if (busy) this.retryAt = this.deps.clock.now() + MAX_DELAY
+          this.evaluate(true)
+        })
+      return
+    }
     // Times due before a pause ended are skipped, not caught up once it does.
     this.skipPausedSpans(now)
     this.endPauses(now)
@@ -264,7 +292,12 @@ export class RoutineScheduler {
     for (const pause of this.pauses.values()) {
       if (next === null || pause.until < next) next = pause.until
     }
-    const delay = next === null ? MAX_DELAY : Math.max(0, Math.min(next - now, MAX_DELAY))
+    const delay =
+      this.retryAt > now
+        ? Math.min(this.retryAt - now, MAX_DELAY)
+        : next === null
+          ? MAX_DELAY
+          : Math.max(0, Math.min(next - now, MAX_DELAY))
     this.timer = this.deps.clock.setTimeout(() => {
       this.timer = null
       this.evaluate()

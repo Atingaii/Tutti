@@ -60,18 +60,42 @@ export const DESKTOP_GRID_WINDOW_CONFIG: ThreadWindowConfig = {
 }
 
 export const WEB_WINDOW_CONFIG: ThreadWindowConfig = {
-  windowThreshold: 64,
-  overscanItems: 28,
-  expandBufferItems: 14,
-  hardCapMounted: 140,
+  windowThreshold: 56,
+  overscanItems: 22,
+  expandBufferItems: 12,
+  hardCapMounted: 112,
   pinTail: 10,
   hysteresis: 4,
-  idleEvictMs: 300,
+  idleEvictMs: 280,
+}
+
+export const WEB_SPLIT_WINDOW_CONFIG: ThreadWindowConfig = {
+  windowThreshold: 44,
+  overscanItems: 16,
+  expandBufferItems: 10,
+  hardCapMounted: 80,
+  pinTail: 8,
+  hysteresis: 4,
+  idleEvictMs: 260,
+}
+
+export const WEB_GRID_WINDOW_CONFIG: ThreadWindowConfig = {
+  windowThreshold: 36,
+  overscanItems: 12,
+  expandBufferItems: 8,
+  hardCapMounted: 60,
+  pinTail: 8,
+  hysteresis: 4,
+  idleEvictMs: 240,
 }
 
 /** 按运行端与当前分屏数选择虚拟化窗口配置；桌面单屏保持原始宽松阈值。 */
 export function windowConfigForPanes(paneCount: number, web: boolean): ThreadWindowConfig {
-  if (web) return WEB_WINDOW_CONFIG
+  if (web) {
+    if (paneCount >= 4) return WEB_GRID_WINDOW_CONFIG
+    if (paneCount >= 2) return WEB_SPLIT_WINDOW_CONFIG
+    return WEB_WINDOW_CONFIG
+  }
   if (paneCount >= 4) return DESKTOP_GRID_WINDOW_CONFIG
   if (paneCount >= 2) return DESKTOP_SPLIT_WINDOW_CONFIG
   return DESKTOP_WINDOW_CONFIG

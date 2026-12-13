@@ -175,3 +175,35 @@ test('the one-shot handoff requires a fresh, unambiguous turn and the committed 
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('update plans reject ambiguous turns and can stop a verified idle service beside resumable work', () => {
+  const turn = {
+    sessionId: 's',
+    agentId: 'codex' as const,
+    turnStartedAt: 123,
+    title: null,
+    background: null,
+    canResumeAfterUpdate: true,
+  }
+  const work = { sessions: [turn], terminals: [], systemdCgroupKill: true, incomplete: false }
+  expect(workspaceRestartSessions({ ...work, sessions: [turn, turn] }, true)).toBeNull()
+  expect(
+    workspaceRestartSessions({ ...work, sessions: [{ ...turn, turnStartedAt: -1 }] }, true),
+  ).toBeNull()
+  const service = {
+    id: 'cgroup:658',
+    title: 'opencode serve --service',
+    projectPath: '',
+    pid: 658,
+    background: true,
+  }
+  const active = { ...work, terminals: [service] }
+  expect(openCodeServicePid(active, true)).toBe(658)
+  expect(openCodeServicePid(active)).toBeNull()
+  expect(
+    openCodeServicePid({ ...active, sessions: [{ ...turn, agentId: 'opencode' }] }, true),
+  ).toBeNull()
+  expect(
+    openCodeServicePid({ ...active, sessions: [{ ...turn, canResumeAfterUpdate: false }] }, true),
+  ).toBeNull()
+})

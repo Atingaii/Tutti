@@ -4,15 +4,17 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import type { DaemonBusyWorkReport } from './control'
+import { workspaceRestartSessions } from './workspace-idle'
 
 const exec = promisify(execFile)
 
 /** A detached server is a candidate for a graceful stop, never evidence of an idle host. */
-export function openCodeServicePid(work: DaemonBusyWorkReport): number | null {
+export function openCodeServicePid(work: DaemonBusyWorkReport, allowResume = false): number | null {
   if (
     work.incomplete !== false ||
     !work.systemdCgroupKill ||
-    work.sessions.length ||
+    work.sessions.some((s) => s.agentId.split('~')[0] === 'opencode') ||
+    !workspaceRestartSessions({ ...work, terminals: [] }, allowResume) ||
     work.terminals.length !== 1
   )
     return null

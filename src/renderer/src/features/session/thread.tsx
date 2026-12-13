@@ -92,11 +92,13 @@ const FIRST_ITEMS = 12
 const MAX_INITIAL_ITEMS = 32
 const MORE_ITEMS = 16
 
-const isWebClient = (): boolean =>
-  typeof window !== 'undefined' &&
-  (window as { kettu?: { client?: string } }).kettu?.client === 'web'
+const isWebClient = (): boolean => {
+  if (typeof window === 'undefined') return false
+  const win = window as { tutti?: { client?: string }; kettu?: { client?: string } }
+  return (win.tutti?.client ?? win.kettu?.client) === 'web'
+}
 
-const MAX_STYLE_CACHE = 4096
+const maxStyleCache = (): number => (isWebClient() ? 1024 : 4096)
 const estimateStyleCache = new Map<number, CSSProperties>()
 const placeholderStyleCache = new Map<number, CSSProperties>()
 
@@ -104,7 +106,7 @@ function estimateStyleFor(height: number): CSSProperties {
   const px = Math.max(1, Math.round(height))
   let style = estimateStyleCache.get(px)
   if (!style) {
-    if (estimateStyleCache.size >= MAX_STYLE_CACHE) estimateStyleCache.clear()
+    if (estimateStyleCache.size >= maxStyleCache()) estimateStyleCache.clear()
     style = { containIntrinsicSize: `auto ${px}px` }
     estimateStyleCache.set(px, style)
   }
@@ -115,7 +117,7 @@ function placeholderStyleFor(height: number): CSSProperties {
   const px = Math.max(1, Math.round(height))
   let style = placeholderStyleCache.get(px)
   if (!style) {
-    if (placeholderStyleCache.size >= MAX_STYLE_CACHE) placeholderStyleCache.clear()
+    if (placeholderStyleCache.size >= maxStyleCache()) placeholderStyleCache.clear()
     style = { height: px, containIntrinsicSize: `auto ${px}px` }
     placeholderStyleCache.set(px, style)
   }
@@ -521,13 +523,23 @@ function ReturnTo({
  */
 function useSelectedText(viewport: RefObject<HTMLElement | null>): boolean {
   const [selected, setSelected] = useState(false)
+  const selectedRef = useRef(false)
   useEffect(() => {
     const changed = (): void => {
-      const view = viewport.current
       const selection = document.getSelection()
-      setSelected(
-        !!view && !!selection && !selection.isCollapsed && view.contains(selection.anchorNode),
-      )
+      if (!selection || selection.isCollapsed) {
+        if (selectedRef.current) {
+          selectedRef.current = false
+          setSelected(false)
+        }
+        return
+      }
+      const view = viewport.current
+      const next = !!view && view.contains(selection.anchorNode)
+      if (next !== selectedRef.current) {
+        selectedRef.current = next
+        setSelected(next)
+      }
     }
     document.addEventListener('selectionchange', changed)
     return () => document.removeEventListener('selectionchange', changed)
@@ -817,6 +829,13 @@ export const Thread = memo(function Thread({
   // Measured outer height per item key, recorded right before an off-screen item is evicted so
   // placeholders preserve exact scroll height without scanning the whole column during scrolling.
   const measuredHeights = useRef(new Map<string, number>())
+  useEffect(() => {
+    if (measuredHeights.current.size <= items.length + 64) return
+    const live = new Set(items.map((item) => item.key))
+    for (const key of measuredHeights.current.keys()) {
+      if (!live.has(key)) measuredHeights.current.delete(key)
+    }
+  }, [items])
   const [windowState, setWindowState] = useState<{
     start: number
     end: number

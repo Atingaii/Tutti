@@ -1,3 +1,27 @@
+import { isClientId } from './protocol'
+
+export interface AccountSidebar {
+  projectSort?: 'manual' | 'activity'
+  machines?: string[]
+}
+
+export function isAccountSidebar(value: unknown): value is AccountSidebar {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const keys = Object.entries(value)
+  return (
+    keys.length > 0 &&
+    keys.every(([k, v]) =>
+      k === 'projectSort'
+        ? v === 'manual' || v === 'activity'
+        : k === 'machines' &&
+          Array.isArray(v) &&
+          v.length <= 100 &&
+          new Set(v).size === v.length &&
+          v.every(isClientId),
+    )
+  )
+}
+
 export interface WorkspaceBinding {
   origin: string
   accountId: string

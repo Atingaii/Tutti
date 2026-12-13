@@ -1,10 +1,11 @@
 import type { MemoryDraft, MemoryEntry, MemoryScope } from '@shared/memory'
 import { hostAt } from '@renderer/lib/host'
-import { clientPatch, useProfile } from '@renderer/stores/account-preferences'
+import { clientPatch, saveSidebar, useProfile } from '@renderer/stores/account-preferences'
 import { hostScope, LOCAL_SCOPE } from '@renderer/stores/host-scope'
 import { useHostsStore } from '@renderer/stores/hosts'
 import { memoryChanged, useMemoryStore } from '@renderer/stores/memory'
 import { useSettingsStore } from '@renderer/stores/settings-store'
+import { THIS_COMPUTER, useViewStore } from '@renderer/stores/view'
 import { useWebHostStore } from '@renderer/stores/web-host'
 import { workspaceWrite } from './api'
 
@@ -144,7 +145,71 @@ async function replicate(owner: Profile, ids: (string | null)[], live: () => boo
   }
 }
 
+// Keep local desktop and manually paired machines in their own slots. Only account
+// machine IDs and the sort mode are portable. Project names and paths stay on the host.
+function accountSlots(owner: Profile) {
+  const ids = new Map<string, string>()
+  if (owner.primary && owner.machines.includes(owner.primary)) ids.set(THIS_COMPUTER, owner.primary)
+  for (const host of useHostsStore.getState().status?.hosts ?? []) {
+    if (host.account === owner.account && host.clientId && owner.machines.includes(host.clientId))
+      ids.set(host.id, host.clientId)
+  }
+  return ids
+}
+
 export function startAccountSync(signal: AbortSignal): void {
+  let applying = false
+  let saving = 0
+  const restoreLayout = (owner: Profile) => {
+    const layout = owner.sidebarLayout
+    if (!layout || saving) return
+    const { hostOrder, projectSort } = useViewStore.getState()
+    let order = hostOrder
+    if (layout.machines) {
+      const slots = accountSlots(owner)
+      const rank = new Map(layout.machines.map((id, i) => [id, i]))
+      const sorted = [...slots.keys()].sort(
+        (a, b) => (rank.get(slots.get(a)!) ?? 100) - (rank.get(slots.get(b)!) ?? 100),
+      )
+      if (sorted.length > 1) {
+        const iterator = sorted.values()
+        order = [...new Set([...hostOrder, ...sorted])].map((key) =>
+          slots.has(key) ? (iterator.next().value ?? key) : key,
+        )
+      }
+    }
+    const mode = layout.projectSort ?? projectSort
+    if (mode === projectSort && JSON.stringify(order) === JSON.stringify(hostOrder)) return
+    applying = true
+    try {
+      useViewStore.setState({ hostOrder: order, projectSort: mode })
+    } finally {
+      applying = false
+    }
+  }
+  const stopSidebar = useViewStore.subscribe((s, p) => {
+    if (applying || (s.hostOrder === p.hostOrder && s.projectSort === p.projectSort)) return
+    const owner = useProfile.getState().profile
+    if (!owner || signal.aborted) return
+    const slots = accountSlots(owner)
+    const machines = s.hostOrder.flatMap((id) => slots.get(id) ?? [])
+    const patch = {
+      ...(s.hostOrder !== p.hostOrder &&
+        machines.length > 1 &&
+        machines.length === owner.machines.length && { machines }),
+      ...(s.projectSort !== p.projectSort && { projectSort: s.projectSort }),
+    }
+    if (!Object.keys(patch).length) return
+    saving++
+    void saveSidebar(patch)
+      .catch(() => {
+        if (!signal.aborted && useProfile.getState().profile?.session === owner.session)
+          useProfile.setState({ incomplete: true })
+      })
+      .finally(() => {
+        saving--
+      })
+  })
   let timer: ReturnType<typeof setTimeout> | undefined
   let running = false
   let queued = false
@@ -161,6 +226,7 @@ export function startAccountSync(signal: AbortSignal): void {
       queued = true
       return
     }
+    restoreLayout(owner)
     running = true
     const ids = accountHosts(owner)
       .filter((h) => h.online)
@@ -231,6 +297,7 @@ export function startAccountSync(signal: AbortSignal): void {
     }
   }
   const stops = [
+    stopSidebar,
     useProfile.subscribe((s, p) => {
       if (s.profile?.session !== p.profile?.session || !s.profile?.preferences.syncMemory)
         pending.length = 0

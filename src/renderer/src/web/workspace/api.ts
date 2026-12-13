@@ -1,4 +1,9 @@
-import { isAccountPreferences, type AccountPreferences } from '@shared/remote/workspace'
+import {
+  isAccountPreferences,
+  type AccountPreferences,
+  type AccountSidebar,
+  isAccountSidebar,
+} from '@shared/remote/workspace'
 import { isAccountId, isClientId } from '@shared/remote/protocol'
 import { decodeRelayBytes, encodeRelayBytes, RELAY_HOST_ID } from '@shared/remote/relay'
 
@@ -14,7 +19,24 @@ interface WorkspaceIdentity {
   sessionId: string
 }
 
+function waitReason(value: unknown) {
+  switch (value) {
+    case 'connection':
+    case 'terminal':
+    case 'background':
+    case 'approval':
+    case 'tool':
+    case 'queue':
+    case 'session':
+    case 'saving':
+      return value
+    default:
+      return undefined
+  }
+}
+
 export interface ComputerUpdate {
+  waiting?: ReturnType<typeof waitReason>
   revision: number | null
   target: number
   migration: boolean
@@ -36,7 +58,7 @@ function parseUpdate(value: unknown): ComputerUpdate | undefined {
       state !== 'failed')
   )
     return
-  return { revision, target, migration, state }
+  return { revision, target, migration, state, waiting: waitReason(record(value).waiting) }
 }
 
 export interface WorkspaceMachine {
@@ -49,6 +71,7 @@ export interface WorkspaceMachine {
 }
 
 export interface WorkspaceSnapshot extends WorkspaceIdentity {
+  sidebarLayout?: AccountSidebar
   preferenceGeneration?: number
   preferences?: AccountPreferences
   needsEmailVerification?: boolean
@@ -184,6 +207,7 @@ export async function readWorkspace(): Promise<WorkspaceSnapshot | null> {
   return {
     ...parseIdentity(value),
     preferenceGeneration: epoch,
+    sidebarLayout: isAccountSidebar(value.sidebarLayout) ? value.sidebarLayout : undefined,
     preferences: isAccountPreferences(value.preferences) ? value.preferences : undefined,
     machines: value.machines.map((row) => {
       const machine = parseMachine(row)

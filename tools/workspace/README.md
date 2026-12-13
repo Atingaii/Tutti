@@ -255,15 +255,18 @@ upgrade. A systemd user timer checks after two minutes and then hourly, with up 
 of jitter. Only a newer installer signed for the enrolled origin is accepted. The installer
 verifies the archive checksum and stages the package beside the running release. During
 an automatic update it checks for active turns, approvals, background work and terminal
-commands locally every 15 seconds for up to four minutes per attempt. Two reports from
-the same service, two seconds apart, must agree. The installer checks again immediately
-before restart. An idle computer switches immediately. After 30 seconds the signed updater
-can also switch when every active turn has a resumable harness session. Approvals, active
+commands for up to four minutes per attempt. It samples active turns every 2.5 seconds
+when no terminal blocks the update. Two reports from the same service, two seconds apart,
+must agree. A digest of the process and turn IDs must still match at restart. The updater
+rechecks after writing the one-shot recovery plan. An idle computer switches immediately.
+The signed updater can also switch when all active turns are at least 30 seconds old
+and each has a resumable harness session. Approvals, active
 tools, queued messages, terminal and background jobs block the restart. An older host
 without recovery support, a migration or a bootstrap must wait for idle.
 
 Only a newer signed automatic update may stop a detached OpenCode service in the
-workspace unit. The updater checks that it is the sole blocker, verifies the installed
+workspace unit. It must be the only blocking process, with no active OpenCode turn and
+only resumable sessions of other agents. The updater verifies the installed
 executable and local service identity, and asks the CLI for active sessions twice.
 A child process, a busy session, an unknown response or a changed identity defers the
 update. After a graceful `opencode service stop`, all restart checks run again. A manual

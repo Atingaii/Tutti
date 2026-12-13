@@ -272,24 +272,46 @@ export const expiredSession = (error: unknown): boolean =>
 
 export function watchWorkspace(refresh: () => Promise<void>, interval = REFRESH_MS): () => void {
   let running = false
+  let queued = false
+  let stopped = false
   const check = (): void => {
-    if (running) return
+    if (stopped || !navigator.onLine) return
+    if (running) {
+      queued = true
+      return
+    }
     running = true
     void refresh().finally(() => {
       running = false
+      if (queued) {
+        queued = false
+        check()
+      }
     })
   }
-  const timer = window.setInterval(check, interval)
+  let last = Date.now()
+  const timer = window.setInterval(() => {
+    if (!document.hidden || Date.now() - last >= 60_000) {
+      last = Date.now()
+      if (!running) check()
+    }
+  }, interval)
+  const visible = () => {
+    if (!document.hidden) check()
+  }
   const channel =
     typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(WORKSPACE_CHANNEL)
   channel?.addEventListener('message', check)
   window.addEventListener('online', check)
-  document.addEventListener('visibilitychange', check)
+  document.addEventListener('visibilitychange', visible)
+  window.addEventListener('pageshow', visible)
   check()
   return () => {
+    stopped = true
     window.clearInterval(timer)
     channel?.close()
     window.removeEventListener('online', check)
-    document.removeEventListener('visibilitychange', check)
+    document.removeEventListener('visibilitychange', visible)
+    window.removeEventListener('pageshow', visible)
   }
 }

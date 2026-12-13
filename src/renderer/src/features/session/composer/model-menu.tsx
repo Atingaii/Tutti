@@ -57,7 +57,7 @@ import { EffortDial } from './effort-dial'
 import { dialStops, type SelectOption } from './levels'
 import { matchesModel, modelLists } from './model-list'
 import { ModelMark } from './model-mark'
-import { isSelect } from './options'
+import { isModelConfigSelect, isSelect } from './options'
 import { pickerModels } from './picker-models'
 import {
   isContextWindowSelect,
@@ -170,10 +170,7 @@ export function ModelMenu({
   const effort = config.find(
     (o): o is SelectOption => o.category === 'thought_level' && isSelect(o),
   )
-  const modelSelects = config.filter(
-    (o): o is SelectOption =>
-      o.category === 'model_config' && o.id !== 'codex_context_window' && isSelect(o),
-  )
+  const modelSelects = config.filter(isModelConfigSelect)
   const switches = config.filter((o) => o.type === 'boolean')
   const [modelValue, pickModel] = useSelectPick(model, onSelect, { showPending: true })
   const [effortValue, pickEffort] = useSelectPick(effort, onSelect)

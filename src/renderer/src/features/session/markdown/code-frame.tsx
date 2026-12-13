@@ -3,6 +3,7 @@ import {
   lazy,
   Suspense,
   useContext,
+  useMemo,
   useState,
   type ComponentProps,
   type ComponentType,
@@ -18,7 +19,7 @@ import { FileTypeIcon } from '@renderer/features/files/file-type-icon'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { TurnDots } from '../turn-dots'
 import { BlockAction, BlockCopy, BlockFrame, BlockSpacer } from './block-frame'
-import { fenceFileName, fenceLanguage, fenceStartLine, foldLines } from './code-meta'
+import { fenceFileName, fenceLanguage, fenceStartLine, measureCodeLines } from './code-meta'
 import { CommandBar } from './command-bar'
 import { isCommandLanguage, useSessionPlatform } from './command'
 import { LiveContext, ReplyContext } from './live'
@@ -145,9 +146,13 @@ export function CodeFrame({
   const file = fenceFileName(language, meta)
   const startLine = fenceStartLine(meta)
   // A block still being written shows every line, so it never shrinks under the reader.
-  const { shown, hidden } = foldLines(code, folded && !isIncomplete)
-  const foldable = !isIncomplete && foldLines(code, true).hidden > 0
-  const lineCount = code.replace(/\n$/, '').split('\n').length
+  const {
+    shown,
+    hidden,
+    lineCount,
+    foldable: canFold,
+  } = useMemo(() => measureCodeLines(code, folded && !isIncomplete), [code, folded, isIncomplete])
+  const foldable = !isIncomplete && canFold
   const compact = !isIncomplete && !name && !file && !foldable && lineCount <= 3
   return (
     <BlockFrame

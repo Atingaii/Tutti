@@ -2,6 +2,7 @@ import { createMermaidPlugin, type MermaidConfig } from '@streamdown/mermaid'
 import type { SettingsFile } from '@shared/settings'
 import type { Theme } from '@shared/themes'
 import { createCssColorResolver, normalizeCssColor } from '@renderer/lib/css-color'
+import { subscribePageVisibility } from '@renderer/lib/page-visibility'
 
 export interface MermaidPicture {
   url: string
@@ -31,9 +32,11 @@ const WEB_CACHE_LIMITS = {
   maxBytes: 8 * 1024 * 1024,
 } as const
 
-const isWebClient = (): boolean =>
-  typeof window !== 'undefined' &&
-  (window as { kettu?: { client?: string } }).kettu?.client === 'web'
+const isWebClient = (): boolean => {
+  if (typeof window === 'undefined') return false
+  const win = window as { tutti?: { client?: string }; kettu?: { client?: string } }
+  return (win.tutti?.client ?? win.kettu?.client) === 'web'
+}
 
 function defaultCacheLimits(): MermaidCacheLimits {
   return isWebClient() ? WEB_CACHE_LIMITS : DESKTOP_CACHE_LIMITS
@@ -292,6 +295,20 @@ export class MermaidPictureCache {
     this.entries.delete(key)
     this.totalBytes -= entry.bytes
     return true
+  }
+
+  trim(fraction: number): void {
+    const { maxEntries, maxBytes } = this.getLimits()
+    const targetEntries = Math.max(0, Math.floor(maxEntries * fraction))
+    const targetBytes = Math.max(0, Math.floor(maxBytes * fraction))
+    while (
+      (this.entries.size > targetEntries || this.totalBytes > targetBytes) &&
+      this.entries.size > 0
+    ) {
+      const oldest = this.entries.keys().next().value
+      if (oldest === undefined) break
+      this.delete(oldest)
+    }
   }
 
   clear(): void {
@@ -574,8 +591,19 @@ export function getCachedMermaidPicture(
   return defaultRenderer.getCached(code, themeKey)
 }
 
+let visibilitySubscribed = false
+
+function ensureVisibilityCleanup(): void {
+  if (visibilitySubscribed) return
+  visibilitySubscribed = true
+  subscribePageVisibility((hidden) => {
+    if (hidden && isWebClient()) defaultRenderer.cache.trim(0.5)
+  })
+}
+
 /** Queues or deduplicates a Mermaid render request, returning a cancellable handle. */
 export function requestMermaidPicture(request: MermaidRenderRequest): MermaidRenderHandle {
+  ensureVisibilityCleanup()
   return defaultRenderer.request(request)
 }
 

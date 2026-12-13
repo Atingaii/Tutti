@@ -10,6 +10,8 @@ import { controlSocketPath, DATA_ENV } from './paths'
 import { readWorkspaceBinding } from './workspace'
 import {
   previousWorkspaceRevision,
+  restartFingerprint,
+  workspaceWaitReason,
   workspaceRestartPlan,
   workspaceRestartSample,
   workspaceRestartSessions,
@@ -30,22 +32,48 @@ async function waitForRestart(directory: string, wait: boolean, resume: boolean)
   const deadline = start + 4 * 60_000
   const target = Number(process.env.TUTTI_WORKSPACE_RESUME_REVISION)
   let canStopService = wait && resume && !!(await previousWorkspaceRevision(directory, target))
+  let lastStatus = ''
+  let lastReport = 0
   for (;;) {
-    const allowResume = resume && performance.now() - start >= 30_000
-    const sample = await workspaceRestartSample(socket)
+    const sample = await workspaceRestartSample(socket).catch(() => null)
+    const allowResume =
+      resume &&
+      !!sample &&
+      sample.work.sessions.every((s) => s.turnStartedAt && Date.now() - s.turnStartedAt >= 30_000)
+    const reason = workspaceWaitReason(sample?.work)
+    if (wait && target && (reason !== lastStatus || Date.now() - lastReport >= 20_000)) {
+      lastStatus = reason
+      lastReport = Date.now()
+      await writeFileAtomic(
+        path.join(directory, 'update-wait.json'),
+        JSON.stringify({ target, reason, at: lastReport }),
+        0o600,
+      ).catch(() => {})
+    }
     const sessions = sample && workspaceRestartSessions(sample.work, allowResume)
     if (sample && sessions) {
       await delay(2_000)
-      const check = await workspaceRestartPlan(socket, allowResume)
-      if (check?.pid === sample.pid && JSON.stringify(check.sessions) === JSON.stringify(sessions))
+      const check = await workspaceRestartPlan(socket, allowResume).catch(() => null)
+      if (
+        check?.pid === sample.pid &&
+        JSON.stringify(check.sessions) === JSON.stringify(sessions)
+      ) {
+        if (wait && process.env.TUTTI_WORKSPACE_PLAN) {
+          await writeFileAtomic(process.env.TUTTI_WORKSPACE_PLAN, restartFingerprint(check), 0o600)
+        }
         return true
+      }
     } else if (sample && canStopService) {
-      const pid = openCodeServicePid(sample.work)
+      const pid = openCodeServicePid(sample.work, allowResume)
       const stop = pid && (await prepareIdleOpenCodeStop(pid))
       if (stop) {
         await delay(2_000)
         const check = await workspaceRestartSample(socket)
-        if (check?.pid === sample.pid && openCodeServicePid(check.work) === pid && (await stop())) {
+        if (
+          check?.pid === sample.pid &&
+          openCodeServicePid(check.work, allowResume) === pid &&
+          (await stop())
+        ) {
           // Even a successful stop must pass two fresh checks with no blocking processes.
           canStopService = false
           continue
@@ -53,7 +81,10 @@ async function waitForRestart(directory: string, wait: boolean, resume: boolean)
       }
     }
     if (!wait || performance.now() >= deadline) return false
-    await delay(15_000)
+    // Sample between successive tool calls instead of missing a short safe window.
+    await delay(
+      resume && sample?.work.sessions.length && !sample.work.terminals.length ? 2500 : 12_000,
+    )
   }
 }
 

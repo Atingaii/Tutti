@@ -108,6 +108,7 @@ import {
 } from './agent-parts'
 import { AgentProviders, ModelProviders, ProviderBalances } from './agent-providers'
 import { AgentModelProvidersSection } from './agent-model-providers'
+import { AgentHealthGroup } from './agent-health-panel'
 import {
   currentLimits,
   FOLLOW_AGENT,
@@ -1624,6 +1625,8 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
         <FavoriteModelsGroup key={status.id} status={status} />
 
         <ConfigurationGroup status={status} />
+
+        <AgentHealthGroup status={status} surface="agent" />
 
         <AgentCapabilitiesGroup status={status} />
 

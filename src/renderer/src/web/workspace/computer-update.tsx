@@ -67,7 +67,10 @@ export function ComputerUpdateControl({
           : !revision
             ? 'legacy'
             : 'available'
-  const status = t(`workspace.update.${label}`)
+  const status =
+    info.waiting && (waiting || state === 'deferred')
+      ? t(`workspace.update.wait.${info.waiting}`)
+      : t(`workspace.update.${label}`)
   const hint = t(revision ? 'workspace.update.hint' : 'workspace.update.bootstrap')
   const failed = label === 'failed' || label === 'error' || label === 'legacyError'
   const versions =

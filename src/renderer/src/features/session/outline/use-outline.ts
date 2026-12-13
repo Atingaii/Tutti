@@ -1,17 +1,37 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { firstLine, outlineText } from '@shared/outline'
+import type { ThreadState } from '@shared/thread'
 import { errorMessage, host } from '@renderer/lib/host'
 import { useSettingsStore } from '@renderer/stores/settings'
 import { useThreadsStore } from '@renderer/stores/threads'
 import {
-  beginOutlineFetch,
-  commitCachedOutline,
   getCachedOutline,
   outlineCacheEpoch,
   patchCachedOutlineTitles,
+  runOutlineFetch,
   subscribeOutline,
   touchCachedOutline,
 } from './outline-cache'
+
+const EMPTY_IDS: string[] = []
+const userIdsByOrder = new WeakMap<readonly string[], string[]>()
+
+function userIdsOf(state: ThreadState | null | undefined): string[] {
+  if (!state) return EMPTY_IDS
+  let cached = userIdsByOrder.get(state.order)
+  if (cached !== undefined) return cached
+  const next: string[] = []
+  for (const id of state.order) {
+    const entry = state.byId[id]
+    if (entry?.kind === 'user' && !entry.from && !entry.approval && !entry.kettu) {
+      next.push(id)
+    }
+  }
+  cached = next.length > 0 ? next : EMPTY_IDS
+  userIdsByOrder.set(state.order, cached)
+  return cached
+}
 
 /** A row of the outline; `pos` is null for a message the host has not listed yet. */
 export interface OutlineRow {
@@ -39,17 +59,11 @@ export function useOutline(sessionId: string): {
   /** Refreshes the outline rows from local storage without triggering an LLM title request. */
   refresh: () => void
 } {
-  const order = useThreadsStore((s) => s.replicas[sessionId]?.state?.order)
+  const hasState = useThreadsStore((s) => s.replicas[sessionId]?.state !== undefined)
   const older = useThreadsStore((s) => s.replicas[sessionId]?.older ?? null)
-  const hasState = order !== undefined
-  // A user message stays one, so the kinds are read when the order changes, not on every patch.
-  const userIds = useMemo(() => {
-    const byId = useThreadsStore.getState().replicas[sessionId]?.state?.byId
-    return (order ?? []).filter((id) => {
-      const entry = byId?.[id]
-      return entry?.kind === 'user' && !entry.from && !entry.approval && !entry.kettu
-    })
-  }, [sessionId, order])
+  // Subscribe only to user message IDs (cached per `state.order`) so non-user entries never
+  // re-render the outline rail or re-run `ReadingTracker.setMessages`.
+  const userIds = useThreadsStore(useShallow((s) => userIdsOf(s.replicas[sessionId]?.state)))
   const userIdSet = useMemo(() => new Set(userIds), [userIds])
 
   const subscribe = useCallback(
@@ -64,18 +78,19 @@ export function useOutline(sessionId: string): {
   }, [sessionId])
 
   const refresh = useCallback(() => {
-    const ticket = beginOutlineFetch(sessionId)
-    host('sessions.outline', { sessionId })
-      .then(({ entries }) => {
-        commitCachedOutline(sessionId, entries, ticket)
-      })
-      .catch((error: unknown) => {
+    void runOutlineFetch(
+      sessionId,
+      () => host('sessions.outline', { sessionId }).then(({ entries }) => entries),
+      (error: unknown) => {
         console.warn(`Could not list the outline of ${sessionId}: ${errorMessage(error)}`)
-      })
+      },
+    )
   }, [sessionId])
 
   const known = useMemo(() => new Set(listed?.map((entry) => entry.entryId)), [listed])
-  const hasUnlisted = listed === null || userIds.some((id) => !known.has(id))
+  // Ignore optimistic local `sending-*` entries; the host only lists persisted entries once echoed.
+  const hasUnlisted =
+    listed === null || userIds.some((id) => !id.startsWith('sending-') && !known.has(id))
   const hasRemoved =
     hasState &&
     listed !== null &&

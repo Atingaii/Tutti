@@ -84,6 +84,7 @@ import {
   type InstallKind,
 } from './harness-install'
 import { harnessVersion, useAction, useHarnessCheck, VENDORS } from './agent-helpers'
+import { AgentHealthGroup } from './agent-health-panel'
 import {
   CommandLine,
   ControlError,
@@ -141,11 +142,16 @@ function cancelTask(agents: AgentsStoreHook, harness: HarnessId): void {
   void agents.getState().cancelTask(harness)
 }
 
-/** Runs a failed task again, by the route it took; an update with a route is the program's own. */
+/** Runs a failed task again, targeting only the layer (CLI vs SDK/adapter) that failed. */
 function retryTask(scope: HostScope, status: AgentStatus, task: AgentTask): void {
   if (task.kind === 'update') {
-    if (task.method || (isWorkspace && status.cli?.update)) startCliUpdate(scope, status)
-    else startUpdate(scope.useAgentsStore, status.harnessId)
+    if (task.stage === 'sdk' || task.stage === 'adapter') {
+      startUpdate(scope.useAgentsStore, status.harnessId)
+    } else if (task.stage === 'cli' || task.method || (isWorkspace && status.cli?.update)) {
+      startCliUpdate(scope, status)
+    } else {
+      startUpdate(scope.useAgentsStore, status.harnessId)
+    }
   } else
     void startInstall(
       scope.useAgentsStore,
@@ -584,6 +590,8 @@ function HarnessPageBody({ status }: { status: AgentStatus }) {
         {status.package && <PackageGroup status={status} />}
         <AgentsGroup status={status} />
 
+        <AgentHealthGroup status={status} surface="harness" />
+
         {installed && (
           <Collapsible className="k-group">
             <CollapsibleTrigger className="ui-sg-head k-disclosure">
@@ -919,15 +927,32 @@ function AutomaticUpdatesRow({ status }: { status: AgentStatus }) {
 
 /** A new version that did not start, the version that runs in its place, and why. */
 function FailedVersionNotice({ status }: { status: AgentStatus }) {
+  const { request } = useHostScope()
   const { t } = useTranslation('settings')
+  const [act, busy, error] = useAction()
   const failed = status.failedVersion
   if (!failed) return null
-  const name = status.harnessName
+  const name = status.package?.isSdk ? status.package.name : status.harnessName
   return (
     <Notice
       variant="warning"
       title={t('harnesses.failedVersion.title', { name, version: failed.version })}
-      more={<span data-selectable="">{failed.reason}</span>}
+      action={
+        status.package && (
+          <SetButton
+            loading={busy}
+            onClick={() => act(() => request('agents.reinstall', { agentId: status.harnessId }))}
+          >
+            {t('harnesses.failedVersion.reinstall')}
+          </SetButton>
+        )
+      }
+      more={
+        <>
+          <ControlError error={error} wrap />
+          <span data-selectable="">{failed.reason}</span>
+        </>
+      }
     >
       {failed.runs
         ? t('harnesses.failedVersion.body', { version: failed.version, runs: failed.runs })
@@ -1203,32 +1228,56 @@ function TaskNotice({ status, installed }: { status: AgentStatus; installed: boo
 /** A failed install or update: why, its log, and retry, copy or dismiss. */
 function FailedTaskNotice({ status, task }: { status: AgentStatus; task: AgentTask }) {
   const scope = useHostScope()
-  const { useAgentsStore } = scope
+  const { request, useAgentsStore } = scope
   const { t } = useTranslation(['settings', 'common'])
+  const [act, reinstalling, reinstallError] = useAction()
   const updating = task.kind === 'update'
+  const sdkFailed = updating && task.stage === 'sdk'
+  const cliFailed = updating && task.stage === 'cli'
+  const title = !updating
+    ? t('agents.install.failedTitle')
+    : sdkFailed
+      ? t('agents.update.failedTitleSdk')
+      : cliFailed
+        ? t('agents.update.failedTitleCli')
+        : t('agents.update.failedTitle')
   return (
     <Notice
       variant="error"
-      title={t(updating ? 'agents.update.failedTitle' : 'agents.install.failedTitle')}
+      title={title}
       action={<DismissButton onClick={() => cancelTask(useAgentsStore, status.harnessId)} />}
       more={
         <>
           <TaskLog task={task} />
+          <ControlError error={reinstallError} wrap />
           <span className="k-end k-wrap">
             <SetButton
               icon={<Icon icon={RefreshIcon} size={14} />}
               onClick={() => retryTask(scope, status, task)}
             >
-              {t('common:actions.retry')}
+              {sdkFailed ? t('agents.update.retrySdk') : t('common:actions.retry')}
             </SetButton>
+            {sdkFailed && status.package?.installed && (
+              <SetButton
+                variant="ghost"
+                loading={reinstalling}
+                onClick={() =>
+                  act(() => request('agents.reinstall', { agentId: status.harnessId }))
+                }
+              >
+                {t('agents.update.reinstallSdk')}
+              </SetButton>
+            )}
             <LogCopyButton task={task} />
           </span>
         </>
       }
     >
-      {updating && !(isWorkspace && task.error)
-        ? t('agents.update.failedBody')
-        : task.error && <span data-selectable="">{task.error}</span>}
+      {task.error ? (
+        <span data-selectable="">{task.error}</span>
+      ) : (
+        updating && t('agents.update.failedBody')
+      )}
     </Notice>
   )
 }

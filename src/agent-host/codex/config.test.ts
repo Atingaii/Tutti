@@ -372,26 +372,3 @@ it('respects explicit provider effort levels even for an id also listed by Codex
   expect(() => applyOption(settings, models, 'reasoning_effort', 'medium', levels)).toThrow()
   expect(option()?.choices?.map((c) => c.value)).toEqual(['medium'])
 })
-
-describe('Codex session context window', () => {
-  it('limits the override to declared presets and preserves the model and permissions', () => {
-    const original = baseSettings(MULTI_TIER_MODEL.id)
-    const options = buildConfig(original, MODELS)
-    const window = options.find((item) => item.id === 'codex_context_window')
-    expect(window?.value).toBe('default')
-    expect(window?.choices?.map((choice) => choice.value)).toEqual([
-      'default',
-      '128000',
-      '256000',
-      '400000',
-      '512000',
-      '1000000',
-    ])
-    const changed = applyOption(original, MODELS, 'codex_context_window', '256000')
-    expect(changed).toEqual({ ...original, contextWindow: 256000 })
-    expect(
-      applyOption(changed, MODELS, 'codex_context_window', 'default').contextWindow,
-    ).toBeUndefined()
-    expect(() => applyOption(original, MODELS, 'codex_context_window', '100000000')).toThrow()
-  })
-})

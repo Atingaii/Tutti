@@ -652,6 +652,8 @@ export interface AgentTask {
   state: 'running' | 'failed'
   command: string // what runs, quoted for the platform
   method: ProgramMethod | null // the route a binary agent's install or a program's update took
+  /** Which layer failed or is running when CLI and SDK/adapter update separately; absent on older hosts. */
+  stage?: 'cli' | 'sdk' | 'adapter'
   progress: string[] // the latest output lines
   error: string | null // why it failed, in the user's terms
 }
@@ -1025,11 +1027,54 @@ export const MAX_PINNED_MODELS = 4
 /** How many of an agent's recently used models the host keeps. */
 export const MAX_RECENT_MODELS = 8
 
+export type AgentHealthLevel = 'ok' | 'warn' | 'error'
+
+export type AgentHealthCheckId = 'cli' | 'sdk' | 'auth' | 'proxy' | 'endpoint' | 'models'
+
+export type AgentHealthFix =
+  | 'open-harness'
+  | 'open-proxy'
+  | 'choose-binary'
+  | 'install'
+  | 'update-cli'
+  | 'update-sdk'
+  | 'reinstall-sdk'
+  | 'retry'
+  | 'sign-in'
+
+export interface AgentHealthItem {
+  id: AgentHealthCheckId
+  level: AgentHealthLevel
+  summary: string
+  detail?: string | null
+  action?: string | null
+  meta?: {
+    path?: string | null
+    version?: string | null
+    packageName?: string | null
+    redactedUrl?: string | null
+    envVars?: string[]
+    configuredModel?: string | null
+    modelCount?: number
+    fix?: AgentHealthFix
+  }
+}
+
+/** Non-disruptive, secret-free diagnostic snapshot for an agent or harness. */
+export interface AgentHealth {
+  checkedAt: number
+  overall: AgentHealthLevel
+  checks: AgentHealthItem[]
+  recentError: string | null
+}
+
 /** An agent's page in Settings › Agents: what its status leaves out, read when the page opens. */
 export interface AgentDetails {
   /** The CLI an adapter runs, such as Claude Code inside its ACP adapter; null for the others. */
   cliVersion: string | null
   config: AgentConfigItem[]
+  /** Read-only health check diagnostics; absent on older hosts. */
+  health?: AgentHealth
 }
 
 /** One model's row of a Claude Code agent's auto-compact window setting. */

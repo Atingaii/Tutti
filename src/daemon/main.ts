@@ -1100,6 +1100,7 @@ async function run(command: Exclude<Command, { kind: 'help' | 'version' | 'usage
                   data,
                   running.pid,
                   revision ? Number(revision) : null,
+                  process.env.TUTTI_WORKSPACE_CHECKED,
                 ).catch(() => false))
               if (!ready) throw new Failure('Workspace restart deferred', 75)
             }

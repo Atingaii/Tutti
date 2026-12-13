@@ -16,7 +16,12 @@ import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import type { ProjectRepository } from '@shared/agent-host'
 import { isBotWorkSession } from '@shared/bots'
-import { isDiffContentItem, toolContentItems, type ToolEntry } from '@shared/thread'
+import {
+  isDiffContentItem,
+  toolContentItems,
+  type ThreadEntry,
+  type ToolEntry,
+} from '@shared/thread'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { Button } from '@renderer/components/ui/button'
 import {
@@ -92,7 +97,10 @@ function byChangedLines(changes: TurnChange[]): TurnChange[] {
     .map(({ change }) => change)
 }
 
-/** A turn's recorded diffs, with repository actions for its current worktree. */
+/**
+ * Lightweight gatekeeper for a turn's recorded diffs: avoids subscribing to Git, project, view,
+ * and HTML-preview stores on the majority of turns that produced no file edits.
+ */
 export const ChangesCard = memo(function ChangesCard({
   sessionId,
   projectPath,
@@ -104,15 +112,50 @@ export const ChangesCard = memo(function ChangesCard({
   toolIds: string[]
   className?: string
 }) {
-  const { t } = useTranslation('session')
   const entries = useThreadsStore(
     useShallow((s) => {
+      if (toolIds.length === 0) return EMPTY_ENTRIES
       const byId = s.replicas[sessionId]?.state?.byId
       return toolIds.map((id) => byId?.[id])
     }),
   )
+  const changes = useMemo(
+    () => (entries.length > 0 ? turnChanges(entries) : EMPTY_CHANGES),
+    [entries],
+  )
+  if (changes.length === 0) return null
+  return (
+    <ChangesCardBody
+      sessionId={sessionId}
+      projectPath={projectPath}
+      toolIds={toolIds}
+      entries={entries}
+      changes={changes}
+      className={className}
+    />
+  )
+})
+
+const EMPTY_ENTRIES: (ThreadEntry | undefined)[] = []
+const EMPTY_CHANGES: TurnChange[] = []
+
+function ChangesCardBody({
+  sessionId,
+  projectPath,
+  toolIds,
+  entries,
+  changes,
+  className,
+}: {
+  sessionId: string
+  projectPath: string
+  toolIds: string[]
+  entries: readonly (ThreadEntry | undefined)[]
+  changes: TurnChange[]
+  className?: string
+}) {
+  const { t } = useTranslation('session')
   const sessionStatus = useThreadsStore((s) => s.replicas[sessionId]?.state?.session.status)
-  const changes = useMemo(() => turnChanges(entries), [entries])
   const all = useMemo(() => changes.flatMap((change) => change.diffs), [changes])
   const totals = useDiffStats(all)
   const counted = totals !== null
@@ -236,7 +279,6 @@ export const ChangesCard = memo(function ChangesCard({
     sessionStatus === 'running' ||
     sessionStatus === 'awaiting_permission' ||
     sessionStatus === 'starting'
-  if (changes.length === 0) return null
   const undoLabel = undone ? t('changes.undone') : t('changes.undo')
   const undoTitle = undone
     ? t('changes.alreadyUndone')
@@ -529,7 +571,7 @@ export const ChangesCard = memo(function ChangesCard({
       )}
     </section>
   )
-})
+}
 
 function ChangeGroupSection({
   group,

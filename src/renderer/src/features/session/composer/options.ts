@@ -5,6 +5,10 @@ import type { SelectOption } from './levels'
 export const isSelect = (o: ConfigOption | undefined): o is SelectOption =>
   !!o && o.type === 'select' && !!o.choices?.length
 
+// Older hosts still advertise the retired per-session Codex window override.
+export const isModelConfigSelect = (o: ConfigOption): o is SelectOption =>
+  o.category === 'model_config' && o.id !== 'codex_context_window' && isSelect(o)
+
 /** The cycling keys of the composer, kept with the controls they step through. */
 export function onCycleKeys(
   event: KeyboardEvent<HTMLElement> | globalThis.KeyboardEvent,

@@ -121,7 +121,7 @@ export function SessionWorkspaceChip({
 }) {
   const { t } = useTranslation('session')
   const [open, setOpen] = useState(false)
-  const resolved = useSessionWorkspaceModel(summary, session)
+  const resolved = useSessionWorkspaceModel(summary, session, providedModel === undefined)
   const model = providedModel !== undefined ? providedModel : resolved
 
   if (!model) return null

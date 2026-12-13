@@ -12,6 +12,7 @@ const cache = new Map<string, OutlineEntry[]>()
 const listeners = new Map<string, Set<() => void>>()
 const sessionEpochs = new Map<string, number>()
 const lastCommittedSeq = new Map<string, number>()
+const inFlight = new Map<string, { epoch: number; promise: Promise<void> }>()
 let floorEpoch = 0
 let nextEpoch = 0
 let nextSeq = 0
@@ -65,6 +66,33 @@ export function subscribeOutline(sessionId: string, listener: () => void): () =>
 /** Captures a monotonic ticket before issuing `sessions.outline` for `sessionId`. */
 export function beginOutlineFetch(sessionId: string): OutlineFetchTicket {
   return { seq: ++nextSeq, epoch: outlineCacheEpoch(sessionId) }
+}
+
+/**
+ * Deduplicates concurrent `sessions.outline` fetches for the same `(sessionId, epoch)` so
+ * multiple panes or rapid state updates never issue overlapping RPCs.
+ */
+export function runOutlineFetch(
+  sessionId: string,
+  load: () => Promise<OutlineEntry[]>,
+  onError?: (error: unknown) => void,
+): Promise<void> {
+  const epoch = outlineCacheEpoch(sessionId)
+  const active = inFlight.get(sessionId)
+  if (active && active.epoch === epoch) return active.promise
+  const ticket = beginOutlineFetch(sessionId)
+  const promise = load()
+    .then((entries) => {
+      commitCachedOutline(sessionId, entries, ticket)
+    })
+    .catch((error: unknown) => {
+      onError?.(error)
+    })
+    .finally(() => {
+      if (inFlight.get(sessionId)?.promise === promise) inFlight.delete(sessionId)
+    })
+  inFlight.set(sessionId, { epoch: ticket.epoch, promise })
+  return promise
 }
 
 /**
@@ -142,6 +170,7 @@ export function patchCachedOutlineTitles(
 export function forgetOutline(sessionId: string): void {
   const had = cache.delete(sessionId)
   lastCommittedSeq.delete(sessionId)
+  inFlight.delete(sessionId)
   sessionEpochs.set(sessionId, ++nextEpoch)
   if (sessionEpochs.size > MAX_CACHED_OUTLINES * 4) {
     floorEpoch = ++nextEpoch
@@ -159,6 +188,7 @@ export function invalidateOutlines(only?: (sessionId: string) => boolean): void 
     const active = new Set([...cache.keys(), ...listeners.keys()])
     cache.clear()
     lastCommittedSeq.clear()
+    inFlight.clear()
     floorEpoch = ++nextEpoch
     sessionEpochs.clear()
     for (const sessionId of active) notify(sessionId)

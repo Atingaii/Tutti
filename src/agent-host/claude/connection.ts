@@ -45,8 +45,9 @@ import {
 } from '../connection'
 import type { HostedContext } from '../driver'
 import { formFields, isWebUrl } from '../elicitation'
-import type { Env } from '../find-command'
+import { getEnv, type Env } from '../find-command'
 import { t } from '../i18n'
+import { normalizeCliPath } from '../installed-cli'
 import { frontmatter } from '../marketplace/frontmatter'
 import {
   addTokenTotals,
@@ -742,8 +743,11 @@ export class ClaudeConnection implements AgentConnection {
 
   private configFolder(): string {
     const env = this.env
-    const home = env.HOME || env.USERPROFILE || os.homedir()
-    return env[CONFIG_DIR] || path.join(home, '.claude')
+    const platform = process.platform
+    const home =
+      getEnv(env, 'HOME', platform) || getEnv(env, 'USERPROFILE', platform) || os.homedir()
+    const configured = getEnv(env, CONFIG_DIR, platform)?.trim()
+    return configured ? normalizeCliPath(configured, env, platform) : path.join(home, '.claude')
   }
 
   /** A session's transcript as records, read whole; a cut needs the turns a compaction folded. */
@@ -770,7 +774,9 @@ export class ClaudeConnection implements AgentConnection {
         ])
       : loading)
     this.sdk = sdk
-    this.cli = this.context.spec.cli ?? this.env[CLI_VARIABLE] ?? bundledCli(entry)
+    const envCliRaw = getEnv(this.env, CLI_VARIABLE, process.platform)
+    const envCli = envCliRaw ? normalizeCliPath(envCliRaw, this.env, process.platform) : ''
+    this.cli = this.context.spec.cli ?? (envCli || null) ?? bundledCli(entry)
     await this.terminalCommands.load()
     let version: string | null = null
     try {

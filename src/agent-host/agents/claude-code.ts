@@ -28,7 +28,11 @@ export const CLAUDE_CODE: AgentDefinition = {
     scriptBin: ['.local', 'bin'],
     scriptHome: ['.local', 'share', 'claude'],
     scriptHomeWin: ['.local', 'bin'],
-    scriptExtraHomes: [['.local', 'bin']],
+    scriptExtraHomes: [
+      ['.local', 'bin'],
+      ['.local', 'share', 'claude'],
+      ['.claude', 'local'],
+    ],
     selfUpdate: ['update'],
     versionedUpdate: { via: 'program', args: ['install'] },
     // The same release endpoint the official install.sh reads, usable even without npm.

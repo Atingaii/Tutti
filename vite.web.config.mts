@@ -16,7 +16,7 @@ import { pageRuntime } from './tools/build/page-runtime'
 import { sandboxShim } from './tools/build/sandbox-shim'
 import { webSandbox } from './tools/build/web-sandbox'
 import { workspaceCatalog } from './tools/build/workspace-catalog'
-import { tuttiCatalog } from './src/shared/workspace-brand'
+import { tuttiCatalog, tuttiText } from './src/shared/workspace-brand'
 import { integrity } from './tools/build/integrity'
 import { pdfjsData } from './tools/build/pdfjs-data'
 import { agentMarkNotice, standaloneThirdPartyNotices } from './tools/build/third-party-notices'
@@ -33,6 +33,21 @@ const source = (file: string): string => fileURLToPath(new URL(file, import.meta
 
 // The page says hello with the version of Tutti it ships with, as the desktop app does.
 const { version } = JSON.parse(readFileSync(source('package.json'), 'utf8')) as { version: string }
+
+const escapeHtmlAttr = (value: string): string =>
+  value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
+
+function workspaceLoadingAttrs(): string {
+  const read = (locale: string): string => {
+    const data = JSON.parse(
+      readFileSync(source(`src/shared/locales/${locale}/web.json`), 'utf8'),
+    ) as {
+      workspace?: { auth?: { loading?: string } }
+    }
+    return tuttiText(data.workspace?.auth?.loading ?? '')
+  }
+  return `data-loading-en="${escapeHtmlAttr(read('en'))}" data-loading-zh="${escapeHtmlAttr(read('zh-CN'))}"`
+}
 
 // The page links the renderer's sources above the root as `../src/`. A build resolves them as files,
 // but in the dev server the browser resolves them against the root first, so they go through
@@ -124,8 +139,10 @@ export default defineConfig(({ mode }) => {
           order: 'pre',
           handler: (html) => {
             const icon = '/assets/tutti-83b92370.png'
+            const loadingAttrs = workspaceLoadingAttrs()
             return html
               .replace('../src/web/main.tsx', '../src/web/workspace/entry.tsx')
+              .replace('<div id="root"></div>', `<div id="root" ${loadingAttrs}></div>`)
               .replace(/<link rel="icon"[^>]+>\s*/g, '')
               .replace(
                 /<link rel="apple-touch-icon"[^>]+>/,
@@ -143,39 +160,87 @@ export default defineConfig(({ mode }) => {
           // Fetch the account UI with the entry, without making session lookup wait for React.
           if (!bundle) return
           const seen = new Set<string>()
-          function dependencies(name: string) {
-            const id = normalizePath(source('src/renderer/src/web/workspace/' + name + '.tsx'))
-            const entry = Object.values(bundle ?? {}).find(
-              (item) => item.type === 'chunk' && item.facadeModuleId === id,
-            )
-            const files: string[] = []
-            function visit(file: string): void {
+          const seenCss = new Set<string>()
+          const chunks = Object.values(bundle).filter(
+            (item): item is Extract<(typeof bundle)[string], { type: 'chunk' }> =>
+              item.type === 'chunk',
+          )
+          function collect(
+            modulePaths: readonly string[],
+            options: { minDepBytes?: number; includeCss?: boolean } = {},
+          ) {
+            const { minDepBytes = 0, includeCss = false } = options
+            const js: string[] = []
+            const css: string[] = []
+            function visit(file: string, direct: boolean): void {
               const chunk = bundle?.[file]
               if (chunk?.type !== 'chunk' || seen.has(file) || html.includes(`"/${file}"`)) return
               seen.add(file)
-              files.push(file)
-              chunk.imports.forEach(visit)
+              if (direct || chunk.code.length >= minDepBytes) js.push(file)
+              if (includeCss) {
+                const importedCss = (chunk as { viteMetadata?: { importedCss?: Set<string> } })
+                  .viteMetadata?.importedCss
+                if (importedCss) {
+                  for (const style of importedCss) {
+                    if (!seenCss.has(style) && !html.includes(`"/${style}"`)) {
+                      seenCss.add(style)
+                      css.push(style)
+                    }
+                  }
+                }
+              }
+              for (const dep of chunk.imports) visit(dep, false)
             }
-            if (entry) visit(entry.fileName)
-            return files
+            for (const modulePath of modulePaths) {
+              const id = normalizePath(source(modulePath))
+              const entry =
+                chunks.find((item) => item.facadeModuleId === id) ??
+                chunks.find((item) => id in item.modules)
+              if (entry) visit(entry.fileName, true)
+            }
+            return { js, css }
           }
-          const preload = (file: string) => ({
+          const preloadJs = (file: string) => ({
             tag: 'link',
             attrs: { rel: 'modulepreload', crossorigin: true, href: '/' + file },
           })
-          const account = dependencies('account-page')
-          // Inert until authentication succeeds. Warm large dependencies while the selected
-          // language downloads, without evaluating the renderer before translations are ready.
-          const workspace = dependencies('start').filter((file) => {
-            const chunk = bundle[file]
-            return chunk?.type === 'chunk' && chunk.code.length >= 16 * 1024
+          const preloadCss = (file: string) => ({
+            tag: 'link',
+            attrs: { rel: 'preload', as: 'style', crossorigin: true, href: '/' + file },
           })
+          const account = collect(['src/renderer/src/web/workspace/account-page.tsx'])
+          // Inert until authentication succeeds. Warm the shell chunks and stylesheet while the
+          // selected language downloads, without evaluating renderer modules before i18n is ready.
+          const shell = collect(
+            [
+              'src/renderer/src/web/workspace/prepare.ts',
+              'src/renderer/src/web/workspace/locale-resources.ts',
+              'src/renderer/src/web/workspace/start.tsx',
+            ],
+            { minDepBytes: 16 * 1024, includeCss: true },
+          )
+          // Inert until authenticated with at least one registered computer. Warms the connected
+          // renderer chunks in parallel with presence and key checks without evaluating them early.
+          const app = collect(
+            [
+              'src/renderer/src/web/launch.ts',
+              'src/renderer/src/web/virtual-frames.ts',
+              'src/renderer/src/app/bootstrap.ts',
+              'src/renderer/src/app/render.tsx',
+            ],
+            { minDepBytes: 16 * 1024 },
+          )
           return [
-            ...account.map(preload),
+            ...account.js.map(preloadJs),
             {
               tag: 'template',
               attrs: { id: 'workspace-preloads' },
-              children: workspace.map(preload),
+              children: [...shell.css.map(preloadCss), ...shell.js.map(preloadJs)],
+            },
+            {
+              tag: 'template',
+              attrs: { id: 'workspace-app-preloads' },
+              children: app.js.map(preloadJs),
             },
           ]
         },

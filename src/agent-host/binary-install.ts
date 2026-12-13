@@ -469,6 +469,14 @@ export function routeFolder(
   }
 }
 
+/** Strips Windows extended-length prefixes (`\\?\` / `\\?\UNC\`) so path prefixes match reliably. */
+function stripWinExtendedPrefix(file: string, platform: Platform): string {
+  if (platform !== 'win32') return file
+  if (/^\\\\\?\\UNC\\/i.test(file)) return `\\\\${file.slice(8)}`
+  if (file.startsWith('\\\\?\\')) return file.slice(4)
+  return file
+}
+
 /**
  * How the program at `realPath`, the file its command resolves to, was installed, told by where
  * it lives; null when Tutti cannot tell, as for a copy the user built or moved themselves.
@@ -479,18 +487,25 @@ export function installMethodOf(
   ctx: { platform: Platform; home: string; xdgDataHome?: string },
 ): ProgramMethod | null {
   const p = platformPath(ctx.platform)
-  const file = ctx.platform === 'win32' ? realPath.toLowerCase().replaceAll('\\', '/') : realPath
+  const cleanReal = stripWinExtendedPrefix(realPath, ctx.platform)
+  const cleanHome = stripWinExtendedPrefix(ctx.home, ctx.platform)
+  const foldCase = ctx.platform === 'win32' || ctx.platform === 'darwin'
+  const normalizeForCompare = (value: string): string => {
+    const slashed = ctx.platform === 'win32' ? value.replaceAll('\\', '/') : value
+    return foldCase ? slashed.toLowerCase() : slashed
+  }
+  const file = normalizeForCompare(cleanReal)
   const under = (folder: string): boolean => {
-    const base = ctx.platform === 'win32' ? folder.toLowerCase().replaceAll('\\', '/') : folder
+    const base = normalizeForCompare(folder)
     return file.startsWith(base.endsWith('/') ? base : `${base}/`)
   }
-  const global = installs.npm ? globalInstallOf(realPath, installs.npm, ctx.platform) : null
+  const global = installs.npm ? globalInstallOf(cleanReal, installs.npm, ctx.platform) : null
   // A package manager's global store (or bun's global dir) always beats script folders, including
   // a pnpm global store nested under ~/.local/bin.
   if (global && (global.dir !== null || global.manager === 'bun')) return global.manager
   const scriptHome =
     ctx.platform === 'win32' ? (installs.scriptHomeWin ?? installs.scriptHome) : installs.scriptHome
-  if (scriptHome && under(p.join(ctx.home, ...scriptHome))) return 'script'
+  if (scriptHome && under(p.join(cleanHome, ...scriptHome))) return 'script'
   // Official Unix installers using ~/.local/share/<app> follow XDG_DATA_HOME when set.
   if (
     ctx.platform !== 'win32' &&
@@ -505,11 +520,16 @@ export function installMethodOf(
   }
   // A formula's keg is named for it, which tells OpenCode 2's formula from OpenCode 1's.
   const formula = installs.brew?.split('/').pop()
-  if (formula && file.includes(`/Cellar/${formula}/`)) return 'brew'
-  if (installs.brewCask && file.includes('/Caskroom/')) return 'brew'
+  const formulaSegment = formula
+    ? foldCase
+      ? `/cellar/${formula.toLowerCase()}/`
+      : `/Cellar/${formula}/`
+    : null
+  if (formulaSegment && file.includes(formulaSegment)) return 'brew'
+  if (installs.brewCask && file.includes(foldCase ? '/caskroom/' : '/Caskroom/')) return 'brew'
   if (installs.winget && file.includes('/winget/')) return 'winget'
   if (global) return global.manager
-  if (installs.scriptExtraHomes?.some((folder) => under(p.join(ctx.home, ...folder)))) {
+  if (installs.scriptExtraHomes?.some((folder) => under(p.join(cleanHome, ...folder)))) {
     return 'script'
   }
   return null
@@ -565,15 +585,16 @@ export function globalInstallOf(
   npmPackage: string,
   platform: Platform,
 ): GlobalInstall | null {
+  const cleanFile = stripWinExtendedPrefix(file, platform)
   const windows = platform === 'win32'
-  const slashed = windows ? file.replaceAll('\\', '/') : file
+  const slashed = windows ? cleanFile.replaceAll('\\', '/') : cleanFile
   const folded = windows ? slashed.toLowerCase() : slashed
   const marker = `/node_modules/${windows ? npmPackage.toLowerCase() : npmPackage}/`
   const at = folded.lastIndexOf(marker)
   if (at <= 0) return null
   const above = folded.slice(0, at)
   // The original spelling, with the platform's own separators.
-  const original = (end: number): string => file.slice(0, end)
+  const original = (end: number): string => cleanFile.slice(0, end)
   if (above.endsWith('/install/global')) return { manager: 'bun', dir: null }
   // `~/.config/yarn/global`, or `%LOCALAPPDATA%\Yarn\Data\global` on Windows.
   if (/\/yarn(?:\/data)?\/global$/i.test(above)) return { manager: 'yarn', dir: original(at) }
@@ -582,7 +603,7 @@ export function globalInstallOf(
   // pnpm keeps them under `<global-dir>/5` until pnpm 10 and `<global-dir>/v11` since.
   const pnpm = /^(.*\/global)\/(?:5|v\d+)(?:\/|$)/.exec(above)
   if (pnpm?.[1]) return { manager: 'pnpm', dir: original(pnpm[1].length) }
-  return { manager: 'npm', dir: windows ? npmPrefixOf(file, npmPackage, platform) : null }
+  return { manager: 'npm', dir: windows ? npmPrefixOf(cleanFile, npmPackage, platform) : null }
 }
 
 /**
@@ -608,7 +629,8 @@ export function npmPrefixOf(
 ): string | null {
   const p = platformPath(platform)
   const windows = platform === 'win32'
-  const file = windows ? realPath.replaceAll('/', '\\') : realPath
+  const cleanReal = stripWinExtendedPrefix(realPath, platform)
+  const file = windows ? cleanReal.replaceAll('/', '\\') : cleanReal
   const parts = [...(windows ? [] : ['lib']), 'node_modules', ...npmPackage.split('/')]
   const marker = `${p.sep}${parts.join(p.sep)}${p.sep}`
   const at = windows

@@ -1,6 +1,7 @@
 import { createContext } from 'react'
 import { sameMediaGrant, type MediaGrant, type MediaOpenResult } from '@shared/media'
 import { host } from '@renderer/lib/host'
+import { isPageHidden, subscribePageVisibility } from '@renderer/lib/page-visibility'
 import { sameFile } from './named'
 
 /**
@@ -68,6 +69,22 @@ let nextRequestId = 0
 const pendingRevalidateKeys = new Set<string>()
 const pendingProjectNotifications = new Set<string>()
 let revalidateTimer: ReturnType<typeof setTimeout> | null = null
+let visibilitySubscribed = false
+
+function ensureVisibilityFlush(): void {
+  if (visibilitySubscribed) return
+  visibilitySubscribed = true
+  subscribePageVisibility((hidden) => {
+    if (hidden) {
+      if (revalidateTimer !== null) {
+        clearTimeout(revalidateTimer)
+        revalidateTimer = null
+      }
+    } else if (pendingRevalidateKeys.size > 0 || pendingProjectNotifications.size > 0) {
+      scheduleFlush()
+    }
+  })
+}
 
 /** 按会话、项目与规范化路径构造缓存键，合并等价路径的授权缓存与在途请求。 */
 function grantKey(sessionId: string, projectPath: string, path: string): string {
@@ -128,6 +145,14 @@ function flushRevalidations(): void {
 
 function scheduleFlush(): void {
   if (pendingRevalidateKeys.size === 0 && pendingProjectNotifications.size === 0) return
+  ensureVisibilityFlush()
+  if (isPageHidden()) {
+    if (revalidateTimer !== null) {
+      clearTimeout(revalidateTimer)
+      revalidateTimer = null
+    }
+    return
+  }
   if (revalidateTimer !== null) clearTimeout(revalidateTimer)
   revalidateTimer = setTimeout(flushRevalidations, REVALIDATE_DEBOUNCE_MS)
 }

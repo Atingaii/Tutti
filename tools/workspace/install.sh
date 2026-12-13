@@ -214,6 +214,7 @@ if "$migrate" || [ "$base" = "$legacy" ] || [ "$previous" != "$package" ] ||
   if "$automatic" || "$bootstrap"; then
     # Only the enrolled signed updater can hand off a running turn. Domain changes,
     # legacy installs and older hosts still require a completely idle computer.
+    export TUTTI_WORKSPACE_PLAN="$work/checked-plan"
     set -- --wait-idle
     unset TUTTI_WORKSPACE_RESUME_REVISION
     if "$automatic" && ! "$migrate" && [ "$base" = "$target" ]; then
@@ -240,6 +241,11 @@ if "$migrate" || [ "$base" = "$legacy" ] || [ "$previous" != "$package" ] ||
     rm -f "$base/.restore-legacy-link"
     package=$base/releases/$overlay_hash
     export KETTU_DAEMON_DATA="$base/data"
+  fi
+  if "$automatic" || "$bootstrap"; then
+    export TUTTI_WORKSPACE_CHECKED="$(cat "$work/checked-plan")"
+    [ "${#TUTTI_WORKSPACE_CHECKED}" -eq 64 ] || fail "Missing restart checkpoint"
+    unset TUTTI_WORKSPACE_PLAN
   fi
   if "$migrate"; then
     printf 'Checking the signed release at %s...\n' "$destination" >&2
@@ -326,6 +332,15 @@ for delay in 0 1 2 3 4 5 5 5 5; do
     fi
     rollback=false
     install_updater
+    # Keep the active build and one rollback. Only prune managed, hash-named packages.
+    for old in "$base"/releases/*; do
+      [ "$old" != "$package" ] && [ "$old" != "$previous" ] || continue
+      name=${old##*/}
+      case "$name" in *[!0-9a-f]*) continue ;; esac
+      [ "${#name}" -eq 64 ] && [ ! -L "$old" ] && [ -f "$old/daemon/workspace-update.cjs" ] &&
+        [ -L "$old/node" ] && [ -f "$old/bin/kettu" ] || continue
+      rm -rf -- "$old" || printf 'Could not prune previous build.\n' >&2
+    done
     printf '%s\n' 'Computer online. Return to your Tutti workspace.'
     exit 0
   fi

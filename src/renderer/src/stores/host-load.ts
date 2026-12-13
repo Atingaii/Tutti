@@ -18,6 +18,7 @@ export const SPARK_MS = 10 * 60_000
 
 export interface LiveLoad {
   load: HostLoad
+  responseMs?: number
   /** The CPU of each reading since the watch started, within SPARK_MS. */
   recent: { at: number; cpu: number }[]
 }
@@ -70,23 +71,28 @@ function failed(key: string, error: unknown): void {
 function ask(key: string): void {
   const watch = watches.get(key)
   if (!watch) return
+  const started = performance.now()
   hostAt(watch.hostId, 'host.load.watch', undefined).then(
     (answer: HostLoadWatch) => {
       warned.delete(key)
       setKey('unsupported', key, undefined)
-      if (watches.get(key) === watch) receive(key, answer.load)
+      if (watches.get(key) === watch)
+        receive(key, answer.load, Math.round(performance.now() - started))
     },
     (error: unknown) => failed(key, error),
   )
 }
 
-function receive(key: string, load: HostLoad): void {
-  const recent = useHostLoadStore.getState().live[key]?.recent ?? []
+function receive(key: string, load: HostLoad, responseMs?: number): void {
+  const previous = useHostLoadStore.getState().live[key]
+  if (previous && previous.load.at > load.at) return
+  const recent = previous?.recent ?? []
   const last = recent.at(-1)
   const next =
     last && last.at >= load.at ? recent : [...recent, { at: load.at, cpu: load.cpu.percent }]
   setKey('live', key, {
     load,
+    responseMs: responseMs ?? previous?.responseMs,
     recent: next.filter((point) => point.at > load.at - SPARK_MS),
   })
 }

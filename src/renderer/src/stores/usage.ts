@@ -1,3 +1,4 @@
+import { useProfile } from './account-preferences'
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
@@ -213,13 +214,25 @@ export function loadContext(sessionId: string, key: string, force = false): void
     )
 }
 
+const limitReads = new Map<string, Promise<void>>()
+
 /** Asks the agent for the current use of its plan limits; they arrive in its status. */
 export function refreshLimits(
   agentId: AgentId,
   hostId: string | null = null,
   force = false,
 ): Promise<void> {
-  return hostAt(hostId, 'agents.refreshLimits', { agentId, ...(force && { force }) })
+  const key = JSON.stringify([hostId, agentId, force])
+  const current = limitReads.get(key)
+  if (current) return current
+  const operation = hostAt(hostId, 'agents.refreshLimits', {
+    agentId,
+    ...(force && { force }),
+  }).finally(() => {
+    if (limitReads.get(key) === operation) limitReads.delete(key)
+  })
+  limitReads.set(key, operation)
+  return operation
 }
 
 /** Spends one of an account's reset credits through `hostId`'s agent; it cannot be undone. */
@@ -740,6 +753,23 @@ const keptToday = new Map<
   { day: number; total: UsageTotal; time: number; stale: boolean }
 >()
 let todayRequest = 0
+const latestRead = new Map<string | null, symbol>()
+let retryTimer: ReturnType<typeof setTimeout> | undefined
+let retryDelay = 5000
+function resetRetry() {
+  clearTimeout(retryTimer)
+  retryTimer = undefined
+  retryDelay = 5000
+}
+
+function retryToday() {
+  if (retryTimer || !stopFollowing || document.hidden || !navigator.onLine) return
+  retryTimer = setTimeout(() => {
+    retryTimer = undefined
+    if (!document.hidden && navigator.onLine) void loadToday()
+  }, retryDelay)
+  retryDelay = Math.min(120_000, retryDelay * 2)
+}
 
 /**
  * Today's tokens and estimated cost across the agents of the window's hosts, as the sidebar shows
@@ -756,10 +786,14 @@ export async function loadToday(): Promise<void> {
 
 /** Reads a host's figure for today; on failure what was last read today stands in. */
 async function readToday(hostId: string | null, today: number): Promise<void> {
+  const epoch = Symbol()
+  latestRead.set(hostId, epoch)
   try {
     const total = await hostAt(hostId, 'usage.total', { from: today, to: addDays(today, 1) })
+    if (latestRead.get(hostId) !== epoch || today !== dayOf(Date.now())) return
     keptToday.set(hostId ?? '', { day: today, total, time: Date.now(), stale: false })
   } catch {
+    if (latestRead.get(hostId) !== epoch) return
     const kept = keptToday.get(hostId ?? '')
     if (kept) kept.stale = true
     // What was last read today stands in until the host answers.
@@ -782,6 +816,8 @@ function showToday(
     const item = keptToday.get(id ?? '')
     return !reached.includes(id) || item?.day !== today || item.stale
   })
+  if (missing.some((id) => reached.includes(id))) retryToday()
+  else resetRetry()
   const times = hosts.flatMap((id) => {
     const item = keptToday.get(id ?? '')
     return (reached.includes(id) || hosts.length === 1) && item?.day === today ? [item.time] : []
@@ -901,6 +937,46 @@ export function followUsageHosts(): () => void {
     if (pageOpen) readPage()
   }
 
+  const resume = () => {
+    if (document.hidden || !navigator.onLine) return
+    const time = useUsageStore.getState().todayScope?.time
+    if (
+      !time ||
+      Date.now() - time > 30_000 ||
+      useUsageStore.getState().todayScope?.missing.length
+    ) {
+      resetRetry()
+      void loadToday()
+    }
+  }
+  const offProfile = useProfile.subscribe((s, p) => {
+    if (s.profile?.session === p.profile?.session) return
+    resetRetry()
+    ++todayRequest
+    ++request
+    latestRead.clear()
+    limitReads.clear()
+    keptToday.clear()
+    keptPages.clear()
+    parts = null
+    pageReadAt = 0
+    useUsageStore.setState({
+      page: null,
+      context: {},
+      today: null,
+      todayCost: null,
+      todayScope: null,
+      error: null,
+      loading: false,
+      filters: DEFAULT_FILTERS,
+    })
+    if (s.profile) {
+      void loadToday()
+      if (pageOpen) readPage()
+    }
+  })
+  window.addEventListener('online', resume)
+  document.addEventListener('visibilitychange', resume)
   const offView = useViewStore.subscribe((state, previous) => {
     if (state.hostFilter !== previous.hostFilter) followSidebar()
   })
@@ -917,6 +993,10 @@ export function followUsageHosts(): () => void {
   followPage()
 
   const stop = (): void => {
+    offProfile()
+    resetRetry()
+    window.removeEventListener('online', resume)
+    document.removeEventListener('visibilitychange', resume)
     offView()
     offUsage()
     offHosts()

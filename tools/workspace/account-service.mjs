@@ -465,7 +465,9 @@ export function createAccountService({
     return row ? JSON.parse(row.value) : {}
   }
   function readPreferences(id) {
-    return { ...preferenceDefaults, ...preferenceOverrides(id) }
+    const portable = preferenceOverrides(id)
+    delete portable.sidebarLayout
+    return { ...preferenceDefaults, ...portable }
   }
   const accounts = {
     changePassword: stmt(
@@ -954,7 +956,7 @@ export function createAccountService({
   function updateInfo(id, target) {
     const report = reports.get(id)
     if (!report || !target) return
-    const { revision, migration, job, seen } = report
+    const { revision, migration, job, seen, waiting } = report
     const live = now() - seen < 20_000
     const running = job && now() - job.start < updateWindow && !job.result
     if (!live && !running) return
@@ -966,7 +968,15 @@ export function createAccountService({
           : job && job.target === target && now() - job.start < updateWindow
             ? job.result
             : 'available'
-    return { revision, migration, target, state }
+    return {
+      revision,
+      migration,
+      target,
+      state,
+      ...(waiting &&
+        report.target === target &&
+        (state === 'pending' || state === 'deferred') && { waiting }),
+    }
   }
 
   function reportUpdate(request, hostname, { familyId, generation }, target) {
@@ -994,7 +1004,13 @@ export function createAccountService({
     ) {
       job = { id: randomUUID(), start: now(), target, legacy: false }
     }
-    const report = { seen: now(), generation, revision, migration, job, target }
+    // Only publish a category for this signed revision, never commands, titles or paths.
+    const match =
+      /^(\d{1,15}):(connection|terminal|background|approval|tool|queue|session|saving)$/.exec(
+        header(request, 'x-tutti-wait') ?? '',
+      )
+    const waiting = match && Number(match[1]) === target ? match[2] : undefined
+    const report = { seen: now(), generation, revision, migration, job, target, waiting }
     reports.set(familyId, report)
     // A service restart can lose the in-memory job while the installer is still running.
     // Correlate only signed updater states within this release, without logging identities.
@@ -1010,10 +1026,21 @@ export function createAccountService({
 
   function directory(session, target) {
     const rows = machines.roster.all(session.account.id)
+    const { sidebarLayout } = preferenceOverrides(session.account.id)
+    if (sidebarLayout?.machines) {
+      const order = new Map(sidebarLayout.machines.map((id, i) => [id, i]))
+      rows.sort((a, b) => (order.get(a.id) ?? 100) - (order.get(b.id) ?? 100))
+    }
     const updates = Object.fromEntries(rows.map(({ id }) => [id, updateInfo(id, target)]))
     return {
       ...session,
       preferences: readPreferences(session.account.id),
+      ...(sidebarLayout && {
+        sidebarLayout: {
+          ...sidebarLayout,
+          ...(sidebarLayout.machines && { machines: rows.map((row) => row.id) }),
+        },
+      }),
       machines: rows,
       ...(target && { updates }),
       ...(!mailboxes.verified.get(session.account.email) ? { needsEmailVerification: true } : {}),
@@ -1067,6 +1094,28 @@ export function createAccountService({
       }
       return { retired: retired.all.all(account.id).map((row) => row.fingerprint) }
     },
+    'PUT /api/workspace/sidebar'({ request, body }) {
+      const { account, sessionId } = browser(request)
+      if (header(request, 'x-tutti-session') !== sessionId) fail(401, 'unauthorized')
+      const ids = new Set(machines.roster.all(account.id).map((row) => row.id))
+      if (
+        !Object.keys(body).length ||
+        !Object.entries(body).every(([k, v]) =>
+          k === 'projectSort'
+            ? ['manual', 'activity'].includes(v)
+            : k === 'machines' &&
+              Array.isArray(v) &&
+              v.length <= ids.size &&
+              new Set(v).size === v.length &&
+              v.every((id) => ids.has(id)),
+        )
+      )
+        fail(400, 'invalid_sidebar')
+      const next = preferenceOverrides(account.id)
+      next.sidebarLayout = { ...next.sidebarLayout, ...body }
+      preferences.save.run(account.id, JSON.stringify(next))
+      return next.sidebarLayout
+    },
     'PUT /api/workspace/preferences'({ request, body }) {
       const { account, sessionId } = browser(request)
       if (header(request, 'x-tutti-session') !== sessionId) fail(401, 'unauthorized')
@@ -1077,7 +1126,7 @@ export function createAccountService({
         fail(400, 'invalid_preferences')
       const next = { ...preferenceOverrides(account.id), ...body }
       preferences.save.run(account.id, JSON.stringify(next))
-      return { ...preferenceDefaults, ...next }
+      return readPreferences(account.id)
     },
     async 'POST /api/workspace/update-computer'({ request, body }) {
       const { account, sessionId } = browser(request)

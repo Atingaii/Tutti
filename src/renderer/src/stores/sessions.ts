@@ -1247,7 +1247,8 @@ export async function markSessionUnread(sessionId: string, unread: boolean): Pro
   } catch (error) {
     if (optimistic) {
       const current = useSessionsStore.getState().byId[sessionId]
-      if (current && current.attention === target) {
+      // A newer host event may have changed read state on another client.
+      if (current && current.attention === target && current.updatedAt === prev.updatedAt) {
         useSessionsStore.getState().upsert({ ...current, attention: prev.attention })
       }
     }

@@ -132,6 +132,7 @@ export interface RoutineBotBridge {
 }
 
 export interface RoutinesDeps {
+  resourcePressure?(): Promise<boolean>
   userDataPath: string
   file: JsonFile<RoutinesFile>
   threads: ThreadStore | null
@@ -204,6 +205,7 @@ export class RoutinesManager {
         [...this.routines.values()]
           .filter((routine) => !this.deleting.has(routine.id))
           .map((routine) => schedulerRoutine(routine, this.modelOf(routine))),
+      resourcePressure: deps.resourcePressure,
       due: (routineId, at, trigger, count) => this.scheduled(routineId, at, trigger, count),
       accounted: (routineId, at) => this.account(routineId, at),
       limits: (agentId, model) => this.limitsFor(agentId, model),

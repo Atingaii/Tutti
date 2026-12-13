@@ -10,6 +10,16 @@ const sliceSize = 700 * 1024
 const maxBytes = 64 * 1024 * 1024
 const text = new TextEncoder()
 const retry = 'tutti-reconnect'
+let attempts = 0
+let fastRetry
+function retryConnection() {
+  clearTimeout(fastRetry)
+  // The alarm survives MV3 worker suspension. Short retries cover desktop upgrades.
+  void chrome.alarms.create(retry, { delayInMinutes: 0.5 })
+  if (problem !== 'version' && problem !== 'host' && attempts < 3) {
+    fastRetry = setTimeout(connect, [1500, 4000, 10000][attempts++])
+  }
+}
 
 function send(message) {
   if (!port) return
@@ -147,7 +157,11 @@ async function receive(source, frame) {
     }
     problem = undefined
     state = msg.state
-    if (msg.type === 'welcome') void chrome.alarms.clear(retry)
+    if (msg.type === 'welcome') {
+      attempts = 0
+      clearTimeout(fastRetry)
+      void chrome.alarms.clear(retry)
+    }
     for (const id of attached) if (!allowed(id)) void detach(id)
     if (state.controlKind !== 'agent')
       for (const tabId of attached) void chrome.action.setBadgeText({ tabId, text: '' })
@@ -185,7 +199,7 @@ async function start() {
     created.clear()
     for (const id of attached) void detach(id)
     refreshPopup()
-    void chrome.alarms.create(retry, { delayInMinutes: 0.5 })
+    retryConnection()
   }
   conn.onMessage.addListener((frame) => {
     void receive(conn, frame).catch(() => {
@@ -214,15 +228,26 @@ async function start() {
 }
 function connect() {
   if (!port)
-    connecting ??= start().finally(() => {
-      connecting = undefined
-    })
+    connecting ??= start()
+      .catch(() => {
+        problem = 'host'
+        if (port) {
+          port.disconnect()
+          port = state = undefined
+        }
+        refreshPopup()
+        retryConnection()
+      })
+      .finally(() => {
+        connecting = undefined
+      })
   return connecting
 }
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === retry) void connect()
 })
 chrome.runtime.onStartup.addListener(connect)
+chrome.runtime.onSuspendCanceled?.addListener(connect)
 chrome.runtime.onInstalled.addListener(connect)
 chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
   if (attached.has(tabId) && allowed(tabId)) send({ type: 'cdpEvent', tabId, method, params })

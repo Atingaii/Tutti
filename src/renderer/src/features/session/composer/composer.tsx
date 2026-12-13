@@ -115,7 +115,7 @@ import { mentionSurfacesOf } from './mention-surfaces'
 import { OptionMenu } from './control-row'
 import { useModeControl } from './mode-control'
 import { ModeSwitchStrip } from './mode-switch-strip'
-import { isSelect, onCycleKeys } from './options'
+import { isModelConfigSelect, isSelect, onCycleKeys } from './options'
 import { hasMessage } from './drafts'
 import { HistoryHeader } from './history-header'
 import { RewoundHeader } from './rewound-header'
@@ -610,9 +610,7 @@ export function Composer({
     return turn?.reason === 'limit' ? turn.continuesAt : undefined
   })
   const switches = config.filter((o) => o.type === 'boolean')
-  const modelSelects = config.filter(
-    (o): o is SelectOption => o.category === 'model_config' && isSelect(o),
-  )
+  const modelSelects = config.filter(isModelConfigSelect)
   const others = config.filter(
     (o): o is SelectOption =>
       isSelect(o) && o !== mode && o !== model && o !== effort && o.category !== 'model_config',

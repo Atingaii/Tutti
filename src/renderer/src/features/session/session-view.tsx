@@ -61,7 +61,7 @@ import {
 } from '@renderer/stores/projects'
 import { hydrateSessionSummary } from '@renderer/stores/archived-sessions'
 import { hostOfSession, sessionArchived, useSessionsStore } from '@renderer/stores/sessions'
-import { useHostSshState } from '@renderer/stores/ssh-vault'
+import { hostSshOf, useSshVaultStore } from '@renderer/stores/ssh-vault'
 import { prefersReducedMotion } from '@renderer/stores/settings'
 import { focusSession, reloadSession, useThreadsStore } from '@renderer/stores/threads'
 import {
@@ -145,6 +145,9 @@ export function SessionView({
       : undefined
   const [hydratedKey, setHydratedKey] = useState<string | null>(null)
   const hydrationKey = `${paneHostId ?? ''}\0${sessionId}`
+  useEffect(() => {
+    preloadRenderers()
+  }, [])
   useEffect(() => {
     if (summary) return
     let active = true
@@ -260,17 +263,21 @@ function SessionBody({
     }
   }, [workspaceRootsKey])
 
-  const wasRunningRef = useRef(false)
+  const wasRunningRef = useRef<{ sessionId: string; running: boolean }>({
+    sessionId,
+    running: false,
+  })
   useEffect(() => {
     const roots = workspaceRootsKey.split('\0').filter(Boolean)
-    const turnEnded = wasRunningRef.current && !running
-    wasRunningRef.current = running
+    const turnEnded =
+      wasRunningRef.current.sessionId === sessionId && wasRunningRef.current.running && !running
+    wasRunningRef.current = { sessionId, running }
     for (const root of roots) {
       if (running) ensureFiles(root)
       else if (turnEnded) refreshFiles(root)
       else ensureFreshFiles(root)
     }
-  }, [workspaceRootsKey, running])
+  }, [sessionId, workspaceRootsKey, running])
   const fail = useCallback((e: unknown) => setActionError(errorMessage(e)), [])
   // Settings › Agents of the host the agent is on.
   const openAgents = (agentId: AgentId | null) => {
@@ -334,8 +341,9 @@ function SessionBody({
   const unreadableWorktree =
     summary.worktree?.state === 'gone' && isWorktreeUnreadable(summary.worktree)
 
-  const { forwards: hostSshForwards } = useHostSshState(hostId)
-  const hasSessionSshForwards = hostSshForwards.some((item) => item.sessionId === sessionId)
+  const hasSessionSshForwards = useSshVaultStore((s) =>
+    hostSshOf(s, hostId).forwards.some((item) => item.sessionId === sessionId),
+  )
   const hasPendingInterSession =
     !archived && !away && (session?.pendingInterSession?.length ?? 0) > 0
 

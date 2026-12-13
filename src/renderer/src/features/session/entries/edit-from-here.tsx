@@ -126,28 +126,26 @@ export function useEditFrom(
     }
     setAsking({ anchor, facts })
   }
-  const popover = (
-    <Popover open={asking !== null} onOpenChange={(open) => !open && setAsking(null)}>
-      {asking && (
-        <PopoverContent
-          anchor={asking.anchor}
-          side="bottom"
-          align="end"
-          sideOffset={6}
-          className="tutti-pop tutti-edit-pop"
-        >
-          <EditConfirm
-            sessionId={sessionId}
-            facts={asking.facts}
-            onCancel={() => setAsking(null)}
-            onEdit={() => {
-              setAsking(null)
-              void edit(sessionId, entryId)
-            }}
-          />
-        </PopoverContent>
-      )}
+  const popover = asking ? (
+    <Popover open onOpenChange={(open) => !open && setAsking(null)}>
+      <PopoverContent
+        anchor={asking.anchor}
+        side="bottom"
+        align="end"
+        sideOffset={6}
+        className="tutti-pop tutti-edit-pop"
+      >
+        <EditConfirm
+          sessionId={sessionId}
+          facts={asking.facts}
+          onCancel={() => setAsking(null)}
+          onEdit={() => {
+            setAsking(null)
+            void edit(sessionId, entryId)
+          }}
+        />
+      </PopoverContent>
     </Popover>
-  )
+  ) : null
   return { start, open: asking !== null, popover }
 }

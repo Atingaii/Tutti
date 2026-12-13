@@ -356,6 +356,23 @@ export function programFailure(name: string, run: ProgramRun, timeoutMs: number)
 }
 
 const RETRYABLE = new Set(['EPERM', 'EACCES', 'EBUSY'])
+const CACHE_PERMISSION_RE = /\b(?:EACCES|EEXIST|EPERM|ENOTEMPTY)\b/
+const TRANSIENT_NPM_RE =
+  /\b(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|EBUSY|EPIPE|ECONNABORTED|ESOCKETTIMEDOUT|E502|E503|E504|E429)\b|socket hang up|network timeout|\bHTTP\s+(?:429|502|503|504)\b/i
+
+/** Whether an npm install failure looks like a shared-cache permission or collision error. */
+export function isCachePermissionFailure(code: number | null, outputText: string): boolean {
+  return code === 243 || CACHE_PERMISSION_RE.test(outputText)
+}
+
+/**
+ * Whether an npm install failure looks like a transient network or Windows file-lock fault worth a
+ * single bounded retry. Deterministic offline/auth/404 errors return false so they fail fast.
+ */
+export function isTransientNpmFailure(code: number | null, outputText: string): boolean {
+  if (code === 0) return false
+  return TRANSIENT_NPM_RE.test(outputText)
+}
 
 /** Windows may hold a fresh file open for a moment, for a virus scan; npm retries the same way. */
 export async function renameWithRetry(from: string, to: string, platform: Platform): Promise<void> {
@@ -416,13 +433,29 @@ export interface InstallOptions {
  * install directory is either whole or absent.
  */
 export async function installAdapter(options: InstallOptions): Promise<InstalledAdapter> {
-  return installAttempt(options, false)
+  return installAttempt(options, { isolated: false, transientRetried: false })
+}
+
+async function waitAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      resolve()
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 async function installAttempt(
   options: InstallOptions,
-  isolated: boolean,
+  state: { isolated: boolean; transientRetried: boolean },
 ): Promise<InstalledAdapter> {
+  const { isolated, transientRetried } = state
   const { root, agentId, platform } = options
   const agentDir = path.join(root, agentId)
   await mkdir(agentDir, { recursive: true })
@@ -470,6 +503,7 @@ async function installAttempt(
     )
     const args = options.withoutCli ? [...NPM_INSTALL_ARGS, OMIT_CLI_ARG] : NPM_INSTALL_ARGS
     const result = await run(args, options.timeoutMs, true)
+    const recentOutput = result.output.lastLines(40).join('\n')
     // npm can fail on a shared cache owned by another user. Retry once from a clean
     // directory, without changing permissions or forcing writes into the user's cache.
     if (
@@ -478,11 +512,24 @@ async function installAttempt(
       !result.timedOut &&
       !options.signal?.aborted &&
       result.code !== 0 &&
-      (result.code === 243 ||
-        /\b(EACCES|EEXIST|EPERM|ENOTEMPTY)\b/.test(result.output.lastLines(40).join('\n')))
+      isCachePermissionFailure(result.code, recentOutput)
     ) {
       await removeTree(partial)
-      return installAttempt(options, true)
+      return installAttempt(options, { isolated: true, transientRetried })
+    }
+    // Retry once on transient network resets or Windows file locks (e.g. AV scans holding a file).
+    if (
+      !transientRetried &&
+      !result.aborted &&
+      !result.timedOut &&
+      !options.signal?.aborted &&
+      result.code !== 0 &&
+      isTransientNpmFailure(result.code, recentOutput)
+    ) {
+      await removeTree(partial)
+      await waitAbortable(500, options.signal)
+      if (options.signal?.aborted) throw new Error(t('agent.installStopped'))
+      return installAttempt(options, { isolated, transientRetried: true })
     }
     const failure = programFailure('npm', result, options.timeoutMs)
     if (failure) throw new Error(failure)

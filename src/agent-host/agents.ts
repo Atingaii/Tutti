@@ -156,6 +156,7 @@ import {
   readAgentDetails,
   readCliVersion,
 } from './agent-details'
+import { buildAgentHealth } from './agent-health'
 import {
   spawnAgent,
   type AgentRun,
@@ -173,6 +174,12 @@ import {
   type LatestOptions,
   type ProgramLatestOptions,
 } from './agent-updates'
+import {
+  AgentUpdateStageError,
+  formatSdkUpdateFailure,
+  restorePreservedBinary,
+  verifyInstalledClaudeSdk,
+} from './claude-update-recovery'
 import {
   installArchive,
   listArchiveInstalls,
@@ -549,6 +556,8 @@ export interface AgentManagerDeps extends DriverOverrides {
   homeDir?: string
   detect?(def: AgentDefinition, ctx: DetectContext): Promise<Detection>
   install?(options: InstallOptions): Promise<InstalledAdapter>
+  /** Optional verifier for freshly installed Claude Agent SDK entries; tests may inject a stub. */
+  verifyClaudeSdk?(entry: string): Promise<unknown>
   /** Downloads and extracts a binary agent's release archive. */
   installArchive?(options: ArchiveInstallOptions): Promise<InstalledArchive>
   /** Downloads and atomically replaces a single-binary CLI from its official release manifest. */
@@ -1652,15 +1661,22 @@ export class AgentManager {
         : undefined)
     if (!found) return none
     const xdgDataHome = getEnv(env, 'XDG_DATA_HOME', platform)?.trim() || undefined
+    const envHome =
+      getEnv(env, platform === 'win32' ? 'USERPROFILE' : 'HOME', platform)?.trim() || os.homedir()
+    const realHome = platform === 'win32' ? envHome : await realpath(envHome).catch(() => envHome)
+    const homes = realHome !== envHome ? [envHome, realHome] : [envHome]
     const routeOf = (file: string) => {
-      const method = installMethodOf(installs, file, {
-        platform,
-        home: os.homedir(),
-        ...(xdgDataHome ? { xdgDataHome } : {}),
-      })
-      if (!method) return null
-      const global = installs.npm ? globalInstallOf(file, installs.npm, platform) : null
-      return { method, global: global?.manager === method ? global : null }
+      for (const home of homes) {
+        const method = installMethodOf(installs, file, {
+          platform,
+          home,
+          ...(xdgDataHome ? { xdgDataHome } : {}),
+        })
+        if (!method) continue
+        const global = installs.npm ? globalInstallOf(file, installs.npm, platform) : null
+        return { method, global: global?.manager === method ? global : null }
+      }
+      return null
     }
     // codex.js may resolve to a sibling platform package, outside @openai/codex itself.
     const packageRoot =
@@ -2685,7 +2701,7 @@ export class AgentManager {
     diagnostics.event(slot.id, 'install', `${adapter.package}@${version}`)
     try {
       if (!adapter.npm) throw new Error(t('agent.noNpm'))
-      await (this.deps.install ?? installAdapter)({
+      const installed = await (this.deps.install ?? installAdapter)({
         root: this.deps.adaptersDir,
         agentId: harnessId,
         package: adapter.package,
@@ -2700,6 +2716,17 @@ export class AgentManager {
         ...(request.alongside ? { alongside: true } : {}),
         ...(withoutCli ? { withoutCli: true } : {}),
       })
+      if (
+        h.def.protocol === 'claude-sdk' &&
+        (!this.deps.install || this.deps.verifyClaudeSdk !== undefined)
+      ) {
+        await verifyInstalledClaudeSdk({
+          installed,
+          packageName: adapter.package,
+          fallbackVersion: (adapter.current ?? adapter.fallback)?.version ?? null,
+          ...(this.deps.verifyClaudeSdk ? { load: this.deps.verifyClaudeSdk } : {}),
+        })
+      }
       diagnostics.event(slot.id, 'installed', `${version} in ${Date.now() - started} ms`)
       h.adapterNote = null
       await this.detect(h)
@@ -2952,10 +2979,13 @@ export class AgentManager {
       await Promise.all(agents.map((slot) => this.stopProcess(slot)))
       // A process its stop gave up may still run from the install, which must not go under it.
       if (givenUp()) throw stillRunning()
-      // The install a start runs goes, and the same version comes back.
+      // Install the fresh copy alongside first so a failed or cancelled reinstall keeps the
+      // previously working package intact on disk.
       const detected = h.detection?.state === 'available' ? h.detection.adapter : null
-      const removed = detected?.current ?? null
-      if (removed) await removeInstall(removed.dir)
+      const previous = detected?.current ?? null
+      const failedBefore = h.failed
+      const targetVersion = failedBefore?.version ?? previous?.version ?? detected?.version
+      h.failed = null
       h.cleanedDir = null
       for (const slot of agents) {
         slot.failures = []
@@ -2964,6 +2994,7 @@ export class AgentManager {
       }
       await this.detect(h)
       if (h.detection?.state !== 'available') {
+        if (failedBefore) h.failed = failedBefore
         throw new HostError(
           'agent_unavailable',
           h.detection?.detail ?? t('agent.cannotInstall', { agent: h.def.name }),
@@ -2971,18 +3002,36 @@ export class AgentManager {
       }
       try {
         await this.installPackage(home, {
-          version: removed?.version ?? detected?.version,
+          version: targetVersion,
           alongside: true,
+          fallback: false,
         })
+        const after = h.detection?.state === 'available' ? h.detection.adapter?.current : null
+        if (previous && after && previous.dir !== after.dir) {
+          await removeInstall(previous.dir).catch(() => {})
+          await this.detect(h)
+        }
         home.state = 'available'
       } catch (error) {
+        await this.detect(h)
         if (error instanceof InstallCancelled) {
+          if (failedBefore) h.failed = failedBefore
           home.state = h.detection?.state ?? 'available'
           home.detail = null
           return
         }
+        const message = (error as Error).message
+        const stillRunnable =
+          h.detection?.state === 'available' &&
+          !!(h.detection.adapter?.current ?? h.detection.adapter?.fallback)
+        if (stillRunnable) {
+          if (failedBefore) h.failed = failedBefore
+          home.state = h.detection?.state ?? 'available'
+          home.detail = null
+          throw new HostError('agent_error', message, { agentId })
+        }
         home.state = 'failed'
-        home.detail = (error as Error).message
+        home.detail = message
         throw new HostError('agent_unavailable', home.detail, { agentId, state: 'failed' })
       } finally {
         this.emit(home)
@@ -3963,12 +4012,27 @@ export class AgentManager {
     if (!update) throw invalidParams(t('agent.update.none', { agent: h.def.name }))
     this.assertNoInstall(h)
     const command = this.packageUpdateCommand(h, update)
+    const stage: AgentTask['stage'] = launch.library ? 'sdk' : 'adapter'
+    const fallbackVersion =
+      h.detection?.state === 'available'
+        ? ((h.detection.adapter?.current ?? h.detection.adapter?.fallback)?.version ?? null)
+        : null
     await this.runTask(
       h,
       'update',
       command,
       (signal, onOutput) => this.installUpdate(h, update, signal, onOutput),
-      (message) => t('agent.updateFailed', { agent: h.def.name, message }),
+      (message) =>
+        launch.library
+          ? formatSdkUpdateFailure({
+              agentName: h.def.name,
+              packageName: launch.package,
+              fallbackVersion,
+              message,
+            })
+          : t('agent.updateFailed', { agent: h.def.name, message }),
+      null,
+      stage,
     )
   }
 
@@ -3988,6 +4052,11 @@ export class AgentManager {
       await this.detect(h)
     }
     if (await this.hasInstall(h, target.version)) return chosen()
+    const isSdk = h.def.launch.kind === 'package' && h.def.launch.library === true
+    const fallbackVersion =
+      h.detection?.state === 'available'
+        ? ((h.detection.adapter?.current ?? h.detection.adapter?.fallback)?.version ?? null)
+        : null
     await this.runTask(
       h,
       'update',
@@ -3996,7 +4065,17 @@ export class AgentManager {
         await this.installTarget(h, target, signal, onOutput)
         await chosen()
       },
-      (message) => t('agent.updateFailed', { agent, message }),
+      (message) =>
+        isSdk && h.def.launch.kind === 'package'
+          ? formatSdkUpdateFailure({
+              agentName: agent,
+              packageName: h.def.launch.package,
+              fallbackVersion,
+              message,
+            })
+          : t('agent.updateFailed', { agent, message }),
+      null,
+      isSdk ? 'sdk' : 'adapter',
     )
   }
 
@@ -4056,7 +4135,7 @@ export class AgentManager {
           )
         }
         diagnostics.event(harnessId, 'update', `${launch.package}@${target.version}`)
-        await (this.deps.install ?? installAdapter)({
+        const installed = await (this.deps.install ?? installAdapter)({
           root: this.deps.adaptersDir,
           agentId: harnessId,
           package: launch.package,
@@ -4071,6 +4150,17 @@ export class AgentManager {
           alongside: true,
           ...(h.def.cli ? { withoutCli: true } : {}),
         })
+        if (
+          h.def.protocol === 'claude-sdk' &&
+          (!this.deps.install || this.deps.verifyClaudeSdk !== undefined)
+        ) {
+          await verifyInstalledClaudeSdk({
+            installed,
+            packageName: launch.package,
+            fallbackVersion: (adapter.current ?? adapter.fallback)?.version ?? null,
+            ...(this.deps.verifyClaudeSdk ? { load: this.deps.verifyClaudeSdk } : {}),
+          })
+        }
         break
       }
       case 'archive': {
@@ -4180,6 +4270,17 @@ export class AgentManager {
       alongside: true,
       ...(h.def.cli ? { withoutCli: true } : {}),
     })
+    if (
+      h.def.protocol === 'claude-sdk' &&
+      (!this.deps.install || this.deps.verifyClaudeSdk !== undefined)
+    ) {
+      await verifyInstalledClaudeSdk({
+        installed,
+        packageName: launch.package,
+        fallbackVersion: (adapter.current ?? adapter.fallback)?.version ?? null,
+        ...(this.deps.verifyClaudeSdk ? { load: this.deps.verifyClaudeSdk } : {}),
+      })
+    }
     diagnostics.event(harnessId, 'updated', `${installed.version} in ${Date.now() - started} ms`)
     await this.detect(h)
     h.skipped = null
@@ -4210,7 +4311,7 @@ export class AgentManager {
     this.assertNoInstall(h)
     const { platform, diagnostics } = this.deps
     const timeoutMs = this.timings.installMs
-    const verify = async (): Promise<void> => {
+    const verify = async (): Promise<string> => {
       await this.refreshHarnesses([h], true)
       const program = this.userProgram(h)
       if (
@@ -4218,15 +4319,28 @@ export class AgentManager {
         h.detection?.cli?.problem ||
         !versionAtLeast(program.version, target)
       ) {
+        const cliVar = h.detection?.cli?.variable
+        const binaryOverride = this.deps.settings().agents[h.def.id]?.binaryPath
+        const source = cliVar ?? (binaryOverride ? 'Settings' : null)
+        const command = h.def.cli?.command ?? programOf(h.def)?.command ?? h.def.name
         throw new Error(
-          t('agent.update.notApplied', {
-            target,
-            path: program?.path ?? h.def.name,
-            version: program?.version ?? '?',
-          }),
+          source
+            ? t('agent.update.notAppliedHint', {
+                target,
+                path: program?.path ?? h.def.name,
+                version: program?.version ?? '?',
+                command,
+                source,
+              })
+            : t('agent.update.notApplied', {
+                target,
+                path: program?.path ?? h.def.name,
+                version: program?.version ?? '?',
+              }),
         )
       }
       h.cliSkipped = null
+      return program.version
     }
     if (plan.manifest) {
       const { spec, targetPath } = plan.manifest
@@ -4249,8 +4363,9 @@ export class AgentManager {
           })
           await verify()
         },
-        (message) => t('agent.updateFailed', { agent: h.def.name, message }),
+        (message) => t('agent.update.cliFailed', { agent: h.def.name, message }),
         h.cliMethod,
+        'cli',
       )
       return
     }
@@ -4273,27 +4388,68 @@ export class AgentManager {
             if (before.dev !== saved.dev || before.ino !== saved.ino) throw error
           }
         }
-        const result = await (this.deps.runProgram ?? runProgram)({
-          program: run.program,
-          args: run.args,
-          cwd: os.homedir(),
-          env: this.deps.env.agentEnv(),
-          platform,
-          timeoutMs,
-          signal,
-          onOutput,
-        })
-        const name = path.basename(run.program).replace(/\.(?:cmd|exe)$/i, '')
-        const failure = programFailure(name, result, timeoutMs)
-        if (failure) throw new Error(failure)
-        await verify()
+        let updatedCliVersion: string
+        try {
+          const result = await (this.deps.runProgram ?? runProgram)({
+            program: run.program,
+            args: run.args,
+            cwd: os.homedir(),
+            env: this.deps.env.agentEnv(),
+            platform,
+            timeoutMs,
+            signal,
+            onOutput,
+          })
+          const name = path.basename(run.program).replace(/\.(?:cmd|exe)$/i, '')
+          const failure = programFailure(name, result, timeoutMs)
+          if (failure) throw new Error(failure)
+          updatedCliVersion = await verify()
+        } catch (cliError) {
+          const restored = plan.preserveEntry
+            ? await restorePreservedBinary(plan.preserveEntry)
+            : false
+          if (restored) {
+            await this.refreshHarnesses([h], true).catch(() => {})
+            throw new AgentUpdateStageError(
+              t('agent.update.cliRestored', {
+                agent: h.def.name,
+                message: (cliError as Error).message,
+              }),
+              { stage: 'cli', cause: cliError },
+            )
+          }
+          throw cliError
+        }
         const update = this.updateOf(h)
         if (update && h.def.cli && !this.stopped && !this.targeted(h)) {
-          await this.installUpdate(h, update, signal, onOutput)
+          const fallbackVersion =
+            h.detection?.state === 'available'
+              ? ((h.detection.adapter?.current ?? h.detection.adapter?.fallback)?.version ?? null)
+              : null
+          const sdkCommand = this.packageUpdateCommand(h, update)
+          try {
+            await this.installUpdate(h, update, signal, onOutput)
+          } catch (sdkError) {
+            const pkgName = h.def.launch.kind === 'package' ? h.def.launch.package : h.def.name
+            const message = formatSdkUpdateFailure({
+              agentName: h.def.name,
+              packageName: pkgName,
+              fallbackVersion,
+              cliUpdatedTo: updatedCliVersion,
+              message: (sdkError as Error).message,
+            })
+            throw new AgentUpdateStageError(message, {
+              stage: h.def.launch.kind === 'package' && h.def.launch.library ? 'sdk' : 'adapter',
+              command: sdkCommand || plan.command,
+              method: null,
+              cause: sdkError,
+            })
+          }
         }
       },
-      (message) => t('agent.updateFailed', { agent: h.def.name, message }),
+      (message) => t('agent.update.cliFailed', { agent: h.def.name, message }),
       h.cliMethod ?? 'script',
+      'cli',
     )
     // An SDK target that waited for a newer CLI may run on this one.
     if (this.targeted(h)) void this.autoUpdate(h)
@@ -4852,12 +5008,20 @@ export class AgentManager {
     work: (signal: AbortSignal, onOutput: (text: string) => void) => Promise<void>,
     failure: (message: string) => string,
     method: AgentTask['method'] = null,
+    stage?: AgentTask['stage'],
   ): Promise<void> {
     // Nothing installs once the quit has begun, as though cancelled at once.
     if (this.stopped) return
     const abort = new AbortController()
     h.taskOutput.clear()
-    h.task = { kind, state: 'running', command, method, error: null }
+    h.task = {
+      kind,
+      state: 'running',
+      command,
+      method,
+      ...(stage ? { stage } : {}),
+      error: null,
+    }
     h.taskAbort = abort
     this.emit(this.home(h))
     const run = (async () => {
@@ -4869,9 +5033,20 @@ export class AgentManager {
           h.task = null
           return
         }
-        const message = failure((error as Error).message)
+        const staged = error instanceof AgentUpdateStageError ? error : null
+        const message = staged ? staged.message : failure((error as Error).message)
+        const failedStage = staged?.stage ?? stage
+        const failedCommand = staged?.command ?? command
+        const failedMethod = staged && staged.method !== undefined ? staged.method : method
         this.deps.diagnostics.event(h.def.id, `${kind} failed`, message)
-        h.task = { kind, state: 'failed', command, method, error: message }
+        h.task = {
+          kind,
+          state: 'failed',
+          command: failedCommand,
+          method: failedMethod,
+          ...(failedStage ? { stage: failedStage } : {}),
+          error: message,
+        }
         throw new HostError('agent_error', message, { agentId: h.def.id })
       } finally {
         h.taskAbort = null
@@ -8515,18 +8690,40 @@ export class AgentManager {
     const adapter = slot.h.detection?.state === 'available' ? slot.h.detection.adapter : null
     // The install in use, as for diagnostics: the one a start picks, or the fallback until then.
     const inUse = adapter?.current?.dir ?? adapter?.fallback?.dir
-    return readAgentDetails(harnessId, {
-      getEnv: (name) => this.deps.env.get(name, agentId),
-      chosen: this.chosenFolder(slot),
-      home: os.homedir(),
+    const env = this.startEnv(slot)
+    const packageEntry =
+      adapter?.current?.entry ??
+      (launch.kind === 'package' && launch.library
+        ? (adapter?.fallback?.spec.command ?? null)
+        : null)
+    const [base, claudeSettings] = await Promise.all([
+      readAgentDetails(harnessId, {
+        getEnv: (name) => this.deps.env.get(name, agentId),
+        chosen: this.chosenFolder(slot),
+        home: os.homedir(),
+        platform: this.deps.platform,
+        adapterDir:
+          launch.kind === 'package'
+            ? (inUse ??
+              (adapter ? path.join(this.deps.adaptersDir, harnessId, adapter.version) : null))
+            : null,
+        log: (level, message) => this.deps.diagnostics.log(level, message),
+      }),
+      harnessId === 'claude-code'
+        ? this.readClaudeUserSettings(slot, env).catch(() => ({}))
+        : Promise.resolve(null),
+    ])
+    const health = await buildAgentHealth({
+      status: this.status(agentId),
+      env,
       platform: this.deps.platform,
-      adapterDir:
-        launch.kind === 'package'
-          ? (inUse ??
-            (adapter ? path.join(this.deps.adaptersDir, harnessId, adapter.version) : null))
-          : null,
-      log: (level, message) => this.deps.diagnostics.log(level, message),
+      settings: this.deps.settings(),
+      node: this.deps.env.nodeProbe(),
+      packageEntry,
+      binaryVersionFailure: slot.h.binaryVersionFailure,
+      claudeSettings,
     })
+    return { ...base, health }
   }
 
   mcpDiscoveryAgents(): { id: AgentId; harness: HarnessId; folder: string | null }[] {

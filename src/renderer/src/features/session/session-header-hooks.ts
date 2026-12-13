@@ -33,7 +33,9 @@ import { hostOfSession, sessionArchived, useSessionsStore } from '@renderer/stor
 import { useThreadsStore } from '@renderer/stores/threads'
 import {
   branchSwitchBlockReason,
-  fetchSessionBranches,
+  fetchSessionBranchesCached,
+  getCachedSessionBranches,
+  setCachedSessionBranches,
   supportsNativeBranches,
   type BranchSwitchBlockReason,
 } from './branch-navigator-model'
@@ -94,22 +96,35 @@ const EMPTY_SCRIPTS: ProjectScript[] = []
 export function useSessionWorkspaceModel(
   summary: SessionSummary,
   session: SessionView | undefined,
+  enabled = true,
 ): SessionWorkspaceModel | null {
   const hostId = hostOfSession(summary)
-  const agentStatus = useAgentsStore((s) => agentsOn(s, hostId).byId[summary.agentId])
-  const ownerProject = useProjectsStore(
-    (s) =>
-      findProjectForSession(s.projects, summary) ??
-      findProjectForRepoPath(s.projects, summary.projectOwner ?? summary.projectPath),
+  const agentStatus = useAgentsStore((s) =>
+    enabled ? agentsOn(s, hostId).byId[summary.agentId] : undefined,
   )
-  const sessionIsArchived = useSessionsStore((s) => sessionArchived(s.byId, summary.id))
-  const projectIsArchived = useProjectsStore((s) => isSessionInArchivedProject(summary, s.projects))
-  const terminalAllowed = useTerminalAllowed(summary.projectPath)
-  const readOnly = isReadOnlyConfig(session?.config)
-  const agentLabel = agentName(summary.agentId, hostId)
+  const ownerProject = useProjectsStore((s) =>
+    enabled
+      ? (findProjectForSession(s.projects, summary) ??
+        findProjectForRepoPath(s.projects, summary.projectOwner ?? summary.projectPath))
+      : undefined,
+  )
+  const sessionIsArchived = useSessionsStore((s) =>
+    enabled ? sessionArchived(s.byId, summary.id) : false,
+  )
+  const projectIsArchived = useProjectsStore((s) =>
+    enabled ? isSessionInArchivedProject(summary, s.projects) : false,
+  )
+  const terminalAllowed = useTerminalAllowed(enabled ? summary.projectPath : null)
+  const readOnly = enabled && isReadOnlyConfig(session?.config)
+  const agentLabel = enabled ? agentName(summary.agentId, hostId) : ''
 
   return useMemo(() => {
-    if (summary.scratch || summary.origin === 'subagent' || summary.origin === 'bot_main') {
+    if (
+      !enabled ||
+      summary.scratch ||
+      summary.origin === 'subagent' ||
+      summary.origin === 'bot_main'
+    ) {
       return null
     }
     const botWork = isBotWorkSession(summary)
@@ -195,6 +210,7 @@ export function useSessionWorkspaceModel(
       agentLabel,
     }
   }, [
+    enabled,
     summary,
     agentStatus,
     ownerProject,
@@ -235,13 +251,13 @@ export function useBranchNavigatorState(
   const status = session?.status ?? summary.status
   // 仅随会话、ACP 绑定与状态跃迁刷新分支计数，不再跟随流式心跳的 summary.updatedAt 反复请求 IPC。
   const refreshKey = `${summary.id}:${acpSessionId ?? ''}:${status}`
+  const warm = supported ? getCachedSessionBranches(summary.id, refreshKey) : null
 
   // Keep the header chip count fresh as turns complete, without polling while idle.
   useEffect(() => {
-    if (!supported) return
-    if (status === 'starting') return
+    if (!supported || status === 'starting' || warm !== null) return
     let cancelled = false
-    void fetchSessionBranches(summary)
+    void fetchSessionBranchesCached(summary, refreshKey)
       .then((data) => {
         if (!cancelled) setCached({ sessionId: summary.id, data })
       })
@@ -252,12 +268,15 @@ export function useBranchNavigatorState(
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `refreshKey` tracks the relevant session changes
-  }, [supported, refreshKey])
+  }, [supported, refreshKey, warm])
 
-  const data = cached?.sessionId === summary.id ? cached.data : null
+  const data = warm ?? (cached?.sessionId === summary.id ? cached.data : null)
   const setData = useCallback(
-    (next: SessionBranchesResult) => setCached({ sessionId: summary.id, data: next }),
-    [summary.id],
+    (next: SessionBranchesResult) => {
+      setCachedSessionBranches(summary.id, refreshKey, next)
+      setCached({ sessionId: summary.id, data: next })
+    },
+    [summary.id, refreshKey],
   )
   return useMemo(
     () => ({

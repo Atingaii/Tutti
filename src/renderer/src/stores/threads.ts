@@ -28,6 +28,11 @@ import {
 import { errorMessage, host, sessionHost } from '@renderer/lib/host'
 import { useWebHostStore } from '@renderer/stores/web-host'
 import { invalidateFilePreviewCache } from '@renderer/features/files/file-hover-cache'
+import {
+  forgetSessionBranches,
+  invalidateSessionBranches,
+} from '@renderer/features/session/branch-navigator-model'
+import { clearSessionTurnStepsExpanded } from '@renderer/features/session/entries/turn-steps-model'
 import { invalidateMediaForSession } from '@renderer/features/session/media/grants'
 import { forgetOutline, invalidateOutlines } from '@renderer/features/session/outline/outline-cache'
 import { forgetReadingPosition } from '@renderer/features/session/reading-position'
@@ -85,15 +90,21 @@ export const useThreadsStore = create<ThreadsStore>()(() => ({ replicas: {} }))
 /** 最近查看并保持观察的会话数：桌面端提升至 8 以覆盖多并发切换，并额外豁免运行中会话（硬上限 12）。 */
 const KEEP_WATCHED_DESKTOP = 8
 const MAX_KEEP_WATCHED_DESKTOP = 12
-const KEEP_WATCHED_WEB = 1
+const KEEP_WATCHED_WEB = 3
 /** 非置顶且非运行中的后台缓存会话若已向上加载过多历史页，超出该条目数时主动释放以控制渲染端内存。 */
-const MAX_BACKGROUND_REPLICA_ENTRIES = 280
-const isWebClient = (): boolean =>
-  typeof window !== 'undefined' &&
-  (window as { kettu?: { client?: string } }).kettu?.client === 'web'
+const MAX_BACKGROUND_REPLICA_ENTRIES_DESKTOP = 280
+const MAX_BACKGROUND_REPLICA_ENTRIES_WEB = 160
+const isWebClient = (): boolean => {
+  if (typeof window === 'undefined') return false
+  const win = window as { tutti?: { client?: string }; kettu?: { client?: string } }
+  return (win.tutti?.client ?? win.kettu?.client) === 'web'
+}
 const keepWatchedLimit = (): number => (isWebClient() ? KEEP_WATCHED_WEB : KEEP_WATCHED_DESKTOP)
+const maxBackgroundEntries = (): number =>
+  isWebClient() ? MAX_BACKGROUND_REPLICA_ENTRIES_WEB : MAX_BACKGROUND_REPLICA_ENTRIES_DESKTOP
 
 const watched: string[] = [] // most recent last
+const watchedOnHost = new Set<string>()
 // The sessions the split shows, folded panes included; they stay watched however many there are.
 let pinned: string[] = []
 // Until the layout reports its sessions, every replica counts as shown.
@@ -197,8 +208,16 @@ function sweepWritingStalls(now = performance.now()): void {
 }
 
 subscribePageVisibility((hidden) => {
-  if (hidden) clearWritingStallTimer()
-  else sweepWritingStalls()
+  if (hidden) {
+    clearWritingStallTimer()
+    if (backgroundTimer !== null) {
+      clearBackgroundTimer()
+      if (queue.length > 0 || resync.size > 0) scheduleFrameFlush()
+    }
+  } else {
+    if (queue.length > 0 || resync.size > 0) flushFrame()
+    sweepWritingStalls()
+  }
 })
 
 type UserEntry = Extract<ThreadEntry, { kind: 'user' }>
@@ -768,27 +787,24 @@ function dropUnwatched(): void {
   const web = isWebClient()
   const replicas = useThreadsStore.getState().replicas
   const limit = keepWatchedLimit()
+  const entryCap = maxBackgroundEntries()
   const recent = watched.filter((sessionId) => !pinned.includes(sessionId))
   const dropped = new Set<string>()
 
-  if (web) {
-    for (const id of recent.slice(0, Math.max(0, recent.length - limit))) dropped.add(id)
-  } else {
-    const mostRecent = recent.at(-1)
-    // 先释放已经切走（非最新一条）且加载了大量历史页的静止长会话，防止后台多长会话堆内存暴涨。
-    for (const id of recent) {
-      if (id === mostRecent) continue
-      const replica = replicas[id]
-      if (
-        replica?.state &&
-        !isActiveReplica(replica) &&
-        replica.state.order.length > MAX_BACKGROUND_REPLICA_ENTRIES
-      ) {
-        dropped.add(id)
-      }
+  const mostRecent = recent.at(-1)
+  // 先释放已经切走（非最新一条）且加载了大量历史页的静止长会话，防止后台多长会话堆内存暴涨。
+  for (const id of recent) {
+    if (id === mostRecent) continue
+    const replica = replicas[id]
+    if (replica?.state && !isActiveReplica(replica) && replica.state.order.length > entryCap) {
+      dropped.add(id)
     }
+  }
 
-    const remaining = recent.filter((id) => !dropped.has(id))
+  const remaining = recent.filter((id) => !dropped.has(id))
+  if (web) {
+    for (const id of remaining.slice(0, Math.max(0, remaining.length - limit))) dropped.add(id)
+  } else {
     let excess = remaining.length - limit
     if (excess > 0) {
       // 优先按 LRU 淘汰非运行中的静止会话。
@@ -814,6 +830,7 @@ function dropUnwatched(): void {
     const sessionId = watched[i]!
     if (!dropped.has(sessionId)) continue
     watched.splice(i, 1)
+    watchedOnHost.delete(sessionId)
     void host('sessions.unwatch', { sessionId }).catch(() => {})
     clearSessionBuffers(sessionId)
   }
@@ -830,6 +847,16 @@ function dropUnwatched(): void {
   })
 }
 
+function ensureWatchedOnHost(sessionId: string): Promise<void> {
+  if (watchedOnHost.has(sessionId)) return Promise.resolve()
+  watchedOnHost.add(sessionId)
+  return host('sessions.watch', { sessionId })
+    .then(() => {})
+    .catch(() => {
+      watchedOnHost.delete(sessionId)
+    })
+}
+
 /** Shows a session: watches it, loads its replica if needed, and keeps a few recent ones live. */
 export function focusSession(sessionId: string): Promise<void> {
   const at = watched.indexOf(sessionId)
@@ -843,12 +870,12 @@ export function focusSession(sessionId: string): Promise<void> {
       clearBackgroundTimer()
       scheduleFrameFlush()
     }
-    void host('sessions.watch', { sessionId }).catch(() => {})
+    void ensureWatchedOnHost(sessionId)
     return Promise.resolve()
   }
   if (!replica) setReplica(sessionId, { ...EMPTY, status: 'loading' })
   // Asked together: the host takes them in order, so it watches before it reads the snapshot.
-  const watching = host('sessions.watch', { sessionId }).catch(() => {})
+  const watching = ensureWatchedOnHost(sessionId)
   return Promise.all([watching, fetchSnapshot(sessionId, 'sessions.open')]).then(() => {})
 }
 
@@ -858,22 +885,25 @@ export function focusSession(sessionId: string): Promise<void> {
  */
 export function rewatchAll(only?: (sessionId: string) => boolean): void {
   invalidateOutlines(only)
+  invalidateSessionBranches(only)
   for (const sessionId of watched) {
     if (only && !only(sessionId)) continue
+    watchedOnHost.delete(sessionId)
     forgetOutline(sessionId)
-    void host('sessions.watch', { sessionId })
-      .catch(() => {})
-      .then(() => fetchSnapshot(sessionId, 'sessions.snapshot'))
+    void ensureWatchedOnHost(sessionId).then(() => fetchSnapshot(sessionId, 'sessions.snapshot'))
   }
 }
 
 export function forgetSession(sessionId: string): void {
   const at = watched.indexOf(sessionId)
   if (at >= 0) watched.splice(at, 1)
+  watchedOnHost.delete(sessionId)
   clearSessionBuffers(sessionId)
   suggestionHolds.delete(sessionId)
   forgetOutline(sessionId)
   forgetReadingPosition(sessionId)
+  forgetSessionBranches(sessionId)
+  clearSessionTurnStepsExpanded(sessionId)
   useThreadsStore.setState((s) => {
     if (!(sessionId in s.replicas)) return s
     const replicas = { ...s.replicas }

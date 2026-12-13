@@ -468,18 +468,38 @@ export function markdownHeight(markdown: string): number {
   return Math.max(LINE_PX, height + BLOCK_GAP_PX * Math.max(0, blocks - 1))
 }
 
+const EMPTY_PATHS: readonly string[] = []
+const toolDiffPaths = new WeakMap<ThreadEntry, readonly string[]>()
+
+function diffPathsOfTool(entry: ThreadEntry): readonly string[] {
+  let cached = toolDiffPaths.get(entry)
+  if (cached !== undefined) return cached
+  if (entry.kind !== 'tool') {
+    toolDiffPaths.set(entry, EMPTY_PATHS)
+    return EMPTY_PATHS
+  }
+  const found: string[] = []
+  for (const content of toolContentItems(entry)) {
+    const path = diffPathOf(content)
+    if (path !== null) found.push(path)
+  }
+  cached = found.length > 0 ? found : EMPTY_PATHS
+  toolDiffPaths.set(entry, cached)
+  return cached
+}
+
 /** The changed files a reply's changes card lists. */
 function changedFiles(toolIds: string[], byId: Record<string, ThreadEntry>): number {
-  const paths = new Set<string>()
+  let paths: Set<string> | null = null
   for (const id of toolIds) {
     const entry = byId[id]
     if (entry?.kind !== 'tool') continue
-    for (const content of toolContentItems(entry)) {
-      const path = diffPathOf(content)
-      if (path !== null) paths.add(path)
-    }
+    const entryPaths = diffPathsOfTool(entry)
+    if (entryPaths.length === 0) continue
+    paths ??= new Set<string>()
+    for (const path of entryPaths) paths.add(path)
   }
-  return paths.size
+  return paths ? paths.size : 0
 }
 
 // By entry, which a change replaces, so the thread's renders scan each message once.

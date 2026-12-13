@@ -25,6 +25,7 @@ import {
   type HostLoad,
   type HostPowerLoad,
 } from '@shared/host-load'
+import { runningByHostCounts, useSessionsStore } from '@renderer/stores/sessions'
 import type { HostStatus } from '@shared/remote/hosts'
 import { Icon } from '@renderer/components/affect/app-shell'
 import type { LimitLevel } from '@renderer/lib/plan-limit'
@@ -383,6 +384,7 @@ export function HostLoadGroup({ host }: { host: HostStatus }) {
   useLoadWatch(host.id, online)
   const live = useLiveLoad(host.id)
   const unsupported = useLoadUnsupported(host.id)
+  const running = useSessionsStore((s) => runningByHostCounts(s.byId).get(host.id) ?? 0)
   if (!online) return null
   const label = t('hosts.load.group')
   if (unsupported) {
@@ -395,6 +397,15 @@ export function HostLoadGroup({ host }: { host: HostStatus }) {
   }
   const battery = live?.load.battery
   const power = live?.load.power
+  const samples = live?.recent.slice(-6) ?? []
+  const warning =
+    live?.load.memory.state === 'critical'
+      ? 'memoryWarning'
+      : live?.load.disk && live.load.disk.free < 512 * 1024 * 1024
+        ? 'diskWarning'
+        : samples.length === 6 && samples.every((p) => p.cpu >= 95)
+          ? 'cpuWarning'
+          : null
   return (
     <section aria-label={label} className="k-group">
       <GroupLabel
@@ -413,6 +424,15 @@ export function HostLoadGroup({ host }: { host: HostStatus }) {
           ),
         }}
       />
+      {warning && <Notice variant="info" title={t(`hosts.load.${warning}`)} />}
+      {live && (
+        <div className="text-xs text-muted-foreground">
+          {t('hosts.load.runningTasks', { n: running })}
+          {live.responseMs !== undefined && (
+            <> · {t('hosts.load.responseTime', { ms: live.responseMs })}</>
+          )}
+        </div>
+      )}
       {live ? (
         <Tiles live={live} />
       ) : (

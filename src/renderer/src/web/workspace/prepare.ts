@@ -7,9 +7,10 @@ import { WorkspaceSession } from './session'
 export { webBase }
 
 export async function prepareWorkspace(snapshot: WorkspaceSnapshot, localeReady: Promise<void>) {
-  await loadPlatformPrimitives()
   const session = new WorkspaceSession(snapshot, webBase.client)
+  // Presence only needs HTTP requests, so overlap it with loading crypto primitives.
   const online = session.onlineMachines(snapshot.machines)
+  await loadPlatformPrimitives()
   const device = session.deviceKey()
   // Either request may fail before React mounts. Keep the original promises so the workbench
   // still handles expired sessions, key conflicts and retries through its usual paths.

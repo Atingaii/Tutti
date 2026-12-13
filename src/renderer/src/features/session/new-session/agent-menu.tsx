@@ -62,6 +62,7 @@ import {
   splitChoiceName,
 } from '@renderer/features/session/composer/model-list'
 import { ModelMark } from '@renderer/features/session/composer/model-mark'
+import { isModelConfigSelect, isSelect } from '@renderer/features/session/composer/options'
 import { SwitchRows } from '@renderer/features/session/composer/switch-rows'
 import { harnessProblem, shortLabel } from '@renderer/features/agents/harness-problem'
 import { FixButton } from '@renderer/features/agents/fix-button'
@@ -119,9 +120,6 @@ import { limitsOf } from './agent-tag'
 import { readFirstOptions, refreshOnMenu, retryPrepare, setOption } from './prepared'
 import { useStartConfig } from './use-start-config'
 import { Glyph } from '@renderer/features/shell/glyph'
-
-const isSelect = (o: ConfigOption | undefined): o is SelectOption =>
-  !!o && o.type === 'select' && !!o.choices?.length
 
 /**
  * The composer's agent-and-model button and its menu: the agents on a rail, the shown agent's
@@ -975,8 +973,7 @@ function Pane({
     !isSelect(effort) &&
     agentSupportsEffort,
   )
-  const modelSelects =
-    config?.filter((o): o is SelectOption => o.category === 'model_config' && isSelect(o)) ?? []
+  const modelSelects = config?.filter(isModelConfigSelect) ?? []
   const switches = config?.filter((o) => o.type === 'boolean') ?? []
 
   const install = (

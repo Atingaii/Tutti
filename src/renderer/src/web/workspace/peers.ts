@@ -2,7 +2,7 @@ import type { HostEvent } from '@shared/agent-host'
 import { isOtherHostMethod, type HostSessionChange } from '@shared/host-sessions'
 import type { TuttiApi } from '@shared/ipc'
 import { deviceId } from '@shared/remote/device'
-import type { HostsStatus, HostStatus } from '@shared/remote/hosts'
+import type { HostsStatus, HostStatus, RelayProblem } from '@shared/remote/hosts'
 import { hello, HostLink, retryDelay, type Dial } from '@shared/remote/link'
 import type { KeyPair } from '@shared/remote/noise'
 import { BACKGROUND_PACE_MS, type Hello } from '@shared/remote/protocol'
@@ -11,7 +11,12 @@ import { dialRelay } from '@shared/remote/relay-device'
 import { webSocketTransport } from '@shared/remote/websocket-transport'
 import { TUTTI_ORIGIN, workspaceRelayAddress } from '@shared/remote/workspace'
 import type { TerminalEvent } from '@shared/terminal-host'
-import { computerLabels, type WorkspaceMachine, type WorkspaceSnapshot } from './api'
+import {
+  WorkspaceError,
+  computerLabels,
+  type WorkspaceMachine,
+  type WorkspaceSnapshot,
+} from './api'
 import type { WorkspaceSession } from './session'
 
 const ROSTER_GRACE_MS = 12_000
@@ -23,7 +28,7 @@ export function workspaceDial(
   machine: WorkspaceMachine,
   lifetime: AbortSignal,
   welcomed: () => boolean,
-  onRelayResult?: (unreachable: boolean) => void,
+  onRelayResult?: (reason?: RelayProblem) => void,
 ): Dial {
   const origin = window.tutti?.workspaceRequest ? TUTTI_ORIGIN : location.origin
   let firstJoin: number | undefined
@@ -48,7 +53,13 @@ export function workspaceDial(
       }
     }
     signal.throwIfAborted()
-    const token = await session.relayToken()
+    const token = await session.relayToken().catch((error: unknown) => {
+      if (!signal.aborted)
+        onRelayResult?.(
+          error instanceof WorkspaceError && error.status === 401 ? 'signed_out' : 'unreachable',
+        )
+      throw error
+    })
     signal.throwIfAborted()
     let socket: WebSocket | undefined
     const joined = await dialRelay({
@@ -63,7 +74,15 @@ export function workspaceDial(
     if (joined.kind === 'forbidden') session.forgetRelayToken()
     if (signal.aborted) socket?.close()
     signal.throwIfAborted()
-    onRelayResult?.(joined.kind === 'unreachable')
+    onRelayResult?.(
+      joined.kind === 'offline'
+        ? 'host_offline'
+        : joined.kind === 'unreachable'
+          ? 'unreachable'
+          : joined.kind === 'forbidden'
+            ? 'wrong_account'
+            : undefined,
+    )
     if (joined.kind !== 'joined') throw new Error(`Could not reach the computer: ${joined.kind}`)
     firstJoin ??= performance.now()
     return webSocketTransport(joined.socket, true)
@@ -132,14 +151,14 @@ export function workspacePeers(
     const abort = new AbortController()
     const hostKey = decodeRelayBytes(machine.hostKey)!
     let welcomed = false
-    let unreachable = false
+    let failure: RelayProblem | undefined
     const dial = workspaceDial(
       session,
       machine,
       abort.signal,
       () => welcomed,
       (failed) => {
-        unreachable = failed
+        failure = failed
       },
     )
     const link = new HostLink({
@@ -154,14 +173,11 @@ export function workspacePeers(
         if (
           !abort.signal.aborted &&
           (connection.state === 'connecting' ||
-            (connection.state === 'offline' &&
-              (connection.relay === 'unreachable') !== unreachable))
+            (connection.state === 'offline' && connection.relay !== failure))
         ) {
           peer.status = {
             ...peer.status,
-            connection: unreachable
-              ? { state: 'offline', relay: 'unreachable' }
-              : { state: 'offline' },
+            connection: failure ? { state: 'offline', relay: failure } : { state: 'offline' },
           }
           publish()
         }
@@ -201,7 +217,16 @@ export function workspacePeers(
         ? (peer.recovery?.since ?? Date.now())
         : peer.status.lastOnlineAt
       finishRecovery(peer, false)
-      if (!wasOnline && peer.status.connection.state === connection.state) return
+      if (
+        !wasOnline &&
+        peer.status.connection.state === connection.state &&
+        !(
+          connection.state === 'offline' &&
+          peer.status.connection.state === 'offline' &&
+          connection.relay !== peer.status.connection.relay
+        )
+      )
+        return
       peer.status = { ...peer.status, lastOnlineAt, connection }
       publish()
       if (wasOnline) send(id, { kind: 'closed' })
@@ -215,7 +240,10 @@ export function workspacePeers(
         peer.recovery ??= {
           since: Date.now(),
           pending: new AbortController(),
-          timer: window.setTimeout(() => disconnected({ state: 'offline' }), RESUME_GRACE_MS),
+          timer: window.setTimeout(
+            () => disconnected({ state: 'offline', relay: failure }),
+            RESUME_GRACE_MS,
+          ),
         }
         return
       }
@@ -247,7 +275,7 @@ export function workspacePeers(
         disconnected(
           state.kind === 'stopped'
             ? { state: 'stopped', reason: state.reason }
-            : { state: 'offline' },
+            : { state: 'offline', relay: failure },
         )
       }
     })
@@ -329,14 +357,19 @@ export function workspacePeers(
     if (dirty) publish()
   }
 
+  let lastWake = -Infinity
   const wake = () => {
+    const now = performance.now()
+    const probe = !document.hidden && now - lastWake >= 400
+    if (probe) lastWake = now
     for (const { link } of peers.values()) {
       link.setPace(document.hidden ? BACKGROUND_PACE_MS : 0)
-      if (!document.hidden) link.wake()
+      if (probe) link.wake()
     }
   }
   window.addEventListener('online', wake, { signal })
   window.addEventListener('pageshow', wake, { signal })
+  window.addEventListener('focus', wake, { signal })
   const network = (navigator as Navigator & { connection?: EventTarget }).connection
   network?.addEventListener('change', wake, { signal })
   document.addEventListener('visibilitychange', wake, { signal })

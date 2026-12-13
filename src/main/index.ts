@@ -2762,7 +2762,11 @@ async function start(): Promise<void> {
     })
   })
   powerMonitor.on('shutdown', () => handleSystemShutdown())
-  powerMonitor.on('suspend', () => agentHost.power('suspend'))
+  let resumedAt = -Infinity
+  powerMonitor.on('suspend', () => {
+    resumedAt = -Infinity
+    agentHost.power('suspend')
+  })
   powerMonitor.on('on-battery', () => {
     idleSleepBlocker.setOnBattery(true)
     // Elsewhere the host reads the battery itself.
@@ -2772,7 +2776,11 @@ async function start(): Promise<void> {
     idleSleepBlocker.setOnBattery(false)
     if (process.platform === 'win32') agentHost.battery(false)
   })
+  // Wake notifications and the clock watchdog often report the same sleep.
   const resumeConnections = (): void => {
+    const now = performance.now()
+    if (now - resumedAt < 1000) return
+    resumedAt = now
     idleSleepBlocker.setOnBattery(readOnBattery())
     agentHost.power('resume')
     avatars.resetRetryState()

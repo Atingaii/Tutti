@@ -99,7 +99,36 @@ export function workspaceUpdater(data: string) {
       const trust = await readFile(path.join(home, 'update-trust'), 'utf8').catch(() => '')
       const revision = trust.trim().split('\n')[1]
       if (!revision || !/^\d{1,15}$/.test(revision)) return {}
-      return { 'x-tutti-revision': revision, ...(result && { 'x-tutti-result': result }) }
+      let wait: string | undefined
+      if (busy || result.endsWith(':deferred')) {
+        try {
+          const entry = record(
+            JSON.parse(await readFile(path.join(data, 'update-wait.json'), 'utf8')),
+          )
+          if (
+            entry &&
+            typeof entry.at === 'number' &&
+            Date.now() - entry.at >= 0 &&
+            Date.now() - entry.at < 60_000 &&
+            typeof entry.target === 'number' &&
+            Number.isSafeInteger(entry.target) &&
+            entry.target > Number(revision) &&
+            typeof entry.reason === 'string' &&
+            /^(connection|terminal|background|approval|tool|queue|session|saving)$/.test(
+              entry.reason,
+            )
+          ) {
+            wait = String(entry.target) + ':' + entry.reason
+          }
+        } catch {
+          /* Older installers do not report readiness. */
+        }
+      }
+      return {
+        'x-tutti-revision': revision,
+        ...(result && { 'x-tutti-result': result }),
+        ...(wait && { 'x-tutti-wait': wait }),
+      }
     },
     check(id: unknown) {
       if (

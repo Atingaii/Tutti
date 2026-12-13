@@ -1,5 +1,10 @@
 import { create } from 'zustand'
-import { isAccountPreferences, type AccountPreferences } from '@shared/remote/workspace'
+import {
+  isAccountPreferences,
+  type AccountPreferences,
+  isAccountSidebar,
+  type AccountSidebar,
+} from '@shared/remote/workspace'
 import type { SettingsFile, SettingsPatch } from '@shared/settings'
 import type { WorkspaceSnapshot } from '@renderer/web/workspace/api'
 
@@ -8,6 +13,7 @@ interface Profile {
   session: string
   primary: string | null
   machines: string[]
+  sidebarLayout?: AccountSidebar
   preferences: AccountPreferences
 }
 
@@ -28,6 +34,7 @@ export function receiveProfile(snapshot: WorkspaceSnapshot, primary: string | nu
     session: snapshot.sessionId,
     primary,
     machines: snapshot.machines.map((m) => m.id),
+    sidebarLayout: stale ? previous.sidebarLayout : snapshot.sidebarLayout,
     preferences: stale ? previous.preferences : (snapshot.preferences ?? {}),
   }
   if (JSON.stringify(previous) !== JSON.stringify(profile)) useProfile.setState({ profile })
@@ -47,6 +54,29 @@ export async function savePreferences(patch: AccountPreferences): Promise<void> 
       const current = useProfile.getState().profile
       if (current?.session === session)
         useProfile.setState({ profile: { ...current, preferences } })
+    })
+    .finally(() => {
+      writes--
+      generation++
+    })
+  pending = save.catch(() => {})
+  return save
+}
+
+export function saveSidebar(patch: AccountSidebar): Promise<void> {
+  const session = useProfile.getState().profile?.session
+  if (!session || !isAccountSidebar(patch)) return Promise.resolve()
+  writes++
+  const save = pending
+    .then(async () => {
+      const { workspaceWrite } = await import('@renderer/web/workspace/api')
+      if (useProfile.getState().profile?.session !== session) return
+      const response = await workspaceWrite('/sidebar', 'PUT', patch, session)
+      const sidebarLayout: unknown = await response.json()
+      if (!isAccountSidebar(sidebarLayout)) throw new Error('Invalid sidebar order')
+      const current = useProfile.getState().profile
+      if (current?.session === session)
+        useProfile.setState({ profile: { ...current, sidebarLayout } })
     })
     .finally(() => {
       writes--

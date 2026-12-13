@@ -1,7 +1,5 @@
 import './entry.css'
 import { matchLocale } from '@shared/locale'
-import en from '@shared/locales/en/web.json'
-import zh from '@shared/locales/zh-CN/web.json'
 import { isWorkspacePair } from '../browser-env'
 import { installStaleChunkReload } from '../cache-refresh'
 import { loadWorkspace, workspaceHome } from './access'
@@ -10,20 +8,33 @@ const language = matchLocale(navigator.languages)
 document.documentElement.lang = language
 installStaleChunkReload()
 
+function loadingText(root: HTMLElement): string {
+  if (language === 'zh-CN')
+    return root.dataset.loadingZh || '\u6b63\u5728\u6253\u5f00\u5de5\u4f5c\u53f0\u2026'
+  return root.dataset.loadingEn || 'Opening your workspace\u2026'
+}
+
+function activatePreloads(id: string): void {
+  const hints = document.querySelector<HTMLTemplateElement>(`#${id}`)
+  if (hints) document.head.append(hints.content)
+}
+
 async function enter(): Promise<void> {
   window.addEventListener('pageshow', (event) => {
     if (event.persisted) location.reload()
   })
   const root = document.getElementById('root')!
   const access = isWorkspacePair ? undefined : loadWorkspace()
-  const account = import('./account-page').catch(() => null)
+  // Account chunks are modulepreloaded in <head>, so evaluate them only when signed out or on error.
+  let accountPromise: Promise<typeof import('./account-page') | null> | null = null
+  const loadAccount = () => (accountPromise ??= import('./account-page').catch(() => null))
   // Show the existing status even if the React chunks are still in flight on a cold visit.
   const delayed = window.setTimeout(() => {
     const main = document.createElement('main')
     main.className = 'workspace-entry'
     const message = document.createElement('p')
     message.setAttribute('role', 'status')
-    message.textContent = (language === 'zh-CN' ? zh : en).workspace.auth.loading
+    message.textContent = loadingText(root)
     main.append(message)
     root.replaceChildren(main)
   }, 180)
@@ -35,7 +46,7 @@ async function enter(): Promise<void> {
         ? location.pathname
         : '/login'
       history.replaceState(null, '', expired ? '/login?notice=session-ended' : route)
-      const module = await account
+      const module = await loadAccount()
       if (!module) throw new Error('Account page unavailable')
       module.showAccount(root, 'login')
       return
@@ -43,8 +54,11 @@ async function enter(): Promise<void> {
     if (snapshot && location.pathname !== '/') history.replaceState(null, '', workspaceHome())
     const ready = import('./locale-resources').then(({ localeReady }) => localeReady)
     if (snapshot) {
-      const hints = document.querySelector<HTMLTemplateElement>('#workspace-preloads')
-      if (hints) document.head.append(hints.content)
+      activatePreloads('workspace-preloads')
+      const params = new URLSearchParams(location.search)
+      if (snapshot.machines.length > 0 && !params.has('manage') && !params.has('notice')) {
+        activatePreloads('workspace-app-preloads')
+      }
       // Start the authenticated device and presence checks during the renderer download.
       const [prepared, { startWorkspace }] = await Promise.all([
         import('./prepare').then(({ prepareWorkspace }) => prepareWorkspace(snapshot, ready)),
@@ -60,7 +74,7 @@ async function enter(): Promise<void> {
     }
   } catch {
     clearTimeout(delayed)
-    const module = await account
+    const module = await loadAccount()
     if (module) {
       module.showAccount(root, 'error')
     } else {

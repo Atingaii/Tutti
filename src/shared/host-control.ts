@@ -86,6 +86,7 @@ export type { ReportBuildResult }
 export interface BusySession {
   /** Only set by a workspace host for an attached, checkpointable foreground turn. */
   canResumeAfterUpdate?: boolean
+  updateBlock?: 'approval' | 'tool' | 'queue'
   sessionId: string
   agentId: AgentId
   title: string | null

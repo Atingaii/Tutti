@@ -556,10 +556,29 @@ function SettingsSearch({
       <Icon icon={Search01Icon} size={14} />
       <input
         ref={inputRef}
+        type="search"
+        name="tutti-settings-search"
+        autoComplete="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        data-1p-ignore
+        data-lpignore="true"
+        data-bwignore="true"
         value={value}
         placeholder={t('page.search')}
         aria-label={t('page.search')}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={({ currentTarget: field, nativeEvent }) => {
+          // A password manager may fill the first text field when Settings remounts.
+          // An email is still a valid query when the user types or pastes it.
+          if (
+            isWeb &&
+            (!nativeEvent.isTrusted ||
+              field !== document.activeElement ||
+              field.matches(':autofill'))
+          )
+            return
+          onChange(field.value)
+        }}
         onKeyDown={(event) => {
           // Esc clears the search, then leaves the field; it does not close Settings.
           if (event.key !== 'Escape' || event.nativeEvent.isComposing) return

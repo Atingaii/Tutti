@@ -6281,6 +6281,9 @@ button.tutti-host-sub__btn:hover {
 .tutti-settings .tutti-settings__search input::placeholder {
   color: var(--faint);
 }
+.tutti-settings .tutti-settings__search input::-webkit-search-cancel-button {
+  display: none;
+}
 .tutti-settings .tutti-settings__search kbd {
   font: inherit;
   font-size: 11px;

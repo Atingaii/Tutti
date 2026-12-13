@@ -609,7 +609,7 @@ export function HostsNote() {
             devices: (
               <button type="button" onClick={() => openSettings('devices')} className="k-link" />
             ),
-            link: (
+            settingsLink: (
               <button type="button" onClick={() => openSettings('remote')} className="k-link" />
             ),
           }}

@@ -100,7 +100,7 @@ export function BrowserProxyRow({ label }: { label: ReactNode }) {
               i18nKey="browser.proxy.followGlobalCustomNote"
               values={{ url: notice.redactedUrl }}
               components={{
-                link: <button type="button" onClick={openGlobalProxy} className="k-link" />,
+                settingsLink: <button type="button" onClick={openGlobalProxy} className="k-link" />,
               }}
             />
           ) : (
@@ -108,7 +108,7 @@ export function BrowserProxyRow({ label }: { label: ReactNode }) {
               ns="settings"
               i18nKey="browser.proxy.followSystemNote"
               components={{
-                link: <button type="button" onClick={openGlobalProxy} className="k-link" />,
+                settingsLink: <button type="button" onClick={openGlobalProxy} className="k-link" />,
               }}
             />
           )}

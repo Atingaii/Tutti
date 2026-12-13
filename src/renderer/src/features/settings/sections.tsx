@@ -1947,7 +1947,7 @@ export function Proxy({ label }: { label: ReactNode }) {
                       ns="settings"
                       i18nKey="advanced.proxy.applyToBrowser.overriddenDirect"
                       components={{
-                        link: (
+                        settingsLink: (
                           <button type="button" onClick={openBrowserProxy} className="k-link" />
                         ),
                       }}
@@ -1958,7 +1958,7 @@ export function Proxy({ label }: { label: ReactNode }) {
                       i18nKey="advanced.proxy.applyToBrowser.overriddenCustom"
                       values={{ url: browserLinkage.redactedUrl }}
                       components={{
-                        link: (
+                        settingsLink: (
                           <button type="button" onClick={openBrowserProxy} className="k-link" />
                         ),
                       }}
@@ -1968,7 +1968,7 @@ export function Proxy({ label }: { label: ReactNode }) {
                       ns="settings"
                       i18nKey="advanced.proxy.applyToBrowser.description"
                       components={{
-                        link: (
+                        settingsLink: (
                           <button type="button" onClick={openBrowserProxy} className="k-link" />
                         ),
                       }}
@@ -1996,7 +1996,9 @@ export function Proxy({ label }: { label: ReactNode }) {
               ns="settings"
               i18nKey="advanced.proxy.browserOverriddenDirectNote"
               components={{
-                link: <button type="button" onClick={openBrowserProxy} className="k-link" />,
+                settingsLink: (
+                  <button type="button" onClick={openBrowserProxy} className="k-link" />
+                ),
               }}
             />
           ) : browserLinkage.kind === 'overridden-custom' ? (
@@ -2005,7 +2007,9 @@ export function Proxy({ label }: { label: ReactNode }) {
               i18nKey="advanced.proxy.browserOverriddenCustomNote"
               values={{ url: browserLinkage.redactedUrl }}
               components={{
-                link: <button type="button" onClick={openBrowserProxy} className="k-link" />,
+                settingsLink: (
+                  <button type="button" onClick={openBrowserProxy} className="k-link" />
+                ),
               }}
             />
           ) : (
@@ -2013,7 +2017,9 @@ export function Proxy({ label }: { label: ReactNode }) {
               ns="settings"
               i18nKey="advanced.proxy.browserFollowNote"
               components={{
-                link: <button type="button" onClick={openBrowserProxy} className="k-link" />,
+                settingsLink: (
+                  <button type="button" onClick={openBrowserProxy} className="k-link" />
+                ),
               }}
             />
           )}

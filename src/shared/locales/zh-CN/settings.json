@@ -1109,8 +1109,8 @@
       "draftNote": "填入有效代理 URL 后立即生效，仅作用于内置浏览器。",
       "customActiveNote": "仅作用于内置浏览器会话分区，保存后即时生效；本地开发服务器与回环地址仍保持直连。",
       "directNote": "内置浏览器将始终直连网络，忽略全局代理与系统代理。",
-      "followGlobalCustomNote": "当前跟随全局自定义代理（{{url}}），本地开发服务器保持直连。<link>查看全局代理</link>",
-      "followSystemNote": "当前跟随系统代理。若在<link>高级 › 代理</link>中将全局自定义代理应用到内置浏览器，此处也会同步生效。"
+      "followGlobalCustomNote": "当前跟随全局自定义代理（{{url}}），本地开发服务器保持直连。<settingsLink>查看全局代理</settingsLink>",
+      "followSystemNote": "当前跟随系统代理。若在<settingsLink>高级 › 代理</settingsLink>中将全局自定义代理应用到内置浏览器，此处也会同步生效。"
     },
     "openLinksIn": {
       "name": "链接打开方式",
@@ -1322,16 +1322,16 @@
       "noProxyFor": "不使用代理的地址",
       "applyToBrowser": {
         "name": "应用到内置浏览器",
-        "description": "让 Tutti 内置浏览器也使用此代理及绕过规则，本地开发服务器仍保持直连。如需单独配置，请前往<link>浏览器 › 代理</link>。",
-        "overriddenDirect": "内置浏览器当前已单独设为「不使用代理」，此开关暂不生效。前往<link>浏览器 › 代理</link>调整。",
-        "overriddenCustom": "内置浏览器当前已使用独立自定义代理（{{url}}），此开关暂不生效。前往<link>浏览器 › 代理</link>调整。"
+        "description": "让 Tutti 内置浏览器也使用此代理及绕过规则，本地开发服务器仍保持直连。如需单独配置，请前往<settingsLink>浏览器 › 代理</settingsLink>。",
+        "overriddenDirect": "内置浏览器当前已单独设为「不使用代理」，此开关暂不生效。前往<settingsLink>浏览器 › 代理</settingsLink>调整。",
+        "overriddenCustom": "内置浏览器当前已使用独立自定义代理（{{url}}），此开关暂不生效。前往<settingsLink>浏览器 › 代理</settingsLink>调整。"
       },
       "invalid": "请输入 URL，例如 http://proxy.example.com:8080",
       "socksCredentials": "Electron 不支持带用户名密码的 SOCKS 代理，会导致账号登录态刷新失败与手机远程中继断连。请改用「跟随环境与系统」、HTTP/HTTPS 代理，或本地无认证 SOCKS 桥接。",
       "environmentNote": "填入 URL 前，将优先使用环境变量代理，未设置时跟随系统代理。",
-      "browserFollowNote": "内置浏览器默认跟随系统代理；如需单独指定或关闭浏览器代理，请前往<link>浏览器 › 代理</link>。",
-      "browserOverriddenDirectNote": "内置浏览器当前已单独设为「不使用代理」，不受此处设置与系统代理影响。前往<link>浏览器 › 代理</link>调整。",
-      "browserOverriddenCustomNote": "内置浏览器当前已使用独立自定义代理（{{url}}），不受此处设置与系统代理影响。前往<link>浏览器 › 代理</link>调整。"
+      "browserFollowNote": "内置浏览器默认跟随系统代理；如需单独指定或关闭浏览器代理，请前往<settingsLink>浏览器 › 代理</settingsLink>。",
+      "browserOverriddenDirectNote": "内置浏览器当前已单独设为「不使用代理」，不受此处设置与系统代理影响。前往<settingsLink>浏览器 › 代理</settingsLink>调整。",
+      "browserOverriddenCustomNote": "内置浏览器当前已使用独立自定义代理（{{url}}），不受此处设置与系统代理影响。前往<settingsLink>浏览器 › 代理</settingsLink>调整。"
     },
     "report": {
       "name": "报告问题",
@@ -1589,8 +1589,8 @@
       "draftNote": "填入有效代理 URL 后保存，在该智能体下次启动时生效。",
       "customActiveNote": "仅作用于这个智能体，在下次启动时生效；本机回环地址始终保持直连。",
       "directNote": "这个智能体将始终直连网络，忽略全局代理与环境变量代理，在下次启动时生效。",
-      "followGlobalCustomNote": "当前跟随全局自定义代理（{{url}}）。<link>查看全局代理</link>",
-      "followEnvironmentNote": "当前跟随全局代理（环境变量与系统代理）。<link>查看全局代理</link>",
+      "followGlobalCustomNote": "当前跟随全局自定义代理（{{url}}）。<settingsLink>查看全局代理</settingsLink>",
+      "followEnvironmentNote": "当前跟随全局代理（环境变量与系统代理）。<settingsLink>查看全局代理</settingsLink>",
       "addFollowCustomHint": "跟随「高级 › 代理」（{{url}}）。",
       "addFollowEnvironmentHint": "跟随「高级 › 代理」（环境变量与系统代理）。",
       "addDirectHint": "直连网络，忽略全局代理与环境变量代理。",
@@ -2615,7 +2615,7 @@
   "hosts": {
     "keywords": "主机 电脑 连接 配对 链接 远程 别的电脑 开发机 hosts host computer connect pair link ssh",
     "connectedGroup": "已连接电脑",
-    "desktopNote": "在「我的电脑」中管理账号下的电脑。要让其他设备连接本机，请设置<link>访问本机</link>。也可以管理<devices>移动设备授权</devices>。",
+    "desktopNote": "在「我的电脑」中管理账号下的电脑。要让其他设备连接本机，请设置<settingsLink>访问本机</settingsLink>。也可以管理<devices>移动设备授权</devices>。",
     "connectPhone": {
       "button": "连接手机…",
       "title": "连接手机",
@@ -2714,7 +2714,7 @@
         "signed_out": "离线 · 登录后在哪都连得上"
       }
     },
-    "note": "要从手机或其他电脑连接这台电脑，请点击上方「连接手机…」或前往<link>远程访问</link>。「添加电脑…」仅用于粘贴配对链接或 SSH 添加。",
+    "note": "要从手机或其他电脑连接这台电脑，请点击上方「连接手机…」或前往<settingsLink>远程访问</settingsLink>。「添加电脑…」仅用于粘贴配对链接或 SSH 添加。",
     "plainTextKey": "这台电脑连别的电脑用的密钥存在只有当前用户能读的文件里，因为系统没有钥匙串。",
     "otherAccount": {
       "title_other": "另一个账号的 {{count}} 台电脑",

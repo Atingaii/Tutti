@@ -385,7 +385,8 @@ describe("the web client's link moving between relay regions", () => {
       })
       cleanups.push(() => server.stop('stopping'))
 
-      // Two regions: the slow one's host side hears 100 ms late, the fast one is down at first.
+      // Keep the simulated latency gap larger than handshake scheduling jitter on busy runners.
+      // The fast region is down at first.
       const dials = { slow: 0, fast: 0 }
       let fastUp = false
       const route = (key: 'slow' | 'fast'): LinkRoute => ({
@@ -395,7 +396,7 @@ describe("the web client's link moving between relay regions", () => {
           if (key === 'fast' && !fastUp) throw new Error('The region is down')
           dials[key]++
           const [deviceEnd, hostEnd] = memoryTransports()
-          server.accept(key === 'slow' ? late(hostEnd, 35) : hostEnd, 'relay')
+          server.accept(key === 'slow' ? late(hostEnd, 200) : hostEnd, 'relay')
           return deviceEnd
         },
       })

@@ -4021,6 +4021,11 @@ describe('Tutti 内置 MCP 能力组与单工具裁剪配置校验与合并', ()
     expect(cleared.mcp.kettu.external).toBeDefined()
   })
 
+  it('leaves built-in MCP and prompt suggestions enabled by default', () => {
+    expect(DEFAULT_SETTINGS.mcp.kettu.disabledGroups).toBeUndefined()
+    expect(DEFAULT_SETTINGS.general.promptSuggestions).toBe(true)
+  })
+
   it('拒绝未知内置分组、空对象与非法工具名，并在读取磁盘时宽容过滤非法项', async () => {
     expect(() =>
       validateSettingsPatch({ mcp: { kettu: { disabledGroups: ['not-a-group' as never] } } }),

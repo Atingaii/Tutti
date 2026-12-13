@@ -7,6 +7,7 @@
 import type {
   AgentConnection,
   AgentInit,
+  CollectedTurn,
   ForkPoint,
   ListedSession,
   OpenedSession,
@@ -283,6 +284,23 @@ export class FolderConnections<C extends AgentConnection> implements AgentConnec
 
   collect(sessionId: string, prompt: string | readonly PromptBlock[]): Promise<string[]> {
     return this.of(sessionId).collect(sessionId, prompt)
+  }
+
+  collectWithUsage(
+    sessionId: string,
+    prompt: string | readonly PromptBlock[],
+  ): Promise<CollectedTurn> {
+    const connection = this.of(sessionId)
+    if (connection.collectWithUsage) return connection.collectWithUsage(sessionId, prompt)
+    const startedAt = performance.now()
+    return connection.collect(sessionId, prompt).then((texts) => ({
+      texts,
+      tokens: null,
+      model: null,
+      models: [],
+      durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
+      coldStartMs: null,
+    }))
   }
 
   steer(

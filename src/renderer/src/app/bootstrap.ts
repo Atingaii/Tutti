@@ -13,7 +13,7 @@ import { hasPendingSessions } from '@renderer/stores/pending-sessions'
 import { onAppEvent } from '@renderer/app/events'
 import { launchTarget } from '@renderer/app/restore'
 import { restoreDraftAttachments } from '@renderer/features/session/composer/attachments'
-import { allPanes } from '@renderer/features/split/layout'
+import { allPanes, readLayout } from '@renderer/features/split/layout'
 import { openCatalogRow } from '@renderer/features/marketplace/plugin-landing'
 import {
   botHost,
@@ -127,7 +127,12 @@ import {
 import { suggestionsHostOpened, useSuggestionsStore } from '@renderer/stores/workflow-suggestions'
 import { tasksHostClosed, tasksHostOpened, useTasksStore } from '@renderer/stores/tasks'
 import { cancelPendingSummary, enqueueSessionSummary } from '@renderer/stores/frame-batch'
-import { useSessionsStore } from '@renderer/stores/sessions'
+import {
+  hostSupportsArchivedLazy,
+  hydrateSessionSummary,
+  scheduleArchivedStatsRefresh,
+} from '@renderer/stores/archived-sessions'
+import { registerOpenSessionIdsReader, useSessionsStore } from '@renderer/stores/sessions'
 import { initSettings, useSettingsStore } from '@renderer/stores/settings'
 import {
   loadHostModelProviders,
@@ -180,6 +185,7 @@ import {
   layoutSessions,
   openArtifact,
   openSession,
+  registerOpenSessionHydrator,
   resetLayout,
   restoreLayout,
   savedLayout,
@@ -251,7 +257,8 @@ export function onHostEvent(event: HostEvent, hostId: string | null = null): voi
       )
       return
     }
-    case 'session.removed':
+    case 'session.removed': {
+      const prevSummary = useSessionsStore.getState().byId[event.sessionId]
       cancelPendingSummary(event.sessionId)
       forgetInboxSession(event.sessionId)
       forgetViewers(event.sessionId)
@@ -260,7 +267,11 @@ export function onHostEvent(event: HostEvent, hostId: string | null = null): voi
       invalidateFilePreviewCache({ sessionId: event.sessionId })
       if (!preparedRemoved(event.sessionId)) sessionRemoved(event.sessionId)
       if (hostId !== null) forgetSessionHost(event.sessionId)
+      if (!prevSummary || prevSummary.archivedAt !== null) {
+        scheduleArchivedStatsRefresh(hostId)
+      }
       return
+    }
     case 'session.returned':
       void takeReturnedMessages(event.sessionId, hostId)
       return
@@ -276,6 +287,7 @@ export function onHostEvent(event: HostEvent, hostId: string | null = null): voi
       if (event.projectGroups !== undefined) {
         useProjectsStore.getState().setProjectGroups(hostId, event.projectGroups)
       }
+      scheduleArchivedStatsRefresh(hostId)
       return
     case 'projects.deepScanProgress':
       receiveProjectDeepScanProgress(event.progress)
@@ -512,6 +524,33 @@ let launched = false
 // The sessions of the panes a launch kept for hosts not listed yet.
 const waitingSessions = new Set<string>()
 
+/** Hydrates local saved split/last sessions that are absent from `byId` (e.g. archived sessions). */
+async function hydrateSavedLaunchSessions(): Promise<void> {
+  if (!useSettingsStore.getState().settings.general.restoreLastSession) return
+  if (!hostSupportsArchivedLazy(null)) return
+  const { byId } = useSessionsStore.getState()
+  const missing = new Set<string>()
+  const parsed = readLayout(savedLayout)
+  if (parsed) {
+    for (const pane of allPanes(parsed)) {
+      if (
+        pane.view.kind === 'session' &&
+        hostOfPath(pane.view.projectPath) === null &&
+        !byId[pane.view.sessionId]
+      ) {
+        missing.add(pane.view.sessionId)
+      }
+    }
+  }
+  if (lastSessionId && !byId[lastSessionId]) {
+    missing.add(lastSessionId)
+  }
+  if (missing.size === 0) return
+  await Promise.allSettled(
+    [...missing].map((id) => hydrateSessionSummary(id, null, { includeFamily: true })),
+  )
+}
+
 /**
  * Leaves the launch view for the session shown when the app last closed, as Settings › General
  * allows, else for New session.
@@ -682,6 +721,19 @@ export function bootstrap(): Promise<unknown> {
   // Platform styles, such as the Windows scrollbars, key off these.
   document.documentElement.dataset.platform = platform
   document.documentElement.dataset.client = window.tutti.client
+  registerOpenSessionIdsReader(() => {
+    const state = useViewStore.getState()
+    const ids = new Set<string>(layoutSessions(state.layout))
+    if (state.main.kind === 'session') ids.add(state.main.sessionId)
+    return ids
+  })
+  registerOpenSessionHydrator((sessionId, projectPath) => {
+    const targetHost = hostOfPath(projectPath)
+    if (targetHost !== null) learnSessionHosts(targetHost, [sessionId])
+    if (!useSessionsStore.getState().byId[sessionId]) {
+      void hydrateSessionSummary(sessionId, targetHost, { includeFamily: true })
+    }
+  })
   const agents = window.tutti.agents
   agents.onEvent((event) => onHostEvent(event))
   window.tutti.sshVault?.onChanged((snapshot) => receiveSshVault(null, snapshot))
@@ -885,7 +937,9 @@ export function bootstrap(): Promise<unknown> {
   void loadGitHubStar()
   // Leaving the launch view waits for the session list, not for the agents or git tools, whose
   // detection and `gh auth status` can take seconds.
-  void Promise.allSettled([settingsReady, sessionState]).then(finishLaunch)
+  void Promise.allSettled([settingsReady, sessionState]).then(() =>
+    hydrateSavedLaunchSessions().finally(finishLaunch),
+  )
 
   // 同步页面遮挡/隐藏态到 DOM 属性及主进程，驱动按窗口独立的流式补丁节流。
   followPageVisibility((hidden) => {

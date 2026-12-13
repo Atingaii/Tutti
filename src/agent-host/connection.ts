@@ -334,6 +334,16 @@ export interface SideAnswer {
   /** What answering it took, where the agent reports it. */
   tokens?: TokenTotals | null
   model?: string | null
+  /** Per-model token breakdown when multiple models participated in the turn. */
+  models?: ModelTokens[]
+  /** End-to-end wall-clock duration of the request in milliseconds. */
+  durationMs?: number | null
+  /** Subprocess cold-start / handshake duration in milliseconds, when applicable. */
+  coldStartMs?: number | null
+  /** Wall-clock duration spent opening the fork session in milliseconds. */
+  forkOpenMs?: number | null
+  /** Wall-clock duration spent collecting the turn response in milliseconds. */
+  collectDurationMs?: number | null
 }
 
 /** The agent's version has no side question of its own, so another way must answer. */
@@ -493,8 +503,31 @@ export interface PromptResult {
   stopReason: StopReason
   tokens: TokenTotals | null
   models: ModelTokens[]
+  /** Provider turn identifier for the completed turn, when reported (e.g. Codex turn id). */
+  turnId?: string
   /** Next-message suggestion extracted from a hidden reply-tail marker (`<!--kettu-next: ...-->`). */
   markerSuggestion?: { text: string | null; status: MarkerSuggestStatus }
+}
+
+/** One-shot next-message sample returned natively by an agent (e.g. Codex `thread/sample`). */
+export interface SampleNextMessageResult {
+  text: string | null
+  sourceTurnId?: string
+  tokens?: TokenTotals | null
+  model?: string | null
+}
+
+/** Text, token usage, model, and timing collected from a single hidden turn. */
+export interface CollectedTurn {
+  texts: string[]
+  tokens: TokenTotals | null
+  model: string | null
+  /** Per-model token breakdown when the adapter reports per-model totals. */
+  models?: ModelTokens[]
+  /** Total wall-clock duration of the collect turn in milliseconds. */
+  durationMs: number
+  /** Subprocess cold-start / handshake duration in milliseconds, when a fresh process started. */
+  coldStartMs?: number | null
 }
 
 /** Per-send options for `prompt` and `steer`. */
@@ -753,6 +786,14 @@ export interface AgentConnection {
    */
   collect(sessionId: string, prompt: string | readonly PromptBlock[]): Promise<string[]>
   /**
+   * Like `collect`, while also returning token usage, model, and timing metrics when the adapter
+   * observes them during the turn.
+   */
+  collectWithUsage?(
+    sessionId: string,
+    prompt: string | readonly PromptBlock[],
+  ): Promise<CollectedTurn>
+  /**
    * Sends a message into the running turn. An agent with no turn running answers
    * `promptRequired` instead of starting one, and the message stays Tutti's.
    */
@@ -796,6 +837,19 @@ export interface AgentConnection {
     optionId: string,
     value: string | boolean,
   ): Promise<ConfigOption[]>
+  /** Pauses or resumes agent-side post-turn prompt suggestions when the session is out of view. */
+  setPromptSuggestionsPaused?(sessionId: string, paused: boolean): Promise<void>
+  /**
+   * Samples a one-shot next-message suggestion on `sessionId` (such as Codex `thread/sample`)
+   * without forking the thread or mutating its prompt prefix. Returns `null` when unsupported,
+   * aborted, or when the thread has no matching completed turn.
+   */
+  sampleNextMessage?(
+    sessionId: string,
+    prompt: string,
+    signal: AbortSignal,
+    expectedTurnId?: string | null,
+  ): Promise<SampleNextMessageResult | null>
 
   /**
    * Whether it can open sessions for Tutti's own use and remove them without a trace in the

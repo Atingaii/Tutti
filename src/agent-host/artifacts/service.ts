@@ -81,6 +81,7 @@ import {
 import { SERVICE_NAME } from '../service-name'
 import {
   CORE_TOOLS,
+  declared,
   described,
   FIND_TOOL,
   findTools,
@@ -1419,7 +1420,7 @@ export class ArtifactService {
         description: firstSentence(tool.description ?? ''),
         group,
         asks: ASKING_TOOLS.has(tool.name),
-        bytes: Buffer.byteLength(JSON.stringify(tool), 'utf8'),
+        bytes: Buffer.byteLength(JSON.stringify(declared(tool)), 'utf8'),
         off,
         ...(tool._meta?.['anthropic/alwaysLoad'] === true ||
         tool._meta?.['antigravity/alwaysLoad'] === true

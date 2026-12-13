@@ -11053,6 +11053,11 @@ describe('Antigravity built-in plan and hidden-marker next-message route (#3185)
       },
     ]
     const codexSetConfig = vi.fn(async () => codexParentConfig)
+    const codexSampleCalls: Array<{
+      sessionId: string
+      expectedTurnId: string | null | undefined
+    }> = []
+    let codexTurnSeq = 0
     const codexConnection = {
       isClosed: false,
       closed: new Promise<void>(() => {}),
@@ -11066,10 +11071,29 @@ describe('Antigravity built-in plan and hidden-marker next-message route (#3185)
       sideQuestion: vi.fn(
         async (sessionId: string, ask: { question: string; lightweight?: boolean }) => {
           codexSideQuestions.push({ sessionId, ask })
-          return { text: 'Run pnpm typecheck', synthetic: false }
+          return { text: 'Should not use fork', synthetic: false }
         },
       ),
-      prompt: async () => ({ stopReason: 'end_turn' as StopReason, tokens: null, models: [] }),
+      sampleNextMessage: vi.fn(
+        async (
+          sessionId: string,
+          _prompt: string,
+          _signal: AbortSignal,
+          expectedTurnId?: string | null,
+        ) => {
+          codexSampleCalls.push({ sessionId, expectedTurnId })
+          return { text: 'Run pnpm typecheck', sourceTurnId: expectedTurnId ?? 'turn-1' }
+        },
+      ),
+      prompt: async () => {
+        codexTurnSeq += 1
+        return {
+          stopReason: 'end_turn' as StopReason,
+          tokens: null,
+          models: [],
+          turnId: `codex-turn-${codexTurnSeq}`,
+        }
+      },
       cancel: async () => {},
       closeSession: async () => {},
     }
@@ -11188,11 +11212,8 @@ describe('Antigravity built-in plan and hidden-marker next-message route (#3185)
         'Run pnpm typecheck',
       )
     })
-    expect(codexSideQuestions).toHaveLength(1)
-    expect(codexSideQuestions[0]).toMatchObject({
-      sessionId: 'codex-main',
-      ask: { lightweight: true },
-    })
+    expect(codexSideQuestions).toHaveLength(0)
+    expect(codexSampleCalls).toEqual([{ sessionId: 'codex-main', expectedTurnId: 'codex-turn-1' }])
     expect(codexSetConfig).not.toHaveBeenCalled()
     const codexSnap = await sessions.snapshot(codexSession.id)
     expect(codexSnap.session.config.find((o) => o.id === 'reasoning_effort')?.value).toBe('high')
@@ -11219,6 +11240,319 @@ describe('Antigravity built-in plan and hidden-marker next-message route (#3185)
     expect(piConnection.removeHidden).toHaveBeenCalledWith('pi-suggest-fork', expect.any(Function))
     const piSnap = await sessions.snapshot(piSession.id)
     expect(piSnap.session.config.find((o) => o.id === 'thought_level')?.value).toBe('high')
+
+    // Backgrounded Codex session defers thread/sample until a reader returns to view while idle.
+    sessions.show([piSession.id], 'win-1')
+    await sessions.prompt(codexSession.id, [{ type: 'text', text: 'Second Codex turn' }])
+    await vi.waitFor(async () =>
+      expect((await sessions.snapshot(codexSession.id)).session.status).toBe('ready'),
+    )
+    expect(codexSampleCalls).toHaveLength(1)
+    sessions.show([codexSession.id], 'win-1')
+    await vi.waitFor(() => {
+      expect(codexSampleCalls).toEqual([
+        { sessionId: 'codex-main', expectedTurnId: 'codex-turn-1' },
+        { sessionId: 'codex-main', expectedTurnId: 'codex-turn-2' },
+      ])
+    })
+  })
+
+  it('records Pi fork suggestion token usage and logs content-free cache/timing diagnostics (#5296)', async () => {
+    const repo = path.join(dir, 'repo-pi-fork-suggest-observability')
+    await mkdir(repo, { recursive: true })
+    const diagnostics = new Diagnostics()
+    const recordedRows: unknown[] = []
+    const usage = {
+      record: vi.fn((rows: readonly unknown[]) => {
+        recordedRows.push(...rows)
+      }),
+      syncAgents: vi.fn(async () => {}),
+    }
+    const secretSuggestion = 'Inspect private-token-9921 diff'
+    const forkTokens = {
+      total: 4224,
+      input: 200,
+      output: 24,
+      thought: 10,
+      cacheRead: 3600,
+      cacheWrite: 400,
+    }
+    const piConfig: ConfigOption[] = [
+      {
+        id: 'model',
+        name: 'Model',
+        category: 'model',
+        type: 'select',
+        value: 'anthropic/claude-sonnet-4-5',
+        choices: [{ value: 'anthropic/claude-sonnet-4-5', name: 'anthropic/claude-sonnet-4-5' }],
+      },
+      {
+        id: 'thought_level',
+        name: 'Thinking',
+        category: 'thought_level',
+        type: 'select',
+        value: 'high',
+        choices: [
+          { value: 'off', name: 'off' },
+          { value: 'low', name: 'low' },
+          { value: 'high', name: 'high' },
+        ],
+      },
+    ]
+    let target: SessionTarget | null = null
+    const piConnection = {
+      isClosed: false,
+      closed: new Promise<void>(() => {}),
+      hiddenSessions: true,
+      register: (_acpId: string, next: SessionTarget) => {
+        target = next
+      },
+      unregister: () => {
+        target = null
+      },
+      reopen: () => {},
+      newSession: async () => ({ sessionId: 'pi-obs-main', config: piConfig }),
+      resumeSession: async () => ({ config: piConfig }),
+      forkSession: vi.fn(async () => ({ sessionId: 'pi-obs-fork', config: piConfig })),
+      setConfigOption: vi.fn(async () => piConfig),
+      collect: vi.fn(async () => [secretSuggestion]),
+      collectWithUsage: vi.fn(async () => ({
+        texts: [secretSuggestion],
+        tokens: forkTokens,
+        model: 'anthropic/claude-sonnet-4-5',
+        models: [{ model: 'anthropic/claude-sonnet-4-5', tokens: forkTokens }],
+        durationMs: 310,
+        coldStartMs: 145,
+      })),
+      removeHidden: vi.fn(async () => {}),
+      prompt: async () => {
+        target?.apply({
+          patches: [
+            {
+              op: 'session.update',
+              changes: { usage: { used: 12_500, size: 200_000, cost: null, tokens: null } },
+            },
+          ],
+          effects: [],
+        })
+        return { stopReason: 'end_turn' as StopReason, tokens: null, models: [] }
+      },
+      cancel: async () => {},
+      closeSession: async () => {},
+    }
+    const piRuntime = {
+      agentId: 'pi' as const,
+      kettu: true,
+      init: {
+        version: '1.8.0',
+        capabilities: {
+          forkSession: true,
+          resumeSession: true,
+          deleteSession: true,
+          closeSession: true,
+          prompt: { image: false, audio: false, embeddedContext: false },
+        },
+      },
+      connection: piConnection,
+    }
+    const agents = {
+      has: (id: string) => id === 'pi',
+      name: () => 'Pi',
+      isDisabled: () => false,
+      signedIn: () => {},
+      authRequired: vi.fn(),
+      status: () => ({ capabilities: piRuntime.init.capabilities, limits: [] }),
+      hasContext: () => false,
+      refreshLimits: async () => {},
+      runtime: () => piRuntime,
+      ensureReady: vi.fn(async () => piRuntime),
+    }
+    const { sessions } = manager(
+      {},
+      { agents, diagnostics, usage, settings: { promptSuggestions: true } },
+    )
+    await sessions.load()
+
+    const created = await sessions.create({
+      agentId: 'pi',
+      projectPath: repo,
+      prompt: [{ type: 'text', text: 'Check usage observability' }],
+    })
+    await vi.waitFor(async () => {
+      expect((await sessions.snapshot(created.id)).session.suggestion).toBe(secretSuggestion)
+    })
+
+    // Usage row recorded with full token breakdown (input, output, cacheRead, cacheWrite) and model.
+    expect(piConnection.collectWithUsage).toHaveBeenCalledTimes(1)
+    expect(piConnection.collect).not.toHaveBeenCalled()
+    expect(recordedRows).toHaveLength(1)
+    expect(recordedRows[0]).toMatchObject({
+      agentId: 'pi',
+      sessionId: 'pi-obs-main',
+      input: 200,
+      output: 24,
+      cacheRead: 3600,
+      cacheWrite: 400,
+      turn: 1,
+    })
+    expect((recordedRows[0] as { key: string }).key).toMatch(
+      new RegExp(`^ob:${created.id}:suggest-`),
+    )
+    expect((recordedRows[0] as { model: string }).model).toContain('claude-sonnet-4-5')
+
+    // Structured diagnostics log records route, contextUsed, cacheHitRatio (3600 / 4200 = 0.8571),
+    // coldStartMs, and durationMs without ever logging the suggestion text.
+    const logEntry = diagnostics
+      .logEntries()
+      .find((entry) => entry.message === 'Next-message suggestion usage')
+    expect(logEntry).toBeDefined()
+    expect(logEntry?.level).toBe('info')
+    expect(logEntry?.data).toMatchObject({
+      sessionId: created.id,
+      agentId: 'pi',
+      route: 'fork',
+      model: 'anthropic/claude-sonnet-4-5',
+      contextUsed: 12_500,
+      produced: true,
+      coldStartMs: 145,
+      collectDurationMs: 310,
+      inputTokens: 200,
+      outputTokens: 24,
+      thoughtTokens: 10,
+      cacheReadTokens: 3600,
+      cacheWriteTokens: 400,
+      totalTokens: 4224,
+      cacheHitRatio: 0.8571,
+    })
+    expect(typeof logEntry?.data?.durationMs).toBe('number')
+    expect(typeof logEntry?.data?.forkOpenMs).toBe('number')
+    expect(JSON.stringify(diagnostics.logEntries())).not.toContain('private-token-9921')
+  })
+
+  it('scopes promptSuggestions to foreground user sessions, skips third-party Claude providers, and pauses backgrounded Claude sessions', async () => {
+    const repo = path.join(dir, 'repo-prompt-suggestions-scope')
+    await mkdir(repo, { recursive: true })
+
+    const newSessionCalls: { options: SessionOptions }[] = []
+    const pausedCalls: { sessionId: string; paused: boolean }[] = []
+    let seq = 0
+    const connection = {
+      isClosed: false,
+      register: () => {},
+      unregister: () => {},
+      reopen: () => {},
+      newSession: vi.fn(async (_cwd: string, options: SessionOptions) => {
+        newSessionCalls.push({ options })
+        seq += 1
+        return { sessionId: `claude-s-${seq}`, config: [] }
+      }),
+      resumeSession: vi.fn(async (id: string) => ({ sessionId: id, config: [] })),
+      prompt: vi.fn(async () => ({ stopReason: 'end_turn' as const, tokens: null, models: [] })),
+      cancel: async () => {},
+      setConfigOption: async () => [],
+      setPromptSuggestionsPaused: vi.fn(async (sessionId: string, paused: boolean) => {
+        pausedCalls.push({ sessionId, paused })
+      }),
+      closeSession: async () => {},
+      close: async () => {},
+      listSessions: async () => [],
+      respondPermission: () => {},
+    } as unknown as AgentConnection
+    const runtime = {
+      agentId: 'claude-code' as const,
+      connection,
+      kettu: true,
+      init: {
+        version: '2.1.337',
+        capabilities: {
+          loadSession: false,
+          listSessions: true,
+          resumeSession: true,
+          closeSession: true,
+          deleteSession: true,
+          forkSession: true,
+          forkAtMessage: true,
+          mcpHttp: true,
+          mcpSse: false,
+          promptSuggestions: true,
+          prompt: { image: true, audio: false, embeddedContext: false },
+        },
+      },
+    }
+    const agents = {
+      has: (id: string) => id === 'claude-code',
+      name: () => 'Claude Code',
+      isDisabled: () => false,
+      signedIn: () => {},
+      authRequired: vi.fn(),
+      status: () => ({ capabilities: runtime.init.capabilities, limits: [] }),
+      hasContext: () => false,
+      refreshLimits: async () => {},
+      runtime: () => runtime,
+      ensureReady: vi.fn(async () => runtime),
+    }
+    const { sessions } = manager(
+      {},
+      {
+        agents,
+        settings: { promptSuggestions: true },
+      },
+    )
+    await sessions.load()
+
+    // 1. Interactive foreground user session on official Claude gets suggestions: true.
+    const userA = await sessions.create({
+      agentId: 'claude-code',
+      projectPath: repo,
+      prompt: [{ type: 'text', text: 'First interactive session' }],
+    })
+    expect(newSessionCalls[0]!.options.suggestions).toBe(true)
+
+    // 2. Subsession (startedBy) and bot work session never enable promptSuggestions.
+    await sessions.create({
+      agentId: 'claude-code',
+      projectPath: repo,
+      prompt: [{ type: 'text', text: 'Subsession work' }],
+      startedBy: userA.id,
+    })
+    expect(newSessionCalls[1]!.options.suggestions).toBeUndefined()
+
+    await sessions.create({
+      agentId: 'claude-code',
+      projectPath: repo,
+      prompt: [{ type: 'text', text: 'Bot work' }],
+      bot: { botId: 'bot-1', role: 'work', sourceKind: 'main' },
+    })
+    expect(newSessionCalls[2]!.options.suggestions).toBeUndefined()
+
+    // 3. Claude Code session pinned to a third-party custom provider disables promptSuggestions.
+    await sessions.create({
+      agentId: 'claude-code',
+      projectPath: repo,
+      prompt: [{ type: 'text', text: 'Third-party provider session' }],
+      provider: { providerId: 'custom-proxy', model: 'deepseek-chat', protocol: 'anthropic' },
+    })
+    expect(newSessionCalls[3]!.options.suggestions).toBeUndefined()
+
+    // 4. Switching active shown session pauses prompt suggestions on the backgrounded session
+    // and resumes them on the foreground session.
+    const userB = await sessions.create({
+      agentId: 'claude-code',
+      projectPath: repo,
+      prompt: [{ type: 'text', text: 'Second interactive session' }],
+    })
+    pausedCalls.length = 0
+    sessions.show([userA.id], 'win-1')
+    await vi.waitFor(() => {
+      expect(pausedCalls).toContainEqual({ sessionId: 'claude-s-1', paused: false })
+      expect(pausedCalls).toContainEqual({ sessionId: 'claude-s-5', paused: true })
+    })
+    pausedCalls.length = 0
+    sessions.show([userB.id], 'win-1')
+    await vi.waitFor(() => {
+      expect(pausedCalls).toContainEqual({ sessionId: 'claude-s-1', paused: true })
+      expect(pausedCalls).toContainEqual({ sessionId: 'claude-s-5', paused: false })
+    })
   })
 })
 
@@ -26820,5 +27154,139 @@ describe('session.beforeSend slash command handling', () => {
         },
       ],
     })
+  })
+})
+
+describe('lazy archived sessions metadata, bots, and multi-folder projects', () => {
+  it('tracks bot_main, bot_work, and multi-folder project counts accurately in archivedStats and listArchived', async () => {
+    const rootA = path.join(dir, 'repo-main')
+    const extraFolder = path.join(dir, 'repo-extra')
+    const botWorkspace = path.join(dir, 'bot-ws')
+    await mkdir(rootA, { recursive: true })
+    await mkdir(extraFolder, { recursive: true })
+    await mkdir(botWorkspace, { recursive: true })
+
+    const projectRecord = {
+      path: rootA,
+      name: 'MultiRepo',
+      folders: [rootA, extraFolder],
+      addedAt: 100,
+      lastOpenedAt: 100,
+      missing: false,
+    }
+    const projectsStub: Partial<Projects> = {
+      list: () => [projectRecord],
+      find: (p: string) => (p === rootA || p === extraFolder ? projectRecord : undefined),
+    }
+
+    const base = {
+      agentId: 'codex' as const,
+      acpSessionId: 'acp-seed',
+      title: null,
+      parentId: null,
+      lastViewedAt: null,
+      description: null,
+      branch: null,
+      createdAt: 1_000,
+      updatedAt: 2_000,
+    }
+    const records: SessionRecord[] = [
+      {
+        ...base,
+        id: 'active-1',
+        projectPath: rootA,
+        origin: 'user',
+        title: 'Active session',
+        createdAt: 1_000,
+        updatedAt: 2_000,
+      },
+      {
+        ...base,
+        id: 'arch-folder-b',
+        projectPath: extraFolder,
+        origin: 'user',
+        title: 'Extra folder fix',
+        createdAt: 3_000,
+        updatedAt: 3_500,
+        archivedAt: 4_000,
+      },
+      {
+        ...base,
+        id: 'arch-bot-main-full',
+        projectPath: botWorkspace,
+        origin: 'bot_main',
+        title: 'Bot chat',
+        createdAt: 1_500,
+        updatedAt: 4_500,
+        archivedAt: 5_000,
+        hasMessages: true,
+        bot: { botId: 'bot-1', role: 'main', botName: 'Helper', botHandle: 'helper' },
+      },
+      {
+        ...base,
+        id: 'arch-bot-main-empty',
+        projectPath: botWorkspace,
+        origin: 'bot_main',
+        title: null,
+        createdAt: 1_600,
+        updatedAt: 1_600,
+        archivedAt: 5_100,
+        bot: { botId: 'bot-1', role: 'main', botName: 'Helper', botHandle: 'helper' },
+      },
+      {
+        ...base,
+        id: 'arch-bot-work',
+        projectPath: extraFolder,
+        origin: 'bot_work',
+        title: 'Bot work item',
+        createdAt: 2_500,
+        updatedAt: 5_500,
+        archivedAt: 6_000,
+        bot: { botId: 'bot-1', role: 'work', botName: 'Helper', botHandle: 'helper' },
+      },
+    ]
+
+    const store = sessionsFile(dir, log)
+    store.save({ version: 1, sessions: records })
+    await store.flush()
+
+    const { sessions } = manager(projectsStub)
+    await sessions.load()
+
+    expect(sessions.list(undefined, { excludeArchived: true }).map((s) => s.id)).toEqual([
+      'active-1',
+    ])
+    expect(sessions.list().map((s) => s.id)).toHaveLength(5)
+
+    // listDelta full fallback also respects excludeArchived.
+    const delta = sessions.listDelta(0, undefined, { excludeArchived: true })
+    expect(delta.full).toBe(true)
+    expect(delta.changed.map((s) => s.id)).toEqual(['active-1'])
+
+    const stats = sessions.archivedStats()
+    expect(stats.total).toBe(4)
+    expect(stats.topLevel).toBe(3) // excludes empty bot_main
+    expect(stats.lastUserStartedAt).toBe(3_000)
+    expect(stats.byProject[rootA]).toBe(2) // arch-folder-b + arch-bot-work mapped to owner rootA
+    expect(stats.byProjectTopLevel[rootA]).toBe(2)
+    expect(stats.byBot['bot-1']).toEqual({ mainChats: 1, workSessions: 1 })
+
+    // Filtering by secondary folder matches owning project rootA.
+    const byProject = sessions.listArchived({ projectPath: extraFolder })
+    expect(byProject.items.map((item) => item.summary.id)).toEqual([
+      'arch-bot-work',
+      'arch-folder-b',
+    ])
+
+    // Bot main thread appears under projectPath: null (No project), empty bot_main excluded.
+    const noProject = sessions.listArchived({ projectPath: null })
+    expect(noProject.items.map((item) => item.summary.id)).toEqual(['arch-bot-main-full'])
+
+    // Searching by @handle finds bot sessions.
+    const byBotHandle = sessions.listArchived({ query: '@helper' })
+    expect(byBotHandle.items.map((item) => item.summary.id)).toEqual([
+      'arch-bot-work',
+      'arch-bot-main-full',
+    ])
   })
 })

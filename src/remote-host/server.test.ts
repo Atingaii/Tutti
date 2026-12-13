@@ -332,6 +332,7 @@ describe('a paired device', () => {
         'tool-output-append',
         'structured-diff',
         'session-list-delta',
+        'archived-sessions-lazy',
         'session-scope',
         'response-stream',
         'data-lane',
@@ -586,6 +587,7 @@ describe("a device's notifications", () => {
         'tool-output-append',
         'structured-diff',
         'session-list-delta',
+        'archived-sessions-lazy',
         'session-scope',
         'response-stream',
         'data-lane',
@@ -629,6 +631,7 @@ describe("a device's notifications", () => {
         'tool-output-append',
         'structured-diff',
         'session-list-delta',
+        'archived-sessions-lazy',
         'session-scope',
         'response-stream',
         'data-lane',
@@ -649,6 +652,7 @@ describe("a device's notifications", () => {
         'tool-output-append',
         'structured-diff',
         'session-list-delta',
+        'archived-sessions-lazy',
         'session-scope',
         'response-stream',
         'data-lane',
@@ -2339,7 +2343,9 @@ describe('control lane file.read and file.archive', () => {
     const t = await setup()
     const device = await t.connect()
     const welcome = (await device.first) as { features?: string[] }
-    expect(welcome.features).toEqual(expect.arrayContaining(['file-transfer', 'host-fs']))
+    expect(welcome.features).toEqual(
+      expect.arrayContaining(['file-transfer', 'host-fs', 'archived-sessions-lazy']),
+    )
 
     const testDir = await tempFolder('kettu-file-read-')
     const samplePath = path.join(testDir, 'sample.bin')

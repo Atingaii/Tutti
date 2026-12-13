@@ -24,6 +24,7 @@ import {
   RewindPointMissingError,
   type AgentConnection,
   type AgentInit,
+  type CollectedTurn,
   type ConnectionHooks,
   type ForkPoint,
   type ListedSession,
@@ -178,6 +179,10 @@ interface Proc {
   stop: AbortController
   ready: Promise<void>
   stopping: boolean
+  /** Process launch + handshake duration in milliseconds, captured once `ready` resolves. */
+  coldStartMs: number | null
+  /** True once a prompt turn has run on this process (distinguishes warm vs fresh cold start). */
+  used: boolean
   /** The end of what it wrote to stderr, which says why a start failed. */
   stderr: string
 }
@@ -1217,10 +1222,11 @@ export class PiConnection implements AgentConnection {
       if (session.options.providerLaunch?.piProvider) {
         extra[PROVIDERS_VARIABLE] = JSON.stringify([session.options.providerLaunch.piProvider])
       }
-    } else if (session.options.hidden === 'suggest') {
+    } else if (session.options.hidden === 'suggest' || session.options.hidden === 'titles') {
       session.permissionNonce = null
-      // Ephemeral suggestion forks do not invoke tools or extensions: skip Tutti's extension and
-      // disable user/project extensions to avoid cold-loading them on every turn.
+      // Ephemeral suggestion forks and lightweight title/summary sessions do not invoke tools or
+      // extensions: skip Tutti's extension and disable user/project extensions to avoid cold-loading
+      // them and bloating context.
       args.push('--no-extensions')
     } else {
       session.permissionNonce = null
@@ -1260,6 +1266,7 @@ export class PiConnection implements AgentConnection {
       }
     }
     session.options.signal?.throwIfAborted()
+    const launchedAt = performance.now()
     const stop = new AbortController()
     const child = this.context.spawn({
       command,
@@ -1274,6 +1281,8 @@ export class PiConnection implements AgentConnection {
       stop,
       ready: Promise.resolve(),
       stopping: false,
+      coldStartMs: null,
+      used: false,
       stderr: '',
     }
     child.stderr?.on('data', (chunk: Buffer | string) => {
@@ -1286,7 +1295,9 @@ export class PiConnection implements AgentConnection {
         this.hooks.log('warn', `Pi wrote a line that is no record: ${line.slice(0, 200)}`),
     })
     void proc.rpc.closed.then(() => this.exited(session, proc))
-    proc.ready = this.handshake(session, proc, start)
+    proc.ready = this.handshake(session, proc, start).then(() => {
+      proc.coldStartMs = Math.max(0, Math.round(performance.now() - launchedAt))
+    })
     // A start that failed is reported by the caller that awaits it.
     proc.ready.catch(() => {})
     return proc
@@ -1523,6 +1534,7 @@ export class PiConnection implements AgentConnection {
     images: readonly PiImage[],
     sent?: (ref: string) => void,
   ): Promise<PromptResult> {
+    proc.used = true
     session.cancelling = false
     const done = new Promise<PromptResult>((resolve, reject) => {
       this.newTurn(session, false, resolve, reject, sent)
@@ -1567,19 +1579,41 @@ export class PiConnection implements AgentConnection {
   }
 
   async collect(sessionId: string, prompt: string | readonly PromptBlock[]): Promise<string[]> {
+    return (await this.collectWithUsage(sessionId, prompt)).texts
+  }
+
+  async collectWithUsage(
+    sessionId: string,
+    prompt: string | readonly PromptBlock[],
+  ): Promise<CollectedTurn> {
     const session = this.requireSession(sessionId)
     if (session.turn) throw new AgentRequestError('agent_error', t('agentRun.turnRunning'))
+    const startedAt = performance.now()
+    const hadWarmProc = Boolean(session.proc && !session.proc.stopping && session.proc.used)
     const proc = await this.ready(session)
+    const coldStartMs = hadWarmProc ? 0 : (proc.coldStartMs ?? 0)
     const texts: string[] = []
     session.collected = texts
     const { message, images } =
       typeof prompt === 'string' ? { message: prompt, images: [] } : promptMessage(prompt)
+    let result: PromptResult
     try {
-      await this.run(session, proc, message, images)
+      result = await this.run(session, proc, message, images)
     } finally {
       session.collected = null
     }
-    return texts
+    const durationMs = Math.max(0, Math.round(performance.now() - startedAt))
+    const model =
+      result.models[0]?.model ??
+      (session.model ? `${session.model.provider}/${session.model.id}` : null)
+    return {
+      texts,
+      tokens: result.tokens,
+      model,
+      models: result.models,
+      durationMs,
+      coldStartMs,
+    }
   }
 
   async steer(

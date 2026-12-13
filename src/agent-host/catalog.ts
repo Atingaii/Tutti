@@ -223,8 +223,8 @@ export interface AgentDefinition {
   toolGateway?: boolean
   /**
    * Declares MCP tools to its model only as it needs them, so Tutti's server lists it all of its
-   * tools. Any other agent without `toolGateway` declares every tool it is given, and gets all but
-   * those that act only when the user asks, with a gateway to those.
+   * tools. Any other agent declares every tool it is given, so Tutti's server lists only its core
+   * tools with `call_kettu_tool` for on-demand access to the rest.
    */
   defersMcpTools?: boolean
   /** How Tutti can install the harness's program for the user, by its vendor's routes. */

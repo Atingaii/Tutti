@@ -828,6 +828,7 @@ class OfficialBareIpRelayFixTest {
                     val standbyJoined = CompletableDeferred<Unit>()
                     val directHostEndRef = AtomicReference<MemoryTransport?>(null)
                     val allowDirect = AtomicBoolean(true)
+                    val directReady = CompletableDeferred<Unit>()
                     val channelStandby = RemoteChannel(
                         host = directHost,
                         client = ClientInfo(version = "0.2.0", platform = "android"),
@@ -838,12 +839,12 @@ class OfficialBareIpRelayFixTest {
                             regions = service,
                             allowed = { true },
                             isSignedIn = { true },
-                            // Keep relay stagger well above Noise handshake latency on slower CI runners
-                            // so the direct route deterministically wins and opens the standby relay.
-                            staggerMs = 2_000L,
+                            // Stagger only orders competing relays. Hold the fake relay until the
+                            // direct session is online so this tests standby promotion, not a race.
                             open = { _, _ ->
                                 val (devEnd, hostEnd) = makePair()
                                 hostScope.launch {
+                                    directReady.await()
                                     serveHost(
                                         hostKey = hostKey,
                                         hostEnd = hostEnd,
@@ -869,6 +870,7 @@ class OfficialBareIpRelayFixTest {
                     try {
                         channelStandby.start()
                         withTimeout(10_000L) { channelStandby.connectionState.first { it is ConnectionState.Online } }
+                        directReady.complete(Unit)
                         assertTrue(channelStandby.reachState.value is HostReach.Direct)
                         withTimeout(10_000L) { standbyJoined.await() }
 

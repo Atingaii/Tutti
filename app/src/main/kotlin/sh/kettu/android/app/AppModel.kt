@@ -336,7 +336,7 @@ class AppModel(val context: Context) {
     val regions = RelayRegionService(
         main = TuttiWorkspace.ORIGIN,
         file = File(context.filesDir, "relay_regions.json"),
-        accessToken = { runCatching { account.relayToken().token }.getOrNull() },
+        accessToken = { null },
         exchangeRelayToken = { account.relayToken() },
         initialPreference = RelayPreference.fromRawValue(prefs.getString("preferredRelay", null))
             .normalizeOfficialOnly(),
@@ -609,6 +609,7 @@ class AppModel(val context: Context) {
                 }
                 // Wait for regions.setActive before rebuilding host channels so initial relay
                 // dials never observe active == false on cold start or sign-in.
+                if (newAccountId != lastAccountId) regions.setActive(false)
                 applyRegionsActive()
                 rebuildVisibleHosts()
                 // Disconnect remaining channels from official Kettu relays on sign-out while
@@ -628,6 +629,8 @@ class AppModel(val context: Context) {
         }
         scope.launch {
             knownHostStore.hostsFlow.collect {
+                val signedIn = account.status.value is AccountStatus.SignedIn
+                regions.setActive(signedIn && !_state.value.localMode && _state.value.relayEnabled)
                 rebuildVisibleHosts()
             }
         }
@@ -727,14 +730,19 @@ class AppModel(val context: Context) {
         return hasCellular && !hasLocalOrVpn
     }
 
-    private fun handleNetworkTransition(cellularOnly: Boolean? = null) {
+    private fun clearIdleConnections() {
         // ConnectivityManager 回调运行在 binder 线程，需切回主线程读取 hostModels，并在 IO 线程清理旧连接池
         scope.launch(Dispatchers.IO) {
             runCatching { OkHttpRelaySocket.evictConnections() }
+            runCatching { account.workspace?.evictConnections() }
             runCatching { AccountService.evictConnections() }
             runCatching { RelayRegionService.evictConnections() }
             runCatching { Discovery.evictConnections() }
         }
+    }
+
+    private fun handleNetworkTransition(cellularOnly: Boolean? = null) {
+        clearIdleConnections()
         scope.launch {
             hostModels.values.toList().forEach { it.remote?.networkChanged(cellularOnly = cellularOnly) }
         }
@@ -1957,6 +1965,7 @@ class AppModel(val context: Context) {
     }
 
     fun onEnterForeground() {
+        clearIdleConnections()
         inBackground = false
         KettuKeepAliveService.stop(context)
         lock.onEnterForeground()

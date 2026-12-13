@@ -832,6 +832,46 @@ class RemoteChannelReconnectTest {
     }
 
     @Test
+    fun `foreground interrupts a stale dial but leaves a fresh one alone`(): Unit = runBlocking {
+        val clock = AtomicLong(1_000L)
+        val attempts = AtomicInteger()
+        val first = CompletableDeferred<Unit>()
+        val next = CompletableDeferred<Unit>()
+        val deviceKey = NoiseKeyPair.generate()
+        val channel = RemoteChannel(
+            host = testHost(
+                hostKey = NoiseKeyPair.generate(),
+                addresses = listOf(DirectAddress("192.168.1.60", 42420)),
+            ),
+            client = testClient,
+            deviceKey = { deviceKey },
+            timing = RemoteChannel.Timing(attemptMs = 15_000L, waitingQuietMs = 2_000L),
+            nowMonotonicMs = clock::get,
+            connect = {
+                if (attempts.incrementAndGet() == 1) first.complete(Unit) else next.complete(Unit)
+                kotlinx.coroutines.awaitCancellation()
+            },
+        )
+        try {
+            channel.start()
+            withTimeout(5_000L) { first.await() }
+            channel.setForeground(false)
+            clock.addAndGet(250L)
+            channel.setForeground(true)
+            delay(100L)
+            assertEquals(1, attempts.get())
+
+            channel.setForeground(false)
+            clock.addAndGet(10_000L)
+            channel.setForeground(true)
+            withTimeout(2_500L) { next.await() }
+            assertEquals(2, attempts.get())
+        } finally {
+            channel.stop()
+        }
+    }
+
+    @Test
     fun `manual retry and networkChanged interrupt stalled dial and recover after OTHER_ACCOUNT`(): Unit = runBlocking {
         val hostKey = NoiseKeyPair.generate()
         val deviceKey = NoiseKeyPair.generate()

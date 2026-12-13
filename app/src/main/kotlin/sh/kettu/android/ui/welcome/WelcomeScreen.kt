@@ -1181,7 +1181,7 @@ private fun WelcomeStepOneContent(
         ) {
             if (deviceLimitHit) {
                 KettuButton(
-                    text = KettuStrings.t("Manage devices on kettu.sh"),
+                    text = KettuStrings.t("Manage computers in Tutti"),
                     icon = KettuIcon.External,
                     onClick = onManageDevices,
                     modifier = Modifier.fillMaxWidth(),

@@ -105,7 +105,8 @@ fun BotAvatarPreset.drawableRes(): Int = when (animalName) {
     "lion" -> R.drawable.bot_avatar_shiba
     "elephant" -> R.drawable.bot_avatar_cat
     "whale" -> R.drawable.bot_avatar_koala
-    else -> R.drawable.bot_avatar_fox
+    "fox" -> R.drawable.bot_avatar_fox
+    else -> R.drawable.app_icon_preview_kettu
 }
 
 /**

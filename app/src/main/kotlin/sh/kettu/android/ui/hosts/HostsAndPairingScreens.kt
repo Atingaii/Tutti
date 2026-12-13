@@ -1924,7 +1924,7 @@ fun AddComputerScreen(
                     HostCardDivider()
                     HostNavRow(
                         title = KettuStrings.t("Enter code or link"),
-                        subtitle = KettuStrings.t("Enter an 8-character code (K7M9-P4X2) or paste a kettu.sh/pair link."),
+                        subtitle = KettuStrings.t("Enter an 8-character code (K7M9-P4X2) or paste a tutti.sparkon.cn/pair link."),
                         icon = KettuIcon.Link,
                         iconTint = colors.primaryInk,
                         showChevron = false,
@@ -4036,7 +4036,7 @@ private fun pairingFix(error: Throwable?): PairingFix? = when {
 private fun PairingFix.label(): String = when (this) {
     PairingFix.SignIn -> KettuStrings.t("Sign in to Kettu")
     PairingFix.SwitchAccount -> KettuStrings.t("Sign in with that account")
-    PairingFix.ManageDevices -> KettuStrings.t("Manage devices on kettu.sh")
+    PairingFix.ManageDevices -> KettuStrings.t("Manage computers in Tutti")
 }
 
 /**

@@ -63,6 +63,8 @@ class TuttiWorkspace(private val device: DeviceKeyStore, private val hosts: Know
         .retryOnConnectionFailure(true)
         .build()
 
+    fun evictConnections() = http.connectionPool.evictAll()
+
     // Try the next route if connecting fails, but never replay a submitted password or code.
     private class SingleUse(private val delegate: RequestBody) : RequestBody() {
         override fun contentType() = delegate.contentType()
@@ -89,9 +91,12 @@ class TuttiWorkspace(private val device: DeviceKeyStore, private val hosts: Know
         }
         if (fields != null) {
             val json = buildJsonObject { fields.forEach { (name, value) -> put(name, value) } }
-            req.method(method, SingleUse(json.toString().toRequestBody("application/json".toMediaType())))
+            val payload = json.toString().toRequestBody("application/json".toMediaType())
+            req.method(method, if (path == "relay-token") payload else SingleUse(payload))
         }
-        http.newCall(req.build()).execute().use { response ->
+        val call = http.newCall(req.build())
+        if (path == "relay-token") call.timeout().timeout(8, TimeUnit.SECONDS)
+        call.execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 val code = runCatching { Json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()

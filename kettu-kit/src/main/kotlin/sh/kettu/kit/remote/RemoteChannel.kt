@@ -214,6 +214,7 @@ class RemoteChannel private constructor(
         val transport: Transport,
         val channel: NoiseChannel,
         var reach: HostReach,
+        var staleOnWake: Boolean = false,
         var version: Int = 1,
         var features: Set<String> = emptySet(),
         val handshakeMs: Long? = null,
@@ -417,6 +418,7 @@ class RemoteChannel private constructor(
     // wakeups between checking foreground/backoff state and suspending in sleepInterruptible().
     private var wakeGeneration: Long = 0L
     private var currentAttemptJob: Job? = null
+    private var attemptStartedMs = 0L
     private var currentAttemptHandshaken: java.util.concurrent.atomic.AtomicBoolean? = null
     private var attemptInterrupted: Boolean = false
     private var manualRetryPending: Boolean = false
@@ -691,11 +693,17 @@ class RemoteChannel private constructor(
             val now = nowMonotonicMs()
             failures = 0
             val current = session
+            if (current == null && pairing == null && currentAttemptJob != null &&
+                now - attemptStartedMs >= timing.waitingQuietMs
+            ) {
+                interruptAttemptLocked()
+            }
             if (current != null && current.version >= KEEPALIVE_VERSION &&
                 ((now - sentAtMs) >= timing.hostSilenceMs || (now - heardAtMs) >= timing.hostSilenceMs)
             ) {
                 // Away longer than the host silence threshold (including Doze sleep when backed
                 // by SystemClock.elapsedRealtime): close the stale socket immediately to resume.
+                current.staleOnWake = true
                 current.transport.close()
             } else {
                 sendPaceLocked()
@@ -703,7 +711,7 @@ class RemoteChannel private constructor(
                     (now - heardAtMs) >= timing.waitingQuietMs
                 ) {
                     // Probe immediately so half-open sockets after brief backgrounding fail fast.
-                    pingNowLocked()
+                    pingNowLocked(fast = true)
                 }
                 compareSoonLocked(0L)
                 shouldJoinStandby = true
@@ -875,7 +883,11 @@ class RemoteChannel private constructor(
                 setStateLocked(ConnectionState.Connecting)
                 // The old runner publishes Failed just before it returns. It may still be
                 // active when the user retries, but can no longer handle a wakeup.
-                runnerJob = scope.launch { runLoop() }
+                val previous = runnerJob
+                runnerJob = scope.launch {
+                    previous?.join()
+                    runLoop()
+                }
                 wakeLocked()
                 return
             }
@@ -1159,7 +1171,7 @@ class RemoteChannel private constructor(
                     // Record unexpected drops immediately (including on RelayRegionService) so
                     // reconnects and standby fallbacks skip the just-dropped node.
                     val droppedRelayOrigin: String? = synchronized(lock) {
-                        if (ending is Ending.Dropped) {
+                        if (ending is Ending.Dropped && session?.staleOnWake != true) {
                             val reach = session?.reach
                             if (reach != null) {
                                 times.failed(reach.pathKey)
@@ -1438,6 +1450,7 @@ class RemoteChannel private constructor(
                 }
                 synchronized(lock) {
                     currentAttemptJob = work
+                    attemptStartedMs = nowMonotonicMs()
                     currentAttemptHandshaken = handshakenFlag
                 }
                 val timeoutJob = launch {

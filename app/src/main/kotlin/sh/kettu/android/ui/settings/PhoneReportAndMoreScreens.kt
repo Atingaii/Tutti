@@ -726,7 +726,7 @@ internal fun AboutSettingsSubScreen(
                     )
                     SettingsRowDivider()
                     SettingsItemRow(
-                        title = KettuStrings.t("Privacy"),
+                        title = if (KettuStrings.isChinese()) "数据存储说明" else "Data storage",
                         icon = KettuIcon.Shield,
                         showExternal = true,
                         onClick = { pendingExternalUrl = app.account.page("/privacy/") },
@@ -1575,7 +1575,10 @@ fun PhoneReportScreen(
                     ) {
                         KettuIconView(icon = KettuIcon.ShieldCheck, size = 18.dp, tint = colors.ok)
                         Text(
-                            text = if (KettuStrings.isChinese()) {
+                            text = if (app.account.workspace != null) {
+                                if (KettuStrings.isChinese()) "诊断摘要仅在本机生成。分享前，请检查内容并选择接收方。"
+                                else "The summary stays on this phone. Review it before choosing where to share it."
+                            } else if (KettuStrings.isChinese()) {
                                 "隐私承诺：仅在你点击「发送报告」时才会打包提交。诊断包只记录连接状态、错误码与崩溃堆栈，绝不包含密钥、登录凭据或明文对话内容。"
                             } else {
                                 "Privacy note: nothing is uploaded until you tap Send report. Bundles contain connection events, errors, and stack traces only—never keys, tokens, or message text."
@@ -1611,7 +1614,7 @@ fun PhoneReportScreen(
             // 5. 发送与本地导出按钮区
             item(key = "report_actions") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    KettuButton(
+                    if (app.account.workspace == null) KettuButton(
                         text = if (sending) {
                             if (KettuStrings.isChinese()) "正在打包并发送…" else "Packing & sending…"
                         } else {

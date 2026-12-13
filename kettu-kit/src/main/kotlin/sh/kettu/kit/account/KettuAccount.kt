@@ -168,7 +168,15 @@ class KettuAccount(
     }
 
     /** 构造指定语言下的官网路径（如 `/account/`、`/account/devices/`）。 */
-    fun page(path: String): String = service.page(path, language())
+    fun page(path: String): String {
+        if (workspace == null) return service.page(path, language())
+        val repo = "https://github.com/Atingaii/Tutti"
+        return when (path) {
+            "/download/", "/changelog/" -> "$repo/releases/latest"
+            "/docs/", "/privacy/" -> if (language() == "zh-CN") "$repo/blob/main/README.zh-CN.md" else "$repo#readme"
+            else -> TuttiWorkspace.ORIGIN
+        }
+    }
 
     /**
      * 执行完整网页 OAuth 2.0 PKCE 登录流程：

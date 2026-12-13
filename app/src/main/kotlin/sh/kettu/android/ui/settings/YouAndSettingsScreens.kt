@@ -341,9 +341,9 @@ internal fun SignInFailure.localizedNotice(): String = when (this) {
         "Could not reach Tutti right now. Check your network and try again."
     }
     SignInFailure.DEVICE_LIMIT -> if (KettuStrings.isChinese()) {
-        "账号已达到套餐设备上限，请前往 kettu.sh 下线闲置设备后再试。"
+        "账号已达到套餐设备上限，请前往 Tutti 移除闲置电脑后再试。"
     } else {
-        "All device slots on your plan are in use. Sign out an old device on kettu.sh and try again."
+        "All device slots on your plan are in use. Sign out an old device in Tutti and try again."
     }
     SignInFailure.DISABLED -> if (KettuStrings.isChinese()) {
         "此 Tutti 账号已被停用。"
@@ -374,7 +374,7 @@ internal fun SignedOutReason.localizedNotice(): String = if (KettuStrings.isChin
     }
 } else {
     when (this) {
-        SignedOutReason.ACCOUNT_PAGE -> "This device was signed out from kettu.sh."
+        SignedOutReason.ACCOUNT_PAGE -> "This device was signed out from Tutti."
         SignedOutReason.ADMIN -> "This session was ended by an administrator."
         SignedOutReason.DISABLED -> "This account has been disabled."
         SignedOutReason.REUSED -> "Signed out automatically to protect your account. Please sign in again."
@@ -1475,7 +1475,7 @@ fun YouScreen(
                             pendingExternalUrl = app.account.page("/account/devices/")
                         },
                     ) {
-                        Text(KettuStrings.t("Manage devices on kettu.sh"), color = colors.control)
+                        Text(KettuStrings.t("Manage computers in Tutti"), color = colors.control)
                     }
                 }
             } else {
@@ -2323,7 +2323,7 @@ private fun AccountSettingsSubScreen(
                                     AccountClientRow(
                                         client = client,
                                         busy = signingOutClientId == client.id,
-                                        onRequestSignOut = { confirmKickClient = client },
+                                        onRequestSignOut = if (app.account.workspace == null) ({ confirmKickClient = client }) else null,
                                     )
                                 }
                             }
@@ -2518,7 +2518,7 @@ private fun AccountSettingsSubScreen(
 private fun AccountClientRow(
     client: AccountClient,
     busy: Boolean,
-    onRequestSignOut: () -> Unit,
+    onRequestSignOut: (() -> Unit)?,
 ) {
     val langVersion = LocalLanguageVersion.current
     val colors = Palette.colors
@@ -2584,7 +2584,7 @@ private fun AccountClientRow(
                 strokeWidth = 2.dp,
                 color = colors.dangerStrong,
             )
-        } else {
+        } else if (onRequestSignOut != null) {
             KettuButton(
                 text = KettuStrings.t("Sign out"),
                 style = KettuButtonStyle.Danger,

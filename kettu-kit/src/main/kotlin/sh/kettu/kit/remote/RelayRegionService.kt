@@ -343,6 +343,10 @@ class RelayRegionService(
     private var preference: RelayPreference = initialPreference
     private var active: Boolean = false
     private var activeGeneration: Long = 0L
+    // Workspace grants last 90 seconds and come from the account service, independently
+    // of the region discovery features advertised by the relay.
+    private val workspace = main == sh.kettu.kit.account.TuttiWorkspace.ORIGIN
+    private val renewalLead = if (workspace) minOf(20_000L, timing.renewMs) else timing.renewMs
     private var foreground: Boolean = false
     private var tickerJob: Job? = null
     private var readingJob: Job? = null
@@ -594,7 +598,7 @@ class RelayRegionService(
             State(foreground, active, list?.regions ?: emptyList(), ownRelays.values.toList())
         }
         if (!isFg) return
-        if (isAct) {
+        if (isAct && !workspace) {
             readFeatures()
             val shouldReadList = mutex.withLock {
                 features?.contains(Relay.REGIONS_FEATURE) ?: (list != null)
@@ -627,7 +631,7 @@ class RelayRegionService(
                 relay = null
             }
             val kept = if (active && !wasCurrentRelay && current != null &&
-                (current.expiresAtMs - nowMs()) > timing.renewMs
+                (current.expiresAtMs - nowMs()) > renewalLead
             ) {
                 current.token
             } else {
@@ -636,6 +640,7 @@ class RelayRegionService(
             kept to wasRelay
         }
         if (reusableRelayToken != null) return reusableRelayToken
+        if (workspace) return renewRelayToken()?.token
 
         readFeatures()
         val refreshedRelay = relayTokenNow()
@@ -657,6 +662,7 @@ class RelayRegionService(
 
     /** Triggers a 30s-debounced refresh of the signed region list after an unreachable/draining node. */
     suspend fun failed() {
+        if (workspace) return
         val shouldTrigger = mutex.withLock {
             if (!active || readingJob?.isActive == true) return@withLock false
             val last = lastReadMs
@@ -1240,7 +1246,7 @@ class RelayRegionService(
     private fun rescheduleLocked() {
         tickerJob?.cancel()
         tickerJob = null
-        if (!active || !foreground) return
+        if (!active || !foreground || workspace) return
         tickerJob = scope.launch {
             tick(reporting = false)
             delay(timing.firstReportMs)
@@ -1273,7 +1279,7 @@ class RelayRegionService(
             val supportsTokens = features?.contains(Relay.RELAY_TOKENS_FEATURE) ?: (list != null)
             val ok = active && supportsTokens
             val current = relay
-            val valid = if (current != null && (current.expiresAtMs - nowMs()) > timing.renewMs) current.token else null
+            val valid = if (current != null && (current.expiresAtMs - nowMs()) > renewalLead) current.token else null
             ok to valid
         }
         if (!eligible) return null
@@ -1284,7 +1290,7 @@ class RelayRegionService(
     private suspend fun renewRelayToken(): RelayToken? = exchangeMutex.withLock {
         val (eligible, cached, gen) = mutex.withLock {
             val current = relay
-            val valid = if (current != null && (current.expiresAtMs - nowMs()) > timing.renewMs) current else null
+            val valid = if (current != null && (current.expiresAtMs - nowMs()) > renewalLead) current else null
             Triple(active, valid, activeGeneration)
         }
         if (!eligible) return@withLock null
@@ -1310,7 +1316,8 @@ class RelayRegionService(
                 }
             } else {
                 val held = relay
-                if (held != null && (held.expiresAtMs - nowMs()) <= timing.retryGapMs) {
+                val reserve = if (workspace) 5_000L else timing.retryGapMs
+                if (held != null && (held.expiresAtMs - nowMs()) <= reserve) {
                     relay = null
                 }
             }

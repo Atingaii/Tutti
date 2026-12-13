@@ -41,6 +41,34 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class ConnectionRelayP0Test {
+    @Test
+    fun `workspace shares short grants until renewal refusal or logout`() = runBlocking {
+        var now = 1000L
+        var issued = 0
+        val service = RelayRegionService(
+            main = sh.kettu.kit.account.TuttiWorkspace.ORIGIN,
+            nowMs = { now },
+            accessToken = { error("No account token on the workspace relay") },
+            exchangeRelayToken = { RelayToken("grant-${++issued}", now + 90_000L) },
+        )
+        try {
+            service.setForeground(false)
+            service.setActive(true)
+            assertEquals("grant-1", service.token())
+            now += 65_000L
+            assertEquals("grant-1", service.token())
+            assertEquals("grant-2", service.token("grant-1"))
+            now += 71_000L
+            assertEquals("grant-3", service.token())
+            service.setActive(false)
+            assertEquals(null, service.token())
+            service.setActive(true)
+            assertEquals("grant-4", service.token())
+        } finally {
+            service.close()
+        }
+    }
+
 
     private val testSeed = ByteArray(32) { (0x10 + it).toByte() }
     private val testPublicKey = CryptoPrimitives.ed25519PublicKey(testSeed)

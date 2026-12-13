@@ -8,7 +8,13 @@ import { promisify } from 'node:util'
 import { callControl } from './control'
 import { controlSocketPath, DATA_ENV } from './paths'
 import { readWorkspaceBinding } from './workspace'
-import { workspaceRestartPlan } from './workspace-idle'
+import {
+  previousWorkspaceRevision,
+  workspaceRestartPlan,
+  workspaceRestartSample,
+  workspaceRestartSessions,
+} from './workspace-idle'
+import { openCodeServicePid, prepareIdleOpenCodeStop } from './workspace-opencode'
 import { writeFileAtomic } from '../main/json-file'
 import { verifyMigrationRelease, workspaceRelease } from './workspace-release'
 
@@ -16,24 +22,35 @@ const exec = promisify(execFile)
 const base = path.join(os.homedir(), '.local', 'share', 'tutti')
 const data = path.join(base, 'data')
 
-// Check only the local control socket while work drains. Bound the wait so a newer
-// release can supersede this one and systemd still has time for a failed launch and rollback.
+// Bound the local checks so systemd still has time for a failed launch and rollback.
 async function waitForRestart(directory: string, wait: boolean, resume: boolean): Promise<boolean> {
   const socket = controlSocketPath(directory)
   if (!socket) return false
   const start = performance.now()
   const deadline = start + 4 * 60_000
+  const target = Number(process.env.TUTTI_WORKSPACE_RESUME_REVISION)
+  let canStopService = wait && resume && !!(await previousWorkspaceRevision(directory, target))
   for (;;) {
     const allowResume = resume && performance.now() - start >= 30_000
-    const plan = await workspaceRestartPlan(socket, allowResume)
-    if (plan) {
+    const sample = await workspaceRestartSample(socket)
+    const sessions = sample && workspaceRestartSessions(sample.work, allowResume)
+    if (sample && sessions) {
       await delay(2_000)
       const check = await workspaceRestartPlan(socket, allowResume)
-      if (
-        check?.pid === plan.pid &&
-        JSON.stringify(check.sessions) === JSON.stringify(plan.sessions)
-      )
+      if (check?.pid === sample.pid && JSON.stringify(check.sessions) === JSON.stringify(sessions))
         return true
+    } else if (sample && canStopService) {
+      const pid = openCodeServicePid(sample.work)
+      const stop = pid && (await prepareIdleOpenCodeStop(pid))
+      if (stop) {
+        await delay(2_000)
+        const check = await workspaceRestartSample(socket)
+        if (check?.pid === sample.pid && openCodeServicePid(check.work) === pid && (await stop())) {
+          // Even a successful stop must pass two fresh checks with no blocking processes.
+          canStopService = false
+          continue
+        }
+      }
     }
     if (!wait || performance.now() >= deadline) return false
     await delay(15_000)

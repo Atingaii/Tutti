@@ -36,7 +36,7 @@ export function workspaceRestartSessions(
   return sessions
 }
 
-export async function workspaceRestartPlan(socket: string, allowResume: boolean) {
+export async function workspaceRestartSample(socket: string) {
   const status = await callControl(socket, 'status', undefined, 5000)
   if (
     !status.service ||
@@ -51,8 +51,21 @@ export async function workspaceRestartPlan(socket: string, allowResume: boolean)
   }
   // Older services return empty lists after two seconds without a reply.
   const work = await callControl(socket, 'busy.get', {}, 1750)
-  const sessions = workspaceRestartSessions(work, allowResume)
-  return sessions && { pid: status.pid, sessions }
+  return { pid: status.pid, work }
+}
+
+export async function workspaceRestartPlan(socket: string, allowResume: boolean) {
+  const sample = await workspaceRestartSample(socket)
+  if (!sample) return null
+  const sessions = workspaceRestartSessions(sample.work, allowResume)
+  return sessions && { pid: sample.pid, sessions }
+}
+
+export async function previousWorkspaceRevision(data: string, target: number | null) {
+  if (!target || !Number.isSafeInteger(target)) return null
+  const trust = await readFile(path.join(data, '..', 'update-trust'), 'utf8').catch(() => '')
+  const current = trust.trim().split('\n')[1]
+  return current && /^[1-9]\d{0,14}$/.test(current) && Number(current) < target ? current : null
 }
 
 /** Called under the install lock, after loading the new unit and immediately before restart. */
@@ -68,15 +81,8 @@ export async function prepareWorkspaceRestart(
   // Never cut short a new turn that arrived after the two readiness samples.
   if (plan.sessions.some((item) => !item.startedAt || Date.now() - item.startedAt < 30_000))
     return false
-  const trust = await readFile(path.join(data, '..', 'update-trust'), 'utf8')
-  const fromVersion = trust.trim().split('\n')[1]
-  if (
-    !target ||
-    !Number.isSafeInteger(target) ||
-    !/^[1-9]\d{0,14}$/.test(fromVersion) ||
-    Number(fromVersion) >= target
-  )
-    return false
+  const fromVersion = await previousWorkspaceRevision(data, target)
+  if (!target || !fromVersion) return false
   const payload: UpdateResumeFile = {
     version: 1,
     createdAt: Date.now(),

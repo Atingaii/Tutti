@@ -5,6 +5,7 @@ import { expect, test } from 'vitest'
 import { UPDATE_RESUME_FILE } from '@shared/update-resume'
 import { consumeUpdateResume, waitForWorkspaceUpdate } from '../agent-host/update-resume'
 import { workspaceRestartSessions } from './workspace-idle'
+import { idleOpenCodeResponse, openCodeServicePid } from './workspace-opencode'
 import { readWorkspaceBinding, startupWorkspaceBinding } from './workspace'
 
 test('a migration boot is temporary and bound to the enrolled computer', async () => {
@@ -77,6 +78,65 @@ test('a signed workspace restart only interrupts explicitly recoverable foregrou
       true,
     ),
   ).toBeNull()
+})
+
+test('only the sole detached OpenCode service can be checked before an update', () => {
+  const terminal = {
+    id: 'cgroup:89360',
+    pid: 89360,
+    projectPath: '',
+    title: 'opencode.exe serve --service',
+    background: true,
+  }
+  const work = { sessions: [], terminals: [terminal], incomplete: false, systemdCgroupKill: true }
+  expect(openCodeServicePid(work)).toBe(89360)
+  expect(workspaceRestartSessions(work, true)).toBeNull()
+  expect(openCodeServicePid({ ...work, incomplete: true })).toBeNull()
+  expect(openCodeServicePid({ ...work, incomplete: undefined })).toBeNull()
+  expect(openCodeServicePid({ ...work, systemdCgroupKill: false })).toBeNull()
+  expect(openCodeServicePid({ ...work, terminals: [terminal, terminal] })).toBeNull()
+  expect(
+    openCodeServicePid({
+      ...work,
+      sessions: [
+        { sessionId: 's', agentId: 'opencode', title: null, turnStartedAt: 1, background: null },
+      ],
+    }),
+  ).toBeNull()
+  for (const override of [
+    { pid: 1 },
+    { id: 'pty' },
+    { background: false },
+    { title: 'opencode serve' },
+    { title: 'opencode serve --stdio' },
+    { title: 'opencode serve --service --port 9000' },
+    { title: 'other serve --service' },
+  ]) {
+    expect(openCodeServicePid({ ...work, terminals: [{ ...terminal, ...override }] })).toBeNull()
+  }
+  expect(
+    openCodeServicePid({
+      ...work,
+      terminals: [{ ...terminal, title: 'opencode serve --service' }],
+    }),
+  ).toBe(89360)
+})
+
+test('an unknown, partial or active OpenCode response never authorizes stopping the service', () => {
+  expect(idleOpenCodeResponse('{"data":{}}')).toBe(true)
+  for (const response of [
+    '',
+    'null',
+    '[]',
+    '{}',
+    '{"data":null}',
+    '{"data":[]}',
+    '{"data":{"ses_live":{}}}',
+    '{"data":{},"error":"not connected"}',
+    '{"data":',
+  ]) {
+    expect(idleOpenCodeResponse(response)).toBe(false)
+  }
 })
 
 test('the one-shot handoff requires a fresh, unambiguous turn and the committed release', async () => {

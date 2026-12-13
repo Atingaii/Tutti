@@ -213,6 +213,13 @@ can also switch when every active turn has a resumable harness session. Approval
 tools, queued messages, terminal and background jobs block the restart. An older host
 without recovery support, a migration or a bootstrap must wait for idle.
 
+Only a newer signed automatic update may stop a detached OpenCode service in the
+workspace unit. The updater checks that it is the sole blocker, verifies the installed
+executable and local service identity, and asks the CLI for active sessions twice.
+A child process, a busy session, an unknown response or a changed identity defers the
+update. After a graceful `opencode service stop`, all restart checks run again. A manual
+server, a foreground CLI and unrelated processes continue to block the restart.
+
 The installer saves only session identifiers, turn start times and release metadata. The
 new service matches this one-shot record against the final graceful shutdown snapshot.
 After a successful relay connection commits the target revision, each matching session

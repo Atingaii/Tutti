@@ -15,6 +15,7 @@ import {
 } from 'electron'
 import { DEFAULT_SETTINGS, normalizeAppIcon, type AppIcon } from '@shared/settings'
 import { createLogger } from './log'
+import { isWindowsStore } from './windows-store'
 
 const log = createLogger('app-icon')
 
@@ -334,7 +335,12 @@ export class AppIconController {
     const icoPath =
       this.deps.platform === 'win32' ? this.resolveWindowsIcoPath(effectiveIcon) : null
 
-    if (this.deps.platform === 'win32' && this.deps.isPackaged && this.deps.syncWindowsShortcuts) {
+    if (
+      !isWindowsStore &&
+      this.deps.platform === 'win32' &&
+      this.deps.isPackaged &&
+      this.deps.syncWindowsShortcuts
+    ) {
       const result = this.deps.syncWindowsShortcuts(effectiveIcon, icoPath)
       this.pinnedAppId = result.pinnedAppId
     }
@@ -363,7 +369,12 @@ export class AppIconController {
     effectiveIcon: AppIcon,
     icoPath: string | null,
   ): boolean {
-    if (window.isDestroyed() || typeof window.setAppDetails !== 'function' || !icoPath) {
+    if (
+      isWindowsStore ||
+      window.isDestroyed() ||
+      typeof window.setAppDetails !== 'function' ||
+      !icoPath
+    ) {
       return false
     }
     const baseAppId = this.deps.appUserModelId ?? APP_USER_MODEL_ID

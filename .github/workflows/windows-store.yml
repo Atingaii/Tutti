@@ -1,0 +1,96 @@
+name: Windows Store package
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Client version (X.Y.Z)
+        required: true
+        type: string
+      mode:
+        description: Validate with a test identity or prepare a package for Partner Center
+        type: choice
+        options: [validation, submission]
+        default: validation
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version }}
+  STORE_MODE: ${{ inputs.mode }}
+  TUTTI_STORE_IDENTITY: ${{ vars.TUTTI_STORE_IDENTITY }}
+  TUTTI_STORE_PUBLISHER: ${{ vars.TUTTI_STORE_PUBLISHER }}
+  TUTTI_STORE_PUBLISHER_NAME: ${{ vars.TUTTI_STORE_PUBLISHER_NAME }}
+  TUTTI_STORE_DISPLAY_NAME: ${{ vars.TUTTI_STORE_DISPLAY_NAME }}
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check Store identity, version and SDK
+        run: ./tools/workflow/windows-store.ps1 -Stage Check
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: npm pkg set "version=$env:VERSION"
+      - run: node tools/install/cua-driver.mjs
+      - run: pnpm build:only
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+          MAIN_VITE_UPDATE_MODE: store
+      - run: node tools/install/device-helpers.mjs
+      - run: pnpm exec electron-builder --win --${{ matrix.arch }} --dir --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Pack and unpack MSIX with the Windows SDK
+        run: ./tools/workflow/windows-store.ps1 -Stage Pack -Arch ${{ matrix.arch }}
+      - name: Launch the extracted app and check sign-in and Store update ownership
+        run: node tools/workflow/desktop-smoke.mjs
+        env:
+          TUTTI_STORE_SMOKE: '1'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: MSIX-${{ inputs.mode }}-${{ matrix.arch }}
+          path: dist/*.msix
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  bundle:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: MSIX-${{ inputs.mode }}-*
+          path: dist/packages
+          merge-multiple: true
+      - name: Verify bundle contents and test signing on a disposable validation copy
+        run: ./tools/workflow/windows-store.ps1 -Stage Bundle
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Tutti-Windows-${{ inputs.mode }}-${{ inputs.version }}
+          path: dist/*.msixbundle
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

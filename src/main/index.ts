@@ -83,6 +83,7 @@ import { GenUiFrames, genUiScheme, guardGenUiFrames, serveGenUiFrames } from './
 import { renderDecisionHtmlPng } from './genui/render-png'
 import { AppStateStore } from './app-state'
 import { APP_USER_MODEL_ID, applyAppIcon, initAppIcon } from './app-icon'
+import { isWindowsStore } from './windows-store'
 import { accountAvatarRequestUrl, Avatars } from './avatars'
 import { applyBadgeTo, setBadgeCount, setBadgeEnabled } from './badge'
 import { botRemoteSessionUpdateEvent, handleBotRemoteCall } from './bot-remote-dispatch'
@@ -317,7 +318,7 @@ async function start(): Promise<void> {
   await app.whenReady()
   watchProcesses()
   void markRunning().catch((error: unknown) => log.error('Could not mark the run', error))
-  electronApp.setAppUserModelId(APP_USER_MODEL_ID)
+  if (!isWindowsStore) electronApp.setAppUserModelId(APP_USER_MODEL_ID)
   const wasOpenedAtLogin =
     process.platform === 'darwin' ? app.getLoginItemSettings().wasOpenedAtLogin : false
   initAppIcon(appWindows, { onWindowTaskbarChanged: applyBadgeTo })

@@ -8,7 +8,8 @@ import assert from 'node:assert/strict'
 
 const mac = process.platform === 'darwin'
 const pattern = mac ? 'dist/mac*/Tutti.app/Contents/MacOS/Tutti' : 'dist/win*-unpacked/Tutti.exe'
-const [binary] = await Array.fromAsync(glob(pattern))
+const store = process.platform === 'win32' && process.env.TUTTI_STORE_SMOKE === '1'
+const [binary] = await Array.fromAsync(glob(store ? 'dist/store-check/Tutti.exe' : pattern))
 assert(binary, 'Missing packaged desktop app')
 const app = spawn(resolve(binary), ['--remote-debugging-port=9372', '--disable-gpu'], {
   stdio: 'inherit',
@@ -76,6 +77,12 @@ try {
   await capture('welcome')
   assert.equal(await evaluate('window.tutti.client'), 'desktop')
   assert.equal(await evaluate('typeof window.require'), 'undefined')
+  if (store) {
+    assert.deepEqual(await evaluate('window.tutti.updates.getStatus().then(s => s.state)'), {
+      kind: 'off',
+      reason: 'unsupported',
+    })
+  }
   assert.equal(
     await evaluate('window.tutti.app.getInfo().then(info => info.version)'),
     process.env.VERSION,

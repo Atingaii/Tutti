@@ -5,6 +5,7 @@ import { dirname, posix } from 'node:path'
 import { app } from 'electron'
 import type { LoginItemStatus } from '@shared/ipc'
 import { createLogger } from './log'
+import { isWindowsStore } from './windows-store'
 
 const log = createLogger('login-item')
 
@@ -88,7 +89,8 @@ export async function applyLoginItem(
   openAtLogin: boolean,
   context: LoginItemContext = currentContext(),
 ): Promise<void> {
-  if (!context.packaged) return
+  // A packaged startup task needs a manifest declaration and user consent.
+  if (!context.packaged || isWindowsStore) return
   if (context.platform === 'darwin') {
     app.setLoginItemSettings({ openAtLogin })
     return
@@ -110,7 +112,7 @@ export async function applyLoginItem(
 
 /** What Settings › General › Open at login says about the item right now. */
 export function loginItemStatus(): LoginItemStatus {
-  const available = app.isPackaged
+  const available = app.isPackaged && !isWindowsStore
   if (!available || process.platform !== 'darwin') return { available, requiresApproval: false }
   return {
     available,

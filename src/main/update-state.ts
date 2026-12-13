@@ -1,6 +1,7 @@
 import type { Locale } from '@shared/locale'
 import type { Platform } from '@shared/platform'
 import { compareReleaseVersions, type UpdateState, type UpdateStatus } from '@shared/updates'
+import { isWindowsStore } from './windows-store'
 
 export type UpdateMode = 'install' | 'link'
 
@@ -34,8 +35,9 @@ export function offReason(
   env: Record<string, string | undefined>,
 ): Extract<UpdateState, { kind: 'off' }> | null {
   if (!isPackaged) return { kind: 'off', reason: 'development' }
-  // Outside an AppImage the package manager owns the installation.
-  if (platform === 'linux' && !env.APPIMAGE) return { kind: 'off', reason: 'unsupported' }
+  if (isWindowsStore || (platform === 'linux' && !env.APPIMAGE)) {
+    return { kind: 'off', reason: 'unsupported' }
+  }
   return null
 }
 

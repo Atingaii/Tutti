@@ -542,12 +542,17 @@ describe('ExtensionServer + ExternalBrowserManager (MV3 Native Messaging)', () =
       expect(external.sessionState('s-chat').tabs.some((t) => t.shared)).toBe(true)
     })
 
-    // 桌面端推送给扩展的 stateSync 应带会话标题、已共享标签 ID 与成功反馈。
-    const latestState = ext.receivedStates.at(-1) as Record<string, unknown>
-    expect(latestState.sessionId).toBe('s-chat')
-    expect(latestState.sessionTitle).toBe('排查浏览器共享')
-    expect(latestState.sharedTabIds).toEqual([88])
-    expect((latestState.actionFeedback as { kind?: string } | null)?.kind).toBe('ok')
+    // The first sync grants tab access so the connector can attach. The acknowledgement
+    // crosses the socket only after the debugger has finished attaching.
+    await vi.waitFor(() => {
+      expect(ext.receivedStates.at(-1)).toMatchObject({
+        sessionId: 's-chat',
+        sessionTitle: '排查浏览器共享',
+        sharedTabIds: [88],
+        permittedTabIds: [88],
+        actionFeedback: { kind: 'ok', code: 'shared' },
+      })
+    })
     expect(onExternalNotice).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'shared', sessionId: 's-chat', tabTitle: 'LINUX DO Topic' }),
     )

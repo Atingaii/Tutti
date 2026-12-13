@@ -461,7 +461,12 @@ import {
   DEFAULT_MODEL as CLAUDE_DEFAULT_MODEL,
   OPTION_IDS as CLAUDE_OPTION_IDS,
 } from './claude/config'
-import { MODE_ID as CODEX_MODE_ID, peerSpeedOptionId } from './codex/config'
+import {
+  MODE_ID as CODEX_MODE_ID,
+  peerSpeedOptionId,
+  CODEX_WINDOW_ID,
+  contextOverride,
+} from './codex/config'
 import { CONFIG as DSH_CONFIG } from './dsh/options'
 import {
   carryMode,
@@ -1850,6 +1855,7 @@ interface Live {
   /** The cut of the agent's own session for an edit, while it runs. */
   rewinding: Promise<void> | null
   /** 运行中预约的模型选项切换（当前回合结束后、出队执行下一条排队消息前生效）。 */
+  pendingWindow?: string
   pendingModelSwitch: { optionId: string; value: string; remember: boolean } | null
   /** 运行中预约的模型服务商切换（当前回合结束后、出队执行下一条排队消息前生效）。 */
   pendingProviderSwitch: PendingSessionProvider | null
@@ -12831,7 +12837,11 @@ export class SessionManager {
       // 未配置服务商的普通会话默认零侵入透传用户既有环境变量与 settings.json。
       officialProviderIsolation = true
     }
+    const selectedWindow = this.live
+      .get(sessionId)
+      ?.thread.session.config.find((o) => o.id === CODEX_WINDOW_ID)
     return {
+      ...(selectedWindow ? { codexContextWindow: contextOverride(selectedWindow.value) } : {}),
       mcpServers: [
         ...own,
         ...(await this.libraryServers(sessionId, record, runtime, own, project.servers)),
@@ -14003,7 +14013,7 @@ export class SessionManager {
       live.record.titleSource === 'written' ||
       (live.record.origin === 'bot_main' &&
         !this.canAutoTitleBotMain(live.record, { titleSource: 'unset-or-agent' }))
-    const hasPendingModel = live.pendingModelSwitch !== null
+    const hasPendingModel = live.pendingModelSwitch !== null || !!live.pendingWindow
     const patches =
       this.deps.toolSkills || keepTitle || hasPendingModel
         ? output.patches.flatMap((patch): Patch[] => {
@@ -16958,7 +16968,7 @@ export class SessionManager {
         } else if (this.shouldRecreateEmptyAgyMode(live, connection, option, value)) {
           next = mergeConfig(
             config,
-            await this.recreateEmptyAgyMode(live, connection, option, value),
+            await this.recreateEmptySession(live, connection, option, value),
           )
         } else {
           next = mergeConfig(
@@ -18058,6 +18068,7 @@ export class SessionManager {
 
   /** Whether a manual `setConfigOption` on `live` should persist to `AgentOptionsStore.remembered`. */
   private shouldRememberOption(live: Live, option: ConfigOption): boolean {
+    if (option.id === CODEX_WINDOW_ID) return false
     if (option.category !== 'mode') return true
     return (
       live.routineScope === null &&
@@ -21244,6 +21255,12 @@ export class SessionManager {
 
   /** 将内存中的运行中模型预约态叠合到配置列表，避免运行中状态更新或模型列表刷新将其冲掉。 */
   private withPendingModel(live: Live, config: ConfigOption[]): ConfigOption[] {
+    if (live.pendingWindow) {
+      const value = live.pendingWindow
+      config = config.map((o) =>
+        o.id === CODEX_WINDOW_ID ? { ...o, pending: { value, wait: 'turn' } } : o,
+      )
+    }
     const pending = live.pendingModelSwitch
     if (!pending) return config
     let matched = false
@@ -21278,7 +21295,14 @@ export class SessionManager {
         changed = true
         return { ...option, pending: { value: pending.value, wait: 'turn' as const } }
       }
-      if (option.category === 'model' && option.pending !== undefined) {
+      if (option.id === CODEX_WINDOW_ID && live.pendingWindow) {
+        changed = true
+        return { ...option, pending: { value: live.pendingWindow, wait: 'turn' as const } }
+      }
+      if (
+        (option.category === 'model' || option.id === CODEX_WINDOW_ID) &&
+        option.pending !== undefined
+      ) {
         changed = true
         const rest = { ...option }
         delete rest.pending
@@ -21544,7 +21568,9 @@ export class SessionManager {
   private applyPendingSwitchAfterTurn(live: Live, afterApply?: () => void): boolean {
     const pendingProvider = live.pendingProviderSwitch
     const pendingModel = live.pendingModelSwitch
-    if (!pendingProvider && !pendingModel) return false
+    const pendingWindow = live.pendingWindow
+    if (!pendingProvider && !pendingModel && !pendingWindow) return false
+    delete live.pendingWindow
     live.pendingProviderSwitch = null
     live.pendingModelSwitch = null
     const run = Promise.resolve().then(async () => {
@@ -21597,6 +21623,12 @@ export class SessionManager {
               this.rememberSessionOption(live, option, pendingModel.value, nextConfig)
             }
           }
+        }
+        if (pendingWindow && !live.closing && this.live.get(live.id) === live) {
+          await this.setConfigOptionInternal(live.id, CODEX_WINDOW_ID, pendingWindow, {
+            remember: false,
+            fromPendingSwitch: true,
+          })
         }
       } catch (error) {
         succeeded = false
@@ -22995,7 +23027,10 @@ export class SessionManager {
     if (live.applyingPendingSwitch) {
       await live.applyingPendingSwitch.catch(() => {})
     }
-    const hasPendingSwitch = live.pendingModelSwitch !== null || live.pendingProviderSwitch !== null
+    const hasPendingSwitch =
+      !!live.pendingWindow ||
+      live.pendingModelSwitch !== null ||
+      live.pendingProviderSwitch !== null
     if (!hasPendingSwitch && this.deps.agents.status(live.record.agentId).capabilities.steering) {
       if (await this.steerItem(live, itemId)) return 'steered'
       // 当支持 steering 的 Agent（如后台任务等待期间的 OMP）返回 promptRequired，
@@ -24963,6 +24998,7 @@ export class SessionManager {
       !live.autoSteering &&
       !live.wakingInterruptible &&
       !live.deliveringInterSession &&
+      !live.pendingWindow &&
       live.pendingModelSwitch === null &&
       live.pendingProviderSwitch === null &&
       live.applyingPendingSwitch === null &&
@@ -28214,6 +28250,7 @@ export class SessionManager {
 
   /** Clears stale pending config-switch badges once the underlying connection has been detached. */
   private clearPendingConfig(live: Live): void {
+    delete live.pendingWindow
     live.pendingModelSwitch = null
     live.pendingProviderSwitch = null
     const config = live.thread.session.config
@@ -31187,6 +31224,24 @@ export class SessionManager {
       if (!isValueOf(option, value)) {
         throw invalidParams(t('session.notAChoice', { value: String(value), option: option.name }))
       }
+      const windowChange =
+        optionId === CODEX_WINDOW_ID && harnessOf(live.record.agentId) === 'codex'
+      if (windowChange && typeof value === 'string') {
+        if (!opts.fromPendingSwitch && this.isTurnBusyForModelSwitch(live)) {
+          live.pendingWindow = value === option.value ? undefined : value
+          this.syncPendingModelView(live)
+          return
+        }
+        if (value === option.value) {
+          this.syncPendingModelView(live)
+          return
+        }
+        if (
+          this.isTurnBusyForModelSwitch(live) ||
+          this.hasBlockingBackgroundForAgyAccessSwitch(live)
+        )
+          throw busyError(status)
+      }
       // 会话运行中切换兼容模型时预约至当前回合结束后生效，避免中途覆盖当前回合或被底层运行态忽略/回退。
       if (
         option.category === 'model' &&
@@ -31343,9 +31398,12 @@ export class SessionManager {
           const previousConfig = live.thread.session.config
           let config: ConfigOption[]
           let recreated = false
-          if (this.shouldRecreateEmptyAgyMode(live, connection, option, value)) {
+          if (windowChange && typeof value === 'string') {
             recreated = true
-            config = await this.recreateEmptyAgyMode(live, connection, option, value)
+            config = await this.switchCodexWindow(live, connection, option, value)
+          } else if (this.shouldRecreateEmptyAgyMode(live, connection, option, value)) {
+            recreated = true
+            config = await this.recreateEmptySession(live, connection, option, value)
           } else {
             try {
               config = await connection.setConfigOption(live.record.acpSessionId, optionId, value)
@@ -31396,7 +31454,10 @@ export class SessionManager {
           }
           this.update(live, {
             config: next,
-            ...(modelChanged
+            ...(windowChange && live.thread.session.usage
+              ? { usage: { ...live.thread.session.usage, pending: true } }
+              : {}),
+            ...(modelChanged || windowChange
               ? { context: { key: '', breakdown: null, loading: false, error: null } }
               : {}),
           })
@@ -31500,7 +31561,51 @@ export class SessionManager {
    * 在空 Antigravity 会话进出完全访问时，以干净的 `session/new` 替换旧会话，
    * 关闭旧会话并重新应用既有的模型、思考力度等配置项，避免对未落盘会话发起 `session/resume`。
    */
-  private async recreateEmptyAgyMode(
+  private async switchCodexWindow(
+    live: Live,
+    connection: AgentConnection,
+    option: ConfigOption,
+    value: string,
+  ): Promise<ConfigOption[]> {
+    const { acpSessionId, agentId } = live.record
+    const contextWindow = contextOverride(value)
+    if (!live.record.imported && !live.thread.order.length && !live.setAside?.length) {
+      return this.recreateEmptySession(live, connection, option, value)
+    }
+    const runtime = this.deps.agents.runtime(agentId)
+    if (!runtime || connection !== runtime.connection) throw busyError(live.thread.session.status)
+    const cwd = await this.cwdOf(live)
+    const original = await this.attachOptions(live.id, live.record, runtime)
+    if (live.closing || live.turn || live.connection !== connection)
+      throw busyError(live.thread.session.status)
+    // Codex reads model_context_window only at start/resume. Never replay the last prompt.
+    await connection.closeSession(acpSessionId)
+    try {
+      const next = await connection.resumeSession(acpSessionId, cwd, {
+        ...original,
+        codexContextWindow: contextWindow,
+      })
+      if (next.config.find((o) => o.id === option.id)?.value !== value) {
+        await connection.closeSession(acpSessionId)
+        throw invalidParams(t('session.notAChoice', { value, option: option.name }))
+      }
+      return next.config
+    } catch (error) {
+      try {
+        await connection.resumeSession(acpSessionId, cwd, original)
+      } catch {
+        if (live.connection === connection) {
+          connection.unregister(acpSessionId, live.target)
+          live.connection = null
+          this.syncIdleRelease()
+          this.update(live, { status: 'closed' })
+        }
+      }
+      throw error
+    }
+  }
+
+  private async recreateEmptySession(
     live: Live,
     connection: AgentConnection,
     modeOption: ConfigOption,
@@ -31509,7 +31614,9 @@ export class SessionManager {
     const { agentId } = live.record
     const oldAcpSessionId = live.record.acpSessionId
     const beforeConfig = live.thread.session.config
-    const wantFull = isFullAccessMode(targetMode)
+    const windowChange = modeOption.id === CODEX_WINDOW_ID
+    const currentMode = beforeConfig.find((o) => o.category === 'mode')?.value
+    const wantFull = isFullAccessMode(windowChange ? String(currentMode) : targetMode)
     const wasPrepared = live.prepared !== null
     const gone = (): boolean =>
       live.closing || (wasPrepared && !live.prepared) || this.live.get(live.id) !== live
@@ -31530,6 +31637,7 @@ export class SessionManager {
     if (gone()) return beforeConfig
     let attach = await this.attachOptions(live.id, live.record, runtime, { freshPrefix: true })
     if (wantFull) attach = { ...attach, fullAccess: true }
+    if (windowChange) attach = { ...attach, codexContextWindow: contextOverride(targetMode) }
     if (gone()) return beforeConfig
 
     let setup: OpenedSession
@@ -31548,7 +31656,11 @@ export class SessionManager {
     // `AcpConnection.newSession` 在 agy 拒绝完全访问参数时会回退为普通会话；
     // 用户显式切入完全访问时必须拒绝该静默回退并保留原会话。
     const openedMode = setup.config.find((item) => item.id === modeOption.id)?.value
-    if (wantFull && !(typeof openedMode === 'string' && isFullAccessMode(openedMode))) {
+    if (
+      !windowChange &&
+      wantFull &&
+      !(typeof openedMode === 'string' && isFullAccessMode(openedMode))
+    ) {
       await this.removeUnlisted(live.id, runtime, setup.sessionId)
       if (!gone()) this.update(live, { config: beforeConfig })
       throw new HostError('agent_error', t('antigravity.fullAccess.enterFailed'))
@@ -31583,7 +31695,7 @@ export class SessionManager {
       if (item.id === modeOption.id) continue
       restoreValues[item.id] = item.value
     }
-    if (!wantFull) {
+    if (!wantFull && !windowChange) {
       restoreValues[modeOption.id] = targetMode
     }
 

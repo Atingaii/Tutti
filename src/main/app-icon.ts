@@ -2,7 +2,9 @@
 // window/taskbar icons (including AppUserModel relaunch metadata and existing Windows shortcuts)
 // without modifying signed application bundles on disk.
 
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync } from 'node:fs'
+import { access, readdir } from 'node:fs/promises'
+import { setImmediate as yieldToMain } from 'node:timers/promises'
 import { join } from 'node:path'
 import {
   app,
@@ -104,8 +106,8 @@ export interface WindowsShortcutSyncDeps {
   appName: string
   baseAppId: string
   dirs: WindowsShortcutDirs
-  fileExists: (filePath: string) => boolean
-  listDir: (dirPath: string) => readonly string[]
+  fileExists: (filePath: string) => Promise<boolean>
+  listDir: (dirPath: string) => Promise<readonly string[]>
   readShortcutLink: (shortcutPath: string) => ShortcutDetails
   writeShortcutLink: (
     shortcutPath: string,
@@ -121,12 +123,12 @@ export interface WindowsShortcutSyncResult {
 }
 
 /** Collects existing Windows `.lnk` paths that may point to Tutti. */
-export function windowsShortcutCandidates(
+export async function windowsShortcutCandidates(
   dirs: WindowsShortcutDirs,
   appName: string,
-  fileExists: (filePath: string) => boolean,
-  listDir: (dirPath: string) => readonly string[],
-): WindowsShortcutCandidate[] {
+  fileExists: (filePath: string) => Promise<boolean>,
+  listDir: (dirPath: string) => Promise<readonly string[]>,
+): Promise<WindowsShortcutCandidate[]> {
   const linkName = `${appName}.lnk`
   const seen = new Map<string, WindowsShortcutCandidate>()
   const add = (candidatePath: string, pinned: boolean): void => {
@@ -148,7 +150,7 @@ export function windowsShortcutCandidates(
       'User Pinned',
       'TaskBar',
     )
-    for (const entry of listDir(pinnedDir)) {
+    for (const entry of await listDir(pinnedDir)) {
       if (entry.toLowerCase().endsWith('.lnk')) {
         add(join(pinnedDir, entry), true)
       }
@@ -159,13 +161,13 @@ export function windowsShortcutCandidates(
       join(userStartMenu, linkName),
       join(userStartMenu, appName, linkName),
     ]) {
-      if (fileExists(candidate)) add(candidate, false)
+      if (await fileExists(candidate)) add(candidate, false)
     }
   }
 
   if (dirs.desktop) {
     const candidate = join(dirs.desktop, linkName)
-    if (fileExists(candidate)) add(candidate, false)
+    if (await fileExists(candidate)) add(candidate, false)
   }
 
   if (dirs.programData) {
@@ -174,13 +176,13 @@ export function windowsShortcutCandidates(
       join(commonStartMenu, linkName),
       join(commonStartMenu, appName, linkName),
     ]) {
-      if (fileExists(candidate)) add(candidate, false)
+      if (await fileExists(candidate)) add(candidate, false)
     }
   }
 
   if (dirs.publicDir) {
     const candidate = join(dirs.publicDir, 'Desktop', linkName)
-    if (fileExists(candidate)) add(candidate, false)
+    if (await fileExists(candidate)) add(candidate, false)
   }
 
   return [...seen.values()]
@@ -190,14 +192,14 @@ export function windowsShortcutCandidates(
  * Updates existing Windows shortcuts targeting this Tutti executable so Start Menu, Desktop, and
  * pinned taskbar shortcuts reflect the chosen `.ico` without modifying their AppUserModelID.
  */
-export function syncWindowsShortcuts(
+export async function syncWindowsShortcuts(
   icon: AppIcon,
   icoPath: string | null,
   deps: WindowsShortcutSyncDeps,
-): WindowsShortcutSyncResult {
+): Promise<WindowsShortcutSyncResult> {
   const isDefault = icon === DEFAULT_SETTINGS.appearance.appIcon
   const desiredIcon = isDefault ? deps.execPath : icoPath
-  const candidates = windowsShortcutCandidates(
+  const candidates = await windowsShortcutCandidates(
     deps.dirs,
     deps.appName,
     deps.fileExists,
@@ -208,6 +210,7 @@ export function syncWindowsShortcuts(
   const updated: string[] = []
 
   for (const candidate of candidates) {
+    await yieldToMain()
     let details: ShortcutDetails
     try {
       details = deps.readShortcutLink(candidate.path)
@@ -261,7 +264,10 @@ export interface AppIconDeps {
   appUserModelId?: string
   appName?: string
   execPath?: string
-  syncWindowsShortcuts?: (icon: AppIcon, icoPath: string | null) => WindowsShortcutSyncResult
+  syncWindowsShortcuts?: (
+    icon: AppIcon,
+    icoPath: string | null,
+  ) => Promise<WindowsShortcutSyncResult>
   onWindowTaskbarChanged?: (window: WindowIconTarget) => void
   warn: (message: string) => void
 }
@@ -280,6 +286,7 @@ export class AppIconController {
   private selected: AppIcon = DEFAULT_SETTINGS.appearance.appIcon
   private dockCustomized = false
   private pinnedAppId: string | null = null
+  private shortcuts = Promise.resolve()
   private readonly cache = new Map<string, NativeImage>()
   private readonly loadedPaths = new Map<string, string>()
 
@@ -341,8 +348,20 @@ export class AppIconController {
       this.deps.isPackaged &&
       this.deps.syncWindowsShortcuts
     ) {
-      const result = this.deps.syncWindowsShortcuts(effectiveIcon, icoPath)
-      this.pinnedAppId = result.pinnedAppId
+      const sync = this.deps.syncWindowsShortcuts
+      this.shortcuts = this.shortcuts
+        .then(async () => {
+          await yieldToMain()
+          if (icon !== this.selected) return
+          const result = await sync(effectiveIcon, icoPath)
+          if (icon !== this.selected || result.pinnedAppId === this.pinnedAppId) return
+          this.pinnedAppId = result.pinnedAppId
+          for (const win of this.deps.getWindows()) {
+            if (this.applyWindowsAppDetails(win, effectiveIcon, icoPath))
+              this.deps.onWindowTaskbarChanged?.(win)
+          }
+        })
+        .catch((error: unknown) => this.deps.warn(String(error)))
     }
 
     for (const window of this.deps.getWindows()) {
@@ -459,9 +478,9 @@ function safeAppPath(name: 'appData' | 'desktop'): string | null {
   }
 }
 
-function safeListDir(dirPath: string): readonly string[] {
+async function safeListDir(dirPath: string): Promise<readonly string[]> {
   try {
-    return readdirSync(dirPath)
+    return await readdir(dirPath)
   } catch {
     return []
   }
@@ -508,7 +527,11 @@ export function initAppIcon<T extends WindowIconTarget>(
         appName: app.name,
         baseAppId,
         dirs: defaultWindowsShortcutDirs(),
-        fileExists: (filePath) => existsSync(filePath),
+        fileExists: (filePath) =>
+          access(filePath).then(
+            () => true,
+            () => false,
+          ),
         listDir: safeListDir,
         readShortcutLink: (shortcutPath) => shell.readShortcutLink(shortcutPath),
         writeShortcutLink: (shortcutPath, operation, details) =>

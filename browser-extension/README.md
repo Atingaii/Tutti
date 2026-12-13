@@ -4,7 +4,7 @@
 
 ## 安装和使用
 
-1. 在电脑上启动 Tutti 1.0.6 或更新版本，将上面的 ZIP 解压到一个固定目录。
+1. 在电脑上启动 Tutti 0.1.0 或更新版本，将上面的 ZIP 解压到一个固定目录。
 2. 在 Chrome 中打开 `chrome://extensions`，或在 Edge 中打开 `edge://extensions`。开启开发者模式，选择「加载已解压的扩展程序」，选中包含 `manifest.json` 的目录。
 3. 打开 Tutti 的「设置 → 浏览器」，点击「重新检测」。在普通会话中选择桌面扩展。打开需要共享的网页，点击扩展图标，选择「共享当前标签页」。如果还没有打开会话，扩展会等待绑定。
 4. 需要时可在扩展中接管操作、断开调试或停止共享。更新扩展时，用新文件替换原目录的内容并在扩展管理页点「重新加载」。
@@ -13,7 +13,7 @@
 
 ## Installation and use
 
-1. Start Tutti Desktop 1.0.6 or later and unzip the download to a permanent folder.
+1. Start Tutti Desktop 0.1.0 or later and unzip the download to a permanent folder.
 2. Visit `chrome://extensions` in Chrome or `edge://extensions` in Edge. Enable Developer mode, choose **Load unpacked**, and select the folder containing `manifest.json`.
 3. In Tutti, open **Settings → Browser** and recheck the connection. Choose the extension in a regular chat. On the desired website, open the extension and choose **Share this tab**. Without a chat, the share waits for one.
 4. Use the popup to take control, disconnect the debugger or stop sharing. To update, replace the folder contents and click **Reload** on the extensions page.

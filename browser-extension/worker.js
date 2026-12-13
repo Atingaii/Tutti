@@ -2,6 +2,7 @@
 let port
 let state
 let connecting
+let problem
 const attached = new Set()
 const created = new Set()
 const pending = new Map()
@@ -140,6 +141,11 @@ async function receive(source, frame) {
   if (!msg) return
   if (msg.type === 'ping') return send({ type: 'pong', ts: msg.ts })
   if (msg.type === 'welcome' || msg.type === 'stateSync') {
+    if (!Array.isArray(msg.state?.sharedTabIds) || !Array.isArray(msg.state?.ownedTabIds)) {
+      problem = 'version'
+      throw new Error('Unsupported browser protocol')
+    }
+    problem = undefined
     state = msg.state
     if (msg.type === 'welcome') void chrome.alarms.clear(retry)
     for (const id of attached) if (!allowed(id)) void detach(id)
@@ -162,7 +168,16 @@ async function start() {
   await chrome.storage.local.set({ instanceId })
   const conn = chrome.runtime.connectNative('cn.sparkon.tutti.browser')
   port = conn
+  problem = 'connecting'
+  const handshake = setTimeout(() => {
+    if (port === conn && !state) {
+      problem = 'desktop'
+      conn.disconnect()
+      disconnect()
+    }
+  }, 8000)
   const disconnect = () => {
+    clearTimeout(handshake)
     if (port !== conn) return
     port = state = undefined
     for (const item of pending.values()) clearTimeout(item.timer)
@@ -179,7 +194,10 @@ async function start() {
     })
   })
   conn.onDisconnect.addListener(() => {
-    void chrome.runtime.lastError
+    const reason = chrome.runtime.lastError?.message ?? ''
+    if (port === conn && problem !== 'version') {
+      problem = /not found|forbidden|not registered/i.test(reason) ? 'host' : 'desktop'
+    }
     disconnect()
   })
   const edge = navigator.userAgent.includes('Edg/')
@@ -245,12 +263,17 @@ async function popup(msg) {
         send({ type: 'userAction', action, profileName })
       }
     } else if (action === 'focusKettu' || (valid && msg.tabId === tabId)) {
-      if (action === 'revokeTab') await detach(tabId)
+      if (action === 'revokeTab') {
+        created.delete(tabId)
+        state.permittedTabIds = state.permittedTabIds?.filter((id) => id !== tabId)
+        await detach(tabId)
+      }
       send({ type: 'userAction', action, tabId })
     }
   }
   return {
     state,
+    problem,
     tabId,
     valid,
     attached: attached.has(tabId),

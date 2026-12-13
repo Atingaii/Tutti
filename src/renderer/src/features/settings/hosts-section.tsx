@@ -15,7 +15,7 @@ import { Dialog, DialogClose } from '@renderer/components/ui/dialog'
 import { TurnDots } from '@renderer/features/session/turn-dots'
 import { errorMessage } from '@renderer/lib/host'
 import { isAccountHost } from '@renderer/lib/host-connections'
-import { openWorkspaceSettings, useWorkspaceStore } from '@renderer/stores/workspace'
+import { openWorkspaceSettings } from '@renderer/stores/workspace'
 import { useNow } from '@renderer/lib/use-now'
 import { useLiveLoad, useLoadWatch } from '@renderer/stores/host-load'
 import { HostScopeContext, LOCAL_SCOPE } from '@renderer/stores/host-scope'
@@ -323,27 +323,20 @@ export function ConnectPhoneButton() {
 
 /** Add computer, at the end of the list's heading. */
 export function AddHostButton() {
-  const { t: web } = useTranslation('web')
-  const signedIn = useWorkspaceStore((s) => !!s.email)
   const { t } = useTranslation('settings')
   const keyFailed = useHostsStore((s) => s.status?.keyFailed === true)
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   return (
     <>
-      {window.tutti.workspaceRequest && (
-        <SetButton onClick={openWorkspaceSettings}>
-          {web(signedIn ? 'workspace.computers.title' : 'workspace.auth.login')}
-        </SetButton>
-      )}
       <SetButton
         ref={trigger}
-        variant="primary"
+        variant={window.tutti.workspaceRequest ? 'secondary' : 'primary'}
         icon={<Icon icon={Add01Icon} size={14} />}
         disabled={keyFailed}
         onClick={() => setOpen(true)}
       >
-        {t('hosts.add.button')}
+        {t(window.tutti.workspaceRequest ? 'hosts.advancedConnection' : 'hosts.add.button')}
       </SetButton>
       <AddHostDialog open={open} onOpenChange={setOpen} finalFocus={trigger} />
     </>

@@ -34,7 +34,7 @@ export type SourceChoice = 'auto' | 'github'
 
 export const TUTTI_SOURCE: UpdateSource = {
   id: 'tutti',
-  url: 'https://tutti.sparkon.cn/workspace/desktop',
+  url: 'https://tutti.sparkon.cn/workspace/desktop/current',
 }
 export const GITHUB_SOURCE: UpdateSource = { id: 'github', url: RELEASES_URL }
 

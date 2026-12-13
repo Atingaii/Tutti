@@ -128,7 +128,7 @@ async function check(current: string, files: Map<string, Buffer>, options: Check
 
 describe('checking the sources in auto mode', () => {
   it('skips a signed mirror manifest missing the local architecture', async () => {
-    const mirror = 'https://tutti.sparkon.cn/workspace/desktop'
+    const mirror = 'https://tutti.sparkon.cn/workspace/desktop/current'
     const files = served({ [mirror]: '1.0.4', [GITHUB]: '1.0.3' })
     const intel = Buffer.from(updateFile('1.0.4').toString().replace('arm64', 'x64'))
     files.set(`${mirror}/latest/download/${NAME}`, intel)
@@ -137,7 +137,7 @@ describe('checking the sources in auto mode', () => {
   })
 
   it('pins desktop feeds to Tutti and rejects a corrupt mirror signature', async () => {
-    const mirror = 'https://tutti.sparkon.cn/workspace/desktop'
+    const mirror = 'https://tutti.sparkon.cn/workspace/desktop/current'
     const files = served({ [mirror]: '1.0.4', [GITHUB]: '1.0.3', [KETTU]: '8.0.0' })
     expect(await check('1.0.2', files, { desktop: true })).toMatchObject({
       version: '1.0.4',

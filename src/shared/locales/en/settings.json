@@ -1,5 +1,6 @@
 {
   "sections": {
+    "accountComputers": "Account & computers",
     "general": "General",
     "conversation": "Conversation",
     "appearance": "Appearance",
@@ -2408,7 +2409,7 @@
     "memory_web": "What agents learn about you and about each project, kept on {{host}} and handed to every agent there.",
     "hosts": "Other computers running Tutti that this one connects to. Their sessions show up in your sidebar.",
     "hostsWeb": "The computer this page connects to. Its sessions, projects and agents stay on it; here is only how this browser reaches it.",
-    "hostsWorkspace": "See all the computers on your account, open one that’s online or add another. Each computer keeps its own projects, sessions and agents.",
+    "hostsWorkspace": "Your account syncs display preferences. Add Linux computers with a one-time command. Projects and sessions stay on their original computer.",
     "devices": "Simulators and phones agents may use without asking.",
     "ssh-servers": "Host-local SSH inventory with isolated credentials, host-key pinning, and per-session approval cards.",
     "computer-use": "Lets agents read and drive the desktop apps of this computer, one app and one session at a time.",
@@ -2636,6 +2637,7 @@
     }
   },
   "hosts": {
+    "advancedConnection": "Advanced connections…",
     "keywords": "hosts host computer computers connect pair pairing link remote other machine ssh",
     "connectedGroup": "Connected computers",
     "desktopNote": "Use My computers to manage your account computers. For this computer, manage <settingsLink>incoming access</settingsLink> or <devices>mobile device permissions</devices>.",

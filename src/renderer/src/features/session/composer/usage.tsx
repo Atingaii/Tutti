@@ -610,7 +610,12 @@ export function ContextButton({
       ? planResetShort(activeLimit.resetsAt, now)
       : null
   const hasReset = resetText !== null
-  const hasContext = showContext && usage !== null
+  const hasWindow = useThreadsStore(
+    (s) =>
+      s.replicas[sessionId]?.state?.session.config.some((o) => o.id === 'codex_context_window') ===
+      true,
+  )
+  const hasContext = showContext && (usage !== null || hasWindow)
   const cached = useUsageStore((s) => s.context[sessionId])
   const sidePanelAvailable = useViewStore(
     (s) => s.main.kind !== 'bot' && !isBotBoardPanel(s, sessionId),
@@ -619,7 +624,7 @@ export function ContextButton({
   const pushed = closed ? undefined : context
   const read = pushed ?? (closed ? closedReport(context, cached) : cached)
   const shown = shownUsage(usage, read?.breakdown ?? null)
-  const pending = Boolean(shown?.pending)
+  const pending = !shown || Boolean(shown.pending)
   // Older hosts answer on demand; current hosts push every direct snapshot with the session. A
   // closed session's agent is asked only from the popover, since a read starts it.
   const key = !pending && usage && usage.size > 0 ? `${usage.used}/${usage.size}` : null
@@ -751,6 +756,11 @@ export function ContextButton({
           className="tutti-pop max-h-[calc(var(--available-height)-8px)] w-80 overflow-y-auto overscroll-contain"
         >
           <div className="tutti-ctx">
+            {!shown && hasWindow && (
+              <div className="tutti-ctx__main">
+                <ContextTitle sessionId={sessionId} used={0} />
+              </div>
+            )}
             {shown && (
               <ContextPart
                 sessionId={sessionId}
@@ -1190,6 +1200,57 @@ function parseTokens(text: string): number {
   return Number.isFinite(n) ? n * (unit === 'k' ? 1e3 : unit === 'm' ? 1e6 : 1) : 0
 }
 
+function ContextTitle({ sessionId, used }: { sessionId: string; used: number }) {
+  const { t } = useTranslation('composer')
+  const windowOption = useThreadsStore((s) =>
+    s.replicas[sessionId]?.state?.session.config.find((o) => o.id === 'codex_context_window'),
+  )
+  const [saving, setSaving] = useState(false)
+  const select = async (value: string) => {
+    if (!windowOption || saving) return
+    if (
+      used > 0 &&
+      (value === 'default' || used >= Number(value) * 0.85) &&
+      !window.confirm(t('usage.confirmWindow'))
+    )
+      return
+    setSaving(true)
+    try {
+      await host('sessions.setConfigOption', { sessionId, optionId: windowOption.id, value })
+    } catch (error) {
+      toast(errorMessage(error), undefined, { tone: 'warning' })
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <span className="tutti-ctx__title">{t('usage.context.title')}</span>
+      {windowOption && (
+        <>
+          <select
+            className="tutti-ctx__model cursor-pointer focus-visible:outline-ring disabled:opacity-50"
+            aria-label={windowOption.name}
+            title={windowOption.description ?? windowOption.name}
+            disabled={saving || !windowOption.choices?.length}
+            value={String(windowOption.pending?.value ?? windowOption.value)}
+            onChange={(event) => void select(event.target.value)}
+          >
+            {windowOption.choices?.map((choice) => (
+              <option key={choice.value} value={choice.value}>
+                {choice.name}
+              </option>
+            ))}
+          </select>
+          {windowOption.pending && (
+            <span className="text-xs text-muted-foreground">{t('usage.windowQueued')}</span>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 function ContextPart({
   sessionId,
   agentId,
@@ -1296,7 +1357,7 @@ function ContextPart({
         data-busy={busy || undefined}
       >
         <div className="tutti-ctx__head">
-          <span className="tutti-ctx__title">{t('usage.context.title')}</span>
+          <ContextTitle sessionId={sessionId} used={usage.used} />
           {model && (
             <span className="tutti-ctx__model" title={model}>
               <span className="tutti-ctx__model-icon">

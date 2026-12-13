@@ -103,7 +103,7 @@ async function setup({ regions = false, sendsLate = 0 } = {}) {
         server.accept(
           socket.url.startsWith(HK.replace('https', 'wss'))
             ? transport
-            : late(transport, 35, sendsLate),
+            : late(transport, 100, sendsLate),
           'relay',
         ),
       ),

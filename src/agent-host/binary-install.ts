@@ -70,7 +70,7 @@ export interface BinaryInstalls {
   scriptHomeWin?: string[]
   /**
    * Additional home-relative folders that hold a standalone/script install (e.g. a direct binary
-   * placed in `~/.local/bin` or Claude Code's legacy `~/.claude/local`).
+   * placed in `~/.local/bin`).
    */
   scriptExtraHomes?: string[][]
   /** The program's own update command, for a script install that has one, such as `claude update`. */
@@ -486,8 +486,7 @@ export function installMethodOf(
   }
   const global = installs.npm ? globalInstallOf(realPath, installs.npm, ctx.platform) : null
   // A package manager's global store (or bun's global dir) always beats script folders, including
-  // a pnpm global store nested under ~/.local/bin. Non-global node_modules trees (manager: 'npm',
-  // dir: null, such as Claude Code's legacy ~/.claude/local/node_modules) yield to script folders.
+  // a pnpm global store nested under ~/.local/bin.
   if (global && (global.dir !== null || global.manager === 'bun')) return global.manager
   const scriptHome =
     ctx.platform === 'win32' ? (installs.scriptHomeWin ?? installs.scriptHome) : installs.scriptHome
@@ -509,10 +508,10 @@ export function installMethodOf(
   if (formula && file.includes(`/Cellar/${formula}/`)) return 'brew'
   if (installs.brewCask && file.includes('/Caskroom/')) return 'brew'
   if (installs.winget && file.includes('/winget/')) return 'winget'
+  if (global) return global.manager
   if (installs.scriptExtraHomes?.some((folder) => under(p.join(ctx.home, ...folder)))) {
     return 'script'
   }
-  if (global) return global.manager
   return null
 }
 

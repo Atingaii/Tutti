@@ -108,7 +108,16 @@ export function modeFromPolicy(
 }
 
 /** What a session's turns run with. */
+export const CODEX_WINDOW_ID = 'codex_context_window'
+const WINDOW_PRESETS = [128000, 256000, 400000, 512000, 1000000]
+
+export function contextOverride(value: unknown, limit?: number): number | undefined {
+  return WINDOW_PRESETS.find((size) => String(size) === value && (!limit || size <= limit))
+}
+
 export interface Settings {
+  contextWindow?: number
+  contextLimit?: number
   mode: ModeId
   collaboration: CollaborationModeKind
   model: string
@@ -572,6 +581,25 @@ export function buildConfig(
       ],
     })
   }
+  options.push({
+    id: CODEX_WINDOW_ID,
+    name: t('codex.option.window'),
+    ...(settings.contextLimit
+      ? { description: t('codex.option.windowLimit', { limit: settings.contextLimit }) }
+      : {}),
+    type: 'select',
+    category: 'model_config',
+    value: String(settings.contextWindow ?? 'default'),
+    choices: [
+      { value: 'default', name: t('codex.option.windowAuto') },
+      ...WINDOW_PRESETS.filter(
+        (size) => !settings.contextLimit || size <= settings.contextLimit,
+      ).map((size) => ({
+        value: String(size),
+        name: size === 1000000 ? '1M' : String(size / 1000) + 'K',
+      })),
+    ],
+  })
   return options
 }
 
@@ -591,6 +619,11 @@ export function applyOption(
   customEffortLevels?: readonly string[],
 ): Settings {
   switch (optionId) {
+    case CODEX_WINDOW_ID: {
+      const contextWindow = contextOverride(value, settings.contextLimit)
+      if (!contextWindow && value !== 'default') throw new ConfigValueError(optionId, value)
+      return { ...settings, contextWindow }
+    }
     case MODE_ID:
       if (typeof value !== 'string' || !modeOf(value)) throw new ConfigValueError(optionId, value)
       return { ...settings, mode: value as ModeId }

@@ -408,6 +408,8 @@ export const NoticeEntry = memo(function NoticeEntry({
       />
     )
   }
+  if (entry.configWarning?.agent === 'codex' && entry.configWarning.impact === 'ignored')
+    return null
   if (entry.configWarning) {
     return (
       <ConfigWarningEntry

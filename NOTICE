@@ -6,6 +6,6 @@ Modified for Tutti, including the web account service, Linux enrollment,
 multi-computer workspace and deployment on tutti.sparkon.cn, 2026-12-12.
 See LICENSE and LICENSE-EXCEPTION for the applicable terms.
 
-Includes selected fixes and enhancements from Kettu v0.1.64 through v0.1.67
+Includes selected fixes and enhancements from Kettu v0.1.64 through v0.1.68
 by Amigoer and contributors, adapted for Tutti on 2026-12-13.
-https://github.com/KettuAI/Kettu/compare/v0.1.63...v0.1.67
+https://github.com/KettuAI/Kettu/compare/v0.1.63...v0.1.68

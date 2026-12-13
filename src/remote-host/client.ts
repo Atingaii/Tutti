@@ -33,6 +33,7 @@ import {
 import type { AccountAttachResult } from '@shared/remote/host-admin'
 import {
   DEVICE_KEEPALIVE,
+  DEVICE_RELAY_KEEPALIVE,
   Keepalive,
   KEEPALIVE_VERSION,
   keepaliveMessage,
@@ -431,6 +432,7 @@ class HostSession {
   private timer: ReturnType<typeof setTimeout> | null = null
   /** From version 3, notices a host that stopped answering on an open connection. */
   private keepalive: Keepalive | null = null
+  private waitingRequests = false
   private pingedAt: number | null = null
   private takenOver = false
   /** 尚未交接给 HostLink 前发出的内部控制 RPC（固定 id=0，不推进服务端 lastRequest）。 */
@@ -442,13 +444,28 @@ class HostSession {
     readonly channel: DeviceChannel,
     readonly via: Via,
     private readonly log: LogFn,
-    private readonly timings: KeepaliveTimings = DEVICE_KEEPALIVE,
+    private readonly timings: KeepaliveTimings = 'relay' in via
+      ? DEVICE_RELAY_KEEPALIVE
+      : DEVICE_KEEPALIVE,
     /** A ping's round trip on this connection. */
     private readonly rtt?: (ms: number) => void,
+    /** Early non-destructive path compare callback for waiting relay requests. */
+    private readonly earlyCompare?: () => void,
   ) {}
 
   get open(): boolean {
     return this.welcome !== null && !this.over
+  }
+
+  /** True while a keepalive ping is outstanding with no traffic heard since it was sent. */
+  get pingPending(): boolean {
+    return this.keepalive?.pingPending ?? false
+  }
+
+  /** Updates whether this session currently has requests waiting for an answer. */
+  setWaiting(waiting: boolean): void {
+    this.waitingRequests = waiting
+    this.keepalive?.setWaiting(waiting)
   }
 
   /**
@@ -584,6 +601,7 @@ class HostSession {
             this.pingedAt = Date.now()
             this.send({ type: 'ping' } satisfies Ping)
           },
+          ...(this.earlyCompare ? { earlyCompare: () => this.earlyCompare?.() } : {}),
           // Ended now as if the network went, so the link reconnects and resumes the session: a
           // stopped host never finishes the close.
           silent: () => {
@@ -592,6 +610,7 @@ class HostSession {
             this.end()
           },
         })
+        if (this.waitingRequests) this.keepalive.setWaiting(true)
       }
       return this.handlers.welcomed(welcome)
     }
@@ -738,6 +757,7 @@ class HostLink {
     this.requests = new LinkRequests({
       toMain: (message) => this.toMain(message),
       nextStream: () => this.nextStream(),
+      waitingChanged: (waiting) => this.session?.setWaiting(waiting),
       log: client.options.log,
     })
   }
@@ -1018,6 +1038,9 @@ class HostLink {
         if (this.times.sample(key, ms) && this.session === session && !this.closed) {
           this.compares.slow()
         }
+      },
+      () => {
+        if (session === this.session && session.pingPending && !this.closed) void this.compare()
       },
     )
     return session

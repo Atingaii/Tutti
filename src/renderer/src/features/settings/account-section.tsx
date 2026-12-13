@@ -1,6 +1,7 @@
 // Settings › Account: the Tutti account this computer signs in to through the system browser, or
 // the hosted web client in this browser.
 
+import { isWorkspace } from '@renderer/lib/platform'
 import { openWorkspaceSettings, useWorkspaceStore } from '@renderer/stores/workspace'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUpRight01Icon, UserIcon } from '@hugeicons/core-free-icons'
@@ -43,6 +44,16 @@ import { PendingItemRow } from './rows'
 import { subscriptionLabel } from './subscription-label'
 
 type SignedIn = Extract<AccountStatus, { state: 'signed-in' }>
+
+function mountManagement(managementTarget: HTMLDivElement | null) {
+  useWorkspaceStore.setState({ managementTarget })
+}
+
+export function AccountComputers() {
+  const email = useWorkspaceStore((s) => s.email)
+  if (!isWorkspace && !email) return <AccountRow />
+  return <div className="min-w-0" ref={mountManagement} />
+}
 
 /** The account row; it reads the account again when it shows. */
 export function AccountRow() {

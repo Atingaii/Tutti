@@ -151,9 +151,21 @@ export function NavShortcut({ keys }: { keys: string }) {
   )
 }
 
+function useTodayScope() {
+  const { t } = useTranslation('usage')
+  const scope = useUsageStore((s) => s.todayScope)
+  if (!scope?.time) return ''
+  const names = (items: string[]) => items.map((name) => name || t('nav.currentHost')).join(', ')
+  return [
+    t('nav.scope', { hosts: names(scope.names), time: new Date(scope.time).toLocaleTimeString() }),
+    ...(scope.missing.length ? [t('nav.missing', { hosts: names(scope.missing) })] : []),
+  ].join(' · ')
+}
+
 export function TodayTokens() {
   const { t } = useTranslation('usage')
   const tokenUnit = useTokenUnit()
+  const detail = useTodayScope()
   const today = useUsageStore((s) => s.today)
   const day = dayOf(useNow())
   // A new day starts from nothing, whether or not a turn ends to say so.
@@ -162,7 +174,7 @@ export function TodayTokens() {
   if (!today) return null
   const formatted = tokens(today, tokenUnit)
   return (
-    <span className={ROW_END} title={exactCount(today)}>
+    <span className={ROW_END} title={[exactCount(today), detail].filter(Boolean).join(' · ')}>
       <span aria-hidden>{formatted}</span>
       <span className="sr-only">{t('nav.today', { tokens: formatted })}</span>
     </span>
@@ -171,6 +183,7 @@ export function TodayTokens() {
 
 export function TodayCost() {
   const { t } = useTranslation('usage')
+  const detail = useTodayScope()
   const cost = useUsageStore((s) => s.todayCost)
   const day = dayOf(useNow())
   // A new day starts from nothing, whether or not a turn ends to say so.
@@ -184,7 +197,9 @@ export function TodayCost() {
         <span aria-hidden>{text}</span>
         <span className="sr-only">{t('nav.todayCost', { cost: text })}</span>
       </TooltipTrigger>
-      <TooltipContent>{t('nav.costEstimate')}</TooltipContent>
+      <TooltipContent>
+        {t('nav.costEstimate')} {detail}
+      </TooltipContent>
     </Tooltip>
   )
 }

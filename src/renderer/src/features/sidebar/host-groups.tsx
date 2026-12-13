@@ -10,7 +10,7 @@ import { Spinner } from '@renderer/components/ui/spinner'
 import { HostIcon, OnlineDot } from '@renderer/features/settings/remote-parts'
 import { connectionText, routeName } from '@renderer/features/settings/host-text'
 import { Glyph } from '@renderer/features/shell/glyph'
-import { hostPlatform, isWorkspace } from '@renderer/lib/platform'
+import { hostPlatform } from '@renderer/lib/platform'
 import { useNow } from '@renderer/lib/use-now'
 import { cn } from '@renderer/lib/utils'
 import { useOtherHost, useWorkspaceSelf, type OtherHost } from '@renderer/stores/hosts'
@@ -182,10 +182,9 @@ export function HostStateText({ host }: { host: OtherHost }) {
   const { connection } = host
   if (connection.state === 'online') {
     return (
-      <span className="inline-flex shrink-0 items-center gap-[5px]">
+      <span className="inline-flex shrink-0 items-center gap-[5px]" title={routeName(t, host)}>
         <OnlineDot />
-        {!isWorkspace && <span>{routeName(t, host)}</span>}
-        <span className={isWorkspace ? undefined : 'sr-only'}>{t('hosts.state.online')}</span>
+        <span>{t('hosts.state.online')}</span>
       </span>
     )
   }

@@ -123,6 +123,14 @@ jobs:
           sh -n "$work/web/workspace/install.sh"
           test -s "$work/web/workspace/install.sh.sig"
           tar -tzf "$work"/web/workspace/daemon-*.tar.gz | grep -Fx 'daemon/workspace-update.cjs'
+      - name: Save verified workspace for signing on the release host
+        run: tar -cf out/Tutti-workspace.tar -C out daemon web-workspace
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Tutti-workspace
+          path: out/Tutti-workspace.tar
+          retention-days: 2
+          if-no-files-found: error
   compile:
     if: inputs.compile_only && !inputs.android_only && !inputs.verify_only
     strategy:
@@ -143,6 +151,7 @@ jobs:
         env:
           MAIN_VITE_UPDATE_MODE: ${{ runner.os == 'macOS' && 'link' || 'install' }}
   package:
+    needs: verify
     if: ${{ !inputs.compile_only && !inputs.android_only && !inputs.verify_only }}
     strategy:
       fail-fast: false

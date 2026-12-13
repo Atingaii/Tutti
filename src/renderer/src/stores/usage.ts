@@ -127,6 +127,7 @@ interface UsageStore extends UsageStatusState {
   /** Today's tokens on the window's hosts, for the sidebar; null until read. */
   today: number | null
   /** Today's estimated cost in dollars; null until read, or while no model had a price. */
+  todayScope: { names: string[]; missing: string[]; time: number } | null
   todayCost: number | null
   filters: UsageFilters
   /** 用量页独立的本地设备筛选状态（null 表示全部电脑，THIS_COMPUTER 表示本机，或远程主机 ID）。 */
@@ -155,6 +156,7 @@ export const useUsageStore = create<UsageStore>()(() => ({
   status: null,
   statusFailed: false,
   today: null,
+  todayScope: null,
   todayCost: null,
   filters: DEFAULT_FILTERS,
   hostFilter: null,
@@ -733,7 +735,10 @@ export function createUsageStatusLoader(
 export const loadUsageStatus = createUsageStatusLoader(null, useUsageStore)
 
 /** Each host's figures for the sidebar as last read, by the host's id, '' for this computer. */
-const keptToday = new Map<string, { day: number; total: UsageTotal }>()
+const keptToday = new Map<
+  string,
+  { day: number; total: UsageTotal; time: number; stale: boolean }
+>()
 let todayRequest = 0
 
 /**
@@ -753,8 +758,10 @@ export async function loadToday(): Promise<void> {
 async function readToday(hostId: string | null, today: number): Promise<void> {
   try {
     const total = await hostAt(hostId, 'usage.total', { from: today, to: addDays(today, 1) })
-    keptToday.set(hostId ?? '', { day: today, total })
+    keptToday.set(hostId ?? '', { day: today, total, time: Date.now(), stale: false })
   } catch {
+    const kept = keptToday.get(hostId ?? '')
+    if (kept) kept.stale = true
     // What was last read today stands in until the host answers.
   }
 }
@@ -769,7 +776,22 @@ function showToday(
     const counts = reached.includes(hostId) || hosts.length === 1
     return counts && kept?.day === today ? [kept.total] : []
   })
+  const peers = otherHosts(useHostsStore.getState())
+  const label = (id: string | null) => peers.find((peer) => peer.id === id)?.name ?? ''
+  const missing = hosts.filter((id) => {
+    const item = keptToday.get(id ?? '')
+    return !reached.includes(id) || item?.day !== today || item.stale
+  })
+  const times = hosts.flatMap((id) => {
+    const item = keptToday.get(id ?? '')
+    return (reached.includes(id) || hosts.length === 1) && item?.day === today ? [item.time] : []
+  })
   useUsageStore.setState({
+    todayScope: {
+      names: hosts.map(label),
+      missing: missing.map(label),
+      time: times.length ? Math.min(...times) : 0,
+    },
     today: read.length > 0 ? read.reduce((sum, total) => sum + total.total, 0) : null,
     todayCost: read.length > 0 ? read.map((total) => total.cost).reduce(addCost) : null,
   })

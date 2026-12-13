@@ -478,7 +478,10 @@ export function createMainWindow(start: StartMode = 'window'): BrowserWindow {
     }
   }
   window.on('focus', () => syncFocus(true))
-  window.on('blur', () => syncFocus(false))
+  window.on('blur', () => {
+    visibilityTracker.onWindowBlur(window)
+    syncFocus(false)
+  })
   window.webContents.on('did-finish-load', () => syncFocus(window.isFocused()))
   window.on('closed', () => {
     clearPendingThemeSync(window)

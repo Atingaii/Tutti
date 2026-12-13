@@ -107,6 +107,7 @@ import {
   ultrafastTier,
   type ModeId,
   type Settings,
+  contextOverride,
 } from './config'
 import { estimateMcpServers, estimateSkills } from './context'
 import { CodexRolloutContextTracker, resolveCodexActiveContextTokens } from './context-usage'
@@ -1220,6 +1221,17 @@ export class CodexConnection implements AgentConnection {
     }
   }
 
+  private contextSettings(
+    options: SessionOptions,
+  ): Pick<Settings, 'contextWindow' | 'contextLimit'> {
+    const cap = options.providerLaunch?.codexThreadConfig?.config.model_context_window
+    const contextLimit = typeof cap === 'number' && cap > 0 ? cap : undefined
+    return {
+      contextLimit,
+      contextWindow: contextOverride(String(options.codexContextWindow), contextLimit),
+    }
+  }
+
   private async buildSessionConfig(
     cwd: string,
     options: SessionOptions,
@@ -1230,8 +1242,12 @@ export class CodexConnection implements AgentConnection {
     ])
     const base = sessionConfig(cwd, options, folders, configured)
     const providerConfig = options.providerLaunch?.codexThreadConfig?.config
-    if (!providerConfig) return base
-    return { ...base, ...(providerConfig as Record<string, JsonValue>) }
+    const { contextWindow } = this.contextSettings(options)
+    return {
+      ...base,
+      ...(providerConfig as Record<string, JsonValue> | undefined),
+      ...(contextWindow ? { model_context_window: contextWindow } : {}),
+    }
   }
 
   private async record(
@@ -1335,6 +1351,7 @@ export class CodexConnection implements AgentConnection {
       options.providerLaunch?.effortLevels,
     )
     record.settings = { ...record.settings, mode: initialMode }
+    Object.assign(record.settings, this.contextSettings(options))
     this.reconcileConstrainedSandbox(record, response.approvalPolicy, response.sandbox)
     if (!hidden && this.startupConfigWarnings.size > 0) {
       for (const warning of this.startupConfigWarnings.values()) {
@@ -1390,6 +1407,7 @@ export class CodexConnection implements AgentConnection {
     if (initialFullAccess) {
       record.settings = { ...record.settings, mode: 'agent-full-access' }
     }
+    Object.assign(record.settings, this.contextSettings(options))
     this.reconcileConstrainedSandbox(record, response.approvalPolicy, response.sandbox)
     record.prompted = true
     return record
@@ -1578,6 +1596,7 @@ export class CodexConnection implements AgentConnection {
     if (!source && initialMode === 'agent-full-access') {
       record.settings = { ...record.settings, mode: 'agent-full-access' }
     }
+    Object.assign(record.settings, this.contextSettings(options))
     this.reconcileConstrainedSandbox(record, response.approvalPolicy, response.sandbox)
     record.prompted = true
     return { sessionId: record.id, config: await this.config(record) }

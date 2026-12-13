@@ -25,14 +25,26 @@ async function render(action) {
   el('connect').hidden = !!state
   document.querySelector('section').hidden = !state
   if (!state) {
-    el('detail').textContent = t(
-      'Open the Tutti desktop app, then reconnect.',
-      '请启动 Tutti 桌面端后重新连接。',
-    )
+    const hints = {
+      connecting: t('Connecting to Tutti…', '正在连接 Tutti…'),
+      host: t(
+        'Register the native host in Tutti → Settings → Browser.',
+        '请到 Tutti 设置 → 浏览器，重新注册本机宿主。',
+      ),
+      version: t(
+        'Update both Tutti and this extension from the same release.',
+        '连接协议不兼容，请从同一版本更新 Tutti 和扩展。',
+      ),
+    }
+    el('detail').textContent =
+      hints[response.problem] ||
+      t('Open the Tutti desktop app, then reconnect.', '请启动 Tutti 桌面端后重新连接。')
     return
   }
   if (!el('profile').value) el('profile').value = profileName || 'Default'
   const shared = state.sharedTabIds.includes(tabId) || state.permittedTabIds?.includes(tabId)
+  if (valid && !owned && !shared && !state.ownedTabIds.includes(tabId))
+    el('status').textContent = t('Connected · tab not shared', '已连接 · 当前标签页未共享')
   const active = state.controlKind === 'agent'
   share = shared ? 'revokeTab' : 'shareTab'
   control = active ? 'takeOver' : 'handBack'

@@ -231,8 +231,9 @@ async function runMinimalProbe(
   target: { protocol: ProviderProtocol; baseUrl: string },
   options: ProbeProviderOptions,
   isLocal: boolean,
+  started: number,
+  signal: AbortSignal,
 ): Promise<ProviderTestResult> {
-  const started = Date.now()
   const url = inferenceEndpointUrl(target.baseUrl, target.protocol, options.modelId)
   const headers: Record<string, string> = {
     ...buildProviderAuthHeaders(target.protocol, options.authKind, options.apiKey, options.headers),
@@ -257,7 +258,7 @@ async function runMinimalProbe(
       headers,
       body: JSON.stringify(payload),
       redirect: 'error',
-      signal: AbortSignal.timeout(options.timeoutMs ?? PROBE_TIMEOUT_MS),
+      signal,
     })
     const latencyMs = Date.now() - started
     const bodyText = (await readLimited(response, MAX_ERROR_BODY_BYTES)) ?? ''
@@ -318,28 +319,34 @@ export async function testProviderConnection(
       message: 'No protocol endpoint is configured.',
     }
   }
-  if (options.probeMode === 'minimal_request') {
-    return runMinimalProbe(target, options, isLocal)
-  }
-
   const started = Date.now()
   const signal = AbortSignal.timeout(options.timeoutMs ?? PROBE_TIMEOUT_MS)
-  const first = await probeListing(target, options, isLocal, started, signal)
+  const minimal = options.probeMode === 'minimal_request'
+  const probe = minimal ? runMinimalProbe : probeListing
+  const endpoint = (base: string, protocol: ProviderProtocol) =>
+    minimal
+      ? inferenceEndpointUrl(base, protocol, options.modelId)
+      : modelsEndpointUrl(base, protocol)
+  const first = await probe(target, options, isLocal, started, signal)
   if (first.httpStatus !== 403) return first
-  // A key may be restricted to a protocol. Only retry read-only listings on the same origin.
+  // A gateway may authorize just one protocol. Never escalate a listing to paid inference.
   const origin = new URL(target.baseUrl).origin
-  const tried = new Set([modelsEndpointUrl(target.baseUrl, target.protocol)])
+  const tried = new Set([endpoint(target.baseUrl, target.protocol)])
   for (const protocol of PROVIDER_PROTOCOLS) {
     const baseUrl = options.endpoints[protocol]?.trim()
-    if (!baseUrl || new URL(baseUrl).origin !== origin) continue
-    const url = modelsEndpointUrl(baseUrl, protocol)
+    if (!baseUrl || URL.parse(baseUrl)?.origin !== origin || signal.aborted) continue
+    const url = endpoint(baseUrl, protocol)
     if (tried.has(url)) continue
     tried.add(url)
-    const next = await probeListing({ protocol, baseUrl }, options, isLocal, started, signal)
-    if (next.outcome === 'ok') return next
-    if (signal.aborted || next.httpStatus === 401 || next.httpStatus === 429) break
+    const next = await probe({ protocol, baseUrl }, options, isLocal, started, signal)
+    if (next.outcome === 'ok' || next.httpStatus === 401 || next.httpStatus === 429) return next
+    if (minimal && next.httpStatus !== 403) return next
   }
-  return first
+  return {
+    ...first,
+    outcome: 'error',
+    message: first.message || 'Protocol access denied (HTTP 403)',
+  }
 }
 
 async function probeListing(

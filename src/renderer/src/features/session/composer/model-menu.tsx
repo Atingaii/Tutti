@@ -171,7 +171,8 @@ export function ModelMenu({
     (o): o is SelectOption => o.category === 'thought_level' && isSelect(o),
   )
   const modelSelects = config.filter(
-    (o): o is SelectOption => o.category === 'model_config' && isSelect(o),
+    (o): o is SelectOption =>
+      o.category === 'model_config' && o.id !== 'codex_context_window' && isSelect(o),
   )
   const switches = config.filter((o) => o.type === 'boolean')
   const [modelValue, pickModel] = useSelectPick(model, onSelect, { showPending: true })

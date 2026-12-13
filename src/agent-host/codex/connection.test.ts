@@ -405,6 +405,7 @@ describe('sessions', () => {
       ['model', 'model', 'gpt-6.1-sol'],
       ['reasoning_effort', 'thought_level', 'medium'],
       ['fast-mode', 'model_config', false],
+      ['codex_context_window', 'model_config', 'default'],
     ])
     expect(opened.config[0]?.choices?.map((c) => c.value)).toEqual([
       'read-only',

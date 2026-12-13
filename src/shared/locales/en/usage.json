@@ -1,5 +1,8 @@
 {
   "nav": {
+    "currentHost": "Current computer",
+    "scope": "Today · {{hosts}} · as of {{time}}",
+    "missing": "No fresh data from {{hosts}}",
     "usage": "Usage",
     "today": "Today: {{tokens}} tokens",
     "todayCost": "Today: {{cost}}, estimated at API prices",

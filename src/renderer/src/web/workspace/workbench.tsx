@@ -39,6 +39,9 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@renderer/components/ui/empty'
+import { createPortal } from 'react-dom'
+import { hostConnections } from '@renderer/lib/host-connections'
+import { useHostsStore } from '@renderer/stores/hosts'
 import { Skeleton } from '@renderer/components/ui/skeleton'
 import { Spinner } from '@renderer/components/ui/spinner'
 import { useSeconds } from '@renderer/lib/use-now'
@@ -127,6 +130,18 @@ export function WorkspaceWorkbench({
   const [joined, setJoined] = useState<string | null>(null)
   const [active, setActive] = useState<string | null>(null)
   const preferencesOpen = useViewStore((s) => s.settings.open)
+  const managementTarget = useWorkspaceStore((s) => s.managementTarget)
+  const [retrying, setRetrying] = useState(false)
+  const retry = async () => {
+    setRetrying(true)
+    try {
+      await hostConnections().retry()
+    } catch {
+      setListError(true)
+    } finally {
+      setRetrying(false)
+    }
+  }
   const settingsOpen = useWorkspaceStore((s) => s.settingsOpen)
   const computersOpen = useWorkspaceStore((s) => s.computersOpen)
   const [preferred] = useState(() => readJson<string | null>(preferredKey, null))
@@ -153,7 +168,12 @@ export function WorkspaceWorkbench({
   const empty = snapshot.machines.length === 0
   const pending = snapshot.machines.some((m) => m.update?.state === 'pending')
   const polling =
-    (!active && !desktop) || settingsOpen || computersOpen || dialog !== null || pending
+    (!active && !desktop) ||
+    settingsOpen ||
+    !!managementTarget ||
+    computersOpen ||
+    dialog !== null ||
+    pending
   const [dismissed, setDismissed] = useState<string[]>([])
   const updateComputer = useCallback(
     async (id: string) => {
@@ -394,8 +414,198 @@ export function WorkspaceWorkbench({
     setDialog(null)
   }
 
+  const management = (
+    <div className="flex min-w-0 flex-col gap-4">
+      <header>
+        <h2 className="font-heading text-subheading font-semibold">
+          {t('workspace.account.title')}
+        </h2>
+        <p className="text-sm wrap-anywhere text-muted-foreground">
+          {snapshot.account.username && (
+            <span className="font-medium text-foreground">{snapshot.account.username} · </span>
+          )}
+          {snapshot.account.email}
+        </p>
+      </header>
+      <div className="flex flex-wrap gap-2">
+        {!snapshot.account.username && (
+          <Button
+            disabled={signingOut}
+            variant="outline"
+            onClick={() => setDialog({ kind: 'username' })}
+          >
+            {t('workspace.account.setUsername')}
+          </Button>
+        )}
+        <Button
+          disabled={signingOut}
+          variant="outline"
+          onClick={() => setDialog({ kind: 'password' })}
+        >
+          {t('workspace.account.changePassword')}
+        </Button>
+        <Button disabled={signingOut} variant="outline" onClick={() => void signOut()}>
+          {signingOut ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <HugeiconsIcon
+              icon={Logout01Icon}
+              strokeWidth={1.9}
+              data-icon="inline-start"
+              aria-hidden
+            />
+          )}
+          {t('workspace.account.logout')}
+        </Button>
+      </div>
+      {snapshot.needsEmailVerification ? (
+        <VerifyMailbox session={session} sessionId={snapshot.sessionId} />
+      ) : (
+        <p role="status" className="text-sm text-muted-foreground">
+          {t('workspace.account.verifyDone')}
+        </p>
+      )}
+      {signOutFailed && <WorkspaceWarning>{t('workspace.errors.logout')}</WorkspaceWarning>}
+
+      <section aria-labelledby="workspace-computers" className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="workspace-computers" className="font-heading text-subheading font-semibold">
+            {t('workspace.computers.title')}
+          </h2>
+          <Button disabled={signingOut} onClick={enroll}>
+            <HugeiconsIcon
+              icon={Add01Icon}
+              strokeWidth={1.9}
+              data-icon="inline-start"
+              aria-hidden
+            />
+            {t('workspace.computers.add')}
+          </Button>
+        </div>
+        {unavailable && !active && (
+          <WorkspaceWarning>{t('workspace.errors.computerUnavailable')}</WorkspaceWarning>
+        )}
+        {listError && <WorkspaceWarning>{t('workspace.errors.refresh')}</WorkspaceWarning>}
+        {(device === 'conflict' || device === 'failed') && (
+          <WorkspaceWarning>
+            <p>
+              {t(
+                device === 'conflict'
+                  ? 'workspace.errors.deviceKeyConflict'
+                  : 'workspace.errors.deviceKey',
+              )}
+            </p>
+            {device === 'failed' && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-2"
+                onClick={() => setDevice('registering')}
+              >
+                {common('actions.retry')}
+              </Button>
+            )}
+          </WorkspaceWarning>
+        )}
+        {snapshot.machines.length === 0 ? (
+          <Empty className="min-h-44 border border-border bg-card shadow-card">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <HugeiconsIcon icon={ComputerIcon} strokeWidth={1.9} aria-hidden />
+              </EmptyMedia>
+              <EmptyTitle>{t('workspace.computers.empty')}</EmptyTitle>
+              <EmptyDescription>{t('workspace.computers.emptyDescription')}</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <ul className="divide-y divide-border rounded-xl bg-card shadow-card">
+            {computers.map(({ machine, label, status }) => {
+              return (
+                <li
+                  key={machine.id}
+                  className="flex flex-wrap items-center gap-3 px-4 py-3.5 sm:px-5"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <div className="grid size-9 shrink-0 place-items-center rounded-tile bg-subtle text-secondary">
+                      <HugeiconsIcon icon={ComputerIcon} strokeWidth={1.9} size={18} aria-hidden />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-row font-medium wrap-anywhere">{label}</p>
+                      {presence.kind === 'loading' ? (
+                        <Skeleton className="mt-1 h-4 w-14" />
+                      ) : (
+                        <Badge
+                          variant="secondary"
+                          className={status === 'online' ? 'text-success' : 'text-secondary'}
+                        >
+                          {t(`workspace.computers.${status}`)}
+                        </Badge>
+                      )}
+                      {(active || desktop) && <ConnectionDetail id={machine.id} />}
+                      <ComputerUpdateControl
+                        info={machine.update}
+                        request={() => updateComputer(machine.id)}
+                        online={status === 'online'}
+                      />
+                    </div>
+                  </div>
+                  {(desktop || active) && (
+                    <Suspense fallback={null}>
+                      <AccountLoad machine={active === machine.id ? null : machine.id} />
+                    </Suspense>
+                  )}
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={signingOut}
+                      onClick={() =>
+                        setDialog({ kind: 'revoke', machine: { ...machine, name: label } })
+                      }
+                    >
+                      {t('workspace.computers.revoke')}
+                    </Button>
+                    {active === machine.id ? (
+                      <Badge variant="secondary">{t('workspace.computers.current')}</Badge>
+                    ) : device === 'ready' && !signingOut && status === 'online' ? (
+                      desktop ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => desktop.open(machine.id)}
+                        >
+                          {t('workspace.computers.open')}
+                        </Button>
+                      ) : (
+                        <a
+                          href={computerPage(machine.id)}
+                          className={buttonVariants({ variant: 'outline', size: 'sm' })}
+                        >
+                          {t('workspace.computers.open')}
+                        </a>
+                      )
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={retrying || signingOut || device !== 'ready'}
+                        onClick={() => void retry()}
+                      >
+                        {retrying ? <Spinner /> : common('actions.retry')}
+                      </Button>
+                    )}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
+  )
   return (
     <>
+      {managementTarget && createPortal(management, managementTarget)}
       {!desktop && <div className="h-full" ref={root} hidden={!active} />}
       {!active && !desktop && (
         <WorkspaceWelcome
@@ -408,194 +618,14 @@ export function WorkspaceWorkbench({
         />
       )}
       <Dialog
-        open={settingsOpen && !dialog}
+        open={settingsOpen && !dialog && !managementTarget}
         onOpenChange={(open) => {
           if (!open && !signingOut) closeSettings()
         }}
       >
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{t('workspace.account.title')}</DialogTitle>
-            <DialogDescription className="wrap-anywhere">
-              {snapshot.account.username && (
-                <span className="font-medium text-foreground">{snapshot.account.username} · </span>
-              )}
-              {snapshot.account.email}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-wrap gap-2">
-            {!snapshot.account.username && (
-              <Button
-                disabled={signingOut}
-                variant="outline"
-                onClick={() => setDialog({ kind: 'username' })}
-              >
-                {t('workspace.account.setUsername')}
-              </Button>
-            )}
-            <Button
-              disabled={signingOut}
-              variant="outline"
-              onClick={() => setDialog({ kind: 'password' })}
-            >
-              {t('workspace.account.changePassword')}
-            </Button>
-            <Button disabled={signingOut} variant="outline" onClick={() => void signOut()}>
-              {signingOut ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <HugeiconsIcon
-                  icon={Logout01Icon}
-                  strokeWidth={1.9}
-                  data-icon="inline-start"
-                  aria-hidden
-                />
-              )}
-              {t('workspace.account.logout')}
-            </Button>
-          </div>
-          {snapshot.needsEmailVerification ? (
-            <VerifyMailbox session={session} sessionId={snapshot.sessionId} />
-          ) : (
-            <p role="status" className="text-sm text-muted-foreground">
-              {t('workspace.account.verifyDone')}
-            </p>
-          )}
-          {signOutFailed && <WorkspaceWarning>{t('workspace.errors.logout')}</WorkspaceWarning>}
-
-          <section aria-labelledby="workspace-computers" className="flex flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 id="workspace-computers" className="font-heading text-subheading font-semibold">
-                {t('workspace.computers.title')}
-              </h2>
-              <Button disabled={signingOut} onClick={enroll}>
-                <HugeiconsIcon
-                  icon={Add01Icon}
-                  strokeWidth={1.9}
-                  data-icon="inline-start"
-                  aria-hidden
-                />
-                {t('workspace.computers.add')}
-              </Button>
-            </div>
-            {unavailable && !active && (
-              <WorkspaceWarning>{t('workspace.errors.computerUnavailable')}</WorkspaceWarning>
-            )}
-            {listError && <WorkspaceWarning>{t('workspace.errors.refresh')}</WorkspaceWarning>}
-            {(device === 'conflict' || device === 'failed') && (
-              <WorkspaceWarning>
-                <p>
-                  {t(
-                    device === 'conflict'
-                      ? 'workspace.errors.deviceKeyConflict'
-                      : 'workspace.errors.deviceKey',
-                  )}
-                </p>
-                {device === 'failed' && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="mt-2"
-                    onClick={() => setDevice('registering')}
-                  >
-                    {common('actions.retry')}
-                  </Button>
-                )}
-              </WorkspaceWarning>
-            )}
-            {snapshot.machines.length === 0 ? (
-              <Empty className="min-h-44 border border-border bg-card shadow-card">
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <HugeiconsIcon icon={ComputerIcon} strokeWidth={1.9} aria-hidden />
-                  </EmptyMedia>
-                  <EmptyTitle>{t('workspace.computers.empty')}</EmptyTitle>
-                  <EmptyDescription>{t('workspace.computers.emptyDescription')}</EmptyDescription>
-                </EmptyHeader>
-              </Empty>
-            ) : (
-              <ul className="divide-y divide-border rounded-xl bg-card shadow-card">
-                {computers.map(({ machine, label, status }) => {
-                  return (
-                    <li
-                      key={machine.id}
-                      className="flex flex-wrap items-center gap-3 px-4 py-3.5 sm:px-5"
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
-                        <div className="grid size-9 shrink-0 place-items-center rounded-tile bg-subtle text-secondary">
-                          <HugeiconsIcon
-                            icon={ComputerIcon}
-                            strokeWidth={1.9}
-                            size={18}
-                            aria-hidden
-                          />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-row font-medium wrap-anywhere">{label}</p>
-                          {presence.kind === 'loading' ? (
-                            <Skeleton className="mt-1 h-4 w-14" />
-                          ) : (
-                            <Badge
-                              variant="secondary"
-                              className={status === 'online' ? 'text-success' : 'text-secondary'}
-                            >
-                              {t(`workspace.computers.${status}`)}
-                            </Badge>
-                          )}
-                          <ComputerUpdateControl
-                            info={machine.update}
-                            request={() => updateComputer(machine.id)}
-                            online={status === 'online'}
-                          />
-                        </div>
-                      </div>
-                      {(desktop || active) && (
-                        <Suspense fallback={null}>
-                          <AccountLoad machine={active === machine.id ? null : machine.id} />
-                        </Suspense>
-                      )}
-                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={signingOut}
-                          onClick={() =>
-                            setDialog({ kind: 'revoke', machine: { ...machine, name: label } })
-                          }
-                        >
-                          {t('workspace.computers.revoke')}
-                        </Button>
-                        {active === machine.id ? (
-                          <Badge variant="secondary">{t('workspace.computers.current')}</Badge>
-                        ) : device === 'ready' && !signingOut && status === 'online' ? (
-                          desktop ? (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => desktop.open(machine.id)}
-                            >
-                              {t('workspace.computers.open')}
-                            </Button>
-                          ) : (
-                            <a
-                              href={computerPage(machine.id)}
-                              className={buttonVariants({ variant: 'outline', size: 'sm' })}
-                            >
-                              {t('workspace.computers.open')}
-                            </a>
-                          )
-                        ) : (
-                          <Button size="sm" variant="outline" disabled>
-                            {t('workspace.computers.open')}
-                          </Button>
-                        )}
-                      </div>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </section>
+          <DialogTitle className="sr-only">{t('workspace.account.title')}</DialogTitle>
+          {management}
         </DialogContent>
       </Dialog>
       {(dialog?.kind === 'password' || dialog?.kind === 'username') && (
@@ -633,6 +663,22 @@ export function WorkspaceWorkbench({
 type EnrollmentState =
   | { kind: 'loading' | 'failed' }
   | ({ kind: 'ready' } & Awaited<ReturnType<WorkspaceSession['addMachine']>>)
+
+function ConnectionDetail({ id }: { id: string }) {
+  const { t } = useTranslation('web')
+  const state = useHostsStore(
+    (s) => s.status?.hosts?.find((h) => h.clientId === id)?.connection.state,
+  )
+  return state && state !== 'online' ? (
+    <p className="mt-1 text-xs text-muted-foreground">
+      {t(
+        state === 'connecting'
+          ? 'workspace.computers.connecting'
+          : 'workspace.computers.offlineHint',
+      )}
+    </p>
+  ) : null
+}
 
 function EnrollmentDialog({ session, close }: { session: WorkspaceSession; close(): void }) {
   const { t } = useTranslation('web')

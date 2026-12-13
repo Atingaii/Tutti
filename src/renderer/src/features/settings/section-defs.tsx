@@ -57,7 +57,6 @@ import { artifactListShown, useArtifactsStore } from '@renderer/stores/artifacts
 import { findProjectForPath, useProjectsStore } from '@renderer/stores/projects'
 import { useSettingsStore } from '@renderer/stores/settings'
 import { loadHosts, useHostsStore } from '@renderer/stores/hosts'
-import { openWorkspaceSettings } from '@renderer/stores/workspace'
 import { useWebHostStore } from '@renderer/stores/web-host'
 import { useHostScope } from '@renderer/stores/host-scope'
 import { useUpdatesStore } from '@renderer/stores/updates'
@@ -150,6 +149,7 @@ import { environmentText } from './environment-text'
 import { sendKeyDescription } from './send-key-text'
 import {
   AccountNote,
+  AccountComputers,
   AccountRow,
   DeviceUsage,
   PlanName,
@@ -229,13 +229,7 @@ import {
   TokenUnitChoice,
   UsageIndicatorsChoice,
 } from './usage-section'
-import {
-  BrowserNameField,
-  ForgetHost,
-  OtherWebHosts,
-  WebHostRow,
-  WorkspaceComputers,
-} from './web-host-section'
+import { BrowserNameField, ForgetHost, OtherWebHosts, WebHostRow } from './web-host-section'
 
 // The sections of the Settings page as data, so search and the match counts read the same rows
 // the page draws.
@@ -1619,7 +1613,7 @@ export function useWebHostsSection(): SectionDef {
     : null
   return {
     id: 'hosts',
-    title: t('sections.hosts'),
+    title: t(isWorkspace ? 'sections.accountComputers' : 'sections.hosts'),
     description,
     icon: ServerStack02Icon,
     rows: [
@@ -1642,7 +1636,7 @@ export function useWebHostsSection(): SectionDef {
         render: () => (
           <>
             {isWorkspace ? (
-              <WorkspaceComputers host={host} />
+              <AccountComputers />
             ) : !host ? (
               <HostsLoading />
             ) : (
@@ -1714,7 +1708,9 @@ export function useHostsSection(): SectionDef {
 
 function useDesktopHostsSection(): SectionDef {
   const { t } = useTranslation('settings')
-  const active = useViewStore((s) => s.settings.open && s.settings.section === 'hosts')
+  const active = useViewStore(
+    (s) => s.settings.open && ['hosts', 'account', 'sync'].includes(s.settings.section ?? ''),
+  )
   const status = useHostsStore((s) => s.status)
   const relayPreference = useSettingsStore((s) => s.settings.remote.relayPreference)
   const workspace = !!window.tutti.workspaceRequest
@@ -1728,7 +1724,8 @@ function useDesktopHostsSection(): SectionDef {
     if (!active) return
     void loadHosts()
   }, [active])
-  const hosts = status?.hosts
+  const hosts =
+    workspace && status?.hosts ? status.hosts.filter((h) => !isAccountHost(h.id)) : status?.hosts
   const hasRemoteHosts = hosts?.some((host) => !isAccountHost(host.id))
   const hasSshHosts = (hosts ?? []).some((host) => Boolean(host.ssh))
   const list = group('hosts', t('hosts.connectedGroup'), {
@@ -1784,10 +1781,19 @@ function useDesktopHostsSection(): SectionDef {
       group: list,
       layout: 'custom',
       render: () => <HostRow host={host} />,
-      open: () =>
-        isAccountHost(host.id) ? openWorkspaceSettings() : openSettingsItem('hosts', host.id),
+      open: () => openSettingsItem('hosts', host.id),
     })),
   ]
+  if (workspace && !cloudOff) {
+    rows.unshift({
+      id: 'workspace-management',
+      setting: 'hosts.hosts',
+      item: { name: t('sections.accountComputers'), description: t('pages.hostsWorkspace') },
+      group: group('workspace-management', t('sections.accountComputers'), { unlabeled: true }),
+      layout: 'custom',
+      render: () => <AccountComputers />,
+    })
+  }
   const folded = status?.otherAccount ?? 0
   if (folded > 0) {
     rows.push({
@@ -1885,12 +1891,15 @@ function useDesktopHostsSection(): SectionDef {
   }
   return {
     id: 'hosts',
-    title: t('sections.hosts'),
+    title: t(workspace && !cloudOff ? 'sections.accountComputers' : 'sections.hosts'),
     description: t(workspace ? 'pages.hostsWorkspace' : 'pages.hosts'),
     icon: ServerStack02Icon,
     hero: (
       <>
-        <PageHeader id="settings-hosts" title={t('sections.hosts')}>
+        <PageHeader
+          id="settings-hosts"
+          title={t(workspace && !cloudOff ? 'sections.accountComputers' : 'sections.hosts')}
+        >
           {t(workspace ? 'pages.hostsWorkspace' : 'pages.hosts')}
         </PageHeader>
         <FleetUpdateCard />

@@ -1,5 +1,6 @@
 {
   "sections": {
+    "accountComputers": "账号与电脑",
     "general": "通用",
     "conversation": "对话",
     "appearance": "外观",
@@ -2394,7 +2395,7 @@
     "memory_web": "智能体记下的关于你和各个项目的事，存在 {{host}} 上，交给那里的每个智能体。",
     "hosts": "这台电脑连接的、运行 Tutti 的其他电脑。它们的会话会显示在侧边栏中。",
     "hostsWeb": "这个页面连着的电脑。会话、项目和智能体都在那台电脑上，这里只管这个浏览器怎么连它。",
-    "hostsWorkspace": "查看账号下的所有电脑，打开在线电脑或添加新电脑。项目、会话和智能体保留在各自的电脑上。",
+    "hostsWorkspace": "账号同步显示偏好。用一次性命令添加 Linux 电脑，项目和会话保留在原电脑上。",
     "devices": "智能体不用先问就能使用的模拟器和手机。",
     "ssh-servers": "按本机托管远程 SSH 服务器清单，凭据隔离存储、主机指纹固定，并通过会话卡片分级授权。",
     "computer-use": "让智能体读取并操作这台电脑上的桌面应用，同一时间只用一个应用、只给一个会话。",
@@ -2613,6 +2614,7 @@
     }
   },
   "hosts": {
+    "advancedConnection": "高级连接…",
     "keywords": "主机 电脑 连接 配对 链接 远程 别的电脑 开发机 hosts host computer connect pair link ssh",
     "connectedGroup": "已连接电脑",
     "desktopNote": "在「我的电脑」中管理账号下的电脑。要让其他设备连接本机，请设置<settingsLink>访问本机</settingsLink>。也可以管理<devices>移动设备授权</devices>。",

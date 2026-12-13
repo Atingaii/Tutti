@@ -107,6 +107,8 @@
     "title": "用量",
     "contextPercent": "上下文已使用 {{percent}}%",
     "contextPercentStale": "上次读取的上下文用量为 {{percent}}%，正在重试",
+    "confirmWindow": "切换上下文窗口可能压缩早先的消息。继续吗？",
+    "windowQueued": "下一轮",
     "contextPending": "上下文 · 等待下次回复",
     "shortWindow": {
       "five_hour": "5 小时",

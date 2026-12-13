@@ -107,6 +107,8 @@
     "title": "Usage",
     "contextPercent": "Context {{percent}}% used",
     "contextPercentStale": "Context {{percent}}% used at last reading; retrying",
+    "confirmWindow": "Changing the window may compact earlier messages. Continue?",
+    "windowQueued": "Next turn",
     "contextPending": "Context · waiting for next reply",
     "shortWindow": {
       "five_hour": "5h",

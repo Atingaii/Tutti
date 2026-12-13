@@ -26,6 +26,7 @@ export const useWorkspaceStore = create(() => ({
   desktopSignOut: null as (() => Promise<void>) | null,
   updateNotice: null as UpdateNotice | null,
   historyScope: null as { browser: string; primary: string } | null,
+  managementTarget: null as HTMLDivElement | null,
   settingsOpen: false,
   computersOpen: false,
   computers: null as ComputerList | null,

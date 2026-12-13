@@ -146,7 +146,7 @@ export function SettingsContent({ titleId }: { titleId?: string }) {
     useAppearanceSection(),
     useShortcutsSection(),
     useNotificationsSection(),
-    ...(cloudOff ? [] : [account]),
+    ...(cloudOff || isWorkspaceDesktop ? [] : [account]),
     ...(isWorkspaceDesktop ? [] : [sync]),
     useHostsSection(),
     useBrowserSection(),
@@ -270,10 +270,8 @@ function SettingsLayout({
   const hitCount = searching ? hits.reduce((sum, s) => sum + s.rows.length, 0) : 0
   const shown = useViewStore((s) => s.settings.section)
   const active =
-    isWorkspaceDesktop && shown === 'sync'
-      ? sections.some((s) => s.id === 'account')
-        ? 'account'
-        : 'general'
+    (isWorkspaceDesktop || isWorkspace) && (shown === 'sync' || shown === 'account')
+      ? 'hosts'
       : (shown ?? 'general')
   const computerDetail = (id: SettingsSection) =>
     isWorkspaceDesktop && (id === 'remote' || id === 'devices')

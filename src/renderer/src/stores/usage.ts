@@ -123,6 +123,7 @@ export interface UsageStatusState {
 interface UsageStore extends UsageStatusState {
   /** Each session's last context breakdown. */
   context: Record<string, ContextReport>
+  planRefresh: number
   /** Today's tokens on the window's hosts, for the sidebar; null until read. */
   today: number | null
   /** Today's estimated cost in dollars; null until read, or while no model had a price. */
@@ -150,6 +151,7 @@ export const DEFAULT_FILTERS: UsageFilters = {
 
 export const useUsageStore = create<UsageStore>()(() => ({
   context: {},
+  planRefresh: 0,
   status: null,
   statusFailed: false,
   today: null,
@@ -210,8 +212,12 @@ export function loadContext(sessionId: string, key: string, force = false): void
 }
 
 /** Asks the agent for the current use of its plan limits; they arrive in its status. */
-export function refreshLimits(agentId: AgentId, hostId: string | null = null): Promise<void> {
-  return hostAt(hostId, 'agents.refreshLimits', { agentId })
+export function refreshLimits(
+  agentId: AgentId,
+  hostId: string | null = null,
+  force = false,
+): Promise<void> {
+  return hostAt(hostId, 'agents.refreshLimits', { agentId, ...(force && { force }) })
 }
 
 /** Spends one of an account's reset credits through `hostId`'s agent; it cannot be undone. */
@@ -904,6 +910,7 @@ export function receiveUsageStatus(status: UsageStatus): void {
 
 /** Reads a host's logs again, null being this computer. */
 export function syncUsage(hostId: string | null = null): Promise<void> {
+  useUsageStore.setState((s) => ({ planRefresh: s.planRefresh + 1 }))
   lastSyncedAt.set(hostId ?? '', Date.now())
   return hostAt(hostId, 'usage.sync', undefined)
 }

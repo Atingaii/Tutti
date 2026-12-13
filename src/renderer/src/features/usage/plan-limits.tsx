@@ -6,7 +6,7 @@ import {
   InformationCircleIcon,
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
-import type { ProviderBalance } from '@shared/agent-host'
+import type { AgentStatus, ProviderBalance } from '@shared/agent-host'
 import { associatedProfilesSummary } from '@shared/plan-accounts'
 import type { AgentId } from '@shared/thread'
 import { Icon } from '@renderer/components/affect/app-shell'
@@ -35,10 +35,13 @@ import {
 import { errorMessage } from '@renderer/lib/host'
 import { currentLocale } from '@renderer/lib/i18n'
 import { shownPercent } from '@renderer/lib/plan-limit'
-import type { LimitWay } from '@renderer/lib/plan-readings'
+import { ownKey, type LimitWay } from '@renderer/lib/plan-readings'
 import { useNow } from '@renderer/lib/use-now'
 import { agentsOn, isInstalled, useAgentsStore, usePlanReadings } from '@renderer/stores/agents'
+import { otherHosts, useHostsStore } from '@renderer/stores/hosts'
 import {
+  refreshLimits,
+  useUsageStore,
   planLimitWays,
   readLimitsThrough,
   useUsageHost,
@@ -85,6 +88,90 @@ export function PlanLimits({ used }: { used: Readonly<Record<string, readonly Ag
   return <HostPlanLimits key={host.kind === 'all' ? '*' : (host.hostId ?? '')} used={used} />
 }
 
+const OPENCODE_RETRY_MS = 4000
+const OPENCODE_REFRESH_MS = 2 * 60_000
+
+function missingOpenCodeUsage(agent: AgentStatus): boolean {
+  if (agent.providersError || !agent.providers?.length) return true
+  return agent.providers.some(({ id, accounts, usage }) => {
+    if (id !== 'opencode' && id !== 'opencode-go') return false
+    if (!accounts.some((a) => !a.needsAuth)) return false
+    if (!usage || usage.state === 'error') return true
+    return usage.state === 'ready' && !usage.limits.length && !usage.balances.length
+  })
+}
+
+// A single OpenCode read fills all provider cards on one computer. It must also run
+// before any card exists, including when the agent list arrives after the page opens.
+function OpenCodePlanReader({
+  hostId,
+  agentId,
+  setReads,
+}: {
+  hostId: string | null
+  agentId: AgentId
+  setReads: React.Dispatch<React.SetStateAction<Partial<Record<string, LimitRead>>>>
+}) {
+  const online = useHostsStore(
+    (s) =>
+      hostId === null ||
+      otherHosts(s).some((h) => h.id === hostId && h.connection.state === 'online'),
+  )
+  const refresh = useUsageStore((s) => s.planRefresh)
+  const previous = useRef(refresh)
+  useEffect(() => {
+    const manual = previous.current !== refresh
+    previous.current = refresh
+    if (!online) return
+    const key = ownKey(hostId, agentId)
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    async function read(force: boolean, retry: boolean) {
+      if (stopped || document.hidden) return
+      timer = undefined
+      setReads((s) => ({ ...s, [key]: 'reading' }))
+      let failed = false
+      try {
+        await refreshLimits(agentId, hostId, force)
+      } catch {
+        failed = true
+      }
+      if (stopped) return
+      const agent = agentsOn(useAgentsStore.getState(), hostId).byId[agentId]
+      if (!agent) return
+      const missing = failed || missingOpenCodeUsage(agent)
+      const pending = missing && retry
+      const state = failed || (missing && !retry) ? 'failed' : pending ? 'reading' : undefined
+      setReads((s) => ({ ...s, [key]: state }))
+      // One short retry can bypass the host's one-minute cache. After that, use
+      // the normal cadence and suspend polling while the page is in the background.
+      timer = pending
+        ? setTimeout(() => void read(true, false), OPENCODE_RETRY_MS)
+        : setTimeout(() => void read(false, true), OPENCODE_REFRESH_MS)
+    }
+    function resume() {
+      if (document.hidden || timer === undefined) return
+      clearTimeout(timer)
+      timer = undefined
+      void read(false, true)
+    }
+    document.addEventListener('visibilitychange', resume)
+    timer = setTimeout(() => void read(manual, true), 0)
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', resume)
+      setReads((s) => {
+        if (!s[key]) return s
+        const next = { ...s }
+        delete next[key]
+        return next
+      })
+    }
+  }, [online, refresh, hostId, agentId, setReads])
+  return null
+}
+
 function HostPlanLimits({ used }: { used: Readonly<Record<string, readonly AgentId[]>> }) {
   const { t } = useTranslation('usage')
   const now = useNow()
@@ -96,7 +183,9 @@ function HostPlanLimits({ used }: { used: Readonly<Record<string, readonly Agent
   const [toRead] = useState(() => {
     if (away) return new Map<string, LimitWay[]>()
     const shownKeys = new Set(
-      usageCards(shownHosts, readings, {}, {}, Date.now()).cards.map((c) => c.key),
+      usageCards(shownHosts, readings, {}, {}, Date.now())
+        .cards.filter((c) => c.harnessId !== 'opencode')
+        .map((c) => c.key),
     )
     return new Map([...planLimitWays()].filter(([key]) => shownKeys.has(key)))
   })
@@ -166,7 +255,10 @@ function HostPlanLimits({ used }: { used: Readonly<Record<string, readonly Agent
   }, [away, expiredTokens])
   const view = useLimitView()
   const named = shownHosts.length > 1
-  const read = Math.max(0, ...cards.map((card) => card.readAt ?? 0))
+  const read =
+    cards.length && cards.every((c) => c.state === 'ready' && c.readAt !== null)
+      ? Math.min(...cards.map((c) => c.readAt!))
+      : 0
   const locale = currentLocale()
   const listFormat = new Intl.ListFormat(locale, { type: 'conjunction' })
   const notReportedNote =
@@ -201,6 +293,18 @@ function HostPlanLimits({ used }: { used: Readonly<Record<string, readonly Agent
   ].filter(Boolean)
   return (
     <section className="k-u-sec k-u-span-12" aria-labelledby="plan-limits-title">
+      {shownHosts.flatMap(({ hostId, agents }) =>
+        agents.map((agent) =>
+          agent.harnessId === 'opencode' && isInstalled(agent) ? (
+            <OpenCodePlanReader
+              key={ownKey(hostId, agent.id)}
+              hostId={hostId}
+              agentId={agent.id}
+              setReads={setReads}
+            />
+          ) : null,
+        ),
+      )}
       <header className="k-u-sec__head">
         <h2 id="plan-limits-title">{t('limits.title')}</h2>
         {head.length > 0 && <span className="k-u-meta">{head.join(' · ')}</span>}

@@ -234,7 +234,14 @@ export function usageCards(
             rings,
             balances: provider.usage!.balances,
             state:
-              provider.usage!.state === 'error' ? 'failed' : rings.length > 0 ? 'ready' : 'notYet',
+              agent.providersError ||
+              ((provider.id === 'opencode' || provider.id === 'opencode-go') &&
+                reads[ownKey(hostId, agent.id)] === 'failed') ||
+              provider.usage!.state === 'error'
+                ? 'failed'
+                : rings.length > 0
+                  ? 'ready'
+                  : 'notYet',
             readAt: readAtOf(limits),
             places: [place],
             resets: null,
@@ -289,7 +296,7 @@ export function usageCards(
         rings,
         balances,
         state:
-          read === 'failed'
+          read === 'failed' || !!agent.providersError
             ? 'failed'
             : rings.length > 0
               ? 'ready'

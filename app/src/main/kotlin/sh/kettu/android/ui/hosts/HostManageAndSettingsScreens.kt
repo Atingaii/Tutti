@@ -1920,7 +1920,7 @@ private fun HostRemoteAccessPage(
         runCatching { KnownHost.deviceId(app.deviceKeyStore.key().publicKey) }.getOrNull()
     }
     val accountStatus by app.account.status.collectAsState()
-    val activeReach = hostUi.reach ?: host.remote?.reachState?.value
+    val activeReach = hostUi.reach ?: host.remote?.reachState?.collectAsState()?.value
     val isUsingDirect = activeReach is HostReach.Direct
     val isUsingOfficialRelay = (activeReach as? HostReach.Relay)?.own == false
     val isUsingOwnRelay = (activeReach as? HostReach.Relay)?.own == true

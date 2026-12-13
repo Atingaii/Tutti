@@ -218,8 +218,10 @@ fun BotSettingsScreen(
         }
     }
 
-    val otherOnlineHosts = appState.hosts.filter {
-        it.id != host.id && it.state.collectAsState().value.effectiveLinkVisual() == HostLinkVisual.Online
+    val otherOnlineHosts = appState.hosts.mapNotNull { target ->
+        if (target.id == host.id) return@mapNotNull null
+        val state by target.state.collectAsState()
+        if (state.effectiveLinkVisual() == HostLinkVisual.Online) target to state.name else null
     }
 
     Column(
@@ -548,9 +550,9 @@ fun BotSettingsScreen(
                                 onDismissRequest = { moveMenuOpen = false },
                                 containerColor = colors.raised,
                             ) {
-                                otherOnlineHosts.forEach { target ->
+                                otherOnlineHosts.forEach { (target, targetName) ->
                                     DropdownMenuItem(
-                                        text = { Text(target.state.value.name, style = KettuType.facts, color = colors.ink) },
+                                        text = { Text(targetName, style = KettuType.facts, color = colors.ink) },
                                         onClick = {
                                             moveMenuOpen = false
                                             confirmMoveHost = target
@@ -806,7 +808,7 @@ fun BotSettingsScreen(
         }
 
         confirmMoveHost?.let { target ->
-            val targetName = target.state.value.name
+            val targetName = target.state.collectAsState().value.name
             AlertDialog(
                 onDismissRequest = { confirmMoveHost = null },
                 containerColor = colors.card,

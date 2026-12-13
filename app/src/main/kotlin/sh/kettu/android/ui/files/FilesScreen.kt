@@ -47,6 +47,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -301,9 +302,8 @@ fun FilesPanelScreen(
     val groupedContentMatches = remember(contentMatches) {
         contentMatches.groupBy { it.path }.entries.toList()
     }
-    val projectName = remember(projectPath) {
-        host.state.value.projectName(projectPath).ifBlank { projectPath.substringAfterLast('/').ifBlank { projectPath } }
-    }
+    val hostUi by host.state.collectAsState()
+    val projectName = hostUi.projectName(projectPath).ifBlank { projectPath.substringAfterLast('/').ifBlank { projectPath } }
 
     fun copyAbsolutePath(relativePath: String) {
         val full = FilePath.joinHostPath(projectPath, relativePath)

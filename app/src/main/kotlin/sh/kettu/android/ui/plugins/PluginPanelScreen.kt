@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -147,7 +148,8 @@ fun PluginPanelScreen(
     var moreMenuOpen by remember { mutableStateOf(false) }
 
     val resolvedSessionId = sessionRef?.sessionId
-    val resolvedProjectPath = remember(projectPath, sessionRef, host.state.value.sessions) {
+    val hostUi by host.state.collectAsState()
+    val resolvedProjectPath = remember(host, projectPath, sessionRef, hostUi.sessions) {
         projectPath ?: sessionRef?.let { host.sessionSummary(it.sessionId)?.folder }
     }
 
@@ -253,7 +255,7 @@ fun PluginPanelScreen(
         ?: plugin?.contents?.shownTitle(locale)
         ?: currentFrame.panelId.viewId
     val subtitle = plugin?.contents?.shownTitle(locale)?.takeIf { it != screenTitle }
-        ?: host.state.value.name
+        ?: hostUi.name
 
     Column(
         modifier = Modifier

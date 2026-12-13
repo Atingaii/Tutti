@@ -360,7 +360,7 @@ fun ThemeLibraryScreen(
             null
         },
     ) {
-        if (targetHost == null) {
+        if (targetHost == null || hostUi == null) {
             item(key = "themes_no_host") {
                 HostBanner(
                     title = KettuStrings.t("No computer online"),
@@ -460,7 +460,7 @@ fun ThemeLibraryScreen(
                 }
             } else {
                 item(key = "themes_catalog") {
-                    val hostName = hostUi?.name ?: targetHost.state.value.name
+                    val hostName = hostUi.name
                     SettingsGroupSection(
                         header = KettuStrings.t("Catalog"),
                         headerTrailing = {
@@ -499,7 +499,7 @@ fun ThemeLibraryScreen(
 
             // Custom .json theme import
             item(key = "themes_custom_import") {
-                val hostName = hostUi?.name ?: targetHost.state.value.name
+                val hostName = hostUi.name
                 SettingsGroupSection(
                     header = KettuStrings.t("Custom theme"),
                     footer = KettuStrings.tf(
@@ -825,7 +825,7 @@ fun ThemePreviewSheet(
                     Text(
                         text = KettuStrings.tf(
                             "Installs on %@ and applies to this device.",
-                            host.state.value.name,
+                            host.state.collectAsState().value.name,
                         ),
                         style = KettuType.facts,
                         color = colors.ink3,

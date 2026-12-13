@@ -999,6 +999,7 @@ fun ArtifactsTabScreen(
                                 }.values.toList()
                                 groups.forEach { groupItems ->
                                     val first = groupItems.first()
+                                    val groupHost = hostStateById.getValue(first.host.id)
                                     val projTitle = artifactHostProjectName(
                                         first.host,
                                         first.artifact.project,
@@ -1007,7 +1008,7 @@ fun ArtifactsTabScreen(
                                     val projIcon = if (first.artifact.scratch) {
                                         null
                                     } else {
-                                        hostStateById[first.host.id]?.projectIcon(first.artifact.project)
+                                        groupHost.projectIcon(first.artifact.project)
                                     }
                                     item(
                                         key = "proj_hdr_${first.host.id}_${first.artifact.project}_${first.artifact.scratch}",
@@ -1049,12 +1050,12 @@ fun ArtifactsTabScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                             ) {
                                                 HostSystemIcon(
-                                                    system = first.host.state.value.platform,
+                                                    system = groupHost.platform,
                                                     size = 12.dp,
                                                     tint = colors.ink3,
                                                 )
                                                 Text(
-                                                    text = first.host.state.value.name,
+                                                    text = groupHost.name,
                                                     style = KettuType.facts,
                                                     color = colors.ink3,
                                                 )
@@ -1123,7 +1124,7 @@ fun ArtifactsTabScreen(
                     offlineHosts.forEach { host ->
                         item(key = "offline_${host.id}") {
                             Text(
-                                text = KettuStrings.tf("%@ is offline. Its artifacts show here once it is back.", host.state.value.name),
+                                text = KettuStrings.tf("%@ is offline. Its artifacts show here once it is back.", hostStateById.getValue(host.id).name),
                                 style = KettuType.facts,
                                 color = colors.ink3,
                                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
@@ -1136,7 +1137,7 @@ fun ArtifactsTabScreen(
                             item(key = "err_${host.id}") {
                                 SelectionContainer {
                                     Text(
-                                        text = "${host.state.value.name}: $err",
+                                        text = "${hostStateById.getValue(host.id).name}: $err",
                                         style = KettuType.facts,
                                         color = colors.danger,
                                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),

@@ -39,6 +39,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -333,17 +334,16 @@ fun ChangesPanelScreen(
         }
     }
 
-    val hostName = host.state.value.name
-    val projectName = remember(projectPath, hostName) {
-        host.state.value.projectName(projectPath).ifBlank { projectPath.substringAfterLast('/').ifBlank { projectPath } }
-    }
+    val hostUi by host.state.collectAsState()
+    val hostName = hostUi.name
+    val projectName = hostUi.projectName(projectPath).ifBlank { projectPath.substringAfterLast('/').ifBlank { projectPath } }
     val currentStatus = status
     val ghState = tools?.gh?.state
     val nextStep = remember(currentStatus, pullRequest, ghState) {
         currentStatus?.nextStep(pullRequest = pullRequest, gh = ghState)
     }
     val tickedFiles = remember(files, unticked) { files.filter { it.path !in unticked } }
-    val sessionBranch = remember(sessionRef, host.state.value.sessions) {
+    val sessionBranch = remember(host, sessionRef, hostUi.sessions) {
         sessionRef?.let { ref -> host.sessionSummary(ref.sessionId)?.worktree?.branch }
     }
 

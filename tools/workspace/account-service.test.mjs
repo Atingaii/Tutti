@@ -1183,7 +1183,7 @@ test('signed hosts automatically check newer releases without a browser or a ter
   const api = await start(t, {
     now: () => time,
     release: async () => target,
-    onUpdated: (receipt) => receipts.push(receipt),
+    onUpdateStatus: (receipt) => receipts.push(receipt),
   })
   const user = await api.register('account@example.test')
   const host = (await api.enroll(identity('Linux')((await api.enrollment(user.cookie)).token))).body
@@ -1197,7 +1197,14 @@ test('signed hosts automatically check newer releases without a browser or a ter
         },
       })
     ).body.updateRequest
-  for (const revision of [0, 'invalid', 101, 100]) assert.equal(await signal(revision), undefined)
+  for (const revision of [0, 'invalid', 100, 100, 101])
+    assert.equal(await signal(revision), undefined)
+  const receipt = (revision) =>
+    createHash('sha256')
+      .update(revision + '/' + host.familyId)
+      .digest('hex')
+      .slice(0, 16)
+  assert.deepEqual(receipts, [{ target: 100, state: 'current', receipt: receipt(100) }])
   const first = await signal(90)
   assert.match(first, /^[0-9a-f-]{36}$/)
   assert.equal(await signal(90), first)
@@ -1214,17 +1221,15 @@ test('signed hosts automatically check newer releases without a browser or a ter
   time += 6_000
   const latest = await signal(90)
   assert.ok(latest && latest !== next)
-  assert.deepEqual(receipts, [])
+  assert.deepEqual(
+    receipts.map((entry) => entry.state),
+    ['current', 'pending', 'deferred', 'pending', 'failed', 'pending'],
+  )
   assert.equal(await signal(102), undefined)
   assert.equal(await signal(102), undefined)
-  assert.deepEqual(receipts, [
-    {
-      revision: 102,
-      receipt: createHash('sha256')
-        .update('102/' + host.familyId)
-        .digest('hex')
-        .slice(0, 16),
-    },
+  assert.deepEqual(receipts.slice(5), [
+    { target: 102, state: 'pending', receipt: receipt(102) },
+    { target: 102, state: 'current', receipt: receipt(102) },
   ])
   target = null
   time += 6_000

@@ -406,7 +406,7 @@ export function createAccountService({
   registration,
   release = async () => null,
   releaseKey = async () => null,
-  onUpdated,
+  onUpdateStatus,
   now = Date.now,
   bodyTimeoutMs = 5000,
 } = {}) {
@@ -975,12 +975,6 @@ export function createAccountService({
     const migration = hostname === previous?.hostname
     const last = reports.get(familyId)
     let job = last?.generation === generation ? last.job : null
-    // Correlate a successful upgrade only within this release. Keep machine and account
-    // identifiers, names and session details out of the operational log.
-    if (job && !migration && revision === job.target && last.revision < revision) {
-      const receipt = digest(`${revision}/${familyId}`).toString('hex').slice(0, 16)
-      onUpdated?.({ revision, receipt })
-    }
     if (job && (now() - job.start >= updateWindow || (revision >= job.target && !migration)))
       job = null
     if (job && !job.result) {
@@ -1000,7 +994,17 @@ export function createAccountService({
     ) {
       job = { id: randomUUID(), start: now(), target, legacy: false }
     }
-    reports.set(familyId, { seen: now(), generation, revision, migration, job })
+    const report = { seen: now(), generation, revision, migration, job, target }
+    reports.set(familyId, report)
+    // A service restart can lose the in-memory job while the installer is still running.
+    // Correlate only signed updater states within this release, without logging identities.
+    if (onUpdateStatus && revision && target && !migration) {
+      report.state = updateInfo(familyId, target).state
+      if (last?.target !== target || last.state !== report.state) {
+        const receipt = digest(`${target}/${familyId}`).toString('hex').slice(0, 16)
+        onUpdateStatus({ target, state: report.state, receipt })
+      }
+    }
     return job && !job.legacy && !job.result && revision ? { updateRequest: job.id } : {}
   }
 
@@ -1408,8 +1412,8 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   const server = createAccountService({
     origin: process.env.TUTTI_WORKSPACE_ORIGIN ?? process.env.KETTU_WORKSPACE_ORIGIN,
     previousOrigin: process.env.TUTTI_PREVIOUS_ORIGIN,
-    onUpdated: ({ revision, receipt }) =>
-      console.info(`Workspace updated revision=${revision} receipt=${receipt}`),
+    onUpdateStatus: ({ target, state, receipt }) =>
+      console.info(`Workspace update target=${target} state=${state} receipt=${receipt}`),
     releaseKey: async () => {
       const file = process.env.TUTTI_WORKSPACE_INSTALLER
       if (!file) return null

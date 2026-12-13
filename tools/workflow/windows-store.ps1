@@ -56,8 +56,10 @@ if ($Stage -eq 'Pack') {
     $app, $extra = @(Get-ChildItem dist -Directory -Filter 'win*-unpacked')
     if (!$app -or $extra) { throw 'Expected one unpacked Windows application.' }
     $root = $app.FullName
-    if ((Get-Item "$root\Tutti.exe").VersionInfo.ProductVersion.Split('+')[0] -ne $env:VERSION) {
-        throw 'The Windows executable version does not match the Store version.'
+    # Electron Builder appends the CI build number to the PE product version.
+    $product = (Get-Item "$root\Tutti.exe").VersionInfo.ProductVersion
+    if ([version]::Parse($product).ToString(3) -ne $env:VERSION) {
+        throw "Unexpected executable version $product for $version."
     }
     # The Store manages the binary. Do not ship an electron-updater feed.
     if (Test-Path "$root\resources\app-update.yml") { Remove-Item "$root\resources\app-update.yml" }

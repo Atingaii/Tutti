@@ -31,7 +31,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * Host pairing code carried by QR codes and `https://kettu.sh/pair#<fragment>` links:
+ * Host pairing code carried by QR codes and `https://tutti.sparkon.cn/pair#<fragment>` links:
  * - Version 1: host X25519 public key, 32-byte PSK, and up to 16 direct addresses.
  * - Version 2: adds 16-byte relay host ID and up to 4 relay origins.
  * - Version 3: adds 32-byte SPKI certificate pin for the first HTTPS self-hosted relay.
@@ -114,7 +114,7 @@ data class PairingCode(
         return Base64Url.encode(out.toByteArray())
     }
 
-    /** 构造完整的 `https://kettu.sh/pair#<fragment>` 配对链接。 */
+    /** 构造完整的 `https://tutti.sparkon.cn/pair#<fragment>` 配对链接。 */
     fun toLink(): String = "$PAGE#${encode()}"
 
     override fun equals(other: Any?): Boolean =
@@ -135,7 +135,7 @@ data class PairingCode(
     }
 
     companion object {
-        const val PAGE: String = "https://kettu.sh/pair"
+        const val PAGE: String = "https://tutti.sparkon.cn/pair"
         const val DIRECT_VERSION: Int = 1
         const val RELAY_VERSION: Int = 2
         const val PINNED_VERSION: Int = 3
@@ -203,7 +203,8 @@ data class PairingCode(
             val text = link.trim()
             val hashIdx = text.indexOf('#')
             if (hashIdx < 0) return parseFragment(text)
-            if (text.substring(0, hashIdx) != PAGE) return null
+            val page = text.substring(0, hashIdx)
+            if (page != PAGE && page != "https://kettu.sh/pair" && page != "https://app.kettu.sh/pair") return null
             return parseFragment(text.substring(hashIdx + 1))
         }
 

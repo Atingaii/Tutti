@@ -714,7 +714,6 @@ class AppModel(val context: Context) {
         isSignedIn = { account.status.value is AccountStatus.SignedIn },
     )
 
-    private var lastNetworkNotifyMs: Long = 0L
     @Volatile
     private var lastCellularOnly: Boolean = false
 
@@ -726,11 +725,6 @@ class AppModel(val context: Context) {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
             caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
         return hasCellular && !hasLocalOrVpn
-    }
-
-    private fun isCellularOnlyNetwork(cm: ConnectivityManager): Boolean {
-        val active = cm.activeNetwork ?: return false
-        return isCellularOnlyCapabilities(cm.getNetworkCapabilities(active))
     }
 
     private fun handleNetworkTransition(cellularOnly: Boolean? = null) {
@@ -748,38 +742,50 @@ class AppModel(val context: Context) {
 
     private fun observeNetworkChanges() {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
-        lastCellularOnly = runCatching { isCellularOnlyNetwork(cm) }.getOrDefault(false)
         runCatching {
+            val initial = cm.activeNetwork
+            lastCellularOnly = isCellularOnlyCapabilities(initial?.let(cm::getNetworkCapabilities))
             cm.registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
+                    private var current = initial
+                    private var properties: LinkProperties? = null
+                    private var changed = false
+
+                    // Android 8+ follows onAvailable with capabilities and link properties.
+                    // Reopening sockets for all three interrupts the same handshake twice.
                     override fun onAvailable(network: Network) {
-                        val cellular = runCatching { isCellularOnlyNetwork(cm) }.getOrDefault(false)
-                        lastCellularOnly = cellular
-                        handleNetworkTransition(cellularOnly = cellular)
+                        changed = current != network
+                        current = network
+                        properties = null
                     }
 
                     override fun onLost(network: Network) {
-                        val cellular = runCatching { isCellularOnlyNetwork(cm) }.getOrDefault(false)
-                        lastCellularOnly = cellular
-                        handleNetworkTransition(cellularOnly = cellular)
+                        if (network != current) return
+                        current = null
+                        properties = null
                     }
 
                     override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                        // 仅当「是否仅蜂窝」状态发生翻转时触发切网通知，避免信号强弱波动引起无意义重探
+                        if (network != current) return
                         val cellular = isCellularOnlyCapabilities(networkCapabilities)
-                        if (cellular != lastCellularOnly) {
+                        if (changed || cellular != lastCellularOnly) {
+                            changed = false
                             lastCellularOnly = cellular
                             handleNetworkTransition(cellularOnly = cellular)
                         }
                     }
 
                     override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - lastNetworkNotifyMs < 1_000L) return
-                        lastNetworkNotifyMs = now
-                        val cellular = runCatching { isCellularOnlyNetwork(cm) }.getOrDefault(false)
-                        lastCellularOnly = cellular
-                        handleNetworkTransition(cellularOnly = cellular)
+                        if (network != current) return
+                        val previous = properties
+                        properties = linkProperties
+                        if (previous != null && (previous.interfaceName != linkProperties.interfaceName ||
+                                previous.linkAddresses != linkProperties.linkAddresses ||
+                                previous.routes != linkProperties.routes ||
+                                previous.dnsServers != linkProperties.dnsServers)
+                        ) {
+                            handleNetworkTransition(cellularOnly = lastCellularOnly)
+                        }
                     }
                 },
             )
@@ -2476,7 +2482,7 @@ class AppModel(val context: Context) {
         private const val KEY_SHOW_TAB_BAR_LABELS = "showTabBarLabelsV2"
         private const val OFFLINE_AUTO_HEAL_COOLDOWN_MS = 60_000L
         private const val COLD_START_LINK_WAIT_MS = 2_500L
-        private val PAIRING_HOSTS = setOf("tutti.sparkon.cn", "app.kettu.sh")
+        private val PAIRING_HOSTS = setOf("tutti.sparkon.cn", "kettu.sh", "app.kettu.sh")
     }
 }
 

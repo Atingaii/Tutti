@@ -402,6 +402,62 @@ class RemoteChannelReconnectTest {
     }
 
     @Test
+    fun `short foreground drops keep the session and stalled resumes become visible`(): Unit = runBlocking {
+        val hostKey = NoiseKeyPair.generate()
+        val deviceKey = NoiseKeyPair.generate()
+        val first = CompletableDeferred<MemoryTransport>()
+        val waiting = CompletableDeferred<Unit>()
+        val allowResume = CompletableDeferred<Unit>()
+        val resumed = CompletableDeferred<MemoryTransport>()
+        val attempts = AtomicInteger()
+        val channel = RemoteChannel(
+            host = testHost(hostKey = hostKey, addresses = listOf(DirectAddress("192.168.1.52", 42420))),
+            client = testClient,
+            deviceKey = { deviceKey },
+            timing = RemoteChannel.Timing(returningMs = 1_000L, attemptMs = 5_000L),
+            connect = {
+                val (client, server) = MemoryTransport.pair()
+                val attempt = attempts.incrementAndGet()
+                launch(Dispatchers.Default) {
+                    val ch = acceptHostHandshake(server, hostKey)
+                    val hello = ch.open(server.receive()) as NoiseChannel.Message.Json
+                    if (attempt == 1) {
+                        sendJson(server, ch, welcomeJson())
+                        first.complete(server)
+                    } else {
+                        assertNotNull(hello.value.obj("resume"))
+                        if (attempt == 2) {
+                            waiting.complete(Unit)
+                            allowResume.await()
+                            sendJson(server, ch, welcomeJson(resumedRequest = 0))
+                            ch.open(server.receive())
+                            resumed.complete(server)
+                        }
+                    }
+                }
+                client
+            },
+        )
+        try {
+            withTimeout(15_000L) {
+                channel.start()
+                channel.connectionState.first { it is ConnectionState.Online }
+                first.await().close()
+                waiting.await()
+                assertEquals(ConnectionState.Online, channel.connectionState.value)
+                allowResume.complete(Unit)
+                val server = resumed.await()
+                assertEquals(ConnectionState.Online, channel.connectionState.value)
+                server.close()
+                channel.connectionState.first { it is ConnectionState.Reconnecting }
+            }
+        } finally {
+            allowResume.cancel()
+            channel.stop()
+        }
+    }
+
+    @Test
     fun `Doze clock advance closes stale socket on foreground and probes half-open socket`(): Unit = runBlocking {
         val hostKey = NoiseKeyPair.generate()
         val deviceKey = NoiseKeyPair.generate()

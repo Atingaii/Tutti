@@ -33,6 +33,9 @@ class ShortPairingCodeTest {
             addresses = listOf(DirectAddress(host = "192.168.1.9", port = 4567)),
         )
         val link = expected.toLink()
+        assertTrue(link.startsWith("https://tutti.sparkon.cn/pair#"))
+        assertEquals(expected, PairingCode.parseLink(link.replace("tutti.sparkon.cn", "kettu.sh")))
+        assertNull(PairingCode.parseLink(link.replace("tutti.sparkon.cn", "tutti.sparkon.cn.invalid")))
 
         val ok = ShortPairingCode.redeem(
             rawCode = "k7m9 p4x2",

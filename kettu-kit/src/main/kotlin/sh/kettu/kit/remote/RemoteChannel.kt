@@ -204,7 +204,7 @@ class RemoteChannel private constructor(
         val promoteMs: Long = 5_000L,
         /** standby 断开后重新建立 standby 的延迟（10 秒）。 */
         val rejoinMs: Long = 10_000L,
-        /** 后台断线或刚回前台时的静默恢复窗口（2 秒）。 */
+        /** Silent resume window for a dropped session still kept by the host. */
         val returningMs: Long = 2_000L,
         /** 单次保活 ping 变慢触发路径对比的最小冷却间隔（2 分钟）。 */
         val slowCompareGapMs: Long = PathTimes.SLOW_COMPARE_GAP_MS,
@@ -393,7 +393,6 @@ class RemoteChannel private constructor(
 
     private var heardAtMs: Long = nowMonotonicMs()
     private var sentAtMs: Long = nowMonotonicMs()
-    private var cameForwardAtMs: Long? = null
     private var quiet: Boolean = false
     private var quietTimerJob: Job? = null
     private var keepAliveJob: Job? = null
@@ -690,7 +689,6 @@ class RemoteChannel private constructor(
                 return
             }
             val now = nowMonotonicMs()
-            cameForwardAtMs = now
             failures = 0
             val current = session
             if (current != null && current.version >= KEEPALIVE_VERSION &&
@@ -875,9 +873,9 @@ class RemoteChannel private constructor(
                 failures = 0
                 manualRetryPending = true
                 setStateLocked(ConnectionState.Connecting)
-                if (runnerJob?.isActive != true) {
-                    runnerJob = scope.launch { runLoop() }
-                }
+                // The old runner publishes Failed just before it returns. It may still be
+                // active when the user retries, but can no longer handle a wakeup.
+                runnerJob = scope.launch { runLoop() }
                 wakeLocked()
                 return
             }
@@ -1095,8 +1093,11 @@ class RemoteChannel private constructor(
                         if (welcome.version >= KEEPALIVE_VERSION) {
                             startKeepAliveLocked(connectionId)
                         }
-                        if (resumed && move == null && !wasQuiet) {
+                        if (resumed && move == null) {
                             emitMessage(ChannelMessage.Resumed)
+                            // StateFlow stays online during a quiet resume. Pair the resume
+                            // message with Online so consumers clear their replay marker.
+                            if (wasQuiet) emitMessage(ChannelMessage.State(ConnectionState.Online))
                         }
                         sayReachLocked(active.reach, always = true)
                         setStateLocked(ConnectionState.Online)
@@ -1222,7 +1223,7 @@ class RemoteChannel private constructor(
                                 return@synchronized false to true
                             }
                         }
-                        if (closingReason == null && keptUntilMs != null && (!foreground || isReturningLocked())) {
+                        if (closingReason == null && keptUntilMs != null) {
                             quiet = true
                             if (foreground) showQuietDropLocked()
                         } else {
@@ -3758,13 +3759,9 @@ class RemoteChannel private constructor(
         emitMessage(ChannelMessage.State(next))
     }
 
-    private fun isReturningLocked(): Boolean {
-        val came = cameForwardAtMs ?: return false
-        return (nowMonotonicMs() - came) < timing.returningMs
-    }
-
+    // Keep subscriptions online for one bounded attempt, including foreground Wi-Fi handoffs.
     private fun showQuietDropLocked() {
-        quietTimerJob?.cancel()
+        if (quietTimerJob != null) return
         quietTimerJob = scope.launch {
             delay(timing.returningMs)
             synchronized(lock) { endQuietLocked(showing = true) }

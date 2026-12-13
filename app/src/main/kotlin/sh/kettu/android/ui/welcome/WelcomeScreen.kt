@@ -722,7 +722,7 @@ private fun BoxScope.ComputersStageArt(hasComputers: Boolean) {
             }
         }
     } else {
-        // 官网 kettu.sh/download 倾斜纸片插画
+        // 官网 github.com/Atingaii/Tutti/releases/latest 倾斜纸片插画
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = colors.card,
@@ -743,7 +743,7 @@ private fun BoxScope.ComputersStageArt(hasComputers: Boolean) {
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     KettuIconView(icon = KettuIcon.Lock, size = 10.dp, tint = colors.ink3)
-                    Text(text = "kettu.sh/download", style = KettuType.tag, color = colors.ink3)
+                    Text(text = "github.com/Atingaii/Tutti/releases/latest", style = KettuType.tag, color = colors.ink3)
                 }
                 Spacer(Modifier.height(10.dp))
                 Image(
@@ -1357,7 +1357,7 @@ private fun WelcomeStepTwoComputers(
                     KettuCard(modifier = Modifier.fillMaxWidth()) {
                         NumberedInstallLine(
                             number = 1,
-                            text = KettuStrings.t("On your computer, open kettu.sh/download"),
+                            text = KettuStrings.t("On your computer, open github.com/Atingaii/Tutti/releases/latest"),
                             trailing = {
                                 KettuIconView(
                                     icon = if (copied) KettuIcon.Check else KettuIcon.Copy,
@@ -1831,7 +1831,7 @@ private fun WelcomeStepFourPairOrDone(
                     ) {
                         if (rawCode.isEmpty()) {
                             Text(
-                                text = "K7M9-P4X2 / https://kettu.sh/pair#...",
+                                text = "K7M9-P4X2 / https://tutti.sparkon.cn/pair#...",
                                 style = KettuType.code,
                                 color = colors.faint,
                             )

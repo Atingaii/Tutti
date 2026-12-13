@@ -1946,7 +1946,7 @@ fun AddComputerScreen(
                                     pasteError = null
                                     pasteFailure = null
                                 },
-                                placeholder = "K7M9-P4X2 / https://kettu.sh/pair#...",
+                                placeholder = "K7M9-P4X2 / https://tutti.sparkon.cn/pair#...",
                                 mono = true,
                                 singleLine = false,
                                 minLines = 2,
@@ -2226,11 +2226,11 @@ fun AddComputerScreen(
                                 modifier = Modifier.weight(1f),
                             )
                             KettuButton(
-                                text = "kettu.sh/download",
+                                text = "github.com/Atingaii/Tutti/releases/latest",
                                 icon = KettuIcon.External,
                                 style = KettuButtonStyle.Subtle,
                                 compact = true,
-                                onClick = { confirmUrl = "https://kettu.sh/download" },
+                                onClick = { confirmUrl = "https://github.com/Atingaii/Tutti/releases/latest" },
                             )
                         }
                     }
@@ -3337,7 +3337,7 @@ fun PairingScreen(
                                 rawCode = it
                                 errorText = null
                             },
-                            placeholder = "K7M9-P4X2 / https://kettu.sh/pair#...",
+                            placeholder = "K7M9-P4X2 / https://tutti.sparkon.cn/pair#...",
                             mono = true,
                             singleLine = false,
                             minLines = 3,

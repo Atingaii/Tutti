@@ -45,22 +45,29 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlinx.coroutines.launch
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -103,6 +110,7 @@ import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.common.AlertDialog
 import cn.sparkon.tutti.ui.common.AttentionDot
 import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.HostLinkVisual
 import cn.sparkon.tutti.ui.common.InlineMdNode
 import cn.sparkon.tutti.ui.common.parsePlainTextLinks
 import cn.sparkon.tutti.ui.common.KettuButton
@@ -120,11 +128,19 @@ import cn.sparkon.tutti.ui.requests.toolKindIcon
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import sh.kettu.kit.client.artifacts
 import sh.kettu.kit.client.issue
 import sh.kettu.kit.client.pluginLinkCard
+import sh.kettu.kit.client.publishTaskWorkflow
+import sh.kettu.kit.client.saveTaskWorkflow
+import sh.kettu.kit.client.task
+import sh.kettu.kit.client.undeleteArtifact
+import sh.kettu.kit.client.workflows
 import sh.kettu.kit.core.KettuJson
 import sh.kettu.kit.model.AgentEntry
 import sh.kettu.kit.model.ArtifactEntry
+import sh.kettu.kit.model.ArtifactKind
+import sh.kettu.kit.model.ArtifactSummary
 import sh.kettu.kit.model.Attachment
 import sh.kettu.kit.model.CompactionEntry
 import sh.kettu.kit.model.ContentDigest
@@ -418,6 +434,7 @@ internal class IncrementalTimelineGrouper {
         var out: ArrayList<OutlineEntry>? = null
         for (idx in start until end) {
             val e = entries[idx] as? ThreadEntry.User ?: continue
+            if (e.entry.approval == true || e.entry.kettuEvent?.isKettuDivider == true) continue
             val rawText = e.entry.content.plainText().trim()
             val notice = parseGenUiActionNotice(rawText)
             val txt = if (notice != null) {
@@ -427,7 +444,7 @@ internal class IncrementalTimelineGrouper {
             }
             if (txt.isNotEmpty()) {
                 val list = out ?: ArrayList<OutlineEntry>(1).also { out = it }
-                list.add(OutlineEntry(pos = idx, entryId = e.id, text = txt, title = null))
+                list.add(OutlineEntry(pos = idx, entryId = e.id, text = txt, title = null, body = rawText, at = e.entry.at))
             }
         }
         return out ?: emptyList()
@@ -1148,6 +1165,12 @@ internal fun ToolCallCard(
     observedDurationMs: Long? = null,
     disclosures: ComposeSessionDisclosures = remember { ComposeSessionDisclosures() },
 ) {
+    // Render workflow step-check tools (`report_step`, `pick_step_agents`) as clean step check cards (no colored left bar).
+    if (ToolNames.isStepCheckTool(tool)) {
+        StepCheckCard(tool = tool)
+        return
+    }
+
     val colors = Palette.colors
     val hasExpandableDetails = !tool.rawInput.isNullOrBlank() ||
         tool.rawInputDigest != null ||
@@ -1157,12 +1180,20 @@ internal fun ToolCallCard(
     val defaultExpanded = tool.status == ToolEntry.Status.FAILED && hasExpandableDetails
     val expanded = disclosures.isEntryExpanded(tool.id, defaultExpanded = defaultExpanded)
 
-    val displayName = remember(tool.title, tool.label, tool.rawInput, KettuStrings.currentLocale) {
-        humanizeToolTitle(tool)
+    val resolvedTool = remember(tool, isRunning, projectFolder, KettuStrings.currentLocale) {
+        ToolNames.resolve(
+            tool = tool,
+            done = !isRunning,
+            projectPath = projectFolder,
+            sessionTitleLookup = { sid -> host.sessionSummary(sid)?.title },
+        )
     }
-    val targetPreview = remember(tool, projectFolder, KettuStrings.currentLocale) {
-        toolTargetSummary(tool, projectFolder)
-    }
+    val displayName = resolvedTool.name
+    val targetPreview = resolvedTool.target?.takeIf { it.isNotBlank() }
+        ?: remember(tool, projectFolder, KettuStrings.currentLocale) {
+            toolTargetSummary(tool, projectFolder)
+        }
+    val resolvedIcon = resolvedTool.icon
     val isFailed = tool.status == ToolEntry.Status.FAILED
     val tailPreviewLines = remember(tool.content, isRunning) {
         if (isRunning) extractToolOutputTailPreview(tool.content, maxLines = 2) else emptyList()
@@ -1232,7 +1263,7 @@ internal fun ToolCallCard(
                 DotMatrix(size = 14.dp, color = colors.fox, animated = true)
             } else {
                 WorkMiniTile(
-                    icon = toolKindIcon(tool.toolKind),
+                    icon = resolvedIcon,
                     failed = isFailed,
                     flat = expanded,
                     siteUrl = webSiteUrl,
@@ -1367,8 +1398,11 @@ internal fun ToolCallCard(
                     }
                 }
 
-                // 原始输入参数
+                // 原始输入参数（超长支持「Show all」完整展开）
                 if (!tool.rawInput.isNullOrBlank()) {
+                    val rawInput = tool.rawInput!!
+                    val inputTruncated = rawInput.length > 2400
+                    var showAllInput by remember(tool.id) { mutableStateOf(false) }
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(KettuStrings.t("Input"), style = KettuType.tag, color = colors.faint)
                         Box(
@@ -1380,11 +1414,22 @@ internal fun ToolCallCard(
                         ) {
                             SelectionContainer {
                                 Text(
-                                    text = tool.rawInput!!.take(2400),
+                                    text = if (showAllInput || !inputTruncated) rawInput else rawInput.take(2400) + "…",
                                     style = KettuType.code.copy(fontSize = 12.sp),
                                     color = colors.threadInk,
                                 )
                             }
+                        }
+                        if (inputTruncated) {
+                            Text(
+                                text = if (showAllInput) KettuStrings.t("Show less") else KettuStrings.t("Show all"),
+                                style = KettuType.tag.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.control,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { showAllInput = !showAllInput }
+                                    .padding(horizontal = 2.dp, vertical = 2.dp),
+                            )
                         }
                     }
                 } else if (tool.rawInputDigest != null) {
@@ -1399,27 +1444,61 @@ internal fun ToolCallCard(
                     )
                 }
 
-                // 工具输出内容列表
-                tool.content.forEach { content ->
+                // 工具输出内容列表（超长支持「Show all」完整展开）
+                tool.content.forEachIndexed { contentIdx, content ->
                     when (content) {
                         is ToolContent.Markdown -> {
-                            val rendered = remember(content.markdown) {
-                                formatExpandedToolOutput(content.markdown)
+                            val fullPlain = remember(content.markdown) {
+                                stripToolMarkdownFence(content.markdown).trimEnd('\n')
                             }
-                            if (rendered.isNotBlank()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(colors.codeBlock)
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                                ) {
-                                    SelectionContainer {
-                                        Text(
-                                            text = rendered,
-                                            style = KettuType.code.copy(fontSize = 12.sp),
-                                            color = colors.threadInk,
-                                        )
+                            if (fullPlain.isNotBlank()) {
+                                val fullLines = remember(fullPlain) { fullPlain.lines() }
+                                val isLongOutput = fullPlain.length > 4_000 || fullLines.size > 30
+                                var showAllOutput by remember(tool.id, contentIdx) { mutableStateOf(false) }
+                                val shownText = remember(fullPlain, fullLines, isLongOutput, showAllOutput) {
+                                    if (!isLongOutput || showAllOutput) {
+                                        fullPlain
+                                    } else if (fullLines.size > 30) {
+                                        fullLines.take(30).joinToString("\n") + "\n…"
+                                    } else {
+                                        fullPlain.take(4_000) + "…"
+                                    }
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(colors.codeBlock)
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    ) {
+                                        SelectionContainer {
+                                            Text(
+                                                text = shownText,
+                                                style = KettuType.code.copy(fontSize = 12.sp),
+                                                color = colors.threadInk,
+                                            )
+                                        }
+                                    }
+                                    if (isLongOutput) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable { showAllOutput = !showAllOutput }
+                                                .padding(horizontal = 2.dp, vertical = 2.dp),
+                                        ) {
+                                            Text(
+                                                text = if (showAllOutput) {
+                                                    KettuStrings.t("Show less")
+                                                } else {
+                                                    KettuStrings.tf("Show all (%lld lines)", fullLines.size)
+                                                },
+                                                style = KettuType.tag.copy(fontWeight = FontWeight.SemiBold),
+                                                color = colors.control,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2107,13 +2186,14 @@ internal fun AgentReplyBlock(
 }
 
 /**
- * The quiet footer under a turn's whole reply: how long it took, or why it ended, and Copy, which
- * turns to a check once copied. Reply and Side chat are on the text selection.
+ * The quiet reply footer (v22 parity with desktop & iOS): Copy and Fork action buttons sit on
+ * the LEFT side BEFORE `Worked for <duration>` (or stop reason).
  */
 @Composable
 internal fun TurnFooterRow(
     item: SessionTimelineItem.TurnFooter,
     onCopied: () -> Unit,
+    onFork: (() -> Unit)? = null,
 ) {
     val colors = Palette.colors
     val clipboard = LocalClipboardManager.current
@@ -2138,26 +2218,19 @@ internal fun TurnFooterRow(
     } else {
         null
     }
-    val leftText = listOfNotNull(reasonLabel, elapsedLabel).joinToString(" · ")
+    val timingText = listOfNotNull(reasonLabel, elapsedLabel).joinToString(" · ")
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("turn_end")
-            .padding(start = 16.dp, end = 10.dp, top = 0.dp, bottom = 8.dp),
+            .padding(start = 10.dp, end = 16.dp, top = 0.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(
-            text = leftText,
-            style = KettuType.tag.copy(fontSize = 12.5.sp),
-            color = colors.threadFaint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
         Box(
             modifier = Modifier
-                .size(width = 32.dp, height = 28.dp)
+                .size(width = 30.dp, height = 28.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .clickable {
                     clipboard.setText(AnnotatedString(item.reply.markdown))
@@ -2170,6 +2243,33 @@ internal fun TurnFooterRow(
                 icon = if (copied) KettuIcon.Check else KettuIcon.Copy,
                 size = 15.dp,
                 tint = if (copied) colors.ok else colors.threadMuted,
+            )
+        }
+        if (onFork != null) {
+            Box(
+                modifier = Modifier
+                    .size(width = 30.dp, height = 28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onFork),
+                contentAlignment = Alignment.Center,
+            ) {
+                KettuIconView(
+                    icon = KettuIcon.GitFork,
+                    size = 15.dp,
+                    tint = colors.threadMuted,
+                )
+            }
+        }
+        if (timingText.isNotEmpty()) {
+            Text(
+                text = timingText,
+                style = KettuType.tag.copy(fontSize = 12.5.sp),
+                color = colors.threadFaint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .padding(start = 6.dp)
+                    .weight(1f),
             )
         }
     }
@@ -2612,7 +2712,11 @@ internal fun SubagentCard(
             if (child != null) {
                 AgentMark(agentId = child.agentId, size = 20.dp)
             } else {
-                KettuIconView(icon = KettuIcon.Subsession, size = 18.dp, tint = colors.iconInk)
+                KettuIconView(
+                    icon = if (entry.startedSession) KettuIcon.Subsession else KettuIcon.SideChat,
+                    size = 18.dp,
+                    tint = colors.iconInk,
+                )
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -3262,15 +3366,76 @@ internal fun ArtifactRow(
     entry: ArtifactEntry,
     host: HostModel,
     onNavigate: (AppRoute) -> Unit,
+    sessionId: String? = null,
 ) {
     val colors = Palette.colors
+    val scope = rememberCoroutineScope()
+    val hostState by host.state.collectAsState()
+    val connected = hostState.linkVisual == HostLinkVisual.Online
+
+    var artifact by remember(entry.artifactId) { mutableStateOf<ArtifactSummary?>(null) }
+    var gonePermanently by remember(entry.artifactId) { mutableStateOf(false) }
+    var restoring by remember(entry.artifactId) { mutableStateOf(false) }
+    var refreshNonce by remember(entry.artifactId) { mutableIntStateOf(0) }
+
+    LaunchedEffect(entry.artifactId, connected, entry.version, refreshNonce) {
+        if (!connected) return@LaunchedEffect
+        runCatching {
+            val live = host.client.artifacts(deleted = false).firstOrNull { it.id == entry.artifactId }
+            if (live != null) {
+                artifact = live
+                gonePermanently = false
+            } else {
+                val trashed = host.client.artifacts(deleted = true).firstOrNull { it.id == entry.artifactId }
+                if (trashed != null) {
+                    artifact = trashed
+                    gonePermanently = false
+                } else {
+                    artifact = null
+                    gonePermanently = true
+                }
+            }
+        }
+    }
+
+    val isWriting = (sessionId != null && artifact?.editing?.contains(sessionId) == true) ||
+        entry.action.equals("writing", ignoreCase = true)
+    val deletedAt = artifact?.deletedAt
+    val isDeleted = deletedAt != null || gonePermanently
+    val kind = artifact?.kind ?: ArtifactKind.WEB
+    val (kindIcon, kindTint, kindBg, kindLabel) = when (kind) {
+        ArtifactKind.DOCUMENT -> arrayOf(KettuIcon.Doc, colors.info, colors.infoTint, KettuStrings.t("Document"))
+        ArtifactKind.SLIDES -> arrayOf(KettuIcon.Slides, colors.violet, colors.violetTint, KettuStrings.t("Slides"))
+        ArtifactKind.CANVAS -> arrayOf(KettuIcon.Board, colors.ok, colors.successTint, KettuStrings.t("Canvas"))
+        ArtifactKind.WEB -> arrayOf(KettuIcon.Artifacts, colors.control, colors.primaryBg, KettuStrings.t("Page"))
+    }
+    val typedIcon = kindIcon as KettuIcon
+    val typedTint = kindTint as Color
+    val typedBg = kindBg as Color
+    val typedLabel = kindLabel as String
+
+    val borderColor = when {
+        isWriting -> colors.control.copy(alpha = 0.45f)
+        else -> colors.line
+    }
+
+    val daysLeft = remember(deletedAt) {
+        if (deletedAt == null) null
+        else {
+            val retentionMs = 30.0 * 86_400_000.0
+            val remain = ((deletedAt + retentionMs) - System.currentTimeMillis()).coerceAtLeast(0.0)
+            (remain / 86_400_000.0).toInt().coerceAtLeast(1)
+        }
+    }
+
     KettuCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clickable { onNavigate(AppRoute.Artifact(host.id, entry.artifactId)) },
+            .alpha(if (isDeleted) 0.65f else 1f)
+            .clickable(enabled = !isDeleted) { onNavigate(AppRoute.Artifact(host.id, entry.artifactId)) },
         backgroundColor = colors.card,
-        borderColor = colors.line,
+        borderColor = borderColor,
         cornerRadius = 14.dp,
         padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     ) {
@@ -3280,28 +3445,76 @@ internal fun ArtifactRow(
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(colors.primaryBg),
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isDeleted) colors.subtle else typedBg),
                 contentAlignment = Alignment.Center,
             ) {
-                KettuIconView(icon = KettuIcon.Artifacts, size = 16.dp, tint = colors.control)
+                if (isWriting) {
+                    DotMatrix(size = 14.dp, color = colors.control, animated = true)
+                } else {
+                    KettuIconView(
+                        icon = typedIcon,
+                        size = 16.dp,
+                        tint = if (isDeleted) colors.ink3 else typedTint,
+                    )
+                }
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = entry.title.ifBlank { KettuStrings.t("Artifact") },
+                    text = artifact?.title?.takeIf { it.isNotBlank() }
+                        ?: entry.title.ifBlank { KettuStrings.t("Artifact") },
                     style = KettuType.rowTitle.copy(fontSize = 15.sp),
                     color = colors.ink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val meta = buildList {
-                    add(entry.action)
-                    entry.version?.let { add("v$it") }
-                }.joinToString(" · ")
-                Text(text = meta, style = KettuType.facts, color = colors.ink3)
+                val meta = when {
+                    isWriting -> "$typedLabel · ${KettuStrings.t("Writing…")}"
+                    gonePermanently -> KettuStrings.t("Deleted permanently")
+                    deletedAt != null -> KettuStrings.tf("Deleted · %lld days left", daysLeft ?: 30)
+                    entry.action.equals("updated", ignoreCase = true) && (entry.version ?: 0) > 1 -> {
+                        val v = entry.version!!
+                        "$typedLabel · ${KettuStrings.tf("Updated · v%lld → v%lld", v - 1, v)}"
+                    }
+                    else -> buildList {
+                        add(typedLabel)
+                        val verb = when (entry.action.lowercase(Locale.ROOT)) {
+                            "created" -> KettuStrings.t("Created")
+                            "updated" -> KettuStrings.t("Updated")
+                            else -> entry.action.takeIf { it.isNotBlank() }
+                        }
+                        if (verb != null) add(verb)
+                        entry.version?.let { add("v$it") }
+                    }.joinToString(" · ")
+                }
+                Text(
+                    text = meta,
+                    style = KettuType.facts,
+                    color = if (isWriting) colors.control else colors.ink3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            KettuIconView(icon = KettuIcon.ChevronRight, size = 14.dp, tint = colors.faint)
+            if (deletedAt != null && !gonePermanently) {
+                KettuButton(
+                    text = KettuStrings.t("Restore"),
+                    style = KettuButtonStyle.Subtle,
+                    compact = true,
+                    loading = restoring,
+                    enabled = connected && !restoring,
+                    onClick = {
+                        restoring = true
+                        scope.launch {
+                            runCatching { host.client.undeleteArtifact(entry.artifactId) }
+                            restoring = false
+                            refreshNonce++
+                        }
+                    },
+                )
+            } else if (!isDeleted) {
+                KettuIconView(icon = KettuIcon.ChevronRight, size = 14.dp, tint = colors.faint)
+            }
         }
     }
 }
@@ -3316,20 +3529,35 @@ internal fun TaskDeliveryCard(
     onToast: (String) -> Unit = {},
 ) {
     val colors = Palette.colors
-    val statusColor = when (entry.status) {
-        TaskDeliveryEntry.Status.DONE -> colors.ok
-        TaskDeliveryEntry.Status.DROPPED -> colors.warning
-        TaskDeliveryEntry.Status.CANCELLED -> colors.ink3
+    val hostUi by host.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    val isDone = entry.status == TaskDeliveryEntry.Status.DONE
+    val headIcon = when (entry.status) {
+        TaskDeliveryEntry.Status.DONE -> KettuIcon.CheckCircle
+        TaskDeliveryEntry.Status.DROPPED -> KettuIcon.MinusCircle
+        TaskDeliveryEntry.Status.CANCELLED -> KettuIcon.XCircle
+    }
+    val headIconTint = if (isDone) colors.success else colors.ink3
+    val endedLabel = when (entry.status) {
+        TaskDeliveryEntry.Status.DONE -> KettuStrings.t("Task done")
+        TaskDeliveryEntry.Status.DROPPED -> KettuStrings.t("Task ended as not worth doing")
+        TaskDeliveryEntry.Status.CANCELLED -> KettuStrings.t("Task cancelled")
+    }
+    val taskSummary = remember(hostUi.tasks, entry.taskId) { hostUi.tasks.firstOrNull { it.id == entry.taskId } }
+    val factsText = if (entry.steps == 1) {
+        KettuStrings.tf("1 step · %@", formatShortDuration(entry.durationMs))
+    } else {
+        KettuStrings.tf("%lld steps · %@", entry.steps, formatShortDuration(entry.durationMs))
     }
 
     KettuCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp),
-        backgroundColor = colors.card,
-        borderColor = colors.line,
-        cornerRadius = 16.dp,
-        padding = PaddingValues(13.dp),
+        backgroundColor = if (isDone) colors.successTint else colors.subtle,
+        borderColor = if (isDone) colors.successEdge else colors.line,
+        cornerRadius = 18.dp,
+        padding = PaddingValues(horizontal = 13.dp, vertical = 12.dp),
     ) {
         Row(
             modifier = Modifier
@@ -3338,34 +3566,43 @@ internal fun TaskDeliveryCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            KettuIconView(icon = KettuIcon.Workflow, size = 16.dp, tint = statusColor)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = entry.title,
-                    style = KettuType.rowTitle.copy(fontSize = 15.sp),
-                    color = colors.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = KettuStrings.tf("%lld steps · %@", entry.steps, formatShortDuration(entry.durationMs)),
-                    style = KettuType.tag,
-                    color = colors.ink3,
-                )
-            }
-            KettuTag(
-                text = entry.status.name.lowercase(Locale.ROOT),
-                color = statusColor,
-                background = statusColor.copy(alpha = 0.12f),
+            KettuIconView(icon = headIcon, size = 18.dp, tint = headIconTint)
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = colors.threadInk)) {
+                        append(endedLabel)
+                    }
+                    append(" · ")
+                    withStyle(SpanStyle(color = colors.threadText)) {
+                        append(factsText)
+                    }
+                },
+                style = KettuType.body.copy(fontSize = 14.5.sp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = KettuStrings.t("Open task"),
+                    style = KettuType.facts.copy(fontWeight = FontWeight.Medium),
+                    color = colors.primaryInk,
+                )
+                KettuIconView(icon = KettuIcon.ChevronRight, size = 14.dp, tint = colors.primaryInk)
+            }
         }
-        if (entry.deliverables.isNotEmpty()) {
+
+        val branch = taskSummary?.branch?.takeIf { it.isNotBlank() }
+        if (entry.deliverables.isNotEmpty() || branch != null) {
             Spacer(Modifier.height(8.dp))
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 entry.deliverables.forEach { d ->
                     val (ic, title, click) = when (d) {
                         is TaskDeliveryEntry.Deliverable.PullRequest -> Triple(KettuIcon.Pr, d.url) { onOpenUrl(d.url) }
-                        is TaskDeliveryEntry.Deliverable.Document -> Triple(KettuIcon.Artifacts, d.title) {
+                        is TaskDeliveryEntry.Deliverable.Document -> Triple(KettuIcon.Doc, d.title) {
                             onNavigate(AppRoute.Artifact(host.id, d.artifactId))
                         }
                         is TaskDeliveryEntry.Deliverable.File -> Triple(
@@ -3388,13 +3625,13 @@ internal fun TaskDeliveryCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(9.dp))
-                            .background(colors.subtle)
+                            .background(colors.card.copy(alpha = 0.72f))
                             .clickable(onClick = click)
                             .padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        KettuIconView(icon = ic, size = 14.dp, tint = colors.control)
+                        KettuIconView(icon = ic, size = 15.dp, tint = colors.iconInk)
                         Text(
                             text = title,
                             style = KettuType.facts,
@@ -3405,6 +3642,165 @@ internal fun TaskDeliveryCard(
                         )
                         KettuIconView(icon = KettuIcon.ChevronRight, size = 12.dp, tint = colors.faint)
                     }
+                }
+                if (branch != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        KettuIconView(icon = KettuIcon.Branch, size = 14.dp, tint = colors.iconInk)
+                        Text(
+                            text = branch,
+                            style = KettuType.code.copy(fontSize = 12.5.sp),
+                            color = colors.threadText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Agent-written workflow block (`TaskDeliveryWritten` in iOS `TaskDelivery.swift`)
+        val written = entry.written
+        if (written != null) {
+            val agentName = remember(hostUi.agents, written.agentId) {
+                hostUi.agents.firstOrNull { it.id == written.agentId }?.name ?: written.agentId
+            }
+            var saved by remember(entry.taskId) { mutableStateOf(false) }
+            var busy by remember(entry.taskId) { mutableStateOf(false) }
+            var publishRequested by remember(entry.taskId) { mutableStateOf(entry.publishAsked != null) }
+            var writtenSteps by remember(entry.taskId) { mutableStateOf<List<String>>(emptyList()) }
+            var errorMessage by remember(entry.taskId) { mutableStateOf<String?>(null) }
+
+            LaunchedEffect(entry.taskId) {
+                val view = runCatching { host.client.task(entry.taskId) }.getOrNull()
+                if (view != null) {
+                    val localeKey = if (KettuStrings.isChinese()) "zh-CN" else "en"
+                    writtenSteps = view.workflow.steps.map { view.workflow.stepName(it.id, localeKey) }
+                    val library = runCatching { host.client.workflows() }.getOrNull()
+                    if (library != null && view.workflowHash.isNotBlank()) {
+                        saved = library.any { it.hash == view.workflowHash }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(thickness = 0.5.dp, color = if (isDone) colors.successEdge else colors.line)
+            Spacer(Modifier.height(10.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = KettuStrings.tf("%@ wrote this workflow for this task, and it worked:", agentName),
+                    style = KettuType.facts,
+                    color = colors.threadText,
+                )
+                if (writtenSteps.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        writtenSteps.forEachIndexed { idx, stepLabel ->
+                            if (idx > 0) {
+                                KettuIconView(icon = KettuIcon.ChevronRight, size = 11.dp, tint = colors.ink3)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(colors.card.copy(alpha = 0.85f))
+                                    .border(0.5.dp, colors.line, RoundedCornerShape(9.dp))
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                AgentMark(agentId = written.agentId, size = 13.dp)
+                                Text(
+                                    text = stepLabel,
+                                    style = KettuType.tag.copy(fontWeight = FontWeight.Medium),
+                                    color = colors.ink,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    KettuButton(
+                        text = if (saved) {
+                            KettuStrings.t("In my workflows")
+                        } else {
+                            KettuStrings.t("Save as my workflow")
+                        },
+                        icon = if (saved) KettuIcon.Check else KettuIcon.Bookmark,
+                        style = KettuButtonStyle.Subtle,
+                        compact = true,
+                        enabled = !saved && !busy,
+                        onClick = {
+                            if (busy || saved) return@KettuButton
+                            busy = true
+                            errorMessage = null
+                            scope.launch {
+                                runCatching {
+                                    host.client.saveTaskWorkflow(entry.taskId)
+                                    saved = true
+                                    onToast(KettuStrings.t("Saved to your library"))
+                                }.onFailure { err ->
+                                    errorMessage = err.message ?: KettuStrings.t("Something went wrong")
+                                }
+                                busy = false
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    KettuButton(
+                        text = KettuStrings.t("Publish to the Marketplace"),
+                        icon = KettuIcon.Marketplace,
+                        style = KettuButtonStyle.Subtle,
+                        compact = true,
+                        enabled = !busy,
+                        onClick = {
+                            if (busy) return@KettuButton
+                            busy = true
+                            errorMessage = null
+                            scope.launch {
+                                runCatching {
+                                    host.client.publishTaskWorkflow(entry.taskId)
+                                    publishRequested = true
+                                    onToast(KettuStrings.t("Publish request sent"))
+                                }.onFailure { err ->
+                                    errorMessage = err.message ?: KettuStrings.t("Something went wrong")
+                                }
+                                busy = false
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (publishRequested) {
+                    Text(
+                        text = KettuStrings.tf(
+                            "%@ is making it general first; publishing waits for you in its card.",
+                            agentName,
+                        ),
+                        style = KettuType.tag,
+                        color = colors.threadFaint,
+                    )
+                }
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage!!,
+                        style = KettuType.tag,
+                        color = colors.dangerStrong,
+                    )
                 }
             }
         }
@@ -3483,19 +3879,56 @@ internal fun TurnEndRow(
 }
 
 @Composable
-internal fun UnsupportedRow(kind: String) {
+internal fun UnsupportedRow(
+    kind: String,
+    computerName: String? = null,
+) {
     val colors = Palette.colors
+    val hostLabel = computerName?.takeIf { it.isNotBlank() }
+    val dashedStroke = remember {
+        Stroke(
+            width = 2.5f,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
+        )
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.Center,
+            .padding(horizontal = 16.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.subtle)
+            .drawBehind {
+                drawRoundRect(
+                    color = colors.lineStrong,
+                    cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                    style = dashedStroke,
+                )
+            }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = KettuStrings.tf("Unsupported entry (%@)", kind),
-            style = KettuType.tag,
-            color = colors.faint,
-        )
+        KettuIconView(icon = KettuIcon.Computer, size = 16.dp, tint = colors.ink3)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = if (hostLabel != null) {
+                    KettuStrings.tf("Shown only on %@", hostLabel)
+                } else {
+                    KettuStrings.tf("Unsupported entry (%@)", kind)
+                },
+                style = KettuType.facts.copy(fontWeight = FontWeight.Medium),
+                color = colors.ink2,
+            )
+            Text(
+                text = if (hostLabel != null) {
+                    KettuStrings.tf("This app can't show this entry (%@). Open the session on %@ to see it.", kind, hostLabel)
+                } else {
+                    KettuStrings.t("This app can't show this entry yet.")
+                },
+                style = KettuType.tag,
+                color = colors.ink3,
+            )
+        }
     }
 }
 
@@ -3760,16 +4193,21 @@ internal fun ThreadRequestTimelineCard(
 
         is ThreadEntry.SurfaceAccess -> {
             val e = entry.entry
+            val isRename = e.surface == SurfaceAccessEntry.Surface.TERMINAL && !e.rename.isNullOrBlank()
             val (label, tone) = when (e.decision) {
-                SurfaceAccessEntry.Answer.ALLOW -> KettuStrings.t("Allowed") to HistoryTone.Positive
-                SurfaceAccessEntry.Answer.DENY -> KettuStrings.t("Denied") to HistoryTone.Negative
+                SurfaceAccessEntry.Answer.ALLOW -> (if (isRename) KettuStrings.t("Renamed") else KettuStrings.t("Allowed")) to HistoryTone.Positive
+                SurfaceAccessEntry.Answer.DENY -> (if (isRename) KettuStrings.t("Kept name") else KettuStrings.t("Denied")) to HistoryTone.Negative
                 SurfaceAccessEntry.Answer.TIMEOUT -> KettuStrings.t("Timed out") to HistoryTone.Neutral
                 null -> KettuStrings.t("Waiting for you") to HistoryTone.Waiting
             }
             RequestTimelineCardFrame(
-                icon = if (e.surface == SurfaceAccessEntry.Surface.TERMINAL) KettuIcon.Terminal else KettuIcon.Browser,
-                title = e.targetName,
-                detail = if (e.revoked == true) KettuStrings.t("Access revoked") else "",
+                icon = if (isRename) KettuIcon.Rename else if (e.surface == SurfaceAccessEntry.Surface.TERMINAL) KettuIcon.Terminal else KettuIcon.Browser,
+                title = if (isRename) KettuStrings.t("Rename terminal") else e.targetName,
+                detail = when {
+                    isRename -> "${e.targetName} → ${e.rename}"
+                    e.revoked == true -> KettuStrings.t("Access revoked")
+                    else -> ""
+                },
                 statusText = label,
                 tone = tone,
                 device = e.device,
@@ -4056,9 +4494,16 @@ private fun RequestTimelineCardFrame(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 5.dp)
+            .then(
+                if (isWaiting) {
+                    Modifier.border(1.dp, colors.attRing, RoundedCornerShape(14.dp))
+                } else {
+                    Modifier
+                },
+            )
             .then(if (onFocusPending != null) Modifier.clickable(onClick = onFocusPending) else Modifier),
         backgroundColor = colors.card,
-        borderColor = colors.line,
+        borderColor = if (isWaiting) colors.attRing else colors.line,
         cornerRadius = 14.dp,
         padding = PaddingValues(12.dp),
     ) {
@@ -4186,8 +4631,16 @@ private fun ContentRefPreview(
                 onOpenImage = onOpenImage,
             )
         }
-        is ContentRef.Audio -> SmallRefChip(icon = KettuIcon.Volume, label = ref.name ?: KettuStrings.t("Audio"))
-        is ContentRef.Video -> SmallRefChip(icon = KettuIcon.Video, label = ref.name ?: KettuStrings.t("Video"))
+        is ContentRef.Audio -> ThreadAudioPlayerCard(
+            ref = ref,
+            sessionId = sessionId,
+            host = host,
+        )
+        is ContentRef.Video -> ThreadVideoPlayerCard(
+            ref = ref,
+            sessionId = sessionId,
+            host = host,
+        )
         is ContentRef.Link -> {
             val isWeb = ref.uri.startsWith("http://", ignoreCase = true) ||
                 ref.uri.startsWith("https://", ignoreCase = true)
@@ -4231,6 +4684,8 @@ private fun InlineImageTile(
     host: HostModel,
     onOpenImage: (ConversationImage, ByteArray?) -> Unit,
 ) {
+    val hostState by host.state.collectAsState()
+    val connected = hostState.linkVisual == HostLinkVisual.Online
     val item = remember(ref) { ConversationImage.Inline(ref) }
     val cacheKey = remember(host.id, sessionId, ref.blob) {
         ref.blob?.takeIf { it.isNotBlank() }?.let { imageBlobCacheKey(host.id, sessionId, it) }
@@ -4238,11 +4693,29 @@ private fun InlineImageTile(
     var fullBytes by remember(item.stableKey, cacheKey) {
         mutableStateOf(item.previewBytes() ?: cacheKey?.let { sessionBlobCache.get(it) })
     }
-    LaunchedEffect(item.stableKey, host.isOnline) {
-        if (fullBytes == null && !ref.blob.isNullOrBlank() && host.isOnline) {
-            runCatching { loadConversationImageBytes(host, sessionId, item) }
-                .onSuccess { fullBytes = it }
+    var loading by remember(item.stableKey) { mutableStateOf(false) }
+    var failed by remember(item.stableKey) { mutableStateOf(false) }
+    var retryNonce by remember(item.stableKey) { mutableIntStateOf(0) }
+
+    LaunchedEffect(item.stableKey, connected, retryNonce) {
+        if (fullBytes != null) return@LaunchedEffect
+        val needsRemote = !ref.blob.isNullOrBlank()
+        if (!needsRemote) {
+            failed = item.previewBytes() == null
+            return@LaunchedEffect
         }
+        if (!connected) return@LaunchedEffect
+        loading = true
+        failed = false
+        runCatching { loadConversationImageBytes(host, sessionId, item) }
+            .onSuccess {
+                fullBytes = it
+                failed = false
+            }
+            .onFailure {
+                failed = true
+            }
+        loading = false
     }
     val canOpen = fullBytes != null || !ref.blob.isNullOrBlank()
     if (canOpen) {
@@ -4252,6 +4725,9 @@ private fun InlineImageTile(
             label = KettuStrings.t("Image"),
             width = 148.dp,
             height = 108.dp,
+            loading = loading && fullBytes == null,
+            failed = failed && fullBytes == null,
+            onRetry = { retryNonce++ },
             onClick = { onOpenImage(item, fullBytes) },
         )
     } else {
@@ -4269,6 +4745,8 @@ private fun AttachmentImageTile(
     onOpenImage: (ConversationImage, ByteArray?) -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
+    val hostState by host.state.collectAsState()
+    val connected = hostState.linkVisual == HostLinkVisual.Online
     val item = remember(attachment) { ConversationImage.Attached(attachment) }
     val thumbBytes = remember(attachment.id, attachment.thumb) { decodeImageDataUrl(attachment.thumb) }
     val blobCacheKey = remember(host.id, sessionId, attachment.blob, attachment.id) {
@@ -4281,12 +4759,24 @@ private fun AttachmentImageTile(
     var fullBytes by remember(item.stableKey, blobCacheKey) {
         mutableStateOf(blobCacheKey?.let { sessionBlobCache.get(it) })
     }
+    var loading by remember(item.stableKey) { mutableStateOf(false) }
+    var failed by remember(item.stableKey) { mutableStateOf(false) }
+    var retryNonce by remember(item.stableKey) { mutableIntStateOf(0) }
 
-    // Fetch full bytes for thumbnail display only when no embedded thumbnail data URL is present.
-    LaunchedEffect(item.stableKey, thumbBytes != null, host.isOnline) {
-        if (thumbBytes == null && fullBytes == null && host.isOnline) {
+    // Fetch full bytes reactively whenever host comes online and no embedded thumbnail is present.
+    LaunchedEffect(item.stableKey, thumbBytes != null, connected, retryNonce) {
+        if (thumbBytes == null && fullBytes == null && connected) {
+            loading = true
+            failed = false
             runCatching { loadConversationImageBytes(host, sessionId, item) }
-                .onSuccess { fullBytes = it }
+                .onSuccess {
+                    fullBytes = it
+                    failed = false
+                }
+                .onFailure {
+                    failed = true
+                }
+            loading = false
         }
     }
 
@@ -4297,6 +4787,9 @@ private fun AttachmentImageTile(
         label = attachment.name.ifBlank { KettuStrings.t("Image") },
         width = width,
         height = height,
+        loading = loading && displayedBytes == null,
+        failed = failed && displayedBytes == null,
+        onRetry = { retryNonce++ },
         onClick = {
             val cachedFull = fullBytes ?: blobCacheKey?.let { sessionBlobCache.get(it) }
             onOpenImage(item, cachedFull)
@@ -4313,6 +4806,9 @@ private fun ThreadImageThumbnail(
     label: String,
     width: Dp,
     height: Dp,
+    loading: Boolean = false,
+    failed: Boolean = false,
+    onRetry: (() -> Unit)? = null,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -4330,7 +4826,9 @@ private fun ThreadImageThumbnail(
             .background(colors.subtle)
             .border(0.5.dp, colors.line, shape)
             .let { base ->
-                if (onLongClick != null) {
+                if (failed && onRetry != null) {
+                    base.clickable(onClick = onRetry)
+                } else if (onLongClick != null) {
                     base.combinedClickable(onClick = onClick, onLongClick = onLongClick)
                 } else {
                     base.clickable(onClick = onClick)
@@ -4354,6 +4852,44 @@ private fun ThreadImageThumbnail(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.size(width = width, height = height),
             )
+        } else if (loading) {
+            Column(
+                modifier = Modifier.padding(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                DotMatrix(size = 14.dp, color = colors.fox, animated = true)
+                Text(
+                    text = label,
+                    style = KettuType.tag.copy(fontSize = 11.sp),
+                    color = colors.ink3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else if (failed) {
+            Column(
+                modifier = Modifier.padding(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                KettuIconView(icon = KettuIcon.Image, size = 18.dp, tint = colors.ink3)
+                Text(
+                    text = KettuStrings.t("This picture can't be shown here."),
+                    style = KettuType.tag.copy(fontSize = 10.5.sp),
+                    color = colors.ink3,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+                if (onRetry != null) {
+                    Text(
+                        text = KettuStrings.t("Retry"),
+                        style = KettuType.tag.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                        color = colors.control,
+                    )
+                }
+            }
         } else {
             Column(
                 modifier = Modifier.padding(8.dp),
@@ -4589,6 +5125,7 @@ internal fun resolveBuiltinSshMcpTool(tool: ToolEntry): Pair<String, String?>? {
 }
 
 internal fun humanizeToolTitle(tool: ToolEntry): String {
+    ToolNames.ofMcp(tool)?.let { return it.name }
     resolveBuiltinSshMcpTool(tool)?.first?.let { return it }
     tool.label?.takeIf { it.isNotBlank() }?.let { return it }
     val raw = tool.title.trim()
@@ -4600,6 +5137,7 @@ internal fun humanizeToolTitle(tool: ToolEntry): String {
 }
 
 internal fun toolTargetSummary(tool: ToolEntry, projectFolder: String): String {
+    ToolNames.ofMcp(tool, projectPath = projectFolder)?.let { return it.target.orEmpty() }
     resolveBuiltinSshMcpTool(tool)?.let { (_, summary) ->
         return summary.orEmpty()
     }

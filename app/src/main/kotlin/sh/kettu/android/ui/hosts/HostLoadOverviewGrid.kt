@@ -14,9 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import cn.sparkon.tutti.ui.common.DotMatrix
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -403,7 +403,7 @@ internal fun HostLoadOverviewCard(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.control)
+                DotMatrix(size = 16.dp, color = colors.control)
                 Spacer(Modifier.width(10.dp))
                 Text(text = KettuStrings.t("Reading live load…"), style = KettuType.facts, color = colors.ink3)
             }

@@ -1,4 +1,5 @@
 package cn.sparkon.tutti.ui.bots
+import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -72,7 +72,7 @@ fun BotPanelScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.app)
-                .statusBarsPadding(),
+                .topSafeInsetPadding(),
         ) {
             Row(
                 modifier = Modifier

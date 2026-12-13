@@ -1,9 +1,12 @@
 package cn.sparkon.tutti.ui.hosts
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -98,12 +101,16 @@ import sh.kettu.kit.client.remoteStatus
 import sh.kettu.kit.client.removeProject
 import sh.kettu.kit.client.routines
 import sh.kettu.kit.client.setWorktreeSettings
+import sh.kettu.kit.client.syncStatus
+import sh.kettu.kit.client.updateHostSettings
 import sh.kettu.kit.client.usageTotal
 import sh.kettu.kit.client.worktreeSettings
 import sh.kettu.kit.model.BranchName
 import sh.kettu.kit.model.HostBattery
+import sh.kettu.kit.model.HostConfigSyncState
 import sh.kettu.kit.model.HostLoad
 import sh.kettu.kit.model.HostPowerLoad
+import sh.kettu.kit.model.HostSettingsPatch
 import sh.kettu.kit.model.HostUpdateStatus
 import sh.kettu.kit.model.LiveLoad
 import sh.kettu.kit.model.ProjectIcon
@@ -131,12 +138,15 @@ fun HostDashboardScreen(
     host: HostModel,
     onBack: () -> Unit,
     onNavigate: (AppRoute) -> Unit,
+    onOpenProviders: (() -> Unit)? = null,
+    onOpenSshServers: (() -> Unit)? = null,
 ) {
     val langVersion = LocalLanguageVersion.current
     val _recomposeGuard = langVersion
     val hostUi by host.state.collectAsState()
     val regionSnapshot by app.regionSnapshot.collectAsState()
     val colors = Palette.colors
+    val scope = rememberCoroutineScope()
     val online = hostUi.linkVisual == HostLinkVisual.Online
     val visualLink = hostUi.effectiveLinkVisual()
     val details = hostUi.hostDetails
@@ -144,9 +154,35 @@ fun HostDashboardScreen(
     val updateBadge = hostUi.updateBadge()
 
     var remote by remember(host.id) { mutableStateOf<RemoteAccessStatus?>(null) }
+    var syncState by remember(host.id) { mutableStateOf<HostConfigSyncState?>(null) }
     var todayUsage by remember(host.id) { mutableStateOf<UsageTotal?>(null) }
     var activeRoutinesCount by remember(host.id) { mutableStateOf<Int?>(null) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var renameDraft by remember(host.id) { mutableStateOf(hostUi.name) }
     var confirmForget by remember { mutableStateOf(false) }
+    // Local overlay sub-navigation for Model Providers & SSH Servers until Integration wires routes.
+    var localSubScreen by remember(host.id) { mutableStateOf<String?>(null) }
+
+    if (localSubScreen == "providers") {
+        BackHandler { localSubScreen = null }
+        ModelProvidersScreen(
+            app = app,
+            host = host,
+            onBack = { localSubScreen = null },
+            onNavigate = onNavigate,
+        )
+        return
+    }
+    if (localSubScreen == "ssh") {
+        BackHandler { localSubScreen = null }
+        SshServersScreen(
+            app = app,
+            host = host,
+            onBack = { localSubScreen = null },
+        )
+        return
+    }
 
     // 进入仪表盘自动监听实时系统负载，离开自动停止释放租约
     DisposableEffect(host.id) {
@@ -158,6 +194,7 @@ fun HostDashboardScreen(
         if (!online) return@LaunchedEffect
         host.refreshUpdateAdminState()
         runCatching { host.client.remoteStatus() }.onSuccess { remote = it }
+        runCatching { host.client.syncStatus() }.onSuccess { syncState = it }
         runCatching {
             val cal = Calendar.getInstance().apply {
                 set(Calendar.HOUR_OF_DAY, 0)
@@ -187,6 +224,7 @@ fun HostDashboardScreen(
 
     val activeSessions = remember(hostUi.sessions) { hostUi.visibleSessions }
     val archivedCount = remember(hostUi.sessions) { hostUi.archivedSessions.size }
+    val syncPendingCount = syncState?.pendingAttentionCount ?: 0
 
     Column(
         modifier = Modifier
@@ -196,15 +234,60 @@ fun HostDashboardScreen(
     ) {
         HostPageTopBar(
             title = hostUi.name,
+            titlePlatform = hostUi.platform,
             subtitle = hostUi.displayReachLabel(regionSnapshot, app.regions.main).ifBlank { null },
             onBack = onBack,
             trailing = {
-                HostTopBarIconButton(
-                    icon = KettuIcon.NewSession,
-                    enabled = online,
-                    onClick = { onNavigate(AppRoute.NewSession(NewSessionTarget(hostId = host.id))) },
-                    contentDescription = KettuStrings.t("New session"),
-                )
+                Box {
+                    HostTopBarIconButton(
+                        icon = KettuIcon.More,
+                        onClick = { showOverflowMenu = true },
+                        contentDescription = KettuStrings.t("More"),
+                    )
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false },
+                        containerColor = colors.card,
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(KettuStrings.t("New session here"), color = colors.ink) },
+                            leadingIcon = { KettuIconView(icon = KettuIcon.NewSession, size = 18.dp, tint = colors.ink2) },
+                            enabled = online,
+                            onClick = {
+                                showOverflowMenu = false
+                                onNavigate(AppRoute.NewSession(NewSessionTarget(hostId = host.id)))
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(KettuStrings.t("Rename…"), color = colors.ink) },
+                            leadingIcon = { KettuIconView(icon = KettuIcon.Edit, size = 18.dp, tint = colors.ink2) },
+                            enabled = online,
+                            onClick = {
+                                showOverflowMenu = false
+                                renameDraft = hostUi.name
+                                showRenameDialog = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(KettuStrings.t("Reconnect"), color = colors.ink) },
+                            leadingIcon = { KettuIconView(icon = KettuIcon.Refresh, size = 18.dp, tint = colors.ink2) },
+                            enabled = host.remote != null,
+                            onClick = {
+                                showOverflowMenu = false
+                                host.remote?.retry()
+                                app.showToast(KettuStrings.t("Reconnecting…"))
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(KettuStrings.t("Remove from this device…"), color = colors.dangerStrong) },
+                            leadingIcon = { KettuIconView(icon = KettuIcon.Unlink, size = 18.dp, tint = colors.dangerStrong) },
+                            onClick = {
+                                showOverflowMenu = false
+                                confirmForget = true
+                            },
+                        )
+                    }
+                }
             },
         )
 
@@ -670,7 +753,66 @@ fun HostDashboardScreen(
                 }
             }
 
-            // 分组 3：主机管理与系统设置
+            // Section: On this computer (Model providers, SSH servers, Cloud sync, Memory, Remote access)
+            item {
+                KettuSectionHeader(title = KettuStrings.t("On this computer"))
+                Spacer(Modifier.height(4.dp))
+                KettuCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    padding = PaddingValues(0.dp),
+                ) {
+                    HostNavRow(
+                        title = KettuStrings.t("Model providers"),
+                        icon = KettuIcon.Chip,
+                        enabled = online,
+                        onClick = {
+                            if (onOpenProviders != null) onOpenProviders() else localSubScreen = "providers"
+                        },
+                    )
+                    HostCardDivider()
+                    HostNavRow(
+                        title = KettuStrings.t("SSH servers"),
+                        icon = KettuIcon.Server,
+                        enabled = online,
+                        onClick = {
+                            if (onOpenSshServers != null) onOpenSshServers() else localSubScreen = "ssh"
+                        },
+                    )
+                    if (app.account.workspace == null || hostUi.accountId == null) {
+                        HostCardDivider()
+                        HostNavRow(
+                            title = KettuStrings.t("Cloud sync"),
+                            icon = KettuIcon.Cloud,
+                            tagText = if (syncPendingCount > 0) KettuStrings.tf("%lld pending", syncPendingCount) else null,
+                            tagColor = colors.warning,
+                            tagBg = colors.warningTint,
+                            enabled = online,
+                            onClick = { onNavigate(AppRoute.HostManage(host.id, HostManagePage.CloudSync)) },
+                        )
+                    }
+                    HostCardDivider()
+                    HostNavRow(
+                        title = KettuStrings.t("Memory"),
+                        icon = KettuIcon.Memory,
+                        enabled = online,
+                        onClick = { onNavigate(AppRoute.HostManage(host.id, HostManagePage.Memory)) },
+                    )
+                    if (app.account.workspace == null || hostUi.accountId == null) {
+                        HostCardDivider()
+                        HostNavRow(
+                            title = KettuStrings.t("Remote access"),
+                            icon = KettuIcon.Devices,
+                            value = remote?.let { KettuStrings.tf("%lld devices", it.devices.size) },
+                            enabled = online,
+                            onClick = { onNavigate(AppRoute.HostManage(host.id, HostManagePage.RemoteAccess)) },
+                        )
+                    }
+                }
+            }
+
+            // Section: Manage (Files, Notifications, Settings, Sharing, Computer use, Updates, Report a problem)
             item {
                 KettuSectionHeader(title = KettuStrings.t("Manage"))
                 Spacer(Modifier.height(4.dp))
@@ -680,25 +822,8 @@ fun HostDashboardScreen(
                         .padding(horizontal = 16.dp),
                     padding = PaddingValues(0.dp),
                 ) {
-                    if (app.account.workspace == null || hostUi.accountId == null) {
-                        HostNavRow(
-                            title = if (KettuStrings.isChinese()) "远程与中继" else "Remote & Relay",
-                            icon = KettuIcon.Devices,
-                            value = remote?.let { KettuStrings.tf("%lld devices", it.devices.size) },
-                            enabled = online,
-                            onClick = { onNavigate(AppRoute.HostManage(host.id, HostManagePage.RemoteAccess)) },
-                        )
-                        HostCardDivider()
-                        HostNavRow(
-                            title = if (KettuStrings.isChinese()) "云与同步" else "Cloud & Sync",
-                            icon = KettuIcon.Cloud,
-                            enabled = online,
-                            onClick = { onNavigate(AppRoute.HostManage(host.id, HostManagePage.CloudSync)) },
-                        )
-                        HostCardDivider()
-                    }
                     HostNavRow(
-                        title = if (KettuStrings.isChinese()) "主机文件" else "Host files",
+                        title = KettuStrings.t("Browse files"),
                         icon = KettuIcon.FolderOpen,
                         enabled = online,
                         onClick = { onNavigate(AppRoute.HostManage(host.id, HostManagePage.HostFiles)) },
@@ -712,17 +837,11 @@ fun HostDashboardScreen(
                     )
                     HostCardDivider()
                     HostNavRow(
-                        title = KettuStrings.t("Host settings"),
+                        title = KettuStrings.t("Settings"),
+                        subtitle = KettuStrings.t("General, Git, terminal, proxy & diagnostics"),
                         icon = KettuIcon.Settings,
                         enabled = online,
                         onClick = { onNavigate(AppRoute.HostSettings(host.id)) },
-                    )
-                    HostCardDivider()
-                    HostNavRow(
-                        title = KettuStrings.t("Memory"),
-                        icon = KettuIcon.Memory,
-                        enabled = online,
-                        onClick = { onNavigate(AppRoute.HostManage(host.id, HostManagePage.Memory)) },
                     )
                     HostCardDivider()
                     HostNavRow(
@@ -778,6 +897,41 @@ fun HostDashboardScreen(
                 }
             }
         }
+    }
+
+    if (showRenameDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            containerColor = colors.card,
+            title = { Text(KettuStrings.t("Rename computer"), style = KettuType.navTitle, color = colors.ink) },
+            text = {
+                HostTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it.take(64) },
+                    placeholder = hostUi.name,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = renameDraft.trim().isNotEmpty(),
+                    onClick = {
+                        val next = renameDraft.trim()
+                        showRenameDialog = false
+                        scope.launch {
+                            runCatching {
+                                host.client.updateHostSettings(HostSettingsPatch().hostName(next))
+                                app.showToast(KettuStrings.t("Renamed"))
+                            }.onFailure { err ->
+                                app.showToast(err.message ?: KettuStrings.t("Couldn't rename"))
+                            }
+                        }
+                    },
+                ) { Text(KettuStrings.t("Save"), color = colors.control) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) { Text(KettuStrings.t("Cancel"), color = colors.ink2) }
+            },
+        )
     }
 
     if (confirmForget) {
@@ -958,10 +1112,16 @@ internal fun BatteryStatusBar(
     }
 }
 
-private fun formatCompactTokens(tokens: Int): String = when {
-    tokens >= 1_000_000 -> String.format(Locale.US, "%.1fM", tokens / 1_000_000.0)
-    tokens >= 1_000 -> String.format(Locale.US, "%.1fK", tokens / 1_000.0)
-    else -> tokens.toString()
+private fun formatCompactTokens(tokens: Long): String {
+    val sign = if (tokens < 0L) "-" else ""
+    val absVal = kotlin.math.abs(tokens.toDouble())
+    return when {
+        absVal >= 1_000_000_000_000.0 -> String.format(Locale.US, "%s%.2fT", sign, absVal / 1_000_000_000_000.0)
+        absVal >= 1_000_000_000.0 -> String.format(Locale.US, "%s%.2fB", sign, absVal / 1_000_000_000.0)
+        absVal >= 1_000_000.0 -> String.format(Locale.US, "%s%.1fM", sign, absVal / 1_000_000.0)
+        absVal >= 1_000.0 -> String.format(Locale.US, "%s%.1fK", sign, absVal / 1_000.0)
+        else -> tokens.toString()
+    }
 }
 
 // ============================================================================
@@ -1004,6 +1164,7 @@ fun HostLoadScreen(
         HostPageTopBar(
             title = KettuStrings.t("Load"),
             subtitle = hostUi.name,
+            subtitlePlatform = hostUi.platform,
             onBack = onBack,
             trailing = if (load != null) {
                 {
@@ -1486,6 +1647,7 @@ fun HostProjectsScreen(
         HostPageTopBar(
             title = KettuStrings.t("Projects"),
             subtitle = hostUi.name,
+            subtitlePlatform = hostUi.platform,
             onBack = onBack,
             trailing = {
                 HostTopBarIconButton(
@@ -1918,6 +2080,7 @@ fun ProjectDetailScreen(
         HostPageTopBar(
             title = project.name,
             subtitle = hostUi.name,
+            subtitlePlatform = hostUi.platform,
             onBack = onBack,
             trailing = {
                 HostTopBarIconButton(
@@ -2036,7 +2199,13 @@ fun ProjectDetailScreen(
                                         ),
                                     )
                                 } else {
-                                    app.showToast(KettuStrings.t("Start a session first to browse project files"))
+                                    onNavigate(
+                                        AppRoute.ProjectPanel(
+                                            hostId = host.id,
+                                            projectPath = projectPath,
+                                            kind = SessionPanelKind.Files,
+                                        ),
+                                    )
                                 }
                             },
                         )
@@ -2056,7 +2225,13 @@ fun ProjectDetailScreen(
                                         ),
                                     )
                                 } else {
-                                    app.showToast(KettuStrings.t("Start a session first to inspect changes"))
+                                    onNavigate(
+                                        AppRoute.ProjectPanel(
+                                            hostId = host.id,
+                                            projectPath = projectPath,
+                                            kind = SessionPanelKind.Changes,
+                                        ),
+                                    )
                                 }
                             },
                         )
@@ -2375,6 +2550,7 @@ fun HostSessionsScreen(
         HostPageTopBar(
             title = KettuStrings.t("Sessions"),
             subtitle = hostUi.name,
+            subtitlePlatform = hostUi.platform,
             onBack = onBack,
             trailing = {
                 HostTopBarIconButton(
@@ -2572,6 +2748,7 @@ fun ArchivedSessionsScreen(
         HostPageTopBar(
             title = KettuStrings.t("Archived sessions"),
             subtitle = projectPath?.substringAfterLast('/') ?: hostUi.name,
+            subtitlePlatform = if (projectPath == null) hostUi.platform else null,
             onBack = onBack,
         )
 

@@ -12,11 +12,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import sh.kettu.kit.core.HostRpcException
 import sh.kettu.kit.core.binaryUploadRef
 import sh.kettu.kit.core.bytes
 import sh.kettu.kit.core.bool
+import sh.kettu.kit.core.double
 import sh.kettu.kit.core.int
 import sh.kettu.kit.core.str
 import sh.kettu.kit.model.Attachment
@@ -28,6 +30,11 @@ import sh.kettu.kit.model.BotTargetAccessDecision
 import sh.kettu.kit.model.ContextEstimates
 import sh.kettu.kit.model.ControlAskEntry
 import sh.kettu.kit.model.ConversationSearch
+import sh.kettu.kit.model.DecisionAnswerKind
+import sh.kettu.kit.model.DecisionAnswerResult
+import sh.kettu.kit.model.DecisionUndoResult
+import sh.kettu.kit.model.DelegateAgentsResult
+import sh.kettu.kit.model.ForkWorktreeMode
 import sh.kettu.kit.model.FormValue
 import sh.kettu.kit.model.GitHubStarState
 import sh.kettu.kit.model.HostRequestEntry
@@ -41,9 +48,11 @@ import sh.kettu.kit.model.OutlineEntry
 import sh.kettu.kit.model.OutlineTitle
 import sh.kettu.kit.model.ProblemReportEntry
 import sh.kettu.kit.model.ProjectHooksEntry
+import sh.kettu.kit.model.RemoteDelegationRecord
 import sh.kettu.kit.model.RunningWork
 import sh.kettu.kit.model.ScreenClaims
 import sh.kettu.kit.model.ScreenRequest
+import sh.kettu.kit.model.SessionBranchesResult
 import sh.kettu.kit.model.SessionFind
 import sh.kettu.kit.model.SessionOutputs
 import sh.kettu.kit.model.SessionSnapshot
@@ -55,6 +64,7 @@ import sh.kettu.kit.model.SshAccessLease
 import sh.kettu.kit.model.SshExecDecision
 import sh.kettu.kit.model.SshRolloutDecision
 import sh.kettu.kit.model.SurfaceAccessEntry
+import sh.kettu.kit.model.UserContent
 import sh.kettu.kit.model.WorktreeInspection
 import java.util.UUID
 
@@ -124,6 +134,113 @@ suspend fun HostClient.idleRelease(): IdleReleaseState = call("sessions.idleRele
 
 suspend fun HostClient.contextEstimates(sessionId: String): ContextEstimates? =
     callNullable("sessions.contextEstimates", buildJsonObject { put("sessionId", sessionId) })
+
+// ----------------------------------------------------------------------------
+// Visual decisions, native branches, worktree fork, auto-continue & delegation
+// ----------------------------------------------------------------------------
+
+/** Answers a visual decision card (`pick`, `revise`, or `none`) via `decisions.answer`. */
+suspend fun HostClient.answerDecision(
+    sessionId: String,
+    entryId: String,
+    kind: DecisionAnswerKind,
+    optionId: String? = null,
+    note: String? = null,
+): DecisionAnswerResult = call(
+    "decisions.answer",
+    buildJsonObject {
+        put("sessionId", sessionId)
+        put("entryId", entryId)
+        put("kind", kind.rawValue)
+        if (!optionId.isNullOrBlank()) put("optionId", optionId)
+        if (!note.isNullOrBlank()) put("note", note)
+    },
+)
+
+/** Undoes the latest decision answer within the grace window via `decisions.undo`. */
+suspend fun HostClient.undoDecision(sessionId: String, entryId: String): DecisionUndoResult =
+    call(
+        "decisions.undo",
+        buildJsonObject {
+            put("sessionId", sessionId)
+            put("entryId", entryId)
+        },
+    )
+
+/** Reads the native conversation branch tree inside a single session (`sessions.branches`). */
+suspend fun HostClient.branches(sessionId: String): SessionBranchesResult =
+    call("sessions.branches", buildJsonObject { put("sessionId", sessionId) })
+
+/** Switches the session's active native branch (`sessions.switchBranch`). */
+suspend fun HostClient.switchBranch(sessionId: String, branchId: String): SessionBranchesResult =
+    call(
+        "sessions.switchBranch",
+        buildJsonObject {
+            put("sessionId", sessionId)
+            put("branchId", branchId)
+        },
+    )
+
+/** Forks a session up to an optional reply entry, optionally choosing a new or shared worktree (`sessions.fork`). */
+suspend fun HostClient.forkSession(
+    sessionId: String,
+    entryId: String? = null,
+    worktree: ForkWorktreeMode? = null,
+): SessionSummary = call(
+    "sessions.fork",
+    buildJsonObject {
+        put("sessionId", sessionId)
+        if (!entryId.isNullOrBlank()) put("entryId", entryId)
+        if (worktree != null) put("worktree", worktree.rawValue)
+    },
+)
+
+/** Cancels a scheduled auto-continue after a rate limit resets (`sessions.cancelContinue`). */
+suspend fun HostClient.cancelContinue(sessionId: String) {
+    send("sessions.cancelContinue", buildJsonObject { put("sessionId", sessionId) })
+}
+
+/** Reads `lastTurn.continuesAt` for a rate-limited session directly from `sessions.list` JSON. */
+suspend fun HostClient.sessionContinuesAt(sessionId: String): Double? {
+    val raw = channel.request("sessions.list") as? JsonArray ?: return null
+    for (item in raw) {
+        val obj = item as? JsonObject ?: continue
+        if (obj.str("id") == sessionId) {
+            return (obj["lastTurn"] as? JsonObject)?.double("continuesAt")
+        }
+    }
+    return null
+}
+
+/** Lists agents on this host eligible for manual task delegation (`sessions.delegateAgents`). */
+suspend fun HostClient.delegateAgents(sessionId: String): DelegateAgentsResult =
+    call("sessions.delegateAgents", buildJsonObject { put("sessionId", sessionId) })
+
+/** Spawns a delegated child session under [sessionId] on the same host (`sessions.delegate`). */
+suspend fun HostClient.delegate(
+    sessionId: String,
+    agentId: String,
+    content: List<UserContent>,
+    mode: String? = null,
+    title: String? = null,
+    language: String? = null,
+): SessionSummary = call(
+    "sessions.delegate",
+    buildJsonObject {
+        put("sessionId", sessionId)
+        put("agentId", agentId)
+        put("content", ModelJson.encodeToJsonElement(content))
+        if (!mode.isNullOrBlank()) put("mode", mode)
+        if (!title.isNullOrBlank()) put("title", title)
+        if (!language.isNullOrBlank()) put("language", language)
+    },
+)
+
+/** Records a cross-host delegation notice or report in the origin session (`sessions.recordRemoteDelegation`). */
+suspend fun HostClient.recordRemoteDelegation(record: RemoteDelegationRecord): String? {
+    val result = channel.request("sessions.recordRemoteDelegation", record.toJson()) as? JsonObject
+    return result?.str("entryId")
+}
 
 // ----------------------------------------------------------------------------
 // 对话中各类交互卡片的回答（除基础权限外）

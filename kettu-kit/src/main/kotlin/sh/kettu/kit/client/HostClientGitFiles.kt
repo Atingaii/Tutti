@@ -16,6 +16,7 @@ import sh.kettu.kit.model.FileContent
 import sh.kettu.kit.model.FileDiff
 import sh.kettu.kit.model.FileList
 import sh.kettu.kit.model.FileSearch
+import sh.kettu.kit.model.FileWritten
 import sh.kettu.kit.model.GitStatus
 import sh.kettu.kit.model.GitTools
 import sh.kettu.kit.model.ImportableSessions
@@ -391,3 +392,32 @@ suspend fun HostClient.deleteFiles(
         if (permanently) put("permanently", true)
     })
 }
+
+/**
+ * Writes UTF-8 [text] to a project file via `files.write`.
+ *
+ * Pass the SHA-256 [version] obtained from `files.read` to detect concurrent edits on the host
+ * (the host rejects with `conflict` if the file changed), or pass `null` to overwrite anyway.
+ */
+suspend fun HostClient.writeFile(
+    projectPath: String,
+    path: String,
+    text: String,
+    version: String?,
+): FileWritten = call(
+    "files.write",
+    buildJsonObject {
+        put("projectPath", projectPath)
+        put("path", path)
+        put("text", text)
+        put("version", version?.let { JsonPrimitive(it) } ?: JsonNull)
+    },
+)
+
+/** True when `files.write` rejected the write because the file changed on disk since reading. */
+val HostRpcException.isFileConflict: Boolean
+    get() = code == "conflict"
+
+/** True when `files.delete` could not move a file to Trash (offering permanent delete fallback). */
+val HostRpcException.isTrashUnavailable: Boolean
+    get() = code == "unavailable"

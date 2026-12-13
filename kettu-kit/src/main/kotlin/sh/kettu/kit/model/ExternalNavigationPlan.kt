@@ -1,5 +1,8 @@
 package sh.kettu.kit.model
 
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
+import java.util.Locale
 import kotlin.math.max
 
 /** Top-level tabs reachable from external entry points (notifications, live updates, widgets, deep links). */
@@ -9,6 +12,24 @@ enum class ExternalNavTab {
     ROUTINES,
     USAGE,
 }
+
+/** Destinations reachable from Android App Shortcuts, Quick Settings tiles, widgets, and `kettu://` system links. */
+sealed class ExternalShortcutDestination {
+    data class NewSession(val hostId: String? = null) : ExternalShortcutDestination()
+    data object Requests : ExternalShortcutDestination()
+    data class Search(val query: String? = null) : ExternalShortcutDestination()
+    data object ScanPairingCode : ExternalShortcutDestination()
+    data class Usage(val hostId: String? = null) : ExternalShortcutDestination()
+    data object Home : ExternalShortcutDestination()
+}
+
+/** Planned tab + destination for a system App Shortcut or widget quick-entry deep link. */
+data class ExternalShortcutPlan(
+    val tab: ExternalNavTab,
+    val destination: ExternalShortcutDestination,
+    /** Whether the destination opens inside a host-scoped push when [hostFilter] targets another computer. */
+    val needsHostScopedPush: Boolean = false,
+)
 
 /** Pure UI-independent route nodes for contextual back-stack planning. */
 sealed class ExternalNavRoute {
@@ -211,6 +232,132 @@ object ExternalNavigationPlanner {
     /** Non-negative count of waiting permissions outside the currently focused session or project. */
     fun waitingPermissionCountElsewhere(totalCount: Int, excludedCount: Int): Int =
         max(0, totalCount - max(0, excludedCount))
+
+    /** Canonical App Shortcut identifiers shared between `shortcuts.xml`, `ShortcutManagerCompat`, and intent routing. */
+    const val SHORTCUT_NEW_SESSION: String = "kettu_new_session"
+    const val SHORTCUT_REQUESTS: String = "kettu_requests"
+    const val SHORTCUT_SEARCH: String = "kettu_search"
+    const val SHORTCUT_SCAN_PAIR: String = "kettu_scan_pair"
+    const val SHORTCUT_USAGE: String = "kettu_usage"
+
+    /**
+     * Parses a system shortcut deep link (`kettu://new-session`, `kettu://requests`, `kettu://overview`,
+     * `kettu://search`, `kettu://pair`, `kettu://usage[/<hostId>]`, `kettu://home`) or canonical
+     * shortcut identifier (`kettu_new_session`, `kettu_requests`, `kettu_search`, `kettu_scan_pair`,
+     * `kettu_usage`) into an [ExternalShortcutDestination]. Returns `null` for unrecognized inputs.
+     */
+    fun parseShortcutDestination(raw: String?): ExternalShortcutDestination? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (trimmed.any { it == '\n' || it == '\r' || it == '\u0000' }) return null
+
+        // Direct shortcut ID lookup.
+        when (trimmed.lowercase(Locale.ROOT)) {
+            SHORTCUT_NEW_SESSION -> return ExternalShortcutDestination.NewSession()
+            SHORTCUT_REQUESTS -> return ExternalShortcutDestination.Requests
+            SHORTCUT_SEARCH -> return ExternalShortcutDestination.Search()
+            SHORTCUT_SCAN_PAIR -> return ExternalShortcutDestination.ScanPairingCode
+            SHORTCUT_USAGE -> return ExternalShortcutDestination.Usage()
+        }
+
+        if (!trimmed.regionMatches(0, "kettu://", 0, 8, ignoreCase = true)) return null
+        val afterScheme = trimmed.substring(8)
+        val beforeFragment = afterScheme.substringBefore('#')
+        val authorityAndPath = beforeFragment.substringBefore('?')
+        val rawQuery = if ('?' in beforeFragment) beforeFragment.substringAfter('?') else null
+
+        val slashIdx = authorityAndPath.indexOf('/')
+        val host = (if (slashIdx >= 0) authorityAndPath.substring(0, slashIdx) else authorityAndPath)
+            .lowercase(Locale.ROOT)
+        val pathSegment = if (slashIdx >= 0) {
+            authorityAndPath.substring(slashIdx + 1).trim('/').takeIf { it.isNotEmpty() }
+                ?.substringBefore('/')
+                ?.let(::safeDecodeQueryValue)
+        } else {
+            null
+        }
+        val params = parseQueryParams(rawQuery)
+
+        return when (host) {
+            "new-session", "new_session", "new" -> ExternalShortcutDestination.NewSession(
+                hostId = params["host"] ?: params["hostId"] ?: pathSegment,
+            )
+            "requests", "overview", "waiting" -> ExternalShortcutDestination.Requests
+            "search" -> ExternalShortcutDestination.Search(
+                query = params["q"] ?: params["query"],
+            )
+            "pair", "scan", "add-device" -> ExternalShortcutDestination.ScanPairingCode
+            "usage", "limits", "plan-limits" -> ExternalShortcutDestination.Usage(
+                hostId = params["host"] ?: params["hostId"] ?: pathSegment,
+            )
+            "home", "sessions" -> ExternalShortcutDestination.Home
+            else -> null
+        }
+    }
+
+    /**
+     * Plans the target tab and host-scoping behavior for a system App Shortcut or widget quick-entry
+     * destination so Home, Requests, New session, Search, Pairing, and Usage all land predictably.
+     */
+    fun planShortcut(
+        destination: ExternalShortcutDestination,
+        currentHostFilter: String? = null,
+    ): ExternalShortcutPlan = when (destination) {
+        is ExternalShortcutDestination.NewSession -> ExternalShortcutPlan(
+            tab = ExternalNavTab.SESSIONS,
+            destination = destination,
+        )
+        ExternalShortcutDestination.Requests -> ExternalShortcutPlan(
+            tab = ExternalNavTab.SESSIONS,
+            destination = destination,
+        )
+        is ExternalShortcutDestination.Search -> ExternalShortcutPlan(
+            tab = ExternalNavTab.SESSIONS,
+            destination = destination,
+        )
+        ExternalShortcutDestination.ScanPairingCode -> ExternalShortcutPlan(
+            tab = ExternalNavTab.SESSIONS,
+            destination = destination,
+        )
+        is ExternalShortcutDestination.Usage -> ExternalShortcutPlan(
+            tab = ExternalNavTab.USAGE,
+            destination = destination,
+            needsHostScopedPush = needsHostScopedPush(destination.hostId, currentHostFilter),
+        )
+        ExternalShortcutDestination.Home -> ExternalShortcutPlan(
+            tab = ExternalNavTab.SESSIONS,
+            destination = destination,
+        )
+    }
+
+    /** Convenience helper combining [parseShortcutDestination] and [planShortcut]. */
+    fun planShortcutUri(
+        raw: String?,
+        currentHostFilter: String? = null,
+    ): ExternalShortcutPlan? {
+        val destination = parseShortcutDestination(raw) ?: return null
+        return planShortcut(destination, currentHostFilter)
+    }
+
+    private fun parseQueryParams(rawQuery: String?): Map<String, String> {
+        if (rawQuery.isNullOrBlank()) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for (pair in rawQuery.split('&')) {
+            if (pair.isEmpty()) continue
+            val eq = pair.indexOf('=')
+            val key = (if (eq >= 0) pair.substring(0, eq) else pair).trim()
+            if (key.isEmpty()) continue
+            val rawVal = if (eq >= 0) pair.substring(eq + 1) else ""
+            val decoded = safeDecodeQueryValue(rawVal)?.trim().orEmpty()
+            if (decoded.isNotEmpty()) {
+                out[key] = decoded
+            }
+        }
+        return out
+    }
+
+    private fun safeDecodeQueryValue(raw: String): String? = runCatching {
+        URLDecoder.decode(raw, StandardCharsets.UTF_8.name())
+    }.getOrNull()
 
     private fun desiredSessionTarget(
         hostId: String,

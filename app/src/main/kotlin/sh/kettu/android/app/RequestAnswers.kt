@@ -18,6 +18,7 @@ import sh.kettu.kit.client.answerBotSshAccess
 import sh.kettu.kit.client.answerBotTargetAccess
 import sh.kettu.kit.client.answerComputerApp
 import sh.kettu.kit.client.answerControlAsk
+import sh.kettu.kit.client.answerDecision
 import sh.kettu.kit.client.answerMcpChange
 import sh.kettu.kit.client.answerMemory
 import sh.kettu.kit.client.answerProjectHooks
@@ -43,6 +44,7 @@ import sh.kettu.kit.model.BotSshAccessDecision
 import sh.kettu.kit.model.BotSshGrantLevel
 import sh.kettu.kit.model.BotTargetAccessDecision
 import sh.kettu.kit.model.ControlAskEntry
+import sh.kettu.kit.model.DecisionAnswerKind
 import sh.kettu.kit.model.DeviceAccessEntry
 import sh.kettu.kit.model.FormValue
 import sh.kettu.kit.model.HostRequestEntry
@@ -502,6 +504,26 @@ internal fun answerCall(
             )
         })
     }
+    is ThreadRequest.Decision -> {
+        val kind = DecisionAnswerKind.fromRaw(decision)
+        val optionId = (payload["optionId"] as? String)?.takeIf { it.isNotBlank() }
+        val note = (payload["note"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        if (kind == DecisionAnswerKind.PICK && optionId == null) {
+            null
+        } else if (kind == DecisionAnswerKind.REVISE && note == null) {
+            null
+        } else {
+            ({ client ->
+                client.answerDecision(
+                    sessionId = sessionId,
+                    entryId = request.entry.id,
+                    kind = kind,
+                    optionId = optionId,
+                    note = note,
+                )
+            })
+        }
+    }
 }
 
 private fun permissionCall(
@@ -585,6 +607,7 @@ internal fun answerAllows(request: ThreadRequest, decision: String, payload: Map
         is ThreadRequest.MarketPublish,
         is ThreadRequest.WorkflowProposal,
         is ThreadRequest.GenUi,
+        is ThreadRequest.Decision,
         -> false
     }
 

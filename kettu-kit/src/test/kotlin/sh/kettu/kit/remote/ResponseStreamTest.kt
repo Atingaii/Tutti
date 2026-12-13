@@ -376,7 +376,10 @@ class ResponseStreamTest {
             assertEquals(680, thread.older)
             assertEquals(320, thread.entries.size)
             assertEquals("turn-319", thread.entries.last().id)
-            assertEquals(Int.MAX_VALUE, thread.session.usage?.tokens?.total)
+            assertEquals(3_900_000_000L, thread.session.usage?.tokens?.total)
+            assertEquals(2_500_000_000L, thread.session.usage?.tokens?.input)
+            assertEquals(45_000_000L, thread.session.usage?.tokens?.output)
+            assertEquals(3_100_000_000L, thread.session.usage?.tokens?.cacheRead)
         } finally {
             channel.stop()
             serverJobs.forEach { it.cancel() }

@@ -420,7 +420,9 @@ class LiveUpdatesController(
                         requestCode = DENY_ACTION_REQUEST_CODE,
                     )
                     builder.addAction(
-                        Notification.Action.Builder(null, KettuStrings.t("Deny"), denyPi).build(),
+                        Notification.Action.Builder(null, KettuStrings.t("Deny"), denyPi)
+                            .setAuthenticationRequired(false)
+                            .build(),
                     )
                 }
                 if (spec.allowOnceEnabled && spec.optionId.isNotBlank()) {
@@ -448,6 +450,12 @@ class LiveUpdatesController(
                     )
                     builder.addAction(
                         Notification.Action.Builder(null, KettuStrings.t("Open"), openPi).build(),
+                    )
+                }
+                if (spec.openOverviewEnabled) {
+                    val overviewPi = buildTapPendingIntent(LiveTapTarget.Overview, OVERVIEW_ACTION_REQUEST_CODE)
+                    builder.addAction(
+                        Notification.Action.Builder(null, KettuStrings.t("View all requests"), overviewPi).build(),
                     )
                 }
             }
@@ -655,6 +663,7 @@ internal sealed interface LiveNotificationActionsSpec {
         val optionId: String = "",
         val allowOnceEnabled: Boolean,
         val openActionEnabled: Boolean = false,
+        val openOverviewEnabled: Boolean = false,
     ) : LiveNotificationActionsSpec
 
     data object OpenOverview : LiveNotificationActionsSpec
@@ -677,12 +686,11 @@ internal fun resolveLiveAccentColorArgb(phase: LiveUpdatePhase, palette: KettuCo
     LiveUpdatePhase.IDLE -> palette.fox.toArgb()
 }
 
-/** Resolves expanded Live Update notification actions from phase, privacy, risk, and biometric state. */
+/** Resolves expanded Live Update / Fluid Cloud notification actions (Deny first, then Allow once / Open). */
 internal fun resolveLiveNotificationActions(state: LiveUpdateState): LiveNotificationActionsSpec = when (state.phase) {
     LiveUpdatePhase.WAITING -> when {
         state.redacted -> LiveNotificationActionsSpec.None
-        state.waitingRequestCount == 1 &&
-            state.leadApprovalIsDestructive &&
+        state.leadApprovalIsDestructive &&
             !state.leadHostId.isNullOrBlank() &&
             !state.leadSessionId.isNullOrBlank() -> LiveNotificationActionsSpec.Approval(
                 hostId = state.leadHostId,
@@ -691,9 +699,9 @@ internal fun resolveLiveNotificationActions(state: LiveUpdateState): LiveNotific
                 optionId = "",
                 allowOnceEnabled = false,
                 openActionEnabled = true,
+                openOverviewEnabled = state.waitingRequestCount > 1,
             )
-        state.waitingRequestCount == 1 &&
-            state.leadAllowOnce != null &&
+        state.leadAllowOnce != null &&
             !state.leadHostId.isNullOrBlank() &&
             !state.leadSessionId.isNullOrBlank() -> LiveNotificationActionsSpec.Approval(
                 hostId = state.leadHostId,
@@ -701,7 +709,8 @@ internal fun resolveLiveNotificationActions(state: LiveUpdateState): LiveNotific
                 requestId = state.leadAllowOnce.requestId,
                 optionId = state.leadAllowOnce.optionId,
                 allowOnceEnabled = !state.requireBiometricForAllow,
-                openActionEnabled = false,
+                openActionEnabled = state.requireBiometricForAllow,
+                openOverviewEnabled = state.waitingRequestCount > 1,
             )
         state.waitingRequestCount > 1 -> LiveNotificationActionsSpec.OpenOverview
         else -> LiveNotificationActionsSpec.None

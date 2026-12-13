@@ -134,7 +134,7 @@ fun GenUiNodeList(
     modifier: Modifier = Modifier,
 ) {
     val visible = remember(nodes, ctx.state) {
-        nodes.filter { evalGenUiCondition(it.visibleWhen, ctx.state) && it !is GenUiNode.Unknown }
+        nodes.filter { evalGenUiCondition(it.visibleWhen, ctx.state) }
     }
     if (visible.isEmpty()) return
     Column(
@@ -181,7 +181,40 @@ fun GenUiNodeView(
         is GenUiNode.CheckboxGroup -> CheckboxGroupNodeView(node, ctx)
         is GenUiNode.DatePicker -> DatePickerNodeView(node, ctx)
         is GenUiNode.Button -> GenUiButtonView(node, ctx)
-        is GenUiNode.Unknown -> Unit
+        is GenUiNode.Unknown -> GenUiUnknownNodeCard(node)
+    }
+}
+
+/** Quiet fallback card rendered for unknown GenUI block types so sibling nodes continue to render (`g4-thread`). */
+@Composable
+private fun GenUiUnknownNodeCard(node: GenUiNode.Unknown) {
+    val colors = Palette.colors
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.subtle)
+            .border(1.dp, colors.lineStrong, shape)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        KettuIconView(icon = KettuIcon.Shapes, size = 15.dp, tint = colors.ink3)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = KettuStrings.tf("Unsupported block (%@)", node.rawType.ifBlank { "unknown" }),
+                style = KettuType.facts.copy(fontWeight = FontWeight.Medium),
+                color = colors.ink2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = KettuStrings.t("This version of Kettu doesn’t support this block yet."),
+                style = KettuType.tag,
+                color = colors.ink3,
+            )
+        }
     }
 }
 
@@ -251,7 +284,7 @@ private fun StackNodeView(node: GenUiNode.Stack, ctx: GenUiRenderContext) {
         GenUiNode.StackGap.LG -> 16.dp
     }
     val visible = remember(node.children, ctx.state) {
-        node.children.filter { evalGenUiCondition(it.visibleWhen, ctx.state) && it !is GenUiNode.Unknown }
+        node.children.filter { evalGenUiCondition(it.visibleWhen, ctx.state) }
     }
     if (visible.isEmpty()) return
 
@@ -291,7 +324,7 @@ private fun StackNodeView(node: GenUiNode.Stack, ctx: GenUiRenderContext) {
 @Composable
 private fun GridNodeView(node: GenUiNode.Grid, ctx: GenUiRenderContext) {
     val visible = remember(node.children, ctx.state) {
-        node.children.filter { evalGenUiCondition(it.visibleWhen, ctx.state) && it !is GenUiNode.Unknown }
+        node.children.filter { evalGenUiCondition(it.visibleWhen, ctx.state) }
     }
     if (visible.isEmpty()) return
 

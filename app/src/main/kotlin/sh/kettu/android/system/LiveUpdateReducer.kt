@@ -673,15 +673,14 @@ class LiveUpdateReducer {
             val canFetchDigest = !leadRedacted && lead.hostOnline
             val leadApprovalIsDestructive = phase == LiveUpdatePhase.WAITING &&
                 !leadRedacted &&
-                waitingRequests == 1 &&
                 lead.pendingApproval?.isDestructive == true
-            val leadDenyRequestId = if (phase == LiveUpdatePhase.WAITING && !leadRedacted && waitingRequests == 1) {
+            val leadDenyRequestId = if (phase == LiveUpdatePhase.WAITING && !leadRedacted) {
                 lead.pendingApproval?.denyRequestId ?: lead.pendingApproval?.allowOnce?.requestId
             } else {
                 null
             }
             // Destructive permissions never offer Allow once from Live Updates.
-            val leadAllowOnce = if (phase == LiveUpdatePhase.WAITING && !leadRedacted && waitingRequests == 1 && !leadApprovalIsDestructive) {
+            val leadAllowOnce = if (phase == LiveUpdatePhase.WAITING && !leadRedacted && !leadApprovalIsDestructive) {
                 lead.pendingApproval?.allowOnce
             } else {
                 null

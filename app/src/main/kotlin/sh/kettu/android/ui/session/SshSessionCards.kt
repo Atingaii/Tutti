@@ -1767,7 +1767,7 @@ private fun SshAccessLevelTag(level: SshAccessLevel) {
 private fun SshProdBadge() {
     val colors = Palette.colors
     SshMiniBadge(
-        text = "PROD",
+        text = KettuStrings.t("PROD"),
         fg = colors.dangerStrong,
         bg = colors.dangerTint,
         border = colors.dangerBorder,
@@ -2012,7 +2012,7 @@ private fun SshCommandCodeBlock(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = "cwd",
+                    text = KettuStrings.t("cwd"),
                     style = KettuType.tag.copy(fontFamily = KettuMonoFont, fontWeight = FontWeight.Medium),
                     color = colors.ink3,
                 )
@@ -2083,7 +2083,7 @@ private fun SshTargetChipList(
                     }
                     if (showEndpoint && !target.jumpAlias.isNullOrBlank()) {
                         Text(
-                            text = "via ${target.jumpAlias}",
+                            text = KettuStrings.tf("via %@", target.jumpAlias!!),
                             style = KettuType.tag.copy(fontFamily = KettuMonoFont),
                             color = colors.ink3,
                             maxLines = 1,
@@ -2091,7 +2091,7 @@ private fun SshTargetChipList(
                     }
                     if (isProd) {
                         Text(
-                            text = "PROD",
+                            text = KettuStrings.t("PROD"),
                             style = KettuType.tag.copy(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,

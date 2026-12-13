@@ -194,7 +194,7 @@ fun BotSpaceView(
                         KettuIconView(icon = KettuIcon.FolderOpen, size = 20.dp, tint = colors.control)
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = current?.displayPath?.takeIf { it.isNotBlank() } ?: KettuStrings.t("Bot space"),
+                                text = current?.displayPath?.takeIf { it.isNotBlank() } ?: KettuStrings.tf("%@’s files", bot.name),
                                 style = KettuType.code.copy(fontSize = 12.5.sp),
                                 color = colors.ink,
                                 maxLines = 2,
@@ -277,7 +277,7 @@ fun BotSpaceView(
             item(key = "space_empty") {
                 BotDetailEmptyStage(
                     icon = KettuIcon.Folder,
-                    title = KettuStrings.t("Space is empty"),
+                    title = KettuStrings.t("No files yet"),
                     subtitle = KettuStrings.tf(
                         "Files %@ writes or reference documents you upload for it appear here.",
                         bot.name,

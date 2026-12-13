@@ -48,6 +48,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.SessionPanelKind
@@ -90,51 +93,99 @@ import sh.kettu.kit.model.limitHomeTreeRows
 internal fun orderedHomeTreeNodes(item: HomeProject): List<HomeNode> = item.orderedTreeNodes
 
 /**
- * 将一组展开树项目拆平输出到外层 [LazyColumn]，使项目头、单条子会话与底部脚标各自成为独立可复用槽位，
- * 避免整棵展开项目滚入视口时在单帧内同步构建全部子行，同时保持原有 `2.dp` 区块底距与 `animateItem` 平滑过渡。
+ * Flattens expandable-tree projects into independent [LazyColumn] slots with in-place hold-and-drag
+ * project reordering (pinned among pinned, unpinned among unpinned, `No project` fixed first).
  */
 internal fun LazyListScope.homeTreeProjectItems(
+    app: AppModel,
     items: List<HomeProject>,
     treeExpandedMap: Map<String, Boolean>,
     foldKeyOf: (HomeProject) -> String,
     showHostPill: Boolean,
     nowMs: Long,
+    dragScopePrefix: String,
+    allowDragReorder: Boolean,
+    allowOfflineDrag: Boolean,
+    reorderState: VerticalDragReorderState,
+    onCommitReorder: (isPinnedBucket: Boolean, fromIndex: Int, toIndex: Int, initialIds: List<String>, finalIds: List<String>) -> Unit,
     openedSwipeKey: String?,
     onOpenedSwipeKeyChange: (String?) -> Unit,
     onToggleExpand: (HomeProject, Boolean) -> Unit,
     onOpenProject: (HomeProject) -> Unit,
     onNewSession: (HomeProject) -> Unit,
     onMarkAllRead: (HomeProject) -> Unit,
+    onPinProjectToggle: (HomeProject) -> Unit,
+    onChangeProjectSessionSort: (HomeProject, SessionSort) -> Unit,
+    onEditProject: (HomeProject) -> Unit,
+    onWorktreeSettings: (HomeProject) -> Unit,
+    onImportSessions: (HomeProject) -> Unit,
+    onShowArchived: (HomeProject) -> Unit,
     onOpenPanel: (HomeProject, SessionPanelKind) -> Unit,
-    onCustomizeIcon: (HomeProject) -> Unit,
+    onOpenTerminal: (HomeProject) -> Unit,
+    onArchiveProject: (HomeProject) -> Unit,
     onRemoveProject: (HomeProject) -> Unit,
+    onNavigate: (AppRoute) -> Unit,
     onOpenSession: (HomeProject, String) -> Unit,
     onOpenTask: (HomeProject, String) -> Unit,
     onPinSession: (HomeProject, SessionSummary) -> Unit,
     onMarkSessionReadToggle: (HomeProject, SessionSummary) -> Unit,
     onRenameSession: (HomeProject, SessionSummary) -> Unit,
-    onArchiveSession: (HomeProject, SessionSummary) -> Unit,
+    onArchiveSessionAll: (HomeProject, SessionSummary) -> Unit,
+    onArchiveSessionOnly: (HomeProject, SessionSummary) -> Unit,
     onDeleteSession: (HomeProject, SessionSummary) -> Unit,
     onPinTask: (HomeProject, TaskSummary) -> Unit,
     onArchiveTask: (HomeProject, TaskSummary) -> Unit,
     onDeleteTask: (HomeProject, TaskSummary) -> Unit,
 ) {
-    for (item in items) {
+    val noProjects = items.filter { it.project == null }
+    val pinnedBase = items.filter { it.project != null && it.isPinned }
+    val unpinnedBase = items.filter { it.project != null && !it.isPinned }
+
+    val pinnedGroupKey = "${dragScopePrefix}:pin"
+    val unpinnedGroupKey = "${dragScopePrefix}:unpin"
+    val orderedPinned = reorderState.orderedForGroup(pinnedGroupKey, pinnedBase) { "tree_hdr_${it.id}" }
+    val orderedUnpinned = reorderState.orderedForGroup(unpinnedGroupKey, unpinnedBase) { "tree_hdr_${it.id}" }
+    val pinnedKeys = orderedPinned.map { "tree_hdr_${it.id}" }
+    val unpinnedKeys = orderedUnpinned.map { "tree_hdr_${it.id}" }
+    val combined = noProjects + orderedPinned + orderedUnpinned
+
+    for (item in combined) {
         val projectFoldKey = foldKeyOf(item)
         val expanded = treeExpandedMap[projectFoldKey] == true
         val orderedNodes = item.orderedTreeNodes
         val hasSessions = orderedNodes.isNotEmpty()
-        val isShowingChildren = expanded && hasSessions
+        val isShowingChildren = expanded && hasSessions && reorderState.draggingItemKey == null
         val visual = item.hostState.effectiveLinkVisual(nowMs)
         val online = visual == HostLinkVisual.Online
         val offline = visual == HostLinkVisual.Offline
+        val headerKey = "tree_hdr_${item.id}"
+        val bucketKey = if (item.isPinned) pinnedGroupKey else unpinnedGroupKey
+        val bucketKeys = if (item.isPinned) pinnedKeys else unpinnedKeys
+        val canDragRow = allowDragReorder &&
+            item.project != null &&
+            bucketKeys.size > 1 &&
+            (allowOfflineDrag || (online && item.project.canMove))
 
         item(
-            key = "tree_hdr_${item.id}",
+            key = headerKey,
             contentType = "home_tree_project_header",
         ) {
             HomeTreeProjectRow(
                 item = item,
+                itemKey = headerKey,
+                groupKey = bucketKey,
+                groupItemKeys = bucketKeys,
+                dragEnabled = canDragRow,
+                reorderState = reorderState,
+                onCommitReorder = { fromIdx, toIdx, initialKeys, finalKeys ->
+                    onCommitReorder(
+                        item.isPinned,
+                        fromIdx,
+                        toIdx,
+                        initialKeys.map { it.removePrefix("tree_hdr_") },
+                        finalKeys.map { it.removePrefix("tree_hdr_") },
+                    )
+                },
                 hasSessions = hasSessions,
                 expanded = isShowingChildren,
                 showHostPill = showHostPill,
@@ -146,10 +197,19 @@ internal fun LazyListScope.homeTreeProjectItems(
                 onOpenProject = { onOpenProject(item) },
                 onNewSession = { onNewSession(item) },
                 onMarkAllRead = { onMarkAllRead(item) },
+                onPinProjectToggle = { onPinProjectToggle(item) },
+                onChangeProjectSessionSort = { sort -> onChangeProjectSessionSort(item, sort) },
+                onEditProject = { onEditProject(item) },
+                onWorktreeSettings = { onWorktreeSettings(item) },
+                onImportSessions = { onImportSessions(item) },
+                onShowArchived = { onShowArchived(item) },
                 onOpenPanel = { kind -> onOpenPanel(item, kind) },
-                onCustomizeIcon = { onCustomizeIcon(item) },
+                onOpenTerminal = { onOpenTerminal(item) },
+                onArchiveProject = { onArchiveProject(item) },
                 onRemoveProject = { onRemoveProject(item) },
-                modifier = if (isShowingChildren) Modifier else Modifier.padding(bottom = 2.dp),
+                modifier = Modifier
+                    .zIndex(if (reorderState.draggingItemKey == headerKey) 10f else 0f)
+                    .then(if (isShowingChildren) Modifier else Modifier.padding(bottom = 2.dp)),
             )
         }
 
@@ -161,18 +221,21 @@ internal fun LazyListScope.homeTreeProjectItems(
                 contentType = { node -> if (node.isTask) "home_tree_task_row" else "home_tree_session_row" },
             ) { node ->
                 HomeTreeSessionRow(
+                    app = app,
                     node = node,
                     online = online,
                     offline = offline,
                     nowMs = nowMs,
                     openedSwipeKey = openedSwipeKey,
                     onOpenedSwipeKeyChange = onOpenedSwipeKeyChange,
+                    onNavigate = onNavigate,
                     onOpenSession = { sid -> onOpenSession(item, sid) },
                     onOpenTask = { tid -> onOpenTask(item, tid) },
                     onPinSession = { s -> onPinSession(item, s) },
                     onMarkSessionReadToggle = { s -> onMarkSessionReadToggle(item, s) },
                     onRenameSession = { s -> onRenameSession(item, s) },
-                    onArchiveSession = { s -> onArchiveSession(item, s) },
+                    onArchiveSessionAll = { s -> onArchiveSessionAll(item, s) },
+                    onArchiveSessionOnly = { s -> onArchiveSessionOnly(item, s) },
                     onDeleteSession = { s -> onDeleteSession(item, s) },
                     onPinTask = { t -> onPinTask(item, t) },
                     onArchiveTask = { t -> onArchiveTask(item, t) },
@@ -201,108 +264,6 @@ internal fun LazyListScope.homeTreeProjectItems(
 }
 
 /**
- * 展开树单个项目块：紧凑单行项目头 + 平滑展开的子会话行（最多 5 条 + waiting/running 保活）+ B2 底部内联脚标行。
- */
-@Composable
-internal fun HomeTreeProjectBlock(
-    item: HomeProject,
-    expanded: Boolean,
-    showHostPill: Boolean,
-    nowMs: Long,
-    openedSwipeKey: String?,
-    onOpenedSwipeKeyChange: (String?) -> Unit,
-    onToggleExpand: () -> Unit,
-    onOpenProject: () -> Unit,
-    onNewSession: () -> Unit,
-    onMarkAllRead: () -> Unit,
-    onOpenPanel: (SessionPanelKind) -> Unit,
-    onCustomizeIcon: () -> Unit,
-    onRemoveProject: () -> Unit,
-    onOpenSession: (String) -> Unit,
-    onOpenTask: (String) -> Unit,
-    onPinSession: (SessionSummary) -> Unit,
-    onMarkSessionReadToggle: (SessionSummary) -> Unit,
-    onRenameSession: (SessionSummary) -> Unit,
-    onArchiveSession: (SessionSummary) -> Unit,
-    onDeleteSession: (SessionSummary) -> Unit,
-    onPinTask: (TaskSummary) -> Unit,
-    onArchiveTask: (TaskSummary) -> Unit,
-    onDeleteTask: (TaskSummary) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val orderedNodes = item.orderedTreeNodes
-    val visibleNodes = item.visibleTreeNodes
-    val hasSessions = orderedNodes.isNotEmpty()
-    val visual = item.hostState.effectiveLinkVisual(nowMs)
-    val online = visual == HostLinkVisual.Online
-    val offline = visual == HostLinkVisual.Offline
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(bottom = 2.dp),
-    ) {
-        HomeTreeProjectRow(
-            item = item,
-            hasSessions = hasSessions,
-            expanded = expanded && hasSessions,
-            showHostPill = showHostPill,
-            online = online,
-            offline = offline,
-            openedSwipeKey = openedSwipeKey,
-            onOpenedSwipeKeyChange = onOpenedSwipeKeyChange,
-            onToggleExpand = onToggleExpand,
-            onOpenProject = onOpenProject,
-            onNewSession = onNewSession,
-            onMarkAllRead = onMarkAllRead,
-            onOpenPanel = onOpenPanel,
-            onCustomizeIcon = onCustomizeIcon,
-            onRemoveProject = onRemoveProject,
-        )
-
-        AnimatedVisibility(
-            visible = expanded && hasSessions,
-            enter = expandVertically(animationSpec = tween(durationMillis = 180)) +
-                fadeIn(animationSpec = tween(durationMillis = 150)),
-            exit = shrinkVertically(animationSpec = tween(durationMillis = 160)) +
-                fadeOut(animationSpec = tween(durationMillis = 120)),
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                visibleNodes.forEach { node ->
-                    HomeTreeSessionRow(
-                        node = node,
-                        online = online,
-                        offline = offline,
-                        nowMs = nowMs,
-                        openedSwipeKey = openedSwipeKey,
-                        onOpenedSwipeKeyChange = onOpenedSwipeKeyChange,
-                        onOpenSession = onOpenSession,
-                        onOpenTask = onOpenTask,
-                        onPinSession = onPinSession,
-                        onMarkSessionReadToggle = onMarkSessionReadToggle,
-                        onRenameSession = onRenameSession,
-                        onArchiveSession = onArchiveSession,
-                        onDeleteSession = onDeleteSession,
-                        onPinTask = onPinTask,
-                        onArchiveTask = onArchiveTask,
-                        onDeleteTask = onDeleteTask,
-                    )
-                }
-
-                // B2 展开区底部内联脚标行（非空项目展开后必显）：左侧 New session，右侧 All N › 或 Open project ›
-                HomeTreeProjectFooterRow(
-                    totalCount = orderedNodes.size,
-                    canNewSession = online && item.project?.missing != true,
-                    offline = offline,
-                    onNewSession = onNewSession,
-                    onOpenProject = onOpenProject,
-                )
-            }
-        }
-    }
-}
-
-/**
  * 展开树单行项目头（minHeight 42.dp，水平 padding 20.dp，无白底瓷砖框）：
  * - 非空项目点击切换折叠态；展开态分组/单机行尾彻底留白，折叠态显示状态聚合，平铺态附带轻量机器胶囊；
  * - 空项目不画箭头、行尾淡灰显示 `Empty`，点击直接进入 `ProjectPage`；
@@ -312,6 +273,12 @@ internal fun HomeTreeProjectBlock(
 @Composable
 internal fun HomeTreeProjectRow(
     item: HomeProject,
+    itemKey: String,
+    groupKey: String,
+    groupItemKeys: List<String>,
+    dragEnabled: Boolean,
+    reorderState: VerticalDragReorderState,
+    onCommitReorder: (fromIndex: Int, toIndex: Int, initial: List<String>, final: List<String>) -> Unit,
     hasSessions: Boolean,
     expanded: Boolean,
     showHostPill: Boolean,
@@ -323,13 +290,19 @@ internal fun HomeTreeProjectRow(
     onOpenProject: () -> Unit,
     onNewSession: () -> Unit,
     onMarkAllRead: () -> Unit,
+    onPinProjectToggle: () -> Unit,
+    onChangeProjectSessionSort: (SessionSort) -> Unit,
+    onEditProject: () -> Unit,
+    onWorktreeSettings: () -> Unit,
+    onImportSessions: () -> Unit,
+    onShowArchived: () -> Unit,
     onOpenPanel: (SessionPanelKind) -> Unit,
-    onCustomizeIcon: () -> Unit,
+    onOpenTerminal: () -> Unit,
+    onArchiveProject: () -> Unit,
     onRemoveProject: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = Palette.colors
-    val haptic = LocalHapticFeedback.current
     val kettuHaptics = rememberKettuHaptics()
     var contextMenuOpen by remember(item.id) { mutableStateOf(false) }
     var contextMenuEverOpened by remember(item.id) { mutableStateOf(false) }
@@ -372,29 +345,47 @@ internal fun HomeTreeProjectRow(
         idleBackground = colors.app,
         modifier = modifier,
     ) { isRevealed, close ->
-        Box(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .inPlaceHoldDragProject(
+                    itemKey = itemKey,
+                    groupKey = groupKey,
+                    groupItemKeys = groupItemKeys,
+                    dragEnabled = dragEnabled,
+                    reorderState = reorderState,
+                    onTap = {
+                        if (isRevealed || openedSwipeKey != null) {
+                            close()
+                            onOpenedSwipeKeyChange(null)
+                        } else if (!hasSessions) {
+                            onOpenProject()
+                        } else {
+                            kettuHaptics.segmentTick()
+                            onToggleExpand()
+                        }
+                    },
+                    onLongPressMenu = {
+                        contextMenuEverOpened = true
+                        contextMenuOpen = true
+                    },
+                    onCommit = onCommitReorder,
+                    onAccessibilityStep = { delta ->
+                        val cur = groupItemKeys.indexOf(itemKey)
+                        val target = cur + delta
+                        if (cur >= 0 && target in groupItemKeys.indices) {
+                            val next = groupItemKeys.toMutableList()
+                            val moved = next.removeAt(cur)
+                            next.add(target, moved)
+                            onCommitReorder(cur, target, groupItemKeys, next)
+                        }
+                    },
+                ),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 42.dp)
-                    .combinedClickable(
-                        onClick = {
-                            if (isRevealed || openedSwipeKey != null) {
-                                close()
-                                onOpenedSwipeKeyChange(null)
-                            } else if (!hasSessions) {
-                                onOpenProject()
-                            } else {
-                                kettuHaptics.segmentTick()
-                                onToggleExpand()
-                            }
-                        },
-                        onLongClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            contextMenuEverOpened = true
-                            contextMenuOpen = true
-                        },
-                    )
                     .alpha(if (offline) 0.5f else 1f)
                     .padding(horizontal = 20.dp)
                     .semantics(mergeDescendants = true) {
@@ -405,7 +396,6 @@ internal fun HomeTreeProjectRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // 左侧：20.dp 真实项目图标（去掉白底瓷砖框）
                 Box(
                     modifier = Modifier.size(20.dp),
                     contentAlignment = Alignment.Center,
@@ -421,7 +411,6 @@ internal fun HomeTreeProjectRow(
                     }
                 }
 
-                // 中间：项目名（16.sp Medium，折叠且有未读时 SemiBold）+ 非空项目紧跟轻量折叠箭头
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
@@ -442,6 +431,9 @@ internal fun HomeTreeProjectRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (item.isPinned) {
+                        KettuIconView(icon = KettuIcon.Pin, size = 11.dp, tint = colors.faint)
+                    }
                     if (hasSessions) {
                         KettuIconView(
                             icon = KettuIcon.ChevronDown,
@@ -452,10 +444,6 @@ internal fun HomeTreeProjectRow(
                     }
                 }
 
-                // 行尾（B2 极致纯净）：
-                // - 空项目：淡灰显示 Empty（平铺态后接机器胶囊）；
-                // - 展开态：分组/单机彻底留白（0 按钮），平铺态仅显示机器胶囊；
-                // - 折叠态：优先待审批橙点+数 / 运行中九点+数 / 未读蓝点+总数 / 淡灰总数（平铺态后接机器胶囊）。
                 val hasTrailing = !hasSessions || !expanded || showHostPill
                 if (hasTrailing) {
                     Row(
@@ -484,138 +472,27 @@ internal fun HomeTreeProjectRow(
                 }
             }
 
-            // 长按项目行原生菜单（懒挂载，未长按前零 DropdownMenu 节点开销）
             if (contextMenuEverOpened || contextMenuOpen) {
-                DropdownMenu(
+                HomeProjectContextMenu(
+                    item = item,
                     expanded = contextMenuOpen,
-                    onDismissRequest = { contextMenuOpen = false },
-                ) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = KettuStrings.t("Open project"),
-                            style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                            color = colors.ink,
-                        )
-                    },
-                    leadingIcon = { KettuIconView(icon = KettuIcon.FolderOpen, size = 16.dp, tint = colors.ink) },
-                    onClick = {
-                        contextMenuOpen = false
-                        onOpenProject()
-                    },
+                    showOpenProject = true,
+                    online = online,
+                    onDismiss = { contextMenuOpen = false },
+                    onOpenProject = onOpenProject,
+                    onNewSession = onNewSession,
+                    onMarkAllRead = onMarkAllRead,
+                    onPinToggle = onPinProjectToggle,
+                    onChangeSessionSort = onChangeProjectSessionSort,
+                    onEditProject = onEditProject,
+                    onWorktreeSettings = onWorktreeSettings,
+                    onImportSessions = onImportSessions,
+                    onShowArchived = onShowArchived,
+                    onOpenPanel = onOpenPanel,
+                    onOpenTerminal = onOpenTerminal,
+                    onArchiveProject = onArchiveProject,
+                    onRemoveProject = onRemoveProject,
                 )
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = KettuStrings.t("New session"),
-                            style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                            color = colors.ink,
-                        )
-                    },
-                    leadingIcon = { KettuIconView(icon = KettuIcon.NewSession, size = 16.dp, tint = colors.ink) },
-                    enabled = online && item.project?.missing != true,
-                    onClick = {
-                        contextMenuOpen = false
-                        onNewSession()
-                    },
-                )
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = KettuStrings.t("Mark all as read"),
-                            style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                            color = colors.ink,
-                        )
-                    },
-                    leadingIcon = { KettuIconView(icon = KettuIcon.CheckDouble, size = 16.dp, tint = colors.ink) },
-                    enabled = item.hasUnread,
-                    onClick = {
-                        contextMenuOpen = false
-                        onMarkAllRead()
-                    },
-                )
-                if (item.project != null) {
-                    HorizontalDivider(thickness = 0.5.dp, color = colors.line)
-                    if (item.panelSession != null) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = KettuStrings.t("Files"),
-                                    style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                                    color = colors.ink,
-                                )
-                            },
-                            leadingIcon = { KettuIconView(icon = KettuIcon.Folder, size = 16.dp, tint = colors.ink) },
-                            enabled = online,
-                            onClick = {
-                                contextMenuOpen = false
-                                onOpenPanel(SessionPanelKind.Files)
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = KettuStrings.t("Changes"),
-                                    style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                                    color = colors.ink,
-                                )
-                            },
-                            leadingIcon = { KettuIconView(icon = KettuIcon.Branch, size = 16.dp, tint = colors.ink) },
-                            enabled = online,
-                            onClick = {
-                                contextMenuOpen = false
-                                onOpenPanel(SessionPanelKind.Changes)
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = KettuStrings.t("Artifacts"),
-                                    style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                                    color = colors.ink,
-                                )
-                            },
-                            leadingIcon = { KettuIconView(icon = KettuIcon.Artifacts, size = 16.dp, tint = colors.ink) },
-                            enabled = online,
-                            onClick = {
-                                contextMenuOpen = false
-                                onOpenPanel(SessionPanelKind.Artifacts)
-                            },
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = KettuStrings.t("Customize icon…"),
-                                style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                                color = colors.ink,
-                            )
-                        },
-                        leadingIcon = { KettuIconView(icon = KettuIcon.Paint, size = 16.dp, tint = colors.ink) },
-                        enabled = online,
-                        onClick = {
-                            contextMenuOpen = false
-                            onCustomizeIcon()
-                        },
-                    )
-                    HorizontalDivider(thickness = 0.5.dp, color = colors.line)
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = KettuStrings.t("Remove project…"),
-                                style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                                color = colors.danger,
-                            )
-                        },
-                        leadingIcon = { KettuIconView(icon = KettuIcon.Trash, size = 16.dp, tint = colors.danger) },
-                        enabled = online,
-                        onClick = {
-                            contextMenuOpen = false
-                            onRemoveProject()
-                        },
-                    )
-                }
-            }
             }
         }
     }
@@ -743,18 +620,21 @@ private fun HomeTreeHostPill(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun HomeTreeSessionRow(
+    app: AppModel,
     node: HomeNode,
     online: Boolean,
     offline: Boolean,
     nowMs: Long,
     openedSwipeKey: String?,
     onOpenedSwipeKeyChange: (String?) -> Unit,
+    onNavigate: (AppRoute) -> Unit,
     onOpenSession: (String) -> Unit,
     onOpenTask: (String) -> Unit,
     onPinSession: (SessionSummary) -> Unit,
     onMarkSessionReadToggle: (SessionSummary) -> Unit,
     onRenameSession: (SessionSummary) -> Unit,
-    onArchiveSession: (SessionSummary) -> Unit,
+    onArchiveSessionAll: (SessionSummary) -> Unit,
+    onArchiveSessionOnly: (SessionSummary) -> Unit,
     onDeleteSession: (SessionSummary) -> Unit,
     onPinTask: (TaskSummary) -> Unit,
     onArchiveTask: (TaskSummary) -> Unit,
@@ -767,6 +647,8 @@ internal fun HomeTreeSessionRow(
     val task = node.task
     var menuOpen by remember(node.id) { mutableStateOf(false) }
     var menuEverOpened by remember(node.id) { mutableStateOf(false) }
+    val isWorktree = session?.worktree?.isLive == true
+    val isMuted = session != null && session.id in node.host.cachedNotificationChoices.muted
 
     val dustKey = when {
         session != null -> DustKey.session(node.host.id, session.id)
@@ -776,7 +658,7 @@ internal fun HomeTreeSessionRow(
 
     val latestOnPinSession by rememberUpdatedState(onPinSession)
     val latestOnMarkSessionReadToggle by rememberUpdatedState(onMarkSessionReadToggle)
-    val latestOnArchiveSession by rememberUpdatedState(onArchiveSession)
+    val latestOnArchiveSessionAll by rememberUpdatedState(onArchiveSessionAll)
     val latestOnDeleteSession by rememberUpdatedState(onDeleteSession)
     val latestOnPinTask by rememberUpdatedState(onPinTask)
     val latestOnArchiveTask by rememberUpdatedState(onArchiveTask)
@@ -831,7 +713,7 @@ internal fun HomeTreeSessionRow(
                 label = archiveLabel,
                 backgroundColor = colors.info,
                 onClick = {
-                    if (session != null) latestOnArchiveSession(session)
+                    if (session != null) latestOnArchiveSessionAll(session)
                     else if (task != null) latestOnArchiveTask(task)
                 },
             ),
@@ -900,24 +782,36 @@ internal fun HomeTreeSessionRow(
                     }
                 }
 
-                // 单行标题（15.sp，未读加粗）
-                Text(
-                    text = node.title,
-                    style = KettuType.rowTitle.copy(
-                        fontSize = 15.sp,
-                        fontWeight = if (node.isUnread) FontWeight.SemiBold else FontWeight.Normal,
-                    ),
-                    color = colors.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                // Title + worktree mark
+                Row(
                     modifier = Modifier.weight(1f),
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = node.title,
+                        style = KettuType.rowTitle.copy(
+                            fontSize = 15.sp,
+                            fontWeight = if (node.isUnread) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        color = colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isWorktree) {
+                        KettuIconView(icon = KettuIcon.GitFork, size = 12.dp, tint = colors.faint)
+                    }
+                }
 
-                // 行尾紧凑状态
+                // Trailing status: muted + pin + sub-session count + live status
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    if (isMuted) {
+                        KettuIconView(icon = KettuIcon.BellOff, size = 12.dp, tint = colors.faint)
+                    }
                     if (node.pinnedAt != null) {
                         KettuIconView(icon = KettuIcon.Pin, size = 11.dp, tint = colors.faint)
                     }
@@ -956,146 +850,79 @@ internal fun HomeTreeSessionRow(
                 }
             }
 
-            // 长按原生会话/任务操作菜单（懒挂载，未长按前零 DropdownMenu 节点开销）
             if (menuEverOpened || menuOpen) {
                 DropdownMenu(
                     expanded = menuOpen,
                     onDismissRequest = { menuOpen = false },
                 ) {
-                if (session != null) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = if (session.isPinned) KettuStrings.t("Unpin") else KettuStrings.t("Pin"),
-                                style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                                color = colors.ink,
-                            )
-                        },
-                        leadingIcon = {
-                            KettuIconView(
-                                icon = if (session.isPinned) KettuIcon.Unpin else KettuIcon.Pin,
-                                size = 16.dp,
-                                tint = colors.ink,
-                            )
-                        },
-                        onClick = {
-                            menuOpen = false
-                            onPinSession(session)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = KettuStrings.t("Rename…"),
-                                style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                                color = colors.ink,
-                            )
-                        },
-                        leadingIcon = { KettuIconView(icon = KettuIcon.Edit, size = 16.dp, tint = colors.ink) },
-                        onClick = {
-                            menuOpen = false
-                            onRenameSession(session)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = if (session.isUnread) {
-                                    KettuStrings.t("Mark as read")
-                                } else {
-                                    KettuStrings.t("Mark as unread")
-                                },
-                                style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                                color = colors.ink,
-                            )
-                        },
-                        leadingIcon = { KettuIconView(icon = KettuIcon.CheckDouble, size = 16.dp, tint = colors.ink) },
-                        onClick = {
-                            menuOpen = false
-                            onMarkSessionReadToggle(session)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = KettuStrings.t("Archive"),
-                                style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                                color = colors.ink,
-                            )
-                        },
-                        leadingIcon = { KettuIconView(icon = KettuIcon.Archive, size = 16.dp, tint = colors.ink) },
-                        onClick = {
-                            menuOpen = false
-                            onArchiveSession(session)
-                        },
-                    )
-                    HorizontalDivider(thickness = 0.5.dp, color = colors.line)
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = KettuStrings.t("Delete…"),
-                                style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                                color = colors.danger,
-                            )
-                        },
-                        leadingIcon = { KettuIconView(icon = KettuIcon.Trash, size = 16.dp, tint = colors.danger) },
-                        onClick = {
-                            menuOpen = false
-                            onDeleteSession(session)
-                        },
-                    )
-                } else if (task != null) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = if (task.pinnedAt != null) KettuStrings.t("Unpin") else KettuStrings.t("Pin"),
-                                style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                                color = colors.ink,
-                            )
-                        },
-                        leadingIcon = {
-                            KettuIconView(
-                                icon = if (task.pinnedAt != null) KettuIcon.Unpin else KettuIcon.Pin,
-                                size = 16.dp,
-                                tint = colors.ink,
-                            )
-                        },
-                        onClick = {
-                            menuOpen = false
-                            onPinTask(task)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = KettuStrings.t("Archive"),
-                                style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                                color = colors.ink,
-                            )
-                        },
-                        leadingIcon = { KettuIconView(icon = KettuIcon.Archive, size = 16.dp, tint = colors.ink) },
-                        onClick = {
-                            menuOpen = false
-                            onArchiveTask(task)
-                        },
-                    )
-                    HorizontalDivider(thickness = 0.5.dp, color = colors.line)
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = KettuStrings.t("Delete…"),
-                                style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                                color = colors.danger,
-                            )
-                        },
-                        leadingIcon = { KettuIconView(icon = KettuIcon.Trash, size = 16.dp, tint = colors.danger) },
-                        onClick = {
-                            menuOpen = false
-                            onDeleteTask(task)
-                        },
-                    )
+                    if (session != null) {
+                        HomeSessionContextMenuItems(
+                            app = app,
+                            host = node.host,
+                            session = session,
+                            hasKids = node.children.isNotEmpty(),
+                            online = online,
+                            onDismiss = { menuOpen = false },
+                            onNavigate = onNavigate,
+                            onPinToggle = { onPinSession(session) },
+                            onMarkReadToggle = { onMarkSessionReadToggle(session) },
+                            onRename = { onRenameSession(session) },
+                            onArchiveAll = { onArchiveSessionAll(session) },
+                            onArchiveOnlyThis = { onArchiveSessionOnly(session) },
+                            onDelete = { onDeleteSession(session) },
+                        )
+                    } else if (task != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (task.pinnedAt != null) KettuStrings.t("Unpin") else KettuStrings.t("Pin"),
+                                    style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
+                                    color = colors.ink,
+                                )
+                            },
+                            leadingIcon = {
+                                KettuIconView(
+                                    icon = if (task.pinnedAt != null) KettuIcon.Unpin else KettuIcon.Pin,
+                                    size = 16.dp,
+                                    tint = colors.ink,
+                                )
+                            },
+                            onClick = {
+                                menuOpen = false
+                                onPinTask(task)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = KettuStrings.t("Archive"),
+                                    style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
+                                    color = colors.ink,
+                                )
+                            },
+                            leadingIcon = { KettuIconView(icon = KettuIcon.Archive, size = 16.dp, tint = colors.ink) },
+                            onClick = {
+                                menuOpen = false
+                                onArchiveTask(task)
+                            },
+                        )
+                        HorizontalDivider(thickness = 0.5.dp, color = colors.line)
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = KettuStrings.t("Delete…"),
+                                    style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
+                                    color = colors.danger,
+                                )
+                            },
+                            leadingIcon = { KettuIconView(icon = KettuIcon.Trash, size = 16.dp, tint = colors.danger) },
+                            onClick = {
+                                menuOpen = false
+                                onDeleteTask(task)
+                            },
+                        )
+                    }
                 }
-            }
             }
         }
     }

@@ -433,6 +433,8 @@ class HostCache {
             is HostEventMessage.McpCheckChanged,
             is HostEventMessage.McpToolsChanged,
             is HostEventMessage.MarketConnectionChanged,
+            is HostEventMessage.ProvidersChanged,
+            is HostEventMessage.AgentProvidersChanged,
             is HostEventMessage.Other,
             -> Unit
         }

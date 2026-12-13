@@ -1,4 +1,5 @@
 package cn.sparkon.tutti.ui.routines
+import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,7 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
@@ -40,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -98,8 +98,10 @@ import cn.sparkon.tutti.ui.common.LocalTopBarScrollReporter
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import cn.sparkon.tutti.ui.common.ProjectIconMark
 import cn.sparkon.tutti.ui.common.TypingDotsCapsule
+import cn.sparkon.tutti.ui.common.collectSliceAsState
 import cn.sparkon.tutti.ui.common.quantizedPingPongPhase
 import cn.sparkon.tutti.ui.common.remember30FpsTimeMsState
+import cn.sparkon.tutti.ui.common.rememberClosedBottomSafeClearanceDp
 import cn.sparkon.tutti.ui.common.rememberLazyListScrolledState
 import cn.sparkon.tutti.ui.common.collectSliceAsState
 import sh.kettu.kit.client.cancelRun
@@ -460,13 +462,15 @@ fun RoutinesTabScreen(
         reportTopBarScrolled?.invoke(activeScrolled)
     }
 
+    val headerBg = if (onBack != null) colors.app else Color.Transparent
     val headerBlock: @Composable () -> Unit = {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Top page header row
+            // Top page header row (transparent on tab root so background matches colors.desk seamlessly)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.app)
+                    .background(headerBg)
+                    .then(if (onBack != null) Modifier.topSafeInsetPadding() else Modifier)
                     .padding(
                         start = if (onBack != null) 8.dp else 16.dp,
                         end = 16.dp,
@@ -522,31 +526,38 @@ fun RoutinesTabScreen(
                     }
                 }
 
-                // Create button
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(if (anyOnline) colors.primaryBg else colors.subtle)
-                        .clickable(enabled = allHosts.isNotEmpty()) {
-                            onNavigate(AppRoute.NewRoutine(hostId = effectiveHostId))
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    KettuIconView(
-                        KettuIcon.Plus,
-                        size = 18.dp,
-                        tint = if (anyOnline) colors.primaryInk else colors.disabled,
-                    )
+                // Create button: only show inline when pushed as a secondary screen;
+                // when embedded as a primary tab, PhoneUnifiedTopBar already hosts the '+' action.
+                if (onBack != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(if (anyOnline) colors.primaryBg else colors.subtle)
+                            .clickable(enabled = allHosts.isNotEmpty()) {
+                                onNavigate(AppRoute.NewRoutine(hostId = effectiveHostId))
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        KettuIconView(
+                            KettuIcon.Plus,
+                            size = 18.dp,
+                            tint = if (anyOnline) colors.primaryInk else colors.disabled,
+                        )
+                    }
                 }
             }
-            HorizontalDivider(thickness = 0.5.dp, color = colors.line)
+            if (onBack != null) {
+                HorizontalDivider(thickness = 0.5.dp, color = colors.line)
+            }
 
-            if (hostIdFilter == null && allHosts.size > 1) {
+            // Host filter chips: only shown on standalone pushed routes; on the primary tab
+            // PhoneUnifiedTopBar's Computer Scope capsule already controls the active host filter.
+            if (onBack != null && hostIdFilter == null && allHosts.size > 1) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(colors.app)
+                        .background(headerBg)
                         .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -576,16 +587,14 @@ fun RoutinesTabScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.desk)
-            .then(if (onBack != null) Modifier.statusBarsPadding() else Modifier),
+            .background(colors.desk),
     ) {
         if (onBack != null || !showingList) {
-            if (topBarOverlayPad > 0.dp && !showingEmpty) {
+            if (onBack == null && topBarOverlayPad > 0.dp && !showingEmpty) {
                 Spacer(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(topBarOverlayPad)
-                        .background(colors.app),
+                        .height(topBarOverlayPad),
                 )
             }
             if (!showingEmpty || onBack != null) {
@@ -649,8 +658,7 @@ fun RoutinesTabScreen(
                             Spacer(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(topBarOverlayPad)
-                                    .background(colors.app),
+                                    .height(topBarOverlayPad),
                             )
                         }
                         headerBlock()
@@ -682,12 +690,19 @@ fun RoutinesTabScreen(
             }
 
             else -> {
+                val requestBarHeightDp by app.requests.state.collectSliceAsState { it.barHeightDp }
+                val closedBottomSafe = rememberClosedBottomSafeClearanceDp(minBottomWhenNoNavBar = 10.dp)
+                val bottomClearance = if (onBack == null) {
+                    86.dp + closedBottomSafe + requestBarHeightDp.dp + 12.dp
+                } else {
+                    28.dp + closedBottomSafe
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         top = if (onBack == null) topBarOverlayPad else 12.dp,
-                        bottom = 112.dp,
+                        bottom = bottomClearance,
                     ),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -977,28 +992,25 @@ fun RoutinesTabScreen(
         }
     }
 
-    // 删除确认弹窗
+    // Delete confirmation dialog matching desktop/iOS (run sessions are deleted with the routine)
     val delPair = deleteTarget
     if (delPair != null) {
         val (host, routine) = delPair
         val hostName by host.state.collectSliceAsState { it.name }
+        val deleteMessage = routineDeleteConfirmationMessage(routine.sessions, isZh)
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
             containerColor = colors.card,
             title = {
                 Text(
-                    text = tr(isZh, "Delete routine?", "删除定时任务？"),
+                    text = KettuStrings.tf("Delete %@?", routine.name.ifBlank { KettuStrings.t("Routine") }),
                     style = KettuType.navTitle,
                     color = colors.ink,
                 )
             },
             text = {
                 Text(
-                    text = tr(
-                        isZh,
-                        "\"${routine.name}\" will stop running and be removed from $hostName. Past sessions remain intact.",
-                        "「${routine.name}」将停止运行并从 $hostName 移除，历史已生成的会话不会被删除。",
-                    ),
+                    text = deleteMessage,
                     style = KettuType.facts,
                     color = colors.ink2,
                 )
@@ -1010,12 +1022,12 @@ fun RoutinesTabScreen(
                         confirmDelete(host, routine)
                     },
                 ) {
-                    Text(tr(isZh, "Delete", "删除"), color = colors.dangerStrong)
+                    Text(KettuStrings.t("Delete"), color = colors.dangerStrong)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deleteTarget = null }) {
-                    Text(tr(isZh, "Cancel", "取消"), color = colors.ink2)
+                    Text(KettuStrings.t("Cancel"), color = colors.ink2)
                 }
             },
         )
@@ -1567,25 +1579,117 @@ fun RoutineDetailScreen(
         formInitialized = true
     }
 
-    // 检查是否存在未保存修改
+    // Check whether local text fields have unsubmitted edits
     val currentRoutine = routine
-    val hasEdits = currentRoutine != null && formInitialized && (
+    val hasTextEdits = currentRoutine != null && formInitialized && (
         editName.trim() != currentRoutine.name ||
-            editPrompt.trim() != currentRoutine.prompt ||
-            editEnabled != currentRoutine.enabled ||
-            editSchedule != currentRoutine.schedule ||
-            editProjectPath != currentRoutine.projectPath ||
-            editAgentId != currentRoutine.agentId ||
-            editOptions != currentRoutine.options ||
-            editScope != currentRoutine.scope ||
-            editTimeLimit != currentRoutine.timeLimitMinutes
+            editPrompt.trim() != currentRoutine.prompt
         )
+    var reloading by remember { mutableStateOf(false) }
 
-    // 首次进入：清未读 + 拉取任务详情 + 拉取运行历史首屏
+    suspend fun loadRunsPreservingOlder() {
+        loadingRuns = true
+        runCatching { host.client.runs(routineId) }
+            .onSuccess { page ->
+                if (runs.isEmpty()) {
+                    runs = page.runs
+                    olderCursor = page.older
+                } else {
+                    val freshIds = page.runs.map { it.id }.toSet()
+                    val tail = runs.filterNot { it.id in freshIds }
+                    runs = page.runs + tail
+                    if (tail.isEmpty()) {
+                        olderCursor = page.older
+                    }
+                }
+            }
+        loadingRuns = false
+    }
+
+    suspend fun reloadRoutineAndRuns() {
+        if (!host.isOnline) return
+        reloading = true
+        runCatching { host.client.routines() }
+            .onSuccess { list ->
+                val found = list.routines.firstOrNull { it.id == routineId }
+                if (found != null) {
+                    routine = found
+                    if (!hasTextEdits) syncFormFromRoutine(found)
+                } else {
+                    loadError = tr(isZh, "Routine no longer exists", "该定时任务已不存在")
+                }
+            }
+            .onFailure { err ->
+                if (routine == null) {
+                    loadError = err.message ?: tr(isZh, "Failed to load routine", "加载定时任务失败")
+                }
+            }
+        loadRunsPreservingOlder()
+        reloading = false
+    }
+
+    fun commitRoutineChanges(changes: List<RoutineChange>) {
+        if (changes.isEmpty() || !host.isOnline) return
+        saving = true
+        scope.launch {
+            runCatching { host.client.updateRoutine(routineId, changes) }
+                .onSuccess { updated ->
+                    routine = updated
+                    // Keep any ongoing typing untouched while syncing non-text fields
+                    editEnabled = updated.enabled
+                    editSchedule = updated.schedule
+                    editProjectPath = updated.projectPath
+                    editAgentId = updated.agentId
+                    editOptions = updated.options
+                    editScope = updated.scope
+                    editTimeLimit = updated.timeLimitMinutes
+                }
+                .onFailure { err ->
+                    routine?.let { syncFormFromRoutine(it) }
+                    app.showToast(err.message ?: tr(isZh, "Failed to save routine", "保存修改失败"))
+                }
+            saving = false
+        }
+    }
+
+    fun flushTextChanges() {
+        val base = routine ?: return
+        if (!formInitialized || !host.isOnline) return
+        val changes = mutableListOf<RoutineChange>()
+        val trimmedName = editName.trim()
+        val trimmedPrompt = editPrompt.trim()
+        if (trimmedName.isNotEmpty() && trimmedName != base.name) {
+            changes.add(RoutineChange.Name(trimmedName))
+        }
+        if (trimmedPrompt.isNotEmpty() && trimmedPrompt != base.prompt) {
+            changes.add(RoutineChange.Prompt(trimmedPrompt))
+        }
+        if (changes.isNotEmpty()) {
+            commitRoutineChanges(changes)
+        }
+    }
+
+    // Debounced in-place auto-save for Name and Prompt (no bottom Save bar)
+    LaunchedEffect(editName, editPrompt, formInitialized) {
+        if (!formInitialized || !host.isOnline) return@LaunchedEffect
+        val base = routine ?: return@LaunchedEffect
+        val trimmedName = editName.trim()
+        val trimmedPrompt = editPrompt.trim()
+        if (trimmedName == base.name && trimmedPrompt == base.prompt) return@LaunchedEffect
+        if (trimmedName.isEmpty() || trimmedPrompt.isEmpty()) return@LaunchedEffect
+        delay(700L)
+        flushTextChanges()
+    }
+
+    // Flush any pending text edits when leaving the screen
+    DisposableEffect(routineId) {
+        onDispose { flushTextChanges() }
+    }
+
+    // Initial load: clear unread badge, fetch routine metadata and first page of runs
     LaunchedEffect(host.id, routineId) {
         loading = true
         loadError = null
-        // 立刻调用 markSeen 消除未读点
         launch { runCatching { host.client.markSeen(routineId) } }
 
         val listResult = runCatching { host.client.routines() }
@@ -1602,16 +1706,10 @@ fun RoutineDetailScreen(
         }
         loading = false
 
-        loadingRuns = true
-        runCatching { host.client.runs(routineId) }
-            .onSuccess { page ->
-                runs = page.runs
-                olderCursor = page.older
-            }
-        loadingRuns = false
+        loadRunsPreservingOlder()
     }
 
-    // 实时事件同步详情与运行记录
+    // Live host events sync detail & runs
     LaunchedEffect(host.id, routineId) {
         host.channel.events.collect { ev ->
             when (ev.name) {
@@ -1620,9 +1718,9 @@ fun RoutineDetailScreen(
                         runCatching { KettuJson.decodeFromJsonElement<Routine>(it) }.getOrNull()
                     } ?: return@collect
                     if (updated.id == routineId) {
-                        val dirty = hasEdits
+                        val dirtyText = hasTextEdits
                         routine = updated
-                        if (!dirty) syncFormFromRoutine(updated)
+                        if (!dirtyText) syncFormFromRoutine(updated)
                     }
                 }
                 "routine.removed" -> {
@@ -1636,12 +1734,10 @@ fun RoutineDetailScreen(
                         runCatching { KettuJson.decodeFromJsonElement<RoutineRun>(it) }.getOrNull()
                     } ?: return@collect
                     if (run.routineId == routineId) {
-                        // 更新运行历史列表
                         val next = runs.toMutableList()
                         val idx = next.indexOfFirst { it.id == run.id }
                         if (idx >= 0) next[idx] = run else next.add(0, run)
                         runs = next
-                        // 同步 routine 上的活跃/上次状态
                         routine = routine?.let { r ->
                             if (run.status.isActive) {
                                 r.copy(activeRun = run)
@@ -1658,134 +1754,124 @@ fun RoutineDetailScreen(
         }
     }
 
-    val scheduleProblem = remember(editSchedule, nowMs) { editSchedule.problem(nowMs) }
-    val canSave = hasEdits &&
-        host.isOnline &&
-        !saving &&
-        editName.trim().isNotEmpty() &&
-        editPrompt.trim().isNotEmpty() &&
-        scheduleProblem == null
-
-    fun saveChanges() {
-        val base = routine ?: return
-        if (!canSave) return
-        val changes = mutableListOf<RoutineChange>()
-        if (editName.trim() != base.name) changes.add(RoutineChange.Name(editName.trim()))
-        if (editPrompt.trim() != base.prompt) changes.add(RoutineChange.Prompt(editPrompt.trim()))
-        if (editEnabled != base.enabled) changes.add(RoutineChange.Enabled(editEnabled))
-        if (editSchedule != base.schedule) changes.add(RoutineChange.ScheduleChange(editSchedule))
-        if (editProjectPath != base.projectPath) changes.add(RoutineChange.ProjectPath(editProjectPath))
-        if (editAgentId != base.agentId) {
-            changes.add(RoutineChange.Agent(editAgentId, editOptions))
-        } else if (editOptions != base.options) {
-            changes.add(RoutineChange.Options(editOptions))
-        }
-        if (editScope != base.scope) changes.add(RoutineChange.Scope(editScope))
-        if (editTimeLimit != base.timeLimitMinutes) changes.add(RoutineChange.TimeLimitMinutes(editTimeLimit))
-
-        if (changes.isEmpty()) return
-        saving = true
-        scope.launch {
-            runCatching { host.client.updateRoutine(routineId, changes) }
-                .onSuccess { updated ->
-                    routine = updated
-                    syncFormFromRoutine(updated)
-                    app.showToast(tr(isZh, "Saved changes", "已保存修改"))
-                }
-                .onFailure { err ->
-                    app.showToast(err.message ?: tr(isZh, "Failed to save routine", "保存修改失败"))
-                }
-            saving = false
-        }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.desk)
-            .statusBarsPadding(),
+            .background(colors.desk),
     ) {
-        // 顶部栏：返回 + 名称 + Run now + 删除按钮
-        Row(
+        // Seamless top bar extending through the status bar
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.app)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .topSafeInsetPadding(),
         ) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(colors.subtle)
-                    .clickable(onClick = onBack),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                KettuIconView(KettuIcon.Back, size = 18.dp, tint = colors.ink)
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = routine?.name?.ifBlank { tr(isZh, "Routine", "定时任务") }
-                        ?: tr(isZh, "Routine", "定时任务"),
-                    style = KettuType.navTitle,
-                    color = colors.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = hState.name,
-                    style = KettuType.facts,
-                    color = colors.ink3,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            // Run now 快捷按钮
-            KettuButton(
-                text = if (runningNow) tr(isZh, "Starting…", "启动中…") else tr(isZh, "Run now", "立即运行"),
-                icon = KettuIcon.Play,
-                style = KettuButtonStyle.Primary,
-                compact = true,
-                enabled = host.isOnline && routine != null && !runningNow,
-                onClick = {
-                    runningNow = true
-                    scope.launch {
-                        runCatching { host.client.runNow(routineId) }
-                            .onSuccess { newRun ->
-                                val next = runs.toMutableList()
-                                if (next.none { it.id == newRun.id }) next.add(0, newRun)
-                                runs = next
-                                routine = routine?.copy(activeRun = newRun)
-                                app.showToast(tr(isZh, "Run started", "已触发运行"))
-                            }
-                            .onFailure { err ->
-                                app.showToast(err.message ?: tr(isZh, "Could not start run", "启动运行失败"))
-                            }
-                        runningNow = false
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(colors.subtle)
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    KettuIconView(KettuIcon.Back, size = 18.dp, tint = colors.ink)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = routine?.name?.ifBlank { KettuStrings.t("Routine") }
+                            ?: KettuStrings.t("Routine"),
+                        style = KettuType.navTitle,
+                        color = colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = hState.name,
+                            style = KettuType.facts,
+                            color = colors.ink3,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (saving) {
+                            DotMatrix(size = 10.dp, color = colors.control, animated = true)
+                        }
                     }
-                },
-            )
+                }
 
-            // 删除按钮
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(colors.dangerTint)
-                    .clickable(enabled = host.isOnline && routine != null) { showDeleteConfirm = true },
-                contentAlignment = Alignment.Center,
-            ) {
-                KettuIconView(KettuIcon.Trash, size = 16.dp, tint = colors.dangerStrong)
+                // Reload routine and runs
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(colors.subtle)
+                        .clickable(enabled = host.isOnline && !reloading) {
+                            scope.launch { reloadRoutineAndRuns() }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (reloading) {
+                        DotMatrix(size = 13.dp, color = colors.fox, animated = true)
+                    } else {
+                        KettuIconView(KettuIcon.Refresh, size = 16.dp, tint = colors.ink2)
+                    }
+                }
+
+                // Run now button
+                KettuButton(
+                    text = if (runningNow) KettuStrings.t("Starting…") else KettuStrings.t("Run now"),
+                    icon = KettuIcon.Play,
+                    style = KettuButtonStyle.Primary,
+                    compact = true,
+                    enabled = host.isOnline && routine != null && !runningNow,
+                    onClick = {
+                        runningNow = true
+                        scope.launch {
+                            runCatching { host.client.runNow(routineId) }
+                                .onSuccess { newRun ->
+                                    val next = runs.toMutableList()
+                                    if (next.none { it.id == newRun.id }) next.add(0, newRun)
+                                    runs = next
+                                    routine = routine?.copy(activeRun = newRun)
+                                    app.showToast(tr(isZh, "Run started", "已触发运行"))
+                                }
+                                .onFailure { err ->
+                                    app.showToast(err.message ?: tr(isZh, "Could not start run", "启动运行失败"))
+                                }
+                            runningNow = false
+                        }
+                    },
+                )
+
+                // Delete button
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(colors.dangerTint)
+                        .clickable(enabled = host.isOnline && routine != null) { showDeleteConfirm = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    KettuIconView(KettuIcon.Trash, size = 16.dp, tint = colors.dangerStrong)
+                }
             }
+            HorizontalDivider(thickness = 0.5.dp, color = colors.line)
         }
-        HorizontalDivider(thickness = 0.5.dp, color = colors.line)
 
         when {
             loading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = colors.control, strokeWidth = 2.5.dp)
+                    DotMatrix(size = 24.dp, color = colors.fox, animated = true)
                 }
             }
 
@@ -1894,46 +1980,7 @@ fun RoutineDetailScreen(
                         }
                     }
 
-                    // 2. 保存改动悬浮提示条
-                    if (hasEdits) {
-                        item(key = "save_bar") {
-                            KettuCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp),
-                                backgroundColor = colors.primaryBg,
-                                borderColor = colors.control.copy(alpha = 0.28f),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        text = tr(isZh, "Unsaved changes", "有未保存的修改"),
-                                        style = KettuType.buttonSmall,
-                                        color = colors.primaryInk,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    KettuButton(
-                                        text = tr(isZh, "Reset", "还原"),
-                                        style = KettuButtonStyle.Ghost,
-                                        compact = true,
-                                        onClick = { routine?.let { syncFormFromRoutine(it) } },
-                                    )
-                                    KettuButton(
-                                        text = if (saving) tr(isZh, "Saving…", "保存中…") else tr(isZh, "Save", "保存"),
-                                        style = KettuButtonStyle.InkFill,
-                                        compact = true,
-                                        enabled = canSave,
-                                        onClick = { saveChanges() },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 3. 原地编辑表单：基本信息与开关
+                    // 2. In-place configuration card (auto-saved directly, no bottom Save bar)
                     item(key = "edit_basics") {
                         KettuSectionHeader(title = tr(isZh, "Configuration", "任务配置"))
                         KettuCard(
@@ -1942,7 +1989,7 @@ fun RoutineDetailScreen(
                                 .padding(horizontal = 16.dp),
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                // 启用开关
+                                // Enabled switch saves immediately
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1966,25 +2013,28 @@ fun RoutineDetailScreen(
                                     }
                                     KettuSwitch(
                                         checked = editEnabled,
-                                        onCheckedChange = { editEnabled = it },
+                                        onCheckedChange = { next ->
+                                            editEnabled = next
+                                            commitRoutineChanges(listOf(RoutineChange.Enabled(next)))
+                                        },
                                         enabled = host.isOnline,
                                     )
                                 }
 
                                 HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
 
-                                // 名称
+                                // Name (auto-saves after typing pause)
                                 LabeledTextField(
-                                    label = tr(isZh, "Name", "任务名称"),
+                                    label = KettuStrings.t("Name"),
                                     value = editName,
                                     onValueChange = { editName = it },
                                     placeholder = tr(isZh, "e.g. Morning triage", "例如：晨间巡检"),
                                     singleLine = true,
                                 )
 
-                                // Prompt 正文
+                                // Prompt (auto-saves after typing pause)
                                 LabeledTextField(
-                                    label = tr(isZh, "Prompt", "任务指令 (Prompt)"),
+                                    label = KettuStrings.t("Prompt"),
                                     value = editPrompt,
                                     onValueChange = { editPrompt = it },
                                     placeholder = tr(
@@ -1999,14 +2049,21 @@ fun RoutineDetailScreen(
                         }
                     }
 
-                    // 4. 定时频率编辑器
+                    // 3. Schedule editor (auto-saves every valid schedule immediately)
                     item(key = "edit_schedule") {
-                        KettuSectionHeader(title = tr(isZh, "Schedule", "定时计划"))
+                        KettuSectionHeader(title = KettuStrings.t("Schedule"))
                         ScheduleEditorCard(
                             schedule = editSchedule,
-                            onChange = { editSchedule = it },
+                            onChange = { nextSchedule ->
+                                editSchedule = nextSchedule
+                                if (nextSchedule.problem(nowMs) == null && nextSchedule != routine?.schedule) {
+                                    commitRoutineChanges(listOf(RoutineChange.ScheduleChange(nextSchedule)))
+                                }
+                            },
                             nowMs = nowMs,
                             isZh = isZh,
+                            hostName = hState.name,
+                            savedSchedule = routine?.schedule,
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
                     }
@@ -2089,7 +2146,9 @@ fun RoutineDetailScreen(
                                                                     (nextEffort == null || !nextEffort.takes(opt.value))
                                                                 )
                                                         }
-                                                        editOptions = filtered + RoutineOption(agentConfig.id, ConfigValue.Text(choice.value))
+                                                        val nextOpts = filtered + RoutineOption(agentConfig.id, ConfigValue.Text(choice.value))
+                                                        editOptions = nextOpts
+                                                        commitRoutineChanges(listOf(RoutineChange.Options(nextOpts)))
                                                     },
                                                 )
                                             }
@@ -2119,8 +2178,10 @@ fun RoutineDetailScreen(
                                                     selected = choice.value == chosenEffortVal,
                                                     onClick = {
                                                         val thoughtIds = agentEntry.thoughtLevelIds
-                                                        editOptions = editOptions.filterNot { it.id in thoughtIds } +
+                                                        val nextOpts = editOptions.filterNot { it.id in thoughtIds } +
                                                             RoutineOption(effortConfig.id, ConfigValue.Text(choice.value))
+                                                        editOptions = nextOpts
+                                                        commitRoutineChanges(listOf(RoutineChange.Options(nextOpts)))
                                                     },
                                                 )
                                             }
@@ -2130,65 +2191,83 @@ fun RoutineDetailScreen(
 
                                 HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
 
-                                // 权限范围选择
+                                // Permission scope saves immediately
                                 PermissionScopeSelector(
                                     scope = editScope,
-                                    onChange = { editScope = it },
+                                    onChange = { nextScope ->
+                                        editScope = nextScope
+                                        commitRoutineChanges(listOf(RoutineChange.Scope(nextScope)))
+                                    },
                                     isZh = isZh,
                                 )
 
                                 HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
 
-                                // 超时上限
+                                // Time limit saves immediately
                                 TimeLimitSelector(
                                     minutes = editTimeLimit,
-                                    onChange = { editTimeLimit = it },
+                                    onChange = { nextLimit ->
+                                        editTimeLimit = nextLimit
+                                        commitRoutineChanges(listOf(RoutineChange.TimeLimitMinutes(nextLimit)))
+                                    },
                                     isZh = isZh,
                                 )
                             }
                         }
                     }
 
-                    // 若有未保存改动，底部再放一个主保存按钮便于滚动到底部直接点
-                    if (hasEdits) {
-                        item(key = "bottom_save_btn") {
-                            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                KettuButton(
-                                    text = if (saving) tr(isZh, "Saving…", "保存中…") else tr(isZh, "Save changes", "保存修改"),
-                                    icon = KettuIcon.Check,
-                                    style = KettuButtonStyle.InkFill,
-                                    enabled = canSave,
-                                    onClick = { saveChanges() },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
-                    }
-
-                    // 6. 分页运行记录列表
+                    // 5. Paginated run history with Reload & Load earlier runs
                     item(key = "runs_header") {
                         KettuSectionHeader(
                             title = tr(isZh, "Run history", "运行记录"),
                             count = runs.size,
                             trailing = {
                                 Text(
-                                    text = tr(isZh, "Refresh", "刷新"),
+                                    text = KettuStrings.t("Reload"),
                                     style = KettuType.facts,
                                     color = colors.control,
-                                    modifier = Modifier.clickable(enabled = !loadingRuns && host.isOnline) {
-                                        scope.launch {
-                                            loadingRuns = true
-                                            runCatching { host.client.runs(routineId) }
-                                                .onSuccess { page ->
-                                                    runs = page.runs
-                                                    olderCursor = page.older
-                                                }
-                                            loadingRuns = false
-                                        }
+                                    modifier = Modifier.clickable(enabled = !loadingRuns && !reloading && host.isOnline) {
+                                        scope.launch { reloadRoutineAndRuns() }
                                     },
                                 )
                             },
                         )
+                    }
+
+                    val nextScheduledAt = routine?.takeIf { it.enabled }?.nextRunAt
+                    if (nextScheduledAt != null) {
+                        item(key = "next_scheduled_run") {
+                            KettuCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    KettuIconView(KettuIcon.Clock, size = 18.dp, tint = colors.control)
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = formatFullDateTime(nextScheduledAt, isZh),
+                                            style = KettuType.rowTitle,
+                                            color = colors.ink,
+                                        )
+                                        Text(
+                                            text = KettuStrings.t("Next · Scheduled"),
+                                            style = KettuType.facts,
+                                            color = colors.ink3,
+                                        )
+                                    }
+                                    Text(
+                                        text = formatRelativeFuture(nextScheduledAt, nowMs, isZh),
+                                        style = KettuType.facts,
+                                        color = colors.ink3,
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     if (loadingRuns && runs.isEmpty()) {
@@ -2199,11 +2278,7 @@ fun RoutineDetailScreen(
                                     .padding(vertical = 20.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = colors.control,
-                                )
+                                DotMatrix(size = 18.dp, color = colors.fox, animated = true)
                             }
                         }
                     } else if (runs.isEmpty()) {
@@ -2263,21 +2338,26 @@ fun RoutineDetailScreen(
                             )
                         }
 
-                        // 分页加载更早记录
+                        // Load earlier runs pagination button
                         val cursor = olderCursor
                         if (cursor != null) {
                             item(key = "load_older") {
-                                Box(
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp),
-                                    contentAlignment = Alignment.Center,
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    if (loadingMoreRuns) {
+                                        DotMatrix(size = 14.dp, color = colors.fox, animated = true)
+                                        Spacer(Modifier.width(8.dp))
+                                    }
                                     KettuButton(
                                         text = if (loadingMoreRuns) {
-                                            tr(isZh, "Loading…", "加载中…")
+                                            KettuStrings.t("Loading earlier runs…")
                                         } else {
-                                            tr(isZh, "Load earlier runs", "加载更早记录")
+                                            KettuStrings.t("Load earlier runs")
                                         },
                                         style = KettuButtonStyle.Subtle,
                                         compact = true,
@@ -2288,8 +2368,12 @@ fun RoutineDetailScreen(
                                                 runCatching { host.client.runs(routineId, before = cursor) }
                                                     .onSuccess { page ->
                                                         val existingIds = runs.map { it.id }.toSet()
-                                                        runs = runs + page.runs.filterNot { it.id in existingIds }
-                                                        olderCursor = page.older
+                                                        val more = page.runs.filterNot { it.id in existingIds }
+                                                        runs = runs + more
+                                                        olderCursor = if (more.isEmpty()) null else page.older
+                                                    }
+                                                    .onFailure { err ->
+                                                        app.showToast(err.message ?: KettuStrings.t("Failed to load"))
                                                     }
                                                 loadingMoreRuns = false
                                             }
@@ -2304,56 +2388,57 @@ fun RoutineDetailScreen(
         }
     }
 
-    // 项目选择 Sheet
+    // Project picker sheet (auto-saves immediately)
     if (showProjectPicker) {
         ProjectPickerSheet(
             projects = hState.projects,
             selectedPath = editProjectPath,
             isZh = isZh,
-            onSelect = {
-                editProjectPath = it
+            onSelect = { nextPath ->
                 showProjectPicker = false
+                if (nextPath != editProjectPath) {
+                    editProjectPath = nextPath
+                    commitRoutineChanges(listOf(RoutineChange.ProjectPath(nextPath)))
+                }
             },
             onDismiss = { showProjectPicker = false },
         )
     }
 
-    // Agent 选择 Sheet
+    // Agent picker sheet (auto-saves immediately)
     if (showAgentPicker) {
         AgentPickerSheet(
             agents = hState.agents,
             selectedAgentId = editAgentId,
             isZh = isZh,
             onSelect = { picked ->
+                showAgentPicker = false
                 if (picked != editAgentId) {
                     editAgentId = picked
                     editOptions = emptyList()
+                    commitRoutineChanges(listOf(RoutineChange.Agent(picked, emptyList())))
                 }
-                showAgentPicker = false
             },
             onDismiss = { showAgentPicker = false },
         )
     }
 
-    // 删除确认弹窗
+    // Delete confirmation dialog matching desktop/iOS (run sessions are deleted with the routine)
     if (showDeleteConfirm) {
+        val current = routine
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             containerColor = colors.card,
             title = {
                 Text(
-                    text = tr(isZh, "Delete routine?", "删除此定时任务？"),
+                    text = KettuStrings.tf("Delete %@?", current?.name?.ifBlank { KettuStrings.t("Routine") } ?: KettuStrings.t("Routine")),
                     style = KettuType.navTitle,
                     color = colors.ink,
                 )
             },
             text = {
                 Text(
-                    text = tr(
-                        isZh,
-                        "This routine will be permanently deleted. Previously created sessions are kept.",
-                        "该定时任务将被移除且不再自动执行，已产生的历史会话仍会保留。",
-                    ),
+                    text = routineDeleteConfirmationMessage(current?.sessions ?: 0, isZh),
                     style = KettuType.facts,
                     color = colors.ink2,
                 )
@@ -2374,12 +2459,12 @@ fun RoutineDetailScreen(
                         }
                     },
                 ) {
-                    Text(tr(isZh, "Delete", "删除"), color = colors.dangerStrong)
+                    Text(KettuStrings.t("Delete"), color = colors.dangerStrong)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text(tr(isZh, "Cancel", "取消"), color = colors.ink2)
+                    Text(KettuStrings.t("Cancel"), color = colors.ink2)
                 }
             },
         )
@@ -2477,8 +2562,25 @@ private fun RoutineRunRowCard(
             }
         }
 
-        // 输出摘要或错误信息
-        val errMsg = run.error?.message ?: run.reason?.takeIf { run.status.isFailed || run.status == RunStatus.Skipped }
+        // Output summary, skipped reason, or error message
+        val skippedSummary = if (run.status == RunStatus.Skipped) {
+            if (run.reason == "plan_limit") {
+                if (run.count > 1) {
+                    KettuStrings.tf("Skipped %lld times · Paused near plan limit", run.count)
+                } else {
+                    KettuStrings.t("Paused near plan limit")
+                }
+            } else {
+                if (run.count > 1) {
+                    KettuStrings.tf("Skipped %lld times · The last run was still working", run.count)
+                } else {
+                    KettuStrings.t("Skipped · The last run was still working")
+                }
+            }
+        } else {
+            null
+        }
+        val errMsg = skippedSummary ?: run.error?.message ?: run.reason?.takeIf { run.status.isFailed }
         if (!errMsg.isNullOrBlank()) {
             SelectionContainer(modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -2646,43 +2748,48 @@ fun NewRoutineScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.desk)
-            .statusBarsPadding(),
+            .background(colors.desk),
     ) {
-        // 顶部栏
-        Row(
+        // Seamless top bar extending under status bar
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.app)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .topSafeInsetPadding(),
         ) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(colors.subtle)
-                    .clickable(onClick = onBack),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                KettuIconView(KettuIcon.Back, size = 18.dp, tint = colors.ink)
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(colors.subtle)
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    KettuIconView(KettuIcon.Back, size = 18.dp, tint = colors.ink)
+                }
+                Text(
+                    text = tr(isZh, "New routine", "新建定时任务"),
+                    style = KettuType.navTitle,
+                    color = colors.ink,
+                    modifier = Modifier.weight(1f),
+                )
+                KettuButton(
+                    text = if (creating) tr(isZh, "Creating…", "创建中…") else tr(isZh, "Create", "创建"),
+                    style = KettuButtonStyle.InkFill,
+                    compact = true,
+                    enabled = canSubmit,
+                    onClick = { createAndOpen() },
+                )
             }
-            Text(
-                text = tr(isZh, "New routine", "新建定时任务"),
-                style = KettuType.navTitle,
-                color = colors.ink,
-                modifier = Modifier.weight(1f),
-            )
-            KettuButton(
-                text = if (creating) tr(isZh, "Creating…", "创建中…") else tr(isZh, "Create", "创建"),
-                style = KettuButtonStyle.InkFill,
-                compact = true,
-                enabled = canSubmit,
-                onClick = { createAndOpen() },
-            )
+            HorizontalDivider(thickness = 0.5.dp, color = colors.line)
         }
-        HorizontalDivider(thickness = 0.5.dp, color = colors.line)
 
         Column(
             modifier = Modifier
@@ -2872,13 +2979,14 @@ fun NewRoutineScreen(
                 }
             }
 
-            // 3. 完整 5 档定时选择器 + Next 3 runs 实时预览
-            KettuSectionHeader(title = tr(isZh, "Schedule", "定时计划"))
+            // 3. Full 5-kind schedule editor + next runs preview
+            KettuSectionHeader(title = KettuStrings.t("Schedule"))
             ScheduleEditorCard(
                 schedule = schedule,
                 onChange = { schedule = it },
                 nowMs = nowMs,
                 isZh = isZh,
+                hostName = hState?.name,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
 
@@ -2976,12 +3084,14 @@ private fun ScheduleEditorCard(
     onChange: (Schedule) -> Unit,
     nowMs: Double,
     isZh: Boolean,
+    hostName: String? = null,
+    savedSchedule: Schedule? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = Palette.colors
     val zoneId = remember { ZoneId.systemDefault() }
+    val locale = if (isZh) Locale.SIMPLIFIED_CHINESE else Locale.ENGLISH
 
-    // 根据传入的 Schedule 反推初始模式（支持 Daily 作为 Weekly(0..6) 的独立模式展示）
     fun inferMode(s: Schedule): ScheduleMode = when (s) {
         is Schedule.Once -> ScheduleMode.ONCE
         is Schedule.Every -> ScheduleMode.INTERVAL
@@ -2992,7 +3102,6 @@ private fun ScheduleEditorCard(
 
     var mode by remember { mutableStateOf(inferMode(schedule)) }
 
-    // 同步外部切换（例如重置表单时）
     LaunchedEffect(schedule) {
         val inferred = inferMode(schedule)
         if (!(mode == ScheduleMode.WEEKLY && inferred == ScheduleMode.DAILY)) {
@@ -3002,7 +3111,6 @@ private fun ScheduleEditorCard(
         }
     }
 
-    // 拆分出编辑子状态（保留上次编辑值方便在不同 Tab 间切换不丢输入）
     val defaultTomorrow = remember {
         LocalDateTime.now().plusDays(1).withHour(9).withMinute(0)
     }
@@ -3039,14 +3147,26 @@ private fun ScheduleEditorCard(
     var intervalMinutes by remember {
         mutableIntStateOf((schedule as? Schedule.Every)?.minutes ?: 60)
     }
-    var intervalUseHours by remember {
-        mutableStateOf(((schedule as? Schedule.Every)?.minutes ?: 60).let { it >= 60 && it % 60 == 0 })
+    val initialEveryFrom = remember(schedule) {
+        val fromMs = (schedule as? Schedule.Every)?.from ?: nowMs
+        Instant.ofEpochMilli(fromMs.toLong()).atZone(zoneId)
     }
+    var everyFromHour by remember { mutableIntStateOf(initialEveryFrom.hour) }
+    var everyFromMinute by remember { mutableIntStateOf(initialEveryFrom.minute) }
     var cronText by remember {
         mutableStateOf((schedule as? Schedule.CronExpr)?.expression ?: "0 9 * * 1-5")
     }
 
     fun formatHHmm(h: Int, m: Int): String = "%02d:%02d".format(Locale.US, h.coerceIn(0, 23), m.coerceIn(0, 59))
+
+    fun everyFromEpochMs(h: Int, m: Int): Double {
+        val today = LocalDate.now(zoneId)
+        return today.atTime(h.coerceIn(0, 23), m.coerceIn(0, 59))
+            .atZone(zoneId)
+            .toInstant()
+            .toEpochMilli()
+            .toDouble()
+    }
 
     fun emitForMode(targetMode: ScheduleMode) {
         val hhmm = formatHHmm(clockHour, clockMinute)
@@ -3056,7 +3176,7 @@ private fun ScheduleEditorCard(
             ScheduleMode.WEEKLY -> Schedule.Weekly(days = weeklyDays.sorted(), time = hhmm)
             ScheduleMode.INTERVAL -> Schedule.Every(
                 minutes = intervalMinutes.coerceIn(Schedule.EVERY_RANGE.first, Schedule.EVERY_RANGE.last),
-                from = (schedule as? Schedule.Every)?.from ?: nowMs,
+                from = everyFromEpochMs(everyFromHour, everyFromMinute),
             )
             ScheduleMode.CRON -> Schedule.CronExpr(cronText)
         }
@@ -3064,149 +3184,76 @@ private fun ScheduleEditorCard(
     }
 
     val problem = remember(schedule, nowMs) { schedule.problem(nowMs, zoneId) }
-    val nextThree = remember(schedule, nowMs) { schedule.nextThreeRuns(nowMs, zoneId) }
+    val nextThree = remember(schedule, nowMs) {
+        if (problem == null) schedule.nextThreeRuns(nowMs, zoneId) else emptyList()
+    }
 
-    KettuCard(modifier = modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            // 5 档模式胶囊条
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                val modeLabels = listOf(
-                    ScheduleMode.ONCE to tr(isZh, "Once", "一次性"),
-                    ScheduleMode.DAILY to tr(isZh, "Daily", "每天"),
-                    ScheduleMode.WEEKLY to tr(isZh, "Weekly", "每周"),
-                    ScheduleMode.INTERVAL to tr(isZh, "Interval", "间隔"),
-                    ScheduleMode.CRON to "Cron",
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        KettuCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // 5-kind segmented control matching iOS ScheduleEditor.Kind
+                KettuSegmentedControl(
+                    options = listOf(
+                        ScheduleMode.ONCE to KettuStrings.t("Once"),
+                        ScheduleMode.DAILY to KettuStrings.t("Daily"),
+                        ScheduleMode.WEEKLY to KettuStrings.t("Weekly"),
+                        ScheduleMode.INTERVAL to KettuStrings.t("Every…"),
+                        ScheduleMode.CRON to "Cron",
+                    ),
+                    selected = mode,
+                    onSelect = { m ->
+                        mode = m
+                        emitForMode(m)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                modeLabels.forEach { (m, label) ->
-                    FilterChipPill(
-                        label = label,
-                        selected = mode == m,
-                        onClick = {
-                            mode = m
-                            emitForMode(m)
-                        },
-                    )
-                }
-            }
 
-            // 按模式渲染对应的精细编辑器
-            when (mode) {
-                ScheduleMode.ONCE -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        // 日期输入 + 快捷（今天 / 明天 / 后天）
-                        LabeledTextField(
-                            label = tr(isZh, "Date (YYYY-MM-DD)", "运行日期 (YYYY-MM-DD)"),
-                            value = onceDateText,
-                            onValueChange = {
-                                onceDateText = it
-                                emitForMode(ScheduleMode.ONCE)
-                            },
-                            placeholder = "2026-11-26",
-                            singleLine = true,
-                            monospace = true,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val today = LocalDate.now(zoneId)
-                            listOf(
-                                0L to tr(isZh, "Today", "今天"),
-                                1L to tr(isZh, "Tomorrow", "明天"),
-                                7L to tr(isZh, "Next week", "下周今日"),
-                            ).forEach { (offset, label) ->
-                                val d = today.plusDays(offset).format(DateTimeFormatter.ISO_LOCAL_DATE)
-                                FilterChipPill(
-                                    label = label,
-                                    selected = onceDateText == d,
-                                    onClick = {
-                                        onceDateText = d
-                                        emitForMode(ScheduleMode.ONCE)
-                                    },
-                                )
-                            }
-                        }
-                        TimeOfDayPicker(
-                            hour = clockHour,
-                            minute = clockMinute,
-                            isZh = isZh,
-                            onChange = { h, m ->
-                                clockHour = h
-                                clockMinute = m
-                                emitForMode(ScheduleMode.ONCE)
-                            },
-                        )
-                    }
-                }
-
-                ScheduleMode.DAILY -> {
-                    TimeOfDayPicker(
-                        hour = clockHour,
-                        minute = clockMinute,
-                        isZh = isZh,
-                        onChange = { h, m ->
-                            clockHour = h
-                            clockMinute = m
-                            emitForMode(ScheduleMode.DAILY)
-                        },
-                    )
-                }
-
-                ScheduleMode.WEEKLY -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        // 快捷星期组合
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val presets = listOf(
-                                setOf(1, 2, 3, 4, 5) to tr(isZh, "Weekdays", "工作日"),
-                                setOf(0, 6) to tr(isZh, "Weekends", "周末"),
-                                setOf(0, 1, 2, 3, 4, 5, 6) to tr(isZh, "Every day", "每天"),
+                when (mode) {
+                    ScheduleMode.ONCE -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            LabeledTextField(
+                                label = tr(isZh, "Date (YYYY-MM-DD)", "运行日期 (YYYY-MM-DD)"),
+                                value = onceDateText,
+                                onValueChange = {
+                                    onceDateText = it
+                                    emitForMode(ScheduleMode.ONCE)
+                                },
+                                placeholder = "2026-12-15",
+                                singleLine = true,
+                                monospace = true,
                             )
-                            presets.forEach { (days, label) ->
-                                FilterChipPill(
-                                    label = label,
-                                    selected = weeklyDays == days,
-                                    onClick = {
-                                        weeklyDays = days
-                                        emitForMode(ScheduleMode.WEEKLY)
-                                    },
-                                )
-                            }
-                        }
-
-                        // 星期日到星期六 7 天圆形多选胶囊
-                        val dayNames = if (isZh) {
-                            listOf(1 to "一", 2 to "二", 3 to "三", 4 to "四", 5 to "五", 6 to "六", 0 to "日")
-                        } else {
-                            listOf(1 to "M", 2 to "T", 3 to "W", 4 to "T", 5 to "F", 6 to "S", 0 to "S")
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            dayNames.forEach { (dayIdx, label) ->
-                                val picked = dayIdx in weeklyDays
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(if (picked) colors.control else colors.subtle)
-                                        .clickable {
-                                            weeklyDays = if (picked) weeklyDays - dayIdx else weeklyDays + dayIdx
-                                            emitForMode(ScheduleMode.WEEKLY)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val today = LocalDate.now(zoneId)
+                                listOf(
+                                    0L to KettuStrings.t("Today"),
+                                    1L to tr(isZh, "Tomorrow", "明天"),
+                                    7L to tr(isZh, "Next week", "下周今日"),
+                                ).forEach { (offset, label) ->
+                                    val d = today.plusDays(offset).format(DateTimeFormatter.ISO_LOCAL_DATE)
+                                    FilterChipPill(
+                                        label = label,
+                                        selected = onceDateText == d,
+                                        onClick = {
+                                            onceDateText = d
+                                            emitForMode(ScheduleMode.ONCE)
                                         },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = KettuType.buttonSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (picked) Color.White else colors.ink2,
                                     )
                                 }
                             }
+                            TimeOfDayPicker(
+                                hour = clockHour,
+                                minute = clockMinute,
+                                isZh = isZh,
+                                onChange = { h, m ->
+                                    clockHour = h
+                                    clockMinute = m
+                                    emitForMode(ScheduleMode.ONCE)
+                                },
+                            )
                         }
+                    }
 
+                    ScheduleMode.DAILY -> {
                         TimeOfDayPicker(
                             hour = clockHour,
                             minute = clockMinute,
@@ -3214,235 +3261,265 @@ private fun ScheduleEditorCard(
                             onChange = { h, m ->
                                 clockHour = h
                                 clockMinute = m
-                                emitForMode(ScheduleMode.WEEKLY)
+                                emitForMode(ScheduleMode.DAILY)
                             },
                         )
                     }
-                }
 
-                ScheduleMode.INTERVAL -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        // 分钟 / 小时单位切换
-                        KettuSegmentedControl(
-                            options = listOf(
-                                false to tr(isZh, "Minutes", "按分钟"),
-                                true to tr(isZh, "Hours", "按小时"),
-                            ),
-                            selected = intervalUseHours,
-                            onSelect = { useHours ->
-                                intervalUseHours = useHours
-                                intervalMinutes = if (useHours) {
-                                    max(1, (intervalMinutes + 30) / 60).coerceAtMost(12) * 60
-                                } else {
-                                    intervalMinutes.coerceIn(5, 720)
-                                }
-                                emitForMode(ScheduleMode.INTERVAL)
-                            },
-                        )
-
-                        // 步进调节行
-                        val displayVal = if (intervalUseHours) (intervalMinutes / 60).coerceIn(1, 12) else intervalMinutes
-                        val unitLabel = if (intervalUseHours) tr(isZh, "hours", "小时") else tr(isZh, "minutes", "分钟")
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = tr(isZh, "Every $displayVal $unitLabel", "每隔 $displayVal $unitLabel"),
-                                style = KettuType.rowTitle,
-                                color = colors.ink,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                StepperIconButton(
-                                    label = "−",
-                                    enabled = if (intervalUseHours) displayVal > 1 else intervalMinutes > 5,
-                                    onClick = {
-                                        intervalMinutes = if (intervalUseHours) {
-                                            ((displayVal - 1).coerceAtLeast(1)) * 60
-                                        } else {
-                                            (intervalMinutes - 5).coerceAtLeast(5)
-                                        }
-                                        emitForMode(ScheduleMode.INTERVAL)
-                                    },
-                                )
-                                StepperIconButton(
-                                    label = "+",
-                                    enabled = if (intervalUseHours) displayVal < 12 else intervalMinutes < 720,
-                                    onClick = {
-                                        intervalMinutes = if (intervalUseHours) {
-                                            ((displayVal + 1).coerceAtMost(12)) * 60
-                                        } else {
-                                            (intervalMinutes + 5).coerceAtMost(720)
-                                        }
-                                        emitForMode(ScheduleMode.INTERVAL)
-                                    },
-                                )
-                            }
-                        }
-
-                        // 常用步长快捷
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            val quickMinutes = if (intervalUseHours) {
-                                listOf(60, 120, 180, 240, 360, 720).map { mins ->
-                                    val hrs = mins / 60
-                                    mins to if (isZh) "${hrs} 小时" else "${hrs}h"
-                                }
+                    ScheduleMode.WEEKLY -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val dayNames = if (isZh) {
+                                listOf(1 to "一", 2 to "二", 3 to "三", 4 to "四", 5 to "五", 6 to "六", 0 to "日")
                             } else {
-                                listOf(5, 15, 30, 45, 60, 90).map { mins ->
-                                    mins to if (isZh) "${mins} 分钟" else "${mins}m"
+                                listOf(1 to "Mon", 2 to "Tue", 3 to "Wed", 4 to "Thu", 5 to "Fri", 6 to "Sat", 0 to "Sun")
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                dayNames.forEach { (dayIdx, label) ->
+                                    val picked = dayIdx in weeklyDays
+                                    val pillShape = RoundedCornerShape(10.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                            .clip(pillShape)
+                                            .background(if (picked) colors.controlTint else colors.subtle)
+                                            .then(
+                                                if (picked) Modifier.border(1.5.dp, colors.control, pillShape) else Modifier,
+                                            )
+                                            .clickable {
+                                                weeklyDays = if (picked) weeklyDays - dayIdx else weeklyDays + dayIdx
+                                                emitForMode(ScheduleMode.WEEKLY)
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = KettuType.tag.copy(
+                                                fontSize = 12.sp,
+                                                fontWeight = if (picked) FontWeight.SemiBold else FontWeight.Medium,
+                                            ),
+                                            color = if (picked) colors.primaryInk else colors.ink3,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
                                 }
                             }
-                            quickMinutes.forEach { (mins, label) ->
-                                FilterChipPill(
-                                    label = label,
-                                    selected = intervalMinutes == mins,
-                                    onClick = {
-                                        intervalMinutes = mins
-                                        emitForMode(ScheduleMode.INTERVAL)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
 
-                ScheduleMode.CRON -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LabeledTextField(
-                            label = tr(isZh, "Cron expression (5 fields or macro)", "Cron 表达式（五段式或宏）"),
-                            value = cronText,
-                            onValueChange = {
-                                cronText = it
-                                emitForMode(ScheduleMode.CRON)
-                            },
-                            placeholder = "0 9 * * 1-5",
-                            singleLine = true,
-                            monospace = true,
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            listOf("0 9 * * 1-5", "*/30 * * * *", "@hourly", "@daily", "@weekly").forEach { expr ->
-                                FilterChipPill(
-                                    label = expr,
-                                    selected = cronText.trim() == expr,
-                                    onClick = {
-                                        cronText = expr
-                                        emitForMode(ScheduleMode.CRON)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 校验错误反馈
-            if (problem != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colors.dangerTint)
-                        .border(0.5.dp, colors.dangerBorder, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    KettuIconView(KettuIcon.AlertCircle, size = 15.dp, tint = colors.dangerStrong)
-                    SelectionContainer(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = describeScheduleProblem(problem, isZh),
-                            style = KettuType.facts,
-                            color = colors.danger,
-                        )
-                    }
-                }
-            }
-
-            HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
-
-            // 实时「Next 3 runs」接下来三次运行时间预览
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    KettuIconView(KettuIcon.Calendar, size = 14.dp, tint = colors.control)
-                    Text(
-                        text = tr(isZh, "Next 3 runs", "接下来 3 次运行预览"),
-                        style = KettuType.section.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.ink2,
-                    )
-                }
-                if (nextThree.isEmpty()) {
-                    Text(
-                        text = tr(isZh, "No upcoming runs under this schedule.", "当前计划在未来没有可触发时间。"),
-                        style = KettuType.facts,
-                        color = colors.ink3,
-                    )
-                } else {
-                    nextThree.forEachIndexed { idx, item ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(colors.subtle)
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.primaryBg),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "${idx + 1}",
-                                    style = KettuType.tag.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.primaryInk,
-                                )
-                            }
-                            Text(
-                                text = formatFullDateTime(item.at, isZh),
-                                style = KettuType.facts,
-                                color = colors.ink,
-                                modifier = Modifier.weight(1f),
+                            TimeOfDayPicker(
+                                hour = clockHour,
+                                minute = clockMinute,
+                                isZh = isZh,
+                                onChange = { h, m ->
+                                    clockHour = h
+                                    clockMinute = m
+                                    emitForMode(ScheduleMode.WEEKLY)
+                                },
                             )
+                        }
+                    }
+
+                    ScheduleMode.INTERVAL -> {
+                        // Matches iOS ScheduleEditor.everyChoices + "Counted from" clock row
+                        val everyChoices = remember(intervalMinutes) {
+                            val standard = listOf(5, 10, 15, 30, 60, 120, 180, 240, 360, 480, 720)
+                            if (intervalMinutes in standard) standard else (standard + intervalMinutes).sorted()
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
-                                text = formatRelativeFuture(item.at, nowMs, isZh),
+                                text = tr(isZh, "Every", "每隔"),
                                 style = KettuType.facts,
                                 color = colors.ink3,
                             )
-                            if (item.shift == ScheduledRun.Shift.GAP) {
-                                KettuTag(text = KettuStrings.t("DST"), color = colors.warning, background = colors.warningTint)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                everyChoices.forEach { mins ->
+                                    val label = if (mins >= 60 && mins % 60 == 0) {
+                                        val h = mins / 60
+                                        if (isZh) "${h}小时" else if (h == 1) "1 hour" else "$h hours"
+                                    } else {
+                                        if (isZh) "${mins}分钟" else "$mins min"
+                                    }
+                                    FilterChipPill(
+                                        label = label,
+                                        selected = intervalMinutes == mins,
+                                        onClick = {
+                                            intervalMinutes = mins
+                                            emitForMode(ScheduleMode.INTERVAL)
+                                        },
+                                    )
+                                }
+                            }
+                            HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
+                            TimeOfDayPicker(
+                                hour = everyFromHour,
+                                minute = everyFromMinute,
+                                isZh = isZh,
+                                label = KettuStrings.t("Counted from"),
+                                showPresets = false,
+                                onChange = { h, m ->
+                                    everyFromHour = h
+                                    everyFromMinute = m
+                                    emitForMode(ScheduleMode.INTERVAL)
+                                },
+                            )
+                        }
+                    }
+
+                    ScheduleMode.CRON -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LabeledTextField(
+                                label = KettuStrings.t("Cron expression"),
+                                value = cronText,
+                                onValueChange = {
+                                    cronText = it
+                                    emitForMode(ScheduleMode.CRON)
+                                },
+                                placeholder = "0 9 * * 1-5",
+                                singleLine = true,
+                                monospace = true,
+                            )
+                            Text(
+                                text = KettuStrings.t("minute hour day month weekday · * any · a-b range · a,b list · */n every n"),
+                                style = KettuType.tag,
+                                color = colors.ink3,
+                            )
+                        }
+                    }
+                }
+
+                // Validation problem banner
+                if (problem != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.dangerTint)
+                            .border(0.5.dp, colors.dangerBorder, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        KettuIconView(KettuIcon.AlertCircle, size = 15.dp, tint = colors.dangerStrong)
+                        SelectionContainer(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = describeScheduleProblem(problem, isZh),
+                                style = KettuType.facts,
+                                color = colors.danger,
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
+
+                // Next three runs (or Runs once) preview
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        KettuIconView(KettuIcon.Calendar, size = 14.dp, tint = colors.control)
+                        Text(
+                            text = if (schedule is Schedule.Once) KettuStrings.t("Runs once") else KettuStrings.t("Next three runs"),
+                            style = KettuType.section.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.ink2,
+                        )
+                    }
+                    if (nextThree.isEmpty()) {
+                        Text(
+                            text = tr(isZh, "No upcoming runs under this schedule.", "当前计划在未来没有可触发时间。"),
+                            style = KettuType.facts,
+                            color = colors.ink3,
+                        )
+                    } else {
+                        nextThree.forEachIndexed { idx, item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colors.subtle)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.primaryBg),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}",
+                                        style = KettuType.tag.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.primaryInk,
+                                    )
+                                }
+                                Text(
+                                    text = formatFullDateTime(item.at, isZh),
+                                    style = KettuType.facts,
+                                    color = colors.ink,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = formatRelativeFuture(item.at, nowMs, isZh),
+                                    style = KettuType.facts,
+                                    color = colors.ink3,
+                                )
+                                if (item.shift == ScheduledRun.Shift.GAP) {
+                                    KettuTag(text = KettuStrings.t("DST"), color = colors.warning, background = colors.warningTint)
+                                }
                             }
                         }
                     }
                 }
             }
         }
+
+        // Footnote: timezone note + "Not saved..." note when edited schedule is invalid
+        val zoneNote = if (!hostName.isNullOrBlank()) {
+            KettuStrings.tf("In %@’s time zone.", hostName)
+        } else {
+            KettuStrings.t("In local time.")
+        }
+        val wakeNote = KettuStrings.t("A run missed while the computer sleeps starts when it wakes.")
+        Text(
+            text = "$zoneNote $wakeNote",
+            style = KettuType.facts,
+            color = colors.ink3,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+        if (savedSchedule != null && savedSchedule != schedule && problem != null) {
+            Text(
+                text = KettuStrings.tf(
+                    "Not saved. The routine still runs on its last valid schedule: %@",
+                    savedSchedule.describe(locale),
+                ),
+                style = KettuType.facts,
+                color = colors.warning,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
     }
 }
 
-/** 时刻选择器（小时/分钟微调 + 常用时刻快捷胶囊）。 */
+/** Time-of-day picker with hour/minute steppers and optional quick presets. */
 @Composable
 private fun TimeOfDayPicker(
     hour: Int,
     minute: Int,
     isZh: Boolean,
     onChange: (Int, Int) -> Unit,
+    label: String = KettuStrings.t("Time"),
+    showPresets: Boolean = true,
 ) {
     val colors = Palette.colors
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3452,7 +3529,7 @@ private fun TimeOfDayPicker(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = tr(isZh, "Time", "运行时刻"),
+                text = label,
                 style = KettuType.facts,
                 color = colors.ink3,
             )
@@ -3477,19 +3554,21 @@ private fun TimeOfDayPicker(
                 StepperIconButton(label = "+", onClick = { onChange(hour, (minute + 5) % 60) })
             }
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            listOf(8 to 0, 9 to 0, 12 to 0, 17 to 0, 22 to 0, 2 to 0).forEach { (h, m) ->
-                val label = "%02d:%02d".format(Locale.US, h, m)
-                FilterChipPill(
-                    label = label,
-                    selected = hour == h && minute == m,
-                    onClick = { onChange(h, m) },
-                )
+        if (showPresets) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(8 to 0, 9 to 0, 12 to 0, 17 to 0, 22 to 0, 2 to 0).forEach { (h, m) ->
+                    val presetLabel = "%02d:%02d".format(Locale.US, h, m)
+                    FilterChipPill(
+                        label = presetLabel,
+                        selected = hour == h && minute == m,
+                        onClick = { onChange(h, m) },
+                    )
+                }
             }
         }
     }
@@ -3971,6 +4050,13 @@ private fun StepperIconButton(
 // ============================================================================
 
 private fun tr(isZh: Boolean, en: String, zh: String): String = if (isZh) zh else en
+
+/** Builds the routine deletion confirmation message accurately noting run-session deletion. */
+internal fun routineDeleteConfirmationMessage(sessionCount: Int, isZh: Boolean): String = when {
+    sessionCount <= 0 -> KettuStrings.t("It has no run sessions.")
+    sessionCount == 1 -> if (isZh) "它的 1 个运行的会话会一起删掉。" else "Its 1 run session is deleted with it."
+    else -> KettuStrings.tf("Its %lld run sessions are deleted with it.", sessionCount)
+}
 
 private fun describeScheduleProblem(problem: ScheduleProblem, isZh: Boolean): String = when (val r = problem.reason) {
     ScheduleProblem.Reason.Past -> tr(isZh, "Choose a date and time in the future.", "请选择未来的日期和时间。")

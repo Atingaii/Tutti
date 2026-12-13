@@ -1,4 +1,5 @@
 package cn.sparkon.tutti.ui.main
+import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.background
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -28,6 +28,7 @@ import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.AppSection
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.SessionPanelKind
+import cn.sparkon.tutti.app.SessionRef
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
@@ -35,7 +36,6 @@ import cn.sparkon.tutti.theme.LocalLanguageVersion
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.artifacts.ArtifactViewerScreen
 import cn.sparkon.tutti.ui.artifacts.ArtifactsTabScreen
-import cn.sparkon.tutti.ui.artifacts.SessionArtifactsPanelScreen
 import cn.sparkon.tutti.ui.board.BoardPanelScreen
 import cn.sparkon.tutti.ui.board.ModelRequestsPanelScreen
 import cn.sparkon.tutti.ui.board.NewSubSessionScreen
@@ -56,13 +56,14 @@ import cn.sparkon.tutti.ui.changes.DiffViewerScreen
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuGlassIconButton
-import cn.sparkon.tutti.ui.devices.DevicesPanelScreen
 import cn.sparkon.tutti.ui.files.FileViewerScreen
 import cn.sparkon.tutti.ui.files.FilesPanelScreen
 import cn.sparkon.tutti.ui.home.HomeScreen
 import cn.sparkon.tutti.ui.hosts.AddComputerScreen
 import cn.sparkon.tutti.ui.hosts.AgentDetailScreen
 import cn.sparkon.tutti.ui.hosts.ArchivedSessionsRedesignScreen
+import cn.sparkon.tutti.ui.hosts.HarnessDetailScreen
+import cn.sparkon.tutti.ui.hosts.HarnessLogScreen
 import cn.sparkon.tutti.ui.hosts.HostDashboardScreen
 import cn.sparkon.tutti.ui.hosts.HostLoadScreen
 import cn.sparkon.tutti.ui.hosts.HostManageScreen
@@ -71,7 +72,13 @@ import cn.sparkon.tutti.ui.hosts.HostProjectsScreen
 import cn.sparkon.tutti.ui.hosts.HostSessionsScreen
 import cn.sparkon.tutti.ui.hosts.HostSettingsScreen
 import cn.sparkon.tutti.ui.hosts.HostsListScreen
+import cn.sparkon.tutti.ui.hosts.ModelProvidersScreen
 import cn.sparkon.tutti.ui.hosts.PairingScreen
+import cn.sparkon.tutti.ui.hosts.SshServersScreen
+import cn.sparkon.tutti.ui.live.BrowserLiveScreen
+import cn.sparkon.tutti.ui.live.ComputerLiveScreen
+import cn.sparkon.tutti.ui.live.SurfaceInitialFocus
+import cn.sparkon.tutti.ui.live.SurfacesPanelScreen
 import cn.sparkon.tutti.ui.marketplace.MarketBuiltinScreen
 import cn.sparkon.tutti.ui.marketplace.MarketItemScreen
 import cn.sparkon.tutti.ui.marketplace.MarketListingScreen
@@ -82,6 +89,7 @@ import cn.sparkon.tutti.ui.marketplace.MarketplaceScreen
 import cn.sparkon.tutti.ui.marketplace.McpServerDetailScreen
 import cn.sparkon.tutti.ui.marketplace.PluginHomeScreen
 import cn.sparkon.tutti.ui.marketplace.WorkflowDetailScreen
+import cn.sparkon.tutti.ui.plugins.PluginPanelScreen
 import cn.sparkon.tutti.ui.projects.ProjectPageScreen
 import cn.sparkon.tutti.ui.projects.ProjectWorktreeSettingsScreen
 import cn.sparkon.tutti.ui.projects.ProjectWorktreesScreen
@@ -90,13 +98,16 @@ import cn.sparkon.tutti.ui.routines.RoutineDetailScreen
 import cn.sparkon.tutti.ui.routines.RoutinesTabScreen
 import cn.sparkon.tutti.ui.settings.LanguageScreen
 import cn.sparkon.tutti.ui.settings.PhoneReportScreen
+import cn.sparkon.tutti.ui.settings.ThemeLibraryScreen
 import cn.sparkon.tutti.ui.settings.YouScreen
 import cn.sparkon.tutti.ui.settings.YouSubPageScreen
+import cn.sparkon.tutti.ui.swarm.SwarmPanelScreen
 import cn.sparkon.tutti.ui.tasks.TaskDocumentScreen
 import cn.sparkon.tutti.ui.tasks.TaskScreen
-import cn.sparkon.tutti.ui.terminal.TerminalPanelScreen
 import cn.sparkon.tutti.ui.usage.PlanLimitsDetailScreen
 import cn.sparkon.tutti.ui.usage.UsageTabScreen
+import cn.sparkon.tutti.ui.workbench.SessionWorkbenchArtifactsPane
+import sh.kettu.kit.model.PluginPanelId
 
 /**
  * 全量主 Tab 内容分发入口（Sessions / Artifacts / Routines / Usage 全部已真实接线）。
@@ -157,6 +168,7 @@ fun SecondaryRouteHost(
                         projectPath = projectPath,
                         onBack = onBack,
                         onNavigate = onNavigate,
+                        sessionRef = route.ref,
                     )
                     SessionPanelKind.Changes -> ChangesPanelScreen(
                         app = app,
@@ -164,14 +176,29 @@ fun SecondaryRouteHost(
                         projectPath = projectPath,
                         onBack = onBack,
                         onNavigate = onNavigate,
+                        sessionRef = route.ref,
                     )
-                    SessionPanelKind.Terminal -> TerminalPanelScreen(
+                    SessionPanelKind.Terminal -> SurfacesPanelScreen(
+                        app = app,
+                        host = host,
+                        sessionRef = route.ref,
+                        onBack = onBack,
+                        initialFocus = SurfaceInitialFocus.Terminal,
+                    )
+                    SessionPanelKind.Browser -> BrowserLiveScreen(
                         app = app,
                         host = host,
                         sessionRef = route.ref,
                         onBack = onBack,
                     )
-                    SessionPanelKind.Devices -> DevicesPanelScreen(
+                    SessionPanelKind.Devices -> SurfacesPanelScreen(
+                        app = app,
+                        host = host,
+                        sessionRef = route.ref,
+                        onBack = onBack,
+                        initialFocus = SurfaceInitialFocus.Device,
+                    )
+                    SessionPanelKind.Computer -> ComputerLiveScreen(
                         app = app,
                         host = host,
                         sessionRef = route.ref,
@@ -197,7 +224,15 @@ fun SecondaryRouteHost(
                         sessionRef = route.ref,
                         onBack = onBack,
                     )
-                    SessionPanelKind.Artifacts -> SessionArtifactsPanelScreen(
+                    SessionPanelKind.Artifacts -> SessionWorkbenchArtifactsPane(
+                        app = app,
+                        host = host,
+                        sessionRef = route.ref,
+                        projectPath = projectPath,
+                        onBack = onBack,
+                        onNavigate = onNavigate,
+                    )
+                    SessionPanelKind.Swarm -> SwarmPanelScreen(
                         app = app,
                         host = host,
                         sessionRef = route.ref,
@@ -205,6 +240,50 @@ fun SecondaryRouteHost(
                         onNavigate = onNavigate,
                     )
                 }
+            }
+        }
+
+        is AppRoute.ProjectPanel -> {
+            val host = resolveHost(route.hostId)
+            if (host == null) {
+                HostMissingFallback(onBack = onBack)
+            } else {
+                when (route.kind) {
+                    SessionPanelKind.Changes -> ChangesPanelScreen(
+                        app = app,
+                        host = host,
+                        projectPath = route.projectPath,
+                        onBack = onBack,
+                        onNavigate = onNavigate,
+                        sessionRef = null,
+                    )
+                    else -> FilesPanelScreen(
+                        app = app,
+                        host = host,
+                        projectPath = route.projectPath,
+                        onBack = onBack,
+                        onNavigate = onNavigate,
+                        sessionRef = null,
+                    )
+                }
+            }
+        }
+
+        is AppRoute.PluginPanel -> {
+            val host = resolveHost(route.hostId)
+            if (host != null) {
+                PluginPanelScreen(
+                    app = app,
+                    host = host,
+                    panelId = PluginPanelId(route.pluginId, route.viewId),
+                    onBack = onBack,
+                    sessionRef = route.sessionId?.let { SessionRef(route.hostId, it) },
+                    projectPath = route.projectPath,
+                    onOpenPluginSettings = { pid -> onNavigate(AppRoute.PluginHome(route.hostId, pid)) },
+                    onRemovedFromWorkbench = onBack,
+                )
+            } else {
+                HostMissingFallback(onBack = onBack)
             }
         }
 
@@ -219,6 +298,7 @@ fun SecondaryRouteHost(
                     initialLine = route.line,
                     onBack = onBack,
                     onNavigate = onNavigate,
+                    startInEditMode = route.startInEditMode,
                 )
             } else {
                 HostMissingFallback(onBack = onBack)
@@ -303,7 +383,14 @@ fun SecondaryRouteHost(
         is AppRoute.Host -> {
             val host = resolveHost(route.hostId)
             if (host != null) {
-                HostDashboardScreen(app = app, host = host, onBack = onBack, onNavigate = onNavigate)
+                HostDashboardScreen(
+                    app = app,
+                    host = host,
+                    onBack = onBack,
+                    onNavigate = onNavigate,
+                    onOpenProviders = { onNavigate(AppRoute.ModelProviders(host.id)) },
+                    onOpenSshServers = { onNavigate(AppRoute.SshServers(host.id)) },
+                )
             } else {
                 HostMissingFallback(onBack = onBack)
             }
@@ -379,6 +466,63 @@ fun SecondaryRouteHost(
             val host = resolveHost(route.hostId)
             if (host != null) {
                 AgentDetailScreen(app = app, host = host, agentId = route.agentId, onBack = onBack)
+            } else {
+                HostMissingFallback(onBack = onBack)
+            }
+        }
+
+        is AppRoute.HarnessDetail -> {
+            val host = resolveHost(route.hostId)
+            if (host != null) {
+                HarnessDetailScreen(
+                    app = app,
+                    host = host,
+                    harnessId = route.harnessId,
+                    onBack = onBack,
+                    onNavigate = onNavigate,
+                    onOpenLog = { onNavigate(AppRoute.HarnessLog(host.id, route.harnessId)) },
+                )
+            } else {
+                HostMissingFallback(onBack = onBack)
+            }
+        }
+
+        is AppRoute.HarnessLog -> {
+            val host = resolveHost(route.hostId)
+            if (host != null) {
+                HarnessLogScreen(
+                    app = app,
+                    host = host,
+                    harnessId = route.harnessId,
+                    onBack = onBack,
+                )
+            } else {
+                HostMissingFallback(onBack = onBack)
+            }
+        }
+
+        is AppRoute.ModelProviders -> {
+            val host = resolveHost(route.hostId)
+            if (host != null) {
+                ModelProvidersScreen(
+                    app = app,
+                    host = host,
+                    onBack = onBack,
+                    onNavigate = onNavigate,
+                )
+            } else {
+                HostMissingFallback(onBack = onBack)
+            }
+        }
+
+        is AppRoute.SshServers -> {
+            val host = resolveHost(route.hostId)
+            if (host != null) {
+                SshServersScreen(
+                    app = app,
+                    host = host,
+                    onBack = onBack,
+                )
             } else {
                 HostMissingFallback(onBack = onBack)
             }
@@ -691,6 +835,15 @@ fun SecondaryRouteHost(
             onNavigate = onNavigate,
         )
 
+        is AppRoute.ThemeLibrary -> ThemeLibraryScreen(
+            app = app,
+            themeStore = app.themeStore,
+            onBack = onBack,
+            onInstalled = { name ->
+                app.showToast(KettuStrings.tf("Installed \"%@\" and switched to it.", name))
+            },
+        )
+
         is AppRoute.Language -> LanguageScreen(
             app = app,
             onBack = onBack,
@@ -878,7 +1031,7 @@ internal fun SecondaryTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(colors.app)
-            .statusBarsPadding(),
+            .topSafeInsetPadding(),
     ) {
         Row(
             modifier = Modifier

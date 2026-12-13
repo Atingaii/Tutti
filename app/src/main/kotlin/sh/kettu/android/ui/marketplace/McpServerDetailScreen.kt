@@ -108,6 +108,8 @@ import sh.kettu.kit.model.McpTerminalApps
 import sh.kettu.kit.model.McpTerminalRow
 import sh.kettu.kit.model.McpToolChanges
 import sh.kettu.kit.model.McpToolDiff
+import sh.kettu.kit.model.hasRiskToolTags
+import sh.kettu.kit.model.preselectSafeChangedTools
 import sh.kettu.kit.model.McpToolsChange
 import sh.kettu.kit.model.commandLine
 import sh.kettu.kit.model.running
@@ -1194,12 +1196,16 @@ fun McpServerDetailScreen(
 
     // Tool changes diff review sheet
     if (showDiffSheet && server != null) {
+        val toolTagsByName = remember(insight) {
+            insight?.tools.orEmpty().associate { it.name to it.tags }
+        }
         McpToolDiffSheet(
             app = app,
             host = host,
             server = server,
             holds = toolChanges?.holds == true,
             diffs = toolDiffs,
+            tagsByTool = toolTagsByName,
             onAccepted = {
                 showDiffSheet = false
                 scope.launch { reloadDetail() }
@@ -1344,15 +1350,20 @@ private fun McpToolDiffSheet(
     server: MarketServer,
     holds: Boolean,
     diffs: List<McpToolDiff>,
+    tagsByTool: Map<String, List<String>> = emptyMap(),
     onAccepted: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = Palette.colors
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val selected = remember(diffs) {
+    // Preselect only safe (non-risk-tagged) tools; leave risk-tagged tools unchecked for explicit approval.
+    val selected = remember(diffs, tagsByTool) {
+        val safeNames = preselectSafeChangedTools(diffs, tagsByTool)
         mutableStateMapOf<String, Boolean>().apply {
-            diffs.filter { it.kind != McpToolDiff.Kind.REMOVED }.forEach { put(it.name, true) }
+            diffs.filter { it.kind != McpToolDiff.Kind.REMOVED }.forEach { diff ->
+                put(diff.name, diff.name in safeNames)
+            }
         }
     }
     var busy by remember { mutableStateOf(false) }
@@ -1373,9 +1384,9 @@ private fun McpToolDiffSheet(
             )
             Text(
                 text = if (holds) {
-                    KettuStrings.t("New or changed tools are held back from agents until you accept them.")
+                    KettuStrings.t("Agents get the tools you check once you accept them; the rest stay held back.")
                 } else {
-                    KettuStrings.t("Tool definitions changed since last accepted.")
+                    KettuStrings.t("Accepting a change stops the notice; agents have these tools either way.")
                 },
                 style = KettuType.facts,
                 color = colors.ink2,
@@ -1391,7 +1402,8 @@ private fun McpToolDiffSheet(
                     diffs.forEachIndexed { idx, diff ->
                         if (idx > 0) MarketCardDivider()
                         val canAccept = diff.kind != McpToolDiff.Kind.REMOVED
-                        val checked = selected[diff.name] ?: true
+                        val checked = selected[diff.name] ?: false
+                        val toolTags = tagsByTool[diff.name].orEmpty()
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1403,29 +1415,64 @@ private fun McpToolDiffSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                Column(
                                     modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Text(
                                         text = diff.name,
                                         style = KettuType.code.copy(fontWeight = FontWeight.SemiBold),
                                         color = colors.ink,
                                     )
-                                    KettuTag(
-                                        text = diff.kind.rawValue,
-                                        color = when (diff.kind) {
-                                            McpToolDiff.Kind.ADDED -> colors.success
-                                            McpToolDiff.Kind.REMOVED -> colors.dangerStrong
-                                            McpToolDiff.Kind.CHANGED -> colors.warning
-                                        },
-                                        background = when (diff.kind) {
-                                            McpToolDiff.Kind.ADDED -> colors.successTint
-                                            McpToolDiff.Kind.REMOVED -> colors.dangerTint
-                                            McpToolDiff.Kind.CHANGED -> colors.warningTint
-                                        },
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    ) {
+                                        KettuTag(
+                                            text = when (diff.kind) {
+                                                McpToolDiff.Kind.ADDED -> KettuStrings.t("New")
+                                                McpToolDiff.Kind.CHANGED -> KettuStrings.t("Changed")
+                                                McpToolDiff.Kind.REMOVED -> KettuStrings.t("Removed")
+                                            },
+                                            color = when (diff.kind) {
+                                                McpToolDiff.Kind.ADDED -> colors.primaryInk
+                                                McpToolDiff.Kind.REMOVED -> colors.ink2
+                                                McpToolDiff.Kind.CHANGED -> colors.warning
+                                            },
+                                            background = when (diff.kind) {
+                                                McpToolDiff.Kind.ADDED -> colors.primaryBg
+                                                McpToolDiff.Kind.REMOVED -> colors.subtle
+                                                McpToolDiff.Kind.CHANGED -> colors.warningTint
+                                            },
+                                        )
+                                        toolTags.forEach { tag ->
+                                            val risky = hasRiskToolTags(listOf(tag))
+                                            val tagLabel = when (tag.lowercase()) {
+                                                "read-only" -> KettuStrings.t("Read-only")
+                                                "changes" -> KettuStrings.t("Changes data")
+                                                "deletes" -> KettuStrings.t("Deletes data")
+                                                else -> tag
+                                            }
+                                            KettuTag(
+                                                text = tagLabel,
+                                                color = if (tag.equals("deletes", ignoreCase = true)) {
+                                                    colors.dangerStrong
+                                                } else if (risky) {
+                                                    colors.warning
+                                                } else {
+                                                    colors.ink2
+                                                },
+                                                background = if (tag.equals("deletes", ignoreCase = true)) {
+                                                    colors.dangerTint
+                                                } else if (risky) {
+                                                    colors.warningTint
+                                                } else {
+                                                    colors.subtle
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
                                 if (canAccept) {
                                     KettuSwitch(
@@ -1433,6 +1480,13 @@ private fun McpToolDiffSheet(
                                         onCheckedChange = { selected[diff.name] = it },
                                     )
                                 }
+                            }
+                            if (diff.kind == McpToolDiff.Kind.REMOVED) {
+                                Text(
+                                    text = KettuStrings.t("Gone from the server; nothing to accept."),
+                                    style = KettuType.facts,
+                                    color = colors.ink3,
+                                )
                             }
                             diff.descriptionLines.forEach { line ->
                                 Text(
@@ -1453,27 +1507,38 @@ private fun McpToolDiffSheet(
                 }
             }
             val acceptList = diffs.filter {
-                it.kind != McpToolDiff.Kind.REMOVED && (selected[it.name] ?: true)
+                it.kind != McpToolDiff.Kind.REMOVED && (selected[it.name] == true)
             }.map { it.name }
-            MarketPillButton(
-                text = KettuStrings.tf("Accept %lld selected", acceptList.size),
-                variant = MarketPillButtonVariant.Primary,
-                loading = busy,
-                enabled = !busy && acceptList.isNotEmpty(),
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    busy = true
-                    error = null
-                    scope.launch {
-                        runCatching {
-                            host.client.acceptMcpTools(server.id, acceptList)
-                            app.showToast(KettuStrings.t("Tools accepted"))
-                            onAccepted()
-                        }.onFailure { error = it.message }
-                        busy = false
-                    }
-                },
-            )
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MarketPillButton(
+                    text = KettuStrings.t("Keep all held"),
+                    variant = MarketPillButtonVariant.Plain,
+                    enabled = !busy,
+                    onClick = onDismiss,
+                )
+                MarketPillButton(
+                    text = KettuStrings.tf("Accept %lld", acceptList.size),
+                    variant = MarketPillButtonVariant.Primary,
+                    loading = busy,
+                    enabled = !busy && acceptList.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        busy = true
+                        error = null
+                        scope.launch {
+                            runCatching {
+                                host.client.acceptMcpTools(server.id, acceptList)
+                                app.showToast(KettuStrings.t("Tools accepted"))
+                                onAccepted()
+                            }.onFailure { error = it.message }
+                            busy = false
+                        }
+                    },
+                )
+            }
         }
     }
 }

@@ -385,4 +385,129 @@ class ThreadStateTest {
             cache.close()
         }
     }
+
+    @Test
+    fun `preserveOlderPrefixFrom keeps loaded history prefix and earlier cursor on overlapping snapshot`() {
+        val previous = ThreadState.fromSnapshot(
+            SessionSnapshot(
+                session = sampleSessionJson(id = "s-hist"),
+                entries = listOf(
+                    obj("""{ "id": "e4", "kind": "user", "content": [{ "kind": "text", "text": "four" }] }"""),
+                    obj("""{ "id": "e5", "kind": "agent", "markdown": "five", "streaming": false }"""),
+                ),
+                seq = 10,
+                older = 30,
+            ),
+        )
+        previous.applyPage(
+            OlderPage(
+                entries = listOf(
+                    obj("""{ "id": "e2", "kind": "user", "content": [{ "kind": "text", "text": "two" }] }"""),
+                    obj("""{ "id": "e3", "kind": "agent", "markdown": "three", "streaming": false }"""),
+                ),
+                older = 10,
+            ),
+        )
+
+        val fresh = ThreadState.fromSnapshot(
+            SessionSnapshot(
+                session = sampleSessionJson(id = "s-hist"),
+                entries = listOf(
+                    obj("""{ "id": "e4", "kind": "user", "content": [{ "kind": "text", "text": "four" }] }"""),
+                    obj("""{ "id": "e5", "kind": "agent", "markdown": "five updated", "streaming": false }"""),
+                    obj("""{ "id": "e6", "kind": "user", "content": [{ "kind": "text", "text": "six" }] }"""),
+                ),
+                seq = 12,
+                older = 30,
+            ),
+        )
+
+        val preserved = fresh.preserveOlderPrefixFrom(previous)
+        assertTrue(preserved)
+        assertEquals(listOf("e2", "e3", "e4", "e5", "e6"), fresh.order)
+        assertEquals(10, fresh.older)
+        assertEquals("five updated", (fresh.byId["e5"] as ThreadEntry.Agent).entry.markdown)
+    }
+
+    @Test
+    fun `preserveOlderPrefixFrom clears older cursor when previous reached thread start`() {
+        val previous = ThreadState.fromSnapshot(
+            SessionSnapshot(
+                session = sampleSessionJson(id = "s-start"),
+                entries = listOf(
+                    obj("""{ "id": "e3", "kind": "user", "content": [{ "kind": "text", "text": "three" }] }"""),
+                ),
+                seq = 5,
+                older = 2,
+            ),
+        )
+        previous.applyPage(
+            OlderPage(
+                entries = listOf(
+                    obj("""{ "id": "e1", "kind": "user", "content": [{ "kind": "text", "text": "one" }] }"""),
+                    obj("""{ "id": "e2", "kind": "agent", "markdown": "two", "streaming": false }"""),
+                ),
+                older = null,
+            ),
+        )
+
+        val fresh = ThreadState.fromSnapshot(
+            SessionSnapshot(
+                session = sampleSessionJson(id = "s-start"),
+                entries = listOf(
+                    obj("""{ "id": "e3", "kind": "user", "content": [{ "kind": "text", "text": "three" }] }"""),
+                ),
+                seq = 6,
+                older = 2,
+            ),
+        )
+
+        assertTrue(fresh.preserveOlderPrefixFrom(previous))
+        assertEquals(listOf("e1", "e2", "e3"), fresh.order)
+        assertNull(fresh.older)
+    }
+
+    @Test
+    fun `preserveOlderPrefixFrom skips when snapshot has no older page or does not overlap`() {
+        val previous = ThreadState.fromSnapshot(
+            SessionSnapshot(
+                session = sampleSessionJson(id = "s-gap"),
+                entries = listOf(
+                    obj("""{ "id": "e1", "kind": "user", "content": [{ "kind": "text", "text": "one" }] }"""),
+                    obj("""{ "id": "e2", "kind": "agent", "markdown": "two", "streaming": false }"""),
+                ),
+                seq = 4,
+                older = null,
+            ),
+        )
+
+        // Full snapshot (older == null) must not prepend stale entries.
+        val fullReset = ThreadState.fromSnapshot(
+            SessionSnapshot(
+                session = sampleSessionJson(id = "s-gap"),
+                entries = listOf(
+                    obj("""{ "id": "e2", "kind": "agent", "markdown": "two", "streaming": false }"""),
+                ),
+                seq = 5,
+                older = null,
+            ),
+        )
+        assertEquals(false, fullReset.preserveOlderPrefixFrom(previous))
+        assertEquals(listOf("e2"), fullReset.order)
+
+        // Disjoint snapshot with a gap must not stitch across missing entries.
+        val disjoint = ThreadState.fromSnapshot(
+            SessionSnapshot(
+                session = sampleSessionJson(id = "s-gap"),
+                entries = listOf(
+                    obj("""{ "id": "e9", "kind": "user", "content": [{ "kind": "text", "text": "nine" }] }"""),
+                ),
+                seq = 12,
+                older = 8,
+            ),
+        )
+        assertEquals(false, disjoint.preserveOlderPrefixFrom(previous))
+        assertEquals(listOf("e9"), disjoint.order)
+        assertEquals(8, disjoint.older)
+    }
 }

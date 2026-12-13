@@ -1,4 +1,5 @@
 package cn.sparkon.tutti.ui.welcome
+import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
 import android.Manifest
 import android.content.ClipData
@@ -38,7 +39,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -47,7 +47,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -73,7 +72,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -100,6 +101,7 @@ import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.LocalLanguageVersion
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.common.ConnectionStatusDot
+import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.DropdownMenu
 import cn.sparkon.tutti.ui.common.HostLinkVisual
 import cn.sparkon.tutti.ui.common.KettuButton
@@ -118,30 +120,55 @@ import cn.sparkon.tutti.ui.hosts.remoteOffNote
 import sh.kettu.kit.account.AccountClient
 import sh.kettu.kit.account.AccountStatus
 import sh.kettu.kit.account.SignInFailure
+import sh.kettu.kit.push.NotificationChoices
+import sh.kettu.kit.push.NotificationsUpdate
 import sh.kettu.kit.remote.AccountComputer
 import sh.kettu.kit.remote.AccountHost
 import sh.kettu.kit.remote.OwnRelay
 import sh.kettu.kit.remote.PairingCode
 import sh.kettu.kit.remote.ShortPairingCode
 
-/** 首次引导四步流程（1:1 对齐 iOS Onboarding 视觉与动效）。 */
+private const val GITHUB_REPO_URL = "https://github.com/Atingaii/Tutti"
+
+/**
+ * First-run onboarding steps aligned with `g13-system` mobile hi-fi and iOS PR #222.
+ * Existing persisted names (`Welcome`, `Computers`, `Notifications`, `PairOrDone`) are preserved
+ * so in-progress onboarding restores cleanly across app upgrades.
+ */
 private enum class WelcomeStep {
-    /** 第 1 步：品牌纸雪景欢迎页 + 语言切换 + 登录 / 本地模式入口。 */
+    /** Brand paper-snow welcome stage with language selector and Get started CTA. */
     Welcome,
 
-    /** 第 2 步：账号登录后的电脑发现与桌面安装引导。 */
+    /** Step 1: Choose between "With a Kettu account" and "Local". */
+    Choose,
+
+    /** Step 2 (account): Sign in via kettu.sh or handle device-limit full state. */
+    SignIn,
+
+    /** Step 3 (account): Account computer discovery and one-tap pairing. */
     Computers,
 
-    /** 第 3 步：通知权限申请与锁屏快捷提醒开关。 */
+    /** Desktop download / install guidance reachable from Computers or PairOrDone. */
+    Install,
+
+    /** Step 4 (account): Notification permission, 4 event toggles, and GitHub Star prompt. */
     Notifications,
 
-    /** 第 4 步：本地配对链接/扫码接入或配对完成确认。 */
+    /** Step 2 (local): Direct Wi-Fi / Tailscale local network overview. */
+    LocalNetwork,
+
+    /** Step 3 (local) or fallback: Scan QR / paste pairing link, or paired confirmation. */
     PairOrDone,
 }
 
+private enum class OnboardingModeChoice {
+    Account,
+    Local,
+}
+
 /**
- * The steps left last time, short of notifications, which need the computers paired then; the
- * account's steps only while it is still signed in.
+ * Restores previously saved onboarding steps, stopping before Notifications (which depend on
+ * paired computers) and resetting account-only steps if the account is no longer signed in.
  */
 private fun restoredSteps(saved: List<String>, status: AccountStatus): List<WelcomeStep> {
     val kept = saved
@@ -155,8 +182,9 @@ private fun restoredSteps(saved: List<String>, status: AccountStatus): List<Welc
 private val EaseOutQuint = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 /**
- * Kettu Android 首次引导页（1:1 复刻 iOS WelcomeView + OnboardingStage + OnboardingSteps）。
- * 顶部纸雪景插画展台 + 飘雪与柔和山丘，下方 Source Serif 4 标题、进度胶囊与拇指可达的底部操作区。
+ * Kettu Android onboarding flow aligned 1:1 with `g13-system` hi-fi screens and iOS PR #222.
+ * Features the paper-snow stage, Source Serif 4 titles, localized step pager, Kettu blue toggles,
+ * 3x3 DotMatrix loading indicators, and thumb-reachable footer actions.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -164,7 +192,7 @@ fun WelcomeScreen(
     app: AppModel,
     activity: AppCompatActivity,
 ) {
-    // 订阅语言版本号，确保右上角语言切换胶囊点击后立刻刷新全屏文案
+    // Subscribe to language version so changing the top-right language pill refreshes copy immediately.
     val langVersion = LocalLanguageVersion.current
     val _langGuard = langVersion
 
@@ -177,30 +205,34 @@ fun WelcomeScreen(
     var backStack by remember { mutableStateOf(restoredSteps(app.savedOnboardingSteps(), app.account.status.value)) }
     val step = backStack.last()
 
+    var selectedMode by remember {
+        mutableStateOf(if (ui.localMode) OnboardingModeChoice.Local else OnboardingModeChoice.Account)
+    }
     var signInError by remember { mutableStateOf<String?>(null) }
     var deviceLimitHit by remember { mutableStateOf(false) }
 
-    // 同账号电脑列表与在线一键配对发现状态
+    // Account computers discovery & one-tap pairing state
     var accountComputers by remember { mutableStateOf<List<AccountComputer>?>(null) }
     var activeAccountPair by remember { mutableStateOf<AccountHost?>(null) }
     var accountPairError by remember { mutableStateOf<String?>(null) }
     var computersError by remember { mutableStateOf(false) }
     var computersRefreshTick by remember { mutableIntStateOf(0) }
 
-    // 引导页全屏相机扫码器状态（对应 iOS WelcomeView 的 .fullScreenCover(item: $pairing)）
+    // Full-screen camera QR scanner state
     var scannerVisible by remember { mutableStateOf(false) }
     var scannerInitialLink by remember { mutableStateOf<String?>(null) }
+    var scannerOpens by remember { mutableIntStateOf(0) }
 
-    // 通知偏好开关（步骤 3）
+    // Notifications step preferences (4 switches matching g13-system/notify.html)
+    var notifyPermissions by remember { mutableStateOf(true) }
+    var notifyTurnEnded by remember { mutableStateOf(true) }
+    var notifyErrors by remember { mutableStateOf(true) }
     var notifyLive by remember { mutableStateOf(app.notifications.liveUpdatesEnabled) }
     var notifPermissionGranted by remember { mutableStateOf(app.notifications.hasPermission()) }
 
-    // 步骤 4 配对链接输入
+    // Pairing link manual entry state
     var pairingInput by remember { mutableStateOf("") }
     var pairingError by remember { mutableStateOf<String?>(null) }
-
-    // Each opening is a page of its own, so a link opened over another takes its place.
-    var scannerOpens by remember { mutableIntStateOf(0) }
 
     fun openScanner(initialLink: String? = null) {
         scannerInitialLink = initialLink
@@ -208,16 +240,38 @@ fun WelcomeScreen(
         scannerVisible = true
     }
 
-    // Android 13+ 系统通知权限请求启动器
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        notifPermissionGranted = granted
-        app.notifications.liveUpdatesEnabled = notifyLive
-        if (ui.hosts.isNotEmpty()) {
-            app.finishWelcome()
-        } else {
-            backStack = backStack + WelcomeStep.PairOrDone
+    fun openGitHubStar() {
+        app.dismissStar()
+        runCatching {
+            CustomTabsIntent.Builder().setShowTitle(true).build()
+                .launchUrl(activity, Uri.parse(GITHUB_REPO_URL))
+        }
+    }
+
+    fun applyNotificationChoicesToHosts() {
+        val update = NotificationsUpdate(
+            permission = notifyPermissions,
+            turnEnded = notifyTurnEnded,
+            errors = notifyErrors,
+        )
+        val hosts = ui.hosts
+        if (hosts.isEmpty()) return
+        scope.launch {
+            hosts.forEach { host ->
+                val remote = host.remote ?: return@forEach
+                val result = runCatching { remote.setNotifications(update) }.getOrNull()
+                if (result != null) {
+                    host.rememberNotificationChoices(result.choices)
+                } else {
+                    host.rememberNotificationChoices(
+                        NotificationChoices(
+                            permission = notifyPermissions,
+                            turnEnded = notifyTurnEnded,
+                            errors = notifyErrors,
+                        ),
+                    )
+                }
+            }
         }
     }
 
@@ -230,6 +284,20 @@ fun WelcomeScreen(
     fun pop() {
         if (backStack.size > 1) {
             backStack = backStack.dropLast(1)
+        }
+    }
+
+    // Android 13+ POST_NOTIFICATIONS permission launcher
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        notifPermissionGranted = granted
+        app.notifications.liveUpdatesEnabled = notifyLive
+        applyNotificationChoicesToHosts()
+        if (ui.hosts.isNotEmpty()) {
+            app.finishWelcome()
+        } else {
+            push(WelcomeStep.PairOrDone)
         }
     }
 
@@ -250,39 +318,51 @@ fun WelcomeScreen(
         when (result) {
             is AccountStatus.SignedIn -> {
                 app.setLocalMode(false)
+                deviceLimitHit = false
+                signInError = null
                 push(WelcomeStep.Computers)
             }
             is AccountStatus.SignedOut -> {
                 when (result.failure) {
-                    SignInFailure.DEVICE_LIMIT -> deviceLimitHit = true
+                    SignInFailure.DEVICE_LIMIT -> {
+                        deviceLimitHit = true
+                        if (step != WelcomeStep.SignIn) push(WelcomeStep.SignIn)
+                    }
                     null -> Unit
-                    else -> signInError = KettuStrings.t("Couldn't sign in. Please try again.")
+                    else -> {
+                        signInError = KettuStrings.t("Couldn't sign in. Please try again.")
+                        if (step != WelcomeStep.SignIn) push(WelcomeStep.SignIn)
+                    }
                 }
             }
             AccountStatus.SigningIn -> Unit
         }
     }
 
-    // A sign-in whose page went away, as when Android ended the app in the browser, ends here.
+    // Resume an OAuth sign-in if Android recreated the process while the browser tab was open.
     LaunchedEffect(resumedSignIn) {
         val result = resumedSignIn ?: return@LaunchedEffect
         app.consumeResumedSignIn()
-        if (step == WelcomeStep.Welcome) signedIn(result)
+        if (step == WelcomeStep.Welcome || step == WelcomeStep.Choose || step == WelcomeStep.SignIn) {
+            signedIn(result)
+        }
     }
 
-    // A pairing link opens over the step, connecting at once; Back returns to the step.
+    // Open an incoming pairing deep link immediately over onboarding.
     LaunchedEffect(ui.openedPairingLink) {
         val link = ui.openedPairingLink ?: return@LaunchedEffect
         app.consumeOpenedPairingLink()
         openScanner(link.code)
     }
 
-    // 步骤 2 自动拉取并轮询账号下的电脑列表及可一键配对的在线主机
+    // Poll account computers on Computers or Install (account mode), matching iOS OnboardingInstall.watch().
     LaunchedEffect(step, accountStatus, computersRefreshTick, ui.hosts.size, scannerVisible) {
-        if (step != WelcomeStep.Computers || accountStatus is AccountStatus.SigningIn) return@LaunchedEffect
+        val shouldPoll = step == WelcomeStep.Computers || (step == WelcomeStep.Install && !ui.localMode)
+        if (!shouldPoll || accountStatus is AccountStatus.SigningIn) return@LaunchedEffect
         if (accountStatus !is AccountStatus.SignedIn) {
-            // Signed out since, as when the account ended the sign-in: the account's steps again.
-            if (!scannerVisible) backStack = listOf(WelcomeStep.Welcome)
+            if (step == WelcomeStep.Computers && !scannerVisible) {
+                backStack = listOf(WelcomeStep.Welcome)
+            }
             return@LaunchedEffect
         }
         computersError = false
@@ -294,7 +374,6 @@ fun WelcomeScreen(
             } else if (accountComputers == null) {
                 computersError = true
             }
-            // 若暂无电脑，每 4 秒静默轮询一次，与 iOS OnboardingInstall.watch() 一致
             if (accountComputers.isNullOrEmpty()) {
                 delay(4_000L)
             } else {
@@ -309,12 +388,16 @@ fun WelcomeScreen(
             .background(colors.app),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // 顶部纸雪景展台（按步骤调整高度比例，步骤切换平滑淡入淡出）
+            // Top paper-snow stage sized per step to keep body + footer thumb-reachable.
             val stageHeight = when (step) {
                 WelcomeStep.Welcome -> 340.dp
-                WelcomeStep.Computers -> 220.dp
-                WelcomeStep.Notifications -> 236.dp
-                WelcomeStep.PairOrDone -> 252.dp
+                WelcomeStep.Choose -> 200.dp
+                WelcomeStep.SignIn -> 236.dp
+                WelcomeStep.Computers -> if (accountComputers != null && accountComputers.isNullOrEmpty()) 220.dp else 186.dp
+                WelcomeStep.Install -> 220.dp
+                WelcomeStep.Notifications -> 200.dp
+                WelcomeStep.LocalNetwork -> 236.dp
+                WelcomeStep.PairOrDone -> 244.dp
             }
             AnimatedContent(
                 targetState = step,
@@ -325,20 +408,27 @@ fun WelcomeScreen(
             ) { currentStep ->
                 OnboardingSnowStage(
                     height = stageHeight,
-                    showNearHill = currentStep != WelcomeStep.Notifications,
+                    showNearHill = currentStep == WelcomeStep.Welcome ||
+                        currentStep == WelcomeStep.Choose ||
+                        currentStep == WelcomeStep.Computers ||
+                        (currentStep == WelcomeStep.PairOrDone && ui.hosts.isNotEmpty()),
                 ) {
                     when (currentStep) {
                         WelcomeStep.Welcome -> WelcomeStageArt()
+                        WelcomeStep.Choose -> ChooseStageArt()
+                        WelcomeStep.SignIn -> SignInStageArt(deviceLimitHit = deviceLimitHit)
                         WelcomeStep.Computers -> ComputersStageArt(
                             hasComputers = !accountComputers.isNullOrEmpty() || ui.hosts.isNotEmpty(),
                         )
+                        WelcomeStep.Install -> ComputersStageArt(hasComputers = false)
                         WelcomeStep.Notifications -> NotificationsStageArt()
+                        WelcomeStep.LocalNetwork -> LocalNetworkStageArt()
                         WelcomeStep.PairOrDone -> PairStageArt(paired = ui.hosts.isNotEmpty())
                     }
                 }
             }
 
-            // 下方主体内容区（模糊上浮感动效，与 iOS OnboardingRise 一致）
+            // Body & footer content with smooth upward rise
             AnimatedContent(
                 targetState = step,
                 modifier = Modifier
@@ -352,7 +442,37 @@ fun WelcomeScreen(
                 label = "onboardingContent",
             ) { currentStep ->
                 when (currentStep) {
-                    WelcomeStep.Welcome -> WelcomeStepOneContent(
+                    WelcomeStep.Welcome -> WelcomeStepLandingContent(
+                        onGetStarted = { push(WelcomeStep.Choose) },
+                        onDemoClick = if (BuildConfig.DEBUG) {
+                            { app.loadDemoHostIfEmpty() }
+                        } else {
+                            null
+                        },
+                    )
+
+                    WelcomeStep.Choose -> WelcomeStepChooseMode(
+                        selected = selectedMode,
+                        onSelect = { selectedMode = it },
+                        onContinue = {
+                            when (selectedMode) {
+                                OnboardingModeChoice.Account -> {
+                                    app.setLocalMode(false)
+                                    if (accountStatus is AccountStatus.SignedIn) {
+                                        push(WelcomeStep.Computers)
+                                    } else {
+                                        push(WelcomeStep.SignIn)
+                                    }
+                                }
+                                OnboardingModeChoice.Local -> {
+                                    app.setLocalMode(true)
+                                    push(WelcomeStep.LocalNetwork)
+                                }
+                            }
+                        },
+                    )
+
+                    WelcomeStep.SignIn -> WelcomeStepSignIn(
                         signingIn = accountStatus is AccountStatus.SigningIn,
                         deviceLimitHit = deviceLimitHit,
                         signInError = signInError,
@@ -368,18 +488,16 @@ fun WelcomeScreen(
                                     .launchUrl(activity, Uri.parse(url))
                             }
                         },
-                        onContinueLocal = {
+                        onUseLocalInstead = {
+                            deviceLimitHit = false
+                            signInError = null
+                            selectedMode = OnboardingModeChoice.Local
                             app.setLocalMode(true)
-                            push(WelcomeStep.PairOrDone)
-                        },
-                        onDemoClick = if (BuildConfig.DEBUG) {
-                            { app.loadDemoHostIfEmpty() }
-                        } else {
-                            null
+                            push(WelcomeStep.LocalNetwork)
                         },
                     )
 
-                    WelcomeStep.Computers -> WelcomeStepTwoComputers(
+                    WelcomeStep.Computers -> WelcomeStepComputers(
                         email = (accountStatus as? AccountStatus.SignedIn)?.account?.profile?.email,
                         computers = accountComputers,
                         failed = computersError,
@@ -396,19 +514,38 @@ fun WelcomeScreen(
                             activeAccountPair = host
                         },
                         onOpenPairing = { openScanner() },
+                        onOpenInstall = { push(WelcomeStep.Install) },
                         onContinue = { push(WelcomeStep.Notifications) },
                         onSkip = { app.finishWelcome() },
                     )
 
-                    WelcomeStep.Notifications -> WelcomeStepThreeNotifications(
+                    WelcomeStep.Install -> WelcomeStepInstall(
+                        localMode = ui.localMode,
+                        email = (accountStatus as? AccountStatus.SignedIn)?.account?.profile?.email,
+                        downloadUrl = app.account.page("/download/"),
+                        onInstalled = { pop() },
+                        onSkip = { app.finishWelcome() },
+                    )
+
+                    WelcomeStep.Notifications -> WelcomeStepNotifications(
+                        notifyPermissions = notifyPermissions,
+                        onNotifyPermissionsChange = { notifyPermissions = it },
+                        notifyTurnEnded = notifyTurnEnded,
+                        onNotifyTurnEndedChange = { notifyTurnEnded = it },
+                        notifyErrors = notifyErrors,
+                        onNotifyErrorsChange = { notifyErrors = it },
                         liveOn = notifyLive,
                         onLiveChange = { notifyLive = it },
                         permissionGranted = notifPermissionGranted,
+                        hasPairedHost = ui.hosts.isNotEmpty(),
+                        showGitHubStar = !ui.starDismissed,
+                        onOpenGitHubStar = ::openGitHubStar,
                         onEnableNotifications = {
                             app.notifications.liveUpdatesEnabled = notifyLive
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !app.notifications.hasPermission()) {
                                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             } else {
+                                applyNotificationChoicesToHosts()
                                 if (ui.hosts.isNotEmpty()) {
                                     app.finishWelcome()
                                 } else {
@@ -426,7 +563,11 @@ fun WelcomeScreen(
                         },
                     )
 
-                    WelcomeStep.PairOrDone -> WelcomeStepFourPairOrDone(
+                    WelcomeStep.LocalNetwork -> WelcomeStepLocalNetwork(
+                        onContinue = { push(WelcomeStep.PairOrDone) },
+                    )
+
+                    WelcomeStep.PairOrDone -> WelcomeStepPairOrDone(
                         localMode = ui.localMode,
                         pairedCount = ui.hosts.size,
                         pairedNames = ui.hosts.map { it.state.value.name },
@@ -436,6 +577,8 @@ fun WelcomeScreen(
                             pairingError = null
                         },
                         errorText = pairingError,
+                        showGitHubStar = !ui.starDismissed,
+                        onOpenGitHubStar = ::openGitHubStar,
                         onScanQr = { openScanner() },
                         onPair = {
                             val trimmed = pairingInput.trim()
@@ -447,24 +590,24 @@ fun WelcomeScreen(
                                 } else {
                                     KettuStrings.t("Not a valid Kettu pairing code")
                                 }
-                                return@WelcomeStepFourPairOrDone
+                                return@WelcomeStepPairOrDone
                             }
                             pairingError = null
-                            // The pairing page connects with it, and can be cancelled there.
                             openScanner(trimmed)
                         },
+                        onOpenInstall = { push(WelcomeStep.Install) },
                         onGetStarted = { app.finishWelcome() },
                     )
                 }
             }
         }
 
-        // 左上角玻璃返回按钮（步骤 2+ 且未打开全屏扫码时显示）
-        if (backStack.size > 1 && !scannerVisible) {
+        // Top-left back button on steps after Welcome (hidden while full-screen scanner is open)
+        if (backStack.size > 1 && !scannerVisible && !(step == WelcomeStep.PairOrDone && ui.hosts.isNotEmpty())) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .statusBarsPadding()
+                    .topSafeInsetPadding()
                     .padding(start = 16.dp, top = 8.dp)
                     .size(38.dp)
                     .clip(CircleShape)
@@ -477,19 +620,19 @@ fun WelcomeScreen(
             }
         }
 
-        // 右上角语言即时切换胶囊（步骤 1 显示）
+        // Top-right language selector pill on the landing step
         if (step == WelcomeStep.Welcome && !scannerVisible) {
             WelcomeLanguagePill(
                 currentLocale = ui.language,
                 onSelect = { app.setLanguage(it) },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .statusBarsPadding()
+                    .topSafeInsetPadding()
                     .padding(end = 16.dp, top = 8.dp),
             )
         }
 
-        // 全屏离线相机扫码配对页（1:1 对齐 iOS WelcomeView 的 .fullScreenCover 扫码体验）
+        // Full-screen QR scanner & link connector
         if (scannerVisible) {
             key(scannerOpens) {
                 PairingScreen(
@@ -509,14 +652,13 @@ fun WelcomeScreen(
                         scannerInitialLink = null
                         pairingInput = ""
                         pairingError = null
-                        // Added before any way was chosen, it ends the onboarding; on a step its row or page says so.
                         if (step == WelcomeStep.Welcome) app.finishWelcome()
                     },
                 )
             }
         }
 
-        // 同账号免扫码 6 位防中间人比对码配对弹窗
+        // Same-account 6-digit verification modal
         activeAccountPair?.let { targetHost ->
             ModalBottomSheet(
                 onDismissRequest = { activeAccountPair = null },
@@ -544,7 +686,7 @@ fun WelcomeScreen(
     }
 }
 
-/** 纸雪景展台背景：雪蓝天空渐变 + 三层柔和飘雪点阵 + 远近雪丘 + 自定义前景插画。 */
+/** Paper-snow stage backdrop: sky gradient + three snow dot grids + far/near hills. */
 @Composable
 private fun OnboardingSnowStage(
     height: Dp,
@@ -570,7 +712,6 @@ private fun OnboardingSnowStage(
                 ),
             ),
     ) {
-        // 飘雪网格与远近山丘
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
@@ -594,7 +735,6 @@ private fun OnboardingSnowStage(
                     y += stepPair.second
                 }
             }
-            // 远山 1 & 2
             drawOval(
                 color = farHillA,
                 topLeft = Offset(-w * 0.45f, h - 84.dp.toPx()),
@@ -614,10 +754,8 @@ private fun OnboardingSnowStage(
             }
         }
 
-        // 前景插画层
         content()
 
-        // 无近山时底部柔光过渡至页面底色
         if (!showNearHill) {
             Box(
                 modifier = Modifier
@@ -630,11 +768,10 @@ private fun OnboardingSnowStage(
     }
 }
 
-/** Step 1 插画：品牌狐狸（R.drawable.onboarding_fox）+ 问候气泡 + 六大主流 Agent 悬浮卡片。 */
+/** Welcome landing illustration: fox mascot + greeting bubble + 6 floating agent tiles. */
 @Composable
 private fun BoxScope.WelcomeStageArt() {
     val colors = Palette.colors
-    // 周边 6 枚 Agent 徽章方块（右上避开语言切换胶囊，视觉左右均衡）
     FloatingAgentTile("claude-code", -6f, Modifier.align(Alignment.TopStart).padding(start = 26.dp, top = 88.dp))
     FloatingAgentTile("codex", 5f, Modifier.align(Alignment.TopEnd).padding(end = 26.dp, top = 112.dp))
     FloatingAgentTile("opencode", 4f, Modifier.align(Alignment.CenterStart).padding(start = 18.dp, top = 40.dp))
@@ -642,7 +779,6 @@ private fun BoxScope.WelcomeStageArt() {
     FloatingAgentTile("gemini", -3f, Modifier.align(Alignment.BottomStart).padding(start = 34.dp, bottom = 32.dp))
     FloatingAgentTile("pi", 6f, Modifier.align(Alignment.BottomEnd).padding(end = 34.dp, bottom = 32.dp))
 
-    // 中央品牌狐狸立绘
     Image(
         painter = painterResource(id = R.drawable.onboarding_fox),
         contentDescription = null,
@@ -653,7 +789,6 @@ private fun BoxScope.WelcomeStageArt() {
             .size(196.dp),
     )
 
-    // 狐狸旁问候语气泡
     Surface(
         shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottomEnd = 14.dp, bottomStart = 4.dp),
         color = colors.card,
@@ -673,6 +808,191 @@ private fun BoxScope.WelcomeStageArt() {
             color = colors.ink,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
         )
+    }
+}
+
+/** Choose-mode stage art: compact fox flanked by laptop and server tiles (`g13-system/choose.html`). */
+@Composable
+private fun BoxScope.ChooseStageArt() {
+    FloatingIconTile(KettuIcon.Laptop, -6f, Modifier.align(Alignment.BottomStart).padding(start = 38.dp, bottom = 26.dp))
+    FloatingIconTile(KettuIcon.Server, 5f, Modifier.align(Alignment.BottomEnd).padding(end = 38.dp, bottom = 34.dp))
+    Image(
+        painter = painterResource(id = R.drawable.onboarding_fox),
+        contentDescription = null,
+        contentScale = ContentScale.Fit,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = 8.dp)
+            .size(124.dp),
+    )
+}
+
+/** Sign-in / devices-full stage art: tilted `kettu.sh` browser sheet (`signin.html` & `devices-full.html`). */
+@Composable
+private fun BoxScope.SignInStageArt(deviceLimitHit: Boolean) {
+    val colors = Palette.colors
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = colors.card,
+        shadowElevation = 10.dp,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = 6.dp)
+            .topSafeInsetPadding()
+            .width(216.dp)
+            .border(0.5.dp, colors.line, RoundedCornerShape(16.dp)),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(colors.subtle)
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+            ) {
+                KettuIconView(icon = KettuIcon.Lock, size = 10.dp, tint = colors.ink3)
+                Text(
+                    text = "tutti.sparkon.cn",
+                    style = KettuType.tag,
+                    color = colors.ink3,
+                )
+            }
+            if (deviceLimitHit) {
+                listOf(KettuIcon.Phone, KettuIcon.Tablet, KettuIcon.Laptop).forEachIndexed { idx, icon ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.subtle),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            KettuIconView(icon = icon, size = 13.dp, tint = colors.ink2)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(6.dp)
+                                .clip(CircleShape)
+                                .background(colors.lineStrong),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(width = 24.dp, height = 12.dp)
+                                .clip(CircleShape)
+                                .background(if (idx == 0) colors.dangerTint else colors.subtle),
+                        )
+                    }
+                }
+            } else {
+                KettuBrandIcon(size = 28.dp, appIcon = KettuAppIcon.Default, elevated = false)
+                Box(
+                    modifier = Modifier
+                        .width(120.dp)
+                        .height(6.dp)
+                        .clip(CircleShape)
+                        .background(colors.ink.copy(alpha = 0.45f)),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf(KettuIcon.Github, KettuIcon.Google, KettuIcon.Mail).forEach { icon ->
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(colors.subtle),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            KettuIconView(icon = icon, size = 14.dp, tint = colors.ink2)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Local-network stage art: computer window + phone + Wi-Fi tile (`g13-system/local-net.html`). */
+@Composable
+private fun BoxScope.LocalNetworkStageArt() {
+    val colors = Palette.colors
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 6.dp.toPx()))
+        val cx = size.width / 2f
+        val topY = size.height * 0.44f
+        val bottomY = size.height * 0.68f
+        drawLine(
+            color = colors.control,
+            start = Offset(cx - 10.dp.toPx(), topY),
+            end = Offset(cx - 58.dp.toPx(), bottomY),
+            strokeWidth = 1.6.dp.toPx(),
+            cap = StrokeCap.Round,
+            pathEffect = dash,
+        )
+        drawLine(
+            color = colors.control,
+            start = Offset(cx + 10.dp.toPx(), topY),
+            end = Offset(cx + 58.dp.toPx(), bottomY),
+            strokeWidth = 1.6.dp.toPx(),
+            cap = StrokeCap.Round,
+            pathEffect = dash,
+        )
+    }
+    Column(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .shadow(6.dp, CircleShape)
+                .clip(CircleShape)
+                .background(colors.card)
+                .border(0.5.dp, colors.line, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            KettuIconView(icon = KettuIcon.Wifi, size = 21.dp, tint = colors.control)
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(56.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FloatingIconTile(KettuIcon.Computer, -4f)
+            FloatingIconTile(KettuIcon.Phone, 4f)
+        }
+    }
+}
+
+@Composable
+private fun FloatingIconTile(
+    icon: KettuIcon,
+    angle: Float,
+    modifier: Modifier = Modifier,
+) {
+    val colors = Palette.colors
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = modifier
+            .rotate(angle)
+            .shadow(8.dp, shape, ambientColor = Color(0x331E325A), spotColor = Color(0x331E325A))
+            .size(48.dp)
+            .clip(shape)
+            .background(colors.card)
+            .border(0.5.dp, colors.line, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        KettuIconView(icon = icon, size = 22.dp, tint = colors.ink)
     }
 }
 
@@ -698,7 +1018,7 @@ private fun FloatingAgentTile(
     }
 }
 
-/** Step 2 插画：账号下电脑连接示意或桌面下载页面示意。 */
+/** Computers / Install stage art: connected computer icons or tilted `kettu.sh/download` card. */
 @Composable
 private fun BoxScope.ComputersStageArt(hasComputers: Boolean) {
     val colors = Palette.colors
@@ -706,12 +1026,12 @@ private fun BoxScope.ComputersStageArt(hasComputers: Boolean) {
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
-                .statusBarsPadding(),
+                .topSafeInsetPadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             KettuBrandIcon(
-                size = 48.dp,
+                size = 46.dp,
                 appIcon = KettuAppIcon.Default,
                 elevated = true,
             )
@@ -722,14 +1042,13 @@ private fun BoxScope.ComputersStageArt(hasComputers: Boolean) {
             }
         }
     } else {
-        // 官网 github.com/Atingaii/Tutti/releases/latest 倾斜纸片插画
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = colors.card,
             shadowElevation = 10.dp,
             modifier = Modifier
                 .align(Alignment.Center)
-                .statusBarsPadding()
+                .topSafeInsetPadding()
                 .rotate(-3f)
                 .width(220.dp)
                 .border(0.5.dp, colors.line, RoundedCornerShape(16.dp)),
@@ -803,15 +1122,18 @@ private fun ComputerStageTile(system: String, dotState: HostLinkVisual) {
     }
 }
 
-/** Step 3 插画：立在雪地上的手机锁屏与权限审批通知卡片。 */
+/**
+ * Notifications stage art aligned with `g13-system/notify.html` and iOS PR #222 (height 200 dp):
+ * compact lock-screen phone frame with Deny (left) and Kettu blue Allow (right) actions.
+ */
 @Composable
 private fun BoxScope.NotificationsStageArt() {
     val colors = Palette.colors
     Box(
         modifier = Modifier
             .align(Alignment.BottomCenter)
-            .width(216.dp)
-            .height(184.dp)
+            .width(210.dp)
+            .height(166.dp)
             .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
             .background(Color(0xFF16181D))
             .padding(start = 7.dp, end = 7.dp, top = 7.dp),
@@ -823,32 +1145,32 @@ private fun BoxScope.NotificationsStageArt() {
                 .background(
                     Brush.verticalGradient(listOf(Color(0xFFC9D7EE), Color(0xFFE9EEF8))),
                 )
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 9.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(
                 modifier = Modifier
-                    .width(56.dp)
-                    .height(14.dp)
+                    .width(52.dp)
+                    .height(12.dp)
                     .clip(CircleShape)
                     .background(Color.Black),
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
             Box(
                 modifier = Modifier
-                    .width(84.dp)
-                    .height(20.dp)
+                    .width(78.dp)
+                    .height(18.dp)
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.85f)),
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = Color.White.copy(alpha = 0.94f),
                 shadowElevation = 6.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -861,14 +1183,14 @@ private fun BoxScope.NotificationsStageArt() {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Box(
                                 Modifier
-                                    .width(88.dp)
+                                    .width(86.dp)
                                     .height(5.dp)
                                     .clip(CircleShape)
                                     .background(Color.Black.copy(alpha = 0.72f)),
                             )
                             Box(
                                 Modifier
-                                    .width(64.dp)
+                                    .width(60.dp)
                                     .height(5.dp)
                                     .clip(CircleShape)
                                     .background(Color.Black.copy(alpha = 0.22f)),
@@ -876,6 +1198,7 @@ private fun BoxScope.NotificationsStageArt() {
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // Deny first (left)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -886,6 +1209,7 @@ private fun BoxScope.NotificationsStageArt() {
                         ) {
                             KettuIconView(icon = KettuIcon.Close, size = 12.dp, tint = colors.dangerStrong)
                         }
+                        // Allow once second (right, Kettu blue tint)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -903,7 +1227,7 @@ private fun BoxScope.NotificationsStageArt() {
     }
 }
 
-/** Step 4 插画：配对扫码窗口或配对成功仰望狐狸（R.drawable.onboarding_fox_looking_up）。 */
+/** Pairing stage art: desktop QR window with `Settings › Remote access › Add device`, or paired fox. */
 @Composable
 private fun BoxScope.PairStageArt(paired: Boolean) {
     val colors = Palette.colors
@@ -948,16 +1272,15 @@ private fun BoxScope.PairStageArt(paired: Boolean) {
             }
         }
     } else {
-        // 电脑端远程访问配对码插画
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = colors.card,
             shadowElevation = 10.dp,
             modifier = Modifier
                 .align(Alignment.Center)
-                .statusBarsPadding()
-                .rotate(-3f)
-                .width(236.dp)
+                .topSafeInsetPadding()
+                .rotate(-2.5f)
+                .width(248.dp)
                 .border(0.5.dp, colors.line, RoundedCornerShape(16.dp)),
         ) {
             Column(
@@ -990,16 +1313,18 @@ private fun BoxScope.PairStageArt(paired: Boolean) {
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = KettuStrings.t("Settings › Remote access"),
+                    text = "${KettuStrings.t("Settings › Remote access")} › ${KettuStrings.t("Add device")}",
                     style = KettuType.tag,
                     color = colors.ink3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
     }
 }
 
-/** 进度条圆点 + "Step X of Y"。 */
+/** Step progress indicator dots paired with localized "1 of 4" label. */
 @Composable
 private fun OnboardingProgressRow(current: Int, total: Int) {
     val colors = Palette.colors
@@ -1019,14 +1344,14 @@ private fun OnboardingProgressRow(current: Int, total: Int) {
             }
         }
         Text(
-            text = "$current / $total",
+            text = KettuStrings.tf("Onboarding step %lld of %lld", current, total),
             style = KettuType.facts,
             color = colors.ink3,
         )
     }
 }
 
-/** 右上角语言即时切换胶囊（English / 简体中文 / System）。 */
+/** Top-right language selector pill (`System` / `English` / `简体中文`). */
 @Composable
 private fun WelcomeLanguagePill(
     currentLocale: String,
@@ -1088,15 +1413,10 @@ private fun WelcomeLanguagePill(
     }
 }
 
-/** Step 1 内容区：欢迎标题 + 登录主按钮 + 本地模式次按钮 + 可选 Debug 演示入口。 */
+/** Landing step matching `g13-system/welcome.html`. */
 @Composable
-private fun WelcomeStepOneContent(
-    signingIn: Boolean,
-    deviceLimitHit: Boolean,
-    signInError: String?,
-    onSignIn: () -> Unit,
-    onManageDevices: () -> Unit,
-    onContinueLocal: () -> Unit,
+private fun WelcomeStepLandingContent(
+    onGetStarted: () -> Unit,
     onDemoClick: (() -> Unit)?,
 ) {
     val colors = Palette.colors
@@ -1115,27 +1435,358 @@ private fun WelcomeStepOneContent(
                 .verticalScroll(rememberScrollState()),
         ) {
             Text(
-                text = if (deviceLimitHit) {
-                    KettuStrings.t("All your devices are in use")
-                } else {
-                    KettuStrings.t("Welcome to Kettu")
-                },
+                text = KettuStrings.t("Welcome to Kettu"),
                 style = KettuType.proseGreeting.copy(fontFamily = KettuSerifFont, fontSize = 30.sp, lineHeight = 36.sp),
                 color = colors.ink,
             )
             Spacer(Modifier.height(10.dp))
             Text(
+                text = KettuStrings.t("Claude Code, Codex and the other agents on your computers, wherever you are."),
+                style = KettuType.body,
+                color = colors.ink2,
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .padding(bottom = 14.dp, top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            KettuButton(
+                text = KettuStrings.t("Get started"),
+                icon = KettuIcon.ChevronRight,
+                onClick = onGetStarted,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                KettuIconView(icon = KettuIcon.ShieldCheck, size = 14.dp, tint = colors.ink3)
+                Text(
+                    text = KettuStrings.t("Free and open source. Your code stays with you."),
+                    style = KettuType.facts,
+                    color = colors.ink3,
+                )
+            }
+            if (onDemoClick != null) {
+                Text(
+                    text = "Debug: Load demo workspace",
+                    style = KettuType.tag,
+                    color = colors.ink3,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onDemoClick)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Step 1: Choose between Kettu account and Local mode (`g13-system/choose.html`). */
+@Composable
+private fun WelcomeStepChooseMode(
+    selected: OnboardingModeChoice,
+    onSelect: (OnboardingModeChoice) -> Unit,
+    onContinue: () -> Unit,
+) {
+    val colors = Palette.colors
+    val totalSteps = if (selected == OnboardingModeChoice.Local) 3 else 4
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OnboardingProgressRow(current = 1, total = totalSteps)
+            Text(
+                text = KettuStrings.t("How will you use Kettu?"),
+                style = KettuType.proseGreeting.copy(fontFamily = KettuSerifFont, fontSize = 28.sp, lineHeight = 34.sp),
+                color = colors.ink,
+            )
+            Text(
+                text = KettuStrings.t("Your computers work the same either way. You can change this later in Settings."),
+                style = KettuType.body,
+                color = colors.ink2,
+            )
+
+            // Account option card
+            OnboardingModeCard(
+                selected = selected == OnboardingModeChoice.Account,
+                onClick = { onSelect(OnboardingModeChoice.Account) },
+                leading = {
+                    KettuBrandIcon(size = 38.dp, appIcon = KettuAppIcon.Default, elevated = false)
+                },
+                title = KettuStrings.t("With a Kettu account"),
+                badgeText = KettuStrings.t("Free (price)"),
+                subtitle = KettuStrings.t("Reach your computers from any network."),
+                points = listOf(
+                    KettuIcon.Globe to KettuStrings.t("Any network"),
+                    KettuIcon.Bell to KettuStrings.t("Notifications"),
+                    KettuIcon.Bolt to KettuStrings.t("One-tap pairing"),
+                    KettuIcon.Lock to KettuStrings.t("End-to-end encrypted"),
+                ),
+                footer = {
+                    HorizontalDivider(color = colors.lineSubtle, thickness = 0.5.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SignInProviderChip(label = "Apple") {
+                            HostSystemIcon(system = "macOS", size = 13.dp, tint = colors.ink3)
+                        }
+                        SignInProviderChip(label = "GitHub") {
+                            KettuIconView(icon = KettuIcon.Github, size = 13.dp, tint = colors.ink3)
+                        }
+                        SignInProviderChip(label = "Google") {
+                            KettuIconView(icon = KettuIcon.Google, size = 13.dp, tint = colors.ink3)
+                        }
+                        SignInProviderChip(label = KettuStrings.t("Email code")) {
+                            KettuIconView(icon = KettuIcon.Mail, size = 13.dp, tint = colors.ink3)
+                        }
+                    }
+                },
+            )
+
+            // Local option card
+            OnboardingModeCard(
+                selected = selected == OnboardingModeChoice.Local,
+                onClick = { onSelect(OnboardingModeChoice.Local) },
+                leading = {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.controlTint),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        KettuIconView(icon = KettuIcon.Computer, size = 20.dp, tint = colors.primaryInk)
+                    }
+                },
+                title = KettuStrings.t("Local"),
+                badgeText = null,
+                subtitle = KettuStrings.t("Nothing goes through Kettu's servers."),
+                points = listOf(
+                    KettuIcon.Wifi to KettuStrings.t("Same Wi-Fi or Tailscale"),
+                    KettuIcon.Scan to KettuStrings.t("Scan to pair"),
+                    KettuIcon.User to KettuStrings.t("No account"),
+                    KettuIcon.Home to KettuStrings.t("Stays on your network"),
+                ),
+                footer = null,
+            )
+            Spacer(Modifier.height(4.dp))
+        }
+
+        Column(
+            modifier = Modifier
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .padding(bottom = 14.dp, top = 8.dp),
+        ) {
+            KettuButton(
+                text = KettuStrings.t("Continue"),
+                onClick = onContinue,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun OnboardingModeCard(
+    selected: Boolean,
+    onClick: () -> Unit,
+    leading: @Composable () -> Unit,
+    title: String,
+    badgeText: String?,
+    subtitle: String,
+    points: List<Pair<KettuIcon, String>>,
+    footer: (@Composable () -> Unit)?,
+) {
+    val colors = Palette.colors
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.card)
+            .border(
+                width = if (selected) 1.5.dp else 0.5.dp,
+                color = if (selected) colors.control else colors.line,
+                shape = shape,
+            )
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            leading()
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = KettuType.rowTitle,
+                        color = colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!badgeText.isNullOrBlank()) {
+                        KettuTag(
+                            text = badgeText,
+                            color = colors.primaryInk,
+                            background = colors.controlTint,
+                        )
+                    }
+                }
+                Text(
+                    text = subtitle,
+                    style = KettuType.facts,
+                    color = colors.ink3,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) colors.control else Color.Transparent)
+                    .border(
+                        width = if (selected) 0.dp else 1.5.dp,
+                        color = if (selected) Color.Transparent else colors.lineStrong,
+                        shape = CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) {
+                    KettuIconView(icon = KettuIcon.Check, size = 12.dp, tint = Color.White)
+                }
+            }
+        }
+
+        // 2x2 capability highlights
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            points.chunked(2).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    rowItems.forEach { (icon, text) ->
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            KettuIconView(icon = icon, size = 14.dp, tint = colors.ink3)
+                            Text(
+                                text = text,
+                                style = KettuType.facts,
+                                color = colors.ink2,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        footer?.invoke()
+    }
+}
+
+@Composable
+private fun SignInProviderChip(
+    label: String,
+    icon: @Composable () -> Unit,
+) {
+    val colors = Palette.colors
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        icon()
+        Text(
+            text = label,
+            style = KettuType.tag,
+            color = colors.ink3,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** Step 2 (account): Sign in with kettu.sh or device-limit full view (`signin.html` & `devices-full.html`). */
+@Composable
+private fun WelcomeStepSignIn(
+    signingIn: Boolean,
+    deviceLimitHit: Boolean,
+    signInError: String?,
+    onSignIn: () -> Unit,
+    onManageDevices: () -> Unit,
+    onUseLocalInstead: () -> Unit,
+) {
+    val colors = Palette.colors
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+        ) {
+            OnboardingProgressRow(current = 2, total = 4)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = if (deviceLimitHit) {
+                    KettuStrings.t("All your devices are in use")
+                } else {
+                    KettuStrings.t("Sign in to Kettu")
+                },
+                style = KettuType.proseGreeting.copy(fontFamily = KettuSerifFont, fontSize = 28.sp, lineHeight = 34.sp),
+                color = colors.ink,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
                 text = if (deviceLimitHit) {
                     KettuStrings.t("Your plan's devices are all signed in. Sign one out on kettu.sh, then try again.")
                 } else {
-                    KettuStrings.t("Claude Code, Codex and the other agents on your computers, wherever you are.")
+                    KettuStrings.t("Email, GitHub, Google or Apple. It's free, and signing in the first time makes your account.")
                 },
                 style = KettuType.body,
                 color = colors.ink2,
             )
 
             if (deviceLimitHit) {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 KettuCard(
                     modifier = Modifier.fillMaxWidth(),
                     backgroundColor = colors.warningTint,
@@ -1153,24 +1804,13 @@ private fun WelcomeStepOneContent(
                     }
                 }
             } else if (!signInError.isNullOrBlank()) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
                 SelectionContainer {
                     Text(text = signInError, style = KettuType.facts, color = colors.dangerStrong)
-                }
-            } else {
-                Spacer(Modifier.height(18.dp))
-                // 账号方式亮点简要预览行
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    WelcomeHighlightBadge(KettuIcon.Globe, KettuStrings.t("Any network"), Modifier.weight(1f))
-                    WelcomeHighlightBadge(KettuIcon.Lock, KettuStrings.t("End-to-end encrypted"), Modifier.weight(1f))
                 }
             }
         }
 
-        // 底部操作按钮组（拇指可达）
         Column(
             modifier = Modifier
                 .widthIn(max = 520.dp)
@@ -1193,80 +1833,40 @@ private fun WelcomeStepOneContent(
                     onClick = onSignIn,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                KettuButton(
+                    text = KettuStrings.t("Use Local instead"),
+                    style = KettuButtonStyle.Ghost,
+                    onClick = onUseLocalInstead,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             } else {
                 KettuButton(
-                    text = if (signingIn) KettuStrings.t("Signing in…") else KettuStrings.t("Sign in"),
+                    text = if (signingIn) KettuStrings.t("Signing in…") else KettuStrings.t("Continue with kettu.sh"),
                     icon = KettuIcon.External,
                     enabled = !signingIn,
                     onClick = onSignIn,
                     modifier = Modifier.fillMaxWidth(),
                 )
-            }
-
-            KettuButton(
-                text = KettuStrings.t("Continue without an account"),
-                style = KettuButtonStyle.Subtle,
-                onClick = onContinueLocal,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(top = 4.dp),
-            ) {
-                KettuIconView(icon = KettuIcon.ShieldCheck, size = 14.dp, tint = colors.ink3)
-                Text(
-                    text = KettuStrings.t("Free and open source. Your code stays with you."),
-                    style = KettuType.facts,
-                    color = colors.ink3,
-                )
-            }
-
-            if (onDemoClick != null) {
-                Text(
-                    text = "Debug: Load demo workspace",
-                    style = KettuType.tag,
-                    color = colors.ink3,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onDemoClick)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 2.dp),
+                ) {
+                    KettuIconView(icon = KettuIcon.Lock, size = 13.dp, tint = colors.ink3)
+                    Text(
+                        text = KettuStrings.t("Opens kettu.sh in a secure tab, then brings you back."),
+                        style = KettuType.facts,
+                        color = colors.ink3,
+                    )
+                }
             }
         }
     }
 }
 
+/** Step 3 (account): Account computers discovery and one-tap pairing (`g13-system/computers.html`). */
 @Composable
-private fun WelcomeHighlightBadge(
-    icon: KettuIcon,
-    label: String,
-    modifier: Modifier = Modifier,
-) {
-    val colors = Palette.colors
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(colors.subtle)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        KettuIconView(icon = icon, size = 14.dp, tint = colors.ink2)
-        Text(
-            text = label,
-            style = KettuType.facts,
-            color = colors.ink2,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/** Step 2 内容区：登录后拉取同账号电脑列表，若暂无则显示桌面安装引导并自动轮询。 */
-@Composable
-private fun WelcomeStepTwoComputers(
+private fun WelcomeStepComputers(
     email: String?,
     computers: List<AccountComputer>?,
     failed: Boolean,
@@ -1275,11 +1875,13 @@ private fun WelcomeStepTwoComputers(
     onRetry: () -> Unit,
     onPairComputer: (AccountHost) -> Unit,
     onOpenPairing: () -> Unit,
+    onOpenInstall: () -> Unit,
     onContinue: () -> Unit,
     onSkip: () -> Unit,
 ) {
     val colors = Palette.colors
     val context = LocalContext.current
+    val deviceWord = if (KettuStrings.isChinese()) "手机" else "phone"
     var copied by remember { mutableStateOf(false) }
 
     Column(
@@ -1296,7 +1898,7 @@ private fun WelcomeStepTwoComputers(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
-            OnboardingProgressRow(current = 2, total = 4)
+            OnboardingProgressRow(current = 3, total = 4)
             Spacer(Modifier.height(12.dp))
             Text(
                 text = if (computers != null && computers.isEmpty()) {
@@ -1312,9 +1914,9 @@ private fun WelcomeStepTwoComputers(
                 text = if (computers != null && computers.isEmpty()) {
                     KettuStrings.t("Your agents run on your Mac, Windows or Linux computer. Install Kettu there and it shows up here.")
                 } else if (!email.isNullOrBlank()) {
-                    KettuStrings.tf("Signed in as %@. Pair the computers you want to reach from this device.", email)
+                    KettuStrings.tf("These are signed in to %@. Pair the ones you want to reach from this %@.", email, deviceWord)
                 } else {
-                    KettuStrings.t("Pair the computers signed in to your account.")
+                    KettuStrings.tf("These are signed in to your account. Pair the ones you want to reach from this %@.", deviceWord)
                 },
                 style = KettuType.body,
                 color = colors.ink2,
@@ -1329,7 +1931,7 @@ private fun WelcomeStepTwoComputers(
                             .height(72.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = colors.control)
+                        DotMatrix(size = 20.dp, color = colors.fox, animated = true)
                     }
                 }
                 failed -> {
@@ -1357,7 +1959,7 @@ private fun WelcomeStepTwoComputers(
                     KettuCard(modifier = Modifier.fillMaxWidth()) {
                         NumberedInstallLine(
                             number = 1,
-                            text = KettuStrings.t("On your computer, open github.com/Atingaii/Tutti/releases/latest"),
+                            text = KettuStrings.tf("On your computer, open %@", "github.com/Atingaii/Tutti/releases/latest"),
                             trailing = {
                                 KettuIconView(
                                     icon = if (copied) KettuIcon.Check else KettuIcon.Copy,
@@ -1377,18 +1979,18 @@ private fun WelcomeStepTwoComputers(
                         Spacer(Modifier.height(10.dp))
                         NumberedInstallLine(
                             number = 2,
-                            text = KettuStrings.t("Install it and sign in to the same account"),
+                            text = if (!email.isNullOrBlank()) {
+                                KettuStrings.tf("Install it and sign in as %@", email)
+                            } else {
+                                KettuStrings.t("Install it and sign in to the same account")
+                            },
                         )
                         Spacer(Modifier.height(10.dp))
                         NumberedInstallLine(
                             number = 3,
                             text = KettuStrings.t("It appears here by itself"),
                             trailing = {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
-                                    color = colors.control,
-                                )
+                                DotMatrix(size = 14.dp, color = colors.fox, animated = true)
                             },
                         )
                     }
@@ -1471,6 +2073,21 @@ private fun WelcomeStepTwoComputers(
                                 }
                             }
                         }
+
+                        HorizontalDivider(Modifier.padding(start = 56.dp), 0.5.dp, colors.line)
+                        OnboardingActionRow(
+                            icon = KettuIcon.Scan,
+                            title = KettuStrings.t("Scan a pairing code"),
+                            subtitle = KettuStrings.t("For a computer not on this account"),
+                            onClick = onOpenPairing,
+                        )
+                        HorizontalDivider(Modifier.padding(start = 56.dp), 0.5.dp, colors.line)
+                        OnboardingActionRow(
+                            icon = KettuIcon.Download,
+                            title = KettuStrings.t("Get Kettu on another computer"),
+                            subtitle = KettuStrings.t("Mac, Windows or Linux"),
+                            onClick = onOpenInstall,
+                        )
                     }
                     if (!pairError.isNullOrBlank()) {
                         Spacer(Modifier.height(8.dp))
@@ -1481,25 +2098,6 @@ private fun WelcomeStepTwoComputers(
                                 color = colors.dangerStrong,
                             )
                         }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onOpenPairing)
-                            .padding(horizontal = 4.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        KettuIconView(icon = KettuIcon.Scan, size = 18.dp, tint = colors.ink2)
-                        Text(
-                            text = KettuStrings.t("Scan or paste a pairing code"),
-                            style = KettuType.body,
-                            color = colors.ink,
-                            modifier = Modifier.weight(1f),
-                        )
-                        KettuIconView(icon = KettuIcon.ChevronRight, size = 16.dp, tint = colors.faint)
                     }
                 }
             }
@@ -1543,6 +2141,173 @@ private fun WelcomeStepTwoComputers(
     }
 }
 
+/** Dedicated desktop install guidance step (`g13-system/install.html`). */
+@Composable
+private fun WelcomeStepInstall(
+    localMode: Boolean,
+    email: String?,
+    downloadUrl: String,
+    onInstalled: () -> Unit,
+    onSkip: () -> Unit,
+) {
+    val colors = Palette.colors
+    val context = LocalContext.current
+    var copied by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+        ) {
+            OnboardingProgressRow(current = 3, total = if (localMode) 3 else 4)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = KettuStrings.t("Get Kettu on your computer"),
+                style = KettuType.proseGreeting.copy(fontFamily = KettuSerifFont, fontSize = 28.sp, lineHeight = 34.sp),
+                color = colors.ink,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = KettuStrings.t("Your agents run on your Mac, Windows or Linux computer. Install Kettu there and it shows up here."),
+                style = KettuType.body,
+                color = colors.ink2,
+            )
+            Spacer(Modifier.height(16.dp))
+            KettuCard(modifier = Modifier.fillMaxWidth()) {
+                NumberedInstallLine(
+                    number = 1,
+                    text = KettuStrings.tf("On your computer, open %@", "github.com/Atingaii/Tutti/releases/latest"),
+                    trailing = {
+                        KettuIconView(
+                            icon = if (copied) KettuIcon.Check else KettuIcon.Copy,
+                            size = 16.dp,
+                            tint = if (copied) colors.ok else colors.ink3,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Kettu Download", downloadUrl))
+                                    copied = true
+                                }
+                                .padding(4.dp),
+                        )
+                    },
+                )
+                Spacer(Modifier.height(10.dp))
+                if (localMode) {
+                    NumberedInstallLine(
+                        number = 2,
+                        text = KettuStrings.tf("Install it, then open %@", KettuStrings.t("Settings › Remote access")),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    NumberedInstallLine(
+                        number = 3,
+                        text = KettuStrings.tf("Choose %@ and scan the code it shows", KettuStrings.t("Add device")),
+                    )
+                } else {
+                    NumberedInstallLine(
+                        number = 2,
+                        text = if (!email.isNullOrBlank()) {
+                            KettuStrings.tf("Install it and sign in as %@", email)
+                        } else {
+                            KettuStrings.t("Install it and sign in to the same account")
+                        },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    NumberedInstallLine(
+                        number = 3,
+                        text = KettuStrings.t("It appears here by itself"),
+                        trailing = {
+                            DotMatrix(size = 14.dp, color = colors.fox, animated = true)
+                        },
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .padding(bottom = 14.dp, top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            KettuButton(
+                text = KettuStrings.t("Send the link to my computer"),
+                icon = KettuIcon.Share,
+                onClick = {
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, downloadUrl)
+                    }
+                    context.startActivity(Intent.createChooser(intent, KettuStrings.t("Share")))
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            KettuButton(
+                text = if (localMode) KettuStrings.t("I've installed it") else KettuStrings.t("Skip for now"),
+                style = KettuButtonStyle.Ghost,
+                onClick = if (localMode) onInstalled else onSkip,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun OnboardingActionRow(
+    icon: KettuIcon,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val colors = Palette.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.subtle),
+            contentAlignment = Alignment.Center,
+        ) {
+            KettuIconView(icon = icon, size = 18.dp, tint = colors.ink2)
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = KettuType.rowTitle,
+                color = colors.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = KettuType.facts,
+                color = colors.ink3,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        KettuIconView(icon = KettuIcon.ChevronRight, size = 16.dp, tint = colors.faint)
+    }
+}
+
 @Composable
 private fun NumberedInstallLine(
     number: Int,
@@ -1578,12 +2343,24 @@ private fun NumberedInstallLine(
     }
 }
 
-/** Step 3 内容区：系统通知权限申请（Android 13+ POST_NOTIFICATIONS）与锁屏提醒说明卡片。 */
+/**
+ * Step 4 (account): Notifications permission + 4 Kettu blue toggles + compact GitHub Star prompt,
+ * matching `g13-system/notify.html` and iOS PR #222.
+ */
 @Composable
-private fun WelcomeStepThreeNotifications(
+private fun WelcomeStepNotifications(
+    notifyPermissions: Boolean,
+    onNotifyPermissionsChange: (Boolean) -> Unit,
+    notifyTurnEnded: Boolean,
+    onNotifyTurnEndedChange: (Boolean) -> Unit,
+    notifyErrors: Boolean,
+    onNotifyErrorsChange: (Boolean) -> Unit,
     liveOn: Boolean,
     onLiveChange: (Boolean) -> Unit,
     permissionGranted: Boolean,
+    hasPairedHost: Boolean,
+    showGitHubStar: Boolean,
+    onOpenGitHubStar: () -> Unit,
     onEnableNotifications: () -> Unit,
     onNotNow: () -> Unit,
 ) {
@@ -1602,36 +2379,65 @@ private fun WelcomeStepThreeNotifications(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
-            OnboardingProgressRow(current = 3, total = 4)
-            Spacer(Modifier.height(12.dp))
+            OnboardingProgressRow(current = 4, total = 4)
+            Spacer(Modifier.height(10.dp))
             Text(
                 text = KettuStrings.t("Know when you're needed"),
                 style = KettuType.proseGreeting.copy(fontFamily = KettuSerifFont, fontSize = 28.sp, lineHeight = 34.sp),
                 color = colors.ink,
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
-                text = KettuStrings.t("While Kettu is open, it reminds you of requests that wait for you."),
+                text = KettuStrings.t("Kettu tells this phone when an agent waits for you, while it's open or keeping its connection."),
                 style = KettuType.body,
                 color = colors.ink2,
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
             KettuCard(modifier = Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
                 NotifySwitchRow(
+                    icon = KettuIcon.Hand,
+                    title = KettuStrings.t("Requests that wait for you"),
+                    subtitle = KettuStrings.t("Allow or deny from the notification"),
+                    checked = notifyPermissions,
+                    onCheckedChange = onNotifyPermissionsChange,
+                )
+                HorizontalDivider(Modifier.padding(start = 58.dp), 0.5.dp, colors.lineSubtle)
+                NotifySwitchRow(
+                    icon = KettuIcon.CheckCircle,
+                    title = KettuStrings.t("Finished turns"),
+                    subtitle = KettuStrings.t("When you aren't watching the session"),
+                    checked = notifyTurnEnded,
+                    onCheckedChange = onNotifyTurnEndedChange,
+                )
+                HorizontalDivider(Modifier.padding(start = 58.dp), 0.5.dp, colors.lineSubtle)
+                NotifySwitchRow(
+                    icon = KettuIcon.Alert,
+                    title = KettuStrings.t("Errors"),
+                    subtitle = KettuStrings.t("A turn or a routine failed"),
+                    checked = notifyErrors,
+                    onCheckedChange = onNotifyErrorsChange,
+                )
+                HorizontalDivider(Modifier.padding(start = 58.dp), 0.5.dp, colors.lineSubtle)
+                NotifySwitchRow(
                     icon = KettuIcon.Phone,
                     title = KettuStrings.t("Live updates"),
-                    subtitle = KettuStrings.t("Requests that wait, on the Lock Screen"),
+                    subtitle = KettuStrings.t("Requests and running turns in the status bar"),
                     checked = liveOn,
                     onCheckedChange = onLiveChange,
                 )
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                text = KettuStrings.t("Details stay end-to-end encrypted. You can change this per computer in Settings › Notifications."),
+                text = KettuStrings.t("Remote push isn’t on Android yet. Until it is, notifications come from Kettu itself. Change them for each computer in Settings › Notifications."),
                 style = KettuType.facts,
                 color = colors.ink3,
             )
+            if (showGitHubStar) {
+                Spacer(Modifier.height(12.dp))
+                OnboardingGitHubStarCard(onStarClick = onOpenGitHubStar)
+            }
+            Spacer(Modifier.height(8.dp))
         }
 
         Column(
@@ -1642,7 +2448,11 @@ private fun WelcomeStepThreeNotifications(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             KettuButton(
-                text = if (permissionGranted) KettuStrings.t("Continue") else KettuStrings.t("Turn on notifications"),
+                text = when {
+                    !permissionGranted -> KettuStrings.t("Turn on notifications")
+                    hasPairedHost -> KettuStrings.t("Done")
+                    else -> KettuStrings.t("Continue")
+                },
                 icon = if (permissionGranted) null else KettuIcon.Bell,
                 onClick = onEnableNotifications,
                 modifier = Modifier.fillMaxWidth(),
@@ -1671,7 +2481,7 @@ private fun NotifySwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1692,17 +2502,157 @@ private fun NotifySwitchRow(
     }
 }
 
-/** Step 4 内容区：优先一键拉起相机扫码，同时支持剪贴板粘贴配对链接，或展示已配对确认页。 */
+/** Step 2 (local): Direct Wi-Fi / Tailscale overview (`g13-system/local-net.html`). */
 @Composable
-private fun WelcomeStepFourPairOrDone(
+private fun WelcomeStepLocalNetwork(
+    onContinue: () -> Unit,
+) {
+    val colors = Palette.colors
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+        ) {
+            OnboardingProgressRow(current = 2, total = 3)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = KettuStrings.t("Find your computer on this network"),
+                style = KettuType.proseGreeting.copy(fontFamily = KettuSerifFont, fontSize = 28.sp, lineHeight = 34.sp),
+                color = colors.ink,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = KettuStrings.t("Kettu talks to your computer directly, over this Wi-Fi or a VPN like Tailscale."),
+                style = KettuType.body,
+                color = colors.ink2,
+            )
+            Spacer(Modifier.height(18.dp))
+            KettuCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OnboardingFactRow(
+                        icon = KettuIcon.Wifi,
+                        text = KettuStrings.t("Keep this phone and your computer on the same Wi-Fi, or both on Tailscale."),
+                    )
+                    HorizontalDivider(color = colors.lineSubtle, thickness = 0.5.dp)
+                    OnboardingFactRow(
+                        icon = KettuIcon.BellOff,
+                        text = KettuStrings.t("Without an account there are no push notifications; you see what needs you when you open Kettu."),
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .padding(bottom = 14.dp, top = 8.dp),
+        ) {
+            KettuButton(
+                text = KettuStrings.t("Continue"),
+                onClick = onContinue,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun OnboardingFactRow(
+    icon: KettuIcon,
+    text: String,
+) {
+    val colors = Palette.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        KettuIconView(
+            icon = icon,
+            size = 16.dp,
+            tint = colors.ink3,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        Text(
+            text = text,
+            style = KettuType.facts,
+            color = colors.ink2,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** Compact open-source GitHub Star card (`g13-system/notify.html` & `added.html`). */
+@Composable
+private fun OnboardingGitHubStarCard(
+    onStarClick: () -> Unit,
+) {
+    val colors = Palette.colors
+    KettuCard(modifier = Modifier.fillMaxWidth(), padding = PaddingValues(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(colors.subtle),
+                contentAlignment = Alignment.Center,
+            ) {
+                KettuIconView(icon = KettuIcon.Github, size = 17.dp, tint = colors.ink)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = KettuStrings.t("Kettu is free and open source"),
+                    style = KettuType.rowTitle.copy(fontSize = 14.sp),
+                    color = colors.ink,
+                )
+                Text(
+                    text = KettuStrings.t("A star on GitHub helps others find it."),
+                    style = KettuType.facts,
+                    color = colors.ink3,
+                )
+            }
+            KettuButton(
+                text = KettuStrings.t("Star"),
+                icon = KettuIcon.Star,
+                style = KettuButtonStyle.Subtle,
+                compact = true,
+                onClick = onStarClick,
+            )
+        }
+    }
+}
+
+/**
+ * Step 3 (local) / Step 4 fallback: desktop `Settings › Remote access` + `Add device` pairing
+ * steps (`scan-steps.html`) and paired confirmation (`added.html`).
+ */
+@Composable
+private fun WelcomeStepPairOrDone(
     localMode: Boolean,
     pairedCount: Int,
     pairedNames: List<String>,
     rawCode: String,
     onRawCodeChange: (String) -> Unit,
     errorText: String?,
+    showGitHubStar: Boolean,
+    onOpenGitHubStar: () -> Unit,
     onScanQr: () -> Unit,
     onPair: () -> Unit,
+    onOpenInstall: () -> Unit,
     onGetStarted: () -> Unit,
 ) {
     val colors = Palette.colors
@@ -1724,27 +2674,30 @@ private fun WelcomeStepFourPairOrDone(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
-            OnboardingProgressRow(current = stepIndex, total = stepTotal)
-            Spacer(Modifier.height(12.dp))
+            if (pairedCount == 0) {
+                OnboardingProgressRow(current = stepIndex, total = stepTotal)
+                Spacer(Modifier.height(12.dp))
+            }
             Text(
-                text = if (pairedCount > 0) {
-                    KettuStrings.t("You're all set")
-                } else {
-                    KettuStrings.t("Pair your computer")
+                text = when {
+                    pairedCount == 1 -> KettuStrings.tf("%@ is added", pairedNames.first())
+                    pairedCount > 1 -> KettuStrings.t("You're all set")
+                    else -> KettuStrings.t("Scan the code on your computer")
                 },
                 style = KettuType.proseGreeting.copy(fontFamily = KettuSerifFont, fontSize = 28.sp, lineHeight = 34.sp),
                 color = colors.ink,
             )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = if (pairedCount > 0) {
-                    KettuStrings.tf("Connected to %@. You can start sessions and answer requests right from this device.", pairedNames.joinToString(", "))
-                } else {
-                    KettuStrings.t("Open Settings › Remote access › Add device on your computer (or run kettu pair on a server), then scan the QR code or paste the link.")
-                },
-                style = KettuType.body,
-                color = colors.ink2,
-            )
+            if (pairedCount > 0) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = KettuStrings.tf(
+                        "Connected to %@. You can start sessions and answer requests right from this device.",
+                        pairedNames.joinToString(if (KettuStrings.isChinese()) "、" else ", "),
+                    ),
+                    style = KettuType.body,
+                    color = colors.ink2,
+                )
+            }
 
             Spacer(Modifier.height(16.dp))
 
@@ -1761,8 +2714,12 @@ private fun WelcomeStepFourPairOrDone(
                         }
                     }
                 }
+                if (showGitHubStar) {
+                    Spacer(Modifier.height(12.dp))
+                    OnboardingGitHubStarCard(onStarClick = onOpenGitHubStar)
+                }
                 Spacer(Modifier.height(10.dp))
-                val deviceWord = if (KettuStrings.isChinese()) "设备" else "device"
+                val deviceWord = if (KettuStrings.isChinese()) "手机" else "phone"
                 val joinedNames = pairedNames.joinToString(if (KettuStrings.isChinese()) "、" else ", ")
                 Text(
                     text = KettuStrings.tf(
@@ -1782,7 +2739,33 @@ private fun WelcomeStepFourPairOrDone(
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
-                // 首选主动作：直接全屏拉起相机扫描电脑上的配对二维码
+                // 3-step pairing instructions matching desktop Settings › Remote access › Add device
+                KettuCard(modifier = Modifier.fillMaxWidth()) {
+                    NumberedInstallLine(
+                        number = 1,
+                        text = KettuStrings.tf(
+                            "In Kettu on your computer, open %@",
+                            KettuStrings.t("Settings › Remote access"),
+                        ),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    NumberedInstallLine(
+                        number = 2,
+                        text = KettuStrings.tf(
+                            "Choose %@. On a server, run %@",
+                            KettuStrings.t("Add device"),
+                            "kettu pair",
+                        ),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    NumberedInstallLine(
+                        number = 3,
+                        text = KettuStrings.t("Scan the code it shows"),
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
                 KettuButton(
                     text = KettuStrings.t("Scan code"),
                     icon = KettuIcon.Scan,
@@ -1792,7 +2775,7 @@ private fun WelcomeStepFourPairOrDone(
 
                 Spacer(Modifier.height(14.dp))
 
-                // 备选动作：手动粘贴完整配对链接或代码片段
+                // Alternative: paste a pairing link or 8-character short code
                 KettuCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1914,15 +2897,8 @@ private fun WelcomeStepFourPairOrDone(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                if (localMode) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = KettuStrings.t("Without an account there are no push notifications; you see what needs you when you open Kettu."),
-                        style = KettuType.facts,
-                        color = colors.ink3,
-                    )
-                }
             }
+            Spacer(Modifier.height(8.dp))
         }
 
         Column(
@@ -1932,13 +2908,27 @@ private fun WelcomeStepFourPairOrDone(
                 .padding(bottom = 14.dp, top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            KettuButton(
-                text = if (pairedCount > 0) KettuStrings.t("Get started") else KettuStrings.t("Skip for now"),
-                icon = if (pairedCount > 0) KettuIcon.ChevronRight else null,
-                style = if (pairedCount > 0) KettuButtonStyle.Primary else KettuButtonStyle.Subtle,
-                onClick = onGetStarted,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (pairedCount > 0) {
+                KettuButton(
+                    text = KettuStrings.t("Start using Kettu"),
+                    style = KettuButtonStyle.Primary,
+                    onClick = onGetStarted,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                KettuButton(
+                    text = KettuStrings.t("No Kettu on your computer yet?"),
+                    style = KettuButtonStyle.Ghost,
+                    onClick = onOpenInstall,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                KettuButton(
+                    text = KettuStrings.t("Skip for now"),
+                    style = KettuButtonStyle.Subtle,
+                    onClick = onGetStarted,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }

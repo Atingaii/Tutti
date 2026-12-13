@@ -77,7 +77,8 @@ data class AccountProfile(
 data class AccountPlan(
     val id: String,
     val name: String,
-    val maxDevices: Int,
+    /** Null when an active quota grant lifts the device limit. */
+    val maxDevices: Int?,
     val storageBytes: Long,
 )
 
@@ -199,9 +200,14 @@ data class AccountReading(
             if (obj == null) return null
             val id = obj.str("id")?.takeIf { it.isNotEmpty() } ?: return null
             val name = obj.str("name")?.takeIf { it.isNotEmpty() } ?: return null
-            val devices = nonNegativeCount(obj["maxDevices"]) ?: return null
+            val rawDevices = obj["maxDevices"] ?: return null
+            val devices: Int? = if (rawDevices is JsonNull) {
+                null
+            } else {
+                nonNegativeCount(rawDevices)?.toInt() ?: return null
+            }
             val storage = nonNegativeCount(obj["storageBytes"]) ?: return null
-            return AccountPlan(id = id, name = name, maxDevices = devices.toInt(), storageBytes = storage)
+            return AccountPlan(id = id, name = name, maxDevices = devices, storageBytes = storage)
         }
 
         private fun parseUsage(obj: JsonObject?): AccountUsage? {

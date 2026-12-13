@@ -237,20 +237,20 @@ fun KettuGlassIconButton(
                 val resolvedBadgeFg = if (badgeContentColor.isSpecified) badgeContentColor else Color.White
                 val xShift = when {
                     badgeText.length >= 3 -> 9.dp
-                    badgeText.length == 2 -> 6.dp
-                    else -> 3.dp
+                    badgeText.length == 2 -> 7.dp
+                    else -> 4.dp
                 }
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = xShift, y = (-4).dp)
-                        .heightIn(min = 18.dp)
+                        .offset(x = xShift, y = (-6).dp)
+                        .heightIn(min = 16.dp)
                         .clip(BadgePillShape)
                         .background(resolvedCutout)
-                        .padding(2.dp)
+                        .padding(1.5.dp)
                         .clip(BadgePillShape)
                         .background(resolvedBadgeBg)
-                        .padding(horizontal = 4.5.dp, vertical = 0.5.dp),
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -318,8 +318,8 @@ enum class KettuRaise {
 private val DarkSurfaceGlassTint = Color(0xFF242428)
 private val BadgePillShape = RoundedCornerShape(999.dp)
 private val GlassBadgeTextStyle = KettuType.tag.copy(
-    fontSize = 10.sp,
-    lineHeight = 12.sp,
+    fontSize = 9.5.sp,
+    lineHeight = 11.sp,
     fontWeight = FontWeight.Bold,
     fontFeatureSettings = "tnum",
 )

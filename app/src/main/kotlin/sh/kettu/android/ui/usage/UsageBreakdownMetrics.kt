@@ -8,6 +8,7 @@ import sh.kettu.kit.model.UsageCalendar
 import sh.kettu.kit.model.UsageMetric
 import sh.kettu.kit.model.UsageScope
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /**
  * Computed presentation metrics for a single breakdown row under one consistent unit.
@@ -167,12 +168,12 @@ internal fun computeHeatLevels(
  */
 internal fun resolveOverviewCost(
     partsCost: Double?,
-    figuresTokens: Int,
+    figuresTokens: Long,
     rangeTotalCost: Double?,
     hasAgentFilter: Boolean,
     scope: UsageScope,
 ): Double? {
-    val canFallbackToRangeTotal = !hasAgentFilter && scope == UsageScope.COMPUTER && figuresTokens == 0
+    val canFallbackToRangeTotal = !hasAgentFilter && scope == UsageScope.COMPUTER && figuresTokens == 0L
     return if (canFallbackToRangeTotal) {
         partsCost ?: rangeTotalCost
     } else {
@@ -186,8 +187,9 @@ internal fun resolveOverviewCost(
  */
 internal fun formatBreakdownShare(share: Double?): String {
     if (share == null || !share.isFinite()) return "—"
-    if (share > 0.0 && share < 0.005) return "<1%"
-    return "${(share * 100.0).roundToInt()}%"
+    val clamped = share.coerceIn(0.0, 1.0)
+    if (clamped > 0.0 && clamped < 0.005) return "<1%"
+    return "${(clamped * 100.0).roundToInt()}%"
 }
 
 /**
@@ -215,7 +217,7 @@ internal fun formatBreakdownRestValue(
         ?: KettuStrings.t("Unpriced")
     UsageMetric.Kind.TOKENS -> formatCompactNumber(rest.total.toDouble())
     UsageMetric.Kind.REQUESTS, UsageMetric.Kind.TURNS ->
-        formatInteger((rest.value?.takeIf { it.isFinite() } ?: 0.0).roundToInt())
+        formatLongInteger((rest.value?.takeIf { it.isFinite() } ?: 0.0).roundToLong())
 }
 
 /**

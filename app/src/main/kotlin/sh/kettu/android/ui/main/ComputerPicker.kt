@@ -1,11 +1,14 @@
 package cn.sparkon.tutti.ui.main
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,19 +37,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -55,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
 import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.AppRoute
@@ -76,6 +90,8 @@ import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import cn.sparkon.tutti.ui.common.collectSliceAsState
 import cn.sparkon.tutti.ui.common.kettuGlass
 import cn.sparkon.tutti.ui.common.kettuPressScale
+import cn.sparkon.tutti.ui.common.kettuShadow
+import cn.sparkon.tutti.ui.common.rememberKettuHaptics
 import cn.sparkon.tutti.ui.home.hostHomeDerivedCache
 import sh.kettu.kit.remote.ClosingReason
 import sh.kettu.kit.remote.HostReach
@@ -90,33 +106,37 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Formats how this device reaches the computer for [ComputerPickerSheet] and quick menu:
- * `"Same network"`, `"Kettu relay · Tokyo"`, `"Your relay"`, `"Reconnecting · 2 min"`,
- * `"Offline since yesterday, 22:14"`, or `"Needs a Kettu update"`.
+ * `"Local network"`, `"Official relay · Tokyo"`, `"Your relay"`, `"Reconnecting · 2 min"`,
+ * `"Offline since yesterday, 22:14"`, or `"Update Kettu to connect"`.
  */
 fun HostUiState.pickerConnection(
     regionSnapshot: RelayRegionService.Snapshot = RelayRegionService.Snapshot(),
     main: String = Relay.MAIN,
     nowMs: Long = System.currentTimeMillis(),
 ): String {
-    if (needsKettuUpdate) return KettuStrings.t("Needs a Kettu update")
+    if (needsKettuUpdate) return KettuStrings.t("Update Kettu to connect")
     if (linkVisual != HostLinkVisual.Online && isActivelyRestartingForUpdate(nowMs)) {
         return KettuStrings.t("Restarting to install update…")
     }
     return when (effectiveLinkVisual(nowMs)) {
         HostLinkVisual.Online -> when (val r = reach) {
-            is HostReach.Direct -> KettuStrings.t("Same network")
+            is HostReach.Direct -> KettuStrings.t("Local network")
             is HostReach.Relay -> {
                 if (RelayDisplay.isOwnRelayRoute(r, this, regionSnapshot, main)) {
                     KettuStrings.t("Your relay")
                 } else {
-                    val region = RelayDisplay.resolveOfficialRelayRegionName(
+                    val region = RelayDisplay.resolveOfficialRegionNameOrNull(
                         origin = r.origin,
                         snapshot = regionSnapshot,
                         main = main,
                         regionHint = r.region,
                         regionNames = r.regionNames,
                     )
-                    KettuStrings.tf("Kettu relay · %@", region)
+                    if (region != null) {
+                        KettuStrings.tf("Official relay · %@", region)
+                    } else {
+                        KettuStrings.t("Official relay")
+                    }
                 }
             }
             else -> KettuStrings.t("Online")
@@ -148,7 +168,7 @@ private fun closingReasonNotice(reason: ClosingReason?): String? = when (reason)
     ClosingReason.REMOVED -> KettuStrings.t("Removed from this computer")
     ClosingReason.REJECTED -> KettuStrings.t("Access refused")
     ClosingReason.UPDATE_CLIENT -> KettuStrings.t("Update Kettu on this device")
-    ClosingReason.UPDATE_HOST -> KettuStrings.t("Needs a Kettu update")
+    ClosingReason.UPDATE_HOST -> KettuStrings.t("Update Kettu to connect")
     ClosingReason.OTHER_ACCOUNT -> KettuStrings.t("Signed in to another account")
     ClosingReason.REMOTE_OFF -> KettuStrings.t("Remote access is off")
     ClosingReason.STOPPING -> KettuStrings.t("Kettu is restarting")
@@ -196,7 +216,7 @@ object ComputerLines {
         return parts.joinToString(" · ")
     }
 
-    /** `"Tutti relay · Tokyo · 2 running · 1 needs you"`. */
+    /** `"Official relay · Tokyo · 2 running · 1 needs you"`. */
     fun host(
         hostState: HostUiState,
         running: Int,
@@ -509,11 +529,11 @@ internal fun computeHostHomeCounts(host: HostModel, st: HostUiState): HostHomeCo
 }
 
 /**
- * 判断电脑选择弹窗底部操作卡是否展示内联“添加电脑”入口：
- * 已有电脑时由顶栏右侧 `+` 按钮统一承载添加动作，避免同屏出现两个重复入口；
- * 仅在尚未添加任何电脑时在底部卡补出主操作引导行。
+ * Returns whether the bottom action card inside [ComputerPickerSheet] shows an inline blue
+ * `"Add a computer"` row: shown when 0 or 1 computer is paired (matching iOS & hi-fi), and
+ * omitted once 2+ computers are paired (where the top-right `+` button stays the quick entry).
  */
-internal fun shouldShowInlineAddComputerAction(hostCount: Int): Boolean = hostCount == 0
+internal fun shouldShowInlineAddComputerAction(hostCount: Int): Boolean = hostCount < 2
 
 /** 电脑选择弹窗统一分组卡片圆角、图标槽宽与缩进分割线起点（14 + 22 + 11 = 47dp）。 */
 private val PickerCardRadius = 16.dp
@@ -540,9 +560,27 @@ internal fun ComputerPickerSheet(
     onNavigate: (AppRoute) -> Unit,
 ) {
     val colors = Palette.colors
+    val kettuHaptics = rememberKettuHaptics()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollState = rememberScrollState()
 
-    // 任一电脑处于重连态时每 30 秒刷新一次，使“重连中 · X 分钟”实时跳动。
+    // Direct hold-and-drag reorder state for paired computers (All & Manage computers stay fixed).
+    var orderedHosts by remember { mutableStateOf(hosts) }
+    var draggedHostId by remember { mutableStateOf<String?>(null) }
+    var dragStartIndex by remember { mutableIntStateOf(-1) }
+    var dragCurrentIndex by remember { mutableIntStateOf(-1) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val rowHeights = remember { mutableStateMapOf<String, Int>() }
+    val latestOrderedHosts by rememberUpdatedState(orderedHosts)
+    val latestHosts by rememberUpdatedState(hosts)
+
+    LaunchedEffect(hosts, draggedHostId) {
+        if (draggedHostId == null) {
+            orderedHosts = hosts
+        }
+    }
+
+    // Refresh elapsed reconnect minutes every 30s while any computer is reconnecting.
     val anyReconnecting = hosts.any { hostStates[it.id]?.effectiveLinkVisual() == HostLinkVisual.Reconnecting }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(anyReconnecting) {
@@ -561,7 +599,7 @@ internal fun ComputerPickerSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState, enabled = draggedHostId == null)
                 .padding(bottom = 12.dp),
         ) {
             // 左右对称居中顶栏：视觉 30dp 圆钮与下方 16dp 卡片边线竖直对齐，同时保留 40dp 触控热区。
@@ -646,10 +684,17 @@ internal fun ComputerPickerSheet(
                                 )
                             }
 
-                            hosts.forEach { host ->
-                                val st = hostStates[host.id] ?: return@forEach
+                            val canReorderHosts = orderedHosts.size > 1
+                            orderedHosts.forEachIndexed { index, host ->
+                                val st = hostStates[host.id] ?: return@forEachIndexed
                                 val c = countsByHost[host.id] ?: HostHomeCounts(0, 0)
                                 val visual = st.effectiveLinkVisual(nowMs)
+                                val isDragging = draggedHostId == host.id
+                                val liftScale by animateFloatAsState(
+                                    targetValue = if (isDragging) 1.02f else 1f,
+                                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
+                                    label = "computerDragScale",
+                                )
                                 val subtitle = ComputerLines.host(
                                     hostState = st,
                                     running = c.running,
@@ -658,42 +703,189 @@ internal fun ComputerPickerSheet(
                                     main = app.regions.main,
                                     nowMs = nowMs,
                                 )
-                                HorizontalDivider(
-                                    thickness = 0.5.dp,
-                                    color = colors.lineSubtle,
-                                    modifier = Modifier.padding(start = PickerDividerStartIndent),
-                                )
-                                PickerChoiceRow(
-                                    selected = pickedId == host.id,
-                                    needs = c.needs,
-                                    modifier = Modifier.alpha(if (visual == HostLinkVisual.Offline) 0.52f else 1f),
-                                    onClick = {
-                                        onDismiss()
-                                        app.pickComputer(host.id)
-                                    },
-                                    leadingIcon = {
-                                        HostSystemIcon(system = st.platform, size = 18.dp, tint = colors.ink)
-                                    },
-                                ) {
-                                    Text(
-                                        text = st.name,
-                                        style = KettuType.rowTitle.copy(fontSize = 15.sp, lineHeight = 20.sp),
-                                        color = colors.ink,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                if (!isDragging) {
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = colors.lineSubtle,
+                                        modifier = Modifier.padding(start = PickerDividerStartIndent),
                                     )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.5.dp),
+                                }
+                                val dragShape = RoundedCornerShape(12.dp)
+                                val a11yActions = remember(canReorderHosts, index, orderedHosts.size) {
+                                    if (!canReorderHosts) emptyList() else buildList {
+                                        if (index > 0) {
+                                            add(
+                                                CustomAccessibilityAction(KettuStrings.t("Move up")) {
+                                                    app.moveHost(index, index - 1)
+                                                    true
+                                                },
+                                            )
+                                        }
+                                        if (index < orderedHosts.lastIndex) {
+                                            add(
+                                                CustomAccessibilityAction(KettuStrings.t("Move down")) {
+                                                    app.moveHost(index, index + 1)
+                                                    true
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .zIndex(if (isDragging) 10f else 0f)
+                                        .onGloballyPositioned { coords ->
+                                            if (coords.size.height > 0) {
+                                                rowHeights[host.id] = coords.size.height
+                                            }
+                                        }
+                                        .graphicsLayer {
+                                            translationY = if (isDragging) dragOffsetY else 0f
+                                            scaleX = liftScale
+                                            scaleY = liftScale
+                                        }
+                                        .then(
+                                            if (isDragging) {
+                                                Modifier
+                                                    .kettuShadow(
+                                                        elevation = 8.dp,
+                                                        shape = dragShape,
+                                                        ambientAlphaLight = 0.08f,
+                                                        spotAlphaLight = 0.20f,
+                                                        ambientAlphaDark = 0.30f,
+                                                        spotAlphaDark = 0.45f,
+                                                    )
+                                                    .clip(dragShape)
+                                                    .background(colors.card, dragShape)
+                                                    .border(0.5.dp, colors.lineStrong, dragShape)
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .then(
+                                            if (a11yActions.isNotEmpty()) {
+                                                Modifier.semantics { customActions = a11yActions }
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .then(
+                                            if (canReorderHosts) {
+                                                Modifier.pointerInput(host.id, canReorderHosts) {
+                                                    detectDragGesturesAfterLongPress(
+                                                        onDragStart = {
+                                                            val currentList = latestOrderedHosts
+                                                            val idx = currentList.indexOfFirst { it.id == host.id }
+                                                            if (idx >= 0) {
+                                                                draggedHostId = host.id
+                                                                dragStartIndex = idx
+                                                                dragCurrentIndex = idx
+                                                                dragOffsetY = 0f
+                                                                kettuHaptics.threshold()
+                                                            }
+                                                        },
+                                                        onDrag = { change, dragAmount ->
+                                                            if (draggedHostId != host.id) return@detectDragGesturesAfterLongPress
+                                                            change.consume()
+                                                            dragOffsetY += dragAmount.y
+                                                            var list = latestOrderedHosts
+                                                            var cur = dragCurrentIndex
+                                                            while (cur > 0) {
+                                                                val aboveId = list[cur - 1].id
+                                                                val aboveH = (rowHeights[aboveId] ?: 140).coerceAtLeast(80)
+                                                                if (dragOffsetY < -(aboveH * 0.5f)) {
+                                                                    val mutable = list.toMutableList()
+                                                                    val item = mutable.removeAt(cur)
+                                                                    mutable.add(cur - 1, item)
+                                                                    orderedHosts = mutable
+                                                                    list = mutable
+                                                                    cur -= 1
+                                                                    dragCurrentIndex = cur
+                                                                    dragOffsetY += aboveH
+                                                                    kettuHaptics.segmentTick()
+                                                                } else {
+                                                                    break
+                                                                }
+                                                            }
+                                                            while (cur < list.lastIndex) {
+                                                                val belowId = list[cur + 1].id
+                                                                val belowH = (rowHeights[belowId] ?: 140).coerceAtLeast(80)
+                                                                if (dragOffsetY > (belowH * 0.5f)) {
+                                                                    val mutable = list.toMutableList()
+                                                                    val item = mutable.removeAt(cur)
+                                                                    mutable.add(cur + 1, item)
+                                                                    orderedHosts = mutable
+                                                                    list = mutable
+                                                                    cur += 1
+                                                                    dragCurrentIndex = cur
+                                                                    dragOffsetY -= belowH
+                                                                    kettuHaptics.segmentTick()
+                                                                } else {
+                                                                    break
+                                                                }
+                                                            }
+                                                        },
+                                                        onDragEnd = {
+                                                            val from = dragStartIndex
+                                                            val to = dragCurrentIndex
+                                                            draggedHostId = null
+                                                            dragStartIndex = -1
+                                                            dragCurrentIndex = -1
+                                                            dragOffsetY = 0f
+                                                            if (from >= 0 && to >= 0 && from != to) {
+                                                                app.moveHost(from, to)
+                                                                kettuHaptics.confirm()
+                                                            }
+                                                        },
+                                                        onDragCancel = {
+                                                            draggedHostId = null
+                                                            dragStartIndex = -1
+                                                            dragCurrentIndex = -1
+                                                            dragOffsetY = 0f
+                                                            orderedHosts = latestHosts
+                                                        },
+                                                    )
+                                                }
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                                ) {
+                                    PickerChoiceRow(
+                                        selected = pickedId == host.id,
+                                        needs = c.needs,
+                                        modifier = Modifier.alpha(if (visual == HostLinkVisual.Offline && !isDragging) 0.52f else 1f),
+                                        onClick = {
+                                            if (draggedHostId == null) {
+                                                onDismiss()
+                                                app.pickComputer(host.id)
+                                            }
+                                        },
+                                        leadingIcon = {
+                                            HostSystemIcon(system = st.platform, size = 18.dp, tint = colors.ink)
+                                        },
                                     ) {
-                                        ComputerDot(hostState = st, size = 6.5.dp)
                                         Text(
-                                            text = subtitle,
-                                            style = KettuType.facts.copy(fontSize = 12.5.sp, lineHeight = 17.sp),
-                                            color = if (st.needsKettuUpdate) colors.warning else colors.ink3,
+                                            text = st.name,
+                                            style = KettuType.rowTitle.copy(fontSize = 15.sp, lineHeight = 20.sp),
+                                            color = colors.ink,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.5.dp),
+                                        ) {
+                                            ComputerDot(hostState = st, size = 6.5.dp)
+                                            Text(
+                                                text = subtitle,
+                                                style = KettuType.facts.copy(fontSize = 12.5.sp, lineHeight = 17.sp),
+                                                color = if (st.needsKettuUpdate) colors.warning else colors.ink3,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                 }
                             }

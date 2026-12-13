@@ -541,23 +541,32 @@ fun PluginHomeScreen(
                             current.contents.channels.forEachIndexed { idx, channel ->
                                 if (idx > 0) MarketCardDivider(startIndent = 0.dp)
                                 val enabledKinds = current.channelKinds?.get(channel.id).orEmpty().toSet()
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(text = channel.shownTitle(locale), style = KettuType.rowTitle, color = colors.ink)
                                     channel.shownDescription(locale)?.let { d ->
                                         Text(text = d, style = KettuType.facts, color = colors.ink3)
                                     }
-                                    Row(
-                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        PluginNoticeKind.entries.forEach { nk ->
-                                            val on = nk.rawValue in enabledKinds
-                                            MarketFilterChip(
-                                                label = noticeKindLabel(nk),
-                                                selected = on,
-                                                onClick = {
+                                    PluginNoticeKind.entries.forEachIndexed { nkIdx, nk ->
+                                        if (nkIdx > 0) MarketCardDivider(startIndent = 0.dp)
+                                        val on = nk.rawValue in enabledKinds
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = noticeKindLabel(nk),
+                                                style = KettuType.body,
+                                                color = colors.ink,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            KettuSwitch(
+                                                checked = on,
+                                                onCheckedChange = { nextOn ->
                                                     val next = enabledKinds.toMutableSet()
-                                                    if (on) next.remove(nk.rawValue) else next.add(nk.rawValue)
+                                                    if (nextOn) next.add(nk.rawValue) else next.remove(nk.rawValue)
                                                     scope.launch {
                                                         runCatching {
                                                             plugin = host.client.setPluginChannelKinds(current.id, channel.id, next.toList())

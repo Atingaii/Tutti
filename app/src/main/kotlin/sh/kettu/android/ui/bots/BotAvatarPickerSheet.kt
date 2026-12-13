@@ -116,7 +116,7 @@ fun BotAvatarPickerSheet(
     val initialTab = when (initialAvatar) {
         is BotAvatar.Preset -> AvatarPickerTab.Origami
         is BotAvatar.Monogram -> AvatarPickerTab.Monogram
-        is BotAvatar.Image -> AvatarPickerTab.Photo
+        is BotAvatar.Image -> if (host != null && botId != null) AvatarPickerTab.Photo else AvatarPickerTab.Origami
     }
     val initialPreset = (initialAvatar as? BotAvatar.Preset)?.preset ?: BotAvatarPreset.Fox
     val initialPalette = when (initialAvatar) {

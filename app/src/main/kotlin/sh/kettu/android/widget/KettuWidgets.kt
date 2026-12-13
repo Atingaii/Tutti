@@ -2,6 +2,7 @@ package cn.sparkon.tutti.widget
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -18,11 +19,13 @@ import androidx.glance.LocalContext
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.action.actionSendBroadcast
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.updateAll
 import androidx.glance.background
+import androidx.glance.color.ColorProvider
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -37,14 +40,17 @@ import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import androidx.glance.unit.ColorProvider
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.MainActivity
+import cn.sparkon.tutti.system.AppShortcutsController
 import cn.sparkon.tutti.system.KettuNotificationManager
 import cn.sparkon.tutti.system.LiveUpdatesController
+import cn.sparkon.tutti.system.NotificationActionReceiver
+import cn.sparkon.tutti.system.NotificationReplySupport
+import cn.sparkon.tutti.system.PendingWidgetApprovalCache
 import sh.kettu.kit.model.CardWindow
 import sh.kettu.kit.model.PlanLimit
 import sh.kettu.kit.model.PlanLimitDisplayMode
@@ -55,7 +61,7 @@ import sh.kettu.kit.model.widgetBriefLabel
 import java.io.File
 import kotlin.math.max
 
-/** Lightweight on-disk snapshot powering the Plan Limits Glance widget. */
+/** Lightweight on-disk snapshot powering the Plan Limits and Overview Glance widgets. */
 @Serializable
 data class WidgetPlanSnapshot(
     val updatedAt: String = "",
@@ -81,6 +87,8 @@ data class WidgetSessionsSnapshot(
     val waitingCount: Int = 0,
     val runningCount: Int = 0,
     val topSessions: List<WidgetSessionItem> = emptyList(),
+    val hasPairedHosts: Boolean = true,
+    val finishedToday: Int = 0,
 )
 
 @Serializable
@@ -95,6 +103,11 @@ data class WidgetSessionItem(
     val agentId: String = "",
     val planDone: Int = 0,
     val planTotal: Int = 0,
+    val summary: String = "",
+    val requestId: String? = null,
+    val allowOptionId: String? = null,
+    val isDestructive: Boolean = false,
+    val requireBiometricForAllow: Boolean = false,
 )
 
 /** Severity classification across an account's visible quota windows. */
@@ -126,9 +139,54 @@ data class WidgetLimitCardPresentation(
     val rings: List<WidgetRingSpec>,
     val detailRows: List<WidgetWindowDetailRow>,
     val primaryShownPercent: Int,
+    val primaryUsedPercent: Int,
     val severity: WidgetLimitSeverity,
+    val showsHighBadge: Boolean,
     val isReached: Boolean,
 )
+
+/** Resolved quick-action capabilities for a waiting row in [SessionsWidget] or [OverviewWidget]. */
+internal data class WidgetSessionApproval(
+    val requestId: String?,
+    val allowOptionId: String?,
+    val summary: String,
+    val isDestructive: Boolean,
+    val requireBiometricForAllow: Boolean,
+) {
+    val canQuickDeny: Boolean
+        get() = !requestId.isNullOrBlank()
+
+    val canQuickAllowOnce: Boolean
+        get() = !isDestructive && !requireBiometricForAllow && !requestId.isNullOrBlank() && !allowOptionId.isNullOrBlank()
+}
+
+/** Adaptive light/dark semantic color tokens for Home Screen Glance widgets (Kettu blue `#3C85E9` / `#4D8DFF`). */
+private object WidgetPalette {
+    val surface = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF1C1C1F))
+    val subtle = ColorProvider(day = Color(0xFFF3F3F5), night = Color(0xFF2A2A2E))
+    val rowBg = ColorProvider(day = Color(0xFFF7F7F8), night = Color(0xFF252529))
+    val waitingBg = ColorProvider(day = Color(0xFFFFF4EE), night = Color(0xFF2E211B))
+    val badBg = ColorProvider(day = Color(0xFFFEF2F2), night = Color(0xFF2D2022))
+    val warnBg = ColorProvider(day = Color(0xFFFFFBEB), night = Color(0xFF2D281C))
+
+    val ink = ColorProvider(day = Color(0xFF1F1F1F), night = Color(0xFFE9E9EA))
+    val ink2 = ColorProvider(day = Color(0xFF5C5C5C), night = Color(0xFFABABAD))
+    val ink3 = ColorProvider(day = Color(0xFF6E6E6E), night = Color(0xFF98989B))
+    val faint = ColorProvider(day = Color(0xFF9A9A9A), night = Color(0xFF77777A))
+
+    // Kettu blue tint (#3C85E9 light / #4D8DFF dark) for Allow once, Allow, and + New primary pills.
+    val primaryBlueBg = ColorProvider(day = Color(0x1F3C85E9), night = Color(0x334D8DFF))
+    val primaryBlueInk = ColorProvider(day = Color(0xFF0A59CC), night = Color(0xFF8AB8FF))
+    val controlBlue = ColorProvider(day = Color(0xFF3C85E9), night = Color(0xFF4D8DFF))
+
+    val waitingAccent = ColorProvider(day = Color(0xFFC2410C), night = Color(0xFFFB8A55))
+    val waitingDot = ColorProvider(day = Color(0xFFFA5615), night = Color(0xFFFA6E28))
+    val ok = ColorProvider(day = Color(0xFF22A06B), night = Color(0xFF3FBF86))
+
+    val limitBad = ColorProvider(day = Color(0xFFDC3F3A), night = Color(0xFFE5605A))
+    val limitWarn = ColorProvider(day = Color(0xFFD4A017), night = Color(0xFFE5A000))
+    val limitOk = ColorProvider(day = Color(0xFF3C85E9), night = Color(0xFF4D8DFF))
+}
 
 /**
  * Resolves an account's pool-consistent concentric ring windows and detail rows via
@@ -203,7 +261,9 @@ internal fun resolveWidgetLimitCard(
             },
             detailRows = details,
             primaryShownPercent = mode.shownPercent(primaryUsed),
+            primaryUsedPercent = primaryUsed,
             severity = severity,
+            showsHighBadge = resolved.showsHighBadge,
             isReached = visible.any { it.reached },
         )
     }
@@ -234,8 +294,30 @@ internal fun resolveWidgetLimitCard(
             ),
         ),
         primaryShownPercent = shown,
+        primaryUsedPercent = used,
         severity = severity,
+        showsHighBadge = used >= WidgetWindowResolver.HIGH_USAGE_THRESHOLD_PERCENT,
         isReached = used >= 100,
+    )
+}
+
+internal fun resolveWidgetSessionApproval(item: WidgetSessionItem): WidgetSessionApproval {
+    val cached = if (item.hostId.isNotBlank() && item.sessionId.isNotBlank() && !item.isTask) {
+        PendingWidgetApprovalCache.get(item.hostId, item.sessionId)
+    } else {
+        null
+    }
+    val reqId = item.requestId?.takeIf { it.isNotBlank() } ?: cached?.requestId
+    val destructive = item.isDestructive || cached?.isDestructive == true
+    val biometric = item.requireBiometricForAllow || cached?.requireBiometricForAllow == true
+    val allowOpt = if (destructive) null else (item.allowOptionId?.takeIf { it.isNotBlank() } ?: cached?.allowOptionId)
+    val summary = item.summary.takeIf { it.isNotBlank() } ?: cached?.summary.orEmpty()
+    return WidgetSessionApproval(
+        requestId = reqId,
+        allowOptionId = allowOpt,
+        summary = summary,
+        isDestructive = destructive,
+        requireBiometricForAllow = biometric,
     )
 }
 
@@ -287,6 +369,9 @@ private fun formatWidgetResetShort(resetsAtMs: Long, nowMs: Long): String {
     }
 }
 
+private fun Context.isNightTheme(): Boolean =
+    (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
 /**
  * Renders concentric progress rings (matching iOS `PlanRings`: outer longest window, inner shorter
  * window, clockwise from -90°, round caps) into an Android [Bitmap] for Glance `ImageProvider`.
@@ -296,6 +381,7 @@ internal fun renderPlanRingsBitmap(
     sizePx: Int = 120,
     strokePx: Float = 13f,
     gapPx: Float = 6f,
+    isDark: Boolean = false,
 ): Bitmap {
     val safeSize = sizePx.coerceAtLeast(32)
     val bitmap = Bitmap.createBitmap(safeSize, safeSize, Bitmap.Config.ARGB_8888)
@@ -303,7 +389,7 @@ internal fun renderPlanRingsBitmap(
     val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = strokePx
-        color = 0x1A1F1F1F
+        color = if (isDark) 0x22FFFFFF else 0x1A1F1F1F
     }
     val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -319,9 +405,9 @@ internal fun renderPlanRingsBitmap(
         rect.set(inset, inset, safeSize - inset, safeSize - inset)
         canvas.drawOval(rect, trackPaint)
         arcPaint.color = when (spec.level) {
-            PlanLimitLevel.BAD -> 0xFFDC3F3A.toInt()
-            PlanLimitLevel.WARN -> 0xFFD4A017.toInt()
-            PlanLimitLevel.OK -> 0xFF2A78D6.toInt()
+            PlanLimitLevel.BAD -> if (isDark) 0xFFE5605A.toInt() else 0xFFDC3F3A.toInt()
+            PlanLimitLevel.WARN -> if (isDark) 0xFFE5A000.toInt() else 0xFFD4A017.toInt()
+            PlanLimitLevel.OK -> if (isDark) 0xFF4D8DFF.toInt() else 0xFF3C85E9.toInt()
         }
         val sweep = (spec.shownPercent.coerceIn(0, 100) / 100f) * 360f
         if (sweep > 0.5f) {
@@ -331,7 +417,40 @@ internal fun renderPlanRingsBitmap(
     return bitmap
 }
 
-/** Persists lightweight widget snapshots and triggers Glance widget updates. */
+/** Renders a slim rounded horizontal quota progress bar bitmap for [OverviewWidget]. */
+internal fun renderLimitBarBitmap(
+    percent: Int,
+    level: PlanLimitLevel,
+    widthPx: Int = 180,
+    heightPx: Int = 10,
+    isDark: Boolean = false,
+): Bitmap {
+    val safeW = widthPx.coerceAtLeast(24)
+    val safeH = heightPx.coerceAtLeast(6)
+    val bitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val radius = safeH / 2f
+    val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = if (isDark) 0x24FFFFFF else 0x18000000
+    }
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = when (level) {
+            PlanLimitLevel.BAD -> if (isDark) 0xFFE5605A.toInt() else 0xFFDC3F3A.toInt()
+            PlanLimitLevel.WARN -> if (isDark) 0xFFE5A000.toInt() else 0xFFD4A017.toInt()
+            PlanLimitLevel.OK -> if (isDark) 0xFF4D8DFF.toInt() else 0xFF3C85E9.toInt()
+        }
+    }
+    canvas.drawRoundRect(RectF(0f, 0f, safeW.toFloat(), safeH.toFloat()), radius, radius, trackPaint)
+    val fillW = (safeW * (percent.coerceIn(0, 100) / 100f)).coerceAtLeast(if (percent > 0) safeH.toFloat() else 0f)
+    if (fillW > 0f) {
+        canvas.drawRoundRect(RectF(0f, 0f, fillW, safeH.toFloat()), radius, radius, fillPaint)
+    }
+    return bitmap
+}
+
+/** Persists lightweight widget snapshots and triggers Glance widget + dynamic shortcut updates. */
 object WidgetSnapshotStore {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -341,6 +460,7 @@ object WidgetSnapshotStore {
     suspend fun savePlan(context: Context, snapshot: WidgetPlanSnapshot) {
         runCatching { planFile(context).writeText(json.encodeToString(snapshot)) }
         runCatching { PlanLimitsWidget().updateAll(context) }
+        runCatching { OverviewWidget().updateAll(context) }
     }
 
     fun readPlan(context: Context): WidgetPlanSnapshot {
@@ -354,6 +474,14 @@ object WidgetSnapshotStore {
     suspend fun saveSessions(context: Context, snapshot: WidgetSessionsSnapshot) {
         runCatching { sessionsFile(context).writeText(json.encodeToString(snapshot)) }
         runCatching { SessionsWidget().updateAll(context) }
+        runCatching { OverviewWidget().updateAll(context) }
+        runCatching {
+            AppShortcutsController.sync(
+                context = context,
+                waitingCount = snapshot.waitingCount,
+                hasPairedHosts = snapshot.hasPairedHosts,
+            )
+        }
     }
 
     fun readSessions(context: Context): WidgetSessionsSnapshot {
@@ -399,13 +527,128 @@ private fun sessionOrTaskIntent(context: Context, item: WidgetSessionItem): Inte
         }
     }
 
-private fun levelColor(level: PlanLimitLevel): Color = when (level) {
-    PlanLimitLevel.BAD -> Color(0xFFDC3F3A)
-    PlanLimitLevel.WARN -> Color(0xFFD4A017)
-    PlanLimitLevel.OK -> Color(0xFF2A78D6)
+private fun quickApprovalBroadcastIntent(
+    context: Context,
+    action: String,
+    hostId: String,
+    sessionId: String,
+    requestId: String,
+    optionId: String?,
+): Intent = Intent(context, NotificationActionReceiver::class.java).apply {
+    this.action = action
+    putExtra(KettuNotificationManager.EXTRA_HOST_ID, hostId)
+    putExtra(KettuNotificationManager.EXTRA_SESSION_ID, sessionId)
+    putExtra(KettuNotificationManager.EXTRA_REQUEST_ID, requestId)
+    if (optionId != null) putExtra(KettuNotificationManager.EXTRA_OPTION_ID, optionId)
+    putExtra(KettuNotificationManager.EXTRA_NOTIFICATION_ID, KettuNotificationManager.sessionNotificationId(hostId, sessionId))
 }
 
-/** Plan Limits home-screen Glance widget featuring concentric dual-ring gauges and deep-linking. */
+private fun levelColorProvider(level: PlanLimitLevel) = when (level) {
+    PlanLimitLevel.BAD -> WidgetPalette.limitBad
+    PlanLimitLevel.WARN -> WidgetPalette.limitWarn
+    PlanLimitLevel.OK -> WidgetPalette.limitOk
+}
+
+private fun severityLevel(severity: WidgetLimitSeverity): PlanLimitLevel = when (severity) {
+    WidgetLimitSeverity.BAD -> PlanLimitLevel.BAD
+    WidgetLimitSeverity.WARN -> PlanLimitLevel.WARN
+    WidgetLimitSeverity.NORMAL -> PlanLimitLevel.OK
+}
+
+/** Shared widget header aligned with Home counts (`3 need you · 2 running` + blue `+ New`). */
+@Composable
+private fun SessionsWidgetHeader(
+    snapshot: WidgetSessionsSnapshot,
+    showNewButton: Boolean = snapshot.hasPairedHosts,
+) {
+    val context = LocalContext.current
+    Row(
+        modifier = GlanceModifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (snapshot.waitingCount > 0) {
+            val waitingLabel = NotificationReplySupport.formatWaitingCountHeadline(
+                count = snapshot.waitingCount,
+                singleText = KettuStrings.t("1 needs you"),
+                pluralFormatter = { KettuStrings.tf("%lld need you", it) },
+            )
+            Text(
+                text = "● $waitingLabel",
+                style = TextStyle(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = WidgetPalette.waitingAccent,
+                ),
+                maxLines = 1,
+            )
+            if (snapshot.runningCount > 0) {
+                Spacer(GlanceModifier.width(5.dp))
+                Text(
+                    text = "·",
+                    style = TextStyle(fontSize = 12.sp, color = WidgetPalette.faint),
+                    maxLines = 1,
+                )
+                Spacer(GlanceModifier.width(5.dp))
+                Text(
+                    text = KettuStrings.tf("%lld running", snapshot.runningCount),
+                    style = TextStyle(
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = WidgetPalette.controlBlue,
+                    ),
+                    maxLines = 1,
+                    modifier = GlanceModifier.defaultWeight(),
+                )
+            } else {
+                Spacer(GlanceModifier.defaultWeight())
+            }
+        } else if (snapshot.runningCount > 0) {
+            Text(
+                text = KettuStrings.tf("%lld running", snapshot.runningCount),
+                style = TextStyle(
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = WidgetPalette.ink,
+                ),
+                maxLines = 1,
+                modifier = GlanceModifier.defaultWeight(),
+            )
+        } else {
+            Text(
+                text = KettuStrings.t("Sessions"),
+                style = TextStyle(
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = WidgetPalette.ink,
+                ),
+                maxLines = 1,
+                modifier = GlanceModifier.defaultWeight(),
+            )
+        }
+        if (showNewButton) {
+            Spacer(GlanceModifier.width(6.dp))
+            Box(
+                modifier = GlanceModifier
+                    .background(WidgetPalette.primaryBlueBg)
+                    .cornerRadius(10.dp)
+                    .clickable(actionStartActivity(newSessionIntent(context)))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = "+ ${KettuStrings.t("New (create)")}",
+                    style = TextStyle(
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = WidgetPalette.primaryBlueInk,
+                    ),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/** Plan Limits home-screen Glance widget featuring adaptive light/dark rings and deep-linking. */
 class PlanLimitsWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snapshot = WidgetSnapshotStore.readPlan(context)
@@ -418,6 +661,7 @@ class PlanLimitsWidget : GlanceAppWidget() {
 @Composable
 private fun PlanLimitsWidgetContent(snapshot: WidgetPlanSnapshot) {
     val context = LocalContext.current
+    val isDark = context.isNightTheme()
     val mode = PlanLimitDisplayMode.resolve(snapshot.displayMode)
     val nowMs = System.currentTimeMillis().toDouble()
     val leadHostId = snapshot.accounts.firstOrNull()?.hostId?.takeIf { it.isNotBlank() }
@@ -425,8 +669,8 @@ private fun PlanLimitsWidgetContent(snapshot: WidgetPlanSnapshot) {
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
-            .background(ColorProvider(Color(0xFFFFFFFF)))
-            .cornerRadius(18.dp)
+            .background(WidgetPalette.surface)
+            .cornerRadius(20.dp)
             .clickable(actionStartActivity(usageIntent(context, leadHostId)))
             .padding(12.dp),
     ) {
@@ -435,34 +679,58 @@ private fun PlanLimitsWidgetContent(snapshot: WidgetPlanSnapshot) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = KettuStrings.t("Kettu · Plan limits"),
-                style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ColorProvider(Color(0xFF6E6E6E))),
+                text = KettuStrings.t("Plan limits"),
+                style = TextStyle(
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = WidgetPalette.ink,
+                ),
                 maxLines = 1,
                 modifier = GlanceModifier.defaultWeight(),
             )
-            Spacer(GlanceModifier.width(6.dp))
-            Box(
-                modifier = GlanceModifier
-                    .background(ColorProvider(Color(0xFFF3F3F5)))
-                    .cornerRadius(5.dp)
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            ) {
-                Text(
-                    text = if (mode == PlanLimitDisplayMode.LEFT) {
-                        KettuStrings.t("Plan limit display: Left")
-                    } else {
-                        KettuStrings.t("Plan limit display: Used")
-                    },
-                    style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Medium, color = ColorProvider(Color(0xFF6E6E6E))),
-                )
+            if (snapshot.accounts.isNotEmpty()) {
+                Spacer(GlanceModifier.width(6.dp))
+                Box(
+                    modifier = GlanceModifier
+                        .background(WidgetPalette.subtle)
+                        .cornerRadius(6.dp)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = if (mode == PlanLimitDisplayMode.LEFT) {
+                            KettuStrings.t("Plan limit display: Left")
+                        } else {
+                            KettuStrings.t("Plan limit display: Used")
+                        },
+                        style = TextStyle(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = WidgetPalette.ink3,
+                        ),
+                    )
+                }
             }
         }
         Spacer(GlanceModifier.height(8.dp))
         if (snapshot.accounts.isEmpty()) {
-            Box(modifier = GlanceModifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                modifier = GlanceModifier.fillMaxSize(),
+                verticalAlignment = Alignment.Bottom,
+            ) {
                 Text(
-                    text = KettuStrings.t("Open Kettu to sync limits"),
-                    style = TextStyle(fontSize = 13.sp, color = ColorProvider(Color(0xFF9A9A9A))),
+                    text = KettuStrings.t("No plan limits yet"),
+                    style = TextStyle(
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = WidgetPalette.ink,
+                    ),
+                    maxLines = 1,
+                )
+                Spacer(GlanceModifier.height(3.dp))
+                Text(
+                    text = KettuStrings.t("Open Kettu once an agent on your computer reports its limits."),
+                    style = TextStyle(fontSize = 11.5.sp, color = WidgetPalette.ink3),
+                    maxLines = 2,
                 )
             }
         } else {
@@ -470,20 +738,21 @@ private fun PlanLimitsWidgetContent(snapshot: WidgetPlanSnapshot) {
             cards.forEachIndexed { index, card ->
                 if (index > 0) Spacer(GlanceModifier.height(6.dp))
                 val cardBg = when (card.severity) {
-                    WidgetLimitSeverity.BAD -> Color(0xFFFEF2F2)
-                    WidgetLimitSeverity.WARN -> Color(0xFFFFFBEB)
-                    WidgetLimitSeverity.NORMAL -> Color(0xFFF7F7F8)
+                    WidgetLimitSeverity.BAD -> WidgetPalette.badBg
+                    WidgetLimitSeverity.WARN -> WidgetPalette.warnBg
+                    WidgetLimitSeverity.NORMAL -> WidgetPalette.rowBg
                 }
                 val ringBitmap = renderPlanRingsBitmap(
                     rings = card.rings,
                     sizePx = 112,
                     strokePx = if (card.rings.size > 1) 12f else 14f,
                     gapPx = 5f,
+                    isDark = isDark,
                 )
                 Row(
                     modifier = GlanceModifier
                         .fillMaxWidth()
-                        .background(ColorProvider(cardBg))
+                        .background(cardBg)
                         .cornerRadius(12.dp)
                         .clickable(actionStartActivity(usageIntent(context, card.hostId.ifBlank { leadHostId })))
                         .padding(horizontal = 9.dp, vertical = 7.dp),
@@ -509,18 +778,18 @@ private fun PlanLimitsWidgetContent(snapshot: WidgetPlanSnapshot) {
                                 style = TextStyle(
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = ColorProvider(Color(0xFF1F1F1F)),
+                                    color = WidgetPalette.ink,
                                 ),
                                 maxLines = 1,
                                 modifier = GlanceModifier.defaultWeight(),
                             )
-                            if (card.severity == WidgetLimitSeverity.BAD) {
+                            if (card.showsHighBadge) {
                                 Text(
                                     text = if (card.isReached) KettuStrings.t("Plan limit: Full") else KettuStrings.t("High"),
                                     style = TextStyle(
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = ColorProvider(Color(0xFFDC3F3A)),
+                                        color = WidgetPalette.limitBad,
                                     ),
                                 )
                             } else if (!card.tier.isNullOrBlank()) {
@@ -529,7 +798,7 @@ private fun PlanLimitsWidgetContent(snapshot: WidgetPlanSnapshot) {
                                     style = TextStyle(
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Medium,
-                                        color = ColorProvider(Color(0xFF6E6E6E)),
+                                        color = WidgetPalette.ink3,
                                     ),
                                 )
                             }
@@ -542,7 +811,7 @@ private fun PlanLimitsWidgetContent(snapshot: WidgetPlanSnapshot) {
                             ) {
                                 Text(
                                     text = detail.label,
-                                    style = TextStyle(fontSize = 11.sp, color = ColorProvider(Color(0xFF6E6E6E))),
+                                    style = TextStyle(fontSize = 11.sp, color = WidgetPalette.ink3),
                                     maxLines = 1,
                                 )
                                 Spacer(GlanceModifier.width(5.dp))
@@ -551,7 +820,7 @@ private fun PlanLimitsWidgetContent(snapshot: WidgetPlanSnapshot) {
                                     style = TextStyle(
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = ColorProvider(levelColor(detail.level)),
+                                        color = levelColorProvider(detail.level),
                                     ),
                                     maxLines = 1,
                                 )
@@ -559,7 +828,7 @@ private fun PlanLimitsWidgetContent(snapshot: WidgetPlanSnapshot) {
                                     Spacer(GlanceModifier.width(6.dp))
                                     Text(
                                         text = detail.resetText,
-                                        style = TextStyle(fontSize = 10.5.sp, color = ColorProvider(Color(0xFF8E8E93))),
+                                        style = TextStyle(fontSize = 10.5.sp, color = WidgetPalette.faint),
                                         maxLines = 1,
                                     )
                                 }
@@ -576,7 +845,7 @@ class PlanLimitsWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = PlanLimitsWidget()
 }
 
-/** Sessions home-screen Glance widget with direct session/task/overview/new-session deep links. */
+/** Sessions home-screen Glance widget with Kettu blue tint Allow once, Deny, and Home count parity. */
 class SessionsWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snapshot = WidgetSnapshotStore.readSessions(context)
@@ -592,85 +861,199 @@ private fun SessionsWidgetContent(snapshot: WidgetSessionsSnapshot) {
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
-            .background(ColorProvider(Color(0xFFFFFFFF)))
-            .cornerRadius(18.dp)
+            .background(WidgetPalette.surface)
+            .cornerRadius(20.dp)
             .clickable(actionStartActivity(overviewIntent(context)))
             .padding(12.dp),
+    ) {
+        SessionsWidgetHeader(snapshot = snapshot)
+        Spacer(GlanceModifier.height(8.dp))
+        if (snapshot.topSessions.isEmpty()) {
+            Column(
+                modifier = GlanceModifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (snapshot.hasPairedHosts) {
+                        KettuStrings.t("All clear")
+                    } else {
+                        KettuStrings.t("Open Kettu")
+                    },
+                    style = TextStyle(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = WidgetPalette.ink,
+                    ),
+                    maxLines = 1,
+                )
+                Spacer(GlanceModifier.height(2.dp))
+                Text(
+                    text = if (snapshot.hasPairedHosts) {
+                        KettuStrings.t("Nothing needs you, and nothing runs.")
+                    } else {
+                        KettuStrings.t("Connect a computer to see live sessions here.")
+                    },
+                    style = TextStyle(fontSize = 11.5.sp, color = WidgetPalette.ink3),
+                    maxLines = 2,
+                )
+            }
+        } else {
+            val lead = snapshot.topSessions.first()
+            if (lead.waiting) {
+                WaitingLeadCard(context = context, item = lead)
+                snapshot.topSessions.drop(1).take(1).forEach { secondary ->
+                    Spacer(GlanceModifier.height(6.dp))
+                    CompactSessionRow(context = context, item = secondary)
+                }
+            } else {
+                snapshot.topSessions.take(3).forEachIndexed { idx, item ->
+                    if (idx > 0) Spacer(GlanceModifier.height(5.dp))
+                    CompactSessionRow(context = context, item = item)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WaitingLeadCard(
+    context: Context,
+    item: WidgetSessionItem,
+) {
+    val approval = resolveWidgetSessionApproval(item)
+    Column(
+        modifier = GlanceModifier
+            .fillMaxWidth()
+            .background(WidgetPalette.waitingBg)
+            .cornerRadius(12.dp)
+            .clickable(actionStartActivity(sessionOrTaskIntent(context, item)))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Kettu",
-                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ColorProvider(Color(0xFF1F1F1F))),
-            )
-            Spacer(GlanceModifier.width(8.dp))
-            if (snapshot.waitingCount > 0) {
-                Text(
-                    text = KettuStrings.tf("%lld waiting", snapshot.waitingCount),
-                    style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = ColorProvider(Color(0xFFC2410C))),
-                    maxLines = 1,
-                )
-                Spacer(GlanceModifier.width(6.dp))
-            }
-            Text(
-                text = KettuStrings.tf("%lld running", snapshot.runningCount),
-                style = TextStyle(fontSize = 11.5.sp, color = ColorProvider(Color(0xFF5C5C5C))),
+                text = item.title,
+                style = TextStyle(
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = WidgetPalette.ink,
+                ),
                 maxLines = 1,
                 modifier = GlanceModifier.defaultWeight(),
             )
-            Spacer(GlanceModifier.width(6.dp))
-            Box(
-                modifier = GlanceModifier
-                    .background(ColorProvider(Color(0xFFF3F3F5)))
-                    .cornerRadius(8.dp)
-                    .clickable(actionStartActivity(newSessionIntent(context)))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-            ) {
+            if (item.hostName.isNotBlank()) {
+                Spacer(GlanceModifier.width(6.dp))
                 Text(
-                    text = "+ ${KettuStrings.t("New (create)")}",
-                    style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, color = ColorProvider(Color(0xFF1F1F1F))),
+                    text = item.hostName,
+                    style = TextStyle(fontSize = 10.5.sp, color = WidgetPalette.faint),
+                    maxLines = 1,
                 )
             }
         }
-        Spacer(GlanceModifier.height(8.dp))
-        if (snapshot.topSessions.isEmpty()) {
-            Box(modifier = GlanceModifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-                Text(
-                    text = KettuStrings.t("All quiet across your computers"),
-                    style = TextStyle(fontSize = 13.sp, color = ColorProvider(Color(0xFF9A9A9A))),
-                )
-            }
-        } else {
-            snapshot.topSessions.take(3).forEachIndexed { idx, item ->
-                if (idx > 0) Spacer(GlanceModifier.height(4.dp))
-                val dot = if (item.waiting) "● " else if (item.running) "◌ " else ""
-                val titleColor = if (item.waiting) Color(0xFFFA5615) else Color(0xFF1F1F1F)
-                val rowBg = if (item.waiting) Color(0xFFFFF4EE) else Color(0xFFF7F7F8)
-                val subtitle = buildString {
-                    append(item.hostName)
-                    if (item.planTotal > 0) {
-                        append(" · ")
-                        append("${item.planDone}/${item.planTotal}")
-                    }
-                }
-                Column(
+        if (approval.summary.isNotBlank()) {
+            Spacer(GlanceModifier.height(2.dp))
+            Text(
+                text = approval.summary,
+                style = TextStyle(fontSize = 11.sp, color = WidgetPalette.ink2),
+                maxLines = 1,
+            )
+        }
+        Spacer(GlanceModifier.height(7.dp))
+        Row(
+            modifier = GlanceModifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (approval.canQuickDeny && approval.requestId != null) {
+                Box(
                     modifier = GlanceModifier
-                        .fillMaxWidth()
-                        .background(ColorProvider(rowBg))
-                        .cornerRadius(10.dp)
-                        .clickable(actionStartActivity(sessionOrTaskIntent(context, item)))
-                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                        .defaultWeight()
+                        .background(WidgetPalette.subtle)
+                        .cornerRadius(9.dp)
+                        .clickable(
+                            actionSendBroadcast(
+                                quickApprovalBroadcastIntent(
+                                    context = context,
+                                    action = KettuNotificationManager.ACTION_DENY,
+                                    hostId = item.hostId,
+                                    sessionId = item.sessionId,
+                                    requestId = approval.requestId,
+                                    optionId = null,
+                                ),
+                            ),
+                        )
+                        .padding(vertical = 5.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "$dot${item.title}",
-                        style = TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = ColorProvider(titleColor)),
+                        text = KettuStrings.t("Deny"),
+                        style = TextStyle(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = WidgetPalette.ink,
+                        ),
                         maxLines = 1,
                     )
+                }
+                Spacer(GlanceModifier.width(6.dp))
+            }
+
+            if (approval.canQuickAllowOnce && approval.requestId != null && approval.allowOptionId != null) {
+                // Primary Allow once button uses Kettu blue tint (#3C85E9 light / #4D8DFF dark).
+                Box(
+                    modifier = GlanceModifier
+                        .defaultWeight()
+                        .background(WidgetPalette.primaryBlueBg)
+                        .cornerRadius(9.dp)
+                        .clickable(
+                            actionSendBroadcast(
+                                quickApprovalBroadcastIntent(
+                                    context = context,
+                                    action = KettuNotificationManager.ACTION_ALLOW_ONCE,
+                                    hostId = item.hostId,
+                                    sessionId = item.sessionId,
+                                    requestId = approval.requestId,
+                                    optionId = approval.allowOptionId,
+                                ),
+                            ),
+                        )
+                        .padding(vertical = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(
-                        text = subtitle,
-                        style = TextStyle(fontSize = 10.5.sp, color = ColorProvider(Color(0xFF6E6E6E))),
+                        text = KettuStrings.t("Allow once"),
+                        style = TextStyle(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = WidgetPalette.primaryBlueInk,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            } else {
+                Box(
+                    modifier = GlanceModifier
+                        .defaultWeight()
+                        .background(
+                            if (approval.isDestructive) WidgetPalette.subtle else WidgetPalette.primaryBlueBg,
+                        )
+                        .cornerRadius(9.dp)
+                        .clickable(actionStartActivity(sessionOrTaskIntent(context, item)))
+                        .padding(vertical = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (approval.requireBiometricForAllow) {
+                            KettuStrings.t("Open to allow")
+                        } else {
+                            KettuStrings.t("Open")
+                        },
+                        style = TextStyle(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (approval.isDestructive) WidgetPalette.ink else WidgetPalette.primaryBlueInk,
+                        ),
                         maxLines = 1,
                     )
                 }
@@ -679,6 +1062,249 @@ private fun SessionsWidgetContent(snapshot: WidgetSessionsSnapshot) {
     }
 }
 
+@Composable
+private fun CompactSessionRow(
+    context: Context,
+    item: WidgetSessionItem,
+) {
+    val dot = when {
+        item.waiting -> "● "
+        item.running -> "◌ "
+        else -> ""
+    }
+    val titleColor = if (item.waiting) WidgetPalette.waitingAccent else WidgetPalette.ink
+    val rowBg = if (item.waiting) WidgetPalette.waitingBg else WidgetPalette.rowBg
+    val trailing = buildString {
+        if (item.planTotal > 0) {
+            append("${item.planDone}/${item.planTotal}")
+            if (item.hostName.isNotBlank()) append(" · ")
+        }
+        append(item.hostName)
+    }
+    Row(
+        modifier = GlanceModifier
+            .fillMaxWidth()
+            .background(rowBg)
+            .cornerRadius(10.dp)
+            .clickable(actionStartActivity(sessionOrTaskIntent(context, item)))
+            .padding(horizontal = 9.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "$dot${item.title}",
+            style = TextStyle(
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = titleColor,
+            ),
+            maxLines = 1,
+            modifier = GlanceModifier.defaultWeight(),
+        )
+        if (trailing.isNotBlank()) {
+            Spacer(GlanceModifier.width(6.dp))
+            Text(
+                text = trailing,
+                style = TextStyle(fontSize = 10.5.sp, color = WidgetPalette.faint),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
 class SessionsWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = SessionsWidget()
+}
+
+/**
+ * Combined Overview home-screen Glance widget (hi-fi `g13-system` `_wg-overview.html`):
+ * pairs the top waiting/active session with a Kettu blue `Allow` action and up to three compact
+ * subscription quota bars below.
+ */
+class OverviewWidget : GlanceAppWidget() {
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val sessions = WidgetSnapshotStore.readSessions(context)
+        val plan = WidgetSnapshotStore.readPlan(context)
+        provideContent {
+            OverviewWidgetContent(sessions = sessions, plan = plan)
+        }
+    }
+}
+
+@Composable
+private fun OverviewWidgetContent(
+    sessions: WidgetSessionsSnapshot,
+    plan: WidgetPlanSnapshot,
+) {
+    val context = LocalContext.current
+    val isDark = context.isNightTheme()
+    val mode = PlanLimitDisplayMode.resolve(plan.displayMode)
+    val nowMs = System.currentTimeMillis().toDouble()
+    val cards = plan.accounts.take(3).map { resolveWidgetLimitCard(it, mode, nowMs) }
+    val lead = sessions.topSessions.firstOrNull()
+
+    Column(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .background(WidgetPalette.surface)
+            .cornerRadius(20.dp)
+            .clickable(actionStartActivity(overviewIntent(context)))
+            .padding(12.dp),
+    ) {
+        SessionsWidgetHeader(snapshot = sessions)
+        Spacer(GlanceModifier.height(8.dp))
+
+        if (lead != null) {
+            val approval = if (lead.waiting) resolveWidgetSessionApproval(lead) else null
+            Row(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(if (lead.waiting) WidgetPalette.waitingBg else WidgetPalette.rowBg)
+                    .cornerRadius(12.dp)
+                    .clickable(actionStartActivity(sessionOrTaskIntent(context, lead)))
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = GlanceModifier.defaultWeight()) {
+                    Text(
+                        text = lead.title,
+                        style = TextStyle(
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = WidgetPalette.ink,
+                        ),
+                        maxLines = 1,
+                    )
+                    val detailLine = approval?.summary?.takeIf { it.isNotBlank() } ?: lead.hostName
+                    if (detailLine.isNotBlank()) {
+                        Text(
+                            text = detailLine,
+                            style = TextStyle(fontSize = 10.5.sp, color = WidgetPalette.ink3),
+                            maxLines = 1,
+                        )
+                    }
+                }
+                if (lead.waiting && approval != null) {
+                    Spacer(GlanceModifier.width(8.dp))
+                    if (approval.canQuickAllowOnce && approval.requestId != null && approval.allowOptionId != null) {
+                        Box(
+                            modifier = GlanceModifier
+                                .background(WidgetPalette.primaryBlueBg)
+                                .cornerRadius(8.dp)
+                                .clickable(
+                                    actionSendBroadcast(
+                                        quickApprovalBroadcastIntent(
+                                            context = context,
+                                            action = KettuNotificationManager.ACTION_ALLOW_ONCE,
+                                            hostId = lead.hostId,
+                                            sessionId = lead.sessionId,
+                                            requestId = approval.requestId,
+                                            optionId = approval.allowOptionId,
+                                        ),
+                                    ),
+                                )
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                text = KettuStrings.t("Allow"),
+                                style = TextStyle(
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = WidgetPalette.primaryBlueInk,
+                                ),
+                                maxLines = 1,
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = GlanceModifier
+                                .background(WidgetPalette.subtle)
+                                .cornerRadius(8.dp)
+                                .clickable(actionStartActivity(sessionOrTaskIntent(context, lead)))
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                text = KettuStrings.t("Open"),
+                                style = TextStyle(
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = WidgetPalette.ink,
+                                ),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            Text(
+                text = if (sessions.hasPairedHosts) {
+                    KettuStrings.t("All clear")
+                } else {
+                    KettuStrings.t("Open Kettu")
+                },
+                style = TextStyle(
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = WidgetPalette.ink3,
+                ),
+                maxLines = 1,
+            )
+        }
+
+        Spacer(GlanceModifier.defaultWeight())
+
+        if (cards.isNotEmpty()) {
+            Spacer(GlanceModifier.height(8.dp))
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                cards.forEachIndexed { idx, card ->
+                    if (idx > 0) Spacer(GlanceModifier.width(10.dp))
+                    val level = severityLevel(card.severity)
+                    val barBitmap = renderLimitBarBitmap(
+                        percent = card.primaryShownPercent,
+                        level = level,
+                        isDark = isDark,
+                    )
+                    Column(
+                        modifier = GlanceModifier
+                            .defaultWeight()
+                            .clickable(actionStartActivity(usageIntent(context, card.hostId.ifBlank { null }))),
+                    ) {
+                        Row(
+                            modifier = GlanceModifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = card.title,
+                                style = TextStyle(fontSize = 10.5.sp, color = WidgetPalette.ink2),
+                                maxLines = 1,
+                                modifier = GlanceModifier.defaultWeight(),
+                            )
+                            Text(
+                                text = "${card.primaryShownPercent}%",
+                                style = TextStyle(
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = levelColorProvider(level),
+                                ),
+                                maxLines = 1,
+                            )
+                        }
+                        Spacer(GlanceModifier.height(3.dp))
+                        Image(
+                            provider = ImageProvider(barBitmap),
+                            contentDescription = "${card.title} ${card.primaryShownPercent}%",
+                            modifier = GlanceModifier.fillMaxWidth().height(5.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+class OverviewWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = OverviewWidget()
 }

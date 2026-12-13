@@ -272,7 +272,11 @@ for (let c = 0; c < chunks; c++) {
 out += `}\n`
 
 const target = join(root, 'app/src/main/kotlin/sh/kettu/android/app/KettuStrings.kt')
-writeFileSync(target, out)
+const branded = out
+  .replaceAll("github.com/KettuAI/Kettu", "github.com/Atingaii/Tutti")
+  .replaceAll("kettu.sh/pair", "tutti.sparkon.cn/pair")
+  .replaceAll("kettu.sh/download", "github.com/Atingaii/Tutti/releases/latest")
+writeFileSync(target, branded)
 console.log(
   `Generated ${pairs.length} zh-Hans entries and ${enOverridePairs.length} enOverrides in ${target}`
 )

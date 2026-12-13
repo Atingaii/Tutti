@@ -2,20 +2,21 @@ package sh.kettu.kit.model
 
 import kotlinx.serialization.Serializable
 
-// ============================================================================
-// 远程原始文件下载、目录打包、全主机文件浏览、端口隧道、收件箱与 E2EE 云同步模型
-// ============================================================================
+// Remote raw file download, archive packaging, host-wide file browsing, port tunnels (`forwards.*`),
+// host file inbox (`inbox.status`), and E2EE Cloud Sync (`sync.*`) wire models aligned 1:1 with
+// desktop `src/shared/config-sync.ts` and iOS `HostRemoteDataTypes.swift`.
 
 @Serializable
 data class RemoteInboxSettings(
     val dir: String? = null,
     val requireConfirm: Boolean = false,
+    val minFreeBytes: Long = 512L * 1024L * 1024L,
 )
 
 @Serializable
 data class ActiveUserForwardTunnel(
     val tunnelId: String,
-    val peerId: String,
+    val deviceId: String = "",
     val deviceName: String = "",
     val targetHost: String,
     val targetPort: Int,
@@ -27,69 +28,163 @@ data class ActiveUserForwardTunnel(
 @Serializable
 data class DiscoveredLoopbackPort(
     val port: Int,
-    val host: String = "127.0.0.1",
+    val address: String = "127.0.0.1",
+    val process: String? = null,
     val label: String? = null,
-)
+) {
+    val id: String get() = "$address:$port"
+}
 
 @Serializable
 data class UserForwardsStatus(
-    val allowUserForwards: Boolean = true,
-    val allowLanForwards: Boolean = false,
-    val active: List<ActiveUserForwardTunnel> = emptyList(),
+    val allowed: Boolean = true,
+    val allowLan: Boolean? = null,
+    val activeTunnels: List<ActiveUserForwardTunnel> = emptyList(),
 )
 
 @Serializable
 data class InboxRecentItem(
-    val name: String,
-    val path: String,
-    val size: Long = 0L,
-    val fromDevice: String = "",
-    val receivedAt: Double = 0.0,
+    val transferId: String = "",
+    val fileName: String = "",
+    val sizeBytes: Long = 0L,
+    val savedPath: String = "",
+    val fromDeviceId: String = "",
+    val fromDeviceName: String = "",
+    val completedAt: Double = 0.0,
 )
 
 @Serializable
 data class HostInboxStatus(
     val dir: String = "",
+    val isDefaultDir: Boolean = true,
     val requireConfirm: Boolean = false,
+    val minFreeBytes: Long = 512L * 1024L * 1024L,
+    val availableBytes: Long? = null,
+    val activeTransfers: Int = 0,
     val recent: List<InboxRecentItem> = emptyList(),
 )
+
+// ----------------------------------------------------------------------------
+// Host E2EE Cloud Sync (`sync.*`)
+// ----------------------------------------------------------------------------
 
 @Serializable
 data class HostSyncBackendOption(
     val id: String,
-    val label: String,
+    val name: String = "",
     val kind: String = "",
-    val available: Boolean = true,
-    val detail: String? = null,
+    val pluginId: String? = null,
+    val description: String? = null,
+    val requiresPro: Boolean = false,
 )
 
 @Serializable
 data class HostSyncOnlinePeer(
-    val deviceId: String,
-    val name: String,
+    val hostId: String,
+    val name: String = "",
     val platform: String = "",
 )
 
 @Serializable
-data class HostConfigSyncState(
-    val status: String = "disabled",
-    val enabled: Boolean = false,
-    val hasKey: Boolean = false,
-    val keyFingerprint: String? = null,
-    val backend: String = "cloud",
-    val domains: List<String> = emptyList(),
-    val lastSyncedAt: Double? = null,
-    val pendingChanges: Int = 0,
-    val usedBytes: Long = 0L,
-    val quotaBytes: Long? = null,
-    val autoTrustPairedKeyHandoff: Boolean = true,
-    val requireExecutableGate: Boolean = false,
-    val error: String? = null,
-    val backends: List<HostSyncBackendOption> = emptyList(),
-    val onlinePeers: List<HostSyncOnlinePeer> = emptyList(),
+data class HostSyncPendingApproval(
+    val id: String,
+    /** `mcp_server`, `mcp_stdio`, `native_plugin`, `workflow`, or a future kind string. */
+    val kind: String,
+    val domain: String,
+    val itemId: String,
+    val sourceDevice: String? = null,
+    val summary: String = "",
+    val command: String? = null,
+    val args: List<String>? = null,
+    val permissions: List<String>? = null,
+    val checksum: String = "",
+    val status: String = "pending",
+    val createdAt: Double = 0.0,
+    val updatedAt: Double = 0.0,
+    val decidedAt: Double? = null,
+) {
+    val fullCommandLine: String?
+        get() {
+            val cmd = command?.takeIf { it.isNotEmpty() } ?: return null
+            return if (!args.isNullOrEmpty()) (listOf(cmd) + args).joinToString(" ") else cmd
+        }
+}
+
+@Serializable
+data class HostSyncConflict(
+    val id: String,
+    val domain: String,
+    val itemId: String,
+    val title: String,
+    val detectedAt: Double = 0.0,
+    val localUpdatedAt: Double = 0.0,
+    val remoteUpdatedAt: Double = 0.0,
+    val localDeviceName: String = "",
+    val remoteDeviceName: String = "",
+    val localPreview: String = "",
+    val remotePreview: String = "",
 )
 
-/** `file.read` 分片结果。 */
+@Serializable
+data class HostSyncKeyHandoffRequest(
+    val requestId: String,
+    /** `incoming` or `outgoing`. */
+    val direction: String,
+    val peerDeviceId: String,
+    val peerDeviceName: String,
+    val viaLabel: String = "",
+    val sasCode: String,
+    val createdAt: Double = 0.0,
+    val expiresAt: Double = 0.0,
+    /** `pending`, `approved`, `rejected`, `expired`, `completed`, or `failed`. */
+    val status: String = "pending",
+    val error: String? = null,
+)
+
+@Serializable
+data class HostConfigSyncState(
+    val enabled: Boolean = false,
+    val status: String = "disabled",
+    val plan: String = "free",
+    val cloudOff: Boolean = false,
+    val keyInitialized: Boolean = false,
+    val keyFingerprint: String? = null,
+    val lastSyncAt: Double? = null,
+    val vaultGeneration: Int = 0,
+    val objectCount: Int = 0,
+    val syncedDomainCount: Int = 0,
+    val usedBytes: Long = 0L,
+    val quotaBytes: Long? = null,
+    val coreDomains: Map<String, Boolean> = emptyMap(),
+    val optionalDomains: Map<String, Boolean> = emptyMap(),
+    val backendId: String = "kettu-cloud",
+    val availableBackends: List<HostSyncBackendOption> = emptyList(),
+    val relayPushEnabled: Boolean = false,
+    val autoTrustPairedKeyHandoff: Boolean? = null,
+    val requireExecutableGate: Boolean? = null,
+    val pendingApprovals: List<HostSyncPendingApproval> = emptyList(),
+    val conflicts: List<HostSyncConflict> = emptyList(),
+    val handoff: HostSyncKeyHandoffRequest? = null,
+    val onlinePeers: List<HostSyncOnlinePeer> = emptyList(),
+    val error: String? = null,
+) {
+    val effectiveAutoTrustHandoff: Boolean get() = autoTrustPairedKeyHandoff ?: true
+    val effectiveRequireExecutableGate: Boolean get() = requireExecutableGate ?: false
+
+    /** Pending approval items still awaiting a decision. */
+    val activePendingApprovals: List<HostSyncPendingApproval>
+        get() = pendingApprovals.filter { it.status == "pending" }
+
+    /** Active pending key handoff waiting for user confirmation. */
+    val activeHandoff: HostSyncKeyHandoffRequest?
+        get() = handoff?.takeIf { it.status == "pending" }
+
+    /** Total items waiting for local review on this computer. */
+    val pendingAttentionCount: Int
+        get() = activePendingApprovals.size + conflicts.size + if (activeHandoff != null) 1 else 0
+}
+
+/** `file.read` chunk response. */
 data class RawFileRead(
     val name: String,
     val size: Long,
@@ -123,7 +218,7 @@ data class RawFileRead(
     }
 }
 
-/** `file.archive` 流式 ZIP 结果。 */
+/** `file.archive` streamed ZIP response. */
 data class FileArchiveResult(
     val filename: String,
     val bytes: ByteArray,

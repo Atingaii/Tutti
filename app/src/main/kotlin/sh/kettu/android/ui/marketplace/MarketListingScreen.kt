@@ -167,6 +167,27 @@ fun MarketListingScreen(
                                     showVisibilitySheet = true
                                 },
                             )
+                            if (listing?.visibility == ListingVisibility.EVERYONE) {
+                                DropdownMenuItem(
+                                    text = { Text(KettuStrings.t("Unlist"), color = colors.ink) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        scope.launch {
+                                            busy = true
+                                            error = null
+                                            runCatching {
+                                                host.client.updateListing(
+                                                    id = listingId,
+                                                    change = ListingChange(visibility = ListingVisibility.UNLISTED),
+                                                )
+                                                app.showToast(KettuStrings.t("Visibility updated"))
+                                                reload()
+                                            }.onFailure { error = it.message }
+                                            busy = false
+                                        }
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(KettuStrings.t("Copy link"), color = colors.ink) },
                                 onClick = {

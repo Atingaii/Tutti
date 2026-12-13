@@ -473,9 +473,11 @@ private fun sectionTitle(id: DiscoverSectionId): String = when (id) {
 
 private fun sectionSubtitle(id: DiscoverSectionId): String? = when (id) {
     DiscoverSectionId.Featured -> KettuStrings.t("Picked by the Kettu team this week")
+    DiscoverSectionId.Development -> KettuStrings.t("Code, pull requests, issues, and testing")
+    DiscoverSectionId.Design -> KettuStrings.t("Interfaces, prototypes, and visual assets")
+    DiscoverSectionId.DocumentsAndData -> KettuStrings.t("Docs, spreadsheets, databases, and notes")
     DiscoverSectionId.BotsAndAlerts -> KettuStrings.t("Reach your Bots from the chat apps you already use")
     DiscoverSectionId.FromTheCommunity -> KettuStrings.t("Published by people who use Kettu")
-    else -> null
 }
 
 @Composable

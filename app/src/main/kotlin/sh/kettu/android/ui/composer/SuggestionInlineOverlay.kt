@@ -7,8 +7,9 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
@@ -31,7 +32,6 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.theme.KettuIcon
@@ -88,6 +88,7 @@ internal fun SuggestionInlineOverlay(
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val maxWidthPx = constraints.maxWidth
         val pillVisualWidthPx = with(density) { pillVisualWidthDp.roundToPx() }
+        val pillVisualHeightPx = with(density) { pillVisualHeightDp.roundToPx() }
         val pillGapPx = with(density) { pillGapDp.roundToPx() }
         val hitWidthPx = with(density) { hitWidthDp.roundToPx() }
         val hitHeightPx = with(density) { hitHeightDp.roundToPx() }
@@ -109,25 +110,42 @@ internal fun SuggestionInlineOverlay(
             )
         }
 
+        val minOverlayHeightDp = with(density) {
+            (layout.pillCenterYPx + pillVisualHeightPx / 2).coerceAtLeast(pillVisualHeightPx).toDp()
+        }
+
         // Gray inline preview text — intentionally NOT clickable so taps pass through to BasicTextField.
         Text(
             text = layout.displayText,
             style = textStyle,
             color = colors.ink3.copy(alpha = 0.72f),
             maxLines = 3,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = minOverlayHeightDp),
         )
 
-        // Expanded 48x42dp touch target centered over the 28x22dp visual `→|` pill at sentence end.
-        val pillLeft = layout.pillLeftPx
-        val hitOffsetX = (pillLeft - (hitWidthPx - pillVisualWidthPx) / 2)
-            .coerceIn(0, (maxWidthPx - hitWidthPx).coerceAtLeast(0))
-        val hitOffsetY = (layout.pillCenterYPx - hitHeightPx / 2).coerceAtLeast(-10)
+        // Expanded 48x42dp touch target centered directly over the 28x22dp visual `→|` pill without
+        // inflating the composer height or clamping vertical alignment in raw pixels.
+        val (hitOffsetX, hitOffsetY) = computeSuggestionPillHitOffset(
+            pillLeftPx = layout.pillLeftPx,
+            pillCenterYPx = layout.pillCenterYPx,
+            pillVisualWidthPx = pillVisualWidthPx,
+            hitWidthPx = hitWidthPx,
+            hitHeightPx = hitHeightPx,
+        )
         val acceptDescription = KettuStrings.t("Use suggested message")
 
         Box(
             modifier = Modifier
-                .offset { IntOffset(hitOffsetX, hitOffsetY) }
+                .layout { measurable, _ ->
+                    val placeable = measurable.measure(
+                        Constraints.fixed(hitWidthPx, hitHeightPx),
+                    )
+                    layout(0, 0) {
+                        placeable.placeRelative(hitOffsetX, hitOffsetY)
+                    }
+                }
                 .size(width = hitWidthDp, height = hitHeightDp)
                 .semantics {
                     contentDescription = acceptDescription
@@ -275,4 +293,20 @@ private fun measureSuggestionInlineLayout(
         pillLeftPx = pillLeft,
         pillCenterYPx = centerY,
     )
+}
+
+/**
+ * Computes the top-left offset of the expanded touch target so the centered visual `→|` pill
+ * stays pixel-aligned with the final line's vertical center across every screen density.
+ */
+internal fun computeSuggestionPillHitOffset(
+    pillLeftPx: Int,
+    pillCenterYPx: Int,
+    pillVisualWidthPx: Int,
+    hitWidthPx: Int,
+    hitHeightPx: Int,
+): Pair<Int, Int> {
+    val hitOffsetX = pillLeftPx - (hitWidthPx - pillVisualWidthPx) / 2
+    val hitOffsetY = pillCenterYPx - hitHeightPx / 2
+    return hitOffsetX to hitOffsetY
 }

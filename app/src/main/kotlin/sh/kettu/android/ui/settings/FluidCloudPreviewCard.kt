@@ -58,7 +58,7 @@ internal enum class FluidCloudPreviewTab {
     LIMIT,
 }
 
-/** 预览卡片的纯数据渲染规格（纯 JVM 可单测，确保与真实流体云逻辑同源）。 */
+/** Pure preview data spec kept aligned with live Fluid Cloud / Live Updates rendering. */
 internal data class FluidCloudPreviewSpec(
     val tab: FluidCloudPreviewTab,
     val capsuleText: String,
@@ -73,10 +73,11 @@ internal data class FluidCloudPreviewSpec(
     val showFullLimitBar: Boolean,
     val showApprovalActions: Boolean,
     val showAllowOnceAction: Boolean,
+    val showOpenAction: Boolean = false,
     val showDismissAction: Boolean,
 )
 
-/** 根据预览阶段、隐私脱敏、生物识别锁及界面语言生成与真实流体云一致的预览模型。 */
+/** Builds the preview card model aligned with Home waiting counts and Fluid Cloud Deny / Allow once actions. */
 internal fun resolveFluidCloudPreviewSpec(
     tab: FluidCloudPreviewTab,
     redacted: Boolean,
@@ -86,10 +87,10 @@ internal fun resolveFluidCloudPreviewSpec(
     FluidCloudPreviewTab.WAITING -> if (redacted) {
         FluidCloudPreviewSpec(
             tab = tab,
-            capsuleText = if (isChinese) "1待批" else "1 wait",
+            capsuleText = if (isChinese) "3待批" else "3 wait",
             subText = if (isChinese) "MacBook Pro · 锁屏已隐藏详情" else "MacBook Pro · Details hidden",
-            timerText = if (isChinese) "等待 00:34" else "00:34",
-            title = if (isChinese) "1 个请求待审批" else "1 needs you",
+            timerText = if (isChinese) "等待 01:12" else "01:12",
+            title = if (isChinese) "3 项需要你" else "3 need you",
             body = if (isChinese) "敏感内容已隐藏 · 点击打开 Tutti 处理" else "Details hidden · Tap to answer in Tutti",
             showAgentIcon = false,
             showSegmentedBar = false,
@@ -98,16 +99,17 @@ internal fun resolveFluidCloudPreviewSpec(
             showFullLimitBar = false,
             showApprovalActions = false,
             showAllowOnceAction = false,
+            showOpenAction = false,
             showDismissAction = false,
         )
     } else {
         FluidCloudPreviewSpec(
             tab = tab,
-            capsuleText = if (isChinese) "待审批" else "Needs OK",
+            capsuleText = if (isChinese) "3待批" else "3 wait",
             subText = "Claude Code · MacBook Pro",
-            timerText = if (isChinese) "等待 00:34" else "00:34",
-            title = if (isChinese) "修复 OAuth 回调竞态" else "Fix OAuth callback race",
-            body = if (isChinese) "请求运行 ./gradlew :app:testDebugUnitTest" else "Run ./gradlew :app:testDebugUnitTest",
+            timerText = if (isChinese) "等待 01:12" else "01:12",
+            title = if (isChinese) "3 项需要你" else "3 need you",
+            body = if (isChinese) "修复午夜连续打卡重置 · pnpm test" else "Fix midnight streak reset · pnpm test",
             showAgentIcon = true,
             showSegmentedBar = true,
             showIndeterminateBar = false,
@@ -115,6 +117,7 @@ internal fun resolveFluidCloudPreviewSpec(
             showFullLimitBar = false,
             showApprovalActions = true,
             showAllowOnceAction = !requireBiometricForAllow,
+            showOpenAction = requireBiometricForAllow,
             showDismissAction = false,
         )
     }
@@ -721,7 +724,7 @@ internal fun FluidCloudInteractivePreviewCard(
                 }
             }
 
-            // 展开卡片原生药丸按钮预览
+            // Expanded card quick action pills (Deny first, then Kettu blue Allow once / Open).
             if (spec.showApprovalActions) {
                 Spacer(Modifier.height(10.dp))
                 Row(
@@ -730,13 +733,19 @@ internal fun FluidCloudInteractivePreviewCard(
                 ) {
                     PreviewPillAction(
                         label = KettuStrings.t("Deny"),
-                        primaryOrange = false,
+                        primaryBlue = false,
                         modifier = Modifier.weight(1f),
                     )
                     if (spec.showAllowOnceAction) {
                         PreviewPillAction(
                             label = KettuStrings.t("Allow once"),
-                            primaryOrange = true,
+                            primaryBlue = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else if (spec.showOpenAction) {
+                        PreviewPillAction(
+                            label = KettuStrings.t("Open"),
+                            primaryBlue = false,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -749,7 +758,7 @@ internal fun FluidCloudInteractivePreviewCard(
                 ) {
                     PreviewPillAction(
                         label = KettuStrings.t("Got it"),
-                        primaryOrange = false,
+                        primaryBlue = false,
                         modifier = Modifier.width(86.dp),
                     )
                 }
@@ -821,18 +830,21 @@ private fun PreviewSegmentedProgressBar(
 @Composable
 private fun PreviewPillAction(
     label: String,
-    primaryOrange: Boolean,
+    primaryBlue: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = Palette.colors
+    val kettuBlue = if (colors.isDark) Color(0xFF4D8DFF) else Color(0xFF3C85E9)
+    val blueTint = kettuBlue.copy(alpha = if (colors.isDark) 0.20f else 0.12f)
+    val blueBorder = kettuBlue.copy(alpha = if (colors.isDark) 0.36f else 0.24f)
     Box(
         modifier = modifier
             .height(32.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(if (primaryOrange) colors.attTint else colors.subtle)
+            .background(if (primaryBlue) blueTint else colors.subtle)
             .then(
-                if (primaryOrange) {
-                    Modifier.border(0.75.dp, colors.attRing, RoundedCornerShape(16.dp))
+                if (primaryBlue) {
+                    Modifier.border(0.75.dp, blueBorder, RoundedCornerShape(16.dp))
                 } else {
                     Modifier
                 },
@@ -842,7 +854,7 @@ private fun PreviewPillAction(
         Text(
             text = label,
             style = KettuType.tag.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-            color = if (primaryOrange) colors.att else colors.ink,
+            color = if (primaryBlue) colors.primaryInk else colors.ink,
             maxLines = 1,
         )
     }

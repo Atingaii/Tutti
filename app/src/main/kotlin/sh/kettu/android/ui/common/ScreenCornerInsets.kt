@@ -6,10 +6,13 @@ import android.view.View
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
@@ -255,6 +258,28 @@ fun rememberClosedBottomSafeClearanceDp(minBottomWhenNoNavBar: Dp = 14.dp): Dp {
         if (navBottomDp > cornerFloorDp) navBottomDp else cornerFloorDp
     }
 }
+
+/**
+ * Top safe clearance clearing both system status bars and top display cutouts (punch-hole cameras
+ * on devices such as Pixel 8 where `displayCutout` top exceeds `statusBars` top).
+ */
+@Composable
+fun Modifier.topSafeInsetPadding(): Modifier {
+    val top = WindowInsets.statusBars
+        .union(WindowInsets.displayCutout)
+        .only(WindowInsetsSides.Top)
+    return this.windowInsetsPadding(top)
+}
+
+/**
+ * Returns the top safe inset (in dp) covering both system status bars and top display cutouts.
+ */
+@Composable
+fun rememberTopSafeInsetDp(): Dp =
+    WindowInsets.statusBars
+        .union(WindowInsets.displayCutout)
+        .asPaddingValues()
+        .calculateTopPadding()
 
 /**
  * Bottom safe clearance for chrome that does NOT rise with the keyboard (such as floating tab bars,

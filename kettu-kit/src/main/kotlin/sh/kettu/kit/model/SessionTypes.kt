@@ -81,8 +81,38 @@ internal fun parseFlexibleInt(primitive: JsonPrimitive?): Int? {
     }
 }
 
+internal object FlexibleLongSerializer : KSerializer<Long> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("FlexibleLong", PrimitiveKind.LONG)
+
+    override fun serialize(encoder: Encoder, value: Long) {
+        encoder.encodeLong(value)
+    }
+
+    override fun deserialize(decoder: Decoder): Long {
+        val jsonDecoder = decoder as? JsonDecoder ?: return decoder.decodeLong()
+        val primitive = jsonDecoder.decodeJsonElement() as? JsonPrimitive
+            ?: throw SerializationException("Expected JSON number for FlexibleLong")
+        return parseFlexibleLong(primitive)
+            ?: throw SerializationException("Expected JSON number for FlexibleLong, got: ${primitive.content}")
+    }
+}
+
+internal fun parseFlexibleLong(primitive: JsonPrimitive?): Long? {
+    if (primitive == null || primitive is JsonNull || primitive.isString) return null
+    primitive.longOrNull?.let { return it }
+    val dbl = primitive.doubleOrNull?.takeIf { it.isFinite() } ?: return null
+    return when {
+        dbl >= Long.MAX_VALUE.toDouble() -> Long.MAX_VALUE
+        dbl <= Long.MIN_VALUE.toDouble() -> Long.MIN_VALUE
+        else -> dbl.roundToLong()
+    }
+}
+
 internal fun JsonElement?.flexInt(key: String): Int? =
     parseFlexibleInt((this as? JsonObject)?.get(key) as? JsonPrimitive)
+
+internal fun JsonElement?.flexLong(key: String): Long? =
+    parseFlexibleLong((this as? JsonObject)?.get(key) as? JsonPrimitive)
 
 // ============================================================================
 // 主机信息与系统负载（对照 HostInfo.swift / HostLoad.swift）
@@ -846,6 +876,8 @@ data class LastTurn(
     /** `failed` 或 `limit` 时的首行错误信息。 */
     val error: String? = null,
     val limit: Limit? = null,
+    /** Scheduled auto-continue timestamp (epoch ms) after a rate-limit reset; null when not scheduled. */
+    val continuesAt: Double? = null,
 ) {
     @Serializable(with = LastTurnReasonSerializer::class)
     enum class Reason(val rawValue: String) {
@@ -964,6 +996,7 @@ data class SessionSummary(
     /** 底层 Harness 自己的会话 ID，用于 CLI 恢复。 */
     val acpSessionId: String? = null,
     val model: String? = null,
+    val provider: SessionProviderView? = null,
     val pinnedAt: Double? = null,
     val archivedAt: Double? = null,
     /** 预热会话信息（首条消息发送前不展示在普通列表中）。 */
@@ -1432,6 +1465,9 @@ data class ConfigOption(
     val value: ConfigValue,
     val choices: List<Choice>? = null,
     val idleOnly: Boolean? = null,
+    /** Inherited value of a boolean switch when `value` is `"default"`; null until resolved. */
+    val defaultValue: Boolean? = null,
+    val pending: kotlinx.serialization.json.JsonObject? = null,
 ) {
     @Serializable(with = ConfigCategorySerializer::class)
     enum class Category(val rawValue: String) {
@@ -1468,6 +1504,16 @@ data class ConfigOption(
 
     /** True when this option is a boolean switch. */
     val isBoolean: Boolean get() = type == "boolean"
+
+    /** Effective value of a boolean switch, resolving `"default"` through [defaultValue]. */
+    val booleanValue: Boolean?
+        get() = when (value) {
+            is ConfigValue.Bool -> value.value
+            is ConfigValue.Text -> if (value.value == "default") defaultValue else null
+        }
+
+    /** True when a boolean switch is effectively on. */
+    val isBooleanOn: Boolean get() = booleanValue == true
 
     /** True when this option is a select with at least one available choice. */
     val isSelect: Boolean get() = type == "select" && !choices.isNullOrEmpty()
@@ -1516,7 +1562,7 @@ data class ConfigOption(
                     isSelect = true,
                 )
             }
-            if (isFast && (value as? ConfigValue.Bool)?.value == true) {
+            if (isFast && isBooleanOn) {
                 return ActiveSpeed(
                     tier = ActiveSpeed.Tier.FAST,
                     label = name,
@@ -1534,9 +1580,14 @@ data class ConfigOption(
 
     /** Human-readable display name for the active value. */
     val valueName: String
-        get() = when (value) {
-            is ConfigValue.Bool -> if (value.value) "On" else "Off"
-            is ConfigValue.Text -> choices?.firstOrNull { it.value == value.value }?.name ?: value.value
+        get() {
+            if (isBoolean) {
+                booleanValue?.let { return if (it) "On" else "Off" }
+            }
+            return when (value) {
+                is ConfigValue.Bool -> if (value.value) "On" else "Off"
+                is ConfigValue.Text -> choices?.firstOrNull { it.value == value.value }?.name ?: value.value
+            }
         }
 
     companion object {
@@ -2169,8 +2220,8 @@ data class Attachment(
 @Serializable(with = ContentRefSerializer::class)
 sealed class ContentRef {
     data class Image(val mimeType: String, val data: String? = null, val blob: String? = null) : ContentRef()
-    data class Audio(val mimeType: String, val data: String, val size: Int, val name: String? = null) : ContentRef()
-    data class Video(val mimeType: String, val data: String, val size: Int, val name: String? = null) : ContentRef()
+    data class Audio(val mimeType: String, val data: String = "", val size: Int = 0, val name: String? = null, val blob: String? = null) : ContentRef()
+    data class Video(val mimeType: String, val data: String = "", val size: Int = 0, val name: String? = null, val blob: String? = null) : ContentRef()
     data class Link(val uri: String, val name: String) : ContentRef()
     data class AttachmentRef(val attachment: Attachment) : ContentRef()
     data class Terminal(val id: String, val name: String) : ContentRef()
@@ -2195,14 +2246,16 @@ private object ContentRefSerializer : KSerializer<ContentRef> {
             is ContentRef.Audio -> buildJsonObject {
                 put("kind", "audio")
                 put("mimeType", value.mimeType)
-                put("data", value.data)
+                if (value.data.isNotEmpty()) put("data", value.data)
+                value.blob?.let { put("blob", it) }
                 put("size", value.size)
                 value.name?.let { put("name", it) }
             }
             is ContentRef.Video -> buildJsonObject {
                 put("kind", "video")
                 put("mimeType", value.mimeType)
-                put("data", value.data)
+                if (value.data.isNotEmpty()) put("data", value.data)
+                value.blob?.let { put("blob", it) }
                 put("size", value.size)
                 value.name?.let { put("name", it) }
             }
@@ -2262,12 +2315,14 @@ private object ContentRefSerializer : KSerializer<ContentRef> {
                 data = obj.str("data") ?: "",
                 size = obj["size"]?.let { (it as? JsonPrimitive)?.intOrNull } ?: 0,
                 name = obj.str("name"),
+                blob = obj.str("blob"),
             )
             "video" -> ContentRef.Video(
                 mimeType = obj.str("mimeType") ?: "video/mp4",
                 data = obj.str("data") ?: "",
                 size = obj["size"]?.let { (it as? JsonPrimitive)?.intOrNull } ?: 0,
                 name = obj.str("name"),
+                blob = obj.str("blob"),
             )
             "link" -> ContentRef.Link(
                 uri = obj.str("uri") ?: "",
@@ -2478,14 +2533,14 @@ data class PromptCacheDrop(
     val at: Double,
     val baselineShare: Double,
     val currentShare: Double,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val baselineCacheRead: Int,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val currentCacheRead: Int,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val currentTotalInput: Int,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val missedTokens: Int,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val baselineCacheRead: Long,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val currentCacheRead: Long,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val currentTotalInput: Long,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val missedTokens: Long,
     val reason: Reason? = null,
     val extraCostUsd: Double? = null,
 ) {
@@ -2510,21 +2565,21 @@ private object PromptCacheDropReasonSerializer : KSerializer<PromptCacheDrop.Rea
         PromptCacheDrop.Reason.fromRaw(decoder.decodeString())
 }
 
-/** Cumulative token totals reported for a session. */
+/** Cumulative token totals reported for a session (64-bit to avoid overflow on long sessions). */
 @Serializable
 data class TokenTotals(
-    @Serializable(with = FlexibleIntSerializer::class)
-    val total: Int = 0,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val input: Int = 0,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val output: Int = 0,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val thought: Int? = null,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val cacheRead: Int? = null,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val cacheWrite: Int? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val total: Long = 0L,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val input: Long = 0L,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val output: Long = 0L,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val thought: Long? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val cacheRead: Long? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val cacheWrite: Long? = null,
 )
 
 /** Context window usage and cost totals for a session. */
@@ -2666,6 +2721,10 @@ data class SessionView(
     val suggestion: String? = null,
     /** Library MCP servers added or changed since the agent attached, by display name. */
     val mcpChanged: List<String>? = null,
+    /** Active custom model provider for this session; null when using official account. */
+    val provider: SessionProviderView? = null,
+    /** Queued provider switch scheduled while a turn is running; null when idle or none queued. */
+    val pendingProvider: PendingSessionProvider? = null,
 ) {
     /** Waiting only on a background task rather than actively generating. */
     val isWaitingBackground: Boolean
@@ -2749,6 +2808,8 @@ private object SessionViewSerializer : KSerializer<SessionView> {
         value.waitingBackground?.let { map["waitingBackground"] = JsonPrimitive(it) }
         value.suggestion?.let { map["suggestion"] = JsonPrimitive(it) }
         value.mcpChanged?.let { map["mcpChanged"] = JsonArray(it.map { name -> JsonPrimitive(name) }) }
+        value.provider?.let { map["provider"] = ModelJson.encodeToJsonElement(it) }
+        value.pendingProvider?.let { map["pendingProvider"] = ModelJson.encodeToJsonElement(it) }
         jsonEncoder.encodeJsonElement(JsonObject(map))
     }
 
@@ -2794,6 +2855,8 @@ private object SessionViewSerializer : KSerializer<SessionView> {
             waitingBackground = obj.bool("waitingBackground"),
             suggestion = obj.str("suggestion"),
             mcpChanged = decodeNullableListLenient(obj, "mcpChanged"),
+            provider = decodeOptional(obj, "provider"),
+            pendingProvider = decodeOptional(obj, "pendingProvider"),
         )
     }
 }
@@ -2813,8 +2876,8 @@ data class OutputSpeed(
 ) {
     @Serializable
     data class Sample(
-        @Serializable(with = FlexibleIntSerializer::class)
-        val tokens: Int,
+        @Serializable(with = FlexibleLongSerializer::class)
+        val tokens: Long,
         val ms: Double,
         val approx: Boolean = false,
         val firstTokenMs: Double? = null,
@@ -2829,13 +2892,13 @@ data class OutputSpeed(
 
     @Serializable
     data class Totals(
-        @Serializable(with = FlexibleIntSerializer::class)
-        val tokens: Int,
+        @Serializable(with = FlexibleLongSerializer::class)
+        val tokens: Long,
         val ms: Double,
-        @Serializable(with = FlexibleIntSerializer::class)
-        val requests: Int,
-        @Serializable(with = FlexibleIntSerializer::class)
-        val approx: Int = 0,
+        @Serializable(with = FlexibleLongSerializer::class)
+        val requests: Long,
+        @Serializable(with = FlexibleLongSerializer::class)
+        val approx: Long = 0L,
         val since: Double? = null,
     ) {
         val rate: Double get() = if (ms > 0.0) tokens.toDouble() * 1000.0 / ms else 0.0
@@ -2846,37 +2909,37 @@ data class OutputSpeed(
 @Serializable
 data class LastRequest(
     val at: Double,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val input: Int? = null,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val cacheRead: Int? = null,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val cacheWrite: Int? = null,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val output: Int? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val input: Long? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val cacheRead: Long? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val cacheWrite: Long? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val output: Long? = null,
     val ms: Double? = null,
 )
 
 /** Per-request token breakdown. */
 @Serializable
 data class RequestTokens(
-    @Serializable(with = FlexibleIntSerializer::class)
-    val input: Int? = null,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val cacheRead: Int? = null,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val cacheWrite: Int? = null,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val cacheWrite1h: Int? = null,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val output: Int? = null,
-    @Serializable(with = FlexibleIntSerializer::class)
-    val reasoning: Int? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val input: Long? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val cacheRead: Long? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val cacheWrite: Long? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val cacheWrite1h: Long? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val output: Long? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val reasoning: Long? = null,
 ) {
-    /** 全部输入 Token（含缓存读/写）；均未知时为 null。 */
-    val inputTotal: Int?
+    /** Total input tokens including cache reads and writes, or null when none are reported. */
+    val inputTotal: Long?
         get() = if (input == null && cacheRead == null && cacheWrite == null) null
-        else (input ?: 0) + (cacheRead ?: 0) + (cacheWrite ?: 0)
+        else (input ?: 0L) + (cacheRead ?: 0L) + (cacheWrite ?: 0L)
 }
 
 /** 会话发往模型的一次请求记录。 */
@@ -3229,7 +3292,112 @@ data class OutlineEntry(
     val entryId: String,
     val text: String,
     val title: String? = null,
+    /** Full text indexed for outline filtering; omitted by older hosts. */
+    val body: String? = null,
+    /** Send timestamp (epoch ms); omitted when unavailable or on older hosts. */
+    val at: Double? = null,
 )
+
+/** One compressed segment of an agent's native conversation tree inside a single session (e.g. Pi). */
+@Serializable
+data class SessionBranchNode(
+    val id: String,
+    val parentId: String? = null,
+    val label: String? = null,
+    val preview: String = "",
+    val previewRole: String = "user",
+    val timestamp: Double? = null,
+    val turnCount: Int = 0,
+    val depth: Int = 0,
+    val isLeaf: Boolean = false,
+    val isCurrent: Boolean = false,
+    val onActivePath: Boolean = false,
+)
+
+/** Native branches inside a single session, returned by `sessions.branches` and `sessions.switchBranch`. */
+@Serializable
+data class SessionBranchesResult(
+    val activeLeafId: String? = null,
+    val branchCount: Int = 0,
+    val hasBranches: Boolean = false,
+    val nodes: List<SessionBranchNode> = emptyList(),
+)
+
+/** Permission mode available for a delegated child session. */
+@Serializable
+data class DelegateModeOption(
+    val id: String,
+    val name: String,
+    val description: String? = null,
+)
+
+/** Agent on the session's host eligible for manual task delegation (`sessions.delegateAgents`). */
+@Serializable
+data class DelegateTargetAgent(
+    val id: String,
+    val name: String = id,
+    val harnessId: String = "",
+    val harnessName: String = "",
+    val isCurrent: Boolean = false,
+    val status: String = "ready",
+    val modes: List<DelegateModeOption> = emptyList(),
+    val inheritedMode: InheritedMode? = null,
+) {
+    @Serializable
+    data class InheritedMode(
+        val id: String,
+        val name: String,
+    )
+}
+
+/** Available delegation targets and eligibility returned by `sessions.delegateAgents`. */
+@Serializable
+data class DelegateAgentsResult(
+    val canDelegate: Boolean = false,
+    val reason: String? = null,
+    val agents: List<DelegateTargetAgent> = emptyList(),
+)
+
+/** Worktree mode for `sessions.fork`. */
+enum class ForkWorktreeMode(val rawValue: String) {
+    NEW("new"),
+    SAME("same"),
+}
+
+/** Parameters for `sessions.recordRemoteDelegation`. */
+data class RemoteDelegationRecord(
+    val sessionId: String,
+    val delegationId: String,
+    val phase: String = "started",
+    val targetHostId: String?,
+    val targetHostName: String,
+    val targetHostPlatform: String? = null,
+    val targetSessionId: String,
+    val targetProjectPath: String?,
+    val targetProjectName: String?,
+    val targetAgentId: String,
+    val targetAgentName: String,
+    val targetTitle: String,
+    val promptPreview: String? = null,
+    val at: Double? = null,
+) {
+    fun toJson(): JsonObject = buildJsonObject {
+        put("sessionId", sessionId)
+        put("delegationId", delegationId)
+        put("phase", phase)
+        if (targetHostId != null) put("targetHostId", targetHostId) else put("targetHostId", JsonNull)
+        put("targetHostName", targetHostName)
+        targetHostPlatform?.let { put("targetHostPlatform", it) }
+        put("targetSessionId", targetSessionId)
+        if (targetProjectPath != null) put("targetProjectPath", targetProjectPath) else put("targetProjectPath", JsonNull)
+        if (targetProjectName != null) put("targetProjectName", targetProjectName) else put("targetProjectName", JsonNull)
+        put("targetAgentId", targetAgentId)
+        put("targetAgentName", targetAgentName)
+        put("targetTitle", targetTitle)
+        promptPreview?.let { put("promptPreview", it) }
+        at?.let { put("at", it) }
+    }
+}
 
 /** 模型为大纲消息生成的标题。 */
 @Serializable
@@ -3493,6 +3661,10 @@ sealed class HostEventMessage {
     data class McpToolsChanged(val serverId: String, val changes: SessionMcpToolChanges?) : HostEventMessage()
     /** An MCP server's OAuth connection state changed (`market.connectionChanged`). */
     data class MarketConnectionChanged(val change: MarketConnectionChange) : HostEventMessage()
+    /** Model provider definitions changed (`providers.changed`). */
+    data object ProvidersChanged : HostEventMessage()
+    /** One agent's model provider bindings or default selection changed (`agentProviders.changed`). */
+    data class AgentProvidersChanged(val agentId: String) : HostEventMessage()
     data class Other(val type: String, val json: JsonElement?) : HostEventMessage()
 
     companion object {
@@ -3597,6 +3769,8 @@ sealed class HostEventMessage {
                         Other(type, json)
                     }
                 }
+                "providers.changed" -> ProvidersChanged
+                "agentProviders.changed" -> AgentProvidersChanged(agentId = obj.str("agentId") ?: "")
                 else -> Other(type, json)
             }
         }

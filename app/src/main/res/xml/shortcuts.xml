@@ -1,1 +1,16 @@
-<shortcuts xmlns:android='http://schemas.android.com/apk/res/android' />
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+        Dynamic launcher shortcuts (Requests with live waiting count, New session, Search, and
+        Usage / Scan a pairing code) are published at runtime by AppShortcutsController via
+        ShortcutManagerCompat so they follow runtime EN/ZH switching and all 15 selectable
+        launcher activity-aliases seamlessly.
+    -->
+    <share-target android:targetClass="cn.sparkon.tutti.share.ShareActivity">
+        <data android:mimeType="text/*" />
+        <data android:mimeType="image/*" />
+        <data android:mimeType="application/*" />
+        <data android:mimeType="*/*" />
+        <category android:name="cn.sparkon.tutti.share.CATEGORY_SHARE_TARGET" />
+    </share-target>
+</shortcuts>

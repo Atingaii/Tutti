@@ -1,4 +1,5 @@
 package cn.sparkon.tutti.ui.hosts
+import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
 import android.Manifest
 import android.app.Activity
@@ -51,7 +52,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -150,6 +150,7 @@ import cn.sparkon.tutti.ui.common.LocalAppLocked
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import cn.sparkon.tutti.ui.settings.localizedNotice
 import sh.kettu.kit.account.AccountStatus
+import sh.kettu.kit.client.renameDevice
 import sh.kettu.kit.model.FleetOverallPhase
 import sh.kettu.kit.model.HostLoad
 import sh.kettu.kit.model.LoadLevel
@@ -184,11 +185,13 @@ import kotlin.math.roundToInt
 // 主机管理通用内部 UI 组件与格式化工具（同包共享）
 // ============================================================================
 
-/** 主机管理与配对系列页面统一顶部导航栏。 */
+/** Unified top navigation bar for host management and pairing screens. */
 @Composable
 internal fun HostPageTopBar(
     title: String,
     subtitle: String? = null,
+    titlePlatform: String? = null,
+    subtitlePlatform: String? = null,
     onBack: () -> Unit,
     trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -197,7 +200,7 @@ internal fun HostPageTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(colors.app)
-            .statusBarsPadding(),
+            .topSafeInsetPadding(),
     ) {
         Row(
             modifier = Modifier
@@ -223,21 +226,37 @@ internal fun HostPageTopBar(
                     .padding(horizontal = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(
-                    text = title,
-                    style = KettuType.navTitle,
-                    color = colors.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!subtitle.isNullOrBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (!titlePlatform.isNullOrBlank()) {
+                        HostSystemIcon(system = titlePlatform, size = 16.dp, tint = colors.ink)
+                    }
                     Text(
-                        text = subtitle,
-                        style = KettuType.tag,
-                        color = colors.ink3,
+                        text = title,
+                        style = KettuType.navTitle,
+                        color = colors.ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                if (!subtitle.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (!subtitlePlatform.isNullOrBlank()) {
+                            HostSystemIcon(system = subtitlePlatform, size = 12.dp, tint = colors.ink3)
+                        }
+                        Text(
+                            text = subtitle,
+                            style = KettuType.tag,
+                            color = colors.ink3,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
             if (trailing != null) {
@@ -3743,11 +3762,53 @@ internal fun PairedHostSuccessSheet(
                 tone = "info",
             )
 
+            // Name-after-adding flow: let the user name this phone on the newly paired computer.
+            val sheetScope = rememberCoroutineScope()
+            val initialDeviceLabel = remember(liveHostState?.deviceName) {
+                liveHostState?.deviceName?.takeIf { it.isNotBlank() }
+                    ?: android.os.Build.MODEL?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: "Android"
+            }
+            var deviceNameDraft by remember(host.id) { mutableStateOf(initialDeviceLabel) }
+            var savingName by remember { mutableStateOf(false) }
+
+            KettuCard(
+                modifier = Modifier.fillMaxWidth(),
+                backgroundColor = colors.subtle,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = KettuStrings.tf("How %@ sees this %@", host.name, deviceWord),
+                        style = KettuType.facts.copy(fontWeight = FontWeight.Medium),
+                        color = colors.ink2,
+                    )
+                    HostTextField(
+                        value = deviceNameDraft,
+                        onValueChange = { deviceNameDraft = it.take(64) },
+                        placeholder = initialDeviceLabel,
+                    )
+                }
+            }
+
             Spacer(Modifier.height(4.dp))
 
             KettuButton(
-                text = KettuStrings.t("Done"),
-                onClick = onDone,
+                text = if (savingName) KettuStrings.t("Saving…") else KettuStrings.t("Done"),
+                enabled = !savingName,
+                onClick = {
+                    val trimmed = deviceNameDraft.trim()
+                    val deviceId = hostModel?.ownDeviceId
+                    if (trimmed.isNotEmpty() && trimmed != initialDeviceLabel && hostModel != null && deviceId != null) {
+                        savingName = true
+                        sheetScope.launch {
+                            runCatching { hostModel.client.renameDevice(deviceId, trimmed) }
+                            savingName = false
+                            onDone()
+                        }
+                    } else {
+                        onDone()
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))

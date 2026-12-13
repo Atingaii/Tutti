@@ -4,6 +4,7 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.Transient
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.descriptors.SerialDescriptor
@@ -23,21 +24,23 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import sh.kettu.kit.core.bool
 import sh.kettu.kit.core.double
+import sh.kettu.kit.core.int
 import sh.kettu.kit.core.jsonObj
 import sh.kettu.kit.core.jsonObjNullable
 import sh.kettu.kit.core.str
 import kotlin.math.abs
 import kotlin.math.round
+import kotlin.math.roundToInt
 
 // ============================================================================
 // 对话流条目模型（1:1 对照 ThreadEntry.swift 与 ThreadRequests.swift）
 // ============================================================================
 
 /**
- * 会话对话流中的单条记录。
- * 任何当前版本不认识或解码失败的条目都会安全兜底为 [Unsupported]，确保整条对话流不崩溃。
+ * A single entry in a session's conversation thread.
+ * Unknown or undecodable entries fall back safely to [Unsupported] so the thread never crashes.
  */
-sealed class ThreadEntry {
+abstract class ThreadEntry {
     abstract val id: String
 
     data class User(val entry: UserEntry) : ThreadEntry() { override val id: String get() = entry.id }
@@ -82,6 +85,8 @@ sealed class ThreadEntry {
     data class SshAccess(val entry: SshAccessEntry) : ThreadEntry() { override val id: String get() = entry.id }
     data class SshExec(val entry: SshExecEntry) : ThreadEntry() { override val id: String get() = entry.id }
     data class SshAlert(val entry: SshAlertEntry) : ThreadEntry() { override val id: String get() = entry.id }
+    data class Decision(val entry: DecisionEntry) : ThreadEntry() { override val id: String get() = entry.id }
+    data class SwarmReceipt(val entry: SwarmReceiptEntry) : ThreadEntry() { override val id: String get() = entry.id }
     data class Unsupported(override val id: String, val kind: String) : ThreadEntry()
 
     /** 若该条目包含尚未回答的用户请求，转换为统一的 [ThreadRequest]；否则返回 null。 */
@@ -127,6 +132,7 @@ sealed class ThreadEntry {
             SshExecPhase.PENDING_ROLLOUT -> ThreadRequest.SshRollout(entry)
             else -> null
         }
+        is Decision -> if (entry.isWaiting) ThreadRequest.Decision(entry) else null
         else -> null
     }
 
@@ -146,7 +152,8 @@ sealed class ThreadEntry {
             val kind = json.str("kind") ?: ""
 
             return when (kind) {
-                "user" -> decodeEntry<UserEntry>(json, id, kind) { User(it) }
+                "user" -> runCatching { User(UserEntry.fromJson(json)) }
+                    .getOrElse { Unsupported(id = id, kind = kind) }
                 "agent" -> decodeEntry<AgentEntry>(json, id, kind) { Agent(it) }
                 "thought" -> decodeEntry<ThoughtEntry>(json, id, kind) { Thought(it) }
                 "tool" -> decodeEntry<ToolEntry>(json, id, kind) { Tool(it) }
@@ -187,6 +194,10 @@ sealed class ThreadEntry {
                 "ssh_exec" -> decodeEntry<SshExecEntry>(json, id, kind) { SshExec(it) }
                 "ssh_alert" -> decodeEntry<SshAlertEntry>(json, id, kind) { SshAlert(it) }
                 "genui" -> runCatching { GenUi(GenUiEntry.fromJson(json)) }
+                    .getOrElse { Unsupported(id = id, kind = kind) }
+                "decision" -> runCatching { Decision(DecisionEntry.fromJson(json)) }
+                    .getOrElse { Unsupported(id = id, kind = kind) }
+                "swarm_receipt" -> runCatching { SwarmReceipt(SwarmReceiptEntry.fromJson(json)) }
                     .getOrElse { Unsupported(id = id, kind = kind) }
                 "session_message" -> decodeEntry<SessionMessageWire>(json, id, kind) { msg ->
                     User(UserEntry(id = msg.id, content = msg.content, from = msg.sender))
@@ -351,6 +362,11 @@ sealed class ThreadRequest {
     data class SshRollout(val entry: SshExecEntry) : ThreadRequest() {
         override val id: String get() = entry.id
     }
+
+    /** Visual decision card waiting for the user to pick an option, revise, or decline. */
+    data class Decision(val entry: DecisionEntry) : ThreadRequest() {
+        override val id: String get() = entry.id
+    }
 }
 
 /** 内部解码用的跨会话消息结构。 */
@@ -362,6 +378,74 @@ private data class SessionMessageWire(
     val from: FromSession? = null,
 ) {
     val sender: FromSession? get() = from ?: senderId?.let { FromSession(sessionId = it, title = null) }
+}
+
+/** Structured Kettu system event carried on a `user` entry (update resume, retry, file access, decision). */
+sealed class FromKettuEvent {
+    data class Resumed(
+        val reason: String,
+        val waiting: String? = null,
+        val version: String? = null,
+    ) : FromKettuEvent()
+
+    data object Retried : FromKettuEvent()
+    data object FileAccessReopened : FromKettuEvent()
+    data class FileAccessAllowed(val label: String) : FromKettuEvent()
+    data class WorkAsks(val ask: String, val label: String) : FromKettuEvent()
+    data class DecisionAnswer(
+        val decisionId: String,
+        val answer: DecisionAnswerKind,
+        val optionId: String? = null,
+        val optionLabel: String? = null,
+        val note: String? = null,
+    ) : FromKettuEvent()
+
+    data class DecisionUndo(
+        val decisionId: String,
+        val title: String? = null,
+    ) : FromKettuEvent()
+
+    data class Other(val kind: String) : FromKettuEvent()
+
+    /** True when this event renders as a full-width Kettu divider rather than a user bubble. */
+    val isKettuDivider: Boolean
+        get() = when (this) {
+            Retried, FileAccessReopened, is FileAccessAllowed -> true
+            is Resumed -> reason == "update" || reason == "restart" || reason == "crash"
+            else -> false
+        }
+
+    companion object {
+        fun fromJson(obj: JsonObject): FromKettuEvent? {
+            val kind = obj.str("kind") ?: return null
+            return when (kind) {
+                "resumed" -> Resumed(
+                    reason = obj.str("reason") ?: "restart",
+                    waiting = obj.str("waiting"),
+                    version = obj.str("version"),
+                )
+                "retried" -> Retried
+                "file_access_reopened" -> FileAccessReopened
+                "file_access_allowed" -> FileAccessAllowed(label = obj.str("label") ?: "")
+                "work_asks" -> WorkAsks(
+                    ask = obj.str("ask") ?: "",
+                    label = obj.str("label") ?: "",
+                )
+                "decision_answer" -> DecisionAnswer(
+                    decisionId = obj.str("decisionId") ?: "",
+                    answer = DecisionAnswerKind.fromRaw(obj.str("answer")),
+                    optionId = obj.str("optionId"),
+                    optionLabel = obj.str("optionLabel"),
+                    note = obj.str("note"),
+                )
+                "decision_undo" -> DecisionUndo(
+                    decisionId = obj.str("decisionId") ?: "",
+                    title = obj.str("title"),
+                )
+                else -> Other(kind = kind)
+            }
+        }
+    }
 }
 
 /** 用户消息条目（含来源设备、跨会话来源、Kettu 系统消息与插件附加信息）。 */
@@ -376,7 +460,43 @@ data class UserEntry(
     val approval: Boolean? = null,
     val kettu: Boolean? = null,
     val attached: List<PluginAttached>? = null,
-)
+    @Transient
+    val kettuEvent: FromKettuEvent? = null,
+) {
+    companion object {
+        /** Decodes a `user` thread entry, tolerating both `from: FromSession` and `from: { kind: "kettu", event }`. */
+        fun fromJson(json: JsonObject): UserEntry {
+            val id = json.str("id") ?: throw SerializationException("UserEntry missing id")
+            val contentEl = json["content"] ?: JsonArray(emptyList())
+            val content = ModelJson.decodeFromJsonElement<List<UserContent>>(contentEl)
+            val fromObj = json["from"] as? JsonObject
+            val fromSession = if (fromObj != null && fromObj.str("sessionId") != null) {
+                runCatching { ModelJson.decodeFromJsonElement<FromSession>(fromObj) }.getOrNull()
+            } else {
+                null
+            }
+            val eventObj = (json["event"] as? JsonObject) ?: (fromObj?.get("event") as? JsonObject)
+            val kettuEvent = eventObj?.let { FromKettuEvent.fromJson(it) }
+            val device = json["device"]?.takeIf { it !is JsonNull }
+                ?.let { runCatching { ModelJson.decodeFromJsonElement<FromDevice>(it) }.getOrNull() }
+            val attached = json["attached"]?.takeIf { it !is JsonNull }
+                ?.let { runCatching { ModelJson.decodeFromJsonElement<List<PluginAttached>>(it) }.getOrNull() }
+            val kettu = json.bool("kettu") ?: if (fromObj?.str("kind") == "kettu") true else null
+            return UserEntry(
+                id = id,
+                content = content,
+                at = json.double("at"),
+                steered = json.bool("steered"),
+                from = fromSession,
+                device = device,
+                approval = json.bool("approval"),
+                kettu = kettu,
+                attached = attached,
+                kettuEvent = kettuEvent,
+            )
+        }
+    }
+}
 
 /** Agent Markdown 回复条目。 */
 @Serializable
@@ -828,6 +948,7 @@ data class NoticeEntry(
     val title: String,
     val description: String? = null,
     val cause: String? = null,
+    val configWarning: JsonObject? = null,
 ) {
     @Serializable
     enum class Severity {
@@ -1905,5 +2026,493 @@ data class SurfaceAccessEntry(
         @SerialName("allow") ALLOW("allow"),
         @SerialName("deny") DENY("deny"),
         @SerialName("timeout") TIMEOUT("timeout"),
+    }
+}
+
+// ============================================================================
+// Visual Decision Cards (matching `src/shared/decision.ts` & iOS `DecisionTypes.swift`)
+// ============================================================================
+
+/** How visual previews inside a decision card can be compared. */
+@Serializable(with = DecisionCompareModeSerializer::class)
+enum class DecisionCompareMode(val rawValue: String) {
+    SWIPE("swipe"),
+    SIDE("side"),
+    FLIP("flip");
+
+    companion object {
+        fun fromRaw(raw: String?): DecisionCompareMode =
+            entries.firstOrNull { it.rawValue == raw } ?: SWIPE
+    }
+}
+
+private object DecisionCompareModeSerializer : KSerializer<DecisionCompareMode> {
+    override val descriptor = PrimitiveSerialDescriptor("DecisionCompareMode", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: DecisionCompareMode) = encoder.encodeString(value.rawValue)
+    override fun deserialize(decoder: Decoder): DecisionCompareMode =
+        DecisionCompareMode.fromRaw(decoder.decodeString())
+}
+
+/** Lifecycle state of a `decision` thread entry. */
+@Serializable(with = DecisionStatusSerializer::class)
+enum class DecisionStatus(val rawValue: String) {
+    WAITING("waiting"),
+    ANSWERED("answered"),
+    WITHDRAWN("withdrawn"),
+    EXPIRED("expired");
+
+    companion object {
+        fun fromRaw(raw: String?): DecisionStatus =
+            entries.firstOrNull { it.rawValue == raw } ?: EXPIRED
+    }
+}
+
+private object DecisionStatusSerializer : KSerializer<DecisionStatus> {
+    override val descriptor = PrimitiveSerialDescriptor("DecisionStatus", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: DecisionStatus) = encoder.encodeString(value.rawValue)
+    override fun deserialize(decoder: Decoder): DecisionStatus = DecisionStatus.fromRaw(decoder.decodeString())
+}
+
+/** Kind of answer submitted to `decisions.answer`. */
+@Serializable(with = DecisionAnswerKindSerializer::class)
+enum class DecisionAnswerKind(val rawValue: String) {
+    PICK("pick"),
+    REVISE("revise"),
+    NONE("none");
+
+    companion object {
+        fun fromRaw(raw: String?): DecisionAnswerKind =
+            entries.firstOrNull { it.rawValue == raw } ?: PICK
+    }
+}
+
+private object DecisionAnswerKindSerializer : KSerializer<DecisionAnswerKind> {
+    override val descriptor = PrimitiveSerialDescriptor("DecisionAnswerKind", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: DecisionAnswerKind) = encoder.encodeString(value.rawValue)
+    override fun deserialize(decoder: Decoder): DecisionAnswerKind =
+        DecisionAnswerKind.fromRaw(decoder.decodeString())
+}
+
+/** Visual preview attached to a decision option: a session blob image, an artifact, or inline HTML. */
+@Serializable(with = DecisionOptionPreviewSerializer::class)
+sealed class DecisionOptionPreview {
+    data class Image(
+        val blobId: String,
+        val mime: String = "image/png",
+        val width: Int? = null,
+        val height: Int? = null,
+        val alt: String? = null,
+    ) : DecisionOptionPreview()
+
+    data class Artifact(
+        val artifactId: String,
+        val version: Int? = null,
+        val path: String? = null,
+    ) : DecisionOptionPreview()
+
+    data class Html(val html: String) : DecisionOptionPreview()
+    data class Unsupported(val kind: String) : DecisionOptionPreview()
+}
+
+private object DecisionOptionPreviewSerializer : KSerializer<DecisionOptionPreview> {
+    override val descriptor = buildClassSerialDescriptor("DecisionOptionPreview")
+
+    override fun serialize(encoder: Encoder, value: DecisionOptionPreview) {
+        val jsonEncoder = encoder as? JsonEncoder
+            ?: throw SerializationException("DecisionOptionPreview only supports JSON")
+        val obj = when (value) {
+            is DecisionOptionPreview.Image -> buildJsonObject {
+                put("kind", "image")
+                put("blobId", value.blobId)
+                put("mime", value.mime)
+                value.width?.let { put("width", it) }
+                value.height?.let { put("height", it) }
+                value.alt?.let { put("alt", it) }
+            }
+            is DecisionOptionPreview.Artifact -> buildJsonObject {
+                put("kind", "artifact")
+                put("artifactId", value.artifactId)
+                value.version?.let { put("version", it) }
+                value.path?.let { put("path", it) }
+            }
+            is DecisionOptionPreview.Html -> buildJsonObject {
+                put("kind", "html")
+                put("html", value.html)
+            }
+            is DecisionOptionPreview.Unsupported -> buildJsonObject {
+                put("kind", value.kind)
+            }
+        }
+        jsonEncoder.encodeJsonElement(obj)
+    }
+
+    override fun deserialize(decoder: Decoder): DecisionOptionPreview {
+        val jsonDecoder = decoder as? JsonDecoder
+            ?: throw SerializationException("DecisionOptionPreview only supports JSON")
+        val obj = jsonDecoder.decodeJsonElement() as? JsonObject
+            ?: throw SerializationException("DecisionOptionPreview must be a JSON object")
+        return when (val kind = obj.str("kind") ?: "") {
+            "image" -> DecisionOptionPreview.Image(
+                blobId = obj.str("blobId") ?: "",
+                mime = obj.str("mime") ?: "image/png",
+                width = obj.int("width"),
+                height = obj.int("height"),
+                alt = obj.str("alt"),
+            )
+            "artifact" -> DecisionOptionPreview.Artifact(
+                artifactId = obj.str("artifactId") ?: "",
+                version = obj.int("version"),
+                path = obj.str("path"),
+            )
+            "html" -> DecisionOptionPreview.Html(html = obj.str("html") ?: "")
+            else -> DecisionOptionPreview.Unsupported(kind = kind)
+        }
+    }
+}
+
+/** One selectable option inside a visual decision card. */
+@Serializable
+data class DecisionOption(
+    val id: String,
+    val label: String = "",
+    val summary: String = "",
+    /** What the agent plans to do next if this option is picked. */
+    val then: String? = null,
+    /** `"current"` when this option represents the existing baseline. */
+    val role: String? = null,
+    val recommended: Boolean? = null,
+    val preview: DecisionOptionPreview? = null,
+) {
+    val isCurrent: Boolean get() = role == "current"
+}
+
+/** Device attribution recorded on an answered decision. */
+@Serializable
+data class DecisionAnswerDevice(
+    val clientId: String = "",
+    val name: String? = null,
+)
+
+/** The user's recorded answer to a decision request. */
+@Serializable
+data class DecisionAnswer(
+    val kind: DecisionAnswerKind,
+    val optionId: String? = null,
+    val note: String? = null,
+    val at: Double = 0.0,
+    val device: DecisionAnswerDevice? = null,
+    /** Epoch ms until which `decisions.undo` cancels dispatch locally before reaching the agent. */
+    val undoUntil: Double? = null,
+)
+
+/** Fallback image captured when a decision option has no structured preview. */
+@Serializable
+data class DecisionFallbackImage(
+    val blobId: String,
+    val mime: String = "image/png",
+    val width: Int? = null,
+    val height: Int? = null,
+    val alt: String? = null,
+)
+
+/** Archived snapshot of a previous round of the same decision. */
+@Serializable
+data class DecisionSnapshot(
+    val id: String,
+    val title: String = "",
+    val prompt: String? = null,
+    val compare: DecisionCompareMode = DecisionCompareMode.SWIPE,
+    val options: List<DecisionOption> = emptyList(),
+    val status: DecisionStatus = DecisionStatus.EXPIRED,
+    val answer: DecisionAnswer? = null,
+    val withdrawnReason: String? = null,
+    val fallbackImages: List<DecisionFallbackImage>? = null,
+    val updatedAt: Double? = null,
+)
+
+/** A `decision` entry in a session's thread asking the user to pick among visual/text options. */
+@Serializable
+data class DecisionEntry(
+    val id: String,
+    val at: Double? = null,
+    val title: String = "",
+    val prompt: String? = null,
+    val compare: DecisionCompareMode = DecisionCompareMode.SWIPE,
+    val options: List<DecisionOption> = emptyList(),
+    val status: DecisionStatus = DecisionStatus.WAITING,
+    val answer: DecisionAnswer? = null,
+    val withdrawnReason: String? = null,
+    val fallbackImages: List<DecisionFallbackImage>? = null,
+    val history: List<DecisionSnapshot>? = null,
+    val updatedAt: Double? = null,
+) {
+    /** True while the decision is waiting for the user's answer. */
+    val isWaiting: Boolean get() = status == DecisionStatus.WAITING
+
+    /** Options ordered with `role == "current"` first, preserving original order otherwise. */
+    val orderedOptions: List<DecisionOption>
+        get() {
+            val current = options.filter { it.isCurrent }
+            val others = options.filterNot { it.isCurrent }
+            return current + others
+        }
+
+    /** Letter badge (`A`, `B`, `C`, ...) assigned to non-current options in display order; null for `current`. */
+    fun optionLetter(optionId: String): String? {
+        val letters = listOf("A", "B", "C", "D", "E", "F", "G", "H")
+        val candidates = orderedOptions.filterNot { it.isCurrent }
+        val index = candidates.indexOfFirst { it.id == optionId }
+        return if (index in letters.indices) letters[index] else null
+    }
+
+    /** Short label used on primary button (`"A"`, `"Current"`, or the option's label). */
+    fun shortLabel(option: DecisionOption): String {
+        if (option.isCurrent) return option.label.ifBlank { "Current" }
+        return optionLetter(option.id) ?: option.label
+    }
+
+    /** Option pre-selected when opening the dock: recommended, else first non-current, else first. */
+    val defaultOptionId: String?
+        get() {
+            val ordered = orderedOptions
+            return ordered.firstOrNull { it.recommended == true }?.id
+                ?: ordered.firstOrNull { !it.isCurrent }?.id
+                ?: ordered.firstOrNull()?.id
+        }
+
+    /** True when any option carries a visual preview or fallback images are present. */
+    val hasVisualPreviews: Boolean
+        get() = options.any { it.preview != null } || !fallbackImages.isNullOrEmpty()
+
+    /** First artifact preview reference (`artifactId` to optional `version`), if any option uses an artifact. */
+    fun artifactPreview(preferredOptionId: String? = null): Pair<String, Int?>? {
+        if (preferredOptionId != null) {
+            val preferred = options.firstOrNull { it.id == preferredOptionId }?.preview
+            if (preferred is DecisionOptionPreview.Artifact) {
+                return preferred.artifactId to preferred.version
+            }
+        }
+        for (option in orderedOptions) {
+            val preview = option.preview
+            if (preview is DecisionOptionPreview.Artifact) {
+                return preview.artifactId to preview.version
+            }
+        }
+        return null
+    }
+
+    /** Whether Undo is still available for the answered decision at [nowMs]. */
+    fun canUndo(nowMs: Double = System.currentTimeMillis().toDouble()): Boolean {
+        val undoUntil = answer?.undoUntil ?: return false
+        return status == DecisionStatus.ANSWERED && undoUntil > nowMs
+    }
+
+    companion object {
+        fun fromJson(json: JsonObject): DecisionEntry = ModelJson.decodeFromJsonElement(json)
+    }
+}
+
+/** Response from `decisions.answer`. */
+@Serializable
+data class DecisionAnswerResult(
+    val answeredAt: Double,
+    val undoUntil: Double? = null,
+)
+
+/** Response from `decisions.undo`. */
+@Serializable
+data class DecisionUndoResult(
+    val dispatched: Boolean = false,
+)
+
+// ============================================================================
+// Thread Swarm Receipt Models (non-colliding with W3's SwarmTypes.kt)
+// ============================================================================
+
+enum class ThreadSwarmStatus(val rawValue: String) {
+    ACTIVE("active"),
+    IDLE("idle"),
+    DONE("done");
+
+    companion object {
+        fun fromRaw(raw: String?): ThreadSwarmStatus =
+            entries.firstOrNull { it.rawValue == raw } ?: ACTIVE
+    }
+}
+
+enum class ThreadSwarmMemberRole(val rawValue: String) {
+    COORDINATOR("coordinator"),
+    WORKER("worker"),
+    VERIFIER("verifier"),
+    MONITOR("monitor");
+
+    companion object {
+        fun fromRaw(raw: String?): ThreadSwarmMemberRole =
+            entries.firstOrNull { it.rawValue == raw } ?: WORKER
+    }
+}
+
+enum class ThreadSwarmMemberState(val rawValue: String) {
+    WORKING("working"),
+    WAITING("waiting"),
+    STOPPED("stopped"),
+    KILLED("killed");
+
+    companion object {
+        fun fromRaw(raw: String?): ThreadSwarmMemberState =
+            entries.firstOrNull { it.rawValue == raw } ?: WAITING
+    }
+}
+
+/** Lightweight Swarm member summary rendered inside the in-thread Swarm receipt card. */
+data class ThreadSwarmMember(
+    val name: String,
+    val conversationId: String = "",
+    val sessionId: String? = null,
+    val role: ThreadSwarmMemberRole = ThreadSwarmMemberRole.WORKER,
+    val state: ThreadSwarmMemberState = ThreadSwarmMemberState.WAITING,
+    val quotaPaused: Boolean? = null,
+    val model: String? = null,
+    val summary: String? = null,
+) {
+    companion object {
+        fun fromJson(obj: JsonObject): ThreadSwarmMember? {
+            val name = obj.str("name")?.takeIf { it.isNotBlank() } ?: return null
+            return ThreadSwarmMember(
+                name = name,
+                conversationId = obj.str("conversationId") ?: "",
+                sessionId = obj.str("sessionId"),
+                role = ThreadSwarmMemberRole.fromRaw(obj.str("role")),
+                state = ThreadSwarmMemberState.fromRaw(obj.str("state")),
+                quotaPaused = obj.bool("quotaPaused"),
+                model = obj.str("model"),
+                summary = obj.str("summary"),
+            )
+        }
+    }
+}
+
+/** Lightweight Swarm overview progress counters rendered inside the in-thread Swarm receipt card. */
+data class ThreadSwarmOverview(
+    val goal: String? = null,
+    val doneCount: Int = 0,
+    val totalCount: Int = 0,
+) {
+    val progress: Double
+        get() = if (totalCount > 0) (doneCount.toDouble() / totalCount.toDouble()).coerceIn(0.0, 1.0) else 0.0
+
+    companion object {
+        fun fromJson(obj: JsonObject?): ThreadSwarmOverview {
+            if (obj == null) return ThreadSwarmOverview()
+            return ThreadSwarmOverview(
+                goal = obj.str("goal"),
+                doneCount = obj.int("doneCount") ?: 0,
+                totalCount = obj.int("totalCount") ?: 0,
+            )
+        }
+    }
+}
+
+/** Lightweight Swarm snapshot extracted from `session.swarm` or a `swarm_receipt` thread entry. */
+data class ThreadSwarmReceipt(
+    val swarmId: String,
+    val title: String,
+    val status: ThreadSwarmStatus = ThreadSwarmStatus.ACTIVE,
+    val members: List<ThreadSwarmMember> = emptyList(),
+    val postCount: Int = 0,
+    val overview: ThreadSwarmOverview = ThreadSwarmOverview(),
+) {
+    val workerMembers: List<ThreadSwarmMember>
+        get() = members.filter { it.role != ThreadSwarmMemberRole.COORDINATOR && it.state != ThreadSwarmMemberState.KILLED }
+
+    val visibleMembers: List<ThreadSwarmMember>
+        get() = workerMembers.ifEmpty { members.filter { it.state != ThreadSwarmMemberState.KILLED } }
+
+    val activeCount: Int
+        get() = members.count { it.state == ThreadSwarmMemberState.WORKING }
+
+    val effectiveTotalCount: Int
+        get() = maxOf(overview.totalCount, visibleMembers.size)
+
+    val effectiveDoneCount: Int
+        get() = minOf(overview.doneCount, effectiveTotalCount)
+
+    val progressFraction: Double
+        get() {
+            val total = effectiveTotalCount
+            if (total <= 0) return if (status == ThreadSwarmStatus.DONE) 1.0 else 0.0
+            return (overview.doneCount.toDouble() / total.toDouble()).coerceIn(0.0, 1.0)
+        }
+
+    val progressPercent: Int
+        get() = (progressFraction * 100.0).roundToInt()
+
+    companion object {
+        fun fromJson(obj: JsonObject): ThreadSwarmReceipt? {
+            val swarmId = obj.str("swarmId") ?: obj.str("id") ?: ""
+            val title = obj.str("title") ?: ""
+            val members = (obj["members"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonObject)?.let { m -> ThreadSwarmMember.fromJson(m) } }
+                ?: emptyList()
+            val postsArr = obj["posts"] as? JsonArray
+            val postCount = obj.int("postCount") ?: postsArr?.size ?: 0
+            val overviewObj = obj["overview"] as? JsonObject
+            val overview = if (overviewObj != null) {
+                ThreadSwarmOverview.fromJson(overviewObj)
+            } else {
+                ThreadSwarmOverview(
+                    doneCount = obj.int("doneCount") ?: 0,
+                    totalCount = obj.int("totalCount") ?: members.size,
+                )
+            }
+            if (swarmId.isBlank() && title.isBlank() && members.isEmpty()) return null
+            return ThreadSwarmReceipt(
+                swarmId = swarmId,
+                title = title,
+                status = ThreadSwarmStatus.fromRaw(obj.str("status")),
+                members = members,
+                postCount = postCount,
+                overview = overview,
+            )
+        }
+    }
+}
+
+/** Explicit `swarm_receipt` thread entry rendered in the conversation timeline. */
+data class SwarmReceiptEntry(
+    val id: String,
+    val receipt: ThreadSwarmReceipt,
+) {
+    companion object {
+        fun fromJson(json: JsonObject): SwarmReceiptEntry {
+            val id = json.str("id") ?: throw SerializationException("SwarmReceiptEntry missing id")
+            val nested = (json["swarm"] as? JsonObject) ?: json
+            val receipt = ThreadSwarmReceipt.fromJson(nested)
+                ?: ThreadSwarmReceipt(
+                    swarmId = json.str("swarmId") ?: id,
+                    title = json.str("title") ?: "",
+                    status = ThreadSwarmStatus.fromRaw(json.str("status")),
+                )
+            return SwarmReceiptEntry(id = id, receipt = receipt)
+        }
+    }
+}
+
+/** Locates the best thread entry after which to anchor an implicit `session.swarm` receipt card. */
+object SwarmReceiptAnchor {
+    fun find(entries: List<ThreadEntry>): String? {
+        for (entry in entries) {
+            if (entry is ThreadEntry.Tool) {
+                val title = entry.entry.title.lowercase()
+                if (title.contains("swarm")) return entry.id
+            }
+        }
+        for (entry in entries) {
+            if (entry is ThreadEntry.User) {
+                val text = entry.entry.content.plainText().trimStart()
+                if (text.startsWith("/swarm", ignoreCase = true)) return entry.id
+            }
+        }
+        return entries.lastOrNull { it is ThreadEntry.User }?.id ?: entries.firstOrNull()?.id
     }
 }

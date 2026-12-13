@@ -151,6 +151,7 @@ internal fun HostComputerUsePage(
         HostPageTopBar(
             title = KettuStrings.t("Computer use"),
             subtitle = hostUi.name,
+            subtitlePlatform = hostUi.platform,
             onBack = onBack,
             trailing = {
                 HostTopBarIconButton(

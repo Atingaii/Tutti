@@ -66,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.answerKey
@@ -102,6 +103,7 @@ import sh.kettu.kit.model.BotChangeEntry
 import sh.kettu.kit.model.BotHostProjectMode
 import sh.kettu.kit.model.ControlAskEntry
 import sh.kettu.kit.model.ControlSurface
+import sh.kettu.kit.model.DecisionEntry
 import sh.kettu.kit.model.DeviceAccessEntry
 import sh.kettu.kit.model.DiffLine
 import sh.kettu.kit.model.FormField
@@ -164,6 +166,10 @@ fun RequestDock(
     onOpenRoutine: ((String) -> Unit)? = null,
     onEditBotChange: ((cn.sparkon.tutti.ui.bots.NewBotPrefill) -> Unit)? = null,
     sessionId: String? = null,
+    host: HostModel? = null,
+    selectedDecisionOptionId: ((String) -> String?)? = null,
+    onSelectDecisionOption: ((entryId: String, optionId: String) -> Unit)? = null,
+    onOpenDecisionCompare: ((DecisionEntry) -> Unit)? = null,
 ) {
     if (requests.isEmpty()) return
     val colors = Palette.colors
@@ -355,6 +361,10 @@ fun RequestDock(
                             onOpenRoutine = onOpenRoutine,
                             onEditBotChange = onEditBotChange,
                             sessionId = sessionId,
+                            host = host,
+                            selectedDecisionOptionId = selectedDecisionOptionId,
+                            onSelectDecisionOption = onSelectDecisionOption,
+                            onOpenDecisionCompare = onOpenDecisionCompare,
                         )
                     }
 
@@ -380,6 +390,10 @@ fun InlinePendingRequestCard(
     onOpenRoutine: ((String) -> Unit)? = null,
     onEditBotChange: ((cn.sparkon.tutti.ui.bots.NewBotPrefill) -> Unit)? = null,
     sessionId: String? = null,
+    host: HostModel? = null,
+    selectedDecisionOptionId: ((String) -> String?)? = null,
+    onSelectDecisionOption: ((entryId: String, optionId: String) -> Unit)? = null,
+    onOpenDecisionCompare: ((DecisionEntry) -> Unit)? = null,
 ) {
     val colors = Palette.colors
     Column(
@@ -436,6 +450,7 @@ private fun answersOnCard(request: ThreadRequest): Boolean = when (request) {
     is ThreadRequest.ProblemReport,
     is ThreadRequest.WorkflowProposal,
     is ThreadRequest.GenUi,
+    is ThreadRequest.Decision,
     -> false
     is ThreadRequest.BotWorkRequest -> request.entry.permission?.elicitation == null
     else -> true
@@ -461,6 +476,10 @@ internal fun RequestInteractiveContent(
     onOpenRoutine: ((String) -> Unit)? = null,
     onEditBotChange: ((cn.sparkon.tutti.ui.bots.NewBotPrefill) -> Unit)? = null,
     sessionId: String? = null,
+    host: HostModel? = null,
+    selectedDecisionOptionId: ((String) -> String?)? = null,
+    onSelectDecisionOption: ((entryId: String, optionId: String) -> Unit)? = null,
+    onOpenDecisionCompare: ((DecisionEntry) -> Unit)? = null,
 ) {
     val haptics = rememberKettuHaptics()
     val hapticOnAnswer: (String, Map<String, Any?>) -> Unit = { decision, payload ->
@@ -541,6 +560,16 @@ internal fun RequestInteractiveContent(
         is ThreadRequest.SshRollout -> SshRolloutDockBody(
             entry = request.entry,
             compact = compact,
+            onAnswer = hapticOnAnswer,
+        )
+        is ThreadRequest.Decision -> DecisionDockBody(
+            request = request,
+            compact = compact,
+            host = host,
+            sessionId = sessionId,
+            selectedOptionId = selectedDecisionOptionId?.invoke(request.entry.id),
+            onSelectOption = onSelectDecisionOption?.let { cb -> { optId -> cb(request.entry.id, optId) } },
+            onOpenCompare = onOpenDecisionCompare?.let { cb -> { cb(request.entry) } },
             onAnswer = hapticOnAnswer,
         )
     }
@@ -768,7 +797,7 @@ internal fun buildQuestionAnswers(
 }
 
 @Composable
-private fun QuestionsRequestBody(
+internal fun QuestionsRequestBody(
     request: ThreadRequest.Questions,
     compact: Boolean,
     onAnswer: (String, Map<String, Any?>) -> Unit,
@@ -2140,26 +2169,24 @@ private fun SurfaceAccessRequestBody(
     val colors = Palette.colors
     val entry = request.entry
     val isTerminal = entry.surface == SurfaceAccessEntry.Surface.TERMINAL
+    val isRename = isTerminal && !entry.rename.isNullOrBlank()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         RequestResourceRow(
-            icon = if (isTerminal) KettuIcon.Terminal else KettuIcon.Browser,
-            title = entry.targetName,
+            icon = if (isRename) KettuIcon.Rename else if (isTerminal) KettuIcon.Terminal else KettuIcon.Browser,
+            title = if (isRename) "${entry.targetName} → ${entry.rename}" else entry.targetName,
             mono = isTerminal,
-            subtitle = if (entry.readOnly == true) KettuStrings.t("Read only") else KettuStrings.t("Opened by you"),
+            subtitle = when {
+                isRename -> KettuStrings.t("Wants to rename your terminal")
+                entry.readOnly == true -> KettuStrings.t("Read only")
+                else -> KettuStrings.t("Opened by you")
+            },
         )
-        if (!entry.rename.isNullOrBlank()) {
-            Text(
-                text = KettuStrings.tf("Rename to %@", entry.rename!!),
-                style = KettuType.facts,
-                color = colors.ink2,
-            )
-        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             KettuButton(
-                text = KettuStrings.t("Deny"),
+                text = if (isRename) KettuStrings.t("Keep the name") else KettuStrings.t("Deny"),
                 onClick = { onAnswer("deny", emptyMap()) },
                 style = KettuButtonStyle.Subtle,
                 icon = KettuIcon.Close,
@@ -2167,10 +2194,10 @@ private fun SurfaceAccessRequestBody(
                 compact = compact,
             )
             KettuButton(
-                text = KettuStrings.t("Allow"),
+                text = if (isRename) KettuStrings.t("Rename") else KettuStrings.t("Allow"),
                 onClick = { onAnswer("allow", emptyMap()) },
                 style = KettuButtonStyle.Primary,
-                icon = KettuIcon.Check,
+                icon = if (isRename) KettuIcon.Rename else KettuIcon.Check,
                 modifier = Modifier.weight(1.5f),
                 compact = compact,
             )
@@ -3276,6 +3303,7 @@ private fun supportsReplyInstead(request: ThreadRequest): Boolean = when (reques
     is ThreadRequest.SshAccess,
     is ThreadRequest.SshExec,
     is ThreadRequest.SshRollout,
+    is ThreadRequest.Decision,
     -> true
     is ThreadRequest.BotChannelReply,
     is ThreadRequest.BotDelivery,
@@ -3336,6 +3364,7 @@ internal fun requestIcon(request: ThreadRequest): KettuIcon = when (request) {
     is ThreadRequest.SshAccess -> KettuIcon.ServerStack
     is ThreadRequest.SshExec -> KettuIcon.Terminal
     is ThreadRequest.SshRollout -> if (isSshCanaryFailed(request.entry.canaryResult)) KettuIcon.Alert else KettuIcon.CheckCircle
+    is ThreadRequest.Decision -> KettuIcon.Shapes
 }
 
 internal fun toolKindIcon(kind: ToolEntry.Kind): KettuIcon = when (kind) {
@@ -3412,10 +3441,12 @@ internal fun requestHeadline(request: ThreadRequest, computerName: String? = nul
         KettuStrings.t("Publish to Marketplace")
     }
     is ThreadRequest.SettingsChange -> KettuStrings.tf("Change %lld settings", request.entry.items.size)
-    is ThreadRequest.SurfaceAccess -> if (request.entry.surface == SurfaceAccessEntry.Surface.TERMINAL) {
-        KettuStrings.t("Use your terminal")
-    } else {
-        KettuStrings.t("Use your browser tab")
+    is ThreadRequest.SurfaceAccess -> when {
+        request.entry.surface == SurfaceAccessEntry.Surface.TERMINAL && !request.entry.rename.isNullOrBlank() ->
+            KettuStrings.t("Rename terminal")
+        request.entry.surface == SurfaceAccessEntry.Surface.TERMINAL ->
+            KettuStrings.t("Use your terminal")
+        else -> KettuStrings.t("Use your browser tab")
     }
     is ThreadRequest.WorkflowProposal -> if (request.suggestion.purpose == WorkflowSuggestion.Purpose.SAVE) {
         KettuStrings.t("Save workflow")
@@ -3455,6 +3486,7 @@ internal fun requestHeadline(request: ThreadRequest, computerName: String? = nul
     is ThreadRequest.SshAccess -> sshAccessHeadline(request.entry, computerName)
     is ThreadRequest.SshExec -> sshExecHeadline(request.entry)
     is ThreadRequest.SshRollout -> sshRolloutHeadline(request.entry)
+    is ThreadRequest.Decision -> request.entry.title.ifBlank { KettuStrings.t("Pick an option") }
 }
 
 internal fun localizedPermissionOptionLabel(option: PendingPermission.Option): String = when (option.id) {

@@ -169,7 +169,10 @@ class FixtureChannel(
                     "version": "0.9.4",
                     "capabilities": { "rewind": true },
                     "account": { "kind": "account", "label": "ChatGPT Pro", "email": "demo@kettu.sh" },
-                    "limits": []
+                    "limits": ${if (includeInboxSamples) """[
+                      { "window": "five_hour", "label": "5-hour", "usedPercent": 19.0, "resetsAt": ${nowMs + 10_800_000.0}, "state": "ok", "observedAt": $nowMs },
+                      { "window": "seven_day", "label": "Weekly", "usedPercent": 64.0, "resetsAt": ${nowMs + 432_000_000.0}, "state": "ok", "observedAt": $nowMs }
+                    ]""" else "[]"}
                   }
                 ]
                 """.trimIndent(),
@@ -253,7 +256,7 @@ class FixtureChannel(
 
             var demoProjectIcon: JsonElement = JsonNull
             channel.handle("projects.list") {
-                buildJsonObject {
+                val primary = buildJsonObject {
                     put("path", projectPath)
                     put("name", "KettuApp")
                     put("missing", false)
@@ -261,7 +264,18 @@ class FixtureChannel(
                     if (demoProjectIcon !is JsonNull) {
                         put("icon", demoProjectIcon)
                     }
-                }.let { JsonArray(listOf(it)) }
+                }
+                if (includeInboxSamples) {
+                    val secondary = buildJsonObject {
+                        put("path", "/Users/demo/Projects/kettu-relay")
+                        put("name", "kettu-relay")
+                        put("missing", false)
+                        put("lastOpenedAt", nowMs - 1_800_000.0)
+                    }
+                    JsonArray(listOf(primary, secondary))
+                } else {
+                    JsonArray(listOf(primary))
+                }
             }
             channel.handle("projects.update") { params ->
                 val targetPath = params.str("path") ?: projectPath
@@ -305,7 +319,8 @@ class FixtureChannel(
                     "branch": "feat/native-kotlin",
                     "model": "claude-sonnet-4-6",
                     "lastTurn": { "reason": "end_turn", "endedAt": ${nowMs - 60_000.0} },
-                    "pinnedAt": ${nowMs - 1_800_000.0}
+                    "pinnedAt": ${nowMs - 1_800_000.0}${if (includeInboxSamples) """,
+                    "swarm": { "active": 2, "total": 3, "title": "Android Hi-Fi Alignment" }""" else ""}
                   }
                 ]
                 """.trimIndent(),
@@ -473,6 +488,38 @@ class FixtureChannel(
                     "tool-demo-plan" to (nowMs - 360_000.0),
                 )
 
+                // Add 9 extra safe batch-verification permissions on a 4th session so total waiting count
+                // reaches 14 (2-digit badge verification on Home Overview button and Session back button).
+                val sidBatch = "sess-demo-batch"
+                val batchReqs = (1..9).map { idx ->
+                    KettuJson.parseToJsonElement(
+                        """
+                        {
+                          "id": "tool-demo-batch-$idx",
+                          "kind": "tool",
+                          "title": "Run ./gradlew :kettu-kit:test --tests *Suite$idx",
+                          "toolKind": "execute",
+                          "status": "pending",
+                          "rawInput": "./gradlew :kettu-kit:test --tests *Suite$idx",
+                          "description": "Verify protocol test suite shard #$idx.",
+                          "permission": {
+                            "requestId": "req-demo-batch-$idx",
+                            "risk": "safe",
+                            "options": [
+                              { "id": "opt-allow-once", "name": "Allow once", "kind": "allow_once" },
+                              { "id": "opt-allow-always", "name": "Always allow", "kind": "allow_always" },
+                              { "id": "opt-deny", "name": "Deny", "kind": "reject_once" }
+                            ]
+                          }
+                        }
+                        """.trimIndent(),
+                    ) as JsonObject
+                }.toMutableList()
+                inboxRequestsBySession[sidBatch] = batchReqs
+                inboxAskedAtBySession[sidBatch] = (1..9).associate { idx ->
+                    "tool-demo-batch-$idx" to (nowMs - (400_000.0 + idx * 10_000.0))
+                }
+
                 inboxSessions += KettuJson.parseToJsonElement(
                     """
                     {
@@ -527,6 +574,25 @@ class FixtureChannel(
                       "origin": "user",
                       "branch": "dev",
                       "model": "claude-opus-4-6"
+                    }
+                    """.trimIndent(),
+                ) as JsonObject
+                inboxSessions += KettuJson.parseToJsonElement(
+                    """
+                    {
+                      "id": "$sidBatch",
+                      "agentId": "claude-code",
+                      "projectPath": "/Users/demo/Projects/kettu-relay",
+                      "scratch": false,
+                      "title": "Verify relay protocol test shards",
+                      "status": "awaiting_permission",
+                      "attention": "permission",
+                      "permissionCount": 9,
+                      "createdAt": ${nowMs - 3_200_000.0},
+                      "updatedAt": ${nowMs - 410_000.0},
+                      "origin": "user",
+                      "branch": "feat/relay-shards",
+                      "model": "claude-sonnet-4-6"
                     }
                     """.trimIndent(),
                 ) as JsonObject
@@ -647,18 +713,37 @@ class FixtureChannel(
             val demoEntries = (snapshotJson["entries"] as JsonArray)
                 .map { it as JsonObject }
                 .toMutableList()
-            var demoSeq = 2
+            if (includeInboxSamples) {
+                demoEntries += demoTurnEndEntryJson()
+                demoEntries += KettuJson.parseToJsonElement(
+                    """
+                    {
+                      "id": "e-3",
+                      "kind": "user",
+                      "content": [{ "kind": "text", "text": "对比一下底部导航栏的毛玻璃质感和高对比方案，给我两个选项。" }],
+                      "at": ${nowMs - 40_000.0}
+                    }
+                    """.trimIndent(),
+                ) as JsonObject
+                demoEntries += demoDecisionEntryJson(nowMs)
+            }
+            var demoSeq = demoEntries.size
             var demoSetAside: List<JsonObject>? = null
             var demoSavedDraft: JsonArray = JsonArray(emptyList())
             val demoRewindLock = Any()
 
             fun buildDemoSnapshot(): JsonObject = synchronized(demoRewindLock) {
                 val baseSession = snapshotJson["session"] as JsonObject
-                val sessionObj = if (demoSetAside != null) {
-                    val turns = demoSetAside!!.count { it.str("kind") == "user" }
-                    JsonObject(baseSession + ("rewound" to buildJsonObject { put("turns", turns) }))
+                val withSwarm = if (includeInboxSamples) {
+                    JsonObject(baseSession + ("swarm" to demoSwarmJson(sessionId, nowMs)))
                 } else {
                     baseSession
+                }
+                val sessionObj = if (demoSetAside != null) {
+                    val turns = demoSetAside!!.count { it.str("kind") == "user" }
+                    JsonObject(withSwarm + ("rewound" to buildJsonObject { put("turns", turns) }))
+                } else {
+                    withSwarm
                 }
                 buildJsonObject {
                     put("session", sessionObj)
@@ -938,7 +1023,19 @@ class FixtureChannel(
                 )
                 JsonNull
             }
+            if (includeInboxSamples) {
+                registerRichDemoFixtures(
+                    channel = channel,
+                    projectPath = projectPath,
+                    sessionId = sessionId,
+                    nowMs = nowMs,
+                )
+            }
             return channel
         }
+
+        /** Creates a lightweight Linux demo computer for multi-host Home and picker testing. */
+        fun demoLinux(nowMs: Double = 1_764_000_000_000.0): FixtureChannel =
+            createDemoLinuxChannel(nowMs)
     }
 }

@@ -106,7 +106,29 @@ data class ResolvedWidgetLimits(
     val detailWindows: List<CardWindow>,
     val multiPoolSections: List<WidgetPoolSection>,
     val poolWindows: List<CardWindow>,
-)
+) {
+    /** Tightest visible window across detail/ring windows (reached first, then highest used percent). */
+    val tightestVisibleWindow: CardWindow?
+        get() {
+            val visible = detailWindows.ifEmpty { ringWindows }
+            return visible.maxWithOrNull { a, b ->
+                if (a.reached != b.reached) {
+                    if (a.reached) 1 else -1
+                } else {
+                    a.percent.compareTo(b.percent)
+                }
+            }
+        }
+
+    /** True when any visible window is exhausted or at/above [WidgetWindowResolver.HIGH_USAGE_THRESHOLD_PERCENT] (85%). */
+    val showsHighBadge: Boolean
+        get() {
+            val visible = detailWindows.ifEmpty { ringWindows }
+            if (visible.any { it.reached || it.level == PlanLimitLevel.BAD }) return true
+            val tightest = tightestVisibleWindow ?: return false
+            return tightest.level == PlanLimitLevel.WARN && tightest.percent >= WidgetWindowResolver.HIGH_USAGE_THRESHOLD_PERCENT
+        }
+}
 
 private const val FIVE_HOURS_MS: Double = 5.0 * 3_600_000.0
 private const val SEVEN_DAYS_MS: Double = 7.0 * 86_400_000.0
@@ -134,6 +156,9 @@ val PlanLimit.widgetBriefLabel: String
  * [PlanLimit] entries belonging to a single account.
  */
 object WidgetWindowResolver {
+    /** Used percentage threshold at which Plan Limits widgets surface the High badge (matching iOS PR #222). */
+    const val HIGH_USAGE_THRESHOLD_PERCENT: Int = 85
+
     private val defaultOptions = listOf(
         WidgetWindowSelection.DUAL,
         WidgetWindowSelection.FIVE_HOUR,

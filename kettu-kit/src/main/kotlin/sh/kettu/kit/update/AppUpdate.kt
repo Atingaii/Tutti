@@ -10,7 +10,7 @@ import java.security.MessageDigest
 import java.util.Locale
 
 /**
- * Android 端在线更新元数据（对应 `GET https://tutti.sparkon.cn/workspace/android/latest.json`）。
+ * Android 端在线更新元数据（对应 `GET https://tutti.sparkon.cn/workspace/android/current.json`）。
  */
 data class AndroidReleaseInfo(
     val version: String,
@@ -75,7 +75,7 @@ data class AndroidReleaseInfo(
  */
 object AppUpdateHelper {
     /** 生产环境 Android 更新检查地址。 */
-    const val DEFAULT_LATEST_URL: String = "https://tutti.sparkon.cn/workspace/android/latest.json"
+    const val DEFAULT_LATEST_URL: String = "https://tutti.sparkon.cn/workspace/android/current.json"
 
     private const val TRUSTED_HOST: String = "tutti.sparkon.cn"
     private val SEMVER_REGEX = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z.-]+))?(?:\\+.*)?$")
@@ -190,7 +190,7 @@ object AppUpdateHelper {
             .replace(Regex("[^a-z0-9_]"), "")
             .take(16)
             .ifEmpty { "arm64_v8a" }
-        return "Kettu/$cleanVersion (android; $cleanArch)"
+        return "Tutti/$cleanVersion (android; $cleanArch)"
     }
 
     private const val HEX = "0123456789abcdef"

@@ -861,6 +861,27 @@ private object KindSerializer : KSerializer<McpToolDiff.Kind> {
     override fun deserialize(decoder: Decoder): McpToolDiff.Kind = McpToolDiff.Kind.fromRaw(decoder.decodeString())
 }
 
+/** Returns true when an MCP tool carries any risk tag (such as `changes` or `deletes`). */
+fun hasRiskToolTags(tags: List<String>): Boolean =
+    tags.any { tag ->
+        val normalized = tag.trim().lowercase(Locale.ROOT)
+        normalized.isNotEmpty() && normalized != "read-only" && normalized != "readonly"
+    }
+
+/**
+ * Computes initial preselection for MCP tool-change review:
+ * preselects non-removed tools that carry no risk tags (safe tools),
+ * while leaving risk-tagged tools unchecked for explicit user review.
+ */
+fun preselectSafeChangedTools(
+    diffs: List<McpToolDiff>,
+    tagsByTool: Map<String, List<String>>,
+): Set<String> = diffs
+    .filter { it.kind != McpToolDiff.Kind.REMOVED }
+    .filter { diff -> !hasRiskToolTags(tagsByTool[diff.name].orEmpty()) }
+    .map { it.name }
+    .toSet()
+
 /** `market.mcpToolsChanged` 主机推送事件载荷。 */
 data class McpToolsChange(
     val serverId: String,

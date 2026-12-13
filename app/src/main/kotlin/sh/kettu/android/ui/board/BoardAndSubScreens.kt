@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -624,7 +623,7 @@ private fun BackgroundTaskBoardItem(
                 }
                 when {
                     loadingOutput -> {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.control)
+                        DotMatrix(size = 14.dp, color = colors.fox, animated = true)
                     }
                     output == null || output.output.isBlank() -> {
                         Text(
@@ -1313,7 +1312,7 @@ fun ModelRequestsPanelScreen(
         when {
             loading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = colors.control)
+                    DotMatrix(size = 20.dp, color = colors.fox, animated = true)
                 }
             }
             unavailable -> {
@@ -1523,7 +1522,7 @@ fun ModelRequestsPanelScreen(
                 when {
                     loadingRaw -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = colors.control)
+                            DotMatrix(size = 20.dp, color = colors.fox, animated = true)
                         }
                     }
                     rawError != null -> {
@@ -1567,9 +1566,9 @@ private fun RequestsOverviewCard(overview: ModelRequestsOverview?, fallbackCount
     val tokens = overview?.tokens
     val cells = listOf(
         KettuStrings.t("Requests") to (overview?.requests ?: fallbackCount).toString(),
-        KettuStrings.t("Input") to (tokens?.inputTotal?.let(::formatCompactInt) ?: "—"),
-        KettuStrings.t("Cached") to (tokens?.cacheRead?.let(::formatCompactInt) ?: "—"),
-        KettuStrings.t("Output") to (tokens?.output?.let(::formatCompactInt) ?: "—"),
+        KettuStrings.t("Input") to (tokens?.inputTotal?.let(::formatCompactCount) ?: "—"),
+        KettuStrings.t("Cached") to (tokens?.cacheRead?.let(::formatCompactCount) ?: "—"),
+        KettuStrings.t("Output") to (tokens?.output?.let(::formatCompactCount) ?: "—"),
         KettuStrings.t("Cost") to (overview?.costUsd?.let { String.format(Locale.US, "$%.3f", it) } ?: "—"),
     )
     KettuCard(modifier = Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)) {
@@ -1749,9 +1748,9 @@ private fun ModelRequestRowCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val tokenSummary = buildList {
-                    request.tokens.inputTotal?.let { add("In ${formatCompactInt(it)}") }
-                    request.tokens.cacheRead?.takeIf { it > 0 }?.let { add("Cache ${formatCompactInt(it)}") }
-                    request.tokens.output?.let { add("Out ${formatCompactInt(it)}") }
+                    request.tokens.inputTotal?.let { add("In ${formatCompactCount(it)}") }
+                    request.tokens.cacheRead?.takeIf { it > 0L }?.let { add("Cache ${formatCompactCount(it)}") }
+                    request.tokens.output?.let { add("Out ${formatCompactCount(it)}") }
                     add(durationText)
                 }.joinToString(" · ")
                 Text(
@@ -1862,8 +1861,16 @@ private fun formatShortClock(epochMs: Double): String {
     return fmt.format(Date(epochMs.toLong()))
 }
 
-private fun formatCompactInt(value: Int): String = when {
-    value >= 1_000_000 -> String.format(Locale.US, "%.1fM", value / 1_000_000.0)
-    value >= 1_000 -> String.format(Locale.US, "%.1fk", value / 1_000.0)
-    else -> value.toString()
+private fun formatCompactInt(value: Int): String = formatCompactCount(value.toLong())
+
+private fun formatCompactCount(value: Long): String {
+    val sign = if (value < 0L) "-" else ""
+    val absVal = kotlin.math.abs(value.toDouble())
+    return when {
+        absVal >= 1_000_000_000_000.0 -> String.format(Locale.US, "%s%.2fT", sign, absVal / 1_000_000_000_000.0)
+        absVal >= 1_000_000_000.0 -> String.format(Locale.US, "%s%.2fB", sign, absVal / 1_000_000_000.0)
+        absVal >= 1_000_000.0 -> String.format(Locale.US, "%s%.1fM", sign, absVal / 1_000_000.0)
+        absVal >= 1_000.0 -> String.format(Locale.US, "%s%.1fk", sign, absVal / 1_000.0)
+        else -> value.toString()
+    }
 }

@@ -31,14 +31,12 @@ import java.io.FileOutputStream
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
-// ============================================================================
-// 远程原始文件下载 (`file.read` / `file.archive`)、主机文件浏览 (`fs.*`)、
-// 端口转发与收件箱 (`forwards.*` / `inbox.status`) 及云同步 (`sync.*`) RPC
-// ============================================================================
+// Remote raw file download (`file.read` / `file.archive`), host-wide file browsing (`fs.*`),
+// port forwards & file inbox (`forwards.*` / `inbox.status`), and E2EE Cloud Sync (`sync.*`) RPCs.
 
 private const val DEFAULT_RAW_CHUNK_BYTES = 2 * 1024 * 1024
 
-/** 分片读取任意远程文件原始字节（`file.read`）。 */
+/** Reads a chunk of raw bytes from any remote file (`file.read`). */
 suspend fun HostClient.readRawFile(
     path: String,
     projectPath: String? = null,
@@ -66,7 +64,7 @@ suspend fun HostClient.readRawFile(
     )
 }
 
-/** 流式分片下载远程文件至本地目标目录并返回落盘文件、文件名与 MIME 类型。 */
+/** Streams a remote file in chunks into a local directory and returns `(file, filename, mimeType)`. */
 suspend fun HostClient.downloadFileToDir(
     cacheRoot: File,
     path: String,
@@ -103,7 +101,7 @@ suspend fun HostClient.downloadFileToDir(
     return Triple(outFile, safeName, first.mimeType)
 }
 
-/** 打包并流式下载远程文件/目录为 ZIP（`file.archive`）。 */
+/** Packages remote paths into a streamed ZIP archive (`file.archive`). */
 suspend fun HostClient.archiveFiles(
     paths: List<String>,
     projectPath: String? = null,
@@ -181,8 +179,10 @@ suspend fun HostClient.fsDelete(path: String, trash: Boolean = true) {
 
 suspend fun HostClient.forwardsStatus(): UserForwardsStatus = call("forwards.status")
 
-suspend fun HostClient.forwardsDiscover(): List<DiscoveredLoopbackPort> {
-    val result = channel.request("forwards.discover")
+suspend fun HostClient.disconnectAllForwards(): UserForwardsStatus = call("forwards.disconnectAll")
+
+suspend fun HostClient.listLoopbackPorts(): List<DiscoveredLoopbackPort> {
+    val result = channel.request("forwards.listPorts")
     val array = when (result) {
         is JsonArray -> result
         is JsonObject -> result["ports"] as? JsonArray
@@ -191,37 +191,58 @@ suspend fun HostClient.forwardsDiscover(): List<DiscoveredLoopbackPort> {
     return ModelJson.decodeFromJsonElement(array)
 }
 
-suspend fun HostClient.forwardsCloseAll() {
-    send("forwards.closeAll")
-}
-
 suspend fun HostClient.inboxStatus(): HostInboxStatus = call("inbox.status")
 
 // ----------------------------------------------------------------------------
 // Remote E2EE Cloud Sync management (`sync.*`)
 // ----------------------------------------------------------------------------
 
-suspend fun HostClient.syncState(): HostConfigSyncState = call("sync.state")
+suspend fun HostClient.syncStatus(): HostConfigSyncState = call("sync.status")
 
-suspend fun HostClient.syncSetEnabled(enabled: Boolean): HostConfigSyncState =
+suspend fun HostClient.syncNow(): HostConfigSyncState = call("sync.now")
+
+suspend fun HostClient.setSyncEnabled(enabled: Boolean): HostConfigSyncState =
     call("sync.setEnabled", buildJsonObject { put("enabled", enabled) })
 
-suspend fun HostClient.syncSetDomains(domains: List<String>): HostConfigSyncState =
-    call("sync.setDomains", buildJsonObject { put("domains", JsonArray(domains.map { JsonPrimitive(it) })) })
+suspend fun HostClient.setSyncDomain(domain: String, enabled: Boolean): HostConfigSyncState =
+    call(
+        "sync.setDomain",
+        buildJsonObject {
+            put("domain", domain)
+            put("enabled", enabled)
+        },
+    )
 
-suspend fun HostClient.syncSetBackend(backend: String): HostConfigSyncState =
-    call("sync.setBackend", buildJsonObject { put("backend", backend) })
+suspend fun HostClient.setSyncAutoTrustHandoff(enabled: Boolean): HostConfigSyncState =
+    call("sync.setAutoTrustHandoff", buildJsonObject { put("enabled", enabled) })
 
-suspend fun HostClient.syncSetAutoTrustPairedKeyHandoff(enabled: Boolean): HostConfigSyncState =
-    call("sync.setAutoTrustPairedKeyHandoff", buildJsonObject { put("enabled", enabled) })
-
-suspend fun HostClient.syncSetRequireExecutableGate(enabled: Boolean): HostConfigSyncState =
+suspend fun HostClient.setSyncRequireExecutableGate(enabled: Boolean): HostConfigSyncState =
     call("sync.setRequireExecutableGate", buildJsonObject { put("enabled", enabled) })
 
-suspend fun HostClient.syncTrigger(): HostConfigSyncState = call("sync.trigger")
+suspend fun HostClient.setSyncBackend(backendId: String): HostConfigSyncState =
+    call("sync.setBackend", buildJsonObject { put("backendId", backendId) })
 
-suspend fun HostClient.syncRequestKeyHandoff(peerDeviceId: String? = null) {
-    send("sync.requestKeyHandoff", buildJsonObject {
-        if (peerDeviceId != null) put("peerDeviceId", peerDeviceId)
-    })
-}
+suspend fun HostClient.requestSyncKeyHandoff(targetHostId: String? = null): HostConfigSyncState =
+    call(
+        "sync.handoff",
+        buildJsonObject {
+            if (targetHostId != null) put("targetHostId", targetHostId)
+        },
+    )
+
+suspend fun HostClient.resolveSyncGateItems(
+    approveIds: List<String>,
+    rejectIds: List<String>,
+): HostConfigSyncState = call(
+    "sync.resolveGateItems",
+    buildJsonObject {
+        put("approveIds", JsonArray(approveIds.map { JsonPrimitive(it) }))
+        put("rejectIds", JsonArray(rejectIds.map { JsonPrimitive(it) }))
+    },
+)
+
+suspend fun HostClient.approveSyncKeyHandoff(requestId: String): HostConfigSyncState =
+    call("sync.approveKeyHandoff", buildJsonObject { put("requestId", requestId) })
+
+suspend fun HostClient.rejectSyncKeyHandoff(requestId: String): HostConfigSyncState =
+    call("sync.rejectKeyHandoff", buildJsonObject { put("requestId", requestId) })

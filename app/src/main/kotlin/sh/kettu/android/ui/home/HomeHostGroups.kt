@@ -6,8 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.withTimeoutOrNull
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
@@ -189,7 +191,7 @@ internal data class HomeProjectsSnapshot(
             val sortedFlatAll = HomeProjectSorter.sortProjects(
                 items = baseFlatAll,
                 sort = sort,
-                keepNoProjectFirstInCustom = !several,
+                keepNoProjectFirstInCustom = true,
                 descriptor = { it.sortable },
             )
             val flatVisible = if (showEmpty) sortedFlatAll else sortedFlatAll.filterNot { it.isEmptyProject }
@@ -205,19 +207,13 @@ internal data class HomeProjectsSnapshot(
             return HomeProjectsSnapshot(
                 groups = orderedGroups,
                 flatItems = flatVisible,
-                allFlatEditableItems = baseFlatAll,
+                allFlatEditableItems = sortedFlatAll,
                 visibleProjectCount = visibleCount,
                 hiddenEmptyCount = hiddenEmpty,
                 allDisplayedItems = displayed,
             )
         }
     }
-}
-
-/** 按电脑分组模式下进入 `Edit order` 时的顶部编辑分段。 */
-internal enum class HomeOrderTab {
-    PROJECTS,
-    COMPUTERS,
 }
 
 /** 主机在 `homeFolds` 中的折叠键，避免与会话/任务 ID 冲突。 */
@@ -235,12 +231,23 @@ internal fun HostUiState.compactHeaderConnection(
     }
     return when (effectiveLinkVisual(nowMs)) {
         HostLinkVisual.Online -> when (val r = reach) {
-            is HostReach.Direct -> KettuStrings.t("Same network")
+            is HostReach.Direct -> KettuStrings.t("Local network")
             is HostReach.Relay -> {
                 if (RelayDisplay.isOwnRelayRoute(r, this, regionSnapshot, main)) {
                     KettuStrings.t("Your relay")
                 } else {
-                    KettuStrings.t("Relay")
+                    val region = RelayDisplay.resolveOfficialRegionNameOrNull(
+                        origin = r.origin,
+                        snapshot = regionSnapshot,
+                        main = main,
+                        regionHint = r.region,
+                        regionNames = r.regionNames,
+                    )
+                    if (region != null) {
+                        KettuStrings.tf("Official relay · %@", region)
+                    } else {
+                        KettuStrings.t("Official relay")
+                    }
                 }
             }
             else -> KettuStrings.t("Online")
@@ -269,7 +276,6 @@ internal fun HomeProjectsSectionBar(
     count: Int,
     several: Boolean,
     grouped: Boolean,
-    editing: Boolean,
     style: HomeProjectStyle,
     layout: HomeProjectLayout,
     sort: HomeProjectSort,
@@ -277,18 +283,13 @@ internal fun HomeProjectsSectionBar(
     showBots: Boolean,
     hiddenEmptyCount: Int,
     allCollapsed: Boolean,
-    allProjectsCollapsed: Boolean,
-    hasCollapsibleProjects: Boolean,
-    hostCount: Int,
+    hasCollapsibleSections: Boolean,
     onSelectStyle: (HomeProjectStyle) -> Unit,
     onSelectLayout: (HomeProjectLayout) -> Unit,
     onSelectSort: (HomeProjectSort) -> Unit,
     onToggleShowEmpty: () -> Unit,
     onToggleShowBots: () -> Unit,
     onToggleCollapseAll: () -> Unit,
-    onToggleCollapseAllProjects: () -> Unit,
-    onEnterEditOrder: () -> Unit,
-    onDoneEditing: () -> Unit,
     onOpenArchived: () -> Unit,
 ) {
     val colors = Palette.colors
@@ -321,44 +322,36 @@ internal fun HomeProjectsSectionBar(
                 softWrap = false,
             )
 
-            if (!editing) {
-                if (sort != HomeProjectSort.CUSTOM) {
-                    HomeDisplayStatusPill(
-                        icon = if (sort == HomeProjectSort.RECENT) KettuIcon.Clock else KettuIcon.Sort,
-                        text = if (sort == HomeProjectSort.RECENT) KettuStrings.t("Recent") else KettuStrings.t("Name"),
-                    )
-                }
-                if (!showEmptyProjects && hiddenEmptyCount > 0) {
-                    HomeDisplayStatusPill(
-                        icon = null,
-                        text = KettuStrings.tf("%lld empty hidden", hiddenEmptyCount),
-                    )
-                }
+            if (sort != HomeProjectSort.CUSTOM) {
+                HomeDisplayStatusPill(
+                    icon = if (sort == HomeProjectSort.RECENT) KettuIcon.Clock else KettuIcon.Sort,
+                    text = if (sort == HomeProjectSort.RECENT) KettuStrings.t("Recent") else KettuStrings.t("Name"),
+                )
+            }
+            if (!showEmptyProjects && hiddenEmptyCount > 0) {
+                HomeDisplayStatusPill(
+                    icon = null,
+                    text = KettuStrings.tf("%lld empty hidden", hiddenEmptyCount),
+                )
             }
         }
 
         HomeProjectsDisplayMenu(
             several = several,
             grouped = grouped,
-            editing = editing,
             style = style,
             layout = layout,
             sort = sort,
             showEmptyProjects = showEmptyProjects,
             showBots = showBots,
             allCollapsed = allCollapsed,
-            allProjectsCollapsed = allProjectsCollapsed,
-            hasCollapsibleProjects = hasCollapsibleProjects,
-            hostCount = hostCount,
+            hasCollapsibleSections = hasCollapsibleSections,
             onSelectStyle = onSelectStyle,
             onSelectLayout = onSelectLayout,
             onSelectSort = onSelectSort,
             onToggleShowEmpty = onToggleShowEmpty,
             onToggleShowBots = onToggleShowBots,
             onToggleCollapseAll = onToggleCollapseAll,
-            onToggleCollapseAllProjects = onToggleCollapseAllProjects,
-            onEnterEditOrder = onEnterEditOrder,
-            onDoneEditing = onDoneEditing,
             onOpenArchived = onOpenArchived,
         )
     }
@@ -398,25 +391,19 @@ private fun HomeDisplayStatusPill(
 internal fun HomeProjectsDisplayMenu(
     several: Boolean,
     grouped: Boolean,
-    editing: Boolean,
     style: HomeProjectStyle,
     layout: HomeProjectLayout,
     sort: HomeProjectSort,
     showEmptyProjects: Boolean,
     showBots: Boolean,
     allCollapsed: Boolean,
-    allProjectsCollapsed: Boolean,
-    hasCollapsibleProjects: Boolean,
-    hostCount: Int,
+    hasCollapsibleSections: Boolean,
     onSelectStyle: (HomeProjectStyle) -> Unit,
     onSelectLayout: (HomeProjectLayout) -> Unit,
     onSelectSort: (HomeProjectSort) -> Unit,
     onToggleShowEmpty: () -> Unit,
     onToggleShowBots: () -> Unit,
     onToggleCollapseAll: () -> Unit,
-    onToggleCollapseAllProjects: () -> Unit,
-    onEnterEditOrder: () -> Unit,
-    onDoneEditing: () -> Unit,
     onOpenArchived: () -> Unit,
 ) {
     val colors = Palette.colors
@@ -424,19 +411,6 @@ internal fun HomeProjectsDisplayMenu(
     var mainMenuEverOpened by remember { mutableStateOf(false) }
     var sortMenuOpen by remember { mutableStateOf(false) }
     var sortMenuEverOpened by remember { mutableStateOf(false) }
-
-    if (editing) {
-        Text(
-            text = KettuStrings.t("Done"),
-            style = KettuType.buttonSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = colors.control,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onDoneEditing)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-        )
-        return
-    }
 
     val optionsLabel = KettuStrings.t("Project options")
     Box {
@@ -594,34 +568,7 @@ internal fun HomeProjectsDisplayMenu(
                     onToggleShowBots()
                 },
             )
-            if (style == HomeProjectStyle.TREE && hasCollapsibleProjects) {
-                // 展开树模式下（单机与多机均常驻）：一键折叠/展开当前所有可见非空项目
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = if (allProjectsCollapsed) {
-                                KettuStrings.t("Expand all projects")
-                            } else {
-                                KettuStrings.t("Collapse all projects")
-                            },
-                            style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                            color = colors.ink,
-                        )
-                    },
-                    leadingIcon = {
-                        KettuIconView(
-                            icon = if (allProjectsCollapsed) KettuIcon.Expand else KettuIcon.Shrink,
-                            size = 16.dp,
-                            tint = colors.ink,
-                        )
-                    },
-                    onClick = {
-                        mainMenuOpen = false
-                        onToggleCollapseAllProjects()
-                    },
-                )
-            } else if (style == HomeProjectStyle.DRILLDOWN && grouped && hostCount > 1) {
-                // 两层列表 + 多机分组态：保留主机分组头批量折叠/展开
+            if (hasCollapsibleSections) {
                 DropdownMenuItem(
                     text = {
                         Text(
@@ -646,21 +593,6 @@ internal fun HomeProjectsDisplayMenu(
 
             HorizontalDivider(thickness = 0.5.dp, color = colors.line)
 
-            // 分节 4：编辑顺序与已归档会话
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = KettuStrings.t("Edit order"),
-                        style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                        color = colors.ink,
-                    )
-                },
-                leadingIcon = { KettuIconView(icon = KettuIcon.Drag, size = 16.dp, tint = colors.ink) },
-                onClick = {
-                    mainMenuOpen = false
-                    onEnterEditOrder()
-                },
-            )
             DropdownMenuItem(
                 text = {
                     Text(
@@ -733,7 +665,6 @@ internal fun HomeHostSectionHeader(
     nowMs: Long,
     onToggle: () -> Unit,
     onShowOnlyHost: () -> Unit,
-    onEditOrder: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -921,20 +852,6 @@ internal fun HomeHostSectionHeader(
                     },
                 )
                 HorizontalDivider(thickness = 0.5.dp, color = colors.line)
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = KettuStrings.t("Edit order"),
-                            style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                            color = colors.ink,
-                        )
-                    },
-                    leadingIcon = { KettuIconView(icon = KettuIcon.Drag, size = 16.dp, tint = colors.ink) },
-                    onClick = {
-                        menuOpen = false
-                        onEditOrder()
-                    },
-                )
                 DropdownMenuItem(
                     text = {
                         Text(
@@ -1263,94 +1180,47 @@ internal fun rememberVerticalDragReorderState(
     return state
 }
 
-/** 编辑排序态下按电脑分组时的主机小标题（带离线/旧版提示或右侧「与桌面同步」轻提示）。 */
-@Composable
-internal fun HomeOrderHeading(
-    hostState: HostUiState,
-    online: Boolean,
-    movable: Boolean,
-    showSyncNote: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val colors = Palette.colors
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        HostSystemIcon(system = hostState.platform, size = 13.dp, tint = colors.ink3)
-        Text(
-            text = hostState.name,
-            style = KettuType.section.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
-            color = colors.ink2,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        if (!movable) {
-            Text(
-                text = "·",
-                style = KettuType.facts,
-                color = colors.ink3,
-            )
-            Text(
-                text = if (!online) {
-                    KettuStrings.t("Offline")
-                } else {
-                    KettuStrings.t("Update Kettu to reorder")
-                },
-                style = KettuType.facts,
-                color = colors.ink3,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-        }
-        Spacer(modifier = Modifier.weight(1f))
-        if (showSyncNote && online && movable) {
-            Text(
-                text = KettuStrings.t("Synced with desktop"),
-                style = KettuType.tag.copy(fontSize = 12.sp),
-                color = colors.faint,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-    }
-}
-
-/** 通用可拖拽排序行容器：整行长按可拖 + 右侧拖拽手柄直接按下即拖，被拖动时自然抬起。 */
-@Composable
-private fun DraggableOrderRowContainer(
+/**
+ * Visual lift & direct in-place hold-and-drag reorder container for Home project rows.
+ *
+ * - Tap opens/toggles the row.
+ * - Moving before the long-press timeout yields to `LazyColumn` scrolling and `SwipeRevealRow`.
+ * - Holding without moving past drag threshold opens [onLongPressMenu].
+ * - Holding and dragging vertically when [dragEnabled] is true lifts the row and swaps slots live
+ *   within [groupKey] via [reorderState], committing on release.
+ */
+internal fun Modifier.inPlaceHoldDragProject(
     itemKey: String,
     groupKey: String,
     groupItemKeys: List<String>,
-    enabled: Boolean,
+    dragEnabled: Boolean,
     reorderState: VerticalDragReorderState,
+    onTap: () -> Unit,
+    onLongPressMenu: () -> Unit,
     onCommit: (fromIndex: Int, toIndex: Int, initial: List<String>, final: List<String>) -> Unit,
-    modifier: Modifier = Modifier,
     onAccessibilityStep: ((delta: Int) -> Unit)? = null,
-    content: @Composable () -> Unit,
-) {
+): Modifier = composed {
     val colors = Palette.colors
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val edgeThresholdPx = remember(density) { with(density) { 68.dp.toPx() } }
-    val latestGroupKeys by rememberUpdatedState(groupItemKeys)
-    val latestCommit by rememberUpdatedState(onCommit)
     val latestGroupKey by rememberUpdatedState(groupKey)
+    val latestGroupKeys by rememberUpdatedState(groupItemKeys)
+    val latestDragEnabled by rememberUpdatedState(dragEnabled)
+    val latestOnTap by rememberUpdatedState(onTap)
+    val latestOnLongPressMenu by rememberUpdatedState(onLongPressMenu)
+    val latestOnCommit by rememberUpdatedState(onCommit)
     val isDragging = reorderState.draggingItemKey == itemKey
     val shape = RoundedCornerShape(12.dp)
 
-    val rowSemantics = if (enabled && onAccessibilityStep != null) {
+    val a11yModifier = if (dragEnabled && onAccessibilityStep != null && groupItemKeys.size > 1) {
         val currentIdx = groupItemKeys.indexOf(itemKey)
         val actions = buildList {
             if (currentIdx > 0) {
-                add(CustomAccessibilityAction("Move up") { onAccessibilityStep(-1); true })
+                add(CustomAccessibilityAction(KettuStrings.t("Move up")) { onAccessibilityStep(-1); true })
             }
             if (currentIdx in 0 until groupItemKeys.lastIndex) {
-                add(CustomAccessibilityAction("Move down") { onAccessibilityStep(1); true })
+                add(CustomAccessibilityAction(KettuStrings.t("Move down")) { onAccessibilityStep(1); true })
             }
         }
         Modifier.semantics { customActions = actions }
@@ -1358,305 +1228,117 @@ private fun DraggableOrderRowContainer(
         Modifier
     }
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .zIndex(if (isDragging) 10f else 0f)
-            .graphicsLayer {
-                if (isDragging) {
-                    translationY = reorderState.dragOffsetY
-                    scaleX = 1.015f
-                    scaleY = 1.015f
-                }
+    this
+        .zIndex(if (isDragging) 10f else 0f)
+        .graphicsLayer {
+            if (isDragging) {
+                translationY = reorderState.dragOffsetY
+                scaleX = 1.015f
+                scaleY = 1.015f
             }
-            .then(
-                if (isDragging) {
-                    Modifier
-                        .padding(horizontal = 8.dp)
-                        .kettuShadow(
-                            elevation = 8.dp,
-                            shape = shape,
-                            ambientAlphaLight = 0.08f,
-                            spotAlphaLight = 0.16f,
-                            ambientAlphaDark = 0.30f,
-                            spotAlphaDark = 0.50f,
-                        )
-                        .clip(shape)
-                        .background(colors.card)
-                        .border(0.5.dp, colors.control.copy(alpha = 0.35f), shape)
-                } else {
-                    Modifier.background(colors.app)
-                },
-            )
-            // 仅绑定稳定的 itemKey 与 enabled，保证换位重组期间拖拽手势永不中断
-            .then(
-                if (enabled) {
-                    Modifier.pointerInput(itemKey, enabled) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = {
-                                reorderState.startDrag(
-                                    groupKey = latestGroupKey,
-                                    itemKey = itemKey,
-                                    groupItemKeys = latestGroupKeys,
-                                    onCommit = latestCommit,
-                                )
-                            },
-                            onDrag = { change, dragAmount ->
+        }
+        .then(
+            if (isDragging) {
+                Modifier
+                    .padding(horizontal = 8.dp)
+                    .kettuShadow(
+                        elevation = 8.dp,
+                        shape = shape,
+                        ambientAlphaLight = 0.08f,
+                        spotAlphaLight = 0.16f,
+                        ambientAlphaDark = 0.30f,
+                        spotAlphaDark = 0.50f,
+                    )
+                    .clip(shape)
+                    .background(colors.card)
+                    .border(0.5.dp, colors.control.copy(alpha = 0.35f), shape)
+            } else {
+                Modifier
+            },
+        )
+        .then(a11yModifier)
+        .pointerInput(itemKey) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val touchSlop = viewConfiguration.touchSlop
+                var releasedBeforeLongPress = false
+                var movedBeforeLongPress = false
+
+                withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            releasedBeforeLongPress = true
+                            if (!change.isConsumed) {
                                 change.consume()
-                                reorderState.onDragDelta(dragAmount.y, edgeThresholdPx)
-                            },
-                            onDragEnd = { reorderState.endDrag(cancelled = false) },
-                            onDragCancel = { reorderState.endDrag(cancelled = true) },
-                        )
+                            }
+                            break
+                        }
+                        val dx = abs(change.position.x - down.position.x)
+                        val dy = abs(change.position.y - down.position.y)
+                        if (dx > touchSlop || dy > touchSlop) {
+                            movedBeforeLongPress = true
+                            break
+                        }
                     }
-                } else {
-                    Modifier
-                },
-            )
-            .then(rowSemantics)
-            .padding(
-                start = if (isDragging) 12.dp else 20.dp,
-                end = if (isDragging) 8.dp else 12.dp,
-                top = 8.dp,
-                bottom = 8.dp,
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(modifier = Modifier.weight(1f)) {
-            content()
-        }
-        if (enabled) {
-            // 专用拖拽手柄：按下直接垂直拖动，零长按延迟
-            Box(
-                modifier = Modifier
-                    .size(width = 36.dp, height = 36.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .pointerInput(itemKey, enabled) {
-                        detectVerticalDragGestures(
-                            onDragStart = {
+                }
+
+                if (releasedBeforeLongPress) {
+                    latestOnTap()
+                    return@awaitEachGesture
+                }
+                if (movedBeforeLongPress) {
+                    return@awaitEachGesture
+                }
+
+                // Long-press threshold reached while held stationary.
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                val canDragNow = latestDragEnabled && latestGroupKeys.size > 1
+                if (!canDragNow) {
+                    latestOnLongPressMenu()
+                    return@awaitEachGesture
+                }
+
+                var dragStarted = false
+                var accumDy = 0f
+                val dragTriggerSlop = touchSlop * 0.7f
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (dragStarted) {
+                                reorderState.endDrag(cancelled = false)
+                            } else {
+                                latestOnLongPressMenu()
+                            }
+                            break
+                        }
+                        val dy = change.position.y - change.previousPosition.y
+                        if (!dragStarted) {
+                            accumDy += dy
+                            if (abs(change.position.y - down.position.y) > dragTriggerSlop) {
+                                dragStarted = true
+                                change.consume()
                                 reorderState.startDrag(
                                     groupKey = latestGroupKey,
                                     itemKey = itemKey,
                                     groupItemKeys = latestGroupKeys,
-                                    onCommit = latestCommit,
+                                    onCommit = latestOnCommit,
                                 )
-                            },
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                reorderState.onDragDelta(dragAmount, edgeThresholdPx)
-                            },
-                            onDragEnd = { reorderState.endDrag(cancelled = false) },
-                            onDragCancel = { reorderState.endDrag(cancelled = true) },
-                        )
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                KettuIconView(
-                    icon = KettuIcon.Drag,
-                    size = 16.dp,
-                    tint = if (isDragging) colors.control else colors.ink3,
-                )
-            }
-        }
-    }
-}
-
-/** 按电脑分组态（或单机态）的项目拖拽行：`No project` 固定首位不可拖，其余项目在所属电脑内自由拖拽。 */
-@Composable
-internal fun HomeProjectGroupedEditRow(
-    item: HomeProject,
-    itemKey: String,
-    groupKey: String,
-    groupItemKeys: List<String>,
-    movable: Boolean,
-    hint: String?,
-    reorderState: VerticalDragReorderState,
-    onCommit: (fromIndex: Int, toIndex: Int, initial: List<String>, final: List<String>) -> Unit,
-    modifier: Modifier = Modifier,
-    onAccessibilityStep: ((delta: Int) -> Unit)? = null,
-) {
-    val colors = Palette.colors
-    val canDrag = movable && hint == null && groupItemKeys.size > 1
-    DraggableOrderRowContainer(
-        itemKey = itemKey,
-        groupKey = groupKey,
-        groupItemKeys = groupItemKeys,
-        enabled = canDrag,
-        reorderState = reorderState,
-        onCommit = onCommit,
-        onAccessibilityStep = onAccessibilityStep,
-        modifier = modifier,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .alpha(if (hint == null && !movable) 0.55f else 1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            ProjectTile(project = item.project, size = 36.dp)
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = item.displayName,
-                    style = KettuType.rowTitle,
-                    color = colors.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (hint != null) {
-                    Text(
-                        text = hint,
-                        style = KettuType.facts,
-                        color = colors.ink3,
-                        maxLines = 1,
-                    )
+                                reorderState.onDragDelta(accumDy, edgeThresholdPx)
+                            }
+                        } else {
+                            change.consume()
+                            reorderState.onDragDelta(dy, edgeThresholdPx)
+                        }
+                    }
+                } finally {
+                    if (dragStarted && reorderState.draggingItemKey == itemKey) {
+                        reorderState.endDrag(cancelled = true)
+                    }
                 }
             }
         }
-    }
-}
-
-/** 编辑排序态 `Computers` 分段下的单台电脑行，支持真手势拖拽调整电脑顺序（离线电脑同样可排）。 */
-@Composable
-internal fun HomeOrderComputerRow(
-    hostState: HostUiState,
-    projectCount: Int,
-    itemKey: String,
-    groupKey: String,
-    groupItemKeys: List<String>,
-    regionSnapshot: RelayRegionService.Snapshot,
-    relayMain: String,
-    nowMs: Long,
-    reorderState: VerticalDragReorderState,
-    onCommit: (fromIndex: Int, toIndex: Int, initial: List<String>, final: List<String>) -> Unit,
-    modifier: Modifier = Modifier,
-    onAccessibilityStep: ((delta: Int) -> Unit)? = null,
-) {
-    val colors = Palette.colors
-    val offline = hostState.effectiveLinkVisual(nowMs) == HostLinkVisual.Offline
-    val tileShape = RoundedCornerShape(9.dp)
-
-    DraggableOrderRowContainer(
-        itemKey = itemKey,
-        groupKey = groupKey,
-        groupItemKeys = groupItemKeys,
-        enabled = groupItemKeys.size > 1,
-        reorderState = reorderState,
-        onCommit = onCommit,
-        onAccessibilityStep = onAccessibilityStep,
-        modifier = modifier,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(tileShape)
-                    .background(colors.subtle)
-                    .border(0.5.dp, colors.line, tileShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                HostSystemIcon(
-                    system = hostState.platform,
-                    size = 17.dp,
-                    tint = colors.ink,
-                    modifier = Modifier.alpha(if (offline) 0.55f else 1f),
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = hostState.name,
-                    style = KettuType.rowTitle.copy(fontWeight = FontWeight.Medium),
-                    color = colors.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    ComputerDot(hostState = hostState, size = 6.dp)
-                    Text(
-                        text = "${KettuStrings.tf("^[%lld project](inflect: true)", projectCount)} · ${hostState.compactHeaderConnection(regionSnapshot, relayMain, nowMs)}",
-                        style = KettuType.facts.copy(fontSize = 13.sp),
-                        color = colors.ink3,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** 平铺模式进入 `Edit order` 时的跨机拖拽编辑行，附带轻量所属电脑标签。 */
-@Composable
-internal fun HomeProjectFlatEditRow(
-    item: HomeProject,
-    itemKey: String,
-    groupKey: String,
-    groupItemKeys: List<String>,
-    nowMs: Long,
-    reorderState: VerticalDragReorderState,
-    onCommit: (fromIndex: Int, toIndex: Int, initial: List<String>, final: List<String>) -> Unit,
-    modifier: Modifier = Modifier,
-    onAccessibilityStep: ((delta: Int) -> Unit)? = null,
-) {
-    val colors = Palette.colors
-    val offline = item.hostState.effectiveLinkVisual(nowMs) == HostLinkVisual.Offline
-
-    DraggableOrderRowContainer(
-        itemKey = itemKey,
-        groupKey = groupKey,
-        groupItemKeys = groupItemKeys,
-        enabled = groupItemKeys.size > 1,
-        reorderState = reorderState,
-        onCommit = onCommit,
-        onAccessibilityStep = onAccessibilityStep,
-        modifier = modifier,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .alpha(if (offline) 0.45f else 1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            ProjectTile(project = item.project, size = 36.dp)
-            Text(
-                text = item.displayName,
-                style = KettuType.rowTitle.copy(fontWeight = FontWeight.Medium),
-                color = colors.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Row(
-                modifier = Modifier.widthIn(max = 110.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.5.dp),
-            ) {
-                HostSystemIcon(
-                    system = item.hostState.platform,
-                    size = 10.5.dp,
-                    tint = colors.ink3,
-                )
-                Text(
-                    text = item.hostState.name,
-                    style = KettuType.tag.copy(fontSize = 12.sp),
-                    color = colors.ink3,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
 }

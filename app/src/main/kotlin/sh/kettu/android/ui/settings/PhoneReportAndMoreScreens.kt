@@ -30,7 +30,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -80,6 +79,7 @@ import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.LocalLanguageVersion
 import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.rememberThemeStore
 import cn.sparkon.tutti.ui.common.AlertDialog
 import cn.sparkon.tutti.ui.common.ConnectionStatusDot
 import cn.sparkon.tutti.ui.common.DotMatrix
@@ -419,8 +419,13 @@ internal fun WhatsNewSettingsSubScreen(
                 ),
                 WhatsNewHighlight(
                     icon = KettuIcon.Appearance,
-                    title = "7-step text size, 6 app icons & instant language switch",
-                    detail = "System/Light/Dark appearance previews, live 7-step text scaling, 6 launcher icons, and instant English / Simplified Chinese switching without restarting.",
+                    title = "Dynamic themes, 7-step text size, 15 app icons & instant language switch",
+                    detail = "Sync custom light/dark themes from your computer, pick Classic or Origami launcher icons, scale text across 7 steps, and switch languages without restarting.",
+                ),
+                WhatsNewHighlight(
+                    icon = KettuIcon.Server,
+                    title = "Model Providers, SSH Servers & owner-editable Remote Access",
+                    detail = "Manage custom AI model providers, inspect and trust SSH host-key fingerprints, approve encrypted Cloud Sync items, and configure remote access directly from your phone.",
                 ),
             )
         }
@@ -533,6 +538,7 @@ internal fun AboutSettingsSubScreen(
     val accountStatus by app.account.status.collectAsState()
     val updateState by app.updater.state.collectAsState()
     val availableUpdate by app.updater.availableRelease.collectAsState()
+    val themeState by rememberThemeStore().state.collectAsState()
     val colors = Palette.colors
     val clipboard = LocalClipboardManager.current
     val zh = KettuStrings.isChinese()
@@ -548,7 +554,7 @@ internal fun AboutSettingsSubScreen(
         appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
         appendLine("OS: Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         appendLine("ABI: ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}")
-        appendLine("Language: ${ui.language} | Appearance: ${ui.appearance.key}")
+        appendLine("Language: ${ui.language} | Appearance: ${ui.appearance.key} | Theme: ${themeState.activeThemeName}")
         appendLine("Local mode: ${ui.localMode} | Relay enabled: ${ui.relayEnabled}")
         appendLine("Signed in: ${accountStatus is AccountStatus.SignedIn}")
         appendLine("Paired computers: ${ui.hosts.size}" + if (hostVersions.isNotEmpty()) " (host versions: ${hostVersions.joinToString(", ")})" else "")
@@ -1316,9 +1322,8 @@ fun PhoneReportScreen(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
                                 if (drafting) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(13.dp),
-                                        strokeWidth = 1.8.dp,
+                                    DotMatrix(
+                                        size = 13.dp,
                                         color = colors.control,
                                     )
                                 } else {

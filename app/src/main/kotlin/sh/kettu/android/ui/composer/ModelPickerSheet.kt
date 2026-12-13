@@ -100,6 +100,7 @@ import kotlinx.coroutines.launch
 import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.ModelPickerProviderSelection
 import cn.sparkon.tutti.app.SessionModel
 import cn.sparkon.tutti.system.AppLockController
 import cn.sparkon.tutti.theme.AgentMark
@@ -127,6 +128,7 @@ import sh.kettu.kit.client.contextEstimates
 import sh.kettu.kit.client.modelRequestsOverview
 import sh.kettu.kit.client.refreshLimits
 import sh.kettu.kit.model.ActiveSpeed
+import sh.kettu.kit.model.AgentProviderRouting
 import sh.kettu.kit.model.AgentStatus
 import sh.kettu.kit.model.AutoCompactSettings
 import sh.kettu.kit.model.CardWindow
@@ -135,12 +137,21 @@ import sh.kettu.kit.model.ConfigValue
 import sh.kettu.kit.model.ContextBreakdown
 import sh.kettu.kit.model.ContextEstimates
 import sh.kettu.kit.model.ContextList
+import sh.kettu.kit.model.HostModelProvider
 import sh.kettu.kit.model.ModelRating
 import sh.kettu.kit.model.ModelRequestsOverview
 import sh.kettu.kit.model.OutputSpeed
 import sh.kettu.kit.model.PlanLimit
 import sh.kettu.kit.model.PlanLimitDisplayMode
 import sh.kettu.kit.model.PlanLimitLevel
+import sh.kettu.kit.model.ProviderConnectionState
+import sh.kettu.kit.model.ProviderFormat
+import sh.kettu.kit.model.ProviderModel
+import sh.kettu.kit.model.ProviderModelSource
+import sh.kettu.kit.model.ProviderProtocol
+import sh.kettu.kit.model.ProviderSwitchMode
+import sh.kettu.kit.model.SessionProviderTarget
+import sh.kettu.kit.model.SessionProviderView
 import sh.kettu.kit.model.SessionUsage
 import sh.kettu.kit.model.cardGroups
 import sh.kettu.kit.model.cardWindows
@@ -307,6 +318,32 @@ private fun FloatingComposerMenuDialog(
  * - Sublevels (`More` & `Agents`): height-locked smooth directional slide with swipe-right and
  *   system back returning cleanly to Main.
  */
+private data class GroupedPickerEntry(
+    val id: String,
+    val title: String,
+    val rawModelId: String,
+    val subtitle: String?,
+    val moreSubtitle: String?,
+    val provider: HostModelProvider?,
+    val protocol: ProviderProtocol?,
+    val providerName: String,
+    val markId: String,
+    val rating: ModelRating?,
+    val switchMode: ProviderSwitchMode,
+    val disabled: Boolean,
+    val footCaption: String,
+    val searchText: String,
+    val officialChoice: ConfigOption.Choice?,
+)
+
+private data class GroupedPickerSection(
+    val id: String,
+    val title: String,
+    val detail: String?,
+    val warn: Boolean,
+    val entries: List<GroupedPickerEntry>,
+)
+
 @Composable
 fun ModelPickerSheet(
     agentId: String,
@@ -321,6 +358,10 @@ fun ModelPickerSheet(
     footerNote: String? = null,
     activeSwitchSourceAgentId: String? = null,
     switchAgentFooterNote: String? = null,
+    activeProvider: SessionProviderView? = null,
+    baseProvider: SessionProviderView? = null,
+    hasTurns: Boolean = false,
+    onPickProvider: ((ModelPickerProviderSelection) -> Unit)? = null,
 ) {
     val colors = Palette.colors
     val haptics = rememberKettuHaptics()
@@ -339,14 +380,53 @@ fun ModelPickerSheet(
     val modelOption = remember(options) {
         options.firstOrNull { it.category == ConfigOption.Category.MODEL && !it.isBoolean }
     }
-    val effortOption = remember(options) {
+    val rawEffortOption = remember(options) {
         options.firstOrNull { it.category == ConfigOption.Category.THOUGHT_LEVEL && !it.isBoolean }
     }
-    val modelConfigSelects = remember(options) { options.modelConfigSelects() }
+    val providerCapable = remember(agentId, onPickProvider) {
+        onPickProvider != null && AgentProviderRouting.supportsModelProviders(agentId)
+    }
+    val boundProviders = remember(providerCapable, agentId, hostState.providers, hostState.agentProviders) {
+        if (!providerCapable) {
+            emptyList()
+        } else {
+            val byId = hostState.providers.associateBy { it.id }
+            val cfg = hostState.agentProviders[agentId]
+            cfg?.bindings.orEmpty().mapNotNull { binding ->
+                val prov = byId[binding.providerId] ?: return@mapNotNull null
+                val proto = AgentProviderRouting.resolveRoute(agentId, prov, binding).upstreamProtocolOrNull
+                    ?: return@mapNotNull null
+                HostModel.BoundProvider(provider = prov, protocol = proto, mainModel = binding.mainModel)
+            }
+        }
+    }
+    val effectiveBaseProvider = baseProvider ?: activeProvider
+    val useGroupedMenu = providerCapable && (boundProviders.isNotEmpty() || activeProvider != null || effectiveBaseProvider != null)
+    val activeProviderRecord = remember(activeProvider, hostState.providers) {
+        activeProvider?.let { ap -> hostState.providers.firstOrNull { it.id == ap.providerId } }
+    }
+    val activeProviderName = remember(activeProvider, activeProviderRecord) {
+        activeProvider?.let { activeProviderRecord?.name ?: it.providerId }
+    }
+    val effortOption = remember(activeProvider, activeProviderRecord, agentId, hostState.agentOptions, rawEffortOption) {
+        if (activeProvider == null) {
+            rawEffortOption
+        } else {
+            val knownLevels = hostState.agentOptions.firstOrNull { it.agentId == agentId }?.levels
+            AgentProviderRouting.resolveEffortOption(
+                agentId = agentId,
+                providerView = activeProvider,
+                providerRecord = activeProviderRecord,
+                knownLevels = knownLevels,
+                fallbackOption = rawEffortOption,
+            )
+        }
+    }
+    val modelConfigSelects = remember(options) { options.modelConfigSelects().filterNot { it.id == "codex_context_window" } }
     val switchOptions = remember(options) { options.switches() }
     val ultracodeOn = remember(switchOptions) {
         switchOptions.any {
-            it.id.contains("ultra", ignoreCase = true) && (it.value as? ConfigValue.Bool)?.value == true
+            it.id.contains("ultra", ignoreCase = true) && it.isBooleanOn
         }
     }
 
@@ -367,6 +447,283 @@ fun ModelPickerSheet(
     }
     val activeChoice = remember(allChoices, currentModelValue) {
         allChoices.firstOrNull { it.value == currentModelValue }
+    }
+
+    val activeGroupedSelectionId = remember(activeProvider, currentModelValue) {
+        if (activeProvider != null) {
+            AgentProviderRouting.encodeProviderModelChoice(activeProvider.providerId, activeProvider.model)
+        } else {
+            currentModelValue.orEmpty()
+        }
+    }
+    val currentProviderTarget = remember(effectiveBaseProvider, agentId, hostState.providers) {
+        if (effectiveBaseProvider != null) {
+            val record = hostState.providers.firstOrNull { it.id == effectiveBaseProvider.providerId }
+            SessionProviderTarget.Provider(
+                providerId = effectiveBaseProvider.providerId,
+                protocol = AgentProviderRouting.resolveProtocol(agentId, effectiveBaseProvider, record),
+                model = effectiveBaseProvider.model,
+            )
+        } else {
+            SessionProviderTarget.Official
+        }
+    }
+    val officialVendorDetail = remember(activeAgent, agentId) {
+        activeAgent?.account?.planTier?.takeIf { it.isNotBlank() }
+            ?: activeAgent?.account?.label?.takeIf { it.isNotBlank() }
+            ?: when (AgentProviderRouting.harnessId(agentId)) {
+                "codex" -> "OpenAI"
+                "claude-code" -> "Anthropic"
+                "gemini" -> "Google"
+                "deepseek" -> "DeepSeek"
+                else -> null
+            }
+    }
+    val groupedSections = remember(
+        useGroupedMenu,
+        boundProviders,
+        activeProvider,
+        activeProviderRecord,
+        allChoices,
+        agentId,
+        activeAgent,
+        hasTurns,
+        currentProviderTarget,
+        officialVendorDetail,
+        isOnline,
+        running,
+        modelOption?.idleOnly,
+    ) {
+        if (!useGroupedMenu) {
+            emptyList()
+        } else {
+            val sections = mutableListOf<GroupedPickerSection>()
+            val seenIds = HashSet<String>()
+            val officialLabel = KettuStrings.t("Official")
+
+            fun buildCustomEntry(
+                provider: HostModelProvider,
+                proto: ProviderProtocol,
+                entry: ProviderModel,
+                isUnreachable: Boolean,
+                isAuthBad: Boolean,
+                isDown: Boolean,
+            ): GroupedPickerEntry {
+                val displayName = AgentProviderRouting.displayModelName(entry.id, entry.name)
+                val ctx = entry.contextWindow?.let(ProviderFormat::contextTokens)?.takeIf { it.isNotEmpty() }
+                val idPart = if (displayName != entry.id) entry.id else null
+                val subtitle = listOfNotNull(provider.name, idPart, ctx)
+                    .joinToString(" \u00B7 ")
+                    .ifBlank { null }
+                val moreSub = listOfNotNull(idPart, ctx)
+                    .joinToString(" \u00B7 ")
+                    .ifBlank { null }
+                val synthChoice = ConfigOption.Choice(value = entry.id, name = displayName)
+                val rating = ModelRating.ofRow(synthChoice)
+                val markId = resolveModelVendorMark(synthChoice, agentId)
+                val switchMode = AgentProviderRouting.classifySwitch(
+                    agentId = agentId,
+                    hasTurns = hasTurns,
+                    current = currentProviderTarget,
+                    next = SessionProviderTarget.Provider(provider.id, proto, entry.id),
+                )
+                val infoLine = listOfNotNull(provider.name, ctx).joinToString(" \u00B7 ")
+                val caption = when {
+                    isUnreachable -> KettuStrings.tf("%@ is not running", provider.name)
+                    isAuthBad -> KettuStrings.tf("Check API key for %@", provider.name)
+                    switchMode is ProviderSwitchMode.Handoff -> KettuStrings.tf("Handoff \u00B7 %@", infoLine)
+                    switchMode == ProviderSwitchMode.SameProtocol -> KettuStrings.tf("Next turn \u00B7 %@", infoLine)
+                    else -> infoLine.ifBlank { displayName }
+                }
+                val searchText = listOfNotNull(displayName, entry.id, provider.name, ctx).joinToString(" ")
+                return GroupedPickerEntry(
+                    id = AgentProviderRouting.encodeProviderModelChoice(provider.id, entry.id),
+                    title = displayName,
+                    rawModelId = entry.id,
+                    subtitle = subtitle,
+                    moreSubtitle = moreSub,
+                    provider = provider,
+                    protocol = proto,
+                    providerName = provider.name,
+                    markId = markId,
+                    rating = rating,
+                    switchMode = switchMode,
+                    disabled = isDown || !isOnline,
+                    footCaption = caption,
+                    searchText = searchText,
+                    officialChoice = null,
+                )
+            }
+
+            for (bound in boundProviders) {
+                val provider = bound.provider
+                seenIds.add(provider.id)
+                val isUnreachable = provider.status.state == ProviderConnectionState.UNREACHABLE
+                val isAuthBad = provider.status.state == ProviderConnectionState.AUTH_ERROR
+                val isDown = isUnreachable || isAuthBad
+                val detail = when {
+                    isUnreachable -> KettuStrings.t("Not running")
+                    isAuthBad -> KettuStrings.t("Auth error")
+                    else -> ProviderFormat.balance(provider.balance)
+                }
+                val enabled = provider.models.filter { it.enabled }
+                val candidates = (if (enabled.isNotEmpty()) enabled else provider.models).toMutableList()
+                val ensureIds = listOfNotNull(
+                    activeProvider?.takeIf { it.providerId == provider.id }?.model,
+                    bound.mainModel.takeIf { candidates.isEmpty() && it.isNotBlank() },
+                )
+                for (ensureId in ensureIds) {
+                    if (candidates.none { it.id == ensureId }) {
+                        candidates.add(
+                            0,
+                            ProviderModel(
+                                id = ensureId,
+                                name = null,
+                                enabled = true,
+                                source = ProviderModelSource.CUSTOM,
+                            ),
+                        )
+                    }
+                }
+                val entries = candidates.map { entry ->
+                    buildCustomEntry(provider, bound.protocol, entry, isUnreachable, isAuthBad, isDown)
+                }
+                if (entries.isNotEmpty()) {
+                    sections.add(
+                        GroupedPickerSection(
+                            id = provider.id,
+                            title = provider.name.uppercase(Locale.ROOT),
+                            detail = detail,
+                            warn = isDown,
+                            entries = entries,
+                        ),
+                    )
+                }
+            }
+
+            if (activeProvider != null && activeProvider.providerId !in seenIds) {
+                val record = activeProviderRecord
+                val name = record?.name ?: activeProvider.providerId
+                val modelEntry = record?.models?.firstOrNull { it.id == activeProvider.model }
+                    ?: ProviderModel(
+                        id = activeProvider.model,
+                        name = null,
+                        enabled = true,
+                        source = ProviderModelSource.CUSTOM,
+                    )
+                val proto = AgentProviderRouting.resolveProtocol(agentId, activeProvider, record)
+                val fallbackProvider = record ?: HostModelProvider(
+                    id = activeProvider.providerId,
+                    name = name,
+                    models = listOf(modelEntry),
+                )
+                val isUnreachable = fallbackProvider.status.state == ProviderConnectionState.UNREACHABLE
+                val isAuthBad = fallbackProvider.status.state == ProviderConnectionState.AUTH_ERROR
+                val entry = buildCustomEntry(
+                    fallbackProvider,
+                    proto,
+                    modelEntry,
+                    isUnreachable,
+                    isAuthBad,
+                    isUnreachable || isAuthBad,
+                )
+                sections.add(
+                    0,
+                    GroupedPickerSection(
+                        id = activeProvider.providerId,
+                        title = name.uppercase(Locale.ROOT),
+                        detail = null,
+                        warn = false,
+                        entries = listOf(entry),
+                    ),
+                )
+            }
+
+            if (allChoices.isNotEmpty()) {
+                val officialMode = AgentProviderRouting.classifySwitch(
+                    agentId = agentId,
+                    hasTurns = hasTurns,
+                    current = currentProviderTarget,
+                    next = SessionProviderTarget.Official,
+                )
+                val officialLocked = !isOnline || (modelOption?.idleOnly == true && running)
+                val agentDisplayName = activeAgent?.name ?: agentId
+                val entries = allChoices.map { choice ->
+                    val (shortName, line) = splitModelChoice(choice)
+                    val targetName = officialVendorDetail ?: officialLabel
+                    val caption = when (officialMode) {
+                        is ProviderSwitchMode.Handoff -> KettuStrings.tf("Handoff \u00B7 %@", targetName)
+                        ProviderSwitchMode.SameProtocol -> KettuStrings.tf("Next turn \u00B7 %@", targetName)
+                        ProviderSwitchMode.InPlace -> line ?: choice.name
+                    }
+                    val searchText = listOfNotNull(
+                        shortName,
+                        choice.name,
+                        choice.value,
+                        choice.modelId,
+                        officialLabel,
+                        officialVendorDetail,
+                        agentDisplayName,
+                    ).joinToString(" ")
+                    GroupedPickerEntry(
+                        id = choice.value,
+                        title = shortName,
+                        rawModelId = choice.modelId ?: choice.value,
+                        subtitle = line,
+                        moreSubtitle = line,
+                        provider = null,
+                        protocol = null,
+                        providerName = officialLabel,
+                        markId = resolveModelVendorMark(choice, agentId),
+                        rating = ModelRating.ofRow(choice),
+                        switchMode = officialMode,
+                        disabled = officialLocked,
+                        footCaption = caption,
+                        searchText = searchText,
+                        officialChoice = choice,
+                    )
+                }
+                sections.add(
+                    GroupedPickerSection(
+                        id = "__official__",
+                        title = officialLabel.uppercase(Locale.ROOT),
+                        detail = officialVendorDetail,
+                        warn = false,
+                        entries = entries,
+                    ),
+                )
+            }
+
+            sections
+        }
+    }
+    val mainGroupedEntries = remember(groupedSections, activeProvider, activeGroupedSelectionId) {
+        if (groupedSections.isEmpty()) {
+            emptyList()
+        } else {
+            val sourceEntries = if (activeProvider != null) {
+                groupedSections.firstOrNull { it.id == activeProvider.providerId }?.entries
+            } else {
+                groupedSections.firstOrNull { it.id == "__official__" }?.entries?.takeIf { it.isNotEmpty() }
+            } ?: groupedSections.first().entries
+            val firstFour = sourceEntries.take(4)
+            val chosen = sourceEntries.firstOrNull { it.id == activeGroupedSelectionId }
+            if (chosen != null && firstFour.none { it.id == chosen.id }) {
+                sourceEntries.take(3) + chosen
+            } else {
+                firstFour
+            }
+        }
+    }
+    val moreGroupedTotalCount = remember(groupedSections) {
+        groupedSections.sumOf { it.entries.size }
+    }
+    val headerSubtitle = remember(activeAgent, agentId, activeProviderName) {
+        val primary = activeAgent?.name?.takeIf { it.isNotBlank() } ?: agentId.substringBefore('~')
+        val secondary = activeProviderName
+            ?: activeAgent?.account?.planTier?.takeIf { it.isNotBlank() }
+            ?: activeAgent?.account?.label?.takeIf { it.isNotBlank() }
+        listOfNotNull(primary, secondary).joinToString(" \u00B7 ")
     }
 
     fun navigateBackToMain(): Boolean {
@@ -429,17 +786,28 @@ fun ModelPickerSheet(
             ) { currentLevel ->
                 when (currentLevel) {
                     ModelPickerLevel.Main -> {
-                        val hasAnyRating = shownModels.any { ModelRating.ofRow(it) != null }
+                        val hasAnyRating = if (useGroupedMenu) {
+                            mainGroupedEntries.any { it.rating != null }
+                        } else {
+                            shownModels.any { ModelRating.ofRow(it) != null }
+                        }
                         val modelLocked = !isOnline || (modelOption?.idleOnly == true && running)
                         val effortDial = remember(effortOption) { effortOption?.let { dialStops(it) } }
                         val effortStops = effortDial?.stops.orEmpty()
-                        val hasControls = shownModels.isNotEmpty() ||
+                        val hasMainModels = if (useGroupedMenu) {
+                            mainGroupedEntries.isNotEmpty() || moreGroupedTotalCount > 0
+                        } else {
+                            shownModels.isNotEmpty()
+                        }
+                        val hasControls = hasMainModels ||
                             effortStops.isNotEmpty() ||
                             modelConfigSelects.isNotEmpty() ||
                             switchOptions.isNotEmpty() ||
                             onSwitchAgent != null
-                        val litModelValue = pressedModelValue ?: currentModelValue
+                        val litModelValue = pressedModelValue ?: if (useGroupedMenu) activeGroupedSelectionId else currentModelValue
                         val litChoice = shownModels.firstOrNull { it.value == litModelValue } ?: activeChoice
+                        val litGrouped = mainGroupedEntries.firstOrNull { it.id == litModelValue }
+                            ?: mainGroupedEntries.firstOrNull { it.id == activeGroupedSelectionId }
 
                         Column(
                             modifier = Modifier
@@ -450,6 +818,32 @@ fun ModelPickerSheet(
                                 .verticalScroll(rememberScrollState())
                                 .padding(6.dp),
                         ) {
+                            if (useGroupedMenu && headerSubtitle.isNotBlank()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                                ) {
+                                    Text(
+                                        text = KettuStrings.t("Model"),
+                                        style = KettuType.rowTitle.copy(
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = colors.ink,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = headerSubtitle,
+                                        style = KettuType.facts.copy(fontSize = 12.5.sp),
+                                        color = colors.ink3,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
                             if (!hasControls) {
                                 Column(
                                     modifier = Modifier
@@ -492,8 +886,113 @@ fun ModelPickerSheet(
                                 }
                             }
 
-                            // Model table header: Model + centered Speed / Quality / Cost aligned 1:1 over bars
-                            if (modelOption != null && shownModels.isNotEmpty()) {
+                            // Model table header and top 4 models (grouped provider mode or official-only mode)
+                            if (useGroupedMenu) {
+                                if (mainGroupedEntries.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(26.dp)
+                                            .padding(horizontal = 12.dp)
+                                            .padding(top = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = if (headerSubtitle.isBlank()) KettuStrings.t("Model") else "",
+                                            style = KettuType.tag.copy(
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                            color = colors.faint,
+                                            maxLines = 1,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (hasAnyRating) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(MODEL_BAR_GAP)) {
+                                                MetricHeaderLabel(KettuStrings.t("Speed"))
+                                                MetricHeaderLabel(KettuStrings.t("Quality"))
+                                                MetricHeaderLabel(KettuStrings.t("Cost"))
+                                            }
+                                        }
+                                    }
+
+                                    mainGroupedEntries.forEach { entry ->
+                                        val chosen = activeGroupedSelectionId == entry.id
+                                        val isLit = litModelValue == entry.id
+                                        GroupedMainModelRow(
+                                            entry = entry,
+                                            chosen = chosen,
+                                            lit = isLit,
+                                            dimmed = pressedModelValue != null && pressedModelValue != entry.id,
+                                            rated = hasAnyRating,
+                                            onPressedChange = { down ->
+                                                pressedModelValue = if (down) {
+                                                    entry.id
+                                                } else if (pressedModelValue == entry.id) {
+                                                    null
+                                                } else {
+                                                    pressedModelValue
+                                                }
+                                            },
+                                            onClick = {
+                                                if (!isOnline) {
+                                                    footHint = KettuStrings.t("Computer is offline")
+                                                } else if (entry.disabled) {
+                                                    footHint = entry.footCaption
+                                                } else {
+                                                    haptics.segmentTick()
+                                                    onPickProvider?.invoke(
+                                                        ModelPickerProviderSelection(
+                                                            provider = entry.provider,
+                                                            protocol = entry.protocol,
+                                                            modelId = entry.officialChoice?.value ?: entry.rawModelId,
+                                                            modelName = entry.title,
+                                                        ),
+                                                    )
+                                                    dismissAnimated()
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                                if (moreGroupedTotalCount > 0) {
+                                    val moreInteraction = remember { MutableInteractionSource() }
+                                    val morePressed by moreInteraction.collectIsPressedAsState()
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 40.dp)
+                                            .clip(FloatingMenuRowShape)
+                                            .background(if (morePressed) colors.selected else Color.Transparent)
+                                            .clickable(
+                                                interactionSource = moreInteraction,
+                                                indication = null,
+                                            ) {
+                                                haptics.segmentTick()
+                                                searchQuery = ""
+                                                footHint = null
+                                                pressedModelValue = null
+                                                level = ModelPickerLevel.More
+                                            }
+                                            .padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = KettuStrings.t("More models"),
+                                            style = KettuType.body.copy(fontSize = 15.sp),
+                                            color = colors.ink2,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = moreGroupedTotalCount.toString(),
+                                            style = KettuType.facts.copy(fontSize = 12.5.sp).tabular,
+                                            color = colors.faint,
+                                        )
+                                        KettuIconView(icon = KettuIcon.ChevronRight, size = 13.dp, tint = colors.faint)
+                                    }
+                                }
+                            } else if (modelOption != null && shownModels.isNotEmpty()) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -608,7 +1107,7 @@ fun ModelPickerSheet(
                                 switchOptions.isNotEmpty() ||
                                 showCodexSpeedNotice ||
                                 onSwitchAgent != null
-                            if (shownModels.isNotEmpty() && hasSettingsSection) {
+                            if (hasMainModels && hasSettingsSection) {
                                 HorizontalDivider(
                                     color = colors.lineSubtle,
                                     thickness = 0.5.dp,
@@ -762,7 +1261,7 @@ fun ModelPickerSheet(
 
                             // Boolean switches such as Fast mode / Ultracode
                             switchOptions.forEach { opt ->
-                                val checked = (opt.value as? ConfigValue.Bool)?.value == true
+                                val checked = opt.isBooleanOn
                                 val isUltra = opt.id.contains("ultra", ignoreCase = true)
                                 val locked = !isOnline || (opt.idleOnly == true && running)
                                 val icon = when {
@@ -873,10 +1372,15 @@ fun ModelPickerSheet(
                             }
 
                             // Smooth crossfading footer hint line matching iOS ModelMenu.foot
+                            val defaultFooter = if (useGroupedMenu) {
+                                litGrouped?.footCaption
+                            } else {
+                                litChoice?.let { splitModelChoice(it).second ?: it.name }
+                            }
                             val footerLine = footHint
                                 ?: if (!isOnline && hasControls) KettuStrings.t("Reconnect to switch models.") else null
                                 ?: footerNote
-                                ?: litChoice?.let { splitModelChoice(it).second ?: it.name }
+                                ?: defaultFooter
                                 ?: ""
                             if (footerLine.isNotBlank()) {
                                 ModelMenuFooterLine(text = footerLine)
@@ -885,26 +1389,6 @@ fun ModelPickerSheet(
                     }
 
                     ModelPickerLevel.More -> {
-                        val filtered = remember(allChoices, moreModels, searchQuery) {
-                            val q = searchQuery.trim()
-                            if (q.isEmpty()) moreModels
-                            else allChoices.filter {
-                                it.name.contains(q, ignoreCase = true) ||
-                                    it.value.contains(q, ignoreCase = true) ||
-                                    it.group?.contains(q, ignoreCase = true) == true ||
-                                    it.description?.contains(q, ignoreCase = true) == true
-                            }
-                        }
-                        val grouped = remember(filtered) {
-                            val map = LinkedHashMap<String, MutableList<ConfigOption.Choice>>()
-                            filtered.forEach { ch ->
-                                val key = ch.group?.takeIf { it.isNotBlank() }
-                                    ?: inferVendorGroupName(ch)
-                                map.getOrPut(key) { mutableListOf() }.add(ch)
-                            }
-                            map.entries.toList()
-                        }
-                        val moreLocked = !isOnline || (modelOption?.idleOnly == true && running)
                         val lockedHeight = with(density) {
                             maxOf(mainHeightPx.toDp(), 360.dp).coerceAtMost(maxCardHeight)
                         }
@@ -915,136 +1399,339 @@ fun ModelPickerSheet(
                             ).joinToString(" ").ifBlank { agentId.substringBefore("~") }
                         }
 
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(lockedHeight)
-                                .padding(6.dp),
-                        ) {
-                            PickerSubLevelHeader(
-                                title = KettuStrings.t("More models"),
-                                trailing = if (searchQuery.isBlank()) {
-                                    moreModels.size.toString()
+                        if (useGroupedMenu) {
+                            val trimmedQuery = searchQuery.trim()
+                            val filteredSections = remember(groupedSections, trimmedQuery) {
+                                if (trimmedQuery.isEmpty()) {
+                                    groupedSections
                                 } else {
-                                    "${filtered.size} / ${allChoices.size}"
-                                },
-                                onBack = { navigateBackToMain() },
-                            )
-                            PickerSearchField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                placeholder = KettuStrings.t("Search models"),
-                            )
-                            Spacer(Modifier.height(4.dp))
+                                    groupedSections.mapNotNull { section ->
+                                        val matches = section.entries.filter {
+                                            it.searchText.contains(trimmedQuery, ignoreCase = true)
+                                        }
+                                        if (matches.isEmpty()) null else section.copy(entries = matches)
+                                    }
+                                }
+                            }
+                            val shownCount = remember(filteredSections) {
+                                filteredSections.sumOf { it.entries.size }
+                            }
+
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .weight(1f)
-                                    .verticalScroll(rememberScrollState()),
+                                    .height(lockedHeight)
+                                    .padding(6.dp),
                             ) {
-                                if (filtered.isEmpty()) {
-                                    Text(
-                                        text = KettuStrings.t("No models match"),
-                                        style = KettuType.facts,
-                                        color = colors.ink3,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 24.dp),
-                                    )
-                                } else {
-                                    grouped.forEach { (groupName, items) ->
-                                        if (grouped.size > 1 && groupName.isNotBlank()) {
-                                            Text(
-                                                text = if (groupName == "Other") {
-                                                    KettuStrings.t("Other")
-                                                } else {
-                                                    groupName
-                                                },
-                                                style = KettuType.tag.copy(
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                ),
-                                                color = colors.faint,
-                                                modifier = Modifier.padding(
-                                                    start = 12.dp,
-                                                    end = 12.dp,
-                                                    top = 10.dp,
-                                                    bottom = 4.dp,
-                                                ),
-                                            )
-                                        }
-                                        items.forEach { choice ->
-                                            val chosen = currentModelValue == choice.value
-                                            val rowInteraction = remember { MutableInteractionSource() }
-                                            val rowPressed by rowInteraction.collectIsPressedAsState()
+                                PickerSubLevelHeader(
+                                    title = KettuStrings.t("More models"),
+                                    trailing = if (trimmedQuery.isEmpty()) {
+                                        moreGroupedTotalCount.toString()
+                                    } else {
+                                        "$shownCount / $moreGroupedTotalCount"
+                                    },
+                                    onBack = { navigateBackToMain() },
+                                )
+                                PickerSearchField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    placeholder = KettuStrings.t("Search models"),
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .verticalScroll(rememberScrollState()),
+                                ) {
+                                    if (filteredSections.isEmpty()) {
+                                        Text(
+                                            text = KettuStrings.t("No models match"),
+                                            style = KettuType.facts,
+                                            color = colors.ink3,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 24.dp),
+                                        )
+                                    } else {
+                                        filteredSections.forEach { section ->
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .heightIn(min = 42.dp)
-                                                    .alpha(if (moreLocked) 0.45f else 1f)
-                                                    .clip(FloatingMenuRowShape)
-                                                    .background(
-                                                        if (chosen || rowPressed) colors.selected else Color.Transparent,
+                                                    .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Text(
+                                                    text = section.title,
+                                                    style = KettuType.tag.copy(
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                    ),
+                                                    color = colors.faint,
+                                                    maxLines = 1,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                if (!section.detail.isNullOrBlank()) {
+                                                    Text(
+                                                        text = section.detail,
+                                                        style = KettuType.tag.copy(fontSize = 11.sp),
+                                                        color = if (section.warn) colors.warning else colors.faint,
+                                                        maxLines = 1,
                                                     )
-                                                    .clickable(
-                                                        enabled = !moreLocked,
-                                                        interactionSource = rowInteraction,
-                                                        indication = null,
-                                                    ) {
-                                                        if (modelOption != null) {
+                                                }
+                                            }
+                                            section.entries.forEach { entry ->
+                                                val chosen = activeGroupedSelectionId == entry.id
+                                                val switchBadge = if (!chosen && hasTurns) {
+                                                    when (entry.switchMode) {
+                                                        ProviderSwitchMode.SameProtocol -> KettuStrings.t("Next turn")
+                                                        is ProviderSwitchMode.Handoff -> KettuStrings.t("Handoff")
+                                                        ProviderSwitchMode.InPlace -> null
+                                                    }
+                                                } else {
+                                                    null
+                                                }
+                                                val rowInteraction = remember { MutableInteractionSource() }
+                                                val rowPressed by rowInteraction.collectIsPressedAsState()
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 42.dp)
+                                                        .alpha(if (entry.disabled) 0.45f else 1f)
+                                                        .clip(FloatingMenuRowShape)
+                                                        .background(
+                                                            if (chosen || rowPressed) colors.selected else Color.Transparent,
+                                                        )
+                                                        .clickable(
+                                                            enabled = !entry.disabled,
+                                                            interactionSource = rowInteraction,
+                                                            indication = null,
+                                                        ) {
                                                             haptics.segmentTick()
-                                                            onSetOption(modelOption.id, ConfigValue.Text(choice.value))
+                                                            onPickProvider?.invoke(
+                                                                ModelPickerProviderSelection(
+                                                                    provider = entry.provider,
+                                                                    protocol = entry.protocol,
+                                                                    modelId = entry.officialChoice?.value ?: entry.rawModelId,
+                                                                    modelName = entry.title,
+                                                                ),
+                                                            )
                                                             dismissAnimated()
                                                         }
-                                                    }
-                                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier.width(20.dp),
-                                                    contentAlignment = Alignment.Center,
+                                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                                 ) {
-                                                    AgentMark(
-                                                        agentId = resolveModelVendorMark(choice, agentId),
-                                                        size = 18.dp,
-                                                    )
-                                                }
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = choice.name,
-                                                        style = KettuType.rowTitle.copy(
-                                                            fontSize = 15.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                        ),
-                                                        color = colors.ink,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                    if (!choice.description.isNullOrBlank()) {
+                                                    Box(
+                                                        modifier = Modifier.width(20.dp),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        AgentMark(agentId = entry.markId, size = 18.dp)
+                                                    }
+                                                    Column(modifier = Modifier.weight(1f)) {
                                                         Text(
-                                                            text = choice.description!!,
-                                                            style = KettuType.facts.copy(fontSize = 12.5.sp),
-                                                            color = colors.ink3,
-                                                            maxLines = 1,
+                                                            text = entry.title,
+                                                            style = KettuType.rowTitle.copy(
+                                                                fontSize = 15.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                            ),
+                                                            color = colors.ink,
+                                                            maxLines = 2,
                                                             overflow = TextOverflow.Ellipsis,
                                                         )
+                                                        if (!entry.moreSubtitle.isNullOrBlank()) {
+                                                            Text(
+                                                                text = entry.moreSubtitle,
+                                                                style = KettuType.facts.copy(fontSize = 12.5.sp),
+                                                                color = colors.ink3,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                        }
                                                     }
-                                                }
-                                                if (chosen) {
-                                                    KettuIconView(
-                                                        icon = KettuIcon.Check,
-                                                        size = 13.dp,
-                                                        tint = colors.control,
-                                                    )
+                                                    if (switchBadge != null) {
+                                                        Text(
+                                                            text = switchBadge,
+                                                            style = KettuType.tag.copy(
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                            ),
+                                                            color = colors.ink3,
+                                                            modifier = Modifier
+                                                                .clip(CircleShape)
+                                                                .background(colors.subtle)
+                                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                        )
+                                                    }
+                                                    if (chosen) {
+                                                        KettuIconView(
+                                                            icon = KettuIcon.Check,
+                                                            size = 13.dp,
+                                                            tint = colors.control,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
+                                ModelMenuFooterLine(text = KettuStrings.tf("From %@", sourceLabel))
                             }
-                            ModelMenuFooterLine(text = KettuStrings.tf("From %@", sourceLabel))
+                        } else {
+                            val filtered = remember(allChoices, moreModels, searchQuery) {
+                                val q = searchQuery.trim()
+                                if (q.isEmpty()) moreModels
+                                else allChoices.filter {
+                                    it.name.contains(q, ignoreCase = true) ||
+                                        it.value.contains(q, ignoreCase = true) ||
+                                        it.group?.contains(q, ignoreCase = true) == true ||
+                                        it.description?.contains(q, ignoreCase = true) == true
+                                }
+                            }
+                            val grouped = remember(filtered) {
+                                val map = LinkedHashMap<String, MutableList<ConfigOption.Choice>>()
+                                filtered.forEach { ch ->
+                                    val key = ch.group?.takeIf { it.isNotBlank() }
+                                        ?: inferVendorGroupName(ch)
+                                    map.getOrPut(key) { mutableListOf() }.add(ch)
+                                }
+                                map.entries.toList()
+                            }
+                            val moreLocked = !isOnline || (modelOption?.idleOnly == true && running)
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(lockedHeight)
+                                    .padding(6.dp),
+                            ) {
+                                PickerSubLevelHeader(
+                                    title = KettuStrings.t("More models"),
+                                    trailing = if (searchQuery.isBlank()) {
+                                        moreModels.size.toString()
+                                    } else {
+                                        "${filtered.size} / ${allChoices.size}"
+                                    },
+                                    onBack = { navigateBackToMain() },
+                                )
+                                PickerSearchField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    placeholder = KettuStrings.t("Search models"),
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .verticalScroll(rememberScrollState()),
+                                ) {
+                                    if (filtered.isEmpty()) {
+                                        Text(
+                                            text = KettuStrings.t("No models match"),
+                                            style = KettuType.facts,
+                                            color = colors.ink3,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 24.dp),
+                                        )
+                                    } else {
+                                        grouped.forEach { (groupName, items) ->
+                                            if (grouped.size > 1 && groupName.isNotBlank()) {
+                                                Text(
+                                                    text = if (groupName == "Other") {
+                                                        KettuStrings.t("Other")
+                                                    } else {
+                                                        groupName
+                                                    },
+                                                    style = KettuType.tag.copy(
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                    ),
+                                                    color = colors.faint,
+                                                    modifier = Modifier.padding(
+                                                        start = 12.dp,
+                                                        end = 12.dp,
+                                                        top = 10.dp,
+                                                        bottom = 4.dp,
+                                                    ),
+                                                )
+                                            }
+                                            items.forEach { choice ->
+                                                val chosen = currentModelValue == choice.value
+                                                val rowInteraction = remember { MutableInteractionSource() }
+                                                val rowPressed by rowInteraction.collectIsPressedAsState()
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 42.dp)
+                                                        .alpha(if (moreLocked) 0.45f else 1f)
+                                                        .clip(FloatingMenuRowShape)
+                                                        .background(
+                                                            if (chosen || rowPressed) colors.selected else Color.Transparent,
+                                                        )
+                                                        .clickable(
+                                                            enabled = !moreLocked,
+                                                            interactionSource = rowInteraction,
+                                                            indication = null,
+                                                        ) {
+                                                            if (modelOption != null) {
+                                                                haptics.segmentTick()
+                                                                onSetOption(modelOption.id, ConfigValue.Text(choice.value))
+                                                                dismissAnimated()
+                                                            }
+                                                        }
+                                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier.width(20.dp),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        AgentMark(
+                                                            agentId = resolveModelVendorMark(choice, agentId),
+                                                            size = 18.dp,
+                                                        )
+                                                    }
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = choice.name,
+                                                            style = KettuType.rowTitle.copy(
+                                                                fontSize = 15.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                            ),
+                                                            color = colors.ink,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        if (!choice.description.isNullOrBlank()) {
+                                                            Text(
+                                                                text = choice.description!!,
+                                                                style = KettuType.facts.copy(fontSize = 12.5.sp),
+                                                                color = colors.ink3,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                        }
+                                                    }
+                                                    if (chosen) {
+                                                        KettuIconView(
+                                                            icon = KettuIcon.Check,
+                                                            size = 13.dp,
+                                                            tint = colors.control,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                ModelMenuFooterLine(text = KettuStrings.tf("From %@", sourceLabel))
+                            }
                         }
                     }
 
@@ -1215,6 +1902,103 @@ private fun MetricHeaderLabel(text: String) {
         textAlign = TextAlign.Center,
         modifier = Modifier.width(MODEL_BAR_WIDTH),
     )
+}
+
+@Composable
+private fun GroupedMainModelRow(
+    entry: GroupedPickerEntry,
+    chosen: Boolean,
+    lit: Boolean,
+    dimmed: Boolean,
+    rated: Boolean,
+    onPressedChange: (Boolean) -> Unit,
+    onClick: () -> Unit,
+) {
+    val colors = Palette.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    LaunchedEffect(pressed) {
+        onPressedChange(pressed)
+    }
+
+    val rowAlpha by animateFloatAsState(
+        targetValue = when {
+            entry.disabled -> 0.45f
+            dimmed -> 0.50f
+            else -> 1f
+        },
+        animationSpec = tween(180, easing = FastOutSlowInEasing),
+        label = "groupedModelRowAlpha",
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 46.dp)
+            .alpha(rowAlpha)
+            .clip(FloatingMenuRowShape)
+            .background(if (pressed) colors.selected else Color.Transparent)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier.width(20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            AgentMark(agentId = entry.markId, size = 18.dp)
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = entry.title,
+                    style = KettuType.rowTitle.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = colors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (chosen) {
+                    KettuIconView(icon = KettuIcon.Check, size = 12.dp, tint = colors.control)
+                }
+            }
+            if (!entry.subtitle.isNullOrBlank()) {
+                Text(
+                    text = entry.subtitle,
+                    style = KettuType.facts.copy(fontSize = 12.5.sp),
+                    color = colors.ink3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (entry.rating != null) {
+            ModelRatingBars(rating = entry.rating, lit = lit)
+        } else if (rated && entry.provider == null) {
+            Text(
+                text = KettuStrings.t("Varies"),
+                style = KettuType.facts.copy(fontSize = 12.5.sp),
+                color = colors.faint,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(MODEL_BAR_WIDTH * 3 + MODEL_BAR_GAP * 2),
+            )
+        }
+    }
 }
 
 @Composable
@@ -1825,6 +2609,45 @@ fun SessionInfoSheet(
                     }
                 }
 
+                view?.config?.firstOrNull { it.id == "codex_context_window" }?.let { option ->
+                    var expanded by remember(sessionModel) { mutableStateOf(false) }
+                    var confirm by remember(sessionModel) { mutableStateOf<String?>(null) }
+                    val queued = (option.pending?.get("value") as? kotlinx.serialization.json.JsonPrimitive)?.content
+                    val selected = queued ?: (option.value as? ConfigValue.Text)?.value
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(KettuStrings.t("Context window"), modifier = Modifier.weight(1f), style = KettuType.section, color = colors.ink)
+                        Box {
+                            androidx.compose.material3.TextButton(onClick = { expanded = true }) {
+                                val caption = option.choices?.find { it.value == selected }?.name ?: option.valueName
+                                Text((if (queued != null) KettuStrings.t("Next turn") + " · " else "") + caption + " ▾")
+                            }
+                            androidx.compose.material3.DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                option.choices.orEmpty().forEach { choice ->
+                                    androidx.compose.material3.DropdownMenuItem(text = { Text(choice.name) }, onClick = {
+                                        expanded = false
+                                        val cap = choice.value.toLongOrNull()
+                                        if (choice.value != selected) {
+                                            if ((usage?.used ?: 0) > 0 && (cap == null || usage!!.used >= cap * 0.85)) {
+                                                confirm = choice.value
+                                            } else sessionModel.setConfigOption(option.id, ConfigValue.Text(choice.value))
+                                        }
+                                    })
+                                }
+                            }
+                        }
+                    }
+                    confirm?.let { target ->
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { confirm = null },
+                            text = { Text(KettuStrings.t("Changing the window may compact earlier messages. Continue?")) },
+                            confirmButton = { androidx.compose.material3.TextButton(onClick = {
+                                confirm = null
+                                sessionModel.setConfigOption(option.id, ConfigValue.Text(target))
+                            }) { Text(KettuStrings.t("Continue")) } },
+                            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirm = null }) { Text(KettuStrings.t("Cancel")) } },
+                        )
+                    }
+                }
                 // 1. Context 分区
                 if (usage != null && usage.size > 0) {
                     val fraction = usage.share.toFloat()
@@ -2075,7 +2898,7 @@ fun SessionInfoSheet(
                 // 4. This session 会话 Token 汇总与元信息
                 if (usage?.tokens != null) {
                     val t = usage.tokens!!
-                    val totalIn = t.input + (t.cacheRead ?: 0) + (t.cacheWrite ?: 0)
+                    val totalIn = t.input + (t.cacheRead ?: 0L) + (t.cacheWrite ?: 0L)
                     val costLabel = when {
                         usage.cost != null && agent?.account?.planTier == null ->
                             String.format(Locale.US, "$%.3f", usage.cost!!.amount)
@@ -2090,7 +2913,7 @@ fun SessionInfoSheet(
                     ) {
                         val parts = buildList {
                             add(KettuStrings.tf("%@ in", formatCompactTokenCount(totalIn)))
-                            if ((t.cacheRead ?: 0) > 0) {
+                            if ((t.cacheRead ?: 0L) > 0L) {
                                 add(KettuStrings.tf("%@ cached", formatCompactTokenCount(t.cacheRead!!)))
                             }
                             add(KettuStrings.tf("%@ out", formatCompactTokenCount(t.output)))
@@ -2730,11 +3553,19 @@ internal fun permissionModeIcon(value: String, name: String): KettuIcon {
     }
 }
 
-internal fun formatCompactTokenCount(count: Int): String = when {
-    count >= 1_000_000 -> String.format(Locale.US, "%.2fM", count / 1_000_000.0)
-    count >= 10_000 -> String.format(Locale.US, "%.1fk", count / 1_000.0)
-    count >= 1_000 -> String.format(Locale.US, "%.1fk", count / 1_000.0)
-    else -> count.toString()
+internal fun formatCompactTokenCount(count: Int): String =
+    formatCompactTokenCount(count.toLong())
+
+internal fun formatCompactTokenCount(count: Long): String {
+    val sign = if (count < 0L) "-" else ""
+    val absVal = kotlin.math.abs(count.toDouble())
+    return when {
+        absVal >= 1_000_000_000_000.0 -> String.format(Locale.US, "%s%.2fT", sign, absVal / 1_000_000_000_000.0)
+        absVal >= 1_000_000_000.0 -> String.format(Locale.US, "%s%.2fB", sign, absVal / 1_000_000_000.0)
+        absVal >= 1_000_000.0 -> String.format(Locale.US, "%s%.2fM", sign, absVal / 1_000_000.0)
+        absVal >= 1_000.0 -> String.format(Locale.US, "%s%.1fk", sign, absVal / 1_000.0)
+        else -> count.toString()
+    }
 }
 
 internal fun formatCountdownMs(remainMs: Double): String {

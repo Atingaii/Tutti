@@ -4,7 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import sh.kettu.kit.model.KettuThemeVariant
 import sh.kettu.kit.model.ProjectIconColor
+import sh.kettu.kit.model.ThemeColorRGBA
 
 /**
  * Kettu 全量语义色板，浅色/深色与桌面端及 iOS 端 Palette.swift 保持 1:1 精确色值对齐。
@@ -383,6 +385,140 @@ val DarkKettuColors = KettuColors(
 )
 
 val LocalKettuColors = staticCompositionLocalOf { LightKettuColors }
+
+/** Converts a parsed CSS [ThemeColorRGBA] into a Jetpack Compose [Color]. */
+fun ThemeColorRGBA.toComposeColor(): Color = Color(
+    red = clampedR.toFloat(),
+    green = clampedG.toFloat(),
+    blue = clampedB.toFloat(),
+    alpha = clampedA.toFloat(),
+)
+
+/** Parses a resolved theme token map (`token -> CSS color`) into typed RGBA values. */
+fun parseThemeColorOverrides(raw: Map<String, String>): Map<String, ThemeColorRGBA> {
+    if (raw.isEmpty()) return emptyMap()
+    val out = LinkedHashMap<String, ThemeColorRGBA>(raw.size)
+    for ((token, css) in raw) {
+        ThemeColorRGBA.parse(css)?.let { out[token] = it }
+    }
+    return out
+}
+
+/**
+ * Applies desktop/iOS CSS theme token overrides onto this [KettuColors] palette.
+ * Returns `this` unchanged when [overrides] is empty so built-in Kettu light/dark defaults
+ * (including Kettu blue `#3C85E9` / `#4D8DFF` switches) stay exact.
+ */
+fun KettuColors.withThemeOverrides(overrides: Map<String, ThemeColorRGBA>): KettuColors {
+    if (overrides.isEmpty()) return this
+
+    fun pick(vararg keys: String): Color? {
+        for (key in keys) {
+            val hit = overrides[key]
+            if (hit != null) return hit.toComposeColor()
+        }
+        return null
+    }
+
+    fun pickTinted(lightAlpha: Float, darkAlpha: Float, vararg keys: String): Color? {
+        for (key in keys) {
+            val hit = overrides[key]
+            if (hit != null) {
+                val alpha = if (isDark) darkAlpha else lightAlpha
+                return Color(
+                    red = hit.clampedR.toFloat(),
+                    green = hit.clampedG.toFloat(),
+                    blue = hit.clampedB.toFloat(),
+                    alpha = alpha,
+                )
+            }
+        }
+        return null
+    }
+
+    return copy(
+        // Grounds
+        app = pick("bg-app") ?: app,
+        desk = pick("bg-sidebar", "bg-subtle") ?: desk,
+        card = pick("bg-surface") ?: card,
+        subtle = pick("bg-subtle") ?: subtle,
+        raised = pick("bg-raised", "bg-surface") ?: raised,
+        hover = pick("bg-hover") ?: hover,
+        selected = pick("bg-selected") ?: selected,
+        codeBlock = pick("bg-code-block") ?: codeBlock,
+        planPaper = pick("bg-surface") ?: planPaper,
+        tray = pick("bg-sidebar", "bg-subtle") ?: tray,
+        composerCard = pick("bg-surface") ?: composerCard,
+        scrim = pick("scrim") ?: scrim,
+        // Text & lines
+        ink = pick("text-primary") ?: ink,
+        ink2 = pick("text-secondary") ?: ink2,
+        ink3 = pick("text-tertiary") ?: ink3,
+        faint = pick("text-placeholder") ?: faint,
+        disabled = pick("text-disabled") ?: disabled,
+        iconInk = pick("icon-default") ?: iconInk,
+        prose = pick("text-primary") ?: prose,
+        threadInk = pick("text-primary") ?: threadInk,
+        threadText = pick("text-secondary") ?: threadText,
+        threadMuted = pick("text-tertiary") ?: threadMuted,
+        threadFaint = pick("text-placeholder") ?: threadFaint,
+        line = pick("border-default") ?: line,
+        lineSubtle = pick("border-subtle") ?: lineSubtle,
+        lineStrong = pick("border-strong") ?: lineStrong,
+        selection = pick("selection") ?: selection,
+        searchMark = pick("mark") ?: searchMark,
+        // Ink fill & toast
+        inkFill = pick("text-primary") ?: inkFill,
+        onFill = pick("primary-foreground", "bg-surface") ?: onFill,
+        toast = pick("toast") ?: toast,
+        toastInk = pick("toast-foreground") ?: toastInk,
+        // Controls
+        control = pick("control-on", "attention") ?: control,
+        controlTint = pickTinted(0.10f, 0.16f, "control-on", "attention") ?: controlTint,
+        primaryBg = pickTinted(0.12f, 0.20f, "control-on", "attention") ?: primaryBg,
+        primaryInk = pick("control-on", "attention") ?: primaryInk,
+        switchOn = pick("switch-on", "control-on", "attention") ?: switchOn,
+        track = pick("track", "border-default") ?: track,
+        // Attention (`fox` remains fixed brand color, matching iOS Palette.swift)
+        att = pick("attention") ?: att,
+        attDot = pick("attention-dot", "attention") ?: attDot,
+        attTint = pickTinted(0.10f, 0.16f, "attention") ?: attTint,
+        attRing = pickTinted(0.30f, 0.34f, "attention-dot", "attention") ?: attRing,
+        // States
+        success = pick("success") ?: success,
+        ok = pick("success") ?: ok,
+        successTint = pick("success-tint") ?: successTint,
+        successEdge = pickTinted(0.22f, 0.26f, "success") ?: successEdge,
+        online = pick("success") ?: online,
+        warning = pick("warning") ?: warning,
+        warningTint = pick("warning-tint") ?: warningTint,
+        danger = pick("danger") ?: danger,
+        dangerStrong = pick("danger") ?: dangerStrong,
+        dangerTint = pick("danger-tint") ?: dangerTint,
+        dangerBorder = pick("danger-border") ?: dangerBorder,
+        merged = pick("merged") ?: merged,
+        mergedTint = pickTinted(0.12f, 0.18f, "merged") ?: mergedTint,
+        info = pick("info") ?: info,
+        infoTint = pick("info-tint") ?: infoTint,
+        // Code & diffs
+        codeInlineBg = pick("bg-code-inline") ?: codeInlineBg,
+        codeInline = pick("code-inline") ?: codeInline,
+        added = pick("code-success", "success") ?: added,
+        removed = pick("code-danger", "danger") ?: removed,
+        diffAdd = pick("diff-add") ?: diffAdd,
+        diffDel = pick("diff-del") ?: diffDel,
+        diffAddWord = pick("diff-add-word") ?: diffAddWord,
+        diffDelWord = pick("diff-del-word") ?: diffDelWord,
+        // Usage limits
+        limitOk = pick("limit-ok") ?: limitOk,
+        limitWarn = pick("limit-warn") ?: limitWarn,
+        limitBad = pick("limit-bad") ?: limitBad,
+    )
+}
+
+/** Resolves a [KettuThemeVariant] (including fallback inheritance) onto this [KettuColors]. */
+fun KettuColors.withThemeVariant(variant: KettuThemeVariant): KettuColors =
+    withThemeOverrides(parseThemeColorOverrides(variant.resolvedColors()))
 
 /** 便捷访问当前主题语义色板。 */
 object Palette {

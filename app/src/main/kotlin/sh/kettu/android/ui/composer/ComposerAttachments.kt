@@ -31,7 +31,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -66,6 +65,7 @@ import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.session.computeInSampleSize
 import cn.sparkon.tutti.ui.session.decodeImageDataUrl
 import cn.sparkon.tutti.ui.session.isImageAttachment
@@ -1144,10 +1144,10 @@ private fun UploadingAttachmentCard(count: Int) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
-                strokeWidth = 2.dp,
-                color = colors.control,
+            DotMatrix(
+                size = 14.dp,
+                color = colors.fox,
+                animated = true,
             )
             Text(
                 text = label,

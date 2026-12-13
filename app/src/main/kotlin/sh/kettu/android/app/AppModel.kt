@@ -36,7 +36,9 @@ import cn.sparkon.tutti.BuildConfig
 import cn.sparkon.tutti.system.AndroidSecureStore
 import cn.sparkon.tutti.system.AppIconSwitcher
 import cn.sparkon.tutti.system.AppLockController
+import cn.sparkon.tutti.system.AppShortcutsController
 import cn.sparkon.tutti.system.AppUpdateController
+import cn.sparkon.tutti.system.CachedPendingApproval
 import cn.sparkon.tutti.system.CrashReports
 import cn.sparkon.tutti.system.KettuAppIcon
 import cn.sparkon.tutti.system.KettuKeepAliveService
@@ -49,13 +51,17 @@ import cn.sparkon.tutti.system.LiveUpdateReducer
 import cn.sparkon.tutti.system.LiveUpdateState
 import cn.sparkon.tutti.system.LiveUpdatesController
 import cn.sparkon.tutti.system.NotificationActionReceiver
+import cn.sparkon.tutti.system.NotificationReplySupport
+import cn.sparkon.tutti.system.PendingWidgetApprovalCache
 import cn.sparkon.tutti.theme.AppearanceMode
 import cn.sparkon.tutti.theme.TextSizeStep
+import cn.sparkon.tutti.theme.ThemeStore
 import cn.sparkon.tutti.ui.common.KettuToast
 import cn.sparkon.tutti.ui.common.SiteIconRegistry
 import cn.sparkon.tutti.ui.files.FilePreviewKind
 import cn.sparkon.tutti.ui.files.FilePreviewPreferencesBackend
 import cn.sparkon.tutti.ui.files.FilePreviewPreferencesStore
+import cn.sparkon.tutti.ui.requests.requestHeadline
 import cn.sparkon.tutti.widget.WidgetPlanAccount
 import cn.sparkon.tutti.widget.WidgetPlanSnapshot
 import cn.sparkon.tutti.widget.WidgetSessionItem
@@ -87,6 +93,8 @@ import sh.kettu.kit.model.ExternalNavTab
 import sh.kettu.kit.model.ExternalNavigationAction
 import sh.kettu.kit.model.ExternalNavigationPlanner
 import sh.kettu.kit.model.ExternalSessionContext
+import sh.kettu.kit.model.ExternalShortcutDestination
+import sh.kettu.kit.model.ExternalShortcutPlan
 import sh.kettu.kit.model.HomeDisplayStorageKeys
 import sh.kettu.kit.model.HomeProjectLayout
 import sh.kettu.kit.model.HomeProjectSort
@@ -94,7 +102,9 @@ import sh.kettu.kit.model.HomeProjectStyle
 import sh.kettu.kit.model.HomeSequenceOrder
 import sh.kettu.kit.model.homeProjectFoldKey
 import sh.kettu.kit.model.HostAdminEvent
+import sh.kettu.kit.model.HostThemes
 import sh.kettu.kit.model.KettuLink
+import sh.kettu.kit.model.PermissionKind
 import sh.kettu.kit.model.PermissionRisk
 import sh.kettu.kit.model.PlanLimit
 import sh.kettu.kit.model.PlanLimitDisplayMode
@@ -290,6 +300,7 @@ class AppModel(val context: Context) {
         )
     }
     val lock = AppLockController(context)
+    val themeStore = ThemeStore.getInstance(context)
     val notifications = KettuNotificationManager(context)
     val liveUpdates = LiveUpdatesController(
         context = context,
@@ -377,7 +388,7 @@ class AppModel(val context: Context) {
     private val hostModels = LinkedHashMap<String, HostModel>()
     /** 正在扫码/粘贴配对且准备由 hostModels 直接接管的通道，避免保存 KnownHost 后触发双连接竞态。 */
     private val pendingAdoptedChannels = java.util.concurrent.ConcurrentHashMap<String, RemoteChannel>()
-    private var demoHostId: String? = null
+    private val demoHostIds = LinkedHashSet<String>()
     private var demoChannel: FixtureChannel? = null
     /** 应用当前是否处于后台，用于控制按需后台长连接保活服务启停。 */
     private var inBackground: Boolean = false
@@ -477,6 +488,9 @@ class AppModel(val context: Context) {
         NotificationActionReceiver.onQuickAnswer = { hostId, sessionId, requestId, optionId, allow ->
             hostModels[hostId]?.answerFromNotification(sessionId, requestId, optionId, allow)
         }
+        NotificationActionReceiver.onQuestionAnswer = { hostId, sessionId, requestId, answer ->
+            hostModels[hostId]?.answerQuestionFromNotification(sessionId, requestId, answer)
+        }
     }
 
     private fun wireLiveUpdatesHooks() {
@@ -530,15 +544,24 @@ class AppModel(val context: Context) {
                 return@launch
             }
             val hostName = host.state.value.name
+            val agentName = summary?.let { host.state.value.agentName(it.agentId) }
             if (attention.kind == HostAttention.Kind.PERMISSION) {
-                val cachedDestructiveReq = requests.state.value
+                val waitingReqs = requests.state.value
                     .waitingRequestsFor(host.id, attention.sessionId, host.answers.of(attention.sessionId))
+                val cachedDestructiveReq = waitingReqs
                     .filterIsInstance<ThreadRequest.Permission>()
                     .firstOrNull { resolvePermissionRisk(it.permission, it.tool.toolKind) == PermissionRisk.DESTRUCTIVE }
+                val cachedQuestionReq = waitingReqs
+                    .filterIsInstance<ThreadRequest.Questions>()
+                    .firstOrNull()
+                val questionSpec = cachedQuestionReq?.let {
+                    NotificationReplySupport.fromPendingQuestions(it.permission.requestId, it.questions)
+                }
                 val isDestructive = attention.isDestructive || cachedDestructiveReq != null
                 val denyRequestId = attention.denyRequestId
                     ?: attention.allowOnce?.requestId
                     ?: cachedDestructiveReq?.permission?.requestId
+                    ?: cachedQuestionReq?.permission?.requestId
                 val effectiveAllowOnce = if (isDestructive) null else attention.allowOnce
                 val approvalKey = "${host.id}:${attention.sessionId}"
                 val cleanBody = attention.body.trim().takeIf { it.isNotEmpty() }
@@ -562,6 +585,8 @@ class AppModel(val context: Context) {
                     requireBiometricForAllow = lock.confirmApprovals.value,
                     isDestructive = isDestructive,
                     denyRequestId = denyRequestId,
+                    agentName = agentName,
+                    questionSpec = questionSpec,
                 )
             } else {
                 notifications.showSessionNotification(
@@ -572,6 +597,7 @@ class AppModel(val context: Context) {
                     body = attention.body,
                     kind = attention.kind,
                     details = choices.details,
+                    agentName = agentName,
                 )
             }
             if (summary != null) notifications.sessionChanged(host.id, summary)
@@ -664,7 +690,7 @@ class AppModel(val context: Context) {
         val desiredIds = groups.current.map { it.id }.toSet()
 
         // Stop host channels that are no longer visible under the active account.
-        val toRemove = hostModels.keys.filter { it !in desiredIds && it != demoHostId }
+        val toRemove = hostModels.keys.filter { it !in desiredIds && it !in demoHostIds }
         for (id in toRemove) {
             pairingRequests.onHostDropped(id)
             clearLiveUpdateStateForHost(id)
@@ -800,11 +826,12 @@ class AppModel(val context: Context) {
         }
     }
 
-    /** Loads an offline demo host in debug/benchmark builds without touching real paired hosts. */
+    /** Loads offline demo host(s) in debug/benchmark builds without touching real paired hosts. */
     fun loadDemoHostIfEmpty(bench: Boolean = false) {
         if (hostModels.isNotEmpty()) return
+        val nowMs = System.currentTimeMillis().toDouble()
         val demoChannel = FixtureChannel.demo(
-            nowMs = System.currentTimeMillis().toDouble(),
+            nowMs = nowMs,
             bench = bench,
             includeInboxSamples = !bench,
         )
@@ -818,8 +845,24 @@ class AppModel(val context: Context) {
             deviceName = Build.MODEL ?: "Pixel 8",
         )
         val model = HostModel(demoKnown, demoChannel, null, this, drafts = drafts)
-        demoHostId = model.id
+        demoHostIds += model.id
         hostModels[model.id] = model
+
+        if (!bench) {
+            val linuxChannel = FixtureChannel.demoLinux(nowMs = nowMs)
+            val linuxKnown = KnownHost(
+                name = "Ubuntu Workstation",
+                publicKey = ByteArray(32) { (it + 33).toByte() },
+                addresses = listOf(DirectAddress("192.168.1.88", 42420)),
+                platform = "linux",
+                version = "0.1.22",
+                deviceName = Build.MODEL ?: "Pixel 8",
+            )
+            val linuxModel = HostModel(linuxKnown, linuxChannel, null, this, drafts = drafts)
+            demoHostIds += linuxModel.id
+            hostModels[linuxModel.id] = linuxModel
+        }
+
         _state.update {
             it.copy(
                 phase = AppPhase.Main,
@@ -1465,6 +1508,25 @@ class AppModel(val context: Context) {
         pairingRequests.onHostConnected(HostModelPairingHandle(host))
     }
 
+    /** Refreshes device-cached themes from the active/newly connected host. */
+    fun onHostConnectedForThemes(host: HostModel) {
+        scope.launch {
+            val target = themeStore.targetHost(this@AppModel) ?: host
+            if (target.id == host.id || themeStore.state.value.sourceHostId == null) {
+                themeStore.refresh(target)
+            }
+        }
+    }
+
+    /** Applies live `themes.changed` push updates from a connected computer. */
+    fun onHostThemesChanged(host: HostModel, themes: HostThemes) {
+        themeStore.applyHostThemesSnapshot(
+            themes = themes,
+            hostId = host.id,
+            hostName = host.state.value.name,
+        )
+    }
+
     /** Clears pending discovery requests when a host disconnects or is removed. */
     fun onHostDisconnectedForPairing(hostId: String) {
         pairingRequests.onHostDropped(hostId)
@@ -1508,9 +1570,80 @@ class AppModel(val context: Context) {
     }
 
     /**
+     * Resolves an App Shortcut or widget quick-entry URI/ID via [ExternalNavigationPlanner.planShortcutUri]
+     * and dispatches its navigation command. Returns `true` when matched.
+     */
+    fun handleShortcutUri(raw: String?): Boolean {
+        val plan = ExternalNavigationPlanner.planShortcutUri(raw, _state.value.hostFilter) ?: return false
+        applyExternalShortcutPlan(plan)
+        return true
+    }
+
+    /** Dispatches a structured [ExternalShortcutDestination] via [ExternalNavigationPlanner.planShortcut]. */
+    fun openExternalShortcut(destination: ExternalShortcutDestination) {
+        val plan = ExternalNavigationPlanner.planShortcut(destination, _state.value.hostFilter)
+        applyExternalShortcutPlan(plan)
+    }
+
+    private fun applyExternalShortcutPlan(plan: ExternalShortcutPlan) {
+        when (val dest = plan.destination) {
+            is ExternalShortcutDestination.Usage -> {
+                openExternalUsage(dest.hostId)
+            }
+            ExternalShortcutDestination.ScanPairingCode -> {
+                if (_state.value.phase == AppPhase.Welcome) {
+                    _state.update { it.copy(openedPairingLink = OpenedPairingLink(null)) }
+                } else {
+                    _externalNavQueue.value = ExternalNavCommand(
+                        section = plan.tab.toAppSection(),
+                        stack = listOf(AppRoute.Pairing()),
+                    )
+                }
+            }
+            is ExternalShortcutDestination.NewSession -> {
+                if (_state.value.phase == AppPhase.Welcome && hostModels.isNotEmpty()) {
+                    finishWelcome()
+                }
+                val preferredHost = dest.hostId?.takeIf { it.isNotBlank() } ?: _state.value.hostFilter
+                _externalNavQueue.value = ExternalNavCommand(
+                    section = plan.tab.toAppSection(),
+                    stack = listOf(AppRoute.NewSession(NewSessionTarget(hostId = preferredHost))),
+                )
+            }
+            ExternalShortcutDestination.Requests -> {
+                if (_state.value.phase == AppPhase.Welcome && hostModels.isNotEmpty()) {
+                    finishWelcome()
+                }
+                _externalNavQueue.value = ExternalNavCommand(
+                    section = plan.tab.toAppSection(),
+                    stack = listOf(AppRoute.Overview),
+                )
+            }
+            is ExternalShortcutDestination.Search -> {
+                if (_state.value.phase == AppPhase.Welcome && hostModels.isNotEmpty()) {
+                    finishWelcome()
+                }
+                _externalNavQueue.value = ExternalNavCommand(
+                    section = plan.tab.toAppSection(),
+                    stack = listOf(AppRoute.Search),
+                )
+            }
+            ExternalShortcutDestination.Home -> {
+                if (_state.value.phase == AppPhase.Welcome && hostModels.isNotEmpty()) {
+                    finishWelcome()
+                }
+                _externalNavQueue.value = ExternalNavCommand(
+                    section = AppSection.Sessions,
+                    stack = emptyList(),
+                )
+            }
+        }
+    }
+
+    /**
      * Handles incoming external deep links and in-app `kettu://` links (OAuth callbacks,
-     * `https://app.kettu.sh/pair#...` pairing links, `kettu://artifact/<id>[/<place>]`, and
-     * `kettu://session/...`).
+     * `https://app.kettu.sh/pair#...` pairing links, `kettu://artifact/<id>[/<place>]`,
+     * App Shortcut URIs, and `kettu://session/...`).
      */
     fun handleIncomingUri(uri: Uri, preferredHostId: String? = null) {
         val str = uri.toString()
@@ -1525,6 +1658,7 @@ class AppModel(val context: Context) {
             }
         }
         if (scheme == "kettu") {
+            if (handleShortcutUri(str)) return
             handleKettuDeepLink(str, preferredHostId)
             return
         }
@@ -2189,10 +2323,58 @@ class AppModel(val context: Context) {
                 .filter { it.running && !it.needsYou && it.archivedAt == null }
                 .map { h to it }
         }
+        val requireBiometricForAllow = lock.confirmApprovals.value
         val sessionWidgetItems = (waitingSessions + runningSessions)
             .distinctBy { "${it.first.id}:${it.second.id}" }
             .map { (h, s) ->
                 val planSummary = s.plan
+                val key = "${h.id}:${s.id}"
+                val livePending = livePendingApprovalsByKey[key]
+                val cachedPending = PendingWidgetApprovalCache.get(h.id, s.id)
+                val waitingReqs = if (s.permissionCount > 0) {
+                    requests.state.value.waitingRequestsFor(h.id, s.id, h.answers.of(s.id))
+                } else {
+                    emptyList()
+                }
+                val firstPerm = waitingReqs.filterIsInstance<ThreadRequest.Permission>().firstOrNull()
+                val destructiveFromReq = firstPerm != null &&
+                    resolvePermissionRisk(firstPerm.permission, firstPerm.tool.toolKind) == PermissionRisk.DESTRUCTIVE
+                val isDestructive = livePending?.isDestructive == true ||
+                    cachedPending?.isDestructive == true ||
+                    destructiveFromReq
+                val reqId = livePending?.denyRequestId
+                    ?: livePending?.allowOnce?.requestId
+                    ?: firstPerm?.permission?.requestId
+                    ?: cachedPending?.requestId
+                val allowOptId = if (isDestructive) {
+                    null
+                } else {
+                    livePending?.allowOnce?.optionId
+                        ?: firstPerm?.permission?.options
+                            ?.firstOrNull { it.kind == PermissionKind.ALLOW_ONCE }
+                            ?.id
+                        ?: cachedPending?.allowOptionId
+                }
+                val summaryText = livePending?.summary?.takeIf { it.isNotBlank() }
+                    ?: firstPerm?.let { requestHeadline(it) }?.takeIf { it.isNotBlank() }
+                    ?: waitingReqs.firstOrNull()?.let { requestHeadline(it) }?.takeIf { it.isNotBlank() }
+                    ?: cachedPending?.summary?.takeIf { it.isNotBlank() }
+                    ?: s.description.orEmpty()
+                if (s.permissionCount > 0 && !reqId.isNullOrBlank()) {
+                    PendingWidgetApprovalCache.put(
+                        CachedPendingApproval(
+                            hostId = h.id,
+                            sessionId = s.id,
+                            requestId = reqId,
+                            allowOptionId = allowOptId,
+                            summary = summaryText,
+                            isDestructive = isDestructive,
+                            requireBiometricForAllow = requireBiometricForAllow,
+                        ),
+                    )
+                } else if (s.permissionCount == 0) {
+                    PendingWidgetApprovalCache.remove(h.id, s.id)
+                }
                 WidgetSessionItem(
                     title = s.title.orEmpty().ifBlank { KettuStrings.t("Untitled session") },
                     hostName = h.state.value.name,
@@ -2204,6 +2386,11 @@ class AppModel(val context: Context) {
                     agentId = s.agentId,
                     planDone = planSummary?.done ?: 0,
                     planTotal = planSummary?.total ?: 0,
+                    summary = summaryText,
+                    requestId = reqId,
+                    allowOptionId = allowOptId,
+                    isDestructive = isDestructive,
+                    requireBiometricForAllow = requireBiometricForAllow,
                 )
             }
         val taskWidgetItems = (waitingTasks + runningTasks)
@@ -2260,13 +2447,38 @@ class AppModel(val context: Context) {
                 )
             }
         val planDisplayMode = _state.value.planLimitDisplayMode.rawValue
+        val hasPairedHosts = allHosts.isNotEmpty()
+        val startOfTodayMs = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val finishedToday = allHosts.sumOf { h ->
+            val hs = h.state.value
+            hs.sessions.count { s ->
+                s.prepared == null &&
+                    !hs.isSessionArchived(s.id) &&
+                    !s.status.isRunning &&
+                    s.permissionCount == 0 &&
+                    s.updatedAt.toLong() >= startOfTodayMs
+            }
+        }
+        val combinedWaitingCount = totalWaiting + waitingTasks.size
         scope.launch(Dispatchers.IO) {
+            AppShortcutsController.sync(
+                context = context,
+                waitingCount = combinedWaitingCount,
+                hasPairedHosts = hasPairedHosts,
+            )
             WidgetSnapshotStore.saveSessions(
                 context,
                 WidgetSessionsSnapshot(
-                    waitingCount = totalWaiting + waitingTasks.size,
+                    waitingCount = combinedWaitingCount,
                     runningCount = runningSessions.size + runningTasks.size,
                     topSessions = topItems,
+                    hasPairedHosts = hasPairedHosts,
+                    finishedToday = finishedToday,
                 ),
             )
             if (planAccounts.isNotEmpty()) {

@@ -3,10 +3,15 @@ package cn.sparkon.tutti.ui.files
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.widget.MediaController
+import android.widget.VideoView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,9 +37,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,11 +57,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -59,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -67,42 +82,55 @@ import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.SessionRef
 import cn.sparkon.tutti.theme.KettuColors
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AlertDialog
 import cn.sparkon.tutti.ui.common.AllowLandscapeEffect
+import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.ImageViewerDialog
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.KettuGlassStyle
 import cn.sparkon.tutti.ui.common.KettuMarkdown
 import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
 import cn.sparkon.tutti.ui.common.LinkTapDecision
+import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import cn.sparkon.tutti.ui.common.ViewerImage
 import cn.sparkon.tutti.ui.common.createRemoteMediaViewerImage
+import cn.sparkon.tutti.ui.common.kettuGlass
 import cn.sparkon.tutti.ui.common.routeLinkTap
 import cn.sparkon.tutti.ui.common.shareImage
 import cn.sparkon.tutti.ui.hosts.shareArchiveBytes
 import cn.sparkon.tutti.ui.hosts.shareOrOpenExportedFile
 import cn.sparkon.tutti.ui.main.SecondaryTopBar
 import sh.kettu.kit.client.archiveFiles
+import sh.kettu.kit.client.createFile
+import sh.kettu.kit.client.deleteFiles
 import sh.kettu.kit.client.downloadFileToDir
 import sh.kettu.kit.client.fileDiff
 import sh.kettu.kit.client.files
 import sh.kettu.kit.client.gitChanges
 import sh.kettu.kit.client.gitStatus
+import sh.kettu.kit.client.isTrashUnavailable
 import sh.kettu.kit.client.readFile
 import sh.kettu.kit.client.readMedia
+import sh.kettu.kit.client.renameFile
 import sh.kettu.kit.client.searchFiles
+import sh.kettu.kit.core.HostRpcException
+import sh.kettu.kit.core.str
 import sh.kettu.kit.highlight.CodeHighlighter
 import sh.kettu.kit.highlight.CodeLanguage
 import sh.kettu.kit.highlight.HighlightSpan
 import sh.kettu.kit.highlight.HighlightTokenType
 import sh.kettu.kit.model.ChangeStatus
+import sh.kettu.kit.model.CodeChanges
 import sh.kettu.kit.model.DiffLine
 import sh.kettu.kit.model.FileContent
 import sh.kettu.kit.model.FileList
@@ -114,20 +142,32 @@ import sh.kettu.kit.model.MediaKind
 import sh.kettu.kit.model.MediaRead
 import sh.kettu.kit.model.PathFilter
 import sh.kettu.kit.model.TextLines
+import java.io.File
 import java.util.Locale
 
 // ============================================================================
-// 项目文件树与语法高亮文件查看器（1:1 复刻 iOS FilesPage / FilePreview）
+// Project File Browser (with CRUD) & Syntax-Highlighted File Viewer / Editor
+// (1:1 parity with hi-fi `g6-workbench` & iOS PR #222 FilesPage / FilePreview)
 // ============================================================================
 
-private enum class FileSearchMode { Path, Content }
+private enum class FilesScopeTab { Changes, All }
+
+private data class NewItemRequest(
+    val folderPath: String,
+    val isFolder: Boolean,
+)
+
+private data class PendingFileTarget(
+    val path: String,
+    val isFolder: Boolean,
+)
 
 /**
- * 项目文件面板。
- *
- * 展示可展开/折叠的项目目录树（目录优先、字母序），在文件右侧标示 Git 状态色标（M / A / ? / D），
- * 支持顶部搜索栏进行路径模糊过滤，或以 `?` 开头 / 切换「Search content」调用 `host.client.searchFiles` 检索文件内容。
+ * Project file tree panel with file/folder CRUD (`files.create`, `files.rename`, `files.delete`),
+ * `Changes (N) | All files` scope toggle, `?` full-text search grouped by file, hidden-files toggle,
+ * ZIP download, and optional session mention support (works directly from a Project without a session).
  */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun FilesPanelScreen(
     app: AppModel,
@@ -135,25 +175,40 @@ fun FilesPanelScreen(
     projectPath: String,
     onBack: () -> Unit,
     onNavigate: (AppRoute) -> Unit,
+    sessionRef: SessionRef? = null,
+    onMentionPath: ((String) -> Unit)? = null,
 ) {
     val colors = Palette.colors
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    var archivingZip by remember { mutableStateOf(false) }
 
     var fileList by remember(host.id, projectPath) { mutableStateOf<FileList?>(null) }
     var gitStatusByPath by remember(host.id, projectPath) { mutableStateOf<Map<String, ChangeStatus>>(emptyMap()) }
     var dirtyFolders by remember(host.id, projectPath) { mutableStateOf<Set<String>>(emptySet()) }
     var openFolders by remember(host.id, projectPath) { mutableStateOf<Set<String>>(emptySet()) }
+    var showHidden by remember(host.id, projectPath) { mutableStateOf(false) }
+    var scopeTab by remember(host.id, projectPath) { mutableStateOf(FilesScopeTab.All) }
     var loading by remember(host.id, projectPath) { mutableStateOf(true) }
     var loadError by remember(host.id, projectPath) { mutableStateOf<String?>(null) }
+    var archivingZip by remember { mutableStateOf(false) }
+    var moreMenuOpen by remember { mutableStateOf(false) }
 
     var query by remember { mutableStateOf("") }
-    var searchMode by remember { mutableStateOf(FileSearchMode.Path) }
     var contentMatches by remember { mutableStateOf<List<FileMatch>>(emptyList()) }
     var contentTruncated by remember { mutableStateOf(false) }
     var searchingContent by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
+
+    // CRUD modals & dialogs
+    var newItemRequest by remember { mutableStateOf<NewItemRequest?>(null) }
+    var renameTarget by remember { mutableStateOf<PendingFileTarget?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<PendingFileTarget?>(null) }
+    var permanentDeleteTarget by remember { mutableStateOf<PendingFileTarget?>(null) }
+    var crudBusy by remember { mutableStateOf(false) }
+    var editingNewFile by remember { mutableStateOf<String?>(null) }
 
     suspend fun loadFiles() {
         loading = fileList == null
@@ -182,15 +237,35 @@ fun FilesPanelScreen(
         loadFiles()
     }
 
-    // 判定当前实际搜索模式：输入以 `?` 开头强制进入全文内容检索
-    val effectiveContentMode = searchMode == FileSearchMode.Content || query.startsWith("?")
-    val effectiveContentQuery = remember(query) {
-        if (query.startsWith("?")) query.removePrefix("?").trim() else query.trim()
+    // Open newly created file directly in the monospace editor
+    val openNewFile = editingNewFile
+    if (openNewFile != null) {
+        FileEditorScreen(
+            app = app,
+            host = host,
+            projectPath = projectPath,
+            filePath = openNewFile,
+            initialText = "",
+            initialVersion = null,
+            onSaved = { _, _ ->
+                editingNewFile = null
+                scope.launch { loadFiles() }
+                onNavigate(AppRoute.FileViewer(host.id, projectPath, openNewFile, null))
+            },
+            onDismiss = {
+                editingNewFile = null
+                scope.launch { loadFiles() }
+            },
+        )
+        return
     }
 
-    // 防抖调用主机文件内容检索（files.search）
-    LaunchedEffect(effectiveContentMode, effectiveContentQuery, host.id, projectPath) {
-        if (!effectiveContentMode || effectiveContentQuery.length < 2) {
+    val isContentSearch = query.startsWith("?")
+    val contentQuery = remember(query) { query.removePrefix("?").trim() }
+    val isFiltering = query.isNotBlank()
+
+    LaunchedEffect(isContentSearch, contentQuery, host.id, projectPath) {
+        if (!isContentSearch || contentQuery.length < 2) {
             contentMatches = emptyList()
             contentTruncated = false
             searchingContent = false
@@ -199,9 +274,9 @@ fun FilesPanelScreen(
         }
         searchingContent = true
         searchError = null
-        delay(260)
+        delay(240)
         runCatching {
-            val res = host.client.searchFiles(projectPath, effectiveContentQuery)
+            val res = host.client.searchFiles(projectPath, contentQuery)
             contentMatches = res.matches
             contentTruncated = res.truncated
         }.onFailure { err ->
@@ -210,21 +285,74 @@ fun FilesPanelScreen(
         searchingContent = false
     }
 
-    val tree = remember(fileList?.paths) {
-        fileList?.let { FileTree(it.paths) }
+    val allPaths = remember(fileList?.paths, showHidden) {
+        val raw = fileList?.paths.orEmpty()
+        if (showHidden) raw else raw.filterNot(::isHiddenPath)
     }
-    val visibleRows = remember(tree, openFolders) {
-        tree?.rows(openFolders).orEmpty()
+    val changedPaths = remember(gitStatusByPath, allPaths) {
+        val changedSet = gitStatusByPath.keys
+        changedSet.sortedBy { it.lowercase(Locale.ROOT) }
     }
-    val pathMatches = remember(fileList?.paths, query, effectiveContentMode) {
-        if (effectiveContentMode || query.isBlank() || fileList == null) {
-            null
-        } else {
-            PathFilter.filter(query, fileList!!.paths, limit = 150)
-        }
+    val tree = remember(allPaths) { FileTree(allPaths) }
+    val visibleRows = remember(tree, openFolders) { tree.rows(openFolders) }
+    val pathMatches = remember(allPaths, query, isContentSearch) {
+        if (isContentSearch || query.isBlank()) null else PathFilter.filter(query, allPaths, limit = 150)
+    }
+    val groupedContentMatches = remember(contentMatches) {
+        contentMatches.groupBy { it.path }.entries.toList()
+    }
+    val projectName = remember(projectPath) {
+        host.state.value.projectName(projectPath).ifBlank { projectPath.substringAfterLast('/').ifBlank { projectPath } }
     }
 
-    val projectName = remember(projectPath) { projectPath.substringAfterLast('/').ifBlank { projectPath } }
+    fun copyAbsolutePath(relativePath: String) {
+        val full = FilePath.joinHostPath(projectPath, relativePath)
+        clipboard.setText(AnnotatedString(full))
+        app.showToast(KettuStrings.t("Path copied"))
+    }
+
+    fun mentionInConversation(relativePath: String) {
+        if (onMentionPath != null) {
+            onMentionPath(relativePath)
+            onBack()
+            return
+        }
+        val ref = sessionRef ?: return
+        val session = host.sessionModel(ref.sessionId)
+        val cur = session.state.value.draft
+        val token = "@$relativePath "
+        val next = if (cur.isEmpty() || cur.last().isWhitespace()) cur + token else "$cur $token"
+        session.updateDraft(next)
+        app.showToast(KettuStrings.t("Added to message"))
+        onBack()
+    }
+
+    fun shareItem(target: PendingFileTarget) {
+        scope.launch {
+            archivingZip = true
+            runCatching {
+                if (target.isFolder) {
+                    val zipName = "${FilePath.name(target.path)}.zip"
+                    val zip = host.client.archiveFiles(
+                        paths = listOf(target.path),
+                        projectPath = projectPath,
+                        filename = zipName,
+                    )
+                    shareArchiveBytes(context, zip.filename, zip.bytes)
+                } else {
+                    val (file, _, mime) = host.client.downloadFileToDir(
+                        cacheRoot = context.cacheDir,
+                        path = target.path,
+                        projectPath = projectPath,
+                    )
+                    shareOrOpenExportedFile(context, file, mime, preferOpen = false)
+                }
+            }.onFailure { err ->
+                app.showToast(err.message ?: KettuStrings.t("Download failed"))
+            }
+            archivingZip = false
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -237,27 +365,70 @@ fun FilesPanelScreen(
             subtitle = projectName,
             onBack = onBack,
             trailing = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (openFolders.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(colors.card)
-                                .border(0.5.dp, colors.line, CircleShape)
-                                .clickable { openFolders = emptySet() },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            KettuIconView(icon = KettuIcon.Shrink, size = 16.dp, tint = colors.ink)
-                        }
-                    }
+                Box {
                     Box(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
                             .background(colors.card)
                             .border(0.5.dp, colors.line, CircleShape)
-                            .clickable(enabled = !archivingZip) {
+                            .clickable { moreMenuOpen = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        KettuIconView(icon = KettuIcon.More, size = 18.dp, tint = colors.ink)
+                    }
+                    DropdownMenu(
+                        expanded = moreMenuOpen,
+                        onDismissRequest = { moreMenuOpen = false },
+                        modifier = Modifier.background(colors.card),
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(KettuStrings.t("New file"), style = KettuType.body, color = colors.ink) },
+                            leadingIcon = { KettuIconView(icon = KettuIcon.FileAdd, size = 17.dp, tint = colors.iconInk) },
+                            onClick = {
+                                moreMenuOpen = false
+                                newItemRequest = NewItemRequest(folderPath = "", isFolder = false)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(KettuStrings.t("New folder"), style = KettuType.body, color = colors.ink) },
+                            leadingIcon = { KettuIconView(icon = KettuIcon.FolderAdd, size = 17.dp, tint = colors.iconInk) },
+                            onClick = {
+                                moreMenuOpen = false
+                                newItemRequest = NewItemRequest(folderPath = "", isFolder = true)
+                            },
+                        )
+                        HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
+                        DropdownMenuItem(
+                            text = { Text(KettuStrings.t("Show hidden files"), style = KettuType.body, color = colors.ink) },
+                            leadingIcon = {
+                                KettuIconView(
+                                    icon = if (showHidden) KettuIcon.Check else KettuIcon.Eye,
+                                    size = 17.dp,
+                                    tint = if (showHidden) colors.control else colors.iconInk,
+                                )
+                            },
+                            onClick = {
+                                moreMenuOpen = false
+                                showHidden = !showHidden
+                            },
+                        )
+                        if (openFolders.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text(KettuStrings.t("Collapse all"), style = KettuType.body, color = colors.ink) },
+                                leadingIcon = { KettuIconView(icon = KettuIcon.Shrink, size = 17.dp, tint = colors.iconInk) },
+                                onClick = {
+                                    moreMenuOpen = false
+                                    openFolders = emptySet()
+                                },
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text(KettuStrings.t("Download as ZIP…"), style = KettuType.body, color = colors.ink) },
+                            leadingIcon = { KettuIconView(icon = KettuIcon.Archive, size = 17.dp, tint = colors.iconInk) },
+                            enabled = !archivingZip,
+                            onClick = {
+                                moreMenuOpen = false
                                 scope.launch {
                                     archivingZip = true
                                     runCatching {
@@ -273,26 +444,21 @@ fun FilesPanelScreen(
                                     archivingZip = false
                                 }
                             },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        KettuIconView(icon = KettuIcon.Archive, size = 16.dp, tint = colors.ink)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(colors.card)
-                            .border(0.5.dp, colors.line, CircleShape)
-                            .clickable { scope.launch { loadFiles() } },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        KettuIconView(icon = KettuIcon.Refresh, size = 16.dp, tint = colors.ink)
+                        )
+                        DropdownMenuItem(
+                            text = { Text(KettuStrings.t("Refresh"), style = KettuType.body, color = colors.ink) },
+                            leadingIcon = { KettuIconView(icon = KettuIcon.Refresh, size = 17.dp, tint = colors.iconInk) },
+                            onClick = {
+                                moreMenuOpen = false
+                                scope.launch { loadFiles() }
+                            },
+                        )
                     }
                 }
             },
         )
 
-        // 搜索栏与「路径 / 搜索内容」模式切换
+        // Search bar + Changes (N) / All files segmented control (collapses while filtering)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -311,19 +477,15 @@ fun FilesPanelScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 KettuIconView(
-                    icon = if (effectiveContentMode) KettuIcon.FolderSearch else KettuIcon.Search,
+                    icon = if (isContentSearch) KettuIcon.FolderSearch else KettuIcon.Search,
                     size = 16.dp,
                     tint = colors.ink3,
                 )
                 Box(modifier = Modifier.weight(1f)) {
                     if (query.isEmpty()) {
                         Text(
-                            text = if (searchMode == FileSearchMode.Content) {
-                                KettuStrings.t("Search inside files…")
-                            } else {
-                                KettuStrings.t("Filter files or prefix ? for content…")
-                            },
-                            style = KettuType.facts,
+                            text = KettuStrings.t("Filter, or ? to search in files"),
+                            style = KettuType.body,
                             color = colors.faint,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -333,62 +495,47 @@ fun FilesPanelScreen(
                         value = query,
                         onValueChange = { query = it },
                         singleLine = true,
-                        textStyle = KettuType.facts.copy(color = colors.ink),
+                        textStyle = KettuType.body.copy(color = colors.ink),
                         cursorBrush = SolidColor(colors.control),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 if (query.isNotEmpty()) {
                     KettuIconView(
-                        icon = KettuIcon.Close,
-                        size = 15.dp,
+                        icon = KettuIcon.XCircle,
+                        size = 16.dp,
                         tint = colors.ink3,
                         modifier = Modifier.clickable { query = "" },
                     )
                 }
             }
 
-            KettuSegmentedControl(
-                options = listOf(
-                    FileSearchMode.Path to KettuStrings.t("Files"),
-                    FileSearchMode.Content to KettuStrings.t("Search content"),
-                ),
-                selected = if (effectiveContentMode) FileSearchMode.Content else FileSearchMode.Path,
-                onSelect = { next ->
-                    searchMode = next
-                    if (next == FileSearchMode.Path && query.startsWith("?")) {
-                        query = query.removePrefix("?")
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (!isFiltering && changedPaths.isNotEmpty()) {
+                KettuSegmentedControl(
+                    options = listOf(
+                        FilesScopeTab.Changes to "${KettuStrings.t("Changes")} (${changedPaths.size})",
+                        FilesScopeTab.All to KettuStrings.t("All files"),
+                    ),
+                    selected = scopeTab,
+                    onSelect = { scopeTab = it },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
 
         HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
 
-        // 列表主体
         when {
-            loading && fileList == null -> {
+            loading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = colors.control)
+                    DotMatrix(size = 20.dp, color = colors.fox, animated = true)
                 }
             }
-            loadError != null && fileList == null -> {
+            loadError != null -> {
                 Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         KettuIconView(icon = KettuIcon.Alert, size = 32.dp, tint = colors.faint)
-                        SelectionContainer {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(text = KettuStrings.t("Couldn't list the files"), style = KettuType.navTitle, color = colors.ink)
-                                Text(text = loadError.orEmpty(), style = KettuType.facts, color = colors.ink3)
-                            }
-                        }
+                        Text(text = loadError.orEmpty(), style = KettuType.body, color = colors.ink3)
                         KettuButton(
                             text = KettuStrings.t("Try again"),
                             compact = true,
@@ -397,13 +544,12 @@ fun FilesPanelScreen(
                     }
                 }
             }
-            effectiveContentMode -> {
-                // 全文内容检索结果视图
+            isContentSearch -> {
                 when {
-                    effectiveContentQuery.length < 2 -> {
+                    contentQuery.length < 2 -> {
                         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                             Text(
-                                text = KettuStrings.t("Type at least 2 characters to search file contents."),
+                                text = KettuStrings.t("Type at least 2 characters after ? to search inside files"),
                                 style = KettuType.facts,
                                 color = colors.ink3,
                             )
@@ -411,131 +557,311 @@ fun FilesPanelScreen(
                     }
                     searchingContent -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = colors.control)
+                            DotMatrix(size = 20.dp, color = colors.fox, animated = true)
                         }
                     }
                     searchError != null -> {
                         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                            SelectionContainer {
-                                Text(text = searchError.orEmpty(), style = KettuType.facts, color = colors.dangerStrong)
-                            }
+                            Text(text = searchError.orEmpty(), style = KettuType.body, color = colors.dangerStrong)
                         }
                     }
                     contentMatches.isEmpty() -> {
                         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = KettuStrings.t("No matches found"),
-                                style = KettuType.body,
-                                color = colors.ink3,
-                            )
+                            Text(text = KettuStrings.t("No matches found"), style = KettuType.body, color = colors.ink3)
                         }
                     }
                     else -> {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(vertical = 8.dp),
+                            contentPadding = PaddingValues(bottom = 24.dp),
                         ) {
-                            if (contentTruncated) {
-                                item {
+                            item(key = "match_banner") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(colors.subtle)
+                                        .padding(horizontal = 16.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     Text(
-                                        text = KettuStrings.t("Showing first matches. Refine your query for more."),
+                                        text = if (contentTruncated) {
+                                            KettuStrings.tf("%lld+ matches in %lld files", contentMatches.size, groupedContentMatches.size)
+                                        } else {
+                                            KettuStrings.tf("%lld matches in %lld files", contentMatches.size, groupedContentMatches.size)
+                                        },
                                         style = KettuType.tag,
                                         color = colors.ink3,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                                     )
                                 }
                             }
-                            items(contentMatches, key = { "${it.path}:${it.line}:${it.text.hashCode()}" }) { match ->
-                                ContentMatchRow(
-                                    match = match,
-                                    query = effectiveContentQuery,
-                                    onClick = {
-                                        onNavigate(AppRoute.FileViewer(host.id, projectPath, match.path, line = match.line))
-                                    },
-                                )
+                            groupedContentMatches.forEach { (matchPath, fileMatches) ->
+                                item(key = "hdr_$matchPath") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(colors.desk)
+                                            .clickable {
+                                                onNavigate(AppRoute.FileViewer(host.id, projectPath, matchPath, fileMatches.first().line))
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        KettuIconView(icon = fileIconForPath(matchPath), size = 16.dp, tint = colors.iconInk)
+                                        Text(
+                                            text = FilePath.name(matchPath),
+                                            style = KettuType.facts.copy(fontWeight = FontWeight.SemiBold),
+                                            color = colors.ink,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val folder = FilePath.folder(matchPath)
+                                        if (folder.isNotEmpty()) {
+                                            Text(
+                                                text = folder,
+                                                style = KettuType.tag,
+                                                color = colors.ink3,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        } else {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                        KettuTag(text = fileMatches.size.toString(), color = colors.ink2, background = colors.subtle)
+                                    }
+                                }
+                                itemsIndexed(fileMatches, key = { idx, m -> "${m.path}:${m.line}:$idx" }) { _, match ->
+                                    ContentMatchLineRow(
+                                        match = match,
+                                        query = contentQuery,
+                                        onClick = {
+                                            onNavigate(AppRoute.FileViewer(host.id, projectPath, match.path, match.line))
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
             pathMatches != null -> {
-                // 路径模糊过滤结果
-                if (pathMatches.matches.isEmpty()) {
+                val hits = pathMatches.matches
+                if (hits.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                         Text(text = KettuStrings.t("No matching files"), style = KettuType.body, color = colors.ink3)
                     }
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(vertical = 6.dp),
+                        contentPadding = PaddingValues(vertical = 4.dp),
                     ) {
-                        items(pathMatches.matches, key = { it.path }) { match ->
-                            val status = gitStatusByPath[match.path]
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        onNavigate(AppRoute.FileViewer(host.id, projectPath, match.path, line = null))
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                KettuIconView(icon = fileIconForPath(match.path), size = 18.dp, tint = colors.ink2)
-                                Column(modifier = Modifier.weight(1f)) {
+                        items(hits, key = { it.path }) { hit ->
+                            var menuOpen by remember(hit.path) { mutableStateOf(false) }
+                            val target = PendingFileTarget(hit.path, isFolder = false)
+                            Box {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .combinedClickable(
+                                            onClick = { onNavigate(AppRoute.FileViewer(host.id, projectPath, hit.path, null)) },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                menuOpen = true
+                                            },
+                                        )
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    KettuIconView(icon = fileIconForPath(hit.path), size = 18.dp, tint = colors.iconInk)
                                     Text(
-                                        text = highlightPositions(match.path, match.positions, colors),
-                                        style = KettuType.code,
+                                        text = highlightPositions(hit.path, hit.positions, colors),
+                                        style = KettuType.rowTitle,
                                         color = colors.ink,
-                                        maxLines = 2,
+                                        maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
                                     )
+                                    gitStatusByPath[hit.path]?.let { GitStatusBadge(status = it) }
                                 }
-                                if (status != null) {
-                                    GitStatusBadge(status = status)
-                                }
+                                FileContextDropdown(
+                                    expanded = menuOpen,
+                                    target = target,
+                                    canMention = sessionRef != null || onMentionPath != null,
+                                    onDismiss = { menuOpen = false },
+                                    onNewFile = { newItemRequest = NewItemRequest(FilePath.folder(hit.path), false) },
+                                    onNewFolder = { newItemRequest = NewItemRequest(FilePath.folder(hit.path), true) },
+                                    onCopyPath = { copyAbsolutePath(hit.path) },
+                                    onCopyRelative = {
+                                        clipboard.setText(AnnotatedString(hit.path))
+                                        app.showToast(KettuStrings.t("Path copied"))
+                                    },
+                                    onMention = { mentionInConversation(hit.path) },
+                                    onShare = { shareItem(target) },
+                                    onRename = {
+                                        renameTarget = target
+                                        renameDraft = FilePath.name(target.path)
+                                    },
+                                    onDelete = { deleteTarget = target },
+                                )
                             }
+                            HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle, modifier = Modifier.padding(start = 44.dp))
                         }
                     }
                 }
             }
-            else -> {
-                // 默认可折叠目录树视图
-                if (visibleRows.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Text(text = KettuStrings.t("This folder is empty"), style = KettuType.body, color = colors.ink3)
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(vertical = 6.dp),
-                    ) {
-                        if (fileList?.truncated == true) {
-                            item(key = "truncated_banner") {
-                                Text(
-                                    text = KettuStrings.t("Large repository — showing indexed files."),
-                                    style = KettuType.tag,
-                                    color = colors.ink3,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            scopeTab == FilesScopeTab.Changes && changedPaths.isNotEmpty() -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                ) {
+                    items(changedPaths, key = { "chg_$it" }) { relPath ->
+                        val status = gitStatusByPath[relPath]
+                        var menuOpen by remember(relPath) { mutableStateOf(false) }
+                        val target = PendingFileTarget(relPath, isFolder = false)
+                        Box {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .combinedClickable(
+                                        onClick = { onNavigate(AppRoute.FileViewer(host.id, projectPath, relPath, null)) },
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            menuOpen = true
+                                        },
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                KettuIconView(
+                                    icon = fileIconForPath(relPath),
+                                    size = 18.dp,
+                                    tint = status?.let { gitStatusColor(it, colors) } ?: colors.iconInk,
                                 )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = FilePath.name(relPath),
+                                        style = KettuType.rowTitle,
+                                        color = if (status == ChangeStatus.DELETED) colors.ink3 else colors.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val dir = FilePath.folder(relPath)
+                                    if (dir.isNotEmpty()) {
+                                        Text(
+                                            text = dir,
+                                            style = KettuType.facts,
+                                            color = colors.ink3,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                status?.let { GitStatusBadge(status = it) }
                             }
+                            FileContextDropdown(
+                                expanded = menuOpen,
+                                target = target,
+                                canMention = sessionRef != null || onMentionPath != null,
+                                onDismiss = { menuOpen = false },
+                                onNewFile = { newItemRequest = NewItemRequest(FilePath.folder(relPath), false) },
+                                onNewFolder = { newItemRequest = NewItemRequest(FilePath.folder(relPath), true) },
+                                onCopyPath = { copyAbsolutePath(relPath) },
+                                onCopyRelative = {
+                                    clipboard.setText(AnnotatedString(relPath))
+                                    app.showToast(KettuStrings.t("Path copied"))
+                                },
+                                onMention = { mentionInConversation(relPath) },
+                                onShare = { shareItem(target) },
+                                onRename = {
+                                    renameTarget = target
+                                    renameDraft = FilePath.name(target.path)
+                                },
+                                onDelete = { deleteTarget = target },
+                            )
                         }
-                        items(visibleRows, key = { it.id }) { row ->
-                            val isOpen = row.isFolder && row.path in openFolders
-                            val status = if (!row.isFolder) gitStatusByPath[row.path] else null
-                            val folderHasChanges = row.isFolder && row.path in dirtyFolders
+                        HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle, modifier = Modifier.padding(start = 44.dp))
+                    }
+                }
+            }
+            visibleRows.isEmpty() -> {
+                Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KettuIconView(icon = KettuIcon.Folder, size = 32.dp, tint = colors.faint)
+                        Text(text = KettuStrings.t("No files in this project"), style = KettuType.body, color = colors.ink3)
+                        KettuButton(
+                            text = KettuStrings.t("New file"),
+                            icon = KettuIcon.FileAdd,
+                            compact = true,
+                            onClick = { newItemRequest = NewItemRequest("", false) },
+                        )
+                    }
+                }
+            }
+            else -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                ) {
+                    items(visibleRows, key = { it.id }) { row ->
+                        val isOpen = row.isFolder && row.path in openFolders
+                        var menuOpen by remember(row.id) { mutableStateOf(false) }
+                        val target = PendingFileTarget(row.path, row.isFolder)
+                        Box {
                             FileTreeRowItem(
                                 row = row,
                                 isOpen = isOpen,
-                                gitStatus = status,
-                                folderHasChanges = folderHasChanges,
+                                gitStatus = gitStatusByPath[row.path],
+                                folderHasChanges = row.isFolder && row.path in dirtyFolders,
                                 onClick = {
                                     if (row.isFolder) {
                                         openFolders = if (isOpen) openFolders - row.path else openFolders + row.path
                                     } else {
-                                        onNavigate(AppRoute.FileViewer(host.id, projectPath, row.path, line = null))
+                                        onNavigate(AppRoute.FileViewer(host.id, projectPath, row.path, null))
                                     }
                                 },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    menuOpen = true
+                                },
+                            )
+                            FileContextDropdown(
+                                expanded = menuOpen,
+                                target = target,
+                                canMention = sessionRef != null || onMentionPath != null,
+                                onDismiss = { menuOpen = false },
+                                onNewFile = {
+                                    val parent = if (row.isFolder) row.path else FilePath.folder(row.path)
+                                    newItemRequest = NewItemRequest(parent, false)
+                                },
+                                onNewFolder = {
+                                    val parent = if (row.isFolder) row.path else FilePath.folder(row.path)
+                                    newItemRequest = NewItemRequest(parent, true)
+                                },
+                                onCopyPath = { copyAbsolutePath(row.path) },
+                                onCopyRelative = {
+                                    clipboard.setText(AnnotatedString(row.path))
+                                    app.showToast(KettuStrings.t("Path copied"))
+                                },
+                                onMention = { mentionInConversation(row.path) },
+                                onShare = { shareItem(target) },
+                                onRename = {
+                                    renameTarget = target
+                                    renameDraft = FilePath.name(target.path)
+                                },
+                                onDelete = { deleteTarget = target },
+                            )
+                        }
+                    }
+                    if (fileList?.truncated == true) {
+                        item(key = "truncated_notice") {
+                            Text(
+                                text = KettuStrings.t("Showing first files only — use filter to find others"),
+                                style = KettuType.facts,
+                                color = colors.ink3,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             )
                         }
                     }
@@ -543,8 +869,367 @@ fun FilesPanelScreen(
             }
         }
     }
+
+    // New File / New Folder modal bottom sheet
+    val createReq = newItemRequest
+    if (createReq != null) {
+        ModalBottomSheet(
+            onDismissRequest = { if (!crudBusy) newItemRequest = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = colors.card,
+        ) {
+            NewFileItemSheet(
+                parentFolder = createReq.folderPath,
+                isFolder = createReq.isFolder,
+                existingPaths = fileList?.paths.orEmpty().toSet(),
+                busy = crudBusy,
+                onCancel = { newItemRequest = null },
+                onCreate = { fullRelPath, folder ->
+                    scope.launch {
+                        crudBusy = true
+                        runCatching {
+                            host.client.createFile(projectPath, fullRelPath, folder = folder)
+                            newItemRequest = null
+                            FilePath.foldersAbove(fullRelPath).forEach { openFolders = openFolders + it }
+                            loadFiles()
+                            if (!folder) {
+                                editingNewFile = fullRelPath
+                            } else {
+                                openFolders = openFolders + fullRelPath
+                                app.showToast(KettuStrings.t("Folder created"))
+                            }
+                        }.onFailure { err ->
+                            app.showToast(err.message ?: KettuStrings.t("Couldn't create item"))
+                        }
+                        crudBusy = false
+                    }
+                },
+            )
+        }
+    }
+
+    // Rename dialog
+    val renaming = renameTarget
+    if (renaming != null) {
+        val trimmed = renameDraft.trim()
+        val valid = trimmed.isNotEmpty() && '/' !in trimmed && '\\' !in trimmed && trimmed != FilePath.name(renaming.path)
+        AlertDialog(
+            onDismissRequest = { if (!crudBusy) renameTarget = null },
+            containerColor = colors.card,
+            title = {
+                Text(
+                    text = if (renaming.isFolder) KettuStrings.t("Rename folder") else KettuStrings.t("Rename file"),
+                    style = KettuType.navTitle,
+                    color = colors.ink,
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    singleLine = true,
+                    placeholder = { Text(FilePath.name(renaming.path)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = valid && !crudBusy,
+                    onClick = {
+                        val parent = FilePath.folder(renaming.path)
+                        val dest = if (parent.isEmpty()) trimmed else "$parent/$trimmed"
+                        scope.launch {
+                            crudBusy = true
+                            runCatching {
+                                host.client.renameFile(projectPath, renaming.path, dest)
+                                renameTarget = null
+                                loadFiles()
+                                app.showToast(KettuStrings.t("Renamed"))
+                            }.onFailure { err ->
+                                app.showToast(err.message ?: KettuStrings.t("Rename failed"))
+                            }
+                            crudBusy = false
+                        }
+                    },
+                ) {
+                    Text(KettuStrings.t("Rename"), color = if (valid) colors.control else colors.disabled)
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !crudBusy, onClick = { renameTarget = null }) {
+                    Text(KettuStrings.t("Cancel"), color = colors.ink2)
+                }
+            },
+        )
+    }
+
+    // Delete to Trash confirmation dialog
+    val deleting = deleteTarget
+    if (deleting != null) {
+        AlertDialog(
+            onDismissRequest = { if (!crudBusy) deleteTarget = null },
+            containerColor = colors.card,
+            title = {
+                Text(
+                    text = KettuStrings.tf("Delete %@?", FilePath.name(deleting.path)),
+                    style = KettuType.navTitle,
+                    color = colors.ink,
+                )
+            },
+            text = {
+                Text(
+                    text = if (deleting.isFolder) {
+                        KettuStrings.t("This folder and everything in it will be moved to the Trash on the computer.")
+                    } else {
+                        KettuStrings.t("This file will be moved to the Trash on the computer.")
+                    },
+                    style = KettuType.body,
+                    color = colors.ink2,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !crudBusy,
+                    onClick = {
+                        scope.launch {
+                            crudBusy = true
+                            try {
+                                host.client.deleteFiles(projectPath, listOf(deleting.path), permanently = false)
+                                deleteTarget = null
+                                loadFiles()
+                                app.showToast(KettuStrings.t("Moved to Trash"))
+                            } catch (e: HostRpcException) {
+                                deleteTarget = null
+                                if (e.isTrashUnavailable) {
+                                    permanentDeleteTarget = deleting
+                                } else {
+                                    app.showToast(e.message ?: KettuStrings.t("Delete failed"))
+                                }
+                            } catch (e: Throwable) {
+                                deleteTarget = null
+                                app.showToast(e.message ?: KettuStrings.t("Delete failed"))
+                            }
+                            crudBusy = false
+                        }
+                    },
+                ) {
+                    Text(KettuStrings.t("Delete"), color = colors.dangerStrong)
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !crudBusy, onClick = { deleteTarget = null }) {
+                    Text(KettuStrings.t("Cancel"), color = colors.ink2)
+                }
+            },
+        )
+    }
+
+    // Permanent delete fallback when Trash is unavailable
+    val permDeleting = permanentDeleteTarget
+    if (permDeleting != null) {
+        AlertDialog(
+            onDismissRequest = { if (!crudBusy) permanentDeleteTarget = null },
+            containerColor = colors.card,
+            title = {
+                Text(
+                    text = KettuStrings.tf("Delete %@ for good?", FilePath.name(permDeleting.path)),
+                    style = KettuType.navTitle,
+                    color = colors.ink,
+                )
+            },
+            text = {
+                Text(
+                    text = KettuStrings.t("Trash isn’t available on this volume. Deleting removes it permanently and can’t be undone."),
+                    style = KettuType.body,
+                    color = colors.ink2,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !crudBusy,
+                    onClick = {
+                        scope.launch {
+                            crudBusy = true
+                            runCatching {
+                                host.client.deleteFiles(projectPath, listOf(permDeleting.path), permanently = true)
+                                permanentDeleteTarget = null
+                                loadFiles()
+                                app.showToast(KettuStrings.t("Deleted"))
+                            }.onFailure { err ->
+                                permanentDeleteTarget = null
+                                app.showToast(err.message ?: KettuStrings.t("Delete failed"))
+                            }
+                            crudBusy = false
+                        }
+                    },
+                ) {
+                    Text(KettuStrings.t("Delete for good"), color = colors.dangerStrong)
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !crudBusy, onClick = { permanentDeleteTarget = null }) {
+                    Text(KettuStrings.t("Cancel"), color = colors.ink2)
+                }
+            },
+        )
+    }
 }
 
+@Composable
+private fun NewFileItemSheet(
+    parentFolder: String,
+    isFolder: Boolean,
+    existingPaths: Set<String>,
+    busy: Boolean,
+    onCancel: () -> Unit,
+    onCreate: (fullRelPath: String, folder: Boolean) -> Unit,
+) {
+    val colors = Palette.colors
+    var name by remember { mutableStateOf("") }
+    val trimmed = name.trim().trimStart('/')
+    val fullPath = if (parentFolder.isEmpty()) trimmed else "$parentFolder/$trimmed"
+    val exists = trimmed.isNotEmpty() && fullPath in existingPaths
+    val invalid = trimmed.isEmpty() || trimmed.contains("..") || trimmed.contains('\\') || exists
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .imePadding()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = if (isFolder) KettuStrings.t("New folder") else KettuStrings.t("New file"),
+            style = KettuType.navTitle,
+            color = colors.ink,
+        )
+        if (parentFolder.isNotEmpty()) {
+            Text(
+                text = KettuStrings.tf("In %@", parentFolder),
+                style = KettuType.facts,
+                color = colors.ink3,
+            )
+        }
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            singleLine = true,
+            label = { Text(if (isFolder) KettuStrings.t("Folder name") else KettuStrings.t("File name")) },
+            placeholder = { Text(if (isFolder) "components" else "notes.md") },
+            isError = exists,
+            supportingText = if (exists) {
+                { Text(KettuStrings.t("An item with this name already exists"), color = colors.dangerStrong) }
+            } else {
+                null
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            KettuButton(
+                text = KettuStrings.t("Cancel"),
+                style = KettuButtonStyle.Subtle,
+                enabled = !busy,
+                onClick = onCancel,
+                modifier = Modifier.weight(1f),
+            )
+            KettuButton(
+                text = KettuStrings.t("Create"),
+                style = KettuButtonStyle.Primary,
+                enabled = !invalid && !busy,
+                onClick = { onCreate(fullPath, isFolder) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun FileContextDropdown(
+    expanded: Boolean,
+    target: PendingFileTarget,
+    canMention: Boolean,
+    onDismiss: () -> Unit,
+    onNewFile: () -> Unit,
+    onNewFolder: () -> Unit,
+    onCopyPath: () -> Unit,
+    onCopyRelative: () -> Unit,
+    onMention: () -> Unit,
+    onShare: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = Palette.colors
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.background(colors.card),
+    ) {
+        if (target.isFolder) {
+            DropdownMenuItem(
+                text = { Text(KettuStrings.t("New file"), style = KettuType.body, color = colors.ink) },
+                leadingIcon = { KettuIconView(icon = KettuIcon.FileAdd, size = 16.dp, tint = colors.iconInk) },
+                onClick = { onDismiss(); onNewFile() },
+            )
+            DropdownMenuItem(
+                text = { Text(KettuStrings.t("New folder"), style = KettuType.body, color = colors.ink) },
+                leadingIcon = { KettuIconView(icon = KettuIcon.FolderAdd, size = 16.dp, tint = colors.iconInk) },
+                onClick = { onDismiss(); onNewFolder() },
+            )
+            HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
+        }
+        if (canMention && !target.isFolder) {
+            DropdownMenuItem(
+                text = { Text(KettuStrings.t("Mention in the conversation"), style = KettuType.body, color = colors.ink) },
+                leadingIcon = { KettuIconView(icon = KettuIcon.At, size = 16.dp, tint = colors.control) },
+                onClick = { onDismiss(); onMention() },
+            )
+        }
+        DropdownMenuItem(
+            text = { Text(KettuStrings.t("Copy path"), style = KettuType.body, color = colors.ink) },
+            leadingIcon = { KettuIconView(icon = KettuIcon.Copy, size = 16.dp, tint = colors.iconInk) },
+            onClick = { onDismiss(); onCopyPath() },
+        )
+        DropdownMenuItem(
+            text = { Text(KettuStrings.t("Copy relative path"), style = KettuType.body, color = colors.ink) },
+            leadingIcon = { KettuIconView(icon = KettuIcon.Link, size = 16.dp, tint = colors.iconInk) },
+            onClick = { onDismiss(); onCopyRelative() },
+        )
+        DropdownMenuItem(
+            text = {
+                Text(
+                    text = if (target.isFolder) KettuStrings.t("Download as ZIP…") else KettuStrings.t("Share…"),
+                    style = KettuType.body,
+                    color = colors.ink,
+                )
+            },
+            leadingIcon = {
+                KettuIconView(
+                    icon = if (target.isFolder) KettuIcon.Archive else KettuIcon.Share,
+                    size = 16.dp,
+                    tint = colors.iconInk,
+                )
+            },
+            onClick = { onDismiss(); onShare() },
+        )
+        HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
+        DropdownMenuItem(
+            text = { Text(KettuStrings.t("Rename"), style = KettuType.body, color = colors.ink) },
+            leadingIcon = { KettuIconView(icon = KettuIcon.Rename, size = 16.dp, tint = colors.iconInk) },
+            onClick = { onDismiss(); onRename() },
+        )
+        DropdownMenuItem(
+            text = { Text(KettuStrings.t("Delete"), style = KettuType.body, color = colors.dangerStrong) },
+            leadingIcon = { KettuIconView(icon = KettuIcon.Trash, size = 16.dp, tint = colors.dangerStrong) },
+            onClick = { onDismiss(); onDelete() },
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileTreeRowItem(
     row: FileTree.Row,
@@ -552,13 +1237,14 @@ private fun FileTreeRowItem(
     gitStatus: ChangeStatus?,
     folderHasChanges: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val colors = Palette.colors
     val indent = (14 + row.depth * 18).dp
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(start = indent, end = 16.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -566,16 +1252,16 @@ private fun FileTreeRowItem(
         if (row.isFolder) {
             KettuIconView(
                 icon = if (isOpen) KettuIcon.ChevronDown else KettuIcon.ChevronRight,
-                size = 13.dp,
+                size = 14.dp,
                 tint = colors.ink3,
             )
             KettuIconView(
                 icon = if (isOpen) KettuIcon.FolderOpen else KettuIcon.Folder,
                 size = 18.dp,
-                tint = colors.folder,
+                tint = if (folderHasChanges) colors.fox else colors.control,
             )
         } else {
-            Spacer(Modifier.width(13.dp))
+            Spacer(Modifier.width(14.dp))
             KettuIconView(
                 icon = fileIconForPath(row.path),
                 size = 18.dp,
@@ -606,7 +1292,7 @@ private fun FileTreeRowItem(
 }
 
 @Composable
-private fun ContentMatchRow(
+private fun ContentMatchLineRow(
     match: FileMatch,
     query: String,
     onClick: () -> Unit,
@@ -630,49 +1316,42 @@ private fun ContentMatchRow(
             }
         }
     }
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+            .padding(horizontal = 16.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = match.path,
-                style = KettuType.facts.copy(fontWeight = FontWeight.Medium),
-                color = colors.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            KettuTag(
-                text = ":${match.line}",
-                color = colors.control,
-                background = colors.controlTint,
-            )
-        }
+        KettuTag(
+            text = "${match.line}",
+            color = colors.control,
+            background = colors.controlTint,
+        )
         Text(
             text = highlighted,
             style = KettuType.code,
             color = colors.ink2,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
     }
-    HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle, modifier = Modifier.padding(start = 16.dp))
+    HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle, modifier = Modifier.padding(start = 52.dp))
 }
 
+private fun isHiddenPath(path: String): Boolean =
+    path.split('/').any { seg -> seg.startsWith(".") && seg.length > 1 }
+
 // ============================================================================
-// 语法高亮文件查看器（FileViewerScreen）
+// Syntax-Highlighted File Viewer, Media/Video Preview & Floating Edit Capsule
 // ============================================================================
 
 /**
- * 项目文件查看器。
- *
- * 使用 `:kettu-kit` 的 `CodeHighlighter` 提供 18 种语言无 JNI 语法高亮、等宽行号、Git 增删左侧色条、
- * 横纵平滑滚动与 `initialLine` 自动定位；Markdown 文件支持「Preview / Source」切换；
- * 同时支持图片媒体文件预览与复制路径 / 复制全文操作。
+ * Project file viewer with syntax highlighting, Git gutter marks (`CodeChanges`),
+ * Markdown/HTML/SVG preview toggle, floating bottom glass capsule (`Changes` / `Edit`),
+ * inline monospace [FileEditorScreen], zoomable image preview, landscape video playback, and download/share.
  */
 @Composable
 fun FileViewerScreen(
@@ -683,6 +1362,7 @@ fun FileViewerScreen(
     initialLine: Int? = null,
     onBack: () -> Unit,
     onNavigate: (AppRoute) -> Unit,
+    startInEditMode: Boolean = false,
 ) {
     val colors = Palette.colors
     val context = LocalContext.current
@@ -691,12 +1371,15 @@ fun FileViewerScreen(
 
     var content by remember(host.id, projectPath, filePath) { mutableStateOf<FileContent?>(null) }
     var imageBitmap by remember(host.id, projectPath, filePath) { mutableStateOf<ImageBitmap?>(null) }
+    var imageBytes by remember(host.id, projectPath, filePath) { mutableStateOf<ByteArray?>(null) }
+    var localMediaFile by remember(host.id, projectPath, filePath) { mutableStateOf<File?>(null) }
     var svgMediaText by remember(host.id, projectPath, filePath) { mutableStateOf<String?>(null) }
-    var lineMarks by remember(host.id, projectPath, filePath) { mutableStateOf<Map<Int, DiffLine.Kind>>(emptyMap()) }
+    var codeChanges by remember(host.id, projectPath, filePath) { mutableStateOf(CodeChanges()) }
     var hasGitDiff by remember(host.id, projectPath, filePath) { mutableStateOf(false) }
     var loading by remember(host.id, projectPath, filePath) { mutableStateOf(true) }
     var downloadingFile by remember(host.id, projectPath, filePath) { mutableStateOf(false) }
     var errorText by remember(host.id, projectPath, filePath) { mutableStateOf<String?>(null) }
+    var editing by remember(host.id, projectPath, filePath) { mutableStateOf(startInEditMode) }
 
     fun downloadAndShareFile(preferOpen: Boolean) {
         if (downloadingFile) return
@@ -761,73 +1444,110 @@ fun FileViewerScreen(
         }
     }
 
-    suspend fun loadFile() {
-        loading = true
-        errorText = null
-        previewFailureReason = null
-        svgMediaText = null
+    suspend fun loadFile(silent: Boolean = false) {
+        if (!silent) {
+            loading = true
+            errorText = null
+            previewFailureReason = null
+            svgMediaText = null
+            localMediaFile = null
+        }
         runCatching {
             val loaded = host.client.readFile(projectPath, filePath)
             content = loaded
-            if (loaded is FileContent.Media && loaded.media.kind == MediaKind.IMAGE) {
-                val read = runCatching { host.client.readMedia(projectPath, filePath) }.getOrNull()
-                if (read is MediaRead.Granted) {
-                    if (previewKind == FilePreviewKind.SVG || loaded.media.mimeType.equals("image/svg+xml", ignoreCase = true)) {
-                        val decodedSvg = withContext(Dispatchers.Default) {
-                            decodeUtf8SvgOrNull(read.bytes)
-                        }
-                        if (decodedSvg != null) {
-                            svgMediaText = decodedSvg
-                        }
-                    } else {
-                        imageBitmap = withContext(Dispatchers.Default) {
-                            BitmapFactory.decodeByteArray(read.bytes, 0, read.bytes.size)?.asImageBitmap()
+            if (loaded is FileContent.Media) {
+                when (loaded.media.kind) {
+                    MediaKind.IMAGE -> {
+                        val read = runCatching { host.client.readMedia(projectPath, filePath) }.getOrNull()
+                        if (read is MediaRead.Granted) {
+                            imageBytes = read.bytes
+                            if (previewKind == FilePreviewKind.SVG || loaded.media.mimeType.equals("image/svg+xml", ignoreCase = true)) {
+                                val decodedSvg = withContext(Dispatchers.Default) {
+                                    decodeUtf8SvgOrNull(read.bytes)
+                                }
+                                if (decodedSvg != null) {
+                                    svgMediaText = decodedSvg
+                                }
+                            } else {
+                                imageBitmap = withContext(Dispatchers.Default) {
+                                    BitmapFactory.decodeByteArray(read.bytes, 0, read.bytes.size)?.asImageBitmap()
+                                }
+                            }
                         }
                     }
+                    MediaKind.VIDEO, MediaKind.AUDIO -> {
+                        val downloaded = runCatching {
+                            host.client.downloadFileToDir(
+                                cacheRoot = context.cacheDir,
+                                path = filePath,
+                                projectPath = projectPath,
+                            ).first
+                        }.getOrNull()
+                        localMediaFile = downloaded
+                    }
+                    else -> Unit
                 }
             }
             if (loaded is FileContent.Text) {
-                // 异步拉取该文件的 Git Diff 以渲染左侧增删色条
                 val diff = runCatching { host.client.fileDiff(projectPath, filePath, oldPath = null) }.getOrNull()
                 if (diff != null && !diff.binary && !diff.tooLarge && diff.oldText != diff.newText) {
                     val computed = withContext(Dispatchers.Default) {
                         LineDiff.compute(diff.oldText, diff.newText, context = 0)
                     }
                     hasGitDiff = computed.insertions > 0 || computed.deletions > 0
-                    val marks = HashMap<Int, DiffLine.Kind>()
-                    var lastNewLine = 1
-                    for (dl in computed.lines) {
-                        when (dl.kind) {
-                            DiffLine.Kind.ADDED -> {
-                                val ln = dl.newNumber ?: continue
-                                marks[ln] = DiffLine.Kind.ADDED
-                                lastNewLine = ln
-                            }
-                            DiffLine.Kind.REMOVED -> {
-                                // 将删除点标示在紧邻的新文件行号上
-                                marks.putIfAbsent(lastNewLine, DiffLine.Kind.REMOVED)
-                            }
-                            DiffLine.Kind.CONTEXT -> {
-                                dl.newNumber?.let { lastNewLine = it }
-                            }
-                        }
-                    }
-                    lineMarks = marks
+                    codeChanges = CodeChanges.from(computed)
+                } else {
+                    hasGitDiff = false
+                    codeChanges = CodeChanges()
                 }
             }
         }.onFailure { err ->
-            errorText = err.message ?: KettuStrings.t("Couldn't open this file")
+            if (!silent) errorText = err.message ?: KettuStrings.t("Couldn't open this file")
         }
         loading = false
     }
 
     LaunchedEffect(host.id, projectPath, filePath) {
-        loadFile()
+        loadFile(silent = false)
+    }
+
+    // Auto-reload when the file changes externally on the computer while viewing (not editing)
+    LaunchedEffect(host.id, projectPath, filePath, editing) {
+        if (editing) return@LaunchedEffect
+        host.channel.events.collect { raw ->
+            val type = raw.payload.str("type") ?: raw.name
+            if (type == "git.changed" && !editing) {
+                loadFile(silent = true)
+            }
+        }
+    }
+
+    val textContent = content as? FileContent.Text
+    if (editing && textContent != null) {
+        FileEditorScreen(
+            app = app,
+            host = host,
+            projectPath = projectPath,
+            filePath = filePath,
+            initialText = textContent.text,
+            initialVersion = textContent.version,
+            codeChanges = codeChanges,
+            onSaved = { updatedText, newVersion ->
+                content = textContent.copy(
+                    text = updatedText,
+                    version = newVersion,
+                    size = updatedText.toByteArray(Charsets.UTF_8).size,
+                )
+                editing = false
+                scope.launch { loadFile(silent = true) }
+            },
+            onDismiss = { editing = false },
+        )
+        return
     }
 
     val fileName = remember(filePath) { FilePath.name(filePath) }
     val folderSubtitle = remember(filePath) { FilePath.folder(filePath).ifEmpty { projectPath.substringAfterLast('/') } }
-    val textContent = content as? FileContent.Text
     val mediaContent = content as? FileContent.Media
     val effectiveSourceText = textContent?.text ?: svgMediaText
     val effectiveSizeBytes = textContent?.size ?: mediaContent?.media?.size
@@ -848,8 +1568,12 @@ fun FileViewerScreen(
     val exceedsPreviewLimit = previewLimitMessage != null
     val canTogglePreview = previewKind != null && effectiveSourceText != null
     val isPreviewRendered = canTogglePreview && showPreview && !exceedsPreviewLimit && previewFailureReason == null
+    val isPlayableMedia = mediaContent?.media?.kind == MediaKind.VIDEO || mediaContent?.media?.kind == MediaKind.AUDIO
 
-    AllowLandscapeEffect(enabled = isPreviewRendered && previewKind != FilePreviewKind.MARKDOWN)
+    AllowLandscapeEffect(enabled = (isPreviewRendered && previewKind != FilePreviewKind.MARKDOWN) || isPlayableMedia)
+
+    val canEdit = textContent?.editable == true
+    val showBottomCapsule = !loading && errorText == null && (canEdit || hasGitDiff)
 
     Column(
         modifier = Modifier
@@ -893,26 +1617,13 @@ fun FileViewerScreen(
                             .clickable(enabled = !downloadingFile) { downloadAndShareFile(preferOpen = false) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        KettuIconView(icon = KettuIcon.Download, size = 16.dp, tint = colors.ink)
-                    }
-                    if (hasGitDiff) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(colors.card)
-                                .border(0.5.dp, colors.line, CircleShape)
-                                .clickable { onNavigate(AppRoute.DiffViewer(host.id, projectPath, filePath)) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            KettuIconView(icon = KettuIcon.GitCompare, size = 16.dp, tint = colors.control)
-                        }
+                        KettuIconView(icon = KettuIcon.Share, size = 16.dp, tint = colors.ink)
                     }
                 }
             },
         )
 
-        // Utility bar (copy path, copy all, detected language, size)
+        // Compact metadata bar
         val detectedLang = remember(filePath) { CodeLanguage.fromPath(filePath) }
         Row(
             modifier = Modifier
@@ -942,7 +1653,8 @@ fun FileViewerScreen(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
                     .clickable {
-                        clipboard.setText(AnnotatedString(filePath))
+                        val fullPath = FilePath.joinHostPath(projectPath, filePath)
+                        clipboard.setText(AnnotatedString(fullPath))
                         app.showToast(KettuStrings.t("Path copied"))
                     }
                     .padding(horizontal = 6.dp, vertical = 3.dp),
@@ -964,124 +1676,170 @@ fun FileViewerScreen(
         }
         HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
 
-        when {
-            loading -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = colors.control)
-                }
-            }
-            errorText != null -> {
-                Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KettuIconView(icon = KettuIcon.Alert, size = 32.dp, tint = colors.faint)
-                        SelectionContainer {
-                            Text(text = errorText.orEmpty(), style = KettuType.body, color = colors.ink3)
-                        }
-                        KettuButton(text = KettuStrings.t("Try again"), compact = true, onClick = { scope.launch { loadFile() } })
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                loading -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        DotMatrix(size = 20.dp, color = colors.fox, animated = true)
                     }
                 }
-            }
-            effectiveSourceText != null -> {
-                val fallbackReason = when {
-                    !showPreview -> null
-                    previewLimitMessage != null -> previewLimitMessage
-                    previewFailureReason != null ->
-                        KettuStrings.tf(
-                            "Preview could not be rendered (%@). Showing source instead.",
-                            previewFailureReason.orEmpty(),
-                        )
-                    else -> null
-                }
-
-                if (isPreviewRendered && previewKind == FilePreviewKind.MARKDOWN) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(16.dp),
-                    ) {
-                        KettuMarkdown(
-                            markdown = effectiveSourceText,
-                            onLinkClick = ::handlePreviewLink,
-                        )
-                    }
-                } else if (isPreviewRendered && (previewKind == FilePreviewKind.HTML || previewKind == FilePreviewKind.SVG)) {
-                    FilePreviewWebView(
-                        kind = previewKind,
-                        host = host,
-                        projectPath = projectPath,
-                        filePath = filePath,
-                        sourceText = effectiveSourceText,
-                        onNavigateLink = { nav ->
-                            when (nav) {
-                                is PreviewNavigationDecision.OpenProjectFile -> {
-                                    onNavigate(AppRoute.FileViewer(host.id, projectPath, nav.relativePath, null))
-                                }
-                                is PreviewNavigationDecision.OpenKettuUri -> {
-                                    app.handleIncomingUri(Uri.parse(nav.uri), preferredHostId = host.id)
-                                }
-                                is PreviewNavigationDecision.ConfirmExternalUrl -> {
-                                    pendingExternalUrl = nav.url
-                                }
-                                PreviewNavigationDecision.AllowInPageAnchor,
-                                PreviewNavigationDecision.Block,
-                                -> Unit
+                errorText != null -> {
+                    Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            KettuIconView(icon = KettuIcon.Alert, size = 32.dp, tint = colors.faint)
+                            SelectionContainer {
+                                Text(text = errorText.orEmpty(), style = KettuType.body, color = colors.ink3)
                             }
-                        },
-                        onRenderFailed = { reason ->
-                            previewFailureReason = reason
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        if (fallbackReason != null) {
-                            FilePreviewFallbackBanner(
-                                reason = fallbackReason,
-                                canRetry = !exceedsPreviewLimit && previewFailureReason != null,
-                                onRetry = { previewFailureReason = null },
+                            KettuButton(text = KettuStrings.t("Try again"), compact = true, onClick = { scope.launch { loadFile() } })
+                        }
+                    }
+                }
+                effectiveSourceText != null -> {
+                    val fallbackReason = when {
+                        !showPreview -> null
+                        previewLimitMessage != null -> previewLimitMessage
+                        previewFailureReason != null ->
+                            KettuStrings.tf(
+                                "Preview could not be rendered (%@). Showing source instead.",
+                                previewFailureReason.orEmpty(),
+                            )
+                        else -> null
+                    }
+
+                    if (isPreviewRendered && previewKind == FilePreviewKind.MARKDOWN) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = if (showBottomCapsule) 84.dp else 20.dp),
+                        ) {
+                            KettuMarkdown(
+                                markdown = effectiveSourceText,
+                                onLinkClick = ::handlePreviewLink,
                             )
                         }
-                        HighlightedCodeScroller(
-                            code = effectiveSourceText,
-                            language = detectedLang,
-                            lineMarks = lineMarks,
-                            initialLine = initialLine,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                        )
-                    }
-                }
-            }
-            content is FileContent.Media -> {
-                val media = (content as FileContent.Media).media
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(colors.desk)
-                        .padding(16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (imageBitmap != null) {
-                        Image(
-                            bitmap = imageBitmap!!,
-                            contentDescription = media.name,
-                            contentScale = ContentScale.Fit,
+                    } else if (isPreviewRendered && (previewKind == FilePreviewKind.HTML || previewKind == FilePreviewKind.SVG)) {
+                        FilePreviewWebView(
+                            kind = previewKind,
+                            host = host,
+                            projectPath = projectPath,
+                            filePath = filePath,
+                            sourceText = effectiveSourceText,
+                            onNavigateLink = { nav ->
+                                when (nav) {
+                                    is PreviewNavigationDecision.OpenProjectFile -> {
+                                        onNavigate(AppRoute.FileViewer(host.id, projectPath, nav.relativePath, null))
+                                    }
+                                    is PreviewNavigationDecision.OpenKettuUri -> {
+                                        app.handleIncomingUri(Uri.parse(nav.uri), preferredHostId = host.id)
+                                    }
+                                    is PreviewNavigationDecision.ConfirmExternalUrl -> {
+                                        pendingExternalUrl = nav.url
+                                    }
+                                    PreviewNavigationDecision.AllowInPageAnchor,
+                                    PreviewNavigationDecision.Block,
+                                    -> Unit
+                                }
+                            },
+                            onRenderFailed = { reason ->
+                                previewFailureReason = reason
+                            },
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
-                        KettuCard(modifier = Modifier.fillMaxWidth()) {
-                            Text(text = media.name, style = KettuType.rowTitle, color = colors.ink)
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "${media.mimeType} · ${formatByteSize(media.size)}",
-                                style = KettuType.facts,
-                                color = colors.ink3,
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (fallbackReason != null) {
+                                FilePreviewFallbackBanner(
+                                    reason = fallbackReason,
+                                    canRetry = !exceedsPreviewLimit && previewFailureReason != null,
+                                    onRetry = { previewFailureReason = null },
+                                )
+                            }
+                            HighlightedCodeScroller(
+                                code = effectiveSourceText,
+                                language = detectedLang,
+                                codeChanges = codeChanges,
+                                initialLine = initialLine,
+                                bottomPadding = if (showBottomCapsule) 84.dp else 16.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
                             )
-                            Spacer(Modifier.height(10.dp))
+                        }
+                    }
+                }
+                mediaContent != null -> {
+                    val media = mediaContent.media
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(if (media.kind == MediaKind.VIDEO) Color.Black else colors.desk)
+                            .padding(if (media.kind == MediaKind.VIDEO) 0.dp else 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        when {
+                            imageBitmap != null -> {
+                                Image(
+                                    bitmap = imageBitmap!!,
+                                    contentDescription = media.name,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clickable {
+                                            val bytes = imageBytes
+                                            if (bytes != null) {
+                                                viewingImages = listOf(
+                                                    ViewerImage(
+                                                        id = filePath,
+                                                        mimeType = media.mimeType,
+                                                        title = media.name,
+                                                        bytes = bytes,
+                                                        load = { bytes },
+                                                    ),
+                                                ) to 0
+                                            }
+                                        },
+                                )
+                            }
+                            (media.kind == MediaKind.VIDEO || media.kind == MediaKind.AUDIO) && localMediaFile != null -> {
+                                InlineMediaPlayer(
+                                    file = localMediaFile!!,
+                                    isAudio = media.kind == MediaKind.AUDIO,
+                                    title = media.name,
+                                    subtitle = "${media.mimeType} · ${formatByteSize(media.size)}",
+                                    onSaveOrShare = { downloadAndShareFile(preferOpen = false) },
+                                )
+                            }
+                            else -> {
+                                KettuCard(modifier = Modifier.fillMaxWidth()) {
+                                    Text(text = media.name, style = KettuType.rowTitle, color = colors.ink)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "${media.mimeType} · ${formatByteSize(media.size)}",
+                                        style = KettuType.facts,
+                                        color = colors.ink3,
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    KettuButton(
+                                        text = if (downloadingFile) KettuStrings.t("Downloading…") else KettuStrings.t("Download / Open"),
+                                        compact = true,
+                                        enabled = !downloadingFile,
+                                        onClick = { downloadAndShareFile(preferOpen = true) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                content is FileContent.Binary -> {
+                    val bin = content as FileContent.Binary
+                    Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            KettuIconView(icon = KettuIcon.File, size = 32.dp, tint = colors.faint)
+                            Text(text = KettuStrings.t("Binary file"), style = KettuType.navTitle, color = colors.ink)
+                            Text(text = formatByteSize(bin.size), style = KettuType.facts, color = colors.ink3)
                             KettuButton(
-                                text = if (downloadingFile) KettuStrings.t("Downloading…") else if (KettuStrings.isChinese()) "下载 / 打开" else "Download / Open",
+                                text = if (downloadingFile) KettuStrings.t("Downloading…") else KettuStrings.t("Download / Open"),
                                 compact = true,
                                 enabled = !downloadingFile,
                                 onClick = { downloadAndShareFile(preferOpen = true) },
@@ -1089,53 +1847,86 @@ fun FileViewerScreen(
                         }
                     }
                 }
-            }
-            content is FileContent.Binary -> {
-                val bin = content as FileContent.Binary
-                Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KettuIconView(icon = KettuIcon.File, size = 32.dp, tint = colors.faint)
-                        Text(text = KettuStrings.t("Binary file"), style = KettuType.navTitle, color = colors.ink)
-                        Text(text = formatByteSize(bin.size), style = KettuType.facts, color = colors.ink3)
-                        KettuButton(
-                            text = if (downloadingFile) KettuStrings.t("Downloading…") else if (KettuStrings.isChinese()) "下载 / 打开" else "Download / Open",
-                            compact = true,
-                            enabled = !downloadingFile,
-                            onClick = { downloadAndShareFile(preferOpen = true) },
-                        )
-                    }
-                }
-            }
-            content is FileContent.TooLarge -> {
-                val large = content as FileContent.TooLarge
-                Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KettuIconView(icon = KettuIcon.AlertCircle, size = 32.dp, tint = colors.warning)
-                        SelectionContainer {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(text = KettuStrings.t("File is too large to preview"), style = KettuType.navTitle, color = colors.ink)
-                                Text(
-                                    text = KettuStrings.tf("%@ (limit %@)", formatByteSize(large.size), formatByteSize(large.limit)),
-                                    style = KettuType.facts,
-                                    color = colors.ink3,
-                                )
+                content is FileContent.TooLarge -> {
+                    val large = content as FileContent.TooLarge
+                    Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            KettuIconView(icon = KettuIcon.AlertCircle, size = 32.dp, tint = colors.warning)
+                            SelectionContainer {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(text = KettuStrings.t("File is too large to preview"), style = KettuType.navTitle, color = colors.ink)
+                                    Text(
+                                        text = KettuStrings.tf("%@ (limit %@)", formatByteSize(large.size), formatByteSize(large.limit)),
+                                        style = KettuType.facts,
+                                        color = colors.ink3,
+                                    )
+                                }
                             }
+                            KettuButton(
+                                text = if (downloadingFile) KettuStrings.t("Downloading…") else KettuStrings.t("Download file"),
+                                compact = true,
+                                enabled = !downloadingFile,
+                                onClick = { downloadAndShareFile(preferOpen = false) },
+                            )
                         }
-                        KettuButton(
-                            text = if (downloadingFile) KettuStrings.t("Downloading…") else if (KettuStrings.isChinese()) "下载文件" else "Download file",
-                            compact = true,
-                            enabled = !downloadingFile,
-                            onClick = { downloadAndShareFile(preferOpen = false) },
-                        )
+                    }
+                }
+                else -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(text = KettuStrings.t("Unsupported file format"), style = KettuType.body, color = colors.ink3)
                     }
                 }
             }
-            else -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(text = KettuStrings.t("Unsupported file format"), style = KettuType.body, color = colors.ink3)
+
+            // Floating bottom glass capsule: Changes | Edit (hi-fi D3)
+            if (showBottomCapsule) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 16.dp)
+                        .kettuGlass(shape = CircleShape, style = KettuGlassStyle.Surface)
+                        .padding(horizontal = 6.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (hasGitDiff) {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { onNavigate(AppRoute.DiffViewer(host.id, projectPath, filePath)) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            KettuIconView(icon = KettuIcon.GitCompare, size = 15.dp, tint = colors.ink)
+                            Text(
+                                text = KettuStrings.t("Changes"),
+                                style = KettuType.buttonSmall.copy(fontWeight = FontWeight.Medium),
+                                color = colors.ink,
+                            )
+                        }
+                    }
+                    if (canEdit) {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(colors.primaryBg)
+                                .clickable { editing = true }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            KettuIconView(icon = KettuIcon.Edit, size = 15.dp, tint = colors.primaryInk)
+                            Text(
+                                text = KettuStrings.t("Edit"),
+                                style = KettuType.buttonSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.primaryInk,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1166,6 +1957,86 @@ fun FileViewerScreen(
             },
             onDismiss = { pendingExternalUrl = null },
         )
+    }
+}
+
+/** Native Android media player for remote project video & audio files (supports landscape rotation & save/share). */
+@Composable
+private fun InlineMediaPlayer(
+    file: File,
+    isAudio: Boolean,
+    title: String,
+    subtitle: String,
+    onSaveOrShare: () -> Unit,
+) {
+    val colors = Palette.colors
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (isAudio) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(colors.primaryBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    KettuIconView(icon = KettuIcon.Music, size = 30.dp, tint = colors.primaryInk)
+                }
+                Text(text = title, style = KettuType.navTitle, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(text = subtitle, style = KettuType.facts, color = colors.ink3)
+                AndroidView(
+                    factory = { ctx ->
+                        VideoView(ctx).apply {
+                            val controller = MediaController(ctx)
+                            controller.setAnchorView(this)
+                            setMediaController(controller)
+                            setVideoPath(file.absolutePath)
+                            setOnPreparedListener { start() }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp),
+                )
+            }
+        } else {
+            AndroidView(
+                factory = { ctx ->
+                    VideoView(ctx).apply {
+                        val controller = MediaController(ctx)
+                        controller.setAnchorView(this)
+                        setMediaController(controller)
+                        setVideoPath(file.absolutePath)
+                        setOnPreparedListener { mp ->
+                            mp.isLooping = false
+                            start()
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .align(Alignment.Center),
+            )
+        }
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(14.dp)
+                .kettuGlass(shape = CircleShape, style = KettuGlassStyle.Surface)
+                .clickable(onClick = onSaveOrShare)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            KettuIconView(icon = KettuIcon.Download, size = 15.dp, tint = colors.ink)
+            Text(text = KettuStrings.t("Save"), style = KettuType.tag.copy(fontWeight = FontWeight.Medium), color = colors.ink)
+        }
     }
 }
 
@@ -1222,14 +2093,16 @@ private fun decodeUtf8SvgOrNull(bytes: ByteArray): String? {
 }
 
 /**
- * 带行号、Git 增删色条、横纵滚动与初始行定位的多语言高亮源码视图。
+ * Multi-language syntax-highlighted source code viewer with line numbers,
+ * Git diff gutter marks (green bar + red deletion indicator), horizontal/vertical scroll, and initial-line jump.
  */
 @Composable
 private fun HighlightedCodeScroller(
     code: String,
     language: CodeLanguage?,
-    lineMarks: Map<Int, DiffLine.Kind>,
+    codeChanges: CodeChanges,
     initialLine: Int?,
+    bottomPadding: androidx.compose.ui.unit.Dp = 16.dp,
     modifier: Modifier = Modifier,
 ) {
     val colors = Palette.colors
@@ -1255,15 +2128,16 @@ private fun HighlightedCodeScroller(
             modifier = modifier
                 .background(colors.codeBlock)
                 .horizontalScroll(hScroll),
-            contentPadding = PaddingValues(vertical = 10.dp),
+            contentPadding = PaddingValues(top = 10.dp, bottom = bottomPadding),
         ) {
             itemsIndexed(highlightedLines, key = { idx, _ -> idx }) { idx, lineText ->
                 val lineNumber = idx + 1
                 val isTarget = initialLine == lineNumber
-                val mark = lineMarks[lineNumber]
+                val isChanged = lineNumber in codeChanges.changed
+                val hasRemovedBefore = lineNumber in codeChanges.removedBefore
                 val rowBg = when {
                     isTarget -> colors.searchMark.copy(alpha = 0.28f)
-                    mark == DiffLine.Kind.ADDED -> colors.diffAdd.copy(alpha = 0.45f)
+                    isChanged -> colors.diffAdd.copy(alpha = 0.42f)
                     else -> Color.Transparent
                 }
                 Row(
@@ -1272,26 +2146,33 @@ private fun HighlightedCodeScroller(
                         .padding(end = 20.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Git 增删左侧色条
-                    Box(
-                        modifier = Modifier
-                            .width(3.dp)
-                            .height(20.dp)
-                            .background(
-                                when (mark) {
-                                    DiffLine.Kind.ADDED -> colors.added
-                                    DiffLine.Kind.REMOVED -> colors.removed
-                                    else -> Color.Transparent
-                                },
-                            ),
-                    )
-                    // 等宽行号
+                    // Git diff gutter marker
+                    Box(modifier = Modifier.width(6.dp).height(20.dp)) {
+                        if (isChanged) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(20.dp)
+                                    .background(colors.added),
+                            )
+                        } else if (hasRemovedBefore) {
+                            Canvas(modifier = Modifier.size(6.dp).align(Alignment.TopStart)) {
+                                val p = Path().apply {
+                                    moveTo(0f, 0f)
+                                    lineTo(size.width, size.height / 2f)
+                                    lineTo(0f, size.height)
+                                    close()
+                                }
+                                drawPath(p, colors.removed)
+                            }
+                        }
+                    }
                     Text(
                         text = lineNumber.toString().padStart(gutterDigits, ' '),
                         style = KettuType.code,
                         color = if (isTarget) colors.control else colors.faint,
                         textAlign = TextAlign.End,
-                        modifier = Modifier.padding(start = 8.dp, end = 12.dp),
+                        modifier = Modifier.padding(start = 6.dp, end = 12.dp),
                     )
                     Text(
                         text = lineText,
@@ -1307,10 +2188,10 @@ private fun HighlightedCodeScroller(
 }
 
 // ============================================================================
-// 语法高亮逐行拆分与通用样式映射（供 Files / Changes 共用）
+// Shared Syntax Highlighting & Git Status Badge Helpers (used by Files & Changes)
 // ============================================================================
 
-/** 将整段源码经 `CodeHighlighter` 高亮后按行切分为逐行 `AnnotatedString`（保证多行注释/字符串跨行准确）。 */
+/** Splits highlighted source code into per-line `AnnotatedString`s preserving multi-line spans. */
 internal fun buildHighlightedLines(
     code: String,
     language: CodeLanguage?,
@@ -1348,7 +2229,7 @@ internal fun buildHighlightedLines(
     return out
 }
 
-/** 对整段代码块执行语法高亮并返回单个 `AnnotatedString`（供 Markdown 代码块卡片复用）。 */
+/** Highlights a complete code block into a single `AnnotatedString` (reused by Markdown code cards). */
 internal fun highlightCodeBlock(
     code: String,
     language: CodeLanguage?,
@@ -1367,7 +2248,7 @@ internal fun highlightCodeBlock(
     }
 }
 
-/** 对单行代码快速执行语法高亮（用于 Diff 查看器或日志片段）。 */
+/** Highlights a single line of code (used by DiffViewerScreen). */
 internal fun highlightSingleLine(
     line: String,
     language: CodeLanguage?,
@@ -1458,6 +2339,7 @@ private fun fileIconForPath(path: String): KettuIcon {
     val lower = path.lowercase(Locale.ROOT)
     return when {
         FilePath.isImage(path) -> KettuIcon.Image
+        FilePath.isPlayable(path) -> KettuIcon.Video
         lower.endsWith(".md") || lower.endsWith(".txt") -> KettuIcon.Doc
         lower.endsWith(".pdf") -> KettuIcon.Pdf
         lower.endsWith(".ts") || lower.endsWith(".tsx") -> KettuIcon.Typescript

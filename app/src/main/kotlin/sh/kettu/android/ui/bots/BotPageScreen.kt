@@ -1,4 +1,5 @@
 package cn.sparkon.tutti.ui.bots
+import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -66,6 +66,7 @@ import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.SessionRef
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
@@ -97,6 +98,7 @@ import cn.sparkon.tutti.ui.common.kettuHazeSource
 import cn.sparkon.tutti.ui.common.kettuPressScale
 import cn.sparkon.tutti.ui.common.rememberKettuHazeState
 import cn.sparkon.tutti.ui.session.SessionBackButton
+import sh.kettu.kit.client.memoryEntries
 import sh.kettu.kit.model.BotChat
 import sh.kettu.kit.model.BotChatKind
 import sh.kettu.kit.model.BotMemoryProposal
@@ -106,18 +108,20 @@ import sh.kettu.kit.model.BotSpaceList
 import sh.kettu.kit.model.BotStatus
 import sh.kettu.kit.model.BotTaskSections
 import sh.kettu.kit.model.BotView
+import sh.kettu.kit.model.MemoryEntry
+import sh.kettu.kit.model.MemoryScope
 import sh.kettu.kit.model.SessionAttention
 import sh.kettu.kit.model.SessionSummary
 import java.util.UUID
 
 /**
- * Bot v3 Multi-Chat Hub matching iOS `BotPage.swift`:
- * - Top bar: circular Back button, Bot origami avatar + name + handle/host, Settings gear (with memory proposal dot) + `…` menu
+ * Bot A·V Hub matching Desktop 12-08 A·V and iOS PR #222 (`BotPage.swift`):
+ * - Clean top bar: circular Back button, `•••` menu (`New chat`, `Quick dispatch…`, `Work record`, `Pause/Resume`) + Settings gear
+ * - Centered `BotAVProfileHeader` (64dp avatar, name + `@handle`, live status + host, ROLE.md first sentence)
  * - Offline & paused banners (with Resume and `BotPausedCallsSheet`)
- * - Bot v3 overview header: 2 dynamic work tiles (`Tasks`, `Workspace`) + dedicated single-row `Bot memory` entry card
- * - Search bar (`Search N chats`), `Default` chat section, `Your chats`, `Channels`, collapsible `Archived chats`
- * - Swipe actions (Archive/Close/Restore), context menus (Rename, Set as default, Archive, Delete with dust dissolve)
- * - Floating bottom bar (`New chat with <Bot>` + default model pill)
+ * - Segmented `Tasks | Memory | Files` switcher (`BotAVSegmentedBar`) + compact preview (`BotAVSegmentPreview`) with `"All ›"`
+ * - Conversations list (`Chats · One shared memory`, search bar, Default chat, Your chats, Channels, collapsible Archived chats)
+ * - Floating bottom bar (`New chat with <Bot>` + default model pill, or Paused / Offline bar variants)
  */
 @Composable
 fun BotPageScreen(
@@ -145,11 +149,26 @@ fun BotPageScreen(
     }
 
     var spaceList by remember(host.id, botId) { mutableStateOf<BotSpaceList?>(null) }
+    var memoryEntries by remember(host.id, botId) { mutableStateOf<List<MemoryEntry>>(emptyList()) }
+    var selectedSegment by rememberSaveable(host.id, botId) { mutableStateOf(BotPanelSection.Tasks) }
+
+    fun reloadMemories() {
+        if (!isOnline) return
+        scope.launch {
+            host.refreshBotMemoryProposals(botId)
+            runCatching { host.client.memoryEntries(MemoryScope.Bot(botId)) }
+                .onSuccess { memoryEntries = it }
+            host.refreshBot(botId)
+        }
+    }
+
     LaunchedEffect(host.id, botId, isOnline) {
         if (isOnline) {
             host.refreshBot(botId)
             host.refreshBotMemoryProposals(botId)
             host.botSpaceList(botId).onSuccess { spaceList = it }
+            runCatching { host.client.memoryEntries(MemoryScope.Bot(botId)) }
+                .onSuccess { memoryEntries = it }
         }
     }
 
@@ -169,7 +188,7 @@ fun BotPageScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(colors.app)
-                .statusBarsPadding(),
+                .topSafeInsetPadding(),
         ) {
             Row(
                 modifier = Modifier
@@ -296,11 +315,9 @@ fun BotPageScreen(
                 .fillMaxSize()
                 .background(colors.app),
         ) {
-            // Top bar
+            // Clean A·V top bar
             BotPageTopBar(
                 bot = bot,
-                host = host,
-                hostName = hostState.name,
                 isOnline = isOnline,
                 hasMemoryProposals = pendingMemoryProposals.isNotEmpty(),
                 moreMenuOpen = moreMenuOpen,
@@ -309,7 +326,7 @@ fun BotPageScreen(
                 onOpenSettings = { onNavigate(AppRoute.BotSettings(host.id, bot.id, BotSettingsTab.Brain)) },
                 onNewChat = ::startNewChat,
                 onQuickDispatch = { showQuickDispatch = true },
-                onOpenTasks = { onNavigate(AppRoute.BotPanel(host.id, bot.id, BotPanelSection.Tasks)) },
+                onOpenWorkRecord = { onNavigate(AppRoute.BotWorkRecord(host.id, bot.id)) },
                 onTogglePause = { host.setBotPaused(bot.id, !bot.paused) },
             )
 
@@ -322,9 +339,21 @@ fun BotPageScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .kettuHazeSource(hazeState),
-                    contentPadding = PaddingValues(top = 10.dp, bottom = 104.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                // Centered Desktop A·V Profile Header
+                item(key = "bot_av_profile") {
+                    BotAVProfileHeader(
+                        bot = bot,
+                        host = host,
+                        hostName = hostState.name,
+                        online = isOnline,
+                        waitingCount = waitingTasksCount,
+                        activeCount = runningTasksCount + taskSections.queued.size,
+                    )
+                }
+
                 // Offline banner
                 if (!isOnline) {
                     item(key = "bot_offline") {
@@ -362,20 +391,86 @@ fun BotPageScreen(
                     }
                 }
 
-                // Bot v3 overview header: 2 dynamic work tiles (Tasks + Workspace) + single-row Bot memory entry
-                item(key = "bot_v3_overview") {
-                    BotOverviewHeader(
-                        waitingTasksCount = waitingTasksCount,
-                        activeTasksCount = runningTasksCount + taskSections.queued.size,
-                        spaceCount = spaceList?.totalFileCount,
-                        spaceBytes = spaceList?.totalBytes,
-                        memoryCount = bot.memoryCount,
-                        memoryProposals = pendingMemoryProposals,
-                        onOpenTasks = { onNavigate(AppRoute.BotPanel(host.id, bot.id, BotPanelSection.Tasks)) },
-                        onOpenWorkspace = { onNavigate(AppRoute.BotPanel(host.id, bot.id, BotPanelSection.Space)) },
-                        onOpenMemory = { onNavigate(AppRoute.BotPanel(host.id, bot.id, BotPanelSection.Memory)) },
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
+                // Desktop A·V Segmented Bar (Tasks | Memory | Files) + Compact Preview
+                item(key = "bot_av_segments") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        BotAVSegmentedBar(
+                            selected = selectedSegment,
+                            onSelect = { selectedSegment = it },
+                            waitingTasksCount = waitingTasksCount,
+                            memoryProposalsCount = pendingMemoryProposals.size,
+                        )
+                        BotAVSegmentPreview(
+                            app = app,
+                            host = host,
+                            bot = bot,
+                            selected = selectedSegment,
+                            taskSections = taskSections,
+                            memoryEntries = memoryEntries,
+                            memoryProposals = pendingMemoryProposals,
+                            spaceList = spaceList,
+                            isOnline = isOnline,
+                            onOpenFull = { sec -> onNavigate(AppRoute.BotPanel(host.id, bot.id, sec)) },
+                            onOpenTask = { reqId -> onNavigate(AppRoute.BotTaskDetail(host.id, bot.id, reqId)) },
+                            onOpenChat = { cid -> onNavigate(AppRoute.BotChat(host.id, bot.id, cid)) },
+                            onOpenSession = { sid -> onNavigate(AppRoute.Session(SessionRef(host.id, sid))) },
+                            onOpenPausedCalls = { showPausedCalls = true },
+                            onMemoryChanged = ::reloadMemories,
+                        )
+                    }
+                }
+
+                // Conversations header ("Chats · One shared memory" + "+ New")
+                item(key = "bot_chats_header") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = colors.lineSubtle,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = KettuStrings.tf("Chats (%lld)", activeChats.size.toLong()),
+                                style = KettuType.section.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                                color = colors.ink,
+                            )
+                            Text(
+                                text = KettuStrings.t("One shared memory"),
+                                style = KettuType.tag,
+                                color = colors.ink3,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (isOnline) {
+                                Text(
+                                    text = KettuStrings.t("+ New"),
+                                    style = KettuType.tag.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.control,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(enabled = !creatingChat, onClick = ::startNewChat)
+                                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Search bar (when 2+ chats exist or query non-empty)
@@ -748,8 +843,6 @@ fun BotPageScreen(
 @Composable
 private fun BotPageTopBar(
     bot: BotView,
-    host: HostModel,
-    hostName: String,
     isOnline: Boolean,
     hasMemoryProposals: Boolean,
     moreMenuOpen: Boolean,
@@ -758,7 +851,7 @@ private fun BotPageTopBar(
     onOpenSettings: () -> Unit,
     onNewChat: () -> Unit,
     onQuickDispatch: () -> Unit,
-    onOpenTasks: () -> Unit,
+    onOpenWorkRecord: () -> Unit,
     onTogglePause: () -> Unit,
 ) {
     val colors = Palette.colors
@@ -766,80 +859,19 @@ private fun BotPageTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(colors.app)
-            .statusBarsPadding(),
+            .topSafeInsetPadding(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
+                .height(52.dp)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             SessionBackButton(otherWaitingCount = 0, onClick = onBack)
 
-            BotAvatarView(
-                avatar = bot.avatar,
-                name = bot.name,
-                size = 34.dp,
-                botId = bot.id,
-                host = host,
-                status = bot.effectiveStatus,
-                showStatusDot = true,
-                unread = bot.unread,
-                isPrivate = bot.isPrivate,
-                offline = !isOnline,
-                ground = colors.app,
-            )
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(1.dp),
-            ) {
-                Text(
-                    text = bot.name,
-                    style = KettuType.navTitle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
-                    color = colors.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val subtitle = buildList {
-                    if (bot.handle.isNotBlank()) add("@${bot.handle}")
-                    if (hostName.isNotBlank()) add(hostName)
-                }.joinToString(" · ")
-                if (subtitle.isNotBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = KettuType.tag,
-                        color = colors.ink3,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            // Unified circular Liquid Glass Settings & More buttons
-            Box {
-                KettuGlassIconButton(
-                    icon = KettuIcon.Settings,
-                    contentDescription = KettuStrings.t("Settings"),
-                    onClick = onOpenSettings,
-                    tint = colors.ink2,
-                    hazeState = null,
-                )
-                if (hasMemoryProposals) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 6.dp, end = 6.dp)
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(colors.attDot),
-                    )
-                }
-            }
+            Spacer(Modifier.weight(1f))
 
             Box {
                 KettuGlassIconButton(
@@ -873,18 +905,18 @@ private fun BotPageTopBar(
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text(KettuStrings.t("Tasks"), style = KettuType.rowTitle.copy(fontSize = 14.5.sp), color = colors.ink) },
-                        leadingIcon = { KettuIconView(icon = KettuIcon.TaskDaily, size = 16.dp, tint = colors.ink) },
+                        text = { Text(KettuStrings.t("Work record"), style = KettuType.rowTitle.copy(fontSize = 14.5.sp), color = colors.ink) },
+                        leadingIcon = { KettuIconView(icon = KettuIcon.History, size = 16.dp, tint = colors.ink) },
                         onClick = {
                             onMoreMenuChange(false)
-                            onOpenTasks()
+                            onOpenWorkRecord()
                         },
                     )
                     HorizontalDivider(thickness = 0.5.dp, color = colors.line)
                     DropdownMenuItem(
                         text = {
                             Text(
-                                text = if (bot.paused) KettuStrings.t("Resume Bot") else KettuStrings.t("Pause Bot"),
+                                text = if (bot.paused) KettuStrings.tf("Resume %@", bot.name) else KettuStrings.tf("Pause %@", bot.name),
                                 style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
                                 color = colors.ink,
                             )
@@ -902,306 +934,28 @@ private fun BotPageTopBar(
                             onTogglePause()
                         },
                     )
-                    DropdownMenuItem(
-                        text = { Text(KettuStrings.t("Bot settings"), style = KettuType.rowTitle.copy(fontSize = 14.5.sp), color = colors.ink) },
-                        leadingIcon = { KettuIconView(icon = KettuIcon.Settings, size = 16.dp, tint = colors.ink) },
-                        onClick = {
-                            onMoreMenuChange(false)
-                            onOpenSettings()
-                        },
+                }
+            }
+
+            Box {
+                KettuGlassIconButton(
+                    icon = KettuIcon.Settings,
+                    contentDescription = KettuStrings.t("Settings"),
+                    onClick = onOpenSettings,
+                    tint = colors.ink2,
+                    hazeState = null,
+                )
+                if (hasMemoryProposals) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 6.dp, end = 6.dp)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(colors.attDot),
                     )
                 }
             }
-        }
-        HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
-    }
-}
-
-@Composable
-private fun BotOverviewHeader(
-    waitingTasksCount: Int,
-    activeTasksCount: Int,
-    spaceCount: Int?,
-    spaceBytes: Long?,
-    memoryCount: Int,
-    memoryProposals: List<BotMemoryProposal>,
-    onOpenTasks: () -> Unit,
-    onOpenWorkspace: () -> Unit,
-    onOpenMemory: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = Palette.colors
-    val tasksWaiting = waitingTasksCount > 0
-    val tasksRunning = !tasksWaiting && activeTasksCount > 0
-    val totalActive = waitingTasksCount + activeTasksCount
-    val tasksFigure = when {
-        totalActive > 0 -> totalActive.toString()
-        else -> "0"
-    }
-    val tasksSubtitle = when {
-        tasksWaiting && activeTasksCount > 0 ->
-            KettuStrings.tf("%lld waiting · %lld active", waitingTasksCount.toLong(), activeTasksCount.toLong())
-        tasksWaiting -> KettuStrings.t("Needs your attention")
-        tasksRunning -> KettuStrings.t("In progress")
-        else -> KettuStrings.t("Idle")
-    }
-    val workspaceSubtitle = if (spaceBytes != null && spaceBytes > 0L) {
-        BotV2Labels.formatBytes(spaceBytes)
-    } else {
-        KettuStrings.t("notes / inbox")
-    }
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            BotWorkTile(
-                icon = KettuIcon.TaskDaily,
-                iconTint = if (tasksRunning) colors.online else colors.ink2,
-                title = KettuStrings.t("Tasks"),
-                subtitle = tasksSubtitle,
-                figure = tasksFigure,
-                figureMuted = !tasksWaiting && !tasksRunning,
-                attention = tasksWaiting,
-                running = tasksRunning,
-                onClick = onOpenTasks,
-                modifier = Modifier.weight(1f),
-            )
-            BotWorkTile(
-                icon = KettuIcon.Folder,
-                iconTint = colors.folder,
-                title = KettuStrings.t("Workspace"),
-                subtitle = workspaceSubtitle,
-                figure = spaceCount?.toString() ?: "—",
-                figureMuted = (spaceCount ?: 0) == 0,
-                attention = false,
-                running = false,
-                onClick = onOpenWorkspace,
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        BotMemoryEntryRow(
-            memoryCount = memoryCount,
-            memoryProposals = memoryProposals,
-            onClick = onOpenMemory,
-        )
-    }
-}
-
-@Composable
-private fun BotWorkTile(
-    icon: KettuIcon,
-    iconTint: Color,
-    title: String,
-    subtitle: String,
-    figure: String,
-    figureMuted: Boolean,
-    attention: Boolean,
-    running: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = Palette.colors
-    val shape = RoundedCornerShape(16.dp)
-    Surface(
-        modifier = modifier
-            .clip(shape)
-            .clickable(onClick = onClick),
-        shape = shape,
-        color = if (attention) colors.attTint else colors.subtle,
-        border = BorderStroke(0.5.dp, if (attention) colors.attRing else colors.lineSubtle),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 13.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                attention -> colors.attDot
-                                colors.isDark -> Color.White.copy(alpha = 0.09f)
-                                else -> colors.card
-                            },
-                        )
-                        .border(
-                            width = 0.5.dp,
-                            color = when {
-                                attention -> Color.Transparent
-                                colors.isDark -> Color.White.copy(alpha = 0.08f)
-                                else -> colors.lineSubtle
-                            },
-                            shape = CircleShape,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    KettuIconView(
-                        icon = icon,
-                        size = 15.dp,
-                        tint = if (attention) Color.White else iconTint,
-                    )
-                }
-                Text(
-                    text = figure,
-                    style = KettuType.navTitle.copy(
-                        fontSize = 22.sp,
-                        fontWeight = if (figureMuted) FontWeight.SemiBold else FontWeight.Bold,
-                    ).tabular,
-                    color = when {
-                        attention -> colors.att
-                        figureMuted -> colors.ink3
-                        else -> colors.ink
-                    },
-                    maxLines = 1,
-                )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Text(
-                        text = title,
-                        style = KettuType.rowTitle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-                        color = if (attention) colors.att else colors.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (running) {
-                        DotMatrix(size = 9.dp, color = colors.online, animated = true)
-                    }
-                }
-                Text(
-                    text = subtitle,
-                    style = KettuType.tag.copy(
-                        fontSize = 11.5.sp,
-                        fontWeight = if (attention) FontWeight.Medium else FontWeight.Normal,
-                    ),
-                    color = if (attention) colors.att else colors.ink3,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun BotMemoryEntryRow(
-    memoryCount: Int,
-    memoryProposals: List<BotMemoryProposal>,
-    onClick: () -> Unit,
-) {
-    val colors = Palette.colors
-    val proposalCount = memoryProposals.size
-    val hasProposals = proposalCount > 0
-    val shape = RoundedCornerShape(14.dp)
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .clickable(onClick = onClick),
-        shape = shape,
-        color = colors.subtle,
-        border = BorderStroke(0.5.dp, if (hasProposals) colors.attRing else colors.lineSubtle),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (hasProposals) colors.attTint else colors.primaryBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                KettuIconView(
-                    icon = KettuIcon.Idea,
-                    size = 15.dp,
-                    tint = if (hasProposals) colors.att else colors.primaryInk,
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = KettuStrings.t("Bot memory"),
-                        style = KettuType.rowTitle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-                        color = colors.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.card,
-                        border = BorderStroke(0.5.dp, colors.lineSubtle),
-                    ) {
-                        Text(
-                            text = KettuStrings.tf("^[%lld entry](inflect: true)", memoryCount.toLong()),
-                            style = KettuType.tag.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium).tabular,
-                            color = colors.ink2,
-                            modifier = Modifier.padding(horizontal = 6.5.dp, vertical = 2.dp),
-                            maxLines = 1,
-                        )
-                    }
-                }
-                val subtitle = if (hasProposals) {
-                    val firstTitle = memoryProposals.firstOrNull()?.title.orEmpty()
-                    if (firstTitle.isBlank()) {
-                        KettuStrings.tf("^[%lld proposal](inflect: true) waiting for your review", proposalCount.toLong())
-                    } else {
-                        KettuStrings.tf("%lld waiting · %@", proposalCount.toLong(), firstTitle)
-                    }
-                } else {
-                    KettuStrings.t("Shared across every chat")
-                }
-                Text(
-                    text = subtitle,
-                    style = KettuType.tag.copy(
-                        fontSize = 12.sp,
-                        fontWeight = if (hasProposals) FontWeight.Medium else FontWeight.Normal,
-                    ),
-                    color = if (hasProposals) colors.att else colors.ink3,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            if (hasProposals) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(colors.attDot),
-                )
-            }
-            KettuIconView(icon = KettuIcon.ChevronRight, size = 12.dp, tint = colors.faint)
         }
     }
 }

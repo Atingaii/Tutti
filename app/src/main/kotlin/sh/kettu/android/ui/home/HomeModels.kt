@@ -149,6 +149,22 @@ internal data class HomeProject(
     /** 用于排序比较的纯文本名称（无项目返回空串，由 `isNoProject` 决定归位）。 */
     val sortName: String get() = project?.name.orEmpty()
 
+    /** Whether this project is pinned on its computer. */
+    val isPinned: Boolean get() = project?.pinnedAt != null
+
+    /** Archived session count for this project (or No project). */
+    val archivedCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val path = project?.path
+        hostState.archivedSessions.count { s ->
+            if (path != null) !s.scratch && s.projectPath == path else s.scratch
+        }
+    }
+
+    /** Per-project (or No project) session sort saved on the host. */
+    val currentSessionSort: SessionSort
+        get() = (if (project == null) hostState.noProject?.sessionSort else project.sessionSort)
+            ?: SessionSort.ACTIVITY
+
     /** 是否尚无任何会话（用于「显示/隐藏空项目」过滤）。 */
     val isEmptyProject: Boolean get() = project != null && nodes.isEmpty()
 
@@ -159,6 +175,7 @@ internal data class HomeProject(
             isNoProject = project == null,
             name = sortName,
             updatedAt = updatedAt,
+            isPinned = isPinned,
         )
     }
 
@@ -314,8 +331,27 @@ internal data class HomeProject(
                     ),
                 )
             }
-            for (project in state.projects) {
-                if (project.archivedAt != null) continue
+            val activeProjects = state.projects.filter { it.archivedAt == null }
+            val pinnedRaw = activeProjects.filter { it.pinnedAt != null }
+            val unpinned = activeProjects.filter { it.pinnedAt == null }
+            val pinnedOrder = state.noProject?.pinnedProjectOrder.orEmpty()
+            val pinnedRank = HashMap<String, Int>(pinnedOrder.size * 2)
+            pinnedOrder.forEachIndexed { idx, p -> pinnedRank.putIfAbsent(p, idx) }
+            val pinned = pinnedRaw.sortedWith { a, b ->
+                val ra = pinnedRank[a.path]
+                val rb = pinnedRank[b.path]
+                when {
+                    ra != null && rb != null -> if (ra != rb) ra.compareTo(rb) else a.path.compareTo(b.path)
+                    ra != null -> -1
+                    rb != null -> 1
+                    else -> {
+                        val ax = a.pinnedAt ?: 0.0
+                        val bx = b.pinnedAt ?: 0.0
+                        if (ax != bx) ax.compareTo(bx) else a.path.compareTo(b.path)
+                    }
+                }
+            }
+            for (project in pinned + unpinned) {
                 val list = byPath[project.path].orEmpty().sortedWith(latestFirst)
                 out.add(HomeProject(host = host, hostState = state, project = project, nodes = list))
             }

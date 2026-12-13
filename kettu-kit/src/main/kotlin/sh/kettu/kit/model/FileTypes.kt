@@ -242,6 +242,21 @@ object FilePath {
 
     fun name(path: String): String = path.substringAfterLast('/')
 
+    /** Joins a host folder path with a relative path, preserving POSIX or Windows separators. */
+    fun joinHostPath(baseDir: String, relativePath: String): String {
+        val rel = relativePath.trim()
+        val trimmedBase = baseDir.trim()
+        if (rel.isEmpty()) return trimmedBase
+        val isAbsolute = rel.startsWith("/") || rel.startsWith("\\") ||
+            (rel.length >= 2 && rel[1] == ':' && rel[0].isLetter())
+        if (isAbsolute || trimmedBase.isEmpty()) return rel
+        val useBackslash = trimmedBase.contains('\\') && !trimmedBase.contains('/')
+        val sep = if (useBackslash) "\\" else "/"
+        val cleanBase = trimmedBase.trimEnd('/', '\\')
+        val cleanRel = rel.trimStart('/', '\\').let { if (useBackslash) it.replace('/', '\\') else it }
+        return "$cleanBase$sep$cleanRel"
+    }
+
     /** 根目录文件返回空串 `""`。 */
     fun folder(path: String): String {
         val idx = path.lastIndexOf('/')
@@ -582,4 +597,148 @@ object MediaReferences {
     private fun hasScheme(text: String): Boolean = SCHEME_REGEX.containsMatchIn(text)
     private fun hasDrive(text: String): Boolean = DRIVE_REGEX.containsMatchIn(text)
     private fun hasPathStart(text: String): Boolean = PATH_START_REGEX.containsMatchIn(text)
+}
+
+// ============================================================================
+// File Write Result, Size Limits, Diff Gutter Marks, and Editor Find/Replace
+// ============================================================================
+
+/** Result of `files.write`: the new byte SHA-256 version and byte length on disk. */
+@Serializable
+data class FileWritten(
+    val version: String,
+    val size: Int,
+)
+
+/** Size caps matching the host's `files.write` limits (`1 MiB` text, `10 MB` HTML). */
+object FileWriteLimits {
+    const val TEXT_BYTES: Int = 1024 * 1024
+    const val HTML_BYTES: Int = 10_000_000
+
+    fun limitForPath(path: String): Int {
+        val ext = FilePath.name(path).substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return if (ext == "html" || ext == "htm") HTML_BYTES else TEXT_BYTES
+    }
+}
+
+/** Git gutter markings mapped to 1-based line numbers in the current file text. */
+data class CodeChanges(
+    /** 1-based lines that were added or modified. */
+    val changed: Set<Int> = emptySet(),
+    /** 1-based lines immediately following a deleted stretch (0 indicates deletion after the last line). */
+    val removedBefore: Set<Int> = emptySet(),
+) {
+    val isEmpty: Boolean get() = changed.isEmpty() && removedBefore.isEmpty()
+
+    companion object {
+        fun from(diff: LineDiff): CodeChanges {
+            val changed = HashSet<Int>()
+            val removedBefore = HashSet<Int>()
+            var pendingRemoval = false
+            for (line in diff.lines) {
+                when (line.kind) {
+                    DiffLine.Kind.ADDED -> {
+                        line.newNumber?.let { changed.add(it) }
+                        pendingRemoval = false
+                    }
+                    DiffLine.Kind.REMOVED -> {
+                        pendingRemoval = true
+                    }
+                    DiffLine.Kind.CONTEXT -> {
+                        if (pendingRemoval) {
+                            line.newNumber?.let { removedBefore.add(it) }
+                            pendingRemoval = false
+                        }
+                    }
+                }
+            }
+            if (pendingRemoval) {
+                removedBefore.add(0)
+            }
+            return CodeChanges(changed = changed, removedBefore = removedBefore)
+        }
+    }
+}
+
+/** Search options for the in-editor Find & Replace bar. */
+data class EditorFindOptions(
+    val matchCase: Boolean = false,
+    val wholeWord: Boolean = false,
+    val regex: Boolean = false,
+)
+
+/** A half-open character range `[start, end)` matched inside editor text. */
+data class EditorFindMatch(
+    val start: Int,
+    val end: Int,
+) {
+    val length: Int get() = (end - start).coerceAtLeast(0)
+}
+
+/** Pure find & replace engine shared between the monospace editor and unit tests. */
+object EditorFindEngine {
+    /** Finds all non-overlapping matches of [query] inside [text]. Fails only on invalid regex syntax. */
+    fun findAll(
+        text: String,
+        query: String,
+        options: EditorFindOptions = EditorFindOptions(),
+    ): Result<List<EditorFindMatch>> {
+        if (query.isEmpty() || text.isEmpty()) return Result.success(emptyList())
+        val compiled = compileRegex(query, options).getOrElse { return Result.failure(it) }
+        val matches = mutableListOf<EditorFindMatch>()
+        var cursor = 0
+        while (cursor <= text.length) {
+            val found = compiled.find(text, cursor) ?: break
+            val start = found.range.first
+            val end = found.range.last + 1
+            if (end > start) {
+                matches.add(EditorFindMatch(start = start, end = end))
+                cursor = end
+            } else {
+                cursor = start + 1
+            }
+        }
+        return Result.success(matches)
+    }
+
+    /** Replaces all matches of [query] in [text] with [replacement], returning `(updatedText, count)`. */
+    fun replaceAll(
+        text: String,
+        query: String,
+        replacement: String,
+        options: EditorFindOptions = EditorFindOptions(),
+    ): Result<Pair<String, Int>> {
+        val matches = findAll(text, query, options).getOrElse { return Result.failure(it) }
+        if (matches.isEmpty()) return Result.success(text to 0)
+        val out = StringBuilder(text.length)
+        var last = 0
+        for (match in matches) {
+            out.append(text, last, match.start)
+            out.append(replacement)
+            last = match.end
+        }
+        out.append(text, last, text.length)
+        return Result.success(out.toString() to matches.size)
+    }
+
+    /** Replaces a single [match] range inside [text] with [replacement]. */
+    fun replaceOne(text: String, match: EditorFindMatch, replacement: String): String {
+        val safeStart = match.start.coerceIn(0, text.length)
+        val safeEnd = match.end.coerceIn(safeStart, text.length)
+        return buildString(text.length - (safeEnd - safeStart) + replacement.length) {
+            append(text, 0, safeStart)
+            append(replacement)
+            append(text, safeEnd, text.length)
+        }
+    }
+
+    private fun compileRegex(query: String, options: EditorFindOptions): Result<Regex> {
+        val base = if (options.regex) query else Regex.escape(query)
+        val pattern = if (options.wholeWord) "\\b(?:$base)\\b" else base
+        val flags = buildSet {
+            if (!options.matchCase) add(RegexOption.IGNORE_CASE)
+            add(RegexOption.MULTILINE)
+        }
+        return runCatching { Regex(pattern, flags) }
+    }
 }

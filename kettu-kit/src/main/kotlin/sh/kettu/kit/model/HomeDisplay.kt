@@ -91,6 +91,9 @@ fun shouldShowHomeBotsSection(
 /** 展开树每个项目默认展示的根会话/任务条数上限（与桌面端侧边栏 `ROWS_SHOWN = 5` 一致）。 */
 const val HOME_TREE_ROWS_SHOWN: Int = 5
 
+/** Stable fold key in `homeFolds` for Home's collapsible Bots strip section. */
+const val HOME_BOTS_FOLD_KEY: String = "section:bots"
+
 /**
  * 生成首页展开树单个项目在 `homeFolds` 中的持久化键名，避免与主机分组键 `host:<hostId>` 冲突。
  * 无项目（[projectPath] 为 `null`）统一使用 `:none` 占位，与 iOS / HarmonyOS 三端保持一致。
@@ -296,13 +299,14 @@ object HomeSequenceOrder {
 }
 
 /**
- * 首页项目排序用的轻量元数据描述符，解耦 UI 层与排序算法便于单元测试。
+ * Lightweight metadata descriptor for Home project sorting, decoupling UI from sort logic.
  */
 data class HomeSortableProject(
     val id: String,
     val isNoProject: Boolean,
     val name: String,
     val updatedAt: Double,
+    val isPinned: Boolean = false,
 )
 
 /**
@@ -310,13 +314,11 @@ data class HomeSortableProject(
  */
 object HomeProjectSorter {
     /**
-     * 按指定排序策略重排单个项目集合（可用于单主机分组内或平铺全列表）。
-     *
-     * @param items 待排序项目。
-     * @param sort 排序策略。
-     * @param keepNoProjectFirstInCustom 自定义顺序下是否将 `No project` 固定置于首位（按电脑分组时为 `true`，多机平铺时为 `false`）。
-     * @param locale 本地化名称排序使用的区域设置。
-     * @param descriptor 提取排序所需字段。
+     * Sorts a project collection (within a computer group or in the flat list):
+     * - In [HomeProjectSort.CUSTOM], keeps `No project` first when [keepNoProjectFirstInCustom]
+     *   is true, then pinned projects among pinned, then unpinned projects among unpinned.
+     * - In [HomeProjectSort.RECENT] / [HomeProjectSort.NAME], keeps `No project` first and
+     *   pinned projects before unpinned projects before applying activity/name comparison.
      */
     fun <T> sortProjects(
         items: List<T>,
@@ -331,23 +333,30 @@ object HomeProjectSorter {
         }
         return when (sort) {
             HomeProjectSort.CUSTOM -> {
-                if (!keepNoProjectFirstInCustom) {
-                    items
-                } else {
-                    indexed.sortedWith { lhs, rhs ->
+                indexed.sortedWith { lhs, rhs ->
+                    if (keepNoProjectFirstInCustom) {
                         val ln = lhs.third.isNoProject
                         val rn = rhs.third.isNoProject
-                        if (ln != rn) {
-                            if (ln) -1 else 1
-                        } else {
-                            lhs.first.compareTo(rhs.first)
-                        }
-                    }.map { it.second }
-                }
+                        if (ln != rn) return@sortedWith if (ln) -1 else 1
+                    }
+                    val lp = lhs.third.isPinned
+                    val rp = rhs.third.isPinned
+                    if (lp != rp) {
+                        if (lp) -1 else 1
+                    } else {
+                        lhs.first.compareTo(rhs.first)
+                    }
+                }.map { it.second }
             }
 
             HomeProjectSort.RECENT -> {
                 indexed.sortedWith { lhs, rhs ->
+                    val ln = lhs.third.isNoProject
+                    val rn = rhs.third.isNoProject
+                    if (ln != rn) return@sortedWith if (ln) -1 else 1
+                    val lp = lhs.third.isPinned
+                    val rp = rhs.third.isPinned
+                    if (lp != rp) return@sortedWith if (lp) -1 else 1
                     val la = lhs.third.updatedAt
                     val ra = rhs.third.updatedAt
                     if (la != ra) {
@@ -363,12 +372,12 @@ object HomeProjectSorter {
                 indexed.sortedWith { lhs, rhs ->
                     val ln = lhs.third.isNoProject
                     val rn = rhs.third.isNoProject
-                    if (ln != rn) {
-                        if (ln) -1 else 1
-                    } else {
-                        val cmp = naturalCompare(lhs.third.name, rhs.third.name, collator)
-                        if (cmp != 0) cmp else lhs.first.compareTo(rhs.first)
-                    }
+                    if (ln != rn) return@sortedWith if (ln) -1 else 1
+                    val lp = lhs.third.isPinned
+                    val rp = rhs.third.isPinned
+                    if (lp != rp) return@sortedWith if (lp) -1 else 1
+                    val cmp = naturalCompare(lhs.third.name, rhs.third.name, collator)
+                    if (cmp != 0) cmp else lhs.first.compareTo(rhs.first)
                 }.map { it.second }
             }
         }

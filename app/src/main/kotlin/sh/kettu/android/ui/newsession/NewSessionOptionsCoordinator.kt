@@ -218,7 +218,7 @@ internal fun resolveNewSessionComposerPills(
     val effortOption = nonModeOptions.firstOrNull { it.category == ConfigOption.Category.THOUGHT_LEVEL && !it.isBoolean }
     val activeSpeed = options.activeSpeed()
     val ultracodeOn = options.switches().any {
-        it.id.contains("ultra", ignoreCase = true) && (it.value as? ConfigValue.Bool)?.value == true
+        it.id.contains("ultra", ignoreCase = true) && it.isBooleanOn
     }
     val effortLabel = if (ultracodeOn) null else effortOption?.let(::shownEffortLabel)
 

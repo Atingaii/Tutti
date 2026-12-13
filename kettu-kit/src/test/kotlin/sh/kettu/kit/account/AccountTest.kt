@@ -748,4 +748,16 @@ class AccountTest {
         assertEquals("Name-2", server.ownClientName)
         assertEquals("Name-2", server.patchPayloads.last()["name"])
     }
+
+    @Test
+    fun `AccountReading 解析 maxDevices 为 null 的无限设备额度`() {
+        val raw = """{"account":{"id":"u1","email":"ada@example.com","name":"Ada","avatarUrl":null},"subscription":{"status":"none"},"plan":{"id":"free","name":"Free","maxDevices":null,"storageBytes":104857600},"usage":{"devices":9,"storageBytes":1024}}"""
+        val reading = AccountReading.fromJson(
+            sh.kettu.kit.core.KettuJson.parseToJsonElement(raw),
+            "https://www.kettu.test",
+        )
+        assertNotNull(reading)
+        assertEquals(AccountPlan(id = "free", name = "Free", maxDevices = null, storageBytes = 104_857_600L), reading!!.account.plan)
+        assertEquals(AccountUsage(devices = 9, storageBytes = 1024L), reading.account.usage)
+    }
 }

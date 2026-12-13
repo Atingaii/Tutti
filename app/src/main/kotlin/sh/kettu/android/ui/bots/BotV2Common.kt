@@ -71,8 +71,117 @@ enum class BotPanelSection {
     fun localizedTitle(): String = when (this) {
         Tasks -> KettuStrings.t("Tasks")
         Memory -> KettuStrings.t("Memory")
-        Space -> KettuStrings.t("Space")
+        Space -> KettuStrings.t("Files")
     }
+}
+
+/**
+ * 8-section anchors for the unified single-page Bot Settings screen (Desktop 12-08 A·V parity):
+ * Role, Model, Access, Who can call it, Notifications, Limits, Computer, Pause or delete.
+ */
+enum class BotSettingsAnchor {
+    Role,
+    Model,
+    Access,
+    WhoCanCall,
+    Notifications,
+    Limits,
+    Computer,
+    PauseOrDelete,
+    ;
+
+    fun localizedTitle(): String = when (this) {
+        Role -> KettuStrings.t("Role")
+        Model -> KettuStrings.t("Model")
+        Access -> KettuStrings.t("Access")
+        WhoCanCall -> KettuStrings.t("Who can call it")
+        Notifications -> KettuStrings.t("Notifications")
+        Limits -> KettuStrings.t("Limits")
+        Computer -> KettuStrings.t("Computer")
+        PauseOrDelete -> KettuStrings.t("Pause or delete")
+    }
+
+    companion object {
+        fun fromInitialTab(tab: BotSettingsTab): BotSettingsAnchor = when (tab) {
+            BotSettingsTab.Brain -> Role
+            BotSettingsTab.Access -> Access
+            BotSettingsTab.Triggers -> WhoCanCall
+            BotSettingsTab.System -> Computer
+        }
+    }
+}
+
+/** Priority-ordered status capsule shown in the top-right corner of a Bot chat. */
+sealed interface BotStatusCapsuleState {
+    data object Offline : BotStatusCapsuleState
+    data object Paused : BotStatusCapsuleState
+    data class Waiting(val count: Int) : BotStatusCapsuleState
+    data class Working(val count: Int) : BotStatusCapsuleState
+    data object Idle : BotStatusCapsuleState
+}
+
+/**
+ * Resolves the Bot chat top-right status capsule priority:
+ * Offline > Paused > Waiting(count > 0) > Working(count > 0) > Idle.
+ */
+fun resolveBotStatusCapsule(
+    online: Boolean,
+    paused: Boolean,
+    waitingCount: Int,
+    activeCount: Int,
+): BotStatusCapsuleState = when {
+    !online -> BotStatusCapsuleState.Offline
+    paused -> BotStatusCapsuleState.Paused
+    waitingCount > 0 -> BotStatusCapsuleState.Waiting(waitingCount)
+    activeCount > 0 -> BotStatusCapsuleState.Working(activeCount)
+    else -> BotStatusCapsuleState.Idle
+}
+
+private val ROLE_HEADING_PREFIX_REGEX = Regex("^#{1,6}\\s+")
+private val ROLE_BULLET_PREFIX_REGEX = Regex("^[-*+]\\s+")
+private val ROLE_SENTENCE_END_REGEX = Regex("(?:[.!?](?:\\s|$)|[。！？])")
+
+/**
+ * Extracts a concise first sentence from `ROLE.md` for the Bot A·V profile header and
+ * the Role summary row in Bot Settings (matching iOS `BotDisplay.roleFirstSentence`).
+ */
+fun extractRoleFirstSentence(
+    roleMarkdown: String,
+    botName: String = "",
+    fallbackDescription: String = "",
+): String {
+    val lowerName = botName.trim().lowercase(Locale.ROOT)
+    for (raw in roleMarkdown.lineSequence()) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) continue
+        if (trimmed.startsWith("#")) {
+            val headingBody = trimmed.replace(ROLE_HEADING_PREFIX_REGEX, "").trim()
+            val lower = headingBody.lowercase(Locale.ROOT)
+            if (lower == "role" || lower == "delivery" || (lowerName.isNotEmpty() && lower == lowerName)) {
+                continue
+            }
+            if (headingBody.isNotEmpty()) return extractFirstSentence(headingBody)
+            continue
+        }
+        val cleaned = trimmed
+            .replace(ROLE_BULLET_PREFIX_REGEX, "")
+            .replace("**", "")
+            .replace("`", "")
+            .trim()
+        if (cleaned.isNotEmpty()) {
+            return extractFirstSentence(cleaned)
+        }
+    }
+    return fallbackDescription.trim()
+}
+
+private fun extractFirstSentence(text: String): String {
+    val match = ROLE_SENTENCE_END_REGEX.find(text)
+    if (match != null) {
+        val sentence = text.substring(0, match.range.last + 1).trim()
+        if (sentence.isNotEmpty()) return sentence
+    }
+    return text
 }
 
 /**

@@ -10,27 +10,15 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
@@ -40,19 +28,19 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import cn.sparkon.tutti.BuildConfig
 import cn.sparkon.tutti.system.AppLockController
+import cn.sparkon.tutti.system.AppShortcutsController
+import cn.sparkon.tutti.system.KettuLockCoverScreen
 import cn.sparkon.tutti.system.KettuNotificationManager
 import cn.sparkon.tutti.system.LiveUpdatesController
+import cn.sparkon.tutti.system.RecentsPrivacyBlurOverlay
 import cn.sparkon.tutti.system.Traces
-import cn.sparkon.tutti.theme.KettuBrandIcon
-import cn.sparkon.tutti.theme.KettuIcon
-import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuTheme
-import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.theme.SystemBarsFollowTheme
 import cn.sparkon.tutti.ui.common.AppOrientationLock
 import cn.sparkon.tutti.ui.common.LocalAppLocked
 import cn.sparkon.tutti.ui.settings.createSecureScreenObserver
+import sh.kettu.kit.model.ExternalShortcutDestination
 import sh.kettu.kit.push.PushNotice
 
 /**
@@ -106,6 +94,7 @@ class MainActivity : AppCompatActivity() {
                 textSizeStep = ui.textSizeStep,
                 languageVersion = ui.languageVersion,
                 appIcon = ui.appIcon,
+                themeStore = appModel.themeStore,
             ) {
                 SystemBarsFollowTheme(this@MainActivity)
                 // The benches find views by their test tags.
@@ -171,7 +160,15 @@ class MainActivity : AppCompatActivity() {
         if ((BuildConfig.DEBUG || BuildConfig.BENCH) && intent.getBooleanExtra("kettu_bench_stream", false)) {
             appModel.playBenchTurn()
         }
-        intent.data?.let { appModel.handleIncomingUri(it) }
+        intent.data?.let { uri ->
+            if (appModel.handleShortcutUri(uri.toString())) return
+            appModel.handleIncomingUri(uri)
+            return
+        }
+        val shortcutId = intent.getStringExtra(AppShortcutsController.EXTRA_SHORTCUT_ID)
+        if (!shortcutId.isNullOrBlank() && appModel.handleShortcutUri(shortcutId)) {
+            return
+        }
         val discoveryHostId = intent.getStringExtra(KettuNotificationManager.EXTRA_DISCOVERY_HOST_ID)
         if (!discoveryHostId.isNullOrBlank()) {
             appModel.openDiscoveryRequest(discoveryHostId)
@@ -184,6 +181,14 @@ class MainActivity : AppCompatActivity() {
                 appModel.openDiscoveryRequest(notice.host)
                 return
             }
+        }
+        if (intent.getBooleanExtra(AppShortcutsController.EXTRA_OPEN_SEARCH, false)) {
+            appModel.openExternalShortcut(ExternalShortcutDestination.Search())
+            return
+        }
+        if (intent.getBooleanExtra(AppShortcutsController.EXTRA_OPEN_PAIRING, false)) {
+            appModel.openExternalShortcut(ExternalShortcutDestination.ScanPairingCode)
+            return
         }
         if (intent.getBooleanExtra(LiveUpdatesController.EXTRA_OPEN_OVERVIEW, false)) {
             appModel.navigateTo(AppRoute.Overview)
@@ -249,12 +254,14 @@ internal fun AppLockGate(
             Box(modifier = Modifier.fillMaxSize().background(Palette.colors.app))
         }
 
+        RecentsPrivacyBlurOverlay(lock = lock)
+
         AnimatedVisibility(
             visible = locked,
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
-            LockCoverScreen(
+            KettuLockCoverScreen(
                 onUnlock = { lock.unlock(activity, KettuStrings.t("Unlock Kettu")) },
             )
         }
@@ -266,52 +273,6 @@ internal fun AppLockGate(
                 lock.unlock(activity, KettuStrings.t("Unlock Kettu"))
             }
         }
-    }
-}
-
-/** 生物识别锁定遮罩页（对应 iOS LockCover.swift）。 */
-@Composable
-private fun LockCoverScreen(onUnlock: () -> Unit) {
-    val colors = Palette.colors
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            // Takes every touch, which would otherwise reach the content under the cover.
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) awaitPointerEvent().changes.forEach { it.consume() }
-                }
-            }
-            .background(colors.app.copy(alpha = 0.96f))
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Spacer(Modifier.weight(1f))
-        KettuBrandIcon(size = 64.dp)
-        Spacer(Modifier.height(16.dp))
-        Text(
-            text = KettuStrings.t("Kettu is locked"),
-            style = KettuType.navTitle,
-            color = colors.ink,
-        )
-        Spacer(Modifier.weight(1f))
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .clip(CircleShape)
-                .clickable(onClick = onUnlock)
-                .padding(16.dp),
-        ) {
-            KettuIconView(icon = KettuIcon.Lock, size = 34.dp, tint = colors.control)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = KettuStrings.t("Tap to unlock"),
-                style = KettuType.facts,
-                color = colors.ink3,
-            )
-        }
-        Spacer(Modifier.height(24.dp))
     }
 }
 

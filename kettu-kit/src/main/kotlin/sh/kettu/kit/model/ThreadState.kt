@@ -318,6 +318,8 @@ class ThreadState private constructor(
     private var _cachedEntries: List<ThreadEntry>? = null
     private var _planEntryCached: Boolean = false
     private var _cachedPlanEntry: PlanEntry? = null
+    private var _swarmReceiptCached: Boolean = false
+    private var _cachedSwarmReceipt: ThreadSwarmReceipt? = null
 
     val sessionJson: JsonObject get() = _sessionJson
     val session: SessionView get() = _session
@@ -335,6 +337,17 @@ class ThreadState private constructor(
                 _planEntryCached = true
             }
             return _cachedPlanEntry
+        }
+
+    /** Lightweight Swarm receipt decoded from `session.swarm` when this session coordinates a Swarm. */
+    val swarmReceipt: ThreadSwarmReceipt?
+        get() {
+            if (!_swarmReceiptCached) {
+                val rawSwarm = _sessionJson["swarm"] as? JsonObject
+                _cachedSwarmReceipt = rawSwarm?.let { ThreadSwarmReceipt.fromJson(it) }
+                _swarmReceiptCached = true
+            }
+            return _cachedSwarmReceipt
         }
 
     /** 内部零拷贝访问入口，供同模块读路径避免整表复制。 */
@@ -399,6 +412,8 @@ class ThreadState private constructor(
         it._cachedEntries = _cachedEntries
         it._planEntryCached = _planEntryCached
         it._cachedPlanEntry = _cachedPlanEntry
+        it._swarmReceiptCached = _swarmReceiptCached
+        it._cachedSwarmReceipt = _cachedSwarmReceipt
     }
 
     /** 用全新快照整体替换当前状态（例如重连或 seq 断层恢复）。 */
@@ -415,6 +430,32 @@ class ThreadState private constructor(
             _older = page.older
             if (_revision == beforeRev) _revision += 1L
         }
+    }
+
+    /**
+     * Preserves already-loaded older history entries from [previous] when a fresh single-page
+     * snapshot overlaps with it. Returns true when at least one older entry is prepended.
+     */
+    fun preserveOlderPrefixFrom(previous: ThreadState): Boolean {
+        if (_older == null) return false
+        if (previous._session.id != _session.id) return false
+        val firstSnapId = _order.firstOrNull { !it.startsWith(OPTIMISTIC_ENTRY_PREFIX) } ?: return false
+        val overlapIndex = previous._order.indexOf(firstSnapId)
+        if (overlapIndex <= 0) return false
+        val prefix = ArrayList<JsonObject>(overlapIndex)
+        for (i in 0 until overlapIndex) {
+            val id = previous._order[i]
+            if (id.startsWith(OPTIMISTIC_ENTRY_PREFIX)) continue
+            val rawEntry = previous._raw[id] ?: continue
+            prefix.add(rawEntry)
+        }
+        if (prefix.isEmpty()) return false
+        prepend(prefix)
+        if (_older != previous._older) {
+            _older = previous._older
+            markMutated()
+        }
+        return true
     }
 
     /** 将更早的条目插入到列表头部，跳过已存在的条目 ID。 */
@@ -584,6 +625,8 @@ class ThreadState private constructor(
                         val merged = _sessionJson.mergingChanges(patch.changes)
                         _session = ModelJson.decodeFromJsonElement<SessionView>(merged)
                         _sessionJson = merged
+                        _swarmReceiptCached = false
+                        _cachedSwarmReceipt = null
                         mutated = true
                     }
                     Patch.ThreadReset, is Patch.ThreadTruncate -> Unit
@@ -592,6 +635,8 @@ class ThreadState private constructor(
         } catch (err: Throwable) {
             _sessionJson = savedSessionJson
             _session = savedSession
+            _swarmReceiptCached = false
+            _cachedSwarmReceipt = null
             if (_order.size > savedOrderSize) {
                 _order.subList(savedOrderSize, _order.size).clear()
             }
@@ -681,6 +726,8 @@ class ThreadState private constructor(
                     val merged = _sessionJson.mergingChanges(patch.changes)
                     _session = ModelJson.decodeFromJsonElement<SessionView>(merged)
                     _sessionJson = merged
+                    _swarmReceiptCached = false
+                    _cachedSwarmReceipt = null
                 }
                 Patch.ThreadReset -> {
                     _order.clear()
@@ -725,6 +772,8 @@ class ThreadState private constructor(
         _planJson = other._planJson
         _planEntryCached = false
         _cachedPlanEntry = null
+        _swarmReceiptCached = false
+        _cachedSwarmReceipt = null
         markMutated()
     }
 

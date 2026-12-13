@@ -535,7 +535,7 @@ object RelayDisplay {
         if (hostUi.linkVisual != HostLinkVisual.Online) return null
         return when (val r = hostUi.reach) {
             is HostReach.Direct -> RoutePillSpec(
-                label = KettuStrings.t("Direct"),
+                label = KettuStrings.t("Local network"),
                 tone = RoutePillTone.Success,
             )
             is HostReach.Relay -> {
@@ -582,7 +582,7 @@ object RelayDisplay {
         return when (hostUi.linkVisual) {
             HostLinkVisual.Online -> {
                 val base = when (val r = hostUi.reach) {
-                    is HostReach.Direct -> KettuStrings.t("Direct (LAN)")
+                    is HostReach.Direct -> KettuStrings.t("Local network")
                     is HostReach.Relay -> {
                         if (isOwnRelayRoute(r, hostUi, snapshot, main)) {
                             if (hostUi.hasDualRelay && hostUi.relayRoutePreference == HostRelayPreference.OWN) {
@@ -644,8 +644,8 @@ object RelayDisplay {
         return when (hostUi.linkVisual) {
             HostLinkVisual.Online -> when (val r = hostUi.reach) {
                 is HostReach.Direct -> ConnectionHostRouteSummary(
-                    detail = KettuStrings.t("Direct (LAN)"),
-                    pill = RoutePillSpec(KettuStrings.t("Direct"), RoutePillTone.Success),
+                    detail = KettuStrings.t("Local network"),
+                    pill = RoutePillSpec(KettuStrings.t("Local network"), RoutePillTone.Success),
                 )
                 is HostReach.Relay -> {
                     if (isOwnRelayRoute(r, hostUi, snapshot, main)) {
@@ -739,7 +739,7 @@ object RelayDisplay {
             }
         }
         return when (val r = hostUi.reach) {
-            is HostReach.Direct -> KettuStrings.t("Direct (LAN)")
+            is HostReach.Direct -> KettuStrings.t("Local network")
             is HostReach.Relay -> {
                 if (isOwnRelayRoute(r, hostUi, snapshot, main)) {
                     val rtt = snapshot.ownRoundTripFor(r.origin)
@@ -787,14 +787,14 @@ object RelayDisplay {
             }
         }
         if (hostUi.usesKettuRelay) {
-            return KettuStrings.t("Official Kettu relay")
+            return KettuStrings.t("Official relay")
         }
-        return KettuStrings.t("Direct (LAN / VPN)")
+        return KettuStrings.t("Local network / VPN")
     }
 
     /**
      * Compact host connection label used in You -> Computers and compact menus.
-     * Examples: "Direct", "Official relay · Shanghai", "Own relay · relay.example.com".
+     * Examples: "Local network", "Official relay · Shanghai", "Own relay · relay.example.com".
      */
     fun formatHostReachShort(
         hostUi: HostUiState,
@@ -807,7 +807,7 @@ object RelayDisplay {
         }
         return when (hostUi.linkVisual) {
             HostLinkVisual.Online -> when (val r = hostUi.reach) {
-                is HostReach.Direct -> KettuStrings.t("Direct")
+                is HostReach.Direct -> KettuStrings.t("Local network")
                 is HostReach.Relay -> {
                     if (isOwnRelayRoute(r, hostUi, snapshot, main)) {
                         KettuStrings.tf("Own relay · %@", OwnRelay.name(r.origin))
@@ -850,7 +850,7 @@ object RelayDisplay {
             return KettuStrings.t("Restarting to install update…")
         }
         return when (val r = hostUi.reach) {
-            is HostReach.Direct -> KettuStrings.t("Direct (LAN)")
+            is HostReach.Direct -> KettuStrings.t("Local network")
             is HostReach.Relay -> {
                 if (isOwnRelayRoute(r, hostUi, snapshot, main)) {
                     KettuStrings.tf("Own relay · %@", OwnRelay.name(r.origin))
@@ -872,7 +872,7 @@ object RelayDisplay {
             }
             is HostReach.Missed -> hostUi.displayNotice() ?: KettuStrings.t("Offline")
             null -> when (hostUi.linkVisual) {
-                HostLinkVisual.Online -> KettuStrings.t("Direct (LAN)")
+                HostLinkVisual.Online -> KettuStrings.t("Local network")
                 HostLinkVisual.Connecting -> KettuStrings.t("Connecting…")
                 HostLinkVisual.Reconnecting -> KettuStrings.t("Reconnecting…")
                 HostLinkVisual.Failed -> hostUi.displayNotice() ?: KettuStrings.t("Couldn't connect")

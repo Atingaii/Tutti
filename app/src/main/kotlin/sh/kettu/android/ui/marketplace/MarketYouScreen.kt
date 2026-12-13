@@ -164,11 +164,13 @@ fun MarketYouScreen(
                 return@LazyColumn
             }
 
-            // Signed-out onboarding view (y5-signedout single-column layout)
+            // Signed-out onboarding view instructing sign-in on this computer (matches g10-market)
             if (account == null) {
                 item(key = "you_signed_out_hero") {
                     SignedOutYouSection(
-                        onSignIn = { onNavigate(AppRoute.YouPage(YouSubPage.Account)) },
+                        hostName = hostUi.name,
+                        checking = loading,
+                        onCheckStatus = { scope.launch { reload() } },
                     )
                 }
                 return@LazyColumn
@@ -480,7 +482,9 @@ fun MarketYouScreen(
 
 @Composable
 private fun SignedOutYouSection(
-    onSignIn: () -> Unit,
+    hostName: String,
+    checking: Boolean,
+    onCheckStatus: () -> Unit,
 ) {
     val colors = Palette.colors
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -502,23 +506,28 @@ private fun SignedOutYouSection(
                     KettuIconView(icon = KettuIcon.User, size = 26.dp, tint = colors.ink2)
                 }
                 Text(
-                    text = KettuStrings.t("Share what you make with Kettu"),
+                    text = KettuStrings.tf("Sign in to Kettu on %@", hostName),
                     style = KettuType.navTitle.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.ink,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = KettuStrings.t("Sign in with your Kettu account to publish skills, workflows, plugins and MCP servers, and to see how they're used. Browsing and installing work without an account."),
+                    text = KettuStrings.tf(
+                        "Sign in on %@ to publish skills, workflows, plugins and MCP servers, and to see how they're used. Browsing and installing work without an account.",
+                        hostName,
+                    ),
                     style = KettuType.facts.copy(fontSize = 14.sp, lineHeight = 20.sp),
                     color = colors.ink2,
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(4.dp))
                 MarketPillButton(
-                    text = KettuStrings.t("Sign in"),
+                    text = KettuStrings.t("Check sign-in status"),
                     variant = MarketPillButtonVariant.Primary,
+                    loading = checking,
+                    enabled = !checking,
                     modifier = Modifier.fillMaxWidth(),
-                    onClick = onSignIn,
+                    onClick = onCheckStatus,
                 )
             }
         }

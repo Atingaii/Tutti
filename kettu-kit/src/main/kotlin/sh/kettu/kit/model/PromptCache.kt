@@ -46,10 +46,10 @@ data class KnownPromptCacheExpiry(
 data class PromptCacheHit(
     /** Epoch ms of the latest request when [source] is [Source.LAST_REQUEST], else null. */
     val atMs: Long?,
-    val cacheRead: Int,
-    val cacheWrite: Int?,
-    val uncachedInput: Int,
-    val totalInput: Int,
+    val cacheRead: Long,
+    val cacheWrite: Long?,
+    val uncachedInput: Long,
+    val totalInput: Long,
     /** Share of total input served from cache (`cacheRead / totalInput`), clamped to `[0.0, 1.0]`. */
     val share: Double,
     val source: Source,
@@ -94,14 +94,13 @@ fun promptCacheHitOf(lastRequest: LastRequest?): PromptCacheHit? {
     val uncachedInput = lastRequest.input
     val cacheRead = lastRequest.cacheRead
     val cacheWrite = lastRequest.cacheWrite
-    if (uncachedInput < 0 || cacheRead < 0 || (cacheWrite != null && cacheWrite < 0)) {
+    if (uncachedInput < 0L || cacheRead < 0L || (cacheWrite != null && cacheWrite < 0L)) {
         return null
     }
-    val totalLong = uncachedInput.toLong() + cacheRead.toLong() + (cacheWrite?.toLong() ?: 0L)
-    if (totalLong <= 0L) return null
-    val totalInput = totalLong.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    val totalInput = uncachedInput + cacheRead + (cacheWrite ?: 0L)
+    if (totalInput <= 0L) return null
     val atMs = lastRequest.at.takeIf { it.isFinite() && it > 0.0 }?.roundToLong()
-    val share = (cacheRead.toDouble() / totalLong.toDouble()).coerceIn(0.0, 1.0)
+    val share = (cacheRead.toDouble() / totalInput.toDouble()).coerceIn(0.0, 1.0)
     return PromptCacheHit(
         atMs = atMs,
         cacheRead = cacheRead,
@@ -122,13 +121,12 @@ fun promptCacheHitOf(tokens: TokenTotals?): PromptCacheHit? {
     val uncachedInput = tokens.input
     val cacheRead = tokens.cacheRead
     val cacheWrite = tokens.cacheWrite
-    if (uncachedInput < 0 || cacheRead < 0 || (cacheWrite != null && cacheWrite < 0)) {
+    if (uncachedInput < 0L || cacheRead < 0L || (cacheWrite != null && cacheWrite < 0L)) {
         return null
     }
-    val totalLong = uncachedInput.toLong() + cacheRead.toLong() + (cacheWrite?.toLong() ?: 0L)
-    if (totalLong <= 0L) return null
-    val totalInput = totalLong.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-    val share = (cacheRead.toDouble() / totalLong.toDouble()).coerceIn(0.0, 1.0)
+    val totalInput = uncachedInput + cacheRead + (cacheWrite ?: 0L)
+    if (totalInput <= 0L) return null
+    val share = (cacheRead.toDouble() / totalInput.toDouble()).coerceIn(0.0, 1.0)
     return PromptCacheHit(
         atMs = null,
         cacheRead = cacheRead,

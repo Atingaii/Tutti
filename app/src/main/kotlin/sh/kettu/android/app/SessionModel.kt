@@ -32,9 +32,18 @@ import sh.kettu.kit.client.sideClear
 import sh.kettu.kit.client.sideStop
 import sh.kettu.kit.client.undoMcpChange
 import sh.kettu.kit.client.workflowSuggestions
+import sh.kettu.kit.client.setSessionProvider
 import sh.kettu.kit.core.HostRpcException
+import sh.kettu.kit.model.AgentDefaultProviderChoice
 import sh.kettu.kit.model.AgentOptions
+import sh.kettu.kit.model.AgentProviderRouting
 import sh.kettu.kit.model.Attachment
+import sh.kettu.kit.model.HostModelProvider
+import sh.kettu.kit.model.ProviderProtocol
+import sh.kettu.kit.model.ProviderSelectionDecision
+import sh.kettu.kit.model.SessionProviderArg
+import sh.kettu.kit.model.SessionProviderTarget
+import sh.kettu.kit.model.SessionProviderView
 import sh.kettu.kit.model.BotSessionRef
 import sh.kettu.kit.model.ConfigOption
 import sh.kettu.kit.model.ConfigValue
@@ -77,6 +86,29 @@ import sh.kettu.kit.model.applyConfigOptionPick
 import sh.kettu.kit.model.formatBotHandoffResources
 import sh.kettu.kit.model.matchLeadingBotHandoff
 import sh.kettu.kit.model.showing
+
+/** Selection emitted when the user picks a custom provider model or official model in the picker. */
+data class ModelPickerProviderSelection(
+    val provider: HostModelProvider?,
+    val protocol: ProviderProtocol?,
+    val modelId: String,
+    val modelName: String,
+)
+
+/** Composer notice banner state for a pending next-turn or staged handoff provider switch. */
+data class SessionProviderNotice(
+    val target: SessionProviderTarget,
+    val targetProviderName: String,
+    val targetModelName: String,
+    val mode: Mode,
+    val previousProvider: SessionProviderView?,
+    val previousModelValue: String,
+) {
+    enum class Mode {
+        SAME_PROTOCOL,
+        HANDOFF,
+    }
+}
 
 /**
  * Seeds sensible initial option values (remembered/default model, effort, model_config, and speed)
@@ -162,6 +194,13 @@ data class SessionUiState(
     val pendingSwitchAgentId: String? = null,
     /** Staged target agent config picks (model, effort, speed, mode) sent with `sessions.switchAgent`. */
     val pendingSwitchOptions: Map<String, ConfigValue> = emptyMap(),
+    /** Staged provider override for `sessions.switchAgent` (handoff or cross-agent switch). */
+    val pendingSwitchProvider: SessionProviderArg? = null,
+    /** True while `sessions.setProvider` is in flight so `optimisticProvider` takes UI precedence. */
+    val hasOptimisticProvider: Boolean = false,
+    val optimisticProvider: SessionProviderView? = null,
+    /** Banner state for an active next-turn or staged handoff provider switch. */
+    val providerSwitchNotice: SessionProviderNotice? = null,
     val summarizeBeforeSwitch: Boolean = true,
     val openedElsewhere: List<String> = emptyList(),
     /** Optimistic config-option picks applied immediately while `sessions.setConfigOption` settles. */
@@ -196,6 +235,71 @@ data class SessionUiState(
     /** Active set-aside turns from Edit from here until the next send or Put back. */
     val rewound: RewoundView?
         get() = sessionView?.rewound
+
+    /** Whether this session already has at least one recorded user turn. */
+    val hasTurns: Boolean
+        get() = olderCursor != null || entries.any { it is ThreadEntry.User }
+
+    /** Authoritative provider recorded on the host for this session (null when official). */
+    val baseProvider: SessionProviderView?
+        get() = sessionView?.provider ?: summary?.provider
+
+    /** Effective provider shown in the composer model chip and model picker. */
+    val effectiveProvider: SessionProviderView?
+        get() {
+            if (pendingSwitchAgentId != null) {
+                return pendingSwitchProvider?.viewOrNull
+            }
+            return AgentProviderRouting.resolveEffectiveProvider(
+                hasOptimistic = hasOptimisticProvider,
+                optimistic = optimisticProvider,
+                pendingProvider = sessionView?.pendingProvider,
+                localSwitch = providerSwitchNotice?.target,
+                sessionProvider = baseProvider,
+            )
+        }
+
+    /** Session config options overlaid with optimistic picks and dynamic custom-provider effort. */
+    fun resolvedConfigOptions(
+        providers: List<HostModelProvider>,
+        agentOptions: List<AgentOptions>,
+    ): List<ConfigOption> {
+        val shown = configOptions
+        val activeProv = effectiveProvider ?: return shown
+        val currentAgentId = sessionView?.agentId ?: summary?.agentId ?: return shown
+        val providerRecord = providers.firstOrNull { it.id == activeProv.providerId }
+        val knownLevels = agentOptions.firstOrNull { it.agentId == currentAgentId }?.levels
+        val currentEffort = shown.firstOrNull {
+            it.category == ConfigOption.Category.THOUGHT_LEVEL && !it.isBoolean
+        }
+        val effortId = AgentProviderRouting.effortOptionId(currentAgentId)
+        val pickedEffort = effortId?.let { (pendingConfigPicks[it] as? ConfigValue.Text)?.value }
+        val resolvedEffort = AgentProviderRouting.resolveEffortOption(
+            agentId = currentAgentId,
+            providerView = activeProv,
+            providerRecord = providerRecord,
+            knownLevels = knownLevels,
+            fallbackOption = currentEffort,
+            pickedValue = pickedEffort,
+        )
+        return if (resolvedEffort != null) {
+            val idx = shown.indexOfFirst { it.category == ConfigOption.Category.THOUGHT_LEVEL && !it.isBoolean }
+            if (idx >= 0) {
+                shown.mapIndexed { i, opt -> if (i == idx) resolvedEffort else opt }
+            } else {
+                val modelIdx = shown.indexOfFirst { it.category == ConfigOption.Category.MODEL }
+                val insertAt = if (modelIdx >= 0) modelIdx + 1 else shown.size
+                shown.toMutableList().apply { add(insertAt, resolvedEffort) }
+            }
+        } else {
+            val modelMeta = providerRecord?.models?.firstOrNull { it.id == activeProv.model }
+            if (modelMeta?.reasoning == false) {
+                shown.filterNot { it.category == ConfigOption.Category.THOUGHT_LEVEL && !it.isBoolean }
+            } else {
+                shown
+            }
+        }
+    }
 
     /** Session config options overlaid with any in-flight optimistic selections. */
     val configOptions: List<ConfigOption>
@@ -335,6 +439,8 @@ class SessionModel(
     private var openOnScreen = false
     /** True once the current thread state came from a live host snapshot (not stale disk cache). */
     private var hasLiveThread = false
+    /** True once the held thread originated from a live host snapshot, even across close/reopen. */
+    private var threadFromHost = false
     /** True while a snapshot load (`watchAndOpen` or `snapshot`) is in flight; incoming patches buffer in [earlyPatches]. */
     private var awaitingSnapshot = false
     /** Monotonic generation counter to discard superseded snapshot, cache, or older-page completions. */
@@ -419,6 +525,7 @@ class SessionModel(
         cacheJob?.cancel()
         cacheJob = null
         hasLiveThread = false
+        threadFromHost = false
         clearEarlyPatches()
         discardPendingPatches()
         _state.update { it.withThread(null).copy(contextBreakdown = null) }
@@ -670,11 +777,14 @@ class SessionModel(
         pendingPatches.clear()
     }
 
-    fun reloadSnapshot() {
-        reloadSnapshot(invalidateLiveOnFailure = false)
+    fun reloadSnapshot(preserveHistory: Boolean = true) {
+        reloadSnapshot(invalidateLiveOnFailure = false, preserveHistory = preserveHistory)
     }
 
-    private fun reloadSnapshot(invalidateLiveOnFailure: Boolean) {
+    private fun reloadSnapshot(
+        invalidateLiveOnFailure: Boolean,
+        preserveHistory: Boolean = true,
+    ) {
         startSnapshotLoad(
             watchAndOpen = !watching && openOnScreen,
             loadCacheIfMissing = false,
@@ -682,6 +792,7 @@ class SessionModel(
             runPostOpenTasks = false,
             invalidateLiveOnFailure = invalidateLiveOnFailure,
             traceOpen = false,
+            preserveHistory = preserveHistory,
         )
     }
 
@@ -692,6 +803,7 @@ class SessionModel(
         runPostOpenTasks: Boolean,
         invalidateLiveOnFailure: Boolean,
         traceOpen: Boolean,
+        preserveHistory: Boolean = true,
     ) {
         snapshotGeneration += 1L
         val generation = snapshotGeneration
@@ -765,12 +877,21 @@ class SessionModel(
                 cacheJob = null
                 discardPendingPatches()
 
+                val previousThread = _state.value.thread
+                if (preserveHistory && threadFromHost && previousThread != null) {
+                    thread.preserveOlderPrefixFrom(previousThread)
+                }
+
                 // Replay any live patches buffered while the snapshot was transferring or decoding.
                 var needsResync = earlyPatchesOverflowed
                 if (!needsResync && earlyPatches.isNotEmpty()) {
                     val buffered = earlyPatches.sortedWith(compareBy<PatchBatch>({ it.first }, { it.seq }))
                     val replay = runCatching {
-                        thread.apply(buffered, after = snapshot.seq, partial = snapshot.older != null)
+                        thread.apply(
+                            buffered,
+                            after = snapshot.seq,
+                            partial = snapshot.older != null || thread.older != null,
+                        )
                     }
                     if (replay.isFailure) {
                         needsResync = true
@@ -779,6 +900,7 @@ class SessionModel(
                 clearEarlyPatches()
                 awaitingSnapshot = false
                 hasLiveThread = true
+                threadFromHost = true
 
                 optimistic.onSnapshotLoaded(thread, host.ownDeviceId)
                 toolTimes.observe(thread, nowMs())
@@ -1276,6 +1398,8 @@ class SessionModel(
             createdAt = sentAt,
             switchAgentId = cur.pendingSwitchAgentId,
             switchOptions = cur.pendingSwitchOptions,
+            switchProvider = (cur.pendingSwitchProvider as? SessionProviderArg.Provider)?.view,
+            switchProviderOfficial = cur.pendingSwitchProvider is SessionProviderArg.Official,
             summarize = cur.summarizeBeforeSwitch,
         )
         val online = host.isOnline
@@ -1296,6 +1420,8 @@ class SessionModel(
                     replyInsteadMode = false,
                     pendingSwitchAgentId = null,
                     pendingSwitchOptions = emptyMap(),
+                    pendingSwitchProvider = null,
+                    providerSwitchNotice = null,
                     sentHistory = if (text.isEmpty()) it.sentHistory else (listOf(text) + it.sentHistory).distinct().take(40),
                     unsent = if (online) it.unsent else it.unsent + message,
                 ),
@@ -1331,6 +1457,7 @@ class SessionModel(
                         content = content,
                         options = message.switchOptions,
                         summarize = message.summarize,
+                        provider = message.resolveSwitchProviderArg(),
                     )
                 } else if (shouldQueue) {
                     val queuedId = host.client.queue(ref.sessionId, content)
@@ -1572,6 +1699,7 @@ class SessionModel(
                     content = message.content,
                     options = message.switchOptions,
                     summarize = message.summarize,
+                    provider = message.resolveSwitchProviderArg(),
                 )
             } else {
                 host.client.queue(ref.sessionId, message.content)
@@ -1775,6 +1903,9 @@ class SessionModel(
                     if (!canAdoptSnapshot) {
                         _state.update { cur -> cur.copy(pendingConfigPicks = prunePending(cur.pendingConfigPicks)) }
                     } else {
+                        if (threadFromHost && curThread != null) {
+                            next.preserveOlderPrefixFrom(curThread)
+                        }
                         val queued = pendingPatches.toList()
                         discardPendingPatches()
                         var needsResync = false
@@ -1783,7 +1914,7 @@ class SessionModel(
                                 next.apply(
                                     queued.sortedWith(compareBy<PatchBatch>({ it.first }, { it.seq })),
                                     after = snap.seq,
-                                    partial = snap.older != null,
+                                    partial = snap.older != null || next.older != null,
                                 )
                             }
                             if (replay.isFailure) {
@@ -1792,6 +1923,7 @@ class SessionModel(
                         }
                         snapshotGeneration += 1L
                         hasLiveThread = true
+                        threadFromHost = true
                         optimistic.onSnapshotLoaded(next, host.ownDeviceId)
                         toolTimes.observe(next, nowMs())
                         _state.update { cur ->
@@ -1885,7 +2017,273 @@ class SessionModel(
     }
 
     fun cancelAgentSwitch() {
-        editDraft { it.copy(pendingSwitchAgentId = null, pendingSwitchOptions = emptyMap()) }
+        editDraft {
+            it.copy(
+                pendingSwitchAgentId = null,
+                pendingSwitchOptions = emptyMap(),
+                pendingSwitchProvider = null,
+                providerSwitchNotice = null,
+            )
+        }
+    }
+
+    private var providerSwitchToken: Long = 0L
+
+    /** Applies a picked custom provider or official model in this session, following desktop policy. */
+    fun selectProvider(selection: ModelPickerProviderSelection) {
+        val cur = _state.value
+        val currentAgentId = cur.sessionView?.agentId ?: cur.summary?.agentId ?: return
+        val nextView = selection.provider?.let { prov ->
+            SessionProviderView(
+                providerId = prov.id,
+                model = selection.modelId,
+                protocol = selection.protocol,
+            )
+        }
+
+        // When staging a switch to another agent, keep provider staged on that switch.
+        val stagedAgent = cur.pendingSwitchAgentId
+        if (stagedAgent != null && stagedAgent != currentAgentId) {
+            val nextArg = if (nextView != null) SessionProviderArg.Provider(nextView) else SessionProviderArg.Official
+            editDraft { state ->
+                val nextOpts = if (nextView == null) {
+                    val modelOptId = host.state.value.agentOptions
+                        .firstOrNull { it.agentId == stagedAgent }
+                        ?.config
+                        ?.firstOrNull { it.category == ConfigOption.Category.MODEL }
+                        ?.id
+                    if (modelOptId != null) {
+                        state.pendingSwitchOptions + (modelOptId to ConfigValue.Text(selection.modelId))
+                    } else {
+                        state.pendingSwitchOptions
+                    }
+                } else {
+                    state.pendingSwitchOptions
+                }
+                state.copy(
+                    pendingSwitchProvider = nextArg,
+                    pendingSwitchOptions = nextOpts,
+                )
+            }
+            return
+        }
+
+        val currentBase = cur.baseProvider
+        val currentBaseRecord = currentBase?.let { host.providerById(it.providerId) }
+        val currentTarget: SessionProviderTarget = if (currentBase != null) {
+            SessionProviderTarget.Provider(
+                providerId = currentBase.providerId,
+                protocol = AgentProviderRouting.resolveProtocol(currentAgentId, currentBase, currentBaseRecord),
+                model = currentBase.model,
+            )
+        } else {
+            SessionProviderTarget.Official
+        }
+        val nextTarget: SessionProviderTarget = if (nextView != null) {
+            SessionProviderTarget.Provider(
+                providerId = nextView.providerId,
+                protocol = nextView.protocol ?: AgentProviderRouting.resolveProtocol(
+                    currentAgentId,
+                    nextView,
+                    selection.provider,
+                ),
+                model = nextView.model,
+            )
+        } else {
+            SessionProviderTarget.Official
+        }
+        val mode = AgentProviderRouting.classifySwitch(
+            agentId = currentAgentId,
+            hasTurns = cur.hasTurns,
+            current = currentTarget,
+            next = nextTarget,
+        )
+        val decision = AgentProviderRouting.decideSelection(
+            turnBusy = cur.isRunning,
+            sessionProvider = currentBase,
+            nextProvider = nextView,
+            mode = mode,
+        )
+
+        val agentCfg = host.agentProviderConfig(currentAgentId)
+        if (selection.provider != null) {
+            if (agentCfg.bindings.any { it.providerId == selection.provider.id }) {
+                host.rememberAgentModelSelection(
+                    currentAgentId,
+                    AgentDefaultProviderChoice.provider(selection.provider.id, selection.modelId),
+                )
+            }
+        } else if (agentCfg.defaultSelection?.isProvider == true || agentCfg.bindings.isNotEmpty()) {
+            host.rememberAgentModelSelection(
+                currentAgentId,
+                AgentDefaultProviderChoice.official(selection.modelId),
+            )
+        }
+
+        val modelOpt = cur.sessionView?.config?.firstOrNull { it.category == ConfigOption.Category.MODEL }
+        val modelOptionId = modelOpt?.id
+        val previousModelValue = (modelOpt?.value as? ConfigValue.Text)?.value.orEmpty()
+
+        when (decision) {
+            is ProviderSelectionDecision.BlockHandoff -> {
+                host.reportActionError(
+                    KettuStrings.t("Wait for the current turn to finish before switching to official login."),
+                )
+                return
+            }
+            is ProviderSelectionDecision.StageHandoff -> {
+                val nextArg = if (nextView != null) SessionProviderArg.Provider(nextView) else SessionProviderArg.Official
+                val handoffOpts = if (nextView == null && modelOptionId != null) {
+                    mapOf(modelOptionId to ConfigValue.Text(selection.modelId))
+                } else {
+                    emptyMap()
+                }
+                val notice = SessionProviderNotice(
+                    target = nextTarget,
+                    targetProviderName = selection.provider?.name ?: KettuStrings.t("Official"),
+                    targetModelName = selection.modelName,
+                    mode = SessionProviderNotice.Mode.HANDOFF,
+                    previousProvider = currentBase,
+                    previousModelValue = previousModelValue,
+                )
+                editDraft { state ->
+                    state.copy(
+                        pendingSwitchAgentId = currentAgentId,
+                        pendingSwitchProvider = nextArg,
+                        pendingSwitchOptions = handoffOpts,
+                        providerSwitchNotice = notice,
+                    )
+                }
+                return
+            }
+            ProviderSelectionDecision.CancelPending,
+            is ProviderSelectionDecision.QueueProvider,
+            ProviderSelectionDecision.ApplyInPlace,
+            ProviderSelectionDecision.ApplySameProtocol,
+            -> {
+                val sameProtocol = when (decision) {
+                    is ProviderSelectionDecision.QueueProvider -> decision.sameProtocol
+                    ProviderSelectionDecision.ApplySameProtocol -> true
+                    else -> false
+                }
+                val notice = if (decision == ProviderSelectionDecision.ApplySameProtocol && cur.hasTurns) {
+                    SessionProviderNotice(
+                        target = nextTarget,
+                        targetProviderName = selection.provider?.name ?: KettuStrings.t("Official"),
+                        targetModelName = selection.modelName,
+                        mode = SessionProviderNotice.Mode.SAME_PROTOCOL,
+                        previousProvider = currentBase,
+                        previousModelValue = previousModelValue,
+                    )
+                } else {
+                    null
+                }
+                providerSwitchToken += 1L
+                val token = providerSwitchToken
+                _state.update { state ->
+                    val clearedSwitch = if (state.pendingSwitchAgentId == currentAgentId) {
+                        state.copy(
+                            pendingSwitchAgentId = null,
+                            pendingSwitchProvider = null,
+                            pendingSwitchOptions = emptyMap(),
+                        )
+                    } else {
+                        state
+                    }
+                    val nextPicks = if (nextView == null && modelOptionId != null) {
+                        clearedSwitch.pendingConfigPicks + (modelOptionId to ConfigValue.Text(selection.modelId))
+                    } else {
+                        clearedSwitch.pendingConfigPicks
+                    }
+                    clearedSwitch.copy(
+                        hasOptimisticProvider = true,
+                        optimisticProvider = nextView,
+                        providerSwitchNotice = notice,
+                        pendingConfigPicks = nextPicks,
+                    )
+                }
+
+                scope.launch {
+                    try {
+                        host.client.setSessionProvider(
+                            sessionId = ref.sessionId,
+                            provider = nextView,
+                            sameProtocol = sameProtocol,
+                        )
+                        if (nextView == null && modelOptionId != null) {
+                            runCatching {
+                                host.client.setConfigOption(
+                                    ref.sessionId,
+                                    modelOptionId,
+                                    ConfigValue.Text(selection.modelId),
+                                )
+                            }
+                        }
+                        runCatching {
+                            reloadSnapshot(invalidateLiveOnFailure = false)
+                        }
+                        if (providerSwitchToken == token) {
+                            _state.update { it.copy(hasOptimisticProvider = false, optimisticProvider = null) }
+                        }
+                    } catch (err: Throwable) {
+                        if (providerSwitchToken == token) {
+                            _state.update { state ->
+                                val revertedPicks = if (nextView == null && modelOptionId != null &&
+                                    state.pendingConfigPicks[modelOptionId] == ConfigValue.Text(selection.modelId)
+                                ) {
+                                    state.pendingConfigPicks - modelOptionId
+                                } else {
+                                    state.pendingConfigPicks
+                                }
+                                state.copy(
+                                    hasOptimisticProvider = false,
+                                    optimisticProvider = null,
+                                    providerSwitchNotice = null,
+                                    pendingConfigPicks = revertedPicks,
+                                )
+                            }
+                        }
+                        host.reportActionError(err.message)
+                    }
+                }
+            }
+        }
+    }
+
+    fun undoProviderSwitch() {
+        val notice = _state.value.providerSwitchNotice ?: run {
+            cancelAgentSwitch()
+            return
+        }
+        if (notice.mode == SessionProviderNotice.Mode.HANDOFF) {
+            cancelAgentSwitch()
+            return
+        }
+        _state.update { it.copy(providerSwitchNotice = null) }
+        val prev = notice.previousProvider
+        val providerRecord = prev?.let { host.providerById(it.providerId) }
+        val prevModelId = prev?.model ?: notice.previousModelValue
+        val prevModelName = if (prev != null) {
+            AgentProviderRouting.displayModelName(
+                prev.model,
+                providerRecord?.models?.firstOrNull { it.id == prev.model }?.name,
+            )
+        } else {
+            _state.value.sessionView?.config
+                ?.firstOrNull { it.category == ConfigOption.Category.MODEL }
+                ?.choices
+                ?.firstOrNull { it.value == prevModelId }
+                ?.name
+                ?: prevModelId
+        }
+        selectProvider(
+            ModelPickerProviderSelection(
+                provider = providerRecord,
+                protocol = prev?.protocol,
+                modelId = prevModelId,
+                modelName = prevModelName,
+            ),
+        )
     }
 
     fun setSummarizeBeforeSwitch(on: Boolean) {

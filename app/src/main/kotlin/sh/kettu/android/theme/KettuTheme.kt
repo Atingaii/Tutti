@@ -18,8 +18,11 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.PlatformTextStyle
@@ -214,6 +217,29 @@ val LocalLanguageVersion = staticCompositionLocalOf { 0 }
 /** Active user-selected app icon propagated to brand icon surfaces. */
 val LocalKettuAppIcon = staticCompositionLocalOf { KettuAppIcon.Default }
 
+private fun kettuMaterialTypography(fontPreference: ThemeFontPreference): Typography {
+    val bodyFamily = fontPreference.resolveBodyFontFamily()
+    if (bodyFamily == null) return KettuMaterialTypography
+    fun TextStyle.withBodyFont(): TextStyle = copy(fontFamily = bodyFamily)
+    return Typography(
+        displayLarge = KettuMaterialTypography.displayLarge.withBodyFont(),
+        displayMedium = KettuMaterialTypography.displayMedium.withBodyFont(),
+        displaySmall = KettuMaterialTypography.displaySmall.withBodyFont(),
+        headlineLarge = KettuMaterialTypography.headlineLarge.withBodyFont(),
+        headlineMedium = KettuMaterialTypography.headlineMedium.withBodyFont(),
+        headlineSmall = KettuMaterialTypography.headlineSmall.withBodyFont(),
+        titleLarge = KettuMaterialTypography.titleLarge.withBodyFont(),
+        titleMedium = KettuMaterialTypography.titleMedium.withBodyFont(),
+        titleSmall = KettuMaterialTypography.titleSmall.withBodyFont(),
+        bodyLarge = KettuMaterialTypography.bodyLarge.withBodyFont(),
+        bodyMedium = KettuMaterialTypography.bodyMedium.withBodyFont(),
+        bodySmall = KettuMaterialTypography.bodySmall.withBodyFont(),
+        labelLarge = KettuMaterialTypography.labelLarge.withBodyFont(),
+        labelMedium = KettuMaterialTypography.labelMedium.withBodyFont(),
+        labelSmall = KettuMaterialTypography.labelSmall.withBodyFont(),
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KettuTheme(
@@ -221,14 +247,23 @@ fun KettuTheme(
     textSizeStep: TextSizeStep? = null,
     languageVersion: Int = 0,
     appIcon: KettuAppIcon = KettuAppIcon.Default,
+    themeStore: ThemeStore? = null,
     content: @Composable () -> Unit,
 ) {
+    val context = LocalContext.current
+    val resolvedStore = themeStore ?: remember(context) { ThemeStore.getInstance(context) }
+    val themeState by resolvedStore.state.collectAsState()
     val isDark = when (appearance) {
         AppearanceMode.System -> isSystemInDarkTheme()
         AppearanceMode.Light -> false
         AppearanceMode.Dark -> true
     }
-    val colors = if (isDark) DarkKettuColors else LightKettuColors
+    val colors = remember(isDark, themeState.selectedId, themeState.installed, themeState.generation) {
+        themeState.resolveColors(isDark)
+    }
+    val typography = remember(themeState.fontPreference) {
+        kettuMaterialTypography(themeState.fontPreference)
+    }
     val m3Scheme = if (isDark) {
         darkColorScheme(
             primary = colors.control,
@@ -274,13 +309,15 @@ fun KettuTheme(
 
     CompositionLocalProvider(
         LocalKettuColors provides colors,
+        LocalThemeStore provides resolvedStore,
+        LocalFontPreference provides themeState.fontPreference,
         LocalDensity provides effectiveDensity,
         LocalLanguageVersion provides languageVersion,
         LocalKettuAppIcon provides appIcon,
     ) {
         MaterialTheme(
             colorScheme = m3Scheme,
-            typography = KettuMaterialTypography,
+            typography = typography,
         ) {
             // Provided inside MaterialTheme so M3's default ripple does not override KettuPressIndication.
             CompositionLocalProvider(

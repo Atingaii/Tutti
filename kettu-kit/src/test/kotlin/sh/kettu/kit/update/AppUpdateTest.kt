@@ -65,7 +65,7 @@ class AppUpdateTest {
         assertFalse(AppUpdateHelper.verifySha256(actual, null))
 
         assertEquals(
-            "Kettu/0.0.3 (android; arm64_v8a)",
+            "Tutti/0.0.3 (android; arm64_v8a)",
             AppUpdateHelper.buildUserAgent("v0.0.3", "arm64-v8a"),
         )
     }

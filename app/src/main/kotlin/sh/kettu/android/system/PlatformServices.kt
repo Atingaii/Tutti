@@ -319,7 +319,15 @@ object AppIconSwitcher {
                 PackageManager.DONT_KILL_APP,
             )
         }
+        AppShortcutsController.refreshForActiveLauncherIcon(context)
     }
+}
+
+/** Visual privacy cover state matching iOS `AppLock.Cover`. */
+enum class AppLockCover {
+    CLEAR,
+    BLURRED,
+    LOCKED,
 }
 
 /**
@@ -348,6 +356,14 @@ class AppLockController(context: Context) {
 
     private val _obscured = MutableStateFlow(false)
     val obscured: StateFlow<Boolean> = _obscured.asStateFlow()
+
+    /** Current visual cover state (`LOCKED` takes precedence over multitasking `BLURRED`). */
+    val cover: AppLockCover
+        get() = when {
+            _locked.value -> AppLockCover.LOCKED
+            _obscured.value -> AppLockCover.BLURRED
+            else -> AppLockCover.CLEAR
+        }
 
     private var leftForegroundAtMs: Long = 0L
     private var authenticatingInternal = false

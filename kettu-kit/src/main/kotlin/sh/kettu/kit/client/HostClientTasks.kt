@@ -242,7 +242,13 @@ suspend fun HostClient.runNow(routineId: String): RoutineRun =
 suspend fun HostClient.runs(routineId: String, before: Double? = null): RunPage =
     call("routines.runs", buildJsonObject {
         put("routineId", routineId)
-        if (before != null) put("before", before)
+        if (before != null) {
+            if (before.isFinite() && before % 1.0 == 0.0) {
+                put("before", before.toLong())
+            } else {
+                put("before", before)
+            }
+        }
     })
 
 suspend fun HostClient.markSeen(routineId: String) {

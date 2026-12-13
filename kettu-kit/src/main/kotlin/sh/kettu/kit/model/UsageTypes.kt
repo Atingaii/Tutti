@@ -25,6 +25,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.time.temporal.WeekFields
 import java.util.Locale
 import kotlin.math.ceil
@@ -72,29 +73,37 @@ private object UsageSourceSerializer : KSerializer<UsageSource> {
     }
 }
 
-/** Token 计数与附带的请求数、轮次、费用和缓存节省金额。 */
+/** Token counts and attached request/turn/cost/cache-savings metrics (64-bit to avoid 90d/1y/All overflow). */
 @Serializable
 data class TokenParts(
-    val input: Int = 0,
-    val output: Int = 0,
-    val reasoning: Int = 0,
-    val cacheRead: Int = 0,
-    val cacheWrite: Int = 0,
-    /** 累加的行数：日志模式为请求数，Kettu 模式为记录行数。 */
-    val requests: Int = 0,
-    /** Kettu 的对话轮次数；导入的日志为 0。 */
-    val turns: Int = 0,
-    /** 已定价模型的费用（美元）；无任何定价模型时为 null。 */
+    @Serializable(with = FlexibleLongSerializer::class)
+    val input: Long = 0L,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val output: Long = 0L,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val reasoning: Long = 0L,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val cacheRead: Long = 0L,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val cacheWrite: Long = 0L,
+    /** Accumulated rows: request count in computer-log mode, turn rows in Kettu mode. */
+    @Serializable(with = FlexibleLongSerializer::class)
+    val requests: Long = 0L,
+    /** Kettu conversation turns; 0 for imported external logs. */
+    @Serializable(with = FlexibleLongSerializer::class)
+    val turns: Long = 0L,
+    /** Estimated cost in USD for priced models; null when no model is priced. */
     val cost: Double? = null,
-    /** 未覆盖定价模型的 Token 总量。 */
-    val unpricedTokens: Int = 0,
-    /** Prompt 缓存读取节省的金额（美元）。 */
+    /** Total tokens from models without pricing metadata. */
+    @Serializable(with = FlexibleLongSerializer::class)
+    val unpricedTokens: Long = 0L,
+    /** Estimated USD saved by prompt cache reads. */
     val cacheSaved: Double = 0.0,
 ) {
-    /** Token 总量（仅在单独上报推理 Token 时计入 `reasoning`）。 */
-    val total: Int get() = input + output + reasoning + cacheRead + cacheWrite
+    /** Total tokens (including `reasoning` only when reported separately). */
+    val total: Long get() = input + output + reasoning + cacheRead + cacheWrite
 
-    /** 将另一组统计累加到当前值，返回新对象。 */
+    /** Accumulates another [TokenParts] into a new instance. */
     operator fun plus(other: TokenParts): TokenParts = TokenParts(
         input = input + other.input,
         output = output + other.output,
@@ -113,16 +122,19 @@ data class TokenParts(
     )
 
     internal companion object {
+        private fun JsonObject.longValue(key: String): Long =
+            parseFlexibleLong(this[key] as? JsonPrimitive) ?: 0L
+
         fun decodeFromObject(obj: JsonObject): TokenParts = TokenParts(
-            input = obj.int("input") ?: 0,
-            output = obj.int("output") ?: 0,
-            reasoning = obj.int("reasoning") ?: 0,
-            cacheRead = obj.int("cacheRead") ?: 0,
-            cacheWrite = obj.int("cacheWrite") ?: 0,
-            requests = obj.int("requests") ?: 0,
-            turns = obj.int("turns") ?: 0,
+            input = obj.longValue("input"),
+            output = obj.longValue("output"),
+            reasoning = obj.longValue("reasoning"),
+            cacheRead = obj.longValue("cacheRead"),
+            cacheWrite = obj.longValue("cacheWrite"),
+            requests = obj.longValue("requests"),
+            turns = obj.longValue("turns"),
             cost = obj.double("cost"),
-            unpricedTokens = obj.int("unpricedTokens") ?: 0,
+            unpricedTokens = obj.longValue("unpricedTokens"),
             cacheSaved = obj.double("cacheSaved") ?: 0.0,
         )
 
@@ -297,34 +309,41 @@ data class UsageSummary(
     val pricesAsOf: String = "",
 )
 
-/** `usage.total` 响应：某时间段内的总 Token 与按 Agent 分布。 */
+/** Response for `usage.total`: cumulative 64-bit token counts and per-agent breakdown. */
 @Serializable
 data class UsageTotal(
-    val total: Int = 0,
-    val byAgent: Map<String, Int> = emptyMap(),
-    val requests: Int = 0,
-    val turns: Int = 0,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val total: Long = 0L,
+    val byAgent: Map<String, @Serializable(with = FlexibleLongSerializer::class) Long> = emptyMap(),
+    @Serializable(with = FlexibleLongSerializer::class)
+    val requests: Long = 0L,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val turns: Long = 0L,
     val cost: Double? = null,
-    val unpricedTokens: Int = 0,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val unpricedTokens: Long = 0L,
     val cacheSaved: Double = 0.0,
 )
 
-/** 日志扫描进度。 */
+/** Log scanning progress counters. */
 @Serializable
 data class ScanProgress(
     val files: Int,
-    val bytes: Int,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val bytes: Long,
     val doneFiles: Int,
-    val doneBytes: Int,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val doneBytes: Long,
 )
 
-/** 单个 Agent 的本地日志扫描状态。 */
+/** Per-agent local log scanning status. */
 @Serializable
 data class UsageLogStatus(
     val agentId: String,
     val locations: List<String> = emptyList(),
     val found: Boolean? = null,
-    val rows: Int = 0,
+    @Serializable(with = FlexibleLongSerializer::class)
+    val rows: Long = 0L,
     val first: Double? = null,
     val last: Double? = null,
     val syncedAt: Double? = null,
@@ -1307,7 +1326,8 @@ sealed class UsageRange {
 
     companion object {
         val presets: List<UsageRange> = listOf(Days(1), Days(7), Days(30), Days(90), Days(365), All)
-        val segments: List<UsageRange> = listOf(Days(1), Days(7), Days(30), Days(90), Days(365))
+        /** The six quick ranges filling the Usage range bar (`Today · 7d · 30d · 90d · 1y · All`). */
+        val segments: List<UsageRange> = listOf(Days(1), Days(7), Days(30), Days(90), Days(365), All)
     }
 }
 
@@ -1350,19 +1370,19 @@ data class UsagePreset(
     enum class Period { YESTERDAY, THIS_WEEK, LAST_WEEK, THIS_MONTH, LAST_MONTH, THIS_YEAR }
 }
 
-/** 单个自然日（或单小时）的汇总行。 */
+/** Summary row for a single local calendar day (or hour). */
 data class DayTotal(
     val day: Double,
-    val total: Int = 0,
+    val total: Long = 0L,
     val parts: TokenParts = TokenParts(),
-    val byAgent: Map<String, Int> = emptyMap(),
+    val byAgent: Map<String, Long> = emptyMap(),
     val agentParts: Map<String, TokenParts> = emptyMap(),
 )
 
-/** 选定时间范围的汇总指标卡片数据。 */
+/** Overview summary metrics for a selected range. */
 data class UsageFigures(
     val total: Double = 0.0,
-    val tokens: Int = 0,
+    val tokens: Long = 0L,
     val parts: TokenParts = TokenParts(),
     val days: Int = 0,
     val activeDays: Int = 0,
@@ -1394,21 +1414,21 @@ data class TrendSeries(
     val bars: List<TrendBar>,
 )
 
-/** 分布明细单行（按 Agent、模型或项目）。 */
+/** Single breakdown row (by agent, model, or project). */
 data class BreakdownRow(
     val key: String,
     val name: String? = null,
     val path: String? = null,
-    val total: Int = 0,
+    val total: Long = 0L,
     val value: Double? = null,
 ) {
     val id: String get() = key
 }
 
-/** 明细折叠后的“其余 N 项”汇总行。 */
+/** Folded remainder row summarizing remaining items beyond the top rows. */
 data class RestRow(
     val count: Int,
-    val total: Int,
+    val total: Long,
     val value: Double? = null,
 )
 
@@ -1503,7 +1523,7 @@ class UsageCalendar(
                     bestSum = sum
                 }
             }
-            return bestFrom to (bestSum / total)
+            return bestFrom to (bestSum / total).coerceIn(0.0, 1.0)
         }
 
         /** 按主机顺序返回趋势图中实际有数据的 Agent 系列列表。 */
@@ -1651,16 +1671,27 @@ class UsageCalendar(
     /** 返回该日所在自然年的 1 月 1 日零点（毫秒）。 */
     fun yearStart(of: Double): Double = startOfDayMillis(localDate(of).withDayOfYear(1))
 
-    /** 计算两个自然日起点之间相隔的整天数。 */
-    fun days(from: Double, to: Double): Int = round((to - from) / 86_400_000.0).toInt()
+    /** Computes whole local calendar days between two start-of-day timestamps (DST-safe). */
+    fun days(from: Double, to: Double): Int =
+        ChronoUnit.DAYS.between(localDate(from), localDate(to)).toInt()
 
-    /** 将 [UsageRange] 解析为具体的 `[from, to)` 半开区间。 */
+    /** Resolves a [UsageRange] into a concrete local half-open `[from, to)` day range. */
     fun range(choice: UsageRange, today: Double, first: Double?): DayRange {
         val to = addDays(1, today)
         return when (choice) {
-            is UsageRange.Custom -> DayRange(from = choice.from, to = addDays(1, choice.to))
-            UsageRange.All -> DayRange(from = first?.let { min(day(it), today) } ?: today, to = to)
-            is UsageRange.Days -> DayRange(from = addDays(1 - choice.count, today), to = to)
+            is UsageRange.Custom -> {
+                val startDay = day(min(choice.from, choice.to))
+                val endDay = day(max(choice.from, choice.to))
+                DayRange(from = startDay, to = addDays(1, endDay))
+            }
+            UsageRange.All -> {
+                val earliest = first?.takeIf { it.isFinite() && it > 0.0 }?.let { min(day(it), today) } ?: today
+                DayRange(from = earliest, to = to)
+            }
+            is UsageRange.Days -> {
+                val n = max(1, choice.count)
+                DayRange(from = addDays(1 - n, today), to = to)
+            }
         }
     }
 
@@ -1706,20 +1737,20 @@ class UsageCalendar(
         return starts
     }
 
-    /** 将 [UsageSummary.days] 映射到对应的时间槽汇总数组。 */
+    /** Maps [UsageSummary.days] into per-slot [DayTotal] entries. */
     fun dayTotals(summary: UsageSummary, starts: List<Double>, agent: String?): List<DayTotal> {
         if (starts.size <= 1) return emptyList()
         val count = starts.size - 1
-        val totals = IntArray(count)
+        val totals = LongArray(count)
         val parts = Array(count) { TokenParts() }
-        val byAgent = Array(count) { linkedMapOf<String, Int>() }
+        val byAgent = Array(count) { linkedMapOf<String, Long>() }
         val agentParts = Array(count) { linkedMapOf<String, TokenParts>() }
         for (row in summary.days) {
             if (agent != null && row.agentId != agent) continue
             if (row.day !in 0 until count) continue
             val t = row.parts.total
             totals[row.day] += t
-            byAgent[row.day][row.agentId] = (byAgent[row.day][row.agentId] ?: 0) + t
+            byAgent[row.day][row.agentId] = (byAgent[row.day][row.agentId] ?: 0L) + t
             agentParts[row.day][row.agentId] = (agentParts[row.day][row.agentId] ?: TokenParts()) + row.parts
             parts[row.day] = parts[row.day] + row.parts
         }
@@ -1734,7 +1765,7 @@ class UsageCalendar(
         }
     }
 
-    /** 计算选定区间内的汇总指标卡片数据。 */
+    /** Computes overview card summary figures for [range]. */
     fun figures(
         days: List<DayTotal>,
         range: DayRange,
@@ -1742,7 +1773,7 @@ class UsageCalendar(
         scope: UsageScope = UsageScope.COMPUTER,
     ): UsageFigures {
         var total = 0.0
-        var tokens = 0
+        var tokens = 0L
         var parts = TokenParts()
         var dayCount = 0
         var activeDays = 0
@@ -1751,7 +1782,7 @@ class UsageCalendar(
         for (day in days) {
             if (day.day < range.from || day.day >= range.to) continue
             dayCount += 1
-            if (day.total <= 0) continue
+            if (day.total <= 0L) continue
             activeDays += 1
             tokens += day.total
             parts += day.parts
@@ -1762,7 +1793,10 @@ class UsageCalendar(
                 peak = UsageFigures.Peak(day = day.day, total = v)
             }
         }
-        val inputSide = parts.input + parts.cacheRead + parts.cacheWrite
+        val safeInput = parts.input.coerceAtLeast(0L)
+        val safeCacheRead = parts.cacheRead.coerceAtLeast(0L)
+        val safeCacheWrite = parts.cacheWrite.coerceAtLeast(0L)
+        val inputSide = safeInput + safeCacheRead + safeCacheWrite
         return UsageFigures(
             total = total,
             tokens = tokens,
@@ -1771,7 +1805,7 @@ class UsageCalendar(
             activeDays = activeDays,
             average = if (activeDays > 0) total / activeDays else null,
             peak = peak,
-            cacheShare = if (inputSide > 0) parts.cacheRead.toDouble() / inputSide else null,
+            cacheShare = if (inputSide > 0L) (safeCacheRead.toDouble() / inputSide.toDouble()).coerceIn(0.0, 1.0) else null,
             priced = priced,
         )
     }
@@ -1917,7 +1951,7 @@ class UsageCalendar(
             val weekday = (firstWeekday + i) % 7
             if (sums[weekday] > sums[best]) best = weekday
         }
-        return best to (sums[best] / total)
+        return best to (sums[best] / total).coerceIn(0.0, 1.0)
     }
 
     /** 生成日历选择器预设项列表。 */
@@ -1934,4 +1968,170 @@ class UsageCalendar(
             UsagePreset(UsagePreset.Period.THIS_YEAR, yearStart(today), today),
         )
     }
+}
+
+// ============================================================================
+// Atomic UsagePageSnapshot, Multi-Host Timestamp Merge & Offline Re-Slicing
+// ============================================================================
+
+/** Hourly breakdown accompanying a single-day [UsagePageSnapshot]. */
+data class HourlyUsageSnapshot(
+    val starts: List<Double>,
+    val summary: UsageSummary,
+)
+
+/**
+ * Atomic snapshot of a host's (or merged hosts') usage data where [starts] is always
+ * consistent with [summary].days indices, preventing index mismatches across range switches
+ * or offline re-slicing.
+ */
+data class UsagePageSnapshot(
+    val calendar: UsageCalendar,
+    val todayMs: Double,
+    val starts: List<Double>,
+    val range: DayRange,
+    val summary: UsageSummary,
+    val hourly: HourlyUsageSnapshot? = null,
+    val clockRange: DayRange = calendar.clockRange(range),
+) {
+    /** Daily totals aligned to [starts], optionally filtered to one agent. */
+    fun dayTotals(agent: String?): List<DayTotal> = calendar.dayTotals(summary, starts, agent)
+
+    /** Hourly totals for a single-day range when [hourly] was fetched. */
+    fun hourTotals(agent: String?): List<DayTotal>? = hourly?.let { calendar.dayTotals(it.summary, it.starts, agent) }
+}
+
+/**
+ * Re-slices a cached [UsagePageSnapshot]'s 53-week daily array when every selected computer is
+ * offline, defaulting [UsageRange.Days] (1 day / Today) to 7 days so yesterday's figures are
+ * never presented as "Today".
+ */
+fun offlineCachedUsagePage(
+    saved: UsagePageSnapshot,
+    requestedRange: UsageRange,
+): UsagePageSnapshot {
+    val effective = if (requestedRange == UsageRange.Days(1)) UsageRange.Days(7) else requestedRange
+    val sliced = saved.calendar.range(effective, saved.todayMs, saved.summary.first)
+    return saved.copy(
+        range = sliced,
+        hourly = null,
+        clockRange = saved.calendar.clockRange(sliced),
+    )
+}
+
+/**
+ * Merges multiple per-host [UsagePageSnapshot] instances into one combined snapshot, aligning
+ * daily rows by their actual local start-of-day timestamp rather than raw array index so hosts
+ * covering different history spans (such as `All`) merge accurately.
+ */
+fun mergeUsagePageSnapshots(
+    pages: List<UsagePageSnapshot>,
+    calendar: UsageCalendar = UsageCalendar(),
+): UsagePageSnapshot? {
+    if (pages.isEmpty()) return null
+    if (pages.size == 1) return pages.first()
+
+    val validStarts = pages.filter { it.starts.size >= 2 }
+    val minStart = validStarts.minOfOrNull { it.starts.first() } ?: pages.minOf { it.range.from }
+    val maxEnd = validStarts.maxOfOrNull { it.starts.last() } ?: pages.maxOf { it.range.to }
+    val mergedStarts = calendar.dayStarts(DayRange(from = minStart, to = maxEnd))
+    val startIndexByDay = HashMap<Double, Int>(mergedStarts.size)
+    for (i in 0 until mergedStarts.lastIndex) {
+        startIndexByDay[mergedStarts[i]] = i
+    }
+
+    val daysMap = LinkedHashMap<Pair<Int, String>, TokenParts>()
+    val clockMap = LinkedHashMap<Pair<Int, String>, TokenParts>()
+    val modelsMap = LinkedHashMap<Pair<String, String>, TokenParts>()
+    val projectsMap = LinkedHashMap<Triple<String, String?, Boolean>, TokenParts>()
+    val sources = LinkedHashMap<String, UsageSource>()
+    val agents = LinkedHashSet<String>()
+    var earliestFirst: Double? = null
+    var pricesAsOf = ""
+
+    for (page in pages) {
+        val s = page.summary
+        for (d in s.days) {
+            val ts = page.starts.getOrNull(d.day) ?: continue
+            val mappedIdx = startIndexByDay[ts] ?: continue
+            val k = mappedIdx to d.agentId
+            daysMap[k] = (daysMap[k] ?: TokenParts()) + d.parts
+        }
+        for (h in s.clock) {
+            val k = h.hour to h.agentId
+            clockMap[k] = (clockMap[k] ?: TokenParts()) + h.parts
+        }
+        for (m in s.models) {
+            val k = m.agentId to m.model
+            modelsMap[k] = (modelsMap[k] ?: TokenParts()) + m.parts
+        }
+        for (p in s.projects) {
+            val k = Triple(p.agentId, p.project, p.scratch)
+            projectsMap[k] = (projectsMap[k] ?: TokenParts()) + p.parts
+        }
+        sources.putAll(s.sources)
+        agents.addAll(s.agents)
+        val sf = s.first?.takeIf { it.isFinite() && it > 0.0 }
+        if (sf != null && (earliestFirst == null || sf < earliestFirst!!)) {
+            earliestFirst = sf
+        }
+        if (s.pricesAsOf > pricesAsOf) pricesAsOf = s.pricesAsOf
+    }
+
+    val mergedSummary = UsageSummary(
+        days = daysMap.map { (k, v) -> DayUsage(day = k.first, agentId = k.second, parts = v) },
+        clock = clockMap.map { (k, v) -> HourUsage(hour = k.first, agentId = k.second, parts = v) },
+        models = modelsMap.map { (k, v) -> ModelUsage(agentId = k.first, model = k.second, parts = v) },
+        projects = projectsMap.map { (k, v) ->
+            ProjectUsage(agentId = k.first, project = k.second, scratch = k.third, parts = v)
+        },
+        sources = sources,
+        first = earliestFirst,
+        agents = agents.toList(),
+        pricesAsOf = pricesAsOf,
+    )
+
+    val mergedRange = DayRange(
+        from = pages.minOf { it.range.from },
+        to = pages.maxOf { it.range.to },
+    )
+    val mergedToday = pages.maxOf { it.todayMs }
+
+    val hourlyPages = pages.mapNotNull { it.hourly }.filter { it.starts.size >= 2 }
+    val mergedHourly = if (hourlyPages.isNotEmpty() && calendar.isOneDay(mergedRange)) {
+        val baseStarts = hourlyPages.first().starts
+        val hourIndexByTs = HashMap<Double, Int>(baseStarts.size)
+        for (i in 0 until baseStarts.lastIndex) {
+            hourIndexByTs[baseStarts[i]] = i
+        }
+        val hourDaysMap = LinkedHashMap<Pair<Int, String>, TokenParts>()
+        for (hp in hourlyPages) {
+            for (d in hp.summary.days) {
+                val ts = hp.starts.getOrNull(d.day) ?: continue
+                val idx = hourIndexByTs[ts] ?: continue
+                val k = idx to d.agentId
+                hourDaysMap[k] = (hourDaysMap[k] ?: TokenParts()) + d.parts
+            }
+        }
+        HourlyUsageSnapshot(
+            starts = baseStarts,
+            summary = UsageSummary(
+                days = hourDaysMap.map { (k, v) -> DayUsage(day = k.first, agentId = k.second, parts = v) },
+                agents = agents.toList(),
+                pricesAsOf = pricesAsOf,
+            ),
+        )
+    } else {
+        null
+    }
+
+    return UsagePageSnapshot(
+        calendar = calendar,
+        todayMs = mergedToday,
+        starts = mergedStarts,
+        range = mergedRange,
+        summary = mergedSummary,
+        hourly = mergedHourly,
+        clockRange = calendar.clockRange(mergedRange),
+    )
 }

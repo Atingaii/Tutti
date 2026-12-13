@@ -1,5 +1,9 @@
 package cn.sparkon.tutti.ui.artifacts
+import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -19,9 +23,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -59,7 +63,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -93,12 +100,15 @@ import cn.sparkon.tutti.ui.common.LocalTopBarOverlayPadding
 import cn.sparkon.tutti.ui.common.LocalTopBarScrollReporter
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import cn.sparkon.tutti.ui.common.ProjectIconMark
+import cn.sparkon.tutti.ui.common.collectSliceAsState
 import cn.sparkon.tutti.ui.common.quantizedCyclePhase
 import cn.sparkon.tutti.ui.common.remember30FpsTimeMsState
+import cn.sparkon.tutti.ui.common.rememberClosedBottomSafeClearanceDp
 import cn.sparkon.tutti.ui.common.rememberLazyListScrolledState
 import sh.kettu.kit.client.artifactComments
 import sh.kettu.kit.client.artifacts
 import sh.kettu.kit.client.deleteArtifact
+import sh.kettu.kit.client.openSharedLink
 import sh.kettu.kit.client.publishes
 import sh.kettu.kit.client.renameArtifact
 import sh.kettu.kit.client.sharingStatus
@@ -109,8 +119,10 @@ import sh.kettu.kit.model.ArtifactEvent
 import sh.kettu.kit.model.ArtifactKind
 import sh.kettu.kit.model.ArtifactSummary
 import sh.kettu.kit.model.Artifacts
+import sh.kettu.kit.model.PublishedArtifact
 import sh.kettu.kit.model.ShareAccess
 import sh.kettu.kit.model.SharingStatus
+import sh.kettu.kit.model.SharingTarget
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -279,28 +291,28 @@ private enum class ArtifactTabFilter {
     DOCUMENTS,
     SLIDES,
     CANVASES,
-    TRASH,
 }
 
 private enum class ArtifactSortMode {
-    NEWEST,
-    TITLE,
+    RECENTLY_OPENED,
+    RECENTLY_UPDATED,
+    NAME,
 }
 
 private enum class ArtifactGroupMode {
     FLAT,
     PROJECT,
-    DATE,
 }
 
-/** 单条渲染在画廊中的 Artifact 条目。 */
+/** Single artifact entry rendered in the gallery. */
 private data class GalleryArtifactItem(
     val host: HostModel,
     val artifact: ArtifactSummary,
-    val access: ShareAccess? = null,
+    val published: PublishedArtifact? = null,
     val openComments: Int = 0,
 ) {
     val key: String get() = "${host.id}/${artifact.id}"
+    val access: ShareAccess? get() = published?.access
 }
 
 /** 单台主机在画廊中的拉取快照。 */
@@ -333,6 +345,8 @@ fun ArtifactsTabScreen(
     val ui by app.state.collectAsState()
     val colors = Palette.colors
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
 
     val scopedHosts = remember(ui.hosts, ui.hostFilter) {
         val chosen = ui.hostFilter?.let { id -> ui.hosts.firstOrNull { it.id == id } }
@@ -349,10 +363,17 @@ fun ArtifactsTabScreen(
     val buckets = remember { mutableStateMapOf<String, HostArtifactsBucket>() }
     var refreshing by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
+    var openHistoryVersion by remember { mutableIntStateOf(0) }
 
     var activeFilter by remember { mutableStateOf(ArtifactTabFilter.ALL) }
-    var sortMode by remember { mutableStateOf(ArtifactSortMode.NEWEST) }
+    var sortMode by remember { mutableStateOf(ArtifactSortMode.RECENTLY_OPENED) }
     var groupMode by remember { mutableStateOf(ArtifactGroupMode.FLAT) }
+    var showRecentlyDeleted by remember { mutableStateOf(false) }
+    var selecting by remember { mutableStateOf(false) }
+    var selectedKeys by remember { mutableStateOf(emptySet<String>()) }
+    var confirmMultiDelete by remember { mutableStateOf(false) }
+    var deletingBatch by remember { mutableStateOf(false) }
+    var exportingKey by remember { mutableStateOf<String?>(null) }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedAgents by remember { mutableStateOf(emptySet<String>()) }
@@ -364,6 +385,15 @@ fun ArtifactsTabScreen(
     var renameTarget by remember { mutableStateOf<GalleryArtifactItem?>(null) }
     var renameDraft by remember { mutableStateOf("") }
     var permanentDeleteTarget by remember { mutableStateOf<GalleryArtifactItem?>(null) }
+
+    BackHandler(enabled = selecting || showRecentlyDeleted) {
+        if (selecting) {
+            selecting = false
+            selectedKeys = emptySet()
+        } else if (showRecentlyDeleted) {
+            showRecentlyDeleted = false
+        }
+    }
 
     suspend fun loadHost(host: HostModel) {
         try {
@@ -467,7 +497,7 @@ fun ArtifactsTabScreen(
             GalleryArtifactItem(
                 host = host,
                 artifact = art,
-                access = bucket.sharing?.page(art.id)?.access,
+                published = bucket.sharing?.page(art.id),
                 openComments = bucket.commentCounts[art.id] ?: 0,
             )
         }
@@ -475,41 +505,90 @@ fun ArtifactsTabScreen(
     val allTrashItems = scopedHosts.flatMap { host ->
         val bucket = buckets[host.id] ?: return@flatMap emptyList()
         bucket.deleted.map { art ->
-            GalleryArtifactItem(host = host, artifact = art, access = null, openComments = 0)
+            GalleryArtifactItem(host = host, artifact = art, published = null, openComments = 0)
         }
     }
 
-    val activeSourceItems = if (activeFilter == ArtifactTabFilter.TRASH) allTrashItems else allLiveItems
+    val openTimestamps = remember(openHistoryVersion) { ArtifactOpenHistory.snapshot(context) }
+
+    fun openArtifactItem(item: GalleryArtifactItem, initialSheet: String? = null) {
+        ArtifactOpenHistory.recordOpened(context, item.host.id, item.artifact.id)
+        openHistoryVersion++
+        onNavigate(AppRoute.Artifact(item.host.id, item.artifact.id, initialSheet = initialSheet))
+    }
+
+    fun toggleSelection(key: String) {
+        selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
+    }
+
+    fun triggerExport(item: GalleryArtifactItem, format: ArtifactExportFormat) {
+        if (exportingKey != null) return
+        exportingKey = item.key
+        scope.launch {
+            exportAndShareArtifact(
+                context = context,
+                host = item.host,
+                artifactId = item.artifact.id,
+                title = item.artifact.title,
+                version = item.artifact.version,
+                format = format,
+            ).onFailure { err ->
+                app.showToast(err.message ?: KettuStrings.t("Failed"))
+            }
+            exportingKey = null
+        }
+    }
+
+    val activeSourceItems = if (showRecentlyDeleted) allTrashItems else allLiveItems
 
     val filteredItems = remember(
         activeSourceItems,
+        showRecentlyDeleted,
         activeFilter,
         sortMode,
+        openTimestamps,
         searchQuery,
         selectedAgents,
         selectedProjects,
     ) {
         val q = searchQuery.trim().lowercase()
         val filtered = activeSourceItems.filter { item ->
-            val kindOk = when (activeFilter) {
-                ArtifactTabFilter.ALL, ArtifactTabFilter.TRASH -> true
-                ArtifactTabFilter.PAGES -> item.artifact.kind == ArtifactKind.WEB
-                ArtifactTabFilter.DOCUMENTS -> item.artifact.kind == ArtifactKind.DOCUMENT
-                ArtifactTabFilter.SLIDES -> item.artifact.kind == ArtifactKind.SLIDES
-                ArtifactTabFilter.CANVASES -> item.artifact.kind == ArtifactKind.CANVAS
+            if (!showRecentlyDeleted) {
+                val kindOk = when (activeFilter) {
+                    ArtifactTabFilter.ALL -> true
+                    ArtifactTabFilter.PAGES -> item.artifact.kind == ArtifactKind.WEB
+                    ArtifactTabFilter.DOCUMENTS -> item.artifact.kind == ArtifactKind.DOCUMENT
+                    ArtifactTabFilter.SLIDES -> item.artifact.kind == ArtifactKind.SLIDES
+                    ArtifactTabFilter.CANVASES -> item.artifact.kind == ArtifactKind.CANVAS
+                }
+                if (!kindOk) return@filter false
+                if (q.isNotEmpty() && !item.artifact.title.lowercase().contains(q)) return@filter false
+                val agentId = item.host.sessionSummary(item.artifact.sessionId)?.agentId.orEmpty()
+                if (selectedAgents.isNotEmpty() && agentId !in selectedAgents) return@filter false
+                val projKey = "${item.host.id}|${if (item.artifact.scratch) "" else item.artifact.project}"
+                if (selectedProjects.isNotEmpty() && projKey !in selectedProjects) return@filter false
             }
-            if (!kindOk) return@filter false
-            if (q.isNotEmpty() && !item.artifact.title.lowercase().contains(q)) return@filter false
-            val agentId = item.host.sessionSummary(item.artifact.sessionId)?.agentId.orEmpty()
-            if (selectedAgents.isNotEmpty() && agentId !in selectedAgents) return@filter false
-            val projKey = "${item.host.id}|${if (item.artifact.scratch) "" else item.artifact.project}"
-            if (selectedProjects.isNotEmpty() && projKey !in selectedProjects) return@filter false
             true
         }
-        when (sortMode) {
-            ArtifactSortMode.NEWEST -> filtered.sortedByDescending { it.artifact.deletedAt ?: it.artifact.updatedAt }
-            ArtifactSortMode.TITLE -> filtered.sortedBy { it.artifact.title.lowercase() }
+        if (showRecentlyDeleted) {
+            filtered.sortedByDescending { it.artifact.deletedAt ?: it.artifact.updatedAt }
+        } else {
+            val sortKey = when (sortMode) {
+                ArtifactSortMode.RECENTLY_OPENED -> ArtifactSortKey.RECENTLY_OPENED
+                ArtifactSortMode.RECENTLY_UPDATED -> ArtifactSortKey.RECENTLY_UPDATED
+                ArtifactSortMode.NAME -> ArtifactSortKey.NAME
+            }
+            val byKey = filtered.associateBy { it.key }
+            sortArtifactsList(
+                items = filtered.map { it.host.id to it.artifact },
+                sortKey = sortKey,
+                openedTimestamps = openTimestamps,
+            ).mapNotNull { (hid, art) -> byKey["$hid/${art.id}"] }
         }
+    }
+
+    val activeSelectedItems = remember(filteredItems, selectedKeys) {
+        filteredItems.filter { it.key in selectedKeys }
     }
 
     val writingItems = allLiveItems.filter { it.artifact.editing.isNotEmpty() }
@@ -525,445 +604,377 @@ fun ArtifactsTabScreen(
     }
     val pullState = rememberPullToRefreshState()
 
-    PullToRefreshBox(
-        isRefreshing = refreshing,
-        state = pullState,
-        onRefresh = {
-            refreshing = true
-            refreshTick++
-        },
-        indicator = {
-            PullToRefreshDefaults.Indicator(
-                state = pullState,
-                isRefreshing = refreshing,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = topBarOverlayPad),
-            )
-        },
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.app),
     ) {
-        LazyColumn(
-            state = listState,
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            state = pullState,
+            onRefresh = {
+                refreshing = true
+                refreshTick++
+            },
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pullState,
+                    isRefreshing = refreshing,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = topBarOverlayPad),
+                )
+            },
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = topBarOverlayPad + 8.dp, bottom = 108.dp),
-            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
-            // 空库状态：引导用户通过新建会话向 Agent 请求产物
-            if (nothingAnywhere) {
-                item(key = "empty_library", contentType = "empty_library") {
-                    ArtifactsEmptyGuide(onNavigate = onNavigate)
-                }
-            } else {
-                // 顶部问候标题与状态行
-                item(key = "header", contentType = "header") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            val titleText = when {
-                                isLoadingInitial -> KettuStrings.t("Artifacts")
-                                activeFilter == ArtifactTabFilter.TRASH ->
-                                    "${KettuStrings.t("Recently deleted")} · ${allTrashItems.size}"
-                                else -> KettuStrings.tf("%lld artifacts", filteredItems.size)
-                            }
-                            Text(
-                                text = titleText,
-                                style = KettuType.hello,
-                                color = colors.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Spacer(Modifier.height(3.dp))
-                            when {
-                                isLoadingInitial -> {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        DotMatrix(size = 12.dp, color = colors.fox, animated = true)
-                                        Text(
-                                            text = KettuStrings.t("Reading the artifacts…"),
-                                            style = KettuType.facts,
-                                            color = colors.ink3,
-                                        )
-                                    }
-                                }
-                                writingItems.isNotEmpty() -> {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        DotMatrix(size = 12.dp)
-                                        Text(
-                                            text = KettuStrings.tf("%lld is being written", writingItems.size),
-                                            style = KettuType.facts.copy(fontWeight = FontWeight.Medium),
-                                            color = colors.ink,
-                                        )
-                                    }
-                                }
-                                else -> {
-                                    Text(
-                                        text = KettuStrings.t("Pages, documents, and decks created in your sessions."),
-                                        style = KettuType.facts,
-                                        color = colors.ink3,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        // 标题快速筛选切换按钮
-                        RoundToolIconButton(
-                            icon = KettuIcon.Search,
-                            active = searchOpen || searchQuery.isNotBlank(),
-                            contentDescription = KettuStrings.t("Filter by title"),
-                            onClick = {
-                                searchOpen = !searchOpen
-                                if (!searchOpen) searchQuery = ""
-                            },
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        // 手动刷新按钮
-                        RoundToolIconButton(
-                            icon = KettuIcon.Refresh,
-                            active = refreshing,
-                            contentDescription = KettuStrings.t("Refresh"),
-                            onClick = {
-                                refreshing = true
-                                refreshTick++
-                            },
-                        )
-                    }
-                }
-
-                // 可展开标题搜索框
-                item(key = "search_bar", contentType = "search_bar") {
-                    AnimatedVisibility(visible = searchOpen) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(colors.subtle)
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            KettuIconView(icon = KettuIcon.Search, size = 16.dp, tint = colors.ink3)
-                            Box(modifier = Modifier.weight(1f)) {
-                                if (searchQuery.isEmpty()) {
-                                    Text(
-                                        text = KettuStrings.t("Filter by title"),
-                                        style = KettuType.button,
-                                        color = colors.faint,
-                                    )
-                                }
-                                BasicTextField(
-                                    value = searchQuery,
-                                    onValueChange = { searchQuery = it },
-                                    singleLine = true,
-                                    textStyle = KettuType.button.copy(color = colors.ink),
-                                    cursorBrush = SolidColor(colors.control),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                            if (searchQuery.isNotEmpty()) {
-                                KettuIconView(
-                                    icon = KettuIcon.XCircle,
-                                    size = 16.dp,
-                                    tint = colors.ink3,
-                                    modifier = Modifier.clickable { searchQuery = "" },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 顶部分类胶囊栏 + 右侧筛选与排序分组圆形按钮
-                item(key = "filter_bar", contentType = "filter_bar") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .horizontalScroll(rememberScrollState())
-                                .padding(start = 16.dp, end = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            val chips = listOf(
-                                ArtifactTabFilter.ALL to KettuStrings.t("All"),
-                                ArtifactTabFilter.PAGES to KettuStrings.t("Pages"),
-                                ArtifactTabFilter.DOCUMENTS to KettuStrings.t("Documents"),
-                                ArtifactTabFilter.SLIDES to KettuStrings.t("Slides"),
-                                ArtifactTabFilter.CANVASES to KettuStrings.t("Canvases"),
-                                ArtifactTabFilter.TRASH to if (allTrashItems.isNotEmpty()) {
-                                    "${KettuStrings.t("Trash")} ${allTrashItems.size}"
-                                } else {
-                                    KettuStrings.t("Trash")
-                                },
-                            )
-                            chips.forEach { (kind, label) ->
-                                ArtifactFilterChip(
-                                    label = label,
-                                    selected = activeFilter == kind,
-                                    danger = kind == ArtifactTabFilter.TRASH,
-                                    onClick = { activeFilter = kind },
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.padding(end = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RoundToolIconButton(
-                                icon = KettuIcon.Filter,
-                                active = selectedAgents.isNotEmpty() || selectedProjects.isNotEmpty(),
-                                contentDescription = KettuStrings.t("Filter"),
-                                onClick = { showFilterSheet = true },
-                            )
-                            RoundToolIconButton(
-                                icon = KettuIcon.Sort,
-                                active = sortMode != ArtifactSortMode.NEWEST || groupMode != ArtifactGroupMode.FLAT,
-                                contentDescription = KettuStrings.t("Sort and layout"),
-                                onClick = { showSortSheet = true },
-                            )
-                        }
-                    }
-                }
-
-                // 加载态骨架卡片（2 列 × 3 行带 1.5s 扫光动画）
-                if (isLoadingInitial && allLiveItems.isEmpty()) {
-                    item(key = "skeleton_grid", contentType = "skeleton_grid") {
-                        ArtifactSkeletonGrid()
-                    }
-                } else if (scopedHosts.isEmpty()) {
-                    item(key = "no_hosts", contentType = "no_hosts") {
-                        KettuCard(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                        ) {
-                            Text(
-                                text = KettuStrings.t("No computer yet"),
-                                style = KettuType.rowTitle,
-                                color = colors.ink,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = KettuStrings.t("Artifacts show here once a computer is added."),
-                                style = KettuType.facts,
-                                color = colors.ink3,
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            KettuButton(
-                                text = KettuStrings.t("Add a computer"),
-                                icon = KettuIcon.Plus,
-                                onClick = { onNavigate(AppRoute.AddComputer) },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                } else if (filteredItems.isEmpty()) {
-                    item(key = "empty_filtered", contentType = "empty_filtered") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 32.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            KettuIconView(
-                                icon = if (activeFilter == ArtifactTabFilter.TRASH) KettuIcon.Trash else KettuIcon.Artifacts,
-                                size = 32.dp,
-                                tint = colors.faint,
-                            )
-                            Text(
-                                text = if (activeFilter == ArtifactTabFilter.TRASH) {
-                                    KettuStrings.t("Recently deleted is empty.")
-                                } else {
-                                    KettuStrings.t("No artifact matches these filters.")
-                                },
-                                style = KettuType.rowTitle,
-                                color = colors.ink2,
-                            )
-                            if (activeFilter != ArtifactTabFilter.ALL || hasActiveSubFilters) {
-                                KettuButton(
-                                    text = KettuStrings.t("Clear filters"),
-                                    style = KettuButtonStyle.Subtle,
-                                    compact = true,
-                                    onClick = {
-                                        activeFilter = ArtifactTabFilter.ALL
-                                        selectedAgents = emptySet()
-                                        selectedProjects = emptySet()
-                                        searchQuery = ""
-                                    },
-                                )
-                            }
-                        }
-                    }
-                } else if (activeFilter == ArtifactTabFilter.TRASH) {
-                    // 废纸篓提示脚注 + 两列废纸篓网格
-                    item(key = "trash_note", contentType = "trash_note") {
-                        Text(
-                            text = KettuStrings.t("Items stay in Recently deleted for 30 days, then are permanently deleted with all versions."),
-                            style = KettuType.facts,
-                            color = colors.ink3,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                        )
-                    }
-                    val pairs = filteredItems.chunked(2)
-                    items(
-                        items = pairs,
-                        key = { row -> "trash_" + row.joinToString("_") { it.key } },
-                        contentType = { "artifact_row_trash" },
-                    ) { pair ->
-                        ArtifactTwoColumnRow(
-                            pair = pair,
-                            hostNames = hostNames,
-                            inTrash = true,
-                            sessionTagId = null,
-                            onClick = { item ->
-                                onNavigate(AppRoute.Artifact(item.host.id, item.artifact.id))
-                            },
-                            onLongClick = { item -> actionTarget = item },
-                        )
+            val requestBarHeightDp by app.requests.state.collectSliceAsState { it.barHeightDp }
+            val closedBottomSafe = rememberClosedBottomSafeClearanceDp(minBottomWhenNoNavBar = 10.dp)
+            val bottomClearance = (if (selecting) 152.dp else 86.dp) + closedBottomSafe + requestBarHeightDp.dp + 12.dp
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = topBarOverlayPad + 8.dp,
+                    bottom = bottomClearance,
+                ),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                // Empty library guide when no live or deleted artifacts exist
+                if (nothingAnywhere) {
+                    item(key = "empty_library", contentType = "empty_library") {
+                        ArtifactsEmptyGuide(onNavigate = onNavigate)
                     }
                 } else {
-                    // 按分组模式（Flat / By project / By date）渲染 2 列网格
-                    when (groupMode) {
-                        ArtifactGroupMode.FLAT -> {
-                            val pairs = filteredItems.chunked(2)
-                            items(
-                                items = pairs,
-                                key = { row -> "flat_" + row.joinToString("_") { it.key } },
-                                contentType = { "artifact_row" },
-                            ) { pair ->
-                                ArtifactTwoColumnRow(
-                                    pair = pair,
-                                    hostNames = hostNames,
-                                    inTrash = false,
-                                    sessionTagId = null,
-                                    onClick = { item ->
-                                        onNavigate(AppRoute.Artifact(item.host.id, item.artifact.id))
-                                    },
-                                    onLongClick = { item -> actionTarget = item },
-                                )
-                            }
-                        }
-                        ArtifactGroupMode.PROJECT -> {
-                            val groups = filteredItems.groupBy { item ->
-                                "${item.host.id}|${if (item.artifact.scratch) "" else item.artifact.project}"
-                            }.values.toList()
-                            groups.forEach { groupItems ->
-                                val first = groupItems.first()
-                                val groupHost = hostStateById.getValue(first.host.id)
-                                val projTitle = artifactHostProjectName(
-                                    first.host,
-                                    first.artifact.project,
-                                    first.artifact.scratch,
-                                )
-                                val projIcon = if (first.artifact.scratch) {
-                                    null
-                                } else {
-                                    groupHost.projectIcon(first.artifact.project)
-                                }
-                                item(
-                                    key = "proj_hdr_${first.host.id}_${first.artifact.project}_${first.artifact.scratch}",
-                                    contentType = "artifact_project_header",
+                    // Header row (normal gallery vs Recently deleted view vs Multi-select mode)
+                    item(key = "header", contentType = "header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (showRecentlyDeleted) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.subtle)
+                                        .clickable { showRecentlyDeleted = false },
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        if (first.artifact.scratch) {
-                                            KettuIconView(icon = KettuIcon.Chat, size = 14.dp, tint = colors.ink3)
-                                        } else {
-                                            ProjectIconMark(
-                                                icon = projIcon,
-                                                size = 15.dp,
-                                                defaultTint = colors.folder,
-                                                iconDefaultTint = colors.iconInk,
-                                            )
-                                        }
-                                        Text(
-                                            text = projTitle,
-                                            style = KettuType.section,
-                                            color = colors.ink2,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        Text(
-                                            text = groupItems.size.toString(),
-                                            style = KettuType.facts,
-                                            color = colors.faint,
-                                        )
-                                        Spacer(Modifier.weight(1f))
+                                    KettuIconView(icon = KettuIcon.Back, size = 18.dp, tint = colors.ink)
+                                }
+                                Spacer(Modifier.width(10.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                val titleText = when {
+                                    isLoadingInitial -> KettuStrings.t("Artifacts")
+                                    showRecentlyDeleted -> KettuStrings.t("Recently deleted")
+                                    else -> KettuStrings.tf("%lld artifacts", filteredItems.size)
+                                }
+                                Text(
+                                    text = titleText,
+                                    style = KettuType.hello,
+                                    color = colors.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                when {
+                                    isLoadingInitial -> {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
-                                            HostSystemIcon(
-                                                system = groupHost.platform,
-                                                size = 12.dp,
-                                                tint = colors.ink3,
-                                            )
+                                            DotMatrix(size = 12.dp, color = colors.fox, animated = true)
                                             Text(
-                                                text = groupHost.name,
+                                                text = KettuStrings.t("Reading the artifacts…"),
                                                 style = KettuType.facts,
                                                 color = colors.ink3,
                                             )
                                         }
                                     }
+                                    showRecentlyDeleted -> {
+                                        Text(
+                                            text = KettuStrings.tf("%lld artifacts", allTrashItems.size),
+                                            style = KettuType.facts,
+                                            color = colors.ink3,
+                                        )
+                                    }
+                                    exportingKey != null -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            DotMatrix(size = 12.dp, color = colors.control, animated = true)
+                                            Text(
+                                                text = KettuStrings.t("Exporting…"),
+                                                style = KettuType.facts,
+                                                color = colors.ink2,
+                                            )
+                                        }
+                                    }
+                                    writingItems.isNotEmpty() -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            DotMatrix(size = 12.dp)
+                                            Text(
+                                                text = KettuStrings.tf("%lld is being written", writingItems.size),
+                                                style = KettuType.facts.copy(fontWeight = FontWeight.Medium),
+                                                color = colors.ink,
+                                            )
+                                        }
+                                    }
+                                    else -> {
+                                        Text(
+                                            text = KettuStrings.t("Pages, documents, and decks created in your sessions."),
+                                            style = KettuType.facts,
+                                            color = colors.ink3,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
-                                val pairs = groupItems.chunked(2)
-                                items(
-                                    items = pairs,
-                                    key = { row -> "proj_" + row.joinToString("_") { it.key } },
-                                    contentType = { "artifact_row" },
-                                ) { pair ->
-                                    ArtifactTwoColumnRow(
-                                        pair = pair,
-                                        hostNames = emptyMap(),
-                                        inTrash = false,
-                                        sessionTagId = null,
-                                        onClick = { item ->
-                                            onNavigate(AppRoute.Artifact(item.host.id, item.artifact.id))
-                                        },
-                                        onLongClick = { item -> actionTarget = item },
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            if (selecting) {
+                                KettuButton(
+                                    text = KettuStrings.t("Done"),
+                                    style = KettuButtonStyle.Subtle,
+                                    compact = true,
+                                    enabled = !deletingBatch,
+                                    onClick = {
+                                        selecting = false
+                                        selectedKeys = emptySet()
+                                    },
+                                )
+                            } else if (!showRecentlyDeleted) {
+                                RoundToolIconButton(
+                                    icon = KettuIcon.Search,
+                                    active = searchOpen || searchQuery.isNotBlank(),
+                                    contentDescription = KettuStrings.t("Filter by title"),
+                                    onClick = {
+                                        searchOpen = !searchOpen
+                                        if (!searchOpen) searchQuery = ""
+                                    },
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                RoundToolIconButton(
+                                    icon = KettuIcon.Refresh,
+                                    active = refreshing,
+                                    contentDescription = KettuStrings.t("Refresh"),
+                                    onClick = {
+                                        refreshing = true
+                                        refreshTick++
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    // Expandable title filter bar (live gallery only)
+                    if (!showRecentlyDeleted) {
+                        item(key = "search_bar", contentType = "search_bar") {
+                            AnimatedVisibility(visible = searchOpen) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(colors.subtle)
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    KettuIconView(icon = KettuIcon.Search, size = 16.dp, tint = colors.ink3)
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        if (searchQuery.isEmpty()) {
+                                            Text(
+                                                text = KettuStrings.t("Filter by title"),
+                                                style = KettuType.button,
+                                                color = colors.faint,
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = searchQuery,
+                                            onValueChange = { searchQuery = it },
+                                            singleLine = true,
+                                            textStyle = KettuType.button.copy(color = colors.ink),
+                                            cursorBrush = SolidColor(colors.control),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                    if (searchQuery.isNotEmpty()) {
+                                        KettuIconView(
+                                            icon = KettuIcon.XCircle,
+                                            size = 16.dp,
+                                            tint = colors.ink3,
+                                            modifier = Modifier.clickable { searchQuery = "" },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Kind chips (All, Pages, Documents, Slides, Canvases) + Filter & Sort buttons
+                        item(key = "filter_bar", contentType = "filter_bar") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 10.dp, bottom = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(start = 16.dp, end = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    val chips = listOf(
+                                        ArtifactTabFilter.ALL to KettuStrings.t("All"),
+                                        ArtifactTabFilter.PAGES to KettuStrings.t("Pages"),
+                                        ArtifactTabFilter.DOCUMENTS to KettuStrings.t("Documents"),
+                                        ArtifactTabFilter.SLIDES to KettuStrings.t("Slides"),
+                                        ArtifactTabFilter.CANVASES to KettuStrings.t("Canvases"),
+                                    )
+                                    chips.forEach { (kind, label) ->
+                                        ArtifactFilterChip(
+                                            label = label,
+                                            selected = activeFilter == kind,
+                                            onClick = { activeFilter = kind },
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Row(
+                                    modifier = Modifier.padding(end = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    RoundToolIconButton(
+                                        icon = KettuIcon.Filter,
+                                        active = selectedAgents.isNotEmpty() || selectedProjects.isNotEmpty(),
+                                        contentDescription = KettuStrings.t("Filter"),
+                                        onClick = { showFilterSheet = true },
+                                    )
+                                    RoundToolIconButton(
+                                        icon = KettuIcon.Sort,
+                                        active = sortMode != ArtifactSortMode.RECENTLY_OPENED || groupMode != ArtifactGroupMode.FLAT,
+                                        contentDescription = KettuStrings.t("Sort and layout"),
+                                        onClick = { showSortSheet = true },
                                     )
                                 }
                             }
                         }
-                        ArtifactGroupMode.DATE -> {
-                            val groups = filteredItems.groupBy { formatArtifactDateGroup(it.artifact.updatedAt) }
-                            groups.forEach { (dateLabel, groupItems) ->
-                                item(key = "date_hdr_$dateLabel", contentType = "artifact_date_header") {
-                                    KettuSectionHeader(
-                                        title = dateLabel,
-                                        count = groupItems.size,
-                                        modifier = Modifier.padding(top = 6.dp),
+                    }
+
+                    // Initial shimmer skeleton grid
+                    if (isLoadingInitial && allLiveItems.isEmpty()) {
+                        item(key = "skeleton_grid", contentType = "skeleton_grid") {
+                            ArtifactSkeletonGrid()
+                        }
+                    } else if (scopedHosts.isEmpty()) {
+                        item(key = "no_hosts", contentType = "no_hosts") {
+                            KettuCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                            ) {
+                                Text(
+                                    text = KettuStrings.t("No computer yet"),
+                                    style = KettuType.rowTitle,
+                                    color = colors.ink,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = KettuStrings.t("Artifacts show here once a computer is added."),
+                                    style = KettuType.facts,
+                                    color = colors.ink3,
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                KettuButton(
+                                    text = KettuStrings.t("Add a computer"),
+                                    icon = KettuIcon.Plus,
+                                    onClick = { onNavigate(AppRoute.AddComputer) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    } else if (filteredItems.isEmpty()) {
+                        item(key = "empty_filtered", contentType = "empty_filtered") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 32.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                KettuIconView(
+                                    icon = if (showRecentlyDeleted) KettuIcon.Trash else KettuIcon.Artifacts,
+                                    size = 32.dp,
+                                    tint = colors.faint,
+                                )
+                                Text(
+                                    text = if (showRecentlyDeleted) {
+                                        KettuStrings.t("Recently deleted is empty.")
+                                    } else {
+                                        KettuStrings.t("No artifact matches these filters.")
+                                    },
+                                    style = KettuType.rowTitle,
+                                    color = colors.ink2,
+                                )
+                                if (!showRecentlyDeleted && (activeFilter != ArtifactTabFilter.ALL || hasActiveSubFilters)) {
+                                    KettuButton(
+                                        text = KettuStrings.t("Clear filters"),
+                                        style = KettuButtonStyle.Subtle,
+                                        compact = true,
+                                        onClick = {
+                                            activeFilter = ArtifactTabFilter.ALL
+                                            selectedAgents = emptySet()
+                                            selectedProjects = emptySet()
+                                            searchQuery = ""
+                                        },
                                     )
                                 }
-                                val pairs = groupItems.chunked(2)
+                            }
+                        }
+                    } else if (showRecentlyDeleted) {
+                        item(key = "trash_note", contentType = "trash_note") {
+                            Text(
+                                text = KettuStrings.t("Items stay in Recently deleted for 30 days, then are permanently deleted with all versions."),
+                                style = KettuType.facts,
+                                color = colors.ink3,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                            )
+                        }
+                        val pairs = filteredItems.chunked(2)
+                        items(
+                            items = pairs,
+                            key = { row -> "trash_" + row.joinToString("_") { it.key } },
+                            contentType = { "artifact_row_trash" },
+                        ) { pair ->
+                            ArtifactTwoColumnRow(
+                                pair = pair,
+                                hostNames = hostNames,
+                                inTrash = true,
+                                sessionTagId = null,
+                                selecting = false,
+                                selectedKeys = emptySet(),
+                                onClick = { item -> openArtifactItem(item) },
+                                onLongClick = { item -> actionTarget = item },
+                            )
+                        }
+                    } else {
+                        // Two-column grid grouped Flat or By project
+                        when (groupMode) {
+                            ArtifactGroupMode.FLAT -> {
+                                val pairs = filteredItems.chunked(2)
                                 items(
                                     items = pairs,
-                                    key = { row -> "date_${dateLabel}_" + row.joinToString("_") { it.key } },
+                                    key = { row -> "flat_" + row.joinToString("_") { it.key } },
                                     contentType = { "artifact_row" },
                                 ) { pair ->
                                     ArtifactTwoColumnRow(
@@ -971,48 +982,219 @@ fun ArtifactsTabScreen(
                                         hostNames = hostNames,
                                         inTrash = false,
                                         sessionTagId = null,
+                                        selecting = selecting,
+                                        selectedKeys = selectedKeys,
                                         onClick = { item ->
-                                            onNavigate(AppRoute.Artifact(item.host.id, item.artifact.id))
+                                            if (selecting) toggleSelection(item.key) else openArtifactItem(item)
                                         },
-                                        onLongClick = { item -> actionTarget = item },
+                                        onLongClick = { item ->
+                                            if (selecting) toggleSelection(item.key) else actionTarget = item
+                                        },
+                                    )
+                                }
+                            }
+                            ArtifactGroupMode.PROJECT -> {
+                                val groups = filteredItems.groupBy { item ->
+                                    "${item.host.id}|${if (item.artifact.scratch) "" else item.artifact.project}"
+                                }.values.toList()
+                                groups.forEach { groupItems ->
+                                    val first = groupItems.first()
+                                    val projTitle = artifactHostProjectName(
+                                        first.host,
+                                        first.artifact.project,
+                                        first.artifact.scratch,
+                                    )
+                                    val projIcon = if (first.artifact.scratch) {
+                                        null
+                                    } else {
+                                        hostStateById[first.host.id]?.projectIcon(first.artifact.project)
+                                    }
+                                    item(
+                                        key = "proj_hdr_${first.host.id}_${first.artifact.project}_${first.artifact.scratch}",
+                                        contentType = "artifact_project_header",
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            if (first.artifact.scratch) {
+                                                KettuIconView(icon = KettuIcon.Chat, size = 14.dp, tint = colors.ink3)
+                                            } else {
+                                                ProjectIconMark(
+                                                    icon = projIcon,
+                                                    size = 15.dp,
+                                                    defaultTint = colors.folder,
+                                                    iconDefaultTint = colors.iconInk,
+                                                )
+                                            }
+                                            Text(
+                                                text = projTitle,
+                                                style = KettuType.section,
+                                                color = colors.ink2,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            Text(
+                                                text = groupItems.size.toString(),
+                                                style = KettuType.facts,
+                                                color = colors.faint,
+                                            )
+                                            Spacer(Modifier.weight(1f))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                HostSystemIcon(
+                                                    system = first.host.state.value.platform,
+                                                    size = 12.dp,
+                                                    tint = colors.ink3,
+                                                )
+                                                Text(
+                                                    text = first.host.state.value.name,
+                                                    style = KettuType.facts,
+                                                    color = colors.ink3,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val pairs = groupItems.chunked(2)
+                                    items(
+                                        items = pairs,
+                                        key = { row -> "proj_" + row.joinToString("_") { it.key } },
+                                        contentType = { "artifact_row" },
+                                    ) { pair ->
+                                        ArtifactTwoColumnRow(
+                                            pair = pair,
+                                            hostNames = emptyMap(),
+                                            inTrash = false,
+                                            sessionTagId = null,
+                                            selecting = selecting,
+                                            selectedKeys = selectedKeys,
+                                            onClick = { item ->
+                                                if (selecting) toggleSelection(item.key) else openArtifactItem(item)
+                                            },
+                                            onLongClick = { item ->
+                                                if (selecting) toggleSelection(item.key) else actionTarget = item
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Recently deleted bottom entry row (visible in live gallery when trash has items)
+                    if (!showRecentlyDeleted && !selecting && allTrashItems.isNotEmpty()) {
+                        item(key = "recently_deleted_entry", contentType = "recently_deleted_entry") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(colors.card)
+                                    .border(0.5.dp, colors.line, RoundedCornerShape(14.dp))
+                                    .clickable { showRecentlyDeleted = true }
+                                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                KettuIconView(icon = KettuIcon.Trash, size = 18.dp, tint = colors.iconInk)
+                                Text(
+                                    text = KettuStrings.t("Recently deleted"),
+                                    style = KettuType.rowTitle,
+                                    color = colors.ink,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = allTrashItems.size.toString(),
+                                    style = KettuType.facts,
+                                    color = colors.ink3,
+                                )
+                                KettuIconView(icon = KettuIcon.ChevronRight, size = 16.dp, tint = colors.faint)
+                            }
+                        }
+                    }
+
+                    // Offline hosts and host load errors
+                    offlineHosts.forEach { host ->
+                        item(key = "offline_${host.id}") {
+                            Text(
+                                text = KettuStrings.tf("%@ is offline. Its artifacts show here once it is back.", host.state.value.name),
+                                style = KettuType.facts,
+                                color = colors.ink3,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
+                    onlineHosts.forEach { host ->
+                        val err = buckets[host.id]?.error
+                        if (!err.isNullOrBlank()) {
+                            item(key = "err_${host.id}") {
+                                SelectionContainer {
+                                    Text(
+                                        text = "${host.state.value.name}: $err",
+                                        style = KettuType.facts,
+                                        color = colors.danger,
+                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                                     )
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
 
-                // 离线主机与读取失败提示行
-                offlineHosts.forEach { host ->
-                    item(key = "offline_${host.id}") {
-                        Text(
-                            text = KettuStrings.tf("%@ is offline. Its artifacts show here once it is back.", hostStateById.getValue(host.id).name),
-                            style = KettuType.facts,
-                            color = colors.ink3,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                        )
-                    }
-                }
-                onlineHosts.forEach { host ->
-                    val err = buckets[host.id]?.error
-                    if (!err.isNullOrBlank()) {
-                        item(key = "err_${host.id}") {
-                            SelectionContainer {
-                                Text(
-                                    text = "${hostStateById.getValue(host.id).name}: $err",
-                                    style = KettuType.facts,
-                                    color = colors.danger,
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                                )
-                            }
+        // Multi-select bottom action bar
+        if (selecting) {
+            val allVisibleKeys = remember(filteredItems) { filteredItems.map { it.key }.toSet() }
+            val allPicked = allVisibleKeys.isNotEmpty() && allVisibleKeys.all { it in selectedKeys }
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 92.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(colors.card)
+                    .border(0.5.dp, colors.line, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = KettuStrings.tf("%lld selected", activeSelectedItems.size),
+                    style = KettuType.rowTitle.copy(fontSize = 14.sp),
+                    color = colors.ink,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = if (allPicked) KettuStrings.t("Deselect all") else KettuStrings.t("Select all"),
+                    style = KettuType.buttonSmall,
+                    color = colors.control,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = !deletingBatch && allVisibleKeys.isNotEmpty()) {
+                            selectedKeys = if (allPicked) emptySet() else allVisibleKeys
                         }
-                    }
-                }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+                KettuButton(
+                    text = if (deletingBatch) KettuStrings.t("Deleting…") else KettuStrings.t("Delete"),
+                    style = KettuButtonStyle.Danger,
+                    compact = true,
+                    enabled = activeSelectedItems.isNotEmpty() && !deletingBatch,
+                    onClick = { confirmMultiDelete = true },
+                )
             }
         }
     }
 
-    // 排序与分组选择 BottomSheet
+    // Sort & layout bottom sheet
     if (showSortSheet) {
         ModalBottomSheet(
             onDismissRequest = { showSortSheet = false },
@@ -1032,16 +1214,22 @@ fun ArtifactsTabScreen(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
                 SheetCheckRow(
+                    icon = KettuIcon.History,
+                    title = KettuStrings.t("Recently opened"),
+                    checked = sortMode == ArtifactSortMode.RECENTLY_OPENED,
+                    onClick = { sortMode = ArtifactSortMode.RECENTLY_OPENED },
+                )
+                SheetCheckRow(
                     icon = KettuIcon.Clock,
-                    title = KettuStrings.t("Newest"),
-                    checked = sortMode == ArtifactSortMode.NEWEST,
-                    onClick = { sortMode = ArtifactSortMode.NEWEST },
+                    title = KettuStrings.t("Recently updated"),
+                    checked = sortMode == ArtifactSortMode.RECENTLY_UPDATED,
+                    onClick = { sortMode = ArtifactSortMode.RECENTLY_UPDATED },
                 )
                 SheetCheckRow(
                     icon = KettuIcon.Text,
-                    title = KettuStrings.t("Title"),
-                    checked = sortMode == ArtifactSortMode.TITLE,
-                    onClick = { sortMode = ArtifactSortMode.TITLE },
+                    title = KettuStrings.t("Name"),
+                    checked = sortMode == ArtifactSortMode.NAME,
+                    onClick = { sortMode = ArtifactSortMode.NAME },
                 )
                 HorizontalDivider(color = colors.line, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 6.dp))
                 Text(
@@ -1061,12 +1249,6 @@ fun ArtifactsTabScreen(
                     title = KettuStrings.t("By project"),
                     checked = groupMode == ArtifactGroupMode.PROJECT,
                     onClick = { groupMode = ArtifactGroupMode.PROJECT },
-                )
-                SheetCheckRow(
-                    icon = KettuIcon.Calendar,
-                    title = KettuStrings.t("By date"),
-                    checked = groupMode == ArtifactGroupMode.DATE,
-                    onClick = { groupMode = ArtifactGroupMode.DATE },
                 )
                 Spacer(Modifier.height(18.dp))
             }
@@ -1226,9 +1408,10 @@ fun ArtifactsTabScreen(
         }
     }
 
-    // 长按操作菜单 BottomSheet（重命名、打开关联会话、版本、评论、分享、移入废纸篓/恢复/永久删除）
+    // Long-press action sheet matching iOS PR #222 ArtifactActions
     actionTarget?.let { item ->
         val isDeleted = item.artifact.deletedAt != null
+        val copyPathValue = item.artifact.copyablePath()
         ModalBottomSheet(
             onDismissRequest = { actionTarget = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1251,6 +1434,14 @@ fun ArtifactsTabScreen(
                 HorizontalDivider(color = colors.line, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 4.dp))
                 if (isDeleted) {
                     SheetActionRow(
+                        icon = KettuIcon.Eye,
+                        title = KettuStrings.t("Open"),
+                        onClick = {
+                            actionTarget = null
+                            openArtifactItem(item)
+                        },
+                    )
+                    SheetActionRow(
                         icon = KettuIcon.Undo,
                         title = KettuStrings.t("Restore"),
                         onClick = {
@@ -1265,6 +1456,7 @@ fun ArtifactsTabScreen(
                             }
                         },
                     )
+                    HorizontalDivider(color = colors.line, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 4.dp))
                     SheetActionRow(
                         icon = KettuIcon.Trash,
                         title = KettuStrings.t("Delete permanently…"),
@@ -1275,6 +1467,76 @@ fun ArtifactsTabScreen(
                         },
                     )
                 } else {
+                    item.published?.let { pub ->
+                        SheetActionRow(
+                            icon = KettuIcon.External,
+                            title = KettuStrings.t("Open in browser"),
+                            onClick = {
+                                actionTarget = null
+                                scope.launch {
+                                    val url = if (pub.target == SharingTarget.KETTU) {
+                                        runCatching { item.host.client.openSharedLink(item.artifact.id) }.getOrNull() ?: pub.url
+                                    } else {
+                                        pub.url
+                                    }
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                }
+                            },
+                        )
+                        SheetActionRow(
+                            icon = KettuIcon.Link,
+                            title = KettuStrings.t("Copy link"),
+                            onClick = {
+                                actionTarget = null
+                                clipboard.setText(AnnotatedString(pub.url))
+                                app.showToast(KettuStrings.t("Copied link"))
+                            },
+                        )
+                    }
+                    SheetActionRow(
+                        icon = KettuIcon.Share,
+                        title = KettuStrings.t("Share…"),
+                        onClick = {
+                            actionTarget = null
+                            openArtifactItem(item, initialSheet = "share")
+                        },
+                    )
+                    SheetActionRow(
+                        icon = KettuIcon.History,
+                        title = KettuStrings.t("Version history"),
+                        onClick = {
+                            actionTarget = null
+                            openArtifactItem(item, initialSheet = "versions")
+                        },
+                    )
+                    SheetActionRow(
+                        icon = KettuIcon.Comment,
+                        title = KettuStrings.t("Comments"),
+                        onClick = {
+                            actionTarget = null
+                            openArtifactItem(item, initialSheet = "comments")
+                        },
+                    )
+                    exportFormatsForKind(item.artifact.kind).forEach { format ->
+                        SheetActionRow(
+                            icon = if (format == ArtifactExportFormat.PDF) KettuIcon.Pdf else KettuIcon.Download,
+                            title = exportActionLabel(format),
+                            onClick = {
+                                actionTarget = null
+                                triggerExport(item, format)
+                            },
+                        )
+                    }
+                    HorizontalDivider(color = colors.line, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 4.dp))
+                    SheetActionRow(
+                        icon = KettuIcon.CheckCircle,
+                        title = KettuStrings.t("Select"),
+                        onClick = {
+                            actionTarget = null
+                            selecting = true
+                            selectedKeys = setOf(item.key)
+                        },
+                    )
                     SheetActionRow(
                         icon = KettuIcon.Rename,
                         title = KettuStrings.t("Rename…"),
@@ -1287,37 +1549,24 @@ fun ArtifactsTabScreen(
                     if (item.artifact.sessionId.isNotBlank() && !item.artifact.isImported) {
                         SheetActionRow(
                             icon = KettuIcon.Chat,
-                            title = KettuStrings.t("Open session"),
+                            title = KettuStrings.t("Open its session"),
                             onClick = {
                                 actionTarget = null
                                 onNavigate(AppRoute.Session(SessionRef(item.host.id, item.artifact.sessionId)))
                             },
                         )
                     }
-                    SheetActionRow(
-                        icon = KettuIcon.History,
-                        title = KettuStrings.t("Version history"),
-                        onClick = {
-                            actionTarget = null
-                            onNavigate(AppRoute.Artifact(item.host.id, item.artifact.id, initialSheet = "versions"))
-                        },
-                    )
-                    SheetActionRow(
-                        icon = KettuIcon.Comment,
-                        title = KettuStrings.t("Comments"),
-                        onClick = {
-                            actionTarget = null
-                            onNavigate(AppRoute.Artifact(item.host.id, item.artifact.id, initialSheet = "comments"))
-                        },
-                    )
-                    SheetActionRow(
-                        icon = KettuIcon.Share,
-                        title = KettuStrings.t("Share"),
-                        onClick = {
-                            actionTarget = null
-                            onNavigate(AppRoute.Artifact(item.host.id, item.artifact.id, initialSheet = "share"))
-                        },
-                    )
+                    if (copyPathValue != null) {
+                        SheetActionRow(
+                            icon = KettuIcon.Copy,
+                            title = KettuStrings.t("Copy path"),
+                            onClick = {
+                                actionTarget = null
+                                clipboard.setText(AnnotatedString(copyPathValue))
+                                app.showToast(KettuStrings.t("Copied"))
+                            },
+                        )
+                    }
                     HorizontalDivider(color = colors.line, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 4.dp))
                     SheetActionRow(
                         icon = KettuIcon.Trash,
@@ -1330,7 +1579,7 @@ fun ArtifactsTabScreen(
                                     .onSuccess {
                                         loadHost(item.host)
                                         app.showToast(
-                                            message = KettuStrings.t("Moved to Recently deleted"),
+                                            message = KettuStrings.tf("Moved “%@” to Recently deleted", item.artifact.title),
                                             actionLabel = KettuStrings.t("Undo"),
                                             onAction = {
                                                 scope.launch {
@@ -1348,6 +1597,90 @@ fun ArtifactsTabScreen(
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+
+    // Multi-delete confirmation dialog
+    if (confirmMultiDelete) {
+        val targets = activeSelectedItems
+        val publishedCount = targets.count { it.published != null }
+        val messageText = if (publishedCount > 0) {
+            if (KettuStrings.isChinese()) {
+                "这些产物将移到「最近删除」保留 30 天。其中 $publishedCount 个已发布的链接在删除期间将无法访问。"
+            } else {
+                val linkWord = if (publishedCount == 1) "1 published link" else "$publishedCount published links"
+                "They move to Recently deleted for 30 days. $linkWord will stop working while deleted."
+            }
+        } else {
+            KettuStrings.t("They move to Recently deleted and stay there for 30 days before being removed for good.")
+        }
+        AlertDialog(
+            onDismissRequest = { confirmMultiDelete = false },
+            containerColor = colors.card,
+            title = {
+                Text(
+                    text = if (targets.size == 1) {
+                        KettuStrings.tf("Delete “%@”?", targets.first().artifact.title)
+                    } else {
+                        KettuStrings.tf("Delete %lld artifacts?", targets.size)
+                    },
+                    style = KettuType.navTitle,
+                    color = colors.ink,
+                )
+            },
+            text = {
+                Text(text = messageText, style = KettuType.body, color = colors.ink2)
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmMultiDelete = false
+                        if (targets.isEmpty()) return@TextButton
+                        deletingBatch = true
+                        scope.launch {
+                            val deleted = ArrayList<GalleryArtifactItem>()
+                            for (t in targets) {
+                                val ok = runCatching { t.host.client.deleteArtifact(t.artifact.id, permanently = false) }.isSuccess
+                                if (ok) deleted.add(t)
+                            }
+                            deleted.map { it.host }.distinctBy { it.id }.forEach { loadHost(it) }
+                            deletingBatch = false
+                            selecting = false
+                            selectedKeys = emptySet()
+                            if (deleted.isNotEmpty()) {
+                                val toastMsg = if (deleted.size == 1) {
+                                    KettuStrings.tf("Moved “%@” to Recently deleted", deleted.first().artifact.title)
+                                } else {
+                                    if (KettuStrings.isChinese()) {
+                                        "已将 ${deleted.size} 个产物移到最近删除"
+                                    } else {
+                                        "Moved ${deleted.size} artifacts to Recently deleted"
+                                    }
+                                }
+                                app.showToast(
+                                    message = toastMsg,
+                                    actionLabel = KettuStrings.t("Undo"),
+                                    onAction = {
+                                        scope.launch {
+                                            deleted.forEach { d ->
+                                                runCatching { d.host.client.undeleteArtifact(d.artifact.id) }
+                                            }
+                                            deleted.map { it.host }.distinctBy { it.id }.forEach { loadHost(it) }
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    },
+                ) {
+                    Text(KettuStrings.t("Delete"), color = colors.dangerStrong)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmMultiDelete = false }) {
+                    Text(KettuStrings.t("Cancel"), color = colors.ink2)
+                }
+            },
+        )
     }
 
     // 重命名对话框
@@ -1503,7 +1836,7 @@ fun SessionArtifactsPanelScreen(
                 GalleryArtifactItem(
                     host = host,
                     artifact = art,
-                    access = sharing?.page(art.id)?.access,
+                    published = sharing?.page(art.id),
                     openComments = commentCounts[art.id] ?: 0,
                 )
             }
@@ -1520,7 +1853,7 @@ fun SessionArtifactsPanelScreen(
                 GalleryArtifactItem(
                     host = host,
                     artifact = art,
-                    access = sharing?.page(art.id)?.access,
+                    published = sharing?.page(art.id),
                     openComments = commentCounts[art.id] ?: 0,
                 )
             }
@@ -1538,7 +1871,7 @@ fun SessionArtifactsPanelScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.app)
-                .statusBarsPadding(),
+                .topSafeInsetPadding(),
         ) {
             Row(
                 modifier = Modifier
@@ -1688,6 +2021,8 @@ private fun ArtifactTwoColumnRow(
     hostNames: Map<String, String>,
     inTrash: Boolean,
     sessionTagId: String?,
+    selecting: Boolean = false,
+    selectedKeys: Set<String> = emptySet(),
     onClick: (GalleryArtifactItem) -> Unit,
     onLongClick: (GalleryArtifactItem) -> Unit,
 ) {
@@ -1703,6 +2038,8 @@ private fun ArtifactTwoColumnRow(
                 hostName = hostNames[item.host.id],
                 inTrash = inTrash,
                 isFromThisSession = sessionTagId != null && item.artifact.sessionId == sessionTagId,
+                selecting = selecting,
+                selected = item.key in selectedKeys,
                 onClick = { onClick(item) },
                 onLongClick = { onLongClick(item) },
                 modifier = Modifier.weight(1f),
@@ -1721,6 +2058,8 @@ private fun ArtifactGalleryCard(
     hostName: String?,
     inTrash: Boolean,
     isFromThisSession: Boolean,
+    selecting: Boolean = false,
+    selected: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1737,12 +2076,14 @@ private fun ArtifactGalleryCard(
         "v${art.version}"
     }
     val shape = RoundedCornerShape(16.dp)
+    val borderColor = if (selecting && selected) colors.control else colors.line
+    val borderWidth = if (selecting && selected) 1.5.dp else 0.5.dp
 
     Column(
         modifier = modifier
             .clip(shape)
             .background(colors.card)
-            .border(0.5.dp, colors.line, shape)
+            .border(borderWidth, borderColor, shape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = {
@@ -1753,7 +2094,7 @@ private fun ArtifactGalleryCard(
             .padding(11.dp)
             .alpha(if (inTrash) 0.78f else 1f),
     ) {
-        // 标题行
+        // Title row (with multi-select checkmark indicator when in selection mode)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1767,6 +2108,24 @@ private fun ArtifactGalleryCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            if (selecting) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) colors.control else Color.Transparent)
+                        .border(
+                            width = 1.5.dp,
+                            color = if (selected) colors.control else colors.faint,
+                            shape = CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected) {
+                        KettuIconView(icon = KettuIcon.Check, size = 12.dp, tint = Color.White)
+                    }
+                }
+            }
         }
 
         Spacer(Modifier.height(3.dp))

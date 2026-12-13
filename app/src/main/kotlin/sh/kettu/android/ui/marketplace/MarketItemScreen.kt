@@ -518,6 +518,28 @@ fun MarketItemScreen(
                             onDismissRequest = { showMoreMenu = false },
                             containerColor = colors.raised,
                         ) {
+                            if (resolvedKindFilter == DiscoverKindFilter.Workflows &&
+                                itemKind == "community" &&
+                                installedWorkflow == null
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(KettuStrings.t("Add without approving"), color = colors.ink) },
+                                    leadingIcon = { KettuIconView(KettuIcon.Plus, size = 18.dp, tint = colors.ink2) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        scope.launch {
+                                            busy = true
+                                            error = null
+                                            runCatching {
+                                                activeHost.client.addCommunityWorkflow(itemId, approve = false)
+                                                reload()
+                                                app.showToast(KettuStrings.t("Workflow added"))
+                                            }.onFailure { error = it.message }
+                                            busy = false
+                                        }
+                                    },
+                                )
+                            }
                             if (websiteUrl != null) {
                                 DropdownMenuItem(
                                     text = { Text(KettuStrings.t("Open website"), color = colors.ink) },
@@ -2519,6 +2541,33 @@ internal fun MarketMcpInstallFlowSheet(
                             )
                         }
                         MarketInlineLoading(KettuStrings.t("Waiting for authorization…"))
+                        if (stage.device.expiresAt > 0.0) {
+                            var nowMs by remember(stage.device.loginId) {
+                                mutableStateOf(System.currentTimeMillis().toDouble())
+                            }
+                            LaunchedEffect(stage.device.loginId) {
+                                while (true) {
+                                    delay(30_000L)
+                                    nowMs = System.currentTimeMillis().toDouble()
+                                }
+                            }
+                            val remainingMin = kotlin.math.ceil((stage.device.expiresAt - nowMs) / 60_000.0).toInt()
+                            Text(
+                                text = if (remainingMin > 0) {
+                                    if (KettuStrings.isChinese()) {
+                                        "验证码将在 $remainingMin 分钟后过期"
+                                    } else if (remainingMin == 1) {
+                                        "Code expires in 1 minute"
+                                    } else {
+                                        "Code expires in $remainingMin minutes"
+                                    }
+                                } else {
+                                    KettuStrings.t("Code expired")
+                                },
+                                style = KettuType.facts,
+                                color = if (remainingMin > 0) colors.ink3 else colors.warning,
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2539,7 +2588,7 @@ internal fun MarketMcpInstallFlowSheet(
                 }
 
                 is McpInstallFlowStage.Ready -> {
-                    MarketSheetHeader(title = "", onClose = onDismiss)
+                    MarketSheetHeader(title = KettuStrings.t("Installed"), onClose = onDismiss)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

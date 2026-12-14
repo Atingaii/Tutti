@@ -435,7 +435,7 @@ export function Composer({
   const [delegating, setDelegating] = useState(false)
   const accountStatus = useAccountStore((s) => s.status)
   const hostsStatus = useHostsStore((s) => s.status)
-  const selfName = t('place.thisComputer', isMac ? { context: 'mac' } : {})
+  const selfName = isMac ? t('place.thisComputer_mac') : t('place.thisComputer')
   const crossHostTargets = useMemo(
     () =>
       pairedHostTargets({

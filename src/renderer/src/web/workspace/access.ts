@@ -51,11 +51,9 @@ export function workspaceHome(notice?: WorkspaceNotice): string {
   return notice ? `/?notice=${notice}` : '/'
 }
 
-export function workspaceDestination(): 'admin' | 'market' | null {
+export function workspaceDestination(): 'admin' | null {
   const next = new URLSearchParams(location.search).get('next')
-  if (location.pathname === '/admin' || location.pathname === '/market')
-    return location.pathname === '/admin' ? 'admin' : 'market'
-  return next === 'admin' || next === 'market' ? next : null
+  return location.pathname === '/admin' || next === 'admin' ? 'admin' : null
 }
 
 export function computerPage(id: string): string {

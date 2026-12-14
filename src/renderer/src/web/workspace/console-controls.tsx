@@ -11,7 +11,6 @@ import {
   TimeScheduleIcon,
   Compass01Icon,
   UserIcon,
-  Shield01Icon,
 } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
 import { Button } from '@renderer/components/ui/button'
@@ -132,10 +131,6 @@ export function ConsolePage<T extends Area>({
           ))}
         </nav>
         <div className="mt-auto hidden space-y-3 p-3 md:block">
-          <a className="console-nav" href={market ? '/admin' : '/market'}>
-            <Glyph icon={market ? Shield01Icon : Store01Icon} />
-            {market ? c.admin : c.marketTitle}
-          </a>
           <a className="console-nav" href="/?manage">
             <Glyph icon={ArrowLeft01Icon} />
             {c.back}
@@ -162,12 +157,7 @@ export function ConsolePage<T extends Area>({
             <h1 className="font-heading text-2xl font-semibold tracking-tight">
               {market ? title : c[page]}
             </h1>
-            <div className="flex items-center gap-3">
-              <a className="console-link flex md:hidden" href={market ? '/admin' : '/market'}>
-                {market ? c.admin : c.marketTitle}
-              </a>
-              {tools}
-            </div>
+            <div className="flex items-center gap-3">{tools}</div>
           </header>
           {children}
         </div>

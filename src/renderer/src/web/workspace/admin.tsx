@@ -1,4 +1,5 @@
 import { useState, useEffect, type ReactNode } from 'react'
+import { marketplaceBrowsing } from '@renderer/lib/product'
 import { Button } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'
 import { Skeleton } from '@renderer/components/ui/skeleton'
@@ -583,7 +584,7 @@ export function Admin({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   return (
     <ConsolePage
       email={snapshot.account.email}
-      items={tabs}
+      items={tabs.filter((tab) => tab !== 'review' || marketplaceBrowsing)}
       page={page}
       select={select}
       counts={

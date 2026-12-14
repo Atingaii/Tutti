@@ -436,11 +436,6 @@ export function WorkspaceWorkbench({
       {!window.tutti?.workspaceRequest && <ReleasedDevices snapshot={snapshot} />}
       <div className="flex flex-wrap gap-2">
         {snapshot.admin && !window.tutti?.workspaceRequest && (
-          <a className={buttonVariants({ variant: 'outline' })} href="/market">
-            {t('workspace.console.market')}
-          </a>
-        )}
-        {snapshot.admin && !window.tutti?.workspaceRequest && (
           <a className={buttonVariants({ variant: 'outline' })} href="/admin">
             {t('workspace.account.admin')}
           </a>

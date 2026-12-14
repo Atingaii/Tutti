@@ -1,5 +1,4 @@
 import './entry.css'
-import { authorizeWorkspaceMarket } from '@renderer/lib/product'
 import { matchLocale } from '@shared/locale'
 import { isWorkspacePair } from '../browser-env'
 import { installStaleChunkReload } from '../cache-refresh'
@@ -67,15 +66,8 @@ async function enter(): Promise<void> {
       location.replace('/' + destination)
       return
     }
-    authorizeWorkspaceMarket(snapshot?.admin === true)
     if (snapshot && location.pathname === '/market') {
-      if (!snapshot.admin) {
-        location.replace('/?manage')
-        return
-      }
-      const { showMarket } = await import('./management-page')
-      clearTimeout(delayed)
-      showMarket(root, snapshot)
+      location.replace('/?manage')
       return
     }
     if (snapshot && location.pathname === '/admin') {

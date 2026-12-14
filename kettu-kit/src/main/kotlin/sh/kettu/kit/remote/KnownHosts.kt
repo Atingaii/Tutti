@@ -170,7 +170,7 @@ class KnownHostStore(val file: File) {
             known?.copy(name = machine.name, relay = machine.relay, wasRemoved = false)
                 ?: machine
         }
-        if (current.size == desired.size && desired.all { row ->
+        if (current.keys.toList() == desired.map { it.id } && desired.all { row ->
                 current[row.id]?.let { it.name == row.name && it.relay == row.relay && !it.wasRemoved } == true
             }) return
         update { list ->

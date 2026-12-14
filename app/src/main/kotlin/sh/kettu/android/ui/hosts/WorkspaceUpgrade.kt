@@ -14,7 +14,8 @@ internal suspend fun startWorkspaceUpgrade(host: HostModel, origin: String, key:
     check(state.terminalAllowed)
     val path = state.sessions.firstOrNull { it.scratch }?.projectPath
         ?: state.sessions.firstOrNull()?.projectPath
-        ?: state.projects.first { !it.missing }.path
+        ?: state.projects.firstOrNull { !it.missing }?.path
+        ?: error("Open a project or scratch session before starting the terminal update.")
     val script = listOf(
         "set -eu",
         "umask 077",

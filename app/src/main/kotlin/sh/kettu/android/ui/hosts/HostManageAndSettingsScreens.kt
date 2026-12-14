@@ -4355,7 +4355,17 @@ private fun HostUpdatesPage(
                     val reports by requireNotNull(app.account.workspace).updates.collectAsState()
                     val info = host.knownHost.relay?.id?.let { reports[it] }
                     val zh = KettuStrings.isChinese()
-                    val summary = when (info?.state) {
+                    val wait = when (info?.waiting) {
+                        "terminal" -> if (zh) "等待终端命令结束" else "Waiting for a terminal command"
+                        "approval" -> if (zh) "等待审批" else "Waiting for approval"
+                        "tool" -> if (zh) "等待工具执行结束" else "Waiting for a tool"
+                        "background", "queue" -> if (zh) "等待后台任务结束" else "Waiting for background jobs"
+                        "session" -> if (zh) "等待会话可恢复" else "Waiting for a resumable session"
+                        "saving" -> if (zh) "正在保存会话" else "Saving sessions"
+                        "connection" -> if (zh) "等待重连" else "Waiting for reconnection"
+                        else -> null
+                    }
+                    val summary = wait ?: when (info?.state) {
                         "current" -> if (zh) "已是最新" else "Up to date"
                         "pending" -> if (zh) "正在更新，等待重新连接…" else "Updating, waiting for reconnection…"
                         "failed" -> if (zh) "更新失败，请重试" else "Update failed. Try again."

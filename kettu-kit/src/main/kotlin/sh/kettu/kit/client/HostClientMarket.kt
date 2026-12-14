@@ -253,7 +253,7 @@ suspend fun HostClient.marketCommunity(
     runtimeTier: String? = null,
     cursor: String? = null,
     refresh: Boolean = false,
-): CommunityDirectory = call("market.community", buildJsonObject {
+): CommunityDirectory = call<CommunityDirectory>("market.community", buildJsonObject {
     if (!query.isNullOrEmpty()) put("q", query)
     if (!kind.isNullOrEmpty()) put("kind", kind)
     if (!category.isNullOrEmpty()) put("category", category)
@@ -262,7 +262,11 @@ suspend fun HostClient.marketCommunity(
     if (!runtimeTier.isNullOrEmpty()) put("runtimeTier", runtimeTier)
     if (!cursor.isNullOrEmpty()) put("cursor", cursor)
     if (refresh) put("refresh", true)
-})
+}).let { page ->
+    page.copy(items = page.items.filter { item ->
+        item.official == true && item.visibility == sh.kettu.kit.model.ListingVisibility.EVERYONE
+    })
+}
 
 suspend fun HostClient.communityListing(id: String): CommunityListing =
     call("market.communityListing", buildJsonObject { put("id", id) })

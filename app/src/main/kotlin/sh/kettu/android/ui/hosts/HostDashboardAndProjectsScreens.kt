@@ -161,6 +161,9 @@ fun HostDashboardScreen(
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameDraft by remember(host.id) { mutableStateOf(hostUi.name) }
     var confirmForget by remember { mutableStateOf(false) }
+    var revoking by remember(host.id) { mutableStateOf(false) }
+    val boundOwner = hostUi.accountId?.takeIf { app.account.workspace != null }
+    val revokeLabel = if (KettuStrings.isChinese()) "撤销访问" else "Revoke access"
     // Local overlay sub-navigation for Model Providers & SSH Servers until Integration wires routes.
     var localSubScreen by remember(host.id) { mutableStateOf<String?>(null) }
 
@@ -279,7 +282,7 @@ fun HostDashboardScreen(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text(KettuStrings.t("Remove from this device…"), color = colors.dangerStrong) },
+                            text = { Text(if (boundOwner == null) KettuStrings.t("Remove from this device…") else revokeLabel, color = colors.dangerStrong) },
                             leadingIcon = { KettuIconView(icon = KettuIcon.Unlink, size = 18.dp, tint = colors.dangerStrong) },
                             onClick = {
                                 showOverflowMenu = false
@@ -886,8 +889,11 @@ fun HostDashboardScreen(
                     padding = PaddingValues(0.dp),
                 ) {
                     HostNavRow(
-                        title = KettuStrings.t("Forget computer"),
-                        subtitle = KettuStrings.t("Removes this computer and its local cache from this device. Sessions stay on the computer."),
+                        title = if (boundOwner == null) KettuStrings.t("Forget computer") else revokeLabel,
+                        subtitle = if (boundOwner == null) {
+                            KettuStrings.t("Removes this computer and its local cache from this device. Sessions stay on the computer.")
+                        } else if (KettuStrings.isChinese()) "断开账号所有客户端的连接，保留电脑上的会话。"
+                        else "Disconnect all clients of your account and keep sessions on this computer.",
                         icon = KettuIcon.Unlink,
                         iconTint = colors.dangerStrong,
                         titleColor = colors.dangerStrong,
@@ -940,14 +946,17 @@ fun HostDashboardScreen(
             containerColor = colors.card,
             title = {
                 Text(
-                    text = KettuStrings.tf("Forget %@?", hostUi.name),
+                    text = if (boundOwner == null) KettuStrings.tf("Forget %@?", hostUi.name) else "$revokeLabel · ${hostUi.name}",
                     style = KettuType.navTitle,
                     color = colors.ink,
                 )
             },
             text = {
                 Text(
-                    text = KettuStrings.tf(
+                    text = if (boundOwner != null) {
+                        if (KettuStrings.isChinese()) "这台电脑将从账号的所有客户端断开，电脑上的文件和会话会保留。"
+                        else "Disconnect this computer from all clients of your account. Its files and sessions stay on the computer."
+                    } else KettuStrings.tf(
                         "Its cached sessions leave this device, and you will need to pair again to reconnect. Sessions and settings stay safe on %@.",
                         hostUi.name,
                     ),
@@ -957,14 +966,32 @@ fun HostDashboardScreen(
             },
             confirmButton = {
                 TextButton(
+                    enabled = !revoking,
                     onClick = {
-                        confirmForget = false
-                        app.removeHost(host.id)
-                        app.showToast(KettuStrings.tf("Removed %@", hostUi.name))
-                        onBack()
+                        if (boundOwner == null) {
+                            confirmForget = false
+                            app.removeHost(host.id)
+                            app.showToast(KettuStrings.tf("Removed %@", hostUi.name))
+                            onBack()
+                        } else {
+                            revoking = true
+                            scope.launch {
+                                try {
+                                    app.account.revokeComputer(requireNotNull(host.knownHost.relay?.id), boundOwner)
+                                    confirmForget = false
+                                    onBack()
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    app.showToast(if (KettuStrings.isChinese()) "撤销失败，请刷新后重试。" else "Could not revoke access. Refresh and retry.")
+                                } finally {
+                                    revoking = false
+                                }
+                            }
+                        }
                     },
                 ) {
-                    Text(KettuStrings.t("Forget computer (action)"), color = colors.dangerStrong, fontWeight = FontWeight.SemiBold)
+                    Text(if (boundOwner == null) KettuStrings.t("Forget computer (action)") else revokeLabel, color = colors.dangerStrong, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {

@@ -345,6 +345,11 @@ class KettuAccount(
         directory()
     }
 
+    suspend fun revokeComputer(relayId: String, owner: String) {
+        withWorkspace { api, session -> api.revokeMachine(session, relayId, owner) }
+        directory()
+    }
+
     suspend fun updateComputer(id: String) {
         withWorkspace { api, session -> api.update(session, id) }
         directory()

@@ -19,14 +19,18 @@ import sh.kettu.kit.remote.KnownHost
 import sh.kettu.kit.remote.KnownHostStore
 
 /** The account cookie stays in the encrypted account store. Only relay grants leave this client. */
-class TuttiWorkspace(private val device: DeviceKeyStore, private val hosts: KnownHostStore) {
+class TuttiWorkspace(
+    private val device: DeviceKeyStore,
+    private val hosts: KnownHostStore,
+    private val version: String? = null,
+) {
     companion object {
         const val ORIGIN = "https://tutti.sparkon.cn"
         private const val COOKIE = "__Host-tutti-workspace"
     }
 
     class Failure(val status: Int, val reason: String) : IOException(reason)
-    data class Update(val machineId: String, val revision: Long?, val target: Long, val migration: Boolean, val state: String)
+    data class Update(val machineId: String, val revision: Long?, val target: Long, val migration: Boolean, val state: String, val waiting: String? = null)
     internal data class Directory(
         val owner: SignedInAccount,
         val machines: List<KnownHost>,
@@ -37,6 +41,14 @@ class TuttiWorkspace(private val device: DeviceKeyStore, private val hosts: Know
     val updates: kotlinx.coroutines.flow.StateFlow<Map<String, Update>> = reports
 
     internal fun clear() { reports.value = emptyMap() }
+
+    internal suspend fun revokeMachine(session: String, relayId: String, owner: String) {
+        val snapshot = directory(session, bind = false)
+        check(snapshot.owner.profile.id == owner)
+        val id = snapshot.ids[relayId] ?: return
+        require(id.matches(Regex("[a-f0-9-]{36}")))
+        request("machines/$id", session, emptyMap(), "DELETE")
+    }
 
     internal suspend fun update(session: String, id: String) {
         request("update-computer", session, mapOf("id" to id))
@@ -84,6 +96,9 @@ class TuttiWorkspace(private val device: DeviceKeyStore, private val hosts: Know
             .header("Accept", "application/json")
             .header("Origin", ORIGIN)
             .header("User-Agent", "Tutti/1 (Android Mobile)")
+        if (path.isEmpty() && version != null) {
+            req.header("X-Tutti-Client", "android").header("X-Tutti-Version", version)
+        }
         if (session != null) {
             val (id, cookie) = session.split(':', limit = 2)
             require(id.matches(Regex("[A-Za-z0-9_-]{1,64}")) && cookie.matches(Regex("[A-Za-z0-9_-]{43}")))
@@ -184,7 +199,7 @@ class TuttiWorkspace(private val device: DeviceKeyStore, private val hosts: Know
                 updates[relayId] = Update(id, report["revision"]?.jsonPrimitive?.longOrNull,
                     report.getValue("target").jsonPrimitive.long,
                     report.getValue("migration").jsonPrimitive.boolean,
-                    report.getValue("state").jsonPrimitive.content)
+                    report.getValue("state").jsonPrimitive.content, report["waiting"]?.jsonPrimitive?.contentOrNull)
             }
             KnownHost(name = row.getValue("name").jsonPrimitive.content, publicKey = key,
                 platform = "linux", relay = HostRelay(relayId, listOf(ORIGIN)), accountId = owner.id)

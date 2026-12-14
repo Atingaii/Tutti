@@ -334,7 +334,7 @@ class AppModel(val context: Context) {
 
     val accountService = AccountService(baseUrl = TuttiWorkspace.ORIGIN)
     val account = KettuAccount(
-        workspace = TuttiWorkspace(deviceKeyStore, knownHostStore),
+        workspace = TuttiWorkspace(deviceKeyStore, knownHostStore, BuildConfig.VERSION_NAME),
         service = accountService,
         store = AccountStore(secretBridge),
         clientProvider = {
@@ -2512,15 +2512,14 @@ class AppModel(val context: Context) {
                     finishedToday = finishedToday,
                 ),
             )
-            if (planAccounts.isNotEmpty()) {
-                WidgetSnapshotStore.savePlan(
-                    context,
-                    WidgetPlanSnapshot(
-                        accounts = planAccounts,
-                        displayMode = planDisplayMode,
-                    ),
-                )
-            }
+            // Also replace the previous account's snapshot when signing out.
+            WidgetSnapshotStore.savePlan(
+                context,
+                WidgetPlanSnapshot(
+                    accounts = planAccounts,
+                    displayMode = planDisplayMode,
+                ),
+            )
         }
     }
 

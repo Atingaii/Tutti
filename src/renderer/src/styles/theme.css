@@ -36,7 +36,11 @@
   }
 }
 /* Touch devices or phone widths where hover is absent or unreliable. */
-@custom-variant no-hover (@media (hover: none), (pointer: coarse), (max-width: 719px));
+@custom-variant no-hover {
+  @media (hover: none), (pointer: coarse), (max-width: 719px) {
+    @slot;
+  }
+}
 
 /* Reduce motion follows the OS, and Settings › Appearance can force it on. */
 @custom-variant motion-reduce {

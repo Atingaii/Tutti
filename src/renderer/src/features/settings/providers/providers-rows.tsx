@@ -17,13 +17,10 @@ import { agentName } from '@renderer/stores/agents'
 import { useHostScope } from '@renderer/stores/host-scope'
 import { SetButton } from '../controls'
 import {
-  PARTNER_APPLY_URL,
   catalogGroupOf,
   enabledModelsCount,
   formatCurrencyAmount,
   formatNameList,
-  openExternalUrl,
-  presetDescription,
   presetDisplayName,
 } from './helpers'
 
@@ -318,50 +315,10 @@ export function EmptyProvidersCatalog({
   onPickCustom: () => void
 }) {
   const { t } = useTranslation('settings')
-  const partners = presets.filter((p) => catalogGroupOf(p) === 'partner')
   const common = presets.filter((p) => catalogGroupOf(p) === 'common')
 
   return (
     <div className="kmp-empty-page">
-      {partners.length > 0 && (
-        <section className="kmp-cat-grp">
-          <h3>
-            <span>{t('providers.catalog.groupPartners')}</span>
-            <small>{t('providers.catalog.groupPartnersHint')}</small>
-            <span className="kmp-cat-grp__end">
-              <button
-                type="button"
-                className="kmp-link"
-                onClick={() => openExternalUrl(PARTNER_APPLY_URL)}
-              >
-                {t('providers.catalog.becomePartner')}
-              </button>
-            </span>
-          </h3>
-          <div className="kmp-cat-ads">
-            {partners.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                className="kmp-cat-ad"
-                onClick={() => onPickPreset(preset)}
-              >
-                <ProviderMark
-                  id={preset.icon || preset.id}
-                  name={preset.name}
-                  size={28}
-                  boxSize={28}
-                />
-                <span className="kmp-cat-ad__t">
-                  <b>{presetDisplayName(preset)}</b>
-                  {presetDescription(preset) && <small>{presetDescription(preset)}</small>}
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
       {common.length > 0 && (
         <section className="kmp-cat-grp">
           <h3>

@@ -1,4 +1,9 @@
 {
+  "repeat": {
+    "open": "Reuse in new draft",
+    "changed": "The workflow changed or needs approval. Review it before starting a new run.",
+    "draft": "Finish or clear your existing draft before reusing this task."
+  },
   "title": "Tasks",
   "progress": "{{at}}/{{total}}",
   "round": "Round {{n}}",

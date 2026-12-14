@@ -2270,6 +2270,9 @@
     },
     "hint": "“{{hint}}”",
     "autoPool": {
+      "search": "Search agents, APIs and models",
+      "selectedOnly": "Selected only",
+      "noResults": "No matching models",
       "popoverTitle": "Auto candidate pool",
       "taskStrategyLabel": "Task step model strategy",
       "strategyDefault": "Follow default",

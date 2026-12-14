@@ -2779,6 +2779,7 @@
   },
   "hosts": {
     "keywords": "主机 电脑 连接 配对 链接 远程 别的电脑 开发机 hosts host computer connect pair link ssh",
+    "otherConnections": "本机与其他连接",
     "connectedGroup": "已连接电脑",
     "connectPhone": {
       "button": "连接手机…",

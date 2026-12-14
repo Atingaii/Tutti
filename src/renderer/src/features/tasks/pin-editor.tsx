@@ -1,3 +1,7 @@
+import { providerViewOf } from '@shared/bound-models'
+import { providerEffortOptionId } from '@shared/agent-providers'
+import { harnessOf } from '@shared/agents'
+import { applyFastOption, explicitFastFromValues } from '@shared/workflow-fast'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -42,6 +46,11 @@ function levelOption(entry: AgentOptions | undefined, model: string | null) {
 /** The agent's options as a pick: its model and effort among `values`, or its own. */
 function pickOf(entry: AgentOptions | undefined, agentId: AgentId, values: OptionValues): StepPick {
   const model = modelOption(entry)
+  if (typeof values.model === 'string' && providerViewOf(values.model)) {
+    const key = providerEffortOptionId(harnessOf(agentId))
+    const effort = key ? values[key] : undefined
+    return { agentId, model: values.model, effort: typeof effort === 'string' ? effort : null }
+  }
   const chosen = model ? values[model.id] : undefined
   const modelValue =
     typeof chosen === 'string' ? chosen : typeof model?.value === 'string' ? model.value : null
@@ -50,6 +59,8 @@ function pickOf(entry: AgentOptions | undefined, agentId: AgentId, values: Optio
   return {
     agentId,
     model: modelValue,
+    fast: explicitFastFromValues(values, entry?.config),
+    ...(modelValue ? { official: true as const } : {}),
     effort:
       typeof effort === 'string' ? effort : typeof level?.value === 'string' ? level.value : null,
   }
@@ -58,6 +69,12 @@ function pickOf(entry: AgentOptions | undefined, agentId: AgentId, values: Optio
 /** A pick as the option values the agent menu shows. */
 function valuesOf(entry: AgentOptions | undefined, pick: StepPick): OptionValues {
   const values: OptionValues = {}
+  if (pick.model && providerViewOf(pick.model)) {
+    const key = providerEffortOptionId(harnessOf(pick.agentId))
+    if (key && pick.effort) values[key] = pick.effort
+    return { ...values, model: pick.model }
+  }
+  applyFastOption(values, entry?.config, pick.fast)
   const model = modelOption(entry)
   if (model && pick.model !== null) values[model.id] = pick.model
   const level = levelOption(entry, pick.model)
@@ -117,7 +134,7 @@ export function PinEditor({
   const [notYet, setNotYet] = useState<string | null>(null)
   // 若当前 Pin 的模型不在静态目录中，默认回填进自定义模型输入框方便用户核对与修改。
   const [customModel, setCustomModel] = useState<string>(() => {
-    if (!pinned?.model) return ''
+    if (!pinned?.model || providerViewOf(pinned.model)) return ''
     const entry = optionsOn(useAgentOptionsStore.getState(), effectiveHostId)[pinned.agentId]
     const listed = modelOption(entry)?.choices?.some((c) => c.value === pinned.model)
     return listed ? '' : pinned.model
@@ -133,7 +150,7 @@ export function PinEditor({
       setError(t('pin.onlySteps'))
       return
     }
-    const trimmedCustom = customModel.trim()
+    const trimmedCustom = providerViewOf(pick?.model) ? '' : customModel.trim()
     const effectivePick: StepPick | null = pick
       ? {
           ...pick,
@@ -245,10 +262,16 @@ export function PinEditor({
             agentId={agentId}
             values={values}
             hostId={effectiveHostId}
-            onChoose={(id, model) => {
+            activeProvider={providerViewOf(values.model)}
+            onChoose={(id, model, external) => {
               setAgentId(id)
               setError(null)
               setNotYet(null)
+              setCustomModel('')
+              if (external) {
+                setValues({ model: external.value })
+                return
+              }
               const entry = entryOf(id)
               const next = {
                 ...(picksOf(useAgentOptionsStore.getState(), effectiveHostId, id) ?? {}),

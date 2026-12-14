@@ -1,5 +1,7 @@
-import { useEffect, useMemo } from 'react'
+import { decodeProviderModelChoice } from '@shared/agent-providers'
+import { useEffect, useMemo, useState } from 'react'
 import {
+  ArrowDown01Icon,
   Alert02Icon,
   Cancel01Icon,
   RotateLeft01Icon,
@@ -79,6 +81,25 @@ export function AutoModelPoolPicker({
 
   const restricted = value !== null
   const currentList = useMemo(() => value ?? [], [value])
+
+  const [query, setQuery] = useState('')
+  const [selectedOnly, setSelectedOnly] = useState(false)
+  const [collapsed, setCollapsed] = useState<ReadonlySet<AgentId>>(new Set())
+  const needle = query.trim().toLowerCase()
+  const groups = useMemo(
+    () =>
+      catalog.flatMap((agent) => {
+        if (!needle && !selectedOnly) return [agent]
+        const models = agent.models.filter(
+          (model) =>
+            (!selectedOnly || isInAutoModelPool(currentList, agent.agentId, model.value)) &&
+            (!needle ||
+              [agent.name, model.name, model.value].some((s) => s.toLowerCase().includes(needle))),
+        )
+        return models.length ? [{ ...agent, models }] : []
+      }),
+    [catalog, needle, selectedOnly, currentList],
+  )
 
   const toggleCandidate = (agentId: AgentId, model: string) => {
     if (disabled) return
@@ -198,7 +219,7 @@ export function AutoModelPoolPicker({
                 const isIssue = status !== 'ok'
                 return (
                   <span
-                    key={`${candidate.agentId}:${candidate.model}`}
+                    key={`${candidate.agentId}:${modelLabel(candidate.agentId, candidate.model)}`}
                     className={cn(
                       'inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-small',
                       isIssue
@@ -225,7 +246,7 @@ export function AutoModelPoolPicker({
                       disabled={disabled}
                       aria-label={t('workflow.autoPool.removeCandidate', {
                         agent: agentName(candidate.agentId, hostId),
-                        model: candidate.model,
+                        model: modelLabel(candidate.agentId, candidate.model),
                       })}
                       onClick={() => removeCandidate(candidate.agentId, candidate.model)}
                       className="ml-0.5 inline-flex size-3.5 shrink-0 items-center justify-center rounded-full hover:bg-hover disabled:opacity-50"
@@ -268,24 +289,58 @@ export function AutoModelPoolPicker({
             </div>
           )}
 
-          {/* Per-agent multi-select checklist */}
+          <div className="flex items-center gap-2">
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label={t('workflow.autoPool.search')}
+              placeholder={t('workflow.autoPool.search')}
+              className="min-w-0 flex-1 rounded-lg bg-subtle px-2 py-1 text-small focus-visible:outline-ring"
+            />
+            <button
+              type="button"
+              aria-pressed={selectedOnly}
+              onClick={() => setSelectedOnly((v) => !v)}
+              className="shrink-0 rounded-lg px-2 py-1 text-small text-secondary hover:bg-hover aria-pressed:bg-subtle aria-pressed:text-primary"
+            >
+              {t('workflow.autoPool.selectedOnly')}
+            </button>
+          </div>
           <div
             className={cn(
               'flex flex-col gap-2 overflow-y-auto pr-0.5',
               compact ? 'max-h-56' : 'max-h-72',
             )}
           >
-            {catalog.length === 0 ? (
-              <p className="text-small text-tertiary">{t('workflow.autoPool.noAgents')}</p>
+            {groups.length === 0 ? (
+              <p className="text-small text-tertiary">
+                {needle || selectedOnly
+                  ? t('workflow.autoPool.noResults')
+                  : t('workflow.autoPool.noAgents')}
+              </p>
             ) : (
-              catalog.map((agent) => {
+              groups.map((agent) => {
+                const expanded = !!needle || !collapsed.has(agent.agentId)
                 const blockedByPerm = !agent.allowed
                 return (
                   <div
                     key={agent.agentId}
                     className="flex flex-col gap-1 rounded-xl bg-subtle/60 p-2 shadow-[inset_0_0_0_0.5px_var(--border-subtle)]"
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      disabled={!!needle}
+                      onClick={() =>
+                        setCollapsed((prev) => {
+                          const next = new Set(prev)
+                          if (!next.delete(agent.agentId)) next.add(agent.agentId)
+                          return next
+                        })
+                      }
+                      className="flex items-center justify-between gap-2 rounded-md hover:bg-hover"
+                    >
                       <span className="flex min-w-0 items-center gap-1.5 text-small font-medium text-primary">
                         <AgentMark agent={agent.agentId} size={13} hostId={hostId} />
                         <span className="truncate">{agent.name}</span>
@@ -295,8 +350,15 @@ export function AutoModelPoolPicker({
                           {t('workflow.autoPool.issue.notAllowed')}
                         </span>
                       )}
-                    </div>
-                    {agent.models.length === 0 ? (
+                      {!needle && (
+                        <Glyph
+                          icon={ArrowDown01Icon}
+                          size={12}
+                          className={expanded ? 'ml-auto' : 'ml-auto -rotate-90'}
+                        />
+                      )}
+                    </button>
+                    {!expanded ? null : agent.models.length === 0 ? (
                       <p className="px-1 text-small text-tertiary">
                         {agent.reading
                           ? t('workflow.autoPool.readingModels')
@@ -337,11 +399,12 @@ export function AutoModelPoolPicker({
                                 <span className={cn(model.custom && 'font-mono text-code')}>
                                   {model.name}
                                 </span>
-                                {model.name !== model.value && (
-                                  <span className="ml-1.5 font-mono text-[11px] text-tertiary">
-                                    {model.value}
-                                  </span>
-                                )}
+                                {model.name !== model.value &&
+                                  !decodeProviderModelChoice(model.value) && (
+                                    <span className="ml-1.5 font-mono text-[11px] text-tertiary">
+                                      {model.value}
+                                    </span>
+                                  )}
                               </span>
                               {model.custom && (
                                 <span className="shrink-0 rounded bg-subtle px-1 py-0.5 text-[10px] text-tertiary">

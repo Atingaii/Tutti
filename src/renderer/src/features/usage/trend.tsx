@@ -220,7 +220,7 @@ export function TrendCard({
             const item = (
               <>
                 <i style={{ background: color(id) }} />
-                {usageAgentName(id)}
+                <span>{usageAgentName(id)}</span>
                 <b className="k-num">{format(totals[id] ?? 0)}</b>
               </>
             )

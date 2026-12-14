@@ -2182,6 +2182,9 @@
     },
     "hint": "“{{hint}}”",
     "autoPool": {
+      "search": "搜索智能体、API 或模型",
+      "selectedOnly": "仅看已选",
+      "noResults": "没有匹配的模型",
       "popoverTitle": "Auto 候选模型池",
       "taskStrategyLabel": "本次任务步骤选模策略",
       "strategyDefault": "沿用默认策略",

@@ -33,13 +33,16 @@ function group(id: string, label: string, extra?: Omit<GroupDef, 'id' | 'label'>
 }
 
 /** The host's computer use status, read again when the section opens, reconnects or focuses. */
-function useComputerStatus(enabled: boolean): {
+export function useComputerStatus(
+  enabled: boolean,
+  section: 'computer-use' | 'system-permissions',
+): {
   status: ComputerUseStatus | null
   failed: boolean
   reload: () => void
 } {
   const scope = useHostScope()
-  const shown = useViewStore((s) => s.settings.open && s.settings.section === 'permissions')
+  const shown = useViewStore((s) => s.settings.open && s.settings.section === section)
   const webConnection = useWebHostStore((s) => s.host?.connection.state ?? null)
   const [result, setResult] = useState<{
     hostId: string | null
@@ -319,7 +322,7 @@ export function useComputerUseSection(): SectionDef {
         : info.computerUse === false
           ? 'unsupported'
           : 'older'
-  const { status, failed, reload } = useComputerStatus(support === 'supported')
+  const { status, failed, reload } = useComputerStatus(support === 'supported', 'computer-use')
   const allowedApps = scope.useSettingsStore((s) => s.settings.computerUse.allowedApps)
   const webPlatform = useWebHostStore((s) => s.host?.platform ?? null)
   const otherPlatform = useOtherHost(scope.hostId)?.platform ?? null

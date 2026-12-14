@@ -18,7 +18,7 @@ import { GeneralSwitch } from './sections'
 /** Reads the scoped host's project config authorization records and refreshes on changes. */
 function useProjectConfigConsents() {
   const { hostId, request } = useHostScope()
-  const active = useViewStore((s) => s.settings.open && s.settings.section === 'permissions')
+  const active = useViewStore((s) => s.settings.open && s.settings.section === 'project-config')
   const [state, setState] = useState<{
     hostId: string | null
     rows: ProjectConfigConsentRow[] | null
@@ -29,14 +29,17 @@ function useProjectConfigConsents() {
   useEffect(() => {
     if (!active) return
     let live = true
+    let revision = 0
     const load = (): void => {
+      const current = ++revision
       request('projectConfig.consents', undefined).then(
         (list) => {
-          if (!live) return
+          if (!live || current !== revision) return
           setState({ hostId, rows: list, error: null })
         },
         (reason: unknown) => {
-          if (live) setState({ hostId, rows: null, error: errorMessage(reason) })
+          if (live && current === revision)
+            setState({ hostId, rows: null, error: errorMessage(reason) })
         },
       )
     }

@@ -60,6 +60,7 @@
       "changed": "Password changed. You are signed out everywhere else.",
       "verifyHint": "Verify your email to enable password recovery.",
       "verify": "Verify email",
+      "verified": "Verified",
       "verifyDone": "Email verified. You can now reset your password by email.",
       "verifySent": "Check your inbox for a code valid for 5 minutes.",
       "confirm": "Verify code",
@@ -73,6 +74,7 @@
       "confirmUnbind": "Unbind {{name}}? Old keys are retired permanently. Install under a separate Linux user to keep sessions and credentials private."
     },
     "update": {
+      "revision": "Build {{revision}}",
       "wait": {
         "connection": "Waiting for the host and relay",
         "terminal": "Waiting for a terminal or separate process",
@@ -99,6 +101,7 @@
       "legacyError": "Could not start. Check terminal access and the workspace folder."
     },
     "computers": {
+      "actions": "Actions for {{name}}",
       "title": "My computers",
       "add": "Add computer",
       "addHint": "Run a one-time command on another Linux computer.",

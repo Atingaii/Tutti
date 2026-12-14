@@ -13,7 +13,11 @@ import { Combobox as ComboboxPrimitive } from '@base-ui/react/combobox'
 import { ArrowRight01Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
-import { encodeProviderModelChoice } from '@shared/agent-providers'
+import {
+  buildProviderEffortOption,
+  providerEffortOptionId,
+  encodeProviderModelChoice,
+} from '@shared/agent-providers'
 import { ProviderMark } from '@renderer/components/providers/provider-mark'
 import { useHostModelProviders } from '@renderer/stores/agent-providers'
 import { boundModelProviders, providerModelEntries } from '../provider-models'
@@ -342,6 +346,28 @@ export function AgentMenu({
     : statuses
 
   const shownStatus = statuses.find((s) => s.id === shown)
+  const selectedProvider =
+    shown === agentId && activeProvider
+      ? providers.find((p) => p.id === activeProvider.providerId)
+      : null
+  const paneConfig = (() => {
+    const base = shown ? (configs.get(shown) ?? null) : null
+    if (!activeProvider || !shownStatus || shown !== agentId) return base
+    const id = providerEffortOptionId(shownStatus.harnessId)
+    const current = id ? values?.[id] : undefined
+    const entry = selectedProvider?.models.find((m) => m.id === activeProvider.model)
+    const effort = buildProviderEffortOption(
+      shownStatus.harnessId,
+      entry ?? { id: activeProvider.model },
+      typeof current === 'string' ? current : null,
+      activeProvider.protocol,
+    )
+    const native = (base ?? []).filter(
+      (o) =>
+        o.category !== 'thought_level' && o.category !== 'model_config' && o.type !== 'boolean',
+    )
+    return effort ? [...native, effort] : native
+  })()
   const shownNeed = shownStatus ? agentNeed(shownStatus) : null
   useEffect(() => {
     // Only this computer's agents are read without a folder.
@@ -481,7 +507,10 @@ export function AgentMenu({
           >
             {activeProvider ? (
               <span className="truncate">
-                {chosenAgent?.name} · {activeProvider.model}
+                {chosenAgent?.name} ·{' '}
+                {providers.find((p) => p.id === activeProvider.providerId)?.name ??
+                  activeProvider.providerId}{' '}
+                · {activeProvider.model}
               </span>
             ) : (
               <AgentButtonLabel
@@ -587,7 +616,7 @@ export function AgentMenu({
                     status={shownStatus ?? null}
                     hostId={hostId}
                     hostLabel={hostLabel}
-                    config={shown ? (configs.get(shown) ?? null) : null}
+                    config={paneConfig}
                     agentSupportsEffort={Boolean(
                       shownStatus &&
                       (shownStatus.harnessId === 'claude-code' ||

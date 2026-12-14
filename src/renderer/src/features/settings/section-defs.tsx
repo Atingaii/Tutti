@@ -1659,7 +1659,7 @@ export function useWebHostsSection(): SectionDef {
           name: name || t('sections.hosts'),
           ...(host ? { description: webHostLine(t, host) } : {}),
         },
-        group: group('host', t('sections.hosts'), { unlabeled: true }),
+        group: group('host', t('sections.hosts'), { unlabeled: true, plain: isWorkspace }),
         layout: 'custom',
         render: () => (
           <>
@@ -1756,7 +1756,7 @@ function useDesktopHostsSection(): SectionDef {
     workspace && status?.hosts ? status.hosts.filter((h) => !isAccountHost(h.id)) : status?.hosts
   const hasRemoteHosts = hosts?.some((host) => !isAccountHost(host.id))
   const hasSshHosts = (hosts ?? []).some((host) => Boolean(host.ssh))
-  const list = group('hosts', t('hosts.connectedGroup'), {
+  const list = group('hosts', t(workspace ? 'hosts.otherConnections' : 'hosts.connectedGroup'), {
     count: status ? 1 + (hosts?.length ?? 0) : undefined,
     actions: (
       <>
@@ -1817,7 +1817,10 @@ function useDesktopHostsSection(): SectionDef {
       id: 'workspace-management',
       setting: 'hosts.hosts',
       item: { name: t('sections.accountComputers'), description: t('pages.hostsWorkspace') },
-      group: group('workspace-management', t('sections.accountComputers'), { unlabeled: true }),
+      group: group('workspace-management', t('sections.accountComputers'), {
+        unlabeled: true,
+        plain: true,
+      }),
       layout: 'custom',
       render: () => <AccountComputers />,
     })

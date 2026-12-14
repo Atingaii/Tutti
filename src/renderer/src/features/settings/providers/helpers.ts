@@ -32,8 +32,6 @@ export const QUICK_AGENT_PRESET_IDS: readonly string[] = [
   'siliconflow',
 ]
 
-export const PARTNER_APPLY_URL = 'https://kettu.sh/partners'
-
 export function isZhLocale(): boolean {
   return currentLocale().toLowerCase().startsWith('zh')
 }
@@ -92,8 +90,8 @@ export function resolveActivePresetRoute(
 }
 
 export function catalogGroupOf(preset: ProviderPreset): ProviderCatalogGroup {
-  if (preset.catalogGroup) return preset.catalogGroup
   if (preset.category === 'partner') return 'partner'
+  if (preset.catalogGroup) return preset.catalogGroup
   if (preset.category === 'coding_plan' || preset.isCodingPlan) return 'coding_plan'
   if (preset.category === 'local') return 'local'
   return 'common'
@@ -161,13 +159,7 @@ export function searchCatalogPresets(
     modelMatches.push({ preset, count })
   }
 
-  // Sort model matches with partners first, then higher counts first.
-  modelMatches.sort((a, b) => {
-    const aPartner = a.preset.category === 'partner' ? 0 : 1
-    const bPartner = b.preset.category === 'partner' ? 0 : 1
-    if (aPartner !== bPartner) return aPartner - bPartner
-    return (b.count ?? 0) - (a.count ?? 0)
-  })
+  modelMatches.sort((a, b) => (b.count ?? 0) - (a.count ?? 0))
 
   return { nameMatches, modelMatches }
 }

@@ -1,3 +1,6 @@
+import { decodeProviderModelChoice, providerEffortOptionId } from '@shared/agent-providers'
+import { harnessOf } from '@shared/agents'
+import { applyFastOption, explicitFastFromValues } from '@shared/workflow-fast'
 import { useState } from 'react'
 import {
   ArrowDataTransferHorizontalIcon,
@@ -51,6 +54,7 @@ function pickFromOptions(
   hostSpec: string | null,
   permissionMode: WorkflowPermissionMode | null | undefined,
 ): StepPick {
+  const fast = explicitFastFromValues(values, entry?.config)
   const model = modelOption(entry)
   const chosen = model ? values[model.id] : undefined
   const modelValue =
@@ -60,6 +64,7 @@ function pickFromOptions(
   return {
     agentId,
     model: modelValue,
+    ...(fast !== undefined ? { fast } : {}),
     effort:
       typeof effort === 'string' ? effort : typeof level?.value === 'string' ? level.value : null,
     ...(hostSpec ? { host: hostSpec } : {}),
@@ -69,6 +74,12 @@ function pickFromOptions(
 
 function valuesFromPick(entry: AgentOptions | undefined, pick: StepPick): OptionValues {
   const values: OptionValues = {}
+  if (decodeProviderModelChoice(pick.model ?? '')) {
+    const key = providerEffortOptionId(harnessOf(pick.agentId))
+    if (key && pick.effort) values[key] = pick.effort
+    return values
+  }
+  applyFastOption(values, entry?.config, pick.fast)
   const model = modelOption(entry)
   if (model && pick.model !== null) values[model.id] = pick.model
   const level = levelOption(entry, pick.model)
@@ -90,10 +101,12 @@ export function WorkflowStepInspector({
   sessionPick,
   workflowPin,
   draftPin,
+  onPinChange,
   compact = false,
   onClose,
 }: {
-  step: WorkflowStep
+  onPinChange?: (pick: StepPick | null) => void
+  step: Pick<WorkflowStep, 'id' | 'host' | 'reviewOf' | 'hint'>
   stepIndex: number
   stepTitle: string
   hostId: string | null
@@ -131,6 +144,16 @@ export function WorkflowStepInspector({
     targetHost === '' ? hostId : otherHosts.some((h) => h.id === targetHost) ? targetHost : hostId
 
   const seedPick = currentPin ?? sessionPick
+  const [route, setRoute] = useState<string | null | undefined>(() =>
+    decodeProviderModelChoice(seedPick?.model ?? '')
+      ? seedPick?.model
+      : seedPick?.official
+        ? null
+        : undefined,
+  )
+  const decoded = decodeProviderModelChoice(route ?? '')
+  const updatePin = (pin: StepPick | null) =>
+    onPinChange ? onPinChange(pin) : setDraftStepPin(step.id, pin)
   const [agentId, setAgentId] = useState<AgentId | null>(seedPick?.agentId ?? null)
   const [values, setValues] = useState<OptionValues>(() =>
     seedPick
@@ -149,19 +172,27 @@ export function WorkflowStepInspector({
     nextValues: OptionValues,
     nextHost: string,
     nextPermission: WorkflowPermissionMode | '' = stepPermission,
+    nextRoute: string | null | undefined = route,
   ) => {
     if (!nextAgentId) return
     const resolvedHostId =
       nextHost === '' ? hostId : otherHosts.some((h) => h.id === nextHost) ? nextHost : hostId
     const entry = optionsOn(useAgentOptionsStore.getState(), resolvedHostId)[nextAgentId]
-    const hostSpec =
-      nextHost !== '' ? nextHost : step.host && !isLocalHostAlias(step.host) ? 'local' : null
+    const hostSpec = onPinChange
+      ? null
+      : nextHost !== ''
+        ? nextHost
+        : step.host && !isLocalHostAlias(step.host)
+          ? 'local'
+          : null
     const permissionSpec =
       nextPermission !== '' ? nextPermission : workflowPin?.permissionMode ? null : undefined
-    setDraftStepPin(
-      step.id,
-      pickFromOptions(entry, nextAgentId, nextValues, hostSpec, permissionSpec),
-    )
+    const pin = pickFromOptions(entry, nextAgentId, nextValues, hostSpec, permissionSpec)
+    if (nextRoute) {
+      const key = providerEffortOptionId(harnessOf(nextAgentId))
+      const level = key ? nextValues[key] : null
+      updatePin({ ...pin, model: nextRoute, effort: typeof level === 'string' ? level : null })
+    } else updatePin(nextRoute === null && pin.model ? { ...pin, official: true } : pin)
   }
 
   const switchToPin = () => {
@@ -174,10 +205,28 @@ export function WorkflowStepInspector({
   }
 
   const switchToFollow = () => {
-    setMode('follow')
     setTargetHost('')
     setStepPermission('')
-    setDraftStepPin(step.id, null)
+    updatePin(null)
+    const base = onPinChange ? sessionPick : (workflowPin ?? sessionPick)
+    setMode(!onPinChange && workflowPin ? 'pin' : 'follow')
+    setAgentId(base?.agentId ?? null)
+    setRoute(
+      decodeProviderModelChoice(base?.model ?? '')
+        ? base?.model
+        : base?.official
+          ? null
+          : undefined,
+    )
+    setValues(
+      base
+        ? valuesFromPick(optionsOn(useAgentOptionsStore.getState(), hostId)[base.agentId], base)
+        : {},
+    )
+    if (!onPinChange && workflowPin) {
+      setTargetHost(workflowPin.host && !isLocalHostAlias(workflowPin.host) ? workflowPin.host : '')
+      setStepPermission(workflowPin.permissionMode ?? '')
+    }
   }
 
   const sessionEntry = sessionPick
@@ -194,7 +243,7 @@ export function WorkflowStepInspector({
           <div className="truncate text-meta font-semibold text-primary">
             {t('newSession.workflow.inspectorStepTitle', {
               index: stepIndex + 1,
-              step: stepTitle,
+              title: stepTitle,
             })}
           </div>
           {step.reviewOf.length > 0 && (
@@ -286,7 +335,12 @@ export function WorkflowStepInspector({
                 values={values}
                 hostId={effectiveHostId}
                 triggerClassName="w-full justify-between px-2"
-                onChoose={(id, model) => {
+                activeProvider={
+                  decoded ? { providerId: decoded.providerId, model: decoded.modelId } : null
+                }
+                onChoose={(id, model, external) => {
+                  const selected = external?.value ?? null
+                  setRoute(selected)
                   setAgentId(id)
                   const entry = optionsOn(useAgentOptionsStore.getState(), effectiveHostId)[id]
                   const next = {
@@ -297,9 +351,9 @@ export function WorkflowStepInspector({
                     if (model === null) delete next[option.id]
                     else next[option.id] = model
                   }
-                  const settled = entry ? startValues(entry, next) : next
+                  const settled = external ? {} : entry ? startValues(entry, next) : next
                   setValues(settled)
-                  applyPin(id, settled, targetHost)
+                  applyPin(id, settled, targetHost, stepPermission, selected)
                 }}
                 onValues={(optionId, value) => {
                   const next = { ...values, [optionId]: value }
@@ -312,7 +366,7 @@ export function WorkflowStepInspector({
         )}
 
         {/* 跨主机运行目标（多机配对时展示） */}
-        {showHostPicker && (
+        {!onPinChange && showHostPicker && (
           <div className="flex flex-col gap-1.5">
             <span className="text-small font-medium text-tertiary">
               {t('newSession.workflow.runOnHostLabel')}
@@ -400,7 +454,7 @@ export function WorkflowStepInspector({
         </div>
 
         {/* 步骤提示预览（如有） */}
-        {step.hint && (
+        {!onPinChange && step.hint && (
           <div className="rounded-xl bg-subtle/60 px-3 py-2 text-small leading-relaxed text-secondary">
             <div className="mb-0.5 font-medium text-primary">
               {t('newSession.workflow.stepHintHeading')}

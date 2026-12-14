@@ -1,6 +1,8 @@
 // A routine's page, and New routine, which uses the same fields before the routine exists: a bar
 // like the screens' heads, the settings cards on the left and its runs on the right.
 
+import { providerViewOf } from '@shared/bound-models'
+import type { MenuProviderModel } from '@renderer/features/session/new-session/start-options'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
   Alert02Icon,
@@ -535,14 +537,18 @@ function RoutineBody({ routine }: { routine: RoutineView }) {
             onProjectError={setError}
             agentId={routine.agentId}
             values={optionValues(routine.options)}
-            onChoose={(agentId, model) => {
+            onChoose={(agentId, model, external) => {
+              if (external) {
+                save({ agentId, options: [{ id: 'model', value: external.value }] })
+                return
+              }
               const entry = optionsOn(useAgentOptionsStore.getState(), hostId)[agentId]
               const seed =
                 agentId === routine.agentId
                   ? optionValues(routine.options)
                   : { ...(picksOf(useAgentOptionsStore.getState(), hostId, agentId) ?? {}) }
               const modelOption = entry?.config.find((option) => option.category === 'model')
-              const next = { ...seed }
+              const next: OptionValues = providerViewOf(seed.model) ? {} : { ...seed }
               if (modelOption) {
                 if (model === null) delete next[modelOption.id]
                 else next[modelOption.id] = model
@@ -554,6 +560,11 @@ function RoutineBody({ routine }: { routine: RoutineView }) {
             }}
             onValues={(optionId, value) => {
               const entry = optionsOn(useAgentOptionsStore.getState(), hostId)[routine.agentId]
+              const previous = optionValues(routine.options)
+              if (providerViewOf(previous.model)) {
+                save({ options: optionsFrom({ ...previous, [optionId]: value }) })
+                return
+              }
               if (!entry) return
               save({
                 options: routineOptions(entry, {
@@ -835,7 +846,10 @@ function NewRoutine({
           agentId,
           projectPath,
           ...(readRoots.length > 0 ? { readRoots } : {}),
-          options: entry ? routineOptions(entry, values) : optionsFrom(values),
+          options:
+            entry && !providerViewOf(values.model)
+              ? routineOptions(entry, values)
+              : optionsFrom(values),
           trigger: { kind: 'schedule', schedule },
           scope,
           ...(permissionMode !== null ? { permissionMode } : {}),
@@ -948,12 +962,16 @@ function NewRoutine({
             onProjectError={setError}
             agentId={agentId}
             values={values}
-            onChoose={(id, model) => {
+            onChoose={(id, model, external) => {
               userPickedAgentRef.current = true
               setAgentId(id)
+              if (external) {
+                setValues({ model: external.value })
+                return
+              }
               const entry = optionsOn(useAgentOptionsStore.getState(), hostId)[id]
               const next =
-                id === agentId
+                id === agentId && !providerViewOf(values.model)
                   ? { ...values }
                   : { ...(picksOf(useAgentOptionsStore.getState(), hostId, id) ?? {}) }
               const modelOption = entry?.config.find((option) => option.category === 'model')
@@ -1114,7 +1132,7 @@ function RoutineFields({
   onProjectError: (message: string | null) => void
   agentId: AgentId | null
   values: OptionValues
-  onChoose: (agentId: AgentId, model: string | null) => void
+  onChoose: (agentId: AgentId, model: string | null, external?: MenuProviderModel) => void
   onValues: (optionId: string, value: string | boolean) => void
   timeLimit: TimeLimitMinutes
   onTimeLimit: (timeLimit: TimeLimitMinutes) => void
@@ -1191,6 +1209,7 @@ function RoutineFields({
             <AgentMenu
               agentId={agentId}
               values={values}
+              activeProvider={providerViewOf(values.model)}
               onChoose={onChoose}
               onValues={onValues}
               hostId={hostId}

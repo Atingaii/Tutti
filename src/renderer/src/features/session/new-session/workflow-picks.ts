@@ -1,5 +1,6 @@
 // Who does a workflow's step, as option values the agent menu shows and as the pick a task stores.
 
+import { decodeProviderModelChoice } from '@shared/agent-providers'
 import { FlowIcon } from '@hugeicons/core-free-icons'
 import type { AgentOptions } from '@shared/agent-host'
 import { modelHasNoLevels } from '@shared/effort'
@@ -49,8 +50,10 @@ export function pickNames(
   pick: StepPick,
 ): { model: string | null; effort: string | null } {
   const model = modelOption(entry)
-  const modelName =
-    pick.model === null
+  const route = decodeProviderModelChoice(pick.model ?? '')
+  const modelName = route
+    ? route.modelId
+    : pick.model === null
       ? null
       : model?.choices
         ? (shownChoice(model.choices, pick.model)?.name ?? pick.model)

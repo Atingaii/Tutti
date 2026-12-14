@@ -53,6 +53,7 @@ interface HostChoice {
 }
 
 export interface StepInspectorProps {
+  modelDefaults?: React.ReactNode
   tab: InspectorTab
   onTabChange: (tab: InspectorTab) => void
   step: WorkflowAstStep | null
@@ -94,6 +95,7 @@ function stepIdErrorKey(
 }
 
 export function StepInspector({
+  modelDefaults,
   tab,
   onTabChange,
   step,
@@ -404,6 +406,7 @@ export function StepInspector({
                 </label>
               )}
 
+              {step.by !== 'you' && modelDefaults}
               {/* 步骤提示词 */}
               <label className="flex flex-col gap-1">
                 <span className="text-small font-medium text-tertiary">

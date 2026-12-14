@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { useLoadWatch, useLiveLoad } from '@renderer/stores/host-load'
 import { useWorkspaceHost } from './use-workspace-host'
-import { LoadColumns, HostMenuLoad } from './host-load'
+import { LoadColumns } from './host-load'
 
 export function WorkspaceMeters({
   hostId,
@@ -25,5 +25,5 @@ export function WorkspaceMeters({
 export function AccountLoad({ machine }: { machine: string | null }) {
   const { host, route } = useWorkspaceHost(machine)
   if (host?.connection.state !== 'online' || route === undefined) return null
-  return <HostMenuLoad hostId={route} />
+  return <WorkspaceMeters hostId={route} online />
 }

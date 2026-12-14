@@ -765,7 +765,7 @@ export function AutoModelPoolRow({ pool }: { pool: AutoModelCandidate[] | null }
           </SetButton>
         </div>
       </div>
-      {(open || pool !== null) && (
+      {open && (
         <div className="rounded-xl bg-subtle/40 p-2.5 shadow-[inset_0_0_0_0.5px_var(--border-subtle)]">
           <AutoModelPoolPicker
             hostId={scope.hostId}

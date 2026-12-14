@@ -60,6 +60,7 @@
       "changed": "密码已修改，其他登录会话已退出。",
       "verifyHint": "验证邮箱后，忘记密码时可以用邮箱验证码重置。",
       "verify": "验证邮箱",
+      "verified": "邮箱已验证",
       "verifyDone": "邮箱已验证，已开通密码找回。",
       "verifySent": "验证码已发送至账号邮箱，5 分钟内有效。",
       "confirm": "确认验证",
@@ -73,6 +74,7 @@
       "confirmUnbind": "解除与「{{name}}」的绑定？旧密钥将永久失效。新账号需在独立的 Linux 用户下重新安装，不会继承原用户的会话和凭据。"
     },
     "update": {
+      "revision": "构建号 {{revision}}",
       "wait": {
         "connection": "等待主机和中继连接就绪",
         "terminal": "等待终端或独立进程结束",
@@ -99,6 +101,7 @@
       "legacyError": "启动失败，请检查终端权限和可用的工作目录"
     },
     "computers": {
+      "actions": "管理 {{name}}",
       "title": "我的电脑",
       "add": "添加电脑",
       "addHint": "在另一台 Linux 电脑上运行一次性命令。",

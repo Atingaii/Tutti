@@ -1428,6 +1428,11 @@ function InstallNotice({ status, kind }: { status: AgentStatus; kind: InstallKin
 
 /** The versions an npm range covers, as the page says them: `~0.2.2` is 0.2.x. */
 function rangeText(t: SettingsT, range: string): string {
+  if (range.includes('||'))
+    return range
+      .split('||')
+      .map((part) => rangeText(t, part.trim()))
+      .join(' / ')
   const tilde = /^~(\d+)\.(\d+)\.\S+$/.exec(range)
   if (tilde) return `${tilde[1]}.${tilde[2]}.x`
   const from = /^>=\s*(\S+)$/.exec(range)

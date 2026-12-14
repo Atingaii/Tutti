@@ -2,6 +2,7 @@
 // while the screen shows, so its menu shows what the agent reports for it. See prepared sessions in
 // the session model.
 
+import { harnessOf } from '@shared/agents'
 import type { SessionSummary } from '@shared/agent-host'
 import type { AgentId, ConfigOption } from '@shared/thread'
 import { errorMessage, host, hostAt } from '@renderer/lib/host'
@@ -610,7 +611,11 @@ export async function readFirstOptions(
   const state = useAgentOptionsStore.getState()
   const current = state.firstReads[agentKey(hostId, agentId)]
   const cached = optionsOn(state, hostId)[agentId]
-  const known = cached && !cached.provisional
+  // ZCode can publish mode before its first model is configured.
+  const incomplete =
+    harnessOf(agentId) === 'zcode' &&
+    !cached?.config.some((o) => o.category === 'model' && o.choices?.length)
+  const known = cached && !cached.provisional && !incomplete
   if (!optionsLoaded(state, hostId) || known || current?.reading || (current && !retry)) return
   setFirstRead(hostId, agentId, { reading: true, error: null })
   try {

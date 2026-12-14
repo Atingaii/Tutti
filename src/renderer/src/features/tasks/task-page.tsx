@@ -1,3 +1,14 @@
+import { toast } from '@renderer/components/ui/toast'
+import { draftAttachments } from '@renderer/stores/attachments'
+import {
+  newSessionDraftId,
+  draftedSessions,
+  writeDraft,
+} from '@renderer/features/session/composer/drafts'
+import {
+  chooseWorkflowSelection,
+  useWorkflowChoice,
+} from '@renderer/features/session/new-session/workflow-choice'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert02Icon,
@@ -45,7 +56,7 @@ import { useNarrowWindow } from '@renderer/features/shell/narrow'
 import { SHEET, SHEET_PANEL } from '@renderer/features/shell/sheet'
 import { NoDrag, TopBar } from '@renderer/features/shell/top-bar'
 import { useRenaming } from '@renderer/features/sidebar/use-renaming'
-import { errorMessage, host } from '@renderer/lib/host'
+import { errorMessage, host, hostAt } from '@renderer/lib/host'
 import { hostOfPath } from '@renderer/lib/host-paths'
 import { layoutStorage } from '@renderer/lib/storage'
 import { cn } from '@renderer/lib/utils'
@@ -239,7 +250,12 @@ export default function TaskPage({ taskId, flow }: { taskId: string; flow: boole
           {task.status === 'running' ? (
             <NotesComposer task={task} view={view} disabled={away} />
           ) : (
-            <EndedLine task={task} view={view} />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <EndedLine task={task} view={view} />
+              </div>
+              {view && <RepeatDraft view={view} disabled={away} />}
+            </div>
           )}
         </div>
       </div>
@@ -498,6 +514,66 @@ function TaskState({ task }: { task: TaskSummary }) {
 }
 
 /** In the composer's place once the task ended: how it ended, and its branch merged when it was. */
+function RepeatDraft({ view, disabled }: { view: TaskView; disabled: boolean }) {
+  const { t } = useTranslation('tasks')
+  const [busy, setBusy] = useState(false)
+  const open = async () => {
+    const { projectPath, workflowId } = view
+    const hostId = hostOfPath(projectPath)
+    const key = newSessionDraftId({ projectPath, hostId })
+    setBusy(true)
+    try {
+      const { entry } = await hostAt(hostId, 'workflows.read', { workflowId })
+      if (!entry.workflow || entry.hash !== view.workflowHash || entry.approval !== 'approved') {
+        toast(t('repeat.changed'), undefined, { tone: 'warning' })
+        return
+      }
+      if (
+        draftedSessions().includes(key) ||
+        draftAttachments(key).length ||
+        Object.keys(useWorkflowChoice.getState().stepPins).length
+      ) {
+        toast(t('repeat.draft'), undefined, { tone: 'warning' })
+        return
+      }
+      const pins = { ...view.pins }
+      for (const round of view.rounds) {
+        if (round.by && !view.pins[round.stepId]) pins[round.stepId] = round.by
+      }
+      // Review fresh permissions on each run. Never replay the previous turn or its approvals.
+      for (const [id, pick] of Object.entries(pins)) {
+        pins[id] = { ...pick }
+        delete pins[id]!.permissionMode
+      }
+      chooseWorkflowSelection(projectPath, { kind: 'library', workflowId })
+      useWorkflowChoice.setState({
+        stepPins: pins,
+        permissionMode: null,
+        stepModelMode: view.stepModel?.mode === 'auto' ? 'auto' : 'default',
+        autoPoolOverride: view.autoPool ?? undefined,
+        maxRounds: view.circuitBreaker?.maxRounds,
+        maxDurationMinutes: view.circuitBreaker?.maxDurationMinutes,
+      })
+      writeDraft(key, view.text)
+      openNewSession(
+        projectPath,
+        view.rounds.find((r) => r.by && !r.hostId)?.by?.agentId ?? null,
+        false,
+        hostId,
+      )
+    } catch (error) {
+      toast(errorMessage(error), undefined, { tone: 'warning' })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Button variant="outline" size="sm" disabled={busy || disabled} onClick={() => void open()}>
+      {t('repeat.open')}
+    </Button>
+  )
+}
+
 function EndedLine({ task, view }: { task: TaskSummary; view: TaskView | undefined }) {
   const pr = view?.deliverables?.find((d) => d.kind === 'pull_request')
   const reference = pr ? githubReferenceOf(pr.url) : null

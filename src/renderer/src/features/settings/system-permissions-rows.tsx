@@ -10,17 +10,28 @@ export type PermissionRowKind = 'full-disk-access' | ComputerPermissionKind
 export function SystemPermissionControl({
   kind,
   state,
+  failed,
   remote,
   onChanged,
 }: {
   kind: PermissionRowKind
   state: ComputerPermission | FileAccessStatus | null | undefined
+  failed: boolean
   remote: boolean
   onChanged: () => void
 }) {
   const { t } = useTranslation('settings')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  if (failed) {
+    return (
+      <>
+        <ControlError error={t('hostPicker.failed')} />
+        <SetButton onClick={onChanged}>{t('hostPicker.retry')}</SetButton>
+      </>
+    )
+  }
 
   if (!state) {
     return <Skel className="h-5 w-10" />

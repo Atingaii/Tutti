@@ -2,6 +2,8 @@
 // 原始 YAML 文本为唯一真实来源；表单与顶栏读取即时解析视图（避免 IME 输入跳标与吞字），
 // 仅对重型 DAG 画布做延迟渲染；顶栏基于 `@container/top-bar` 渐进降级确保全宽度零撞车。
 
+import type { StepPick } from '@shared/workflow'
+import { WorkflowStepInspector } from '@renderer/features/session/new-session/workflow-step-inspector'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert02Icon,
@@ -128,6 +130,7 @@ export default function WorkflowEditorPage({
     historyRef.current = history
   }, [history])
 
+  const [pins, setPins] = useState<Record<string, StepPick>>({})
   const [dirty, setDirty] = useState(workflowId === null)
   const [saving, setSaving] = useState(false)
   const loadKey = workflowId ? `${hostId ?? ''}:${workflowId}` : null
@@ -169,6 +172,7 @@ export default function WorkflowEditorPage({
       .then((res) => {
         if (!active) return
         setEntry(res.entry)
+        setPins(res.entry.pins ?? {})
         setServerProblems(res.entry.problems)
         if (res.text) {
           setYamlText(res.text)
@@ -395,6 +399,15 @@ export default function WorkflowEditorPage({
       const current = yamlRef.current
       const next = patchWorkflowStep(current, targetId, patch)
       if (next !== current) {
+        if (patch.id && patch.id !== targetId) {
+          const renamed = patch.id
+          setPins((previous) => {
+            const copy = { ...previous }
+            if (copy[targetId]) copy[renamed] = copy[targetId]
+            delete copy[targetId]
+            return copy
+          })
+        }
         applyYaml(next, patch.id && patch.id !== targetId ? patch.id : targetId)
       }
     },
@@ -472,7 +485,22 @@ export default function WorkflowEditorPage({
         text: yamlRef.current,
         approve: true,
       })
-      setEntry(res.entry)
+      let saved = res.entry
+      if (res.problems.length === 0 && saved.workflow) {
+        setEntry(saved)
+        for (const step of saved.workflow.steps) {
+          if (step.by === 'you') continue
+          const pin = pins[step.id] ?? null
+          if (JSON.stringify(saved.pins?.[step.id] ?? null) === JSON.stringify(pin)) continue
+          saved = await hostAt(hostId, 'workflows.pin', {
+            workflowId: saved.id,
+            stepId: step.id,
+            pick: pin,
+          })
+        }
+        setPins(saved.pins ?? {})
+      }
+      setEntry(saved)
       setServerProblems(res.problems)
       setDirty(false)
       await useWorkflowsStore.getState().load(hostId)
@@ -484,7 +512,7 @@ export default function WorkflowEditorPage({
       if (!targetId || targetId !== res.entry.id) {
         openWorkflowEditor(res.entry.id, hostId)
       }
-      return res.entry
+      return saved
     } catch (error) {
       toast(errorMessage(error), undefined, { tone: 'warning' })
       return null
@@ -900,6 +928,36 @@ export default function WorkflowEditorPage({
 
   const rightSheet = (
     <StepInspector
+      modelDefaults={
+        selectedStep && selectedStep.by !== 'you' ? (
+          <div className="rounded-xl bg-surface shadow-(--thread-card-shadow)">
+            <WorkflowStepInspector
+              key={JSON.stringify([hostId, entry?.id, selectedStep.id, selectedStep.host])}
+              step={{
+                id: selectedStep.id,
+                host: selectedStep.host ?? undefined,
+                reviewOf: selectedStep.reviewOf ?? [],
+                hint: null,
+              }}
+              stepIndex={steps.findIndex((s) => s.id === selectedStep.id)}
+              stepTitle={selectedStep.name || selectedStep.id}
+              hostId={hostId}
+              sessionPick={null}
+              workflowPin={pins[selectedStep.id] ?? null}
+              draftPin={null}
+              onPinChange={(pick) => {
+                setPins((previous) => {
+                  const next = { ...previous }
+                  if (pick) next[selectedStep.id] = pick
+                  else delete next[selectedStep.id]
+                  return next
+                })
+                setDirty(true)
+              }}
+            />
+          </div>
+        ) : null
+      }
       tab={inspectorTab}
       onTabChange={setInspectorTab}
       step={selectedStep}

@@ -24,6 +24,7 @@ import type { TuttiRole, Project, SessionSummary, StartNotice } from '@shared/ag
 import { harnessOf } from '@shared/agents'
 import {
   buildProviderEffortOption,
+  encodeProviderModelChoice,
   PROVIDER_EFFORT_ID,
   interactiveProviderChoice,
   resolveProviderRoute,
@@ -802,10 +803,14 @@ function DraftComposer({
       (typeof effort?.value === 'string' && effort.value ? effort.value : null)
     return {
       agentId,
-      model: modelVal ? String(modelVal) : null,
+      model: displayProvider
+        ? encodeProviderModelChoice(displayProvider.providerId, displayProvider.model)
+        : modelVal
+          ? String(modelVal)
+          : null,
       effort: effortVal ? String(effortVal) : null,
     }
-  }, [agentId, model, effort])
+  }, [agentId, model, effort, displayProvider])
   // A used-up window of another model does not hold the picked one back.
   const tightest =
     limits && !displayProvider ? tightestLimit(limitsForModel(limits, model), now) : null
@@ -1013,6 +1018,8 @@ function DraftComposer({
           }
         }
         if (targetEntry) {
+          if (providerArg)
+            kept.model = encodeProviderModelChoice(providerArg.providerId, providerArg.model)
           await startTask(targetEntry, kept, resolvedPermission)
         }
         return

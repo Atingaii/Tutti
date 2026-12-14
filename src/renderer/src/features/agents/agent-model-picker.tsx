@@ -395,7 +395,7 @@ export function AgentModelPicker({
   roles,
   activeRoleRef = null,
   onChooseRole,
-  activeProvider = null,
+  activeProvider: suppliedProvider = null,
   sessionProvider,
   hasTurns = false,
   onPickModel,
@@ -411,6 +411,11 @@ export function AgentModelPicker({
   const effortGlow = useSettingsStore((s) => s.settings.appearance.effortGlow)
 
   const isBotMode = botChoice !== undefined && botChoice !== null
+  const activeProvider = useMemo<SessionProviderView | null>(() => {
+    if (!botChoice) return suppliedProvider
+    const decoded = decodeProviderModelChoice(botChoice.model ?? '')
+    return decoded ? { providerId: decoded.providerId, model: decoded.modelId } : null
+  }, [botChoice, suppliedProvider])
   const activeAgentId: AgentId | null = isBotMode ? botChoice.agentId : agentId
   const effectiveLockedId = lockedAgentId !== undefined ? lockedAgentId : activeAgentId
   const hasRoles = Boolean(roles && roles.length > 0 && onChooseRole)
@@ -777,7 +782,6 @@ export function AgentModelPicker({
   )
   const shownHarnessId = shownId ? harnessOf(shownId) : null
   const providerCapable = Boolean(
-    !isBotMode &&
     !isRolesView &&
     shownHarnessId &&
     supportsModelProviders(shownHarnessId, shownStatus?.customAcpProvider === true),
@@ -832,7 +836,7 @@ export function AgentModelPicker({
   )
 
   // The live provider's launch aliases and private catalog are not official choices.
-  const browsingCustom = viewingCurrent && !!activeProvider && !isBotMode
+  const browsingCustom = viewingCurrent && !!activeProvider
   const shownModelOpt = browsingCustom
     ? shownOptions?.config.find(isModelOption)
     : shownConfig.find(isModelOption)
@@ -936,7 +940,14 @@ export function AgentModelPicker({
     ? providerById.get(shownActiveProvider.providerId)
     : undefined
   const shownEffortOpt = isBotMode
-    ? rawShownEffortOpt
+    ? resolveProviderEffortOption({
+        harnessId: shownHarnessId,
+        providerView: shownActiveProvider,
+        providerRecord: activeProviderRecord,
+        supported: shownStatus?.customProviderEffort,
+        pickedValue: botChoice.effort ?? undefined,
+        fallbackOption: rawShownEffortOpt,
+      })
     : viewingCurrent
       ? currentEffortOpt
       : rawShownEffortOpt
@@ -1638,6 +1649,29 @@ export function AgentModelPicker({
     if (!shownId) return
     if (isBotMode) {
       const wanted = viewingCurrent ? botChoice.effort : (viewBotEffort[shownId] ?? null)
+      const decoded = decodeProviderModelChoice(pickedId)
+      if (decoded) {
+        const bound = boundProviders.find((b) => b.provider.id === decoded.providerId)
+        if (!bound) return
+        const effort = resolveProviderEffortOption({
+          harnessId: shownHarnessId,
+          providerView: {
+            providerId: decoded.providerId,
+            model: decoded.modelId,
+            protocol: bound.protocol,
+          },
+          providerRecord: bound.provider,
+          supported: shownStatus?.customProviderEffort,
+          pickedValue: wanted ?? undefined,
+          fallbackOption: undefined,
+        })
+        onBotChange?.({
+          agentId: shownId,
+          model: pickedId,
+          effort: typeof effort?.value === 'string' ? effort.value : null,
+        })
+        return
+      }
       onBotChange?.(
         resolvePickedModelChoice(shownId, pickedId, basePicker.byValue, shownOptions, wanted),
       )

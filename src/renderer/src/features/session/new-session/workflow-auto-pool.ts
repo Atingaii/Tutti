@@ -1,3 +1,6 @@
+import { boundWorkflowModels } from '@shared/bound-models'
+import { decodeProviderModelChoice } from '@shared/agent-providers'
+import { useHostModelProviders } from '@renderer/stores/agent-providers'
 import { useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { AgentId } from '@shared/thread'
@@ -50,6 +53,7 @@ export function useAutoPoolCatalog(hostId: string | null): {
   modelLabel: (agentId: AgentId, model: string) => string
 } {
   const { settings } = useHostWorkflows(hostId)
+  const { providers, configs } = useHostModelProviders(hostId)
   const scope = hostId === null ? LOCAL_SCOPE : hostScope(hostId)
   const { order, byId } = useAgentsStore(useShallow((s) => agentsOn(s, hostId)))
   const options = useAgentOptionsStore((s) => optionsOn(s, hostId))
@@ -59,6 +63,7 @@ export function useAutoPoolCatalog(hostId: string | null): {
   )
 
   const catalog = useMemo<AgentPoolCatalog[]>(() => {
+    const byProvider = new Map(providers.map((p) => [p.id, p]))
     const allowedMap = new Map(
       (settings?.agents ?? []).map((entry) => [
         entry.agentId,
@@ -94,10 +99,18 @@ export function useAutoPoolCatalog(hostId: string | null): {
         disabled: agent.disabled === true,
         removed: false,
         reading: firstReads[agentKey(hostId, agent.id)]?.reading === true,
-        models: [...customEntries, ...discovered],
+        models: [
+          ...customEntries,
+          ...discovered,
+          ...boundWorkflowModels(
+            agent.harnessId,
+            configs[agent.id]?.bindings ?? [],
+            byProvider,
+          ).map((m) => ({ ...m, custom: true })),
+        ],
       }
     })
-  }, [settings, order, byId, options, firstReads, hostId, customModels])
+  }, [settings, order, byId, options, firstReads, hostId, customModels, providers, configs])
 
   const statusOf = useMemo(() => {
     const byAgent = new Map(catalog.map((item) => [item.agentId, item]))
@@ -112,7 +125,10 @@ export function useAutoPoolCatalog(hostId: string | null): {
       const modelOpt = entry?.config.find((o) => o.category === 'model' && o.type === 'select')
       const hasKnownCatalog =
         (modelOpt?.choices?.length ?? 0) > 0 || (customModels[candidate.agentId]?.length ?? 0) > 0
-      if (hasKnownCatalog && !item.models.some((m) => m.value === candidate.model)) {
+      if (
+        (hasKnownCatalog || decodeProviderModelChoice(candidate.model)) &&
+        !item.models.some((m) => m.value === candidate.model)
+      ) {
         return 'model_missing'
       }
       return 'ok'
@@ -126,7 +142,8 @@ export function useAutoPoolCatalog(hostId: string | null): {
         map.set(`${item.agentId}\0${m.value}`, m.name)
       }
     }
-    return (agentId: AgentId, model: string) => map.get(`${agentId}\0${model}`) ?? model
+    return (agentId: AgentId, model: string) =>
+      map.get(`${agentId}\0${model}`) ?? decodeProviderModelChoice(model)?.modelId ?? model
   }, [catalog])
 
   return { catalog, settings, statusOf, modelLabel }

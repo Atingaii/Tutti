@@ -2802,6 +2802,7 @@
   },
   "hosts": {
     "keywords": "hosts host computer computers connect pair pairing link remote other machine ssh",
+    "otherConnections": "This computer and other connections",
     "connectedGroup": "Connected computers",
     "connectPhone": {
       "button": "Connect phone…",

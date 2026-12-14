@@ -129,7 +129,11 @@ export function ComputerUpdateControl({
     )
   }
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs" role="status">
+    <div
+      className="mt-0.5 flex min-w-0 flex-wrap items-center gap-2 text-small"
+      role="status"
+      title={revision ? t('workspace.update.revision', { revision }) : undefined}
+    >
       <span
         className={
           failed
@@ -142,7 +146,7 @@ export function ComputerUpdateControl({
         {waiting && <Spinner className="mr-1 inline size-3" />}
         {status}
       </span>
-      {versions}
+      {state !== 'current' && versions}
       {action}
     </div>
   )

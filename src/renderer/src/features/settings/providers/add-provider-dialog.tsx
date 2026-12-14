@@ -1,5 +1,5 @@
 // Two-screen centered Add Provider dialog (no "Step N" copy, no agent checkboxes).
-// Screen 1: flat 44-entry catalog (Partners, Common, Coding Plans, More, Run Locally) with provider & model search.
+// Screen 1: catalog (Common, Coding Plans, More, Run Locally) with provider & model search.
 // Screen 2: fixed provider header + Change link, API key + Test (or single-address custom probe),
 // k-alert on failure, 3-protocol test table, family model picker on connect, collapsible Advanced, next-step note.
 
@@ -69,7 +69,6 @@ import {
   SettingsField,
 } from '../settings-dialog'
 import {
-  PARTNER_APPLY_URL,
   balanceSpecToDraft,
   catalogGroupOf,
   draftToBalanceSpec,
@@ -81,7 +80,6 @@ import {
   isBalanceSpecDraftValid,
   openExternalUrl,
   presetConsoleName,
-  presetDescription,
   presetDisplayName,
   presetRouteDisplayName,
   protocolShortName,
@@ -232,7 +230,7 @@ function importLinkErrorKey(reason: ProviderImportLinkErrorReason) {
 export function AddProviderDialog({
   open,
   start,
-  presets,
+  presets: allPresets,
   existingProviders = [],
   fromAgentId = null,
   onOpenChange,
@@ -252,6 +250,10 @@ export function AddProviderDialog({
   const { t } = useTranslation(['settings', 'common'])
   const { hostId } = useHostScope()
 
+  const presets = useMemo(
+    () => allPresets.filter((p) => p.category !== 'partner' && catalogGroupOf(p) !== 'partner'),
+    [allPresets],
+  )
   const [screen, setScreen] = useState<ScreenState>(() =>
     start.kind === 'import' ? { kind: 'pick' } : start,
   )
@@ -749,12 +751,11 @@ export function AddProviderDialog({
 
   // ---- Screen 1: Catalog ----
   const catalogGroups = useMemo(() => {
-    const partner = presets.filter((p) => catalogGroupOf(p) === 'partner')
     const common = presets.filter((p) => catalogGroupOf(p) === 'common')
     const codingPlan = presets.filter((p) => catalogGroupOf(p) === 'coding_plan')
     const more = presets.filter((p) => catalogGroupOf(p) === 'more')
     const local = presets.filter((p) => catalogGroupOf(p) === 'local')
-    return { partner, common, codingPlan, more, local }
+    return { common, codingPlan, more, local }
   }, [presets])
 
   const trimmedQuery = query.trim()
@@ -988,47 +989,6 @@ export function AddProviderDialog({
                   </>
                 ) : (
                   <>
-                    {catalogGroups.partner.length > 0 && (
-                      <section className="kmp-cat-grp">
-                        <h3>
-                          <span>{t('providers.catalog.groupPartners')}</span>
-                          <small>{t('providers.catalog.groupPartnersHint')}</small>
-                          <span className="kmp-cat-grp__end">
-                            <button
-                              type="button"
-                              className="kmp-link"
-                              onClick={() => openExternalUrl(PARTNER_APPLY_URL)}
-                            >
-                              {t('providers.catalog.becomePartner')}
-                            </button>
-                          </span>
-                        </h3>
-                        <div className="kmp-cat-ads">
-                          {catalogGroups.partner.map((preset) => (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              className="kmp-cat-ad"
-                              onClick={() => resetForScreen({ kind: 'preset', preset })}
-                            >
-                              <ProviderMark
-                                id={preset.icon || preset.id}
-                                name={preset.name}
-                                size={28}
-                                boxSize={28}
-                              />
-                              <span className="kmp-cat-ad__t">
-                                <b>{presetDisplayName(preset)}</b>
-                                {presetDescription(preset) && (
-                                  <small>{presetDescription(preset)}</small>
-                                )}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      </section>
-                    )}
-
                     {catalogGroups.common.length > 0 && (
                       <section className="kmp-cat-grp">
                         <h3>

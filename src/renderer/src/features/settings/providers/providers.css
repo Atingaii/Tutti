@@ -533,52 +533,6 @@
   color: var(--success);
 }
 
-/* Same columns as .kmp-cat-grid so partner cards line up with the common tiles below. */
-.kmp-cat-ads {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0 var(--space-1);
-  margin: 0 -8px;
-}
-@media (max-width: 600px) {
-  .kmp-cat-ads {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-.kmp-cat-ad {
-  display: flex;
-  align-items: center;
-  gap: calc(10px * var(--spacing-scale));
-  min-width: 0;
-  height: 48px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: calc(var(--radius) * 4 / 3);
-  background: none;
-  text-align: left;
-  cursor: pointer;
-}
-.kmp-cat-ad:hover {
-  background: var(--bg-hover);
-}
-.kmp-cat-ad__t {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.kmp-cat-ad__t b {
-  font-size: var(--ui-size);
-  font-weight: var(--weight-medium);
-  color: var(--shell-ink);
-}
-.kmp-cat-ad__t small {
-  overflow: hidden;
-  font-size: var(--text-small);
-  color: var(--shell-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .kmp-cat-end {
   display: flex;
   flex-wrap: wrap;

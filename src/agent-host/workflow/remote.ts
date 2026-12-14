@@ -1,6 +1,7 @@
 // 跨主机 Workflow 步骤辅助模块：负责解析节点的目标主机与项目、挑选远端可用 Agent，
 // 以及按任务权限策略生成远端创建会话所需的配置选项。
 
+import { decodeProviderModelChoice, providerEffortOptionId } from '@shared/agent-providers'
 import path from 'node:path'
 import { harnessOf, type AgentId } from '@shared/agents'
 import type { HostBridgeTarget, RemoteAgentCatalog } from '@shared/host-dispatch'
@@ -177,14 +178,14 @@ export function remoteSessionOptions(
   const fallback = fallbackOptionIds(pick.agentId)
   const catalogEntry = catalog?.agents.find((a) => a.id === pick.agentId)
 
-  if (pick.model !== null) {
-    options[fallback.model] = pick.model
-  }
-  if (pick.effort !== null && fallback.level !== null) {
-    options[fallback.level] = pick.effort
-  }
-  if (typeof pick.fast === 'boolean' && fallback.fast !== null) {
-    options[fallback.fast] = pick.fast
+  if (pick.model && decodeProviderModelChoice(pick.model)) {
+    options.model = pick.model
+    const key = providerEffortOptionId(harnessOf(pick.agentId))
+    if (key && pick.effort) options[key] = pick.effort
+  } else {
+    if (pick.model !== null) options[fallback.model] = pick.model
+    if (pick.effort !== null && fallback.level !== null) options[fallback.level] = pick.effort
+    if (typeof pick.fast === 'boolean' && fallback.fast !== null) options[fallback.fast] = pick.fast
   }
 
   const resolvedPermission = resolveWorkflowStepPermission({

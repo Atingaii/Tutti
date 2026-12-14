@@ -38,7 +38,7 @@ import {
   turn,
 } from '../testing/fake-app-server'
 import { SIDE_INSTRUCTIONS } from '../side-chat'
-import { CodexConnection, userInputs } from './connection'
+import { CodexConnection, parseCodexResumeProviderError, userInputs } from './connection'
 import type { Model } from './protocol'
 import {
   isSubagentNotification,
@@ -4895,6 +4895,206 @@ describe('speed tiers (Fast and Ultrafast)', () => {
       config: expect.objectContaining({ service_tier: 'default' }),
     })
     expect(nativeOpened.sessionId).not.toBe('')
+  })
+
+  it('updates cached seen.settings.model on resumeSession when providerLaunch switches model (#5532)', async () => {
+    const { server, connection } = await connect()
+    const makeLaunch = (model: string) => ({
+      env: {},
+      codexThreadConfig: {
+        modelProvider: 'kettu_custom',
+        model,
+        config: {
+          model_provider: 'kettu_custom',
+          model,
+          service_tier: 'default',
+          model_providers: {
+            kettu_custom: {
+              name: 'Custom',
+              base_url: 'https://proxy.example.com/v1',
+              wire_api: 'responses',
+              requires_openai_auth: false,
+            },
+          },
+        },
+      },
+    })
+
+    const opened = await connection.newSession('/project', {
+      providerLaunch: makeLaunch('gpt-6.2-sol'),
+    })
+    const firstTurn = connection.prompt(opened.sessionId, [{ type: 'text', text: 'first' }])
+    await until(() => server.sent('turn/start').length === 1)
+    expect(server.sent('turn/start')[0]).toMatchObject({
+      model: 'gpt-6.2-sol',
+      collaborationMode: expect.objectContaining({
+        settings: expect.objectContaining({ model: 'gpt-6.2-sol' }),
+      }),
+    })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-1', 'completed'),
+    })
+    await firstTurn
+
+    // Close and resume the same thread with a different model under the same custom provider.
+    await connection.closeSession(opened.sessionId)
+    const resumed = await connection.resumeSession(opened.sessionId, '/project', {
+      providerLaunch: makeLaunch('gpt-6.3-astra'),
+    })
+    expect(resumed.config.find((o) => o.category === 'model')?.value).toBe('gpt-6.3-astra')
+
+    const secondTurn = connection.prompt(opened.sessionId, [{ type: 'text', text: 'second' }])
+    await until(() => server.sent('turn/start').length === 2)
+    expect(server.sent('turn/start')[1]).toMatchObject({
+      model: 'gpt-6.3-astra',
+      collaborationMode: expect.objectContaining({
+        settings: expect.objectContaining({ model: 'gpt-6.3-astra' }),
+      }),
+    })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-2', 'completed'),
+    })
+    await secondTurn
+  })
+
+  it('allows hidden title sessions with providerLaunch without requiring codex login (#5545)', async () => {
+    const { server, connection } = await connect()
+    server.on('account/read', () => ({ account: null, requiresOpenaiAuth: true }))
+
+    await expect(connection.newSession('/tmp/titles', { hidden: 'titles' })).rejects.toMatchObject({
+      kind: 'auth_required',
+    })
+
+    const providerLaunch = {
+      env: {},
+      codexThreadConfig: {
+        modelProvider: 'kettu_custom',
+        model: 'custom-gpt-5-mini',
+        config: {
+          model_provider: 'kettu_custom',
+          model: 'custom-gpt-5-mini',
+          service_tier: 'default',
+          model_providers: {
+            kettu_custom: {
+              name: 'Custom',
+              base_url: 'https://proxy.example.com/v1',
+              wire_api: 'responses',
+              requires_openai_auth: false,
+            },
+          },
+        },
+      },
+    }
+
+    const opened = await connection.newSession('/tmp/titles', {
+      hidden: 'titles',
+      providerLaunch,
+    })
+    expect(opened.sessionId).not.toBe('')
+    expect(server.sent('thread/start').at(-1)).toMatchObject({
+      ephemeral: true,
+      modelProvider: 'kettu_custom',
+      model: 'custom-gpt-5-mini',
+    })
+  })
+
+  it('parses Codex missing and mismatched model_provider resume errors (#5518, #5523)', () => {
+    expect(
+      parseCodexResumeProviderError(
+        new Error(
+          'This chat uses model provider "kettu_844621257-qq-com", which is no longer configured. Restore this provider\'s configuration to continue',
+        ),
+      ),
+    ).toEqual({ kind: 'missing', modelProvider: 'kettu_844621257-qq-com' })
+
+    expect(
+      parseCodexResumeProviderError(
+        new Error(
+          'This chat uses model provider \u201ckettu_op844\u201d, which is no longer configured. Restore this provider\u2019s configuration to continue.',
+        ),
+      ),
+    ).toEqual({ kind: 'missing', modelProvider: 'kettu_op844' })
+
+    expect(
+      parseCodexResumeProviderError(
+        new Error(
+          "failed to load configuration: Cannot change this thread's model provider from `kettu_op844` to `kettu_844621257-qq-com` on resume.",
+        ),
+      ),
+    ).toEqual({
+      kind: 'mismatch',
+      from: 'kettu_op844',
+      to: 'kettu_844621257-qq-com',
+    })
+
+    expect(
+      parseCodexResumeProviderError(
+        new Error(
+          "Cannot change this thread's model provider from `openai` to `kettu_a` on resume.",
+        ),
+      ),
+    ).toEqual({ kind: 'mismatch', from: 'openai', to: 'kettu_a' })
+
+    expect(parseCodexResumeProviderError(new Error('network timeout'))).toBeNull()
+  })
+
+  it('reports modelProvider, supports explicit codexModelProvider/officialProviderIsolation, and reads cold thread provider (#5518, #5523)', async () => {
+    const { server, connection } = await connect()
+    server.on('thread/start', (params) =>
+      threadResponse('thr-prov-1', {
+        modelProvider: (params.modelProvider as string | undefined) ?? 'kettu_op844',
+        model: (params.model as string | undefined) ?? 'gpt-5',
+      }),
+    )
+    server.on('thread/resume', (params) =>
+      threadResponse(params.threadId as string, {
+        modelProvider: (params.modelProvider as string | undefined) ?? 'openai',
+        model: (params.model as string | undefined) ?? 'gpt-5.4',
+      }),
+    )
+    server.on('thread/read', (params) => ({
+      thread: {
+        ...threadResponse(params.threadId as string).thread,
+        modelProvider: 'kettu_844621257-qq-com',
+        model: 'custom-gpt-5',
+      },
+    }))
+
+    // 1. newSession reports modelProvider even when inherited from config.toml.
+    const opened = await connection.newSession('/project')
+    expect(opened.modelProvider).toBe('kettu_op844')
+    expect(await connection.readSessionProvider(opened.sessionId)).toEqual({
+      modelProvider: 'kettu_op844',
+      model: 'gpt-5',
+    })
+
+    // 2. officialProviderIsolation explicitly pins modelProvider='openai' on thread/start.
+    const isolated = await connection.newSession('/project', { officialProviderIsolation: true })
+    expect(isolated.modelProvider).toBe('openai')
+    expect(server.sent('thread/start').at(-1)).toMatchObject({
+      modelProvider: 'openai',
+      config: expect.objectContaining({ model_provider: 'openai' }),
+    })
+
+    // 3. Cold thread readSessionProvider uses thread/read without includeTurns.
+    expect(await connection.readSessionProvider('cold-thread-9')).toEqual({
+      modelProvider: 'kettu_844621257-qq-com',
+      model: 'custom-gpt-5',
+    })
+    expect(server.sent('thread/read').at(-1)).toEqual({ threadId: 'cold-thread-9' })
+
+    // 4. codexModelProvider passes modelProvider and config.model_provider on thread/resume.
+    const resumed = await connection.resumeSession('cold-openai-1', '/project', {
+      codexModelProvider: 'openai',
+    })
+    expect(resumed.modelProvider).toBe('openai')
+    expect(server.sent('thread/resume').at(-1)).toMatchObject({
+      threadId: 'cold-openai-1',
+      modelProvider: 'openai',
+      config: expect.objectContaining({ model_provider: 'openai' }),
+    })
   })
 
   it('passes additionalDirectories to writableRoots and trust while keeping read-only and full-access intact', async () => {

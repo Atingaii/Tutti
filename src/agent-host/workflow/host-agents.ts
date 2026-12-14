@@ -2,6 +2,13 @@
 // statuses, the options their last sessions offered, the catalog's model notes and the
 // Marketplace; and the option values a pick starts a session with.
 
+import {
+  decodeProviderModelChoice,
+  providerEffortOptionId,
+  type AgentProviderBinding,
+} from '@shared/agent-providers'
+import { boundWorkflowModels } from '@shared/bound-models'
+import type { ModelProvider } from '@shared/providers'
 import type { AgentOptions, AgentStatus } from '@shared/agent-host'
 import { harnessOf } from '@shared/agents'
 import { carriedLevel, modelHasNoLevels } from '@shared/effort'
@@ -74,6 +81,8 @@ function choicesOf(option: ConfigOption | undefined): string[] | null {
 }
 
 export interface WorkflowAgentSources {
+  bindings?(id: AgentId): readonly AgentProviderBinding[]
+  providers?: ReadonlyMap<string, ModelProvider>
   statuses: readonly AgentStatus[]
   options(agentId: AgentId): AgentOptions | null
   catalog: readonly AgentDefinition[]
@@ -123,9 +132,16 @@ export function workflowAgents(sources: WorkflowAgentSources): WorkflowAgent[] {
           ...(tier ? { tier } : {}),
         }
       })
+      const bound = sources.providers
+        ? boundWorkflowModels(
+            status.harnessId,
+            sources.bindings?.(status.id) ?? [],
+            sources.providers,
+          ).map((m) => ({ ...m, note: null }))
+        : []
       const models: WorkflowModel[] | null =
-        listedModels.length > 0 || customEntries.length > 0
-          ? [...listedModels, ...customEntries]
+        listedModels.length > 0 || customEntries.length > 0 || bound.length > 0
+          ? [...listedModels, ...customEntries, ...bound]
           : null
       const rememberedModel = model ? options?.remembered[model.id] : undefined
       const validRememberedModel =
@@ -154,6 +170,7 @@ export function workflowAgents(sources: WorkflowAgentSources): WorkflowAgent[] {
         defaultModel,
         efforts: choicesOf(genericLevelOption(options)),
         limits: (value: string | null) => {
+          if (value && decodeProviderModelChoice(value)) return []
           const selected = modelOptionForValue(model, value)
           return selected ? limitsForModel(status.limits, selected) : [...status.limits]
         },
@@ -200,6 +217,12 @@ export function optionsOfPick(
   const out: Record<string, string | boolean> = {}
   const model = modelOption(options)
   const fallback = fallbackOptionIds(pick.agentId)
+  if (pick.model && decodeProviderModelChoice(pick.model)) {
+    out.model = pick.model
+    const key = providerEffortOptionId(harnessOf(pick.agentId))
+    if (key && pick.effort) out[key] = pick.effort
+    return out
+  }
   if (pick.model !== null) {
     out[model?.id ?? fallback.model] = pick.model
   } else {
@@ -230,6 +253,11 @@ export function pickOfOptions(
   const model = modelOption(options)
   const fallback = fallbackOptionIds(agentId)
   const modelId = model?.id ?? fallback.model
+  if (typeof values.model === 'string' && decodeProviderModelChoice(values.model)) {
+    const key = providerEffortOptionId(harnessOf(agentId))
+    const effort = key ? values[key] : undefined
+    return { agentId, model: values.model, effort: typeof effort === 'string' ? effort : null }
+  }
   const chosen = values[modelId]
   const modelValue =
     typeof chosen === 'string' ? chosen : typeof model?.value === 'string' ? model.value : null
@@ -271,15 +299,17 @@ export function mergeWorkflowOptions(
       .map((o) => o.id),
   )
   if (fallback.level) levelIds.add(fallback.level)
-  const explicitModel = explicit[modelId]
-  const inheritedModel = inherited[modelId]
+  const providerLevel = providerEffortOptionId(harnessOf(agentId))
+  if (providerLevel) levelIds.add(providerLevel)
+  const explicitModel = explicit[modelId] ?? explicit.model
+  const inheritedModel = inherited[modelId] ?? inherited.model
   const modelOverridden =
     typeof explicitModel === 'string' &&
     typeof inheritedModel === 'string' &&
     explicitModel !== inheritedModel
   const out: Record<string, string | boolean> = {}
   for (const [id, value] of Object.entries(inherited)) {
-    if (modelOverridden && levelIds.has(id)) continue
+    if (modelOverridden && (levelIds.has(id) || id === modelId || id === 'model')) continue
     out[id] = value
   }
   return { ...out, ...explicit }

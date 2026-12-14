@@ -16,6 +16,7 @@ export const DEEPSEEK: AgentDefinition = {
     command: 'dsh',
     fromVendor: true,
     updates: '~0.2.2-rc.2',
+    installedOnly: '0.3.0-rc.1',
   },
   requiresNode: '>=24.9.0',
   install: {

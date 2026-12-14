@@ -247,6 +247,7 @@ import {
   supportsHiddenCandidate,
   THOUGHT_TRANSLATION_ERROR_KEYS,
   type LightAgentCandidateInfo,
+  type LightTarget,
 } from './light-model'
 import { reportDraftPrompt, writeReportDraft } from './report-draft'
 import { runThoughtTranslationWithFallback } from './thought-translation'
@@ -448,6 +449,7 @@ import {
   type ProtocolBridgeAnswer,
   type SpawnBridgeHelper,
 } from './bridge'
+import type { SessionProviderLaunchSpec } from './providers/adapters'
 import { AgentProviderManager } from './providers/manager'
 import { migrateLegacyAgentApiKeys, type LegacyApiKeyAgent } from './providers/migration'
 import { createHostProviderLibraryPort } from './providers/port'
@@ -4077,6 +4079,8 @@ export class AgentHost {
       resolveProject: (value) => this.projects.resolveDirectory(value),
       agents: () =>
         workflowAgents({
+          providers: new Map(this.providers.list().map((p) => [p.id, p])),
+          bindings: (id) => this.agentProviders.getConfig(id).bindings,
           statuses: this.agents.statuses(),
           options: (agentId) => this.agentOptions.get(agentId),
           catalog: this.catalog,
@@ -7590,6 +7594,26 @@ export class AgentHost {
     return ordered
   }
 
+  /** Runs a host lightweight task with any Kettu model provider configured for `target.agentId`. */
+  private runLightWithProvider<T>(
+    target: LightTarget,
+    preferredAgentId: AgentId | null,
+    preferredProvider: { providerId: string; model?: string | null } | null,
+    execute: (providerLaunch: SessionProviderLaunchSpec | undefined) => Promise<T>,
+  ): Promise<T> {
+    const status = this.agents.status(target.agentId)
+    const missingOfficialSignIn = status.signIn === 'required' || status.account?.kind === 'none'
+    return this.agentProviders.runLightTaskWithProvider(
+      {
+        agentId: target.agentId,
+        model: target.model,
+        preferredProvider: target.agentId === preferredAgentId ? preferredProvider : null,
+        missingOfficialSignIn,
+      },
+      execute,
+    )
+  }
+
   /**
    * Generates a Git commit message for the given paths, automatically falling back across
    * hidden-capable lightweight agents when a pinned target is unavailable or fails to start.
@@ -7608,12 +7632,15 @@ export class AgentHost {
         log: (line) => this.diagnostics.log('warn', line),
         run: async (runtime, target) => {
           await mkdir(dir, { recursive: true })
-          return writeCommitMessage(runtime, {
-            dir,
-            context,
-            model: target.model,
-            log: (line) => this.diagnostics.log('warn', line),
-          })
+          return this.runLightWithProvider(target, null, null, (providerLaunch) =>
+            writeCommitMessage(runtime, {
+              dir,
+              context,
+              model: target.model,
+              log: (line) => this.diagnostics.log('warn', line),
+              ...(providerLaunch ? { providerLaunch } : {}),
+            }),
+          )
         },
       })
       return value
@@ -7656,12 +7683,15 @@ export class AgentHost {
         log: (line) => this.diagnostics.log('warn', line),
         run: async (runtime, chosen) => {
           await mkdir(dir, { recursive: true })
-          return writePullRequestDraft(runtime, {
-            dir,
-            context,
-            model: chosen.model,
-            log: (line) => this.diagnostics.log('warn', line),
-          })
+          return this.runLightWithProvider(chosen, null, null, (providerLaunch) =>
+            writePullRequestDraft(runtime, {
+              dir,
+              context,
+              model: chosen.model,
+              log: (line) => this.diagnostics.log('warn', line),
+              ...(providerLaunch ? { providerLaunch } : {}),
+            }),
+          )
         },
       })
       const agentName = (id: AgentId): string => this.agents.name(id)
@@ -7721,6 +7751,8 @@ export class AgentHost {
     const agentId = known && !this.agents.isDisabled(about) ? about : preferred
     // Keep the session's model only when the final target matches the session's own agent.
     const model = session && session.agentId === agentId ? session.model : null
+    const preferredProvider =
+      session && session.agentId === agentId ? (session.provider ?? null) : null
     const dir = path.join(this.options.userDataPath, 'agent-reports')
     try {
       const {
@@ -7738,12 +7770,15 @@ export class AgentHost {
         log: (line) => this.diagnostics.log('info', line),
         run: async (runtime, chosen) => {
           await mkdir(dir, { recursive: true })
-          return writeReportDraft(runtime, {
-            dir,
-            prompt,
-            model: chosen.model,
-            log: (line) => this.diagnostics.log('warn', line),
-          })
+          return this.runLightWithProvider(chosen, agentId, preferredProvider, (providerLaunch) =>
+            writeReportDraft(runtime, {
+              dir,
+              prompt,
+              model: chosen.model,
+              log: (line) => this.diagnostics.log('warn', line),
+              ...(providerLaunch ? { providerLaunch } : {}),
+            }),
+          )
         },
       })
       const agentName = (id: AgentId): string => this.agents.name(id)
@@ -7836,6 +7871,8 @@ export class AgentHost {
           await mkdir(dir, { recursive: true })
           return this.agents.ensureReady(agentId)
         },
+        runWithProvider: (target, execute) =>
+          this.runLightWithProvider(target, session.agentId, session.provider ?? null, execute),
         agentName: (agentId) => this.agents.name(agentId),
         log: (line) => this.diagnostics.log('warn', line),
       })

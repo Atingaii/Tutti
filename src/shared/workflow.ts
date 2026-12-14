@@ -2,6 +2,7 @@
 // requirement through it, each agent step in a session of its own. Shared by the agent host and
 // its clients.
 
+import { decodeProviderModelChoice } from './agent-providers'
 import { HARNESS_IDS, harnessOf, isAgentId } from './agents'
 import type { CatalogServer, SkillSource } from './marketplace'
 import {
@@ -213,6 +214,8 @@ export type WorkflowApproval = 'approved' | 'pending' | 'changed'
 
 /** Who does a step: an agent with its model, effort and optional fast mode; null ones leave the agent's own. */
 export interface StepPick {
+  /** Explicit native choice overrides a bound default. Missing retains legacy inheritance. */
+  official?: true
   agentId: AgentId
   model: string | null
   effort: string | null
@@ -978,6 +981,10 @@ export function isStepPick(value: unknown): value is StepPick {
   return (
     isAgentId(pick.agentId) &&
     name(pick.model) &&
+    (pick.official === undefined ||
+      (pick.official === true &&
+        typeof pick.model === 'string' &&
+        !decodeProviderModelChoice(pick.model))) &&
     name(pick.effort) &&
     (pick.fast === undefined || pick.fast === null || typeof pick.fast === 'boolean') &&
     optionalText(pick.host, STEP_HOST_CHARS) &&

@@ -115,6 +115,8 @@ export type LaunchKind =
       minimum?: string
       /** With `fromVendor`, the versions an update may move to, as an npm range. */
       updates?: string
+      /** Extra SDK versions tested for an existing CLI, never targets for automatic installation. */
+      installedOnly?: string
       args?: string[]
       env?: Record<string, string>
       /**
@@ -1006,7 +1008,9 @@ async function userPackageProgram(
   if (!ctx.probeCli) return null
   const cli = packageCli(launch.command, launch.installedAt)
   const files = ctx.cliFiles ?? CLI_FILES
-  const range = programRange(launch)
+  const supported = programRange(launch)
+  const range =
+    supported && launch.installedOnly ? supported + ' || ' + launch.installedOnly : supported
   const why = ({ installed }: FoundCli): UnusedProgramReason | null => {
     const detail = cliDetail(def, cli, installed)
     if (detail || !installed.version) return { kind: 'unusable', detail: detail ?? '' }

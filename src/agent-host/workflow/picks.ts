@@ -2,6 +2,7 @@
 // or kept person can start now. Tutti checks only what can be told right or wrong, never whether a
 // pick is a good one, and never picks itself.
 
+import { decodeProviderModelChoice } from '@shared/agent-providers'
 import type { AgentAccount, PlanLimit, RoleSuggests } from '@shared/agent-host'
 import { harnessOf } from '@shared/agents'
 import { carriedEffort } from '@shared/effort'
@@ -218,6 +219,9 @@ export function resolveStepPick(
     agentId: pick.agentId,
     model,
     effort,
+    ...(pick.official || (inheritedModelApplied && inherited.official)
+      ? { official: true as const }
+      : {}),
     ...(fast !== undefined ? { fast } : {}),
     ...(pick.host !== undefined ? { host: pick.host } : {}),
     ...(pick.project !== undefined ? { project: pick.project } : {}),
@@ -245,6 +249,12 @@ export function blockedFor(
   if (missing.length > 0) return { kind: 'tools', missing }
   // 非空自定义/中转模型 ID 全链路透传放行，仅拦截空白非法值。
   if (pick.model !== null && pick.model.trim() === '') return unusable('model')
+  if (
+    pick.model &&
+    decodeProviderModelChoice(pick.model) &&
+    !agent.models?.some((m) => m.value === pick.model)
+  )
+    return unusable('model')
   const passthrough = isCustomPassthroughModel(agent, pick.model)
   if (!passthrough) {
     const efforts = effortsOf(agent, pick.model)
@@ -352,7 +362,11 @@ export function evaluateAutoModelPool(
       continue
     }
     const model = candidate.model.trim()
-    if (!model || (agent.models !== null && !agent.models.some((entry) => entry.value === model))) {
+    if (
+      !model ||
+      (decodeProviderModelChoice(model) && !agent.models) ||
+      (agent.models !== null && !agent.models.some((entry) => entry.value === model))
+    ) {
       issues.push({ agentId: candidate.agentId, model: candidate.model, why: 'model' })
       continue
     }
@@ -639,7 +653,11 @@ export function factsFor(
         efforts: model.efforts,
       }
     }
-    if (pool === null) return (agent.models ?? []).map(formatModel)
+    // Unrestricted Auto must not opt in to a paid API just because it is bound.
+    if (pool === null)
+      return (agent.models ?? [])
+        .filter((m) => !decodeProviderModelChoice(m.value))
+        .map(formatModel)
     const allowedModels = pool.filter((c) => c.agentId === agent.id).map((c) => c.model)
     if (allowedModels.length === 0) return []
     if (agent.models === null) {

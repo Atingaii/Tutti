@@ -1290,6 +1290,8 @@ export class DshConnection implements AgentConnection {
     let modelId: string
     let effort: string | null = null
     if (dshProvider) {
+      // dsh 0.3 rejects undeclared reasoningEfforts. The provider bridge applies the
+      // selected effort to the upstream request without passing a native SDK effort.
       provider = dshProvider.providerKey
       modelId = dshProvider.model
     } else {

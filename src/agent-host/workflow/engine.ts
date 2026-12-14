@@ -3,6 +3,7 @@
 // step hands in is there, and never judges the content. Who does a step is pinned by the user or
 // picked by the agent that hands off to it; the engine only checks that a pick holds.
 
+import { decodeProviderModelChoice } from '@shared/agent-providers'
 import { randomBytes } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -1206,11 +1207,14 @@ export class TaskEngine implements TaskSessionHooks {
       startOptions = mergeWorkflowOptions(null, effectiveAgentId, inheritedOptions, strippedOptions)
     }
     if (first.by === 'agent' && !firstIsRemote && !firstPoolBlocked && !firstPinConflictsPool) {
-      const pick = firstDefault
-        ? firstDefault.by
-        : firstPoolPick
-          ? firstPoolPick
-          : this.deps.pickOf(effectiveAgentId, startOptions)
+      const pick =
+        params.pins?.[first.id] ??
+        workflowPins[first.id] ??
+        (firstDefault
+          ? firstDefault.by
+          : firstPoolPick
+            ? firstPoolPick
+            : this.deps.pickOf(effectiveAgentId, startOptions))
       const agent = agents.find((a) => a.id === pick.agentId)
       const blocked = blockedFor(agent, pick, first, this.now())
       if (blocked && blocked.kind === 'unusable') {
@@ -2427,7 +2431,13 @@ export class TaskEngine implements TaskSessionHooks {
           (round.by!.fast ?? null) === (inherited.fast ?? null)
         const stepPermission = this.stepPermissionOf(task, round.stepId)
         const options = useFirstOptions ? { ...task.first.options } : this.deps.optionsOf(round.by!)
+        const route = decodeProviderModelChoice(round.by!.model ?? '')
         const summary = await this.deps.sessions.createStep({
+          ...(route
+            ? { provider: { providerId: route.providerId, model: route.modelId } }
+            : round.by!.official
+              ? { provider: null }
+              : {}),
           agentId: round.by!.agentId,
           projectPath: task.projectPath,
           worktree: lane.worktree,
@@ -6085,6 +6095,7 @@ function samePick(a: StepPick | null, b: StepPick): boolean {
     a?.agentId === b.agentId &&
     a.model === b.model &&
     a.effort === b.effort &&
+    a.official === b.official &&
     (a.fast ?? null) === (b.fast ?? null) &&
     (a.host ?? null) === (b.host ?? null) &&
     (a.project ?? null) === (b.project ?? null) &&

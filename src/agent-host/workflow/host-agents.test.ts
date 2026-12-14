@@ -1,3 +1,4 @@
+import { encodeProviderModelChoice } from '@shared/agent-providers'
 import { describe, expect, it } from 'vitest'
 import type { AgentOptions } from '@shared/agent-host'
 import { isStepPick, type StepPick } from '@shared/workflow'
@@ -293,5 +294,23 @@ describe('workflow fast-mode pin validation, resolution and launch options (#521
       model: '6-luna',
       reasoning_effort: 'high',
     })
+  })
+})
+
+describe('workflow provider launch options', () => {
+  it('keeps provider identity and effort across local and remote starts without native model defaults', () => {
+    const model = encodeProviderModelChoice('two', 'nested/same-id')
+    const pick = { agentId: 'kimi', model, effort: 'max' } as const
+    const options = optionsOfPick(null, pick)
+    expect(options).toMatchObject({ model, tutti_provider_effort: 'max' })
+    expect(remoteSessionOptions(pick, null, null)).toMatchObject(options)
+    expect(pickOfOptions(null, 'kimi', options)).toEqual(pick)
+  })
+
+  it('keeps an explicit official pin distinct from inherited credentials', () => {
+    const pick = { agentId: 'codex', model: '6-luna', effort: 'low', official: true } as const
+    expect(resolveStepPick(pick, { ...pick, official: undefined }, undefined)).toMatchObject(pick)
+    expect(isStepPick({ ...pick, official: 'true' })).toBe(false)
+    expect(isStepPick({ ...pick, model: encodeProviderModelChoice('other', '6-luna') })).toBe(false)
   })
 })

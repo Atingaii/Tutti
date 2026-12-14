@@ -564,7 +564,10 @@ export function standaloneEntry(
   if (real === entry) return true
   const relative = path.posix.relative(home, real)
   return (
-    installs.versionedUpdate?.via === 'script' &&
+    (installs.versionedUpdate?.via === 'script' ||
+      (command === 'codex' &&
+        installs.script === 'https://chatgpt.com/codex/install.sh' &&
+        path.posix.basename(real) === command)) &&
     !relative.startsWith('../') &&
     relative !== '..' &&
     !relative.split('/').includes('node_modules') &&

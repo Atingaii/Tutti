@@ -225,7 +225,9 @@ export class OpenCodeClient {
   }
 
   async providers(onAccounts?: (providers: AgentProvider[]) => void): Promise<AgentProvider[]> {
-    const integrations = await this.listIntegrations()
+    const integrations = (await this.listIntegrations()).filter(
+      (integration) => !integration.id.startsWith('kettu_'),
+    )
     // The local sign-in is available even if the quota service is slow or offline.
     onAccounts?.(integrations.map((integration) => providerOf(integration, null, null)))
     const now = this.now()

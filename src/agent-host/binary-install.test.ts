@@ -54,6 +54,7 @@ describe('update command safety', () => {
     expect(allowed(file, '/home/alice/../other/codex')).toBe(false)
     expect(allowed(file, '/home/alice/app/node_modules/.bin/codex')).toBe(false)
     expect(allowed(file, '/usr/local/bin/codex')).toBe(false)
+    expect(allowed(file, '/home/alice/bin/codex-unrelated')).toBe(false)
   })
 
   it('rejects non-version arguments before building a vendor or package manager command', async () => {

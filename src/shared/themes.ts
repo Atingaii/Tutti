@@ -1375,7 +1375,8 @@ export function parseThemeFile(source: string, options: ParseThemeOptions = {}):
 
   const name = themeField('name', raw['name'])
   if (name === null) return fail({ code: 'invalid-field', path: 'name' }, ['name'])
-  if (themeSlug(name) === BUILTIN_THEME_ID || themeSlug(name) === 'tutti') return fail({ code: 'reserved-name' }, ['name'])
+  if (themeSlug(name) === BUILTIN_THEME_ID || themeSlug(name) === 'tutti')
+    return fail({ code: 'reserved-name' }, ['name'])
 
   const theme: Theme = { format: format as 1 | 2, name }
   const ignored: string[] = []

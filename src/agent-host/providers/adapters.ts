@@ -143,7 +143,7 @@ export interface SessionBridgeLease {
 
 /** 启动或打开 Tutti 托管会话时应用到智能体适配器的覆盖配置。 */
 export interface SessionProviderLaunchSpec {
-  acpModel?:string
+  acpModel?: string
   /** 合并到智能体进程环境的变量。 */
   env: Record<string, string>
   /** 启动独立会话服务商进程时追加的命令行参数（如 Gemini CLI 的 `--model`）。 */

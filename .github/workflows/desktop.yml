@@ -78,7 +78,7 @@ jobs:
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
       - name: Run Android lint
         run: ./gradlew :app:lintDebug
-  verify:
+  quality:
     if: ${{ inputs.verify_only || !inputs.android_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -92,6 +92,33 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
       - run: pnpm lint
+  tests:
+    if: ${{ inputs.verify_only || !inputs.android_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - name: Test the workspace account service
+        run: node --test tools/workspace/account-service.test.mjs
+  verify:
+    if: ${{ inputs.verify_only || !inputs.android_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - name: Package the browser connector
         env:
@@ -108,9 +135,6 @@ jobs:
           name: Tutti-Browser-Connector
           path: out/Tutti-Browser-Connector.zip
           if-no-files-found: error
-      - run: pnpm test
-      - name: Test the workspace account service
-        run: node --test tools/workspace/account-service.test.mjs
       - name: Build and verify the Web and Linux workspace
         run: |
           pnpm build:workspace
@@ -151,7 +175,7 @@ jobs:
         env:
           MAIN_VITE_UPDATE_MODE: ${{ runner.os == 'macOS' && 'link' || 'install' }}
   package:
-    needs: verify
+    needs: [quality, tests, verify]
     if: ${{ !inputs.compile_only && !inputs.android_only && !inputs.verify_only }}
     strategy:
       fail-fast: false

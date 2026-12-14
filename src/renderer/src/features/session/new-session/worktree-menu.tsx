@@ -13,7 +13,8 @@ import {
   SparklesIcon,
 } from '@hugeicons/core-free-icons'
 import type { IconSvgElement } from '@hugeicons/react'
-import { Trans, useTranslation } from 'react-i18next'
+import { useTranslation } from 'react-i18next'
+import { Trans } from '@renderer/lib/trans'
 import { branchProblem } from '@shared/branch-name'
 import type { BranchList, GitStatus } from '@shared/git'
 import { SegmentedControl } from '@renderer/components/affect/segmented-control'

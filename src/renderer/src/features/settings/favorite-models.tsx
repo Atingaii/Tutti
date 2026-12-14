@@ -80,7 +80,10 @@ export function FavoriteModelsGroup({ status }: { status: AgentStatus }) {
         ? status.account.label
         : t('agents.modelProviders.officialDefault')
 
-    const enabledProviders = supportsModelProviders(status.harnessId,status.customAcpProvider===true)
+    const enabledProviders = supportsModelProviders(
+      status.harnessId,
+      status.customAcpProvider === true,
+    )
       ? providerConfig.bindings
           .map((binding) => {
             const provider = providers.find((p) => p.id === binding.providerId)

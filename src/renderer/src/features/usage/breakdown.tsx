@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, useState, type PointerEvent, type UIEvent } from 'react'
 import { ArrowDown01Icon, ArrowUpRight01Icon, Cancel01Icon } from '@hugeicons/core-free-icons'
-import { Trans, useTranslation } from 'react-i18next'
+import { useTranslation } from 'react-i18next'
+import { Trans } from '@renderer/lib/trans'
 import type { AgentId } from '@shared/thread'
 import type { UsageScope } from '@shared/usage'
 import { Icon } from '@renderer/components/affect/app-shell'

@@ -2,7 +2,7 @@ import './entry.css'
 import { matchLocale } from '@shared/locale'
 import { isWorkspacePair } from '../browser-env'
 import { installStaleChunkReload } from '../cache-refresh'
-import { loadWorkspace, workspaceHome } from './access'
+import { loadWorkspace, workspaceDestination, workspaceHome } from './access'
 
 const language = matchLocale(navigator.languages)
 document.documentElement.lang = language
@@ -42,6 +42,7 @@ async function enter(): Promise<void> {
     const snapshot = await access
     if (snapshot === null) {
       const expired = new URLSearchParams(location.search).get('notice') === 'session-ended'
+      const destination = workspaceDestination()
       const route = ['/register', '/forgot-password'].includes(location.pathname)
         ? location.pathname
         : '/login'
@@ -51,14 +52,18 @@ async function enter(): Promise<void> {
           '',
           expired
             ? '/login?notice=session-ended'
-            : location.pathname === '/admin' ||
-                new URLSearchParams(location.search).get('next') === 'admin'
-              ? '/login?next=admin'
+            : destination
+              ? `${route}?next=${destination}`
               : route,
         )
       const module = await loadAccount()
       if (!module) throw new Error('Account page unavailable')
       module.showAccount(root, 'login')
+      return
+    }
+    const destination = workspaceDestination()
+    if (snapshot && destination && location.pathname === '/login') {
+      location.replace('/' + destination)
       return
     }
     if (snapshot && location.pathname === '/market') {

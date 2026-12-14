@@ -21,7 +21,7 @@ import {
   WorkspaceError,
   type AuthAction,
 } from './api'
-import { signIn, workspaceHome } from './access'
+import { signIn, workspaceDestination, workspaceHome } from './access'
 
 const language = matchLocale(navigator.languages)
 const phone = /iPhone|iPod|Android.*Mobile|Windows Phone/i.test(navigator.userAgent)
@@ -167,6 +167,8 @@ function AndroidDownload() {
 }
 
 function WorkspaceSignIn() {
+  const destination = workspaceDestination()
+  const afterLogin = destination ? '/' + destination : workspaceHome()
   const [identifier, setIdentifier] = useState('')
   const [username, setUsername] = useState('')
   const [visible, setVisible] = useState(false)
@@ -234,7 +236,8 @@ function WorkspaceSignIn() {
     setRemaining(0)
     setResetDone(false)
     setExpired(false)
-    history.replaceState(null, '', next === 'reset' ? '/forgot-password' : '/' + next)
+    const path = next === 'reset' ? '/forgot-password' : '/' + next
+    history.replaceState(null, '', destination ? path + '?next=' + destination : path)
     setAction(next)
   }
 
@@ -253,9 +256,7 @@ function WorkspaceSignIn() {
       const password = String(data.get('password') ?? '')
       if (login) {
         await signIn('login', { identifier: String(data.get('identifier') ?? '').trim(), password })
-        location.replace(
-          new URLSearchParams(location.search).get('next') === 'admin' ? '/admin' : workspaceHome(),
-        )
+        location.replace(afterLogin)
         return
       }
       if (!challenge) {
@@ -298,9 +299,7 @@ function WorkspaceSignIn() {
         invite: invite.trim() || undefined,
         username: chosen || undefined,
       })
-      location.replace(
-        new URLSearchParams(location.search).get('next') === 'admin' ? '/admin' : workspaceHome(),
-      )
+      location.replace(afterLogin)
     } catch (error) {
       if (requesting) {
         setCheck((value) => value + 1)

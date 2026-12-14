@@ -1,6 +1,7 @@
 // What a protocol's mapper produces against Tutti's session model: patches, and effects the host
 // acts on. Every protocol's mapper produces these, and the helpers here hold for each of them.
 
+import { PROVIDER_EFFORT_ID } from '@shared/agent-providers'
 import type { PlanLimit } from '@shared/agent-host'
 import type { SwarmMemberInfo } from '@shared/swarm'
 import {
@@ -181,6 +182,11 @@ export function mergeConfig(
   previous: readonly ConfigOption[],
   next: ConfigOption[],
 ): ConfigOption[] {
+  // ACP option refreshes can only describe the CLI, not the session's private API route.
+  const effort = previous.find((option) => option.id === PROVIDER_EFFORT_ID)
+  if (effort && !next.some((option) => option.id === PROVIDER_EFFORT_ID)) {
+    next = [...next.filter((option) => option.category !== 'thought_level'), effort]
+  }
   const synthetic = previous.find((option) => option.id === SYNTHETIC_MODE_ID)
   return synthetic && !next.some((option) => option.category === 'mode')
     ? [synthetic, ...next]

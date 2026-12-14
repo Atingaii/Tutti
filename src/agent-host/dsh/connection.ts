@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { PROVIDER_EFFORT_ID } from '@shared/agent-providers'
 import { carriedEffort } from '@shared/effort'
 import type { ConfigOption, QuestionAnswer, StopReason, TokenTotals } from '@shared/thread'
 import {
@@ -721,7 +722,12 @@ export class DshConnection implements AgentConnection {
 
   private options(session: Session): ConfigOption[] {
     this.settle(session)
-    return configOptions(session, this.models)
+    const config = configOptions(session, this.models)
+    if (!session.options.providerLaunch?.dshProvider) return config
+    const effort = session.options.providerLaunch.providerEffort
+    const options = config.filter((o) => o.category !== 'thought_level')
+    if (effort) options.push({ ...effort })
+    return options
   }
 
   authenticate(methodId: string): Promise<void> {
@@ -1078,6 +1084,17 @@ export class DshConnection implements AgentConnection {
       throw new AgentRequestError('agent_error', t('agentRun.takesChoice', { option: optionId }))
     }
     switch (optionId) {
+      case PROVIDER_EFFORT_ID: {
+        const effort = session.options.providerLaunch?.providerEffort
+        if (!effort || !effort.choices?.some((c) => c.value === value))
+          throw new AgentRequestError(
+            'agent_error',
+            t('agentRun.noChoice', { option: optionId, value }),
+          )
+        if (session.turn) throw new AgentRequestError('agent_error', t('agentRun.betweenTurns'))
+        effort.value = value
+        break
+      }
       case CONFIG.model:
       case CONFIG.effort: {
         const dshProvider = session.options.providerLaunch?.dshProvider

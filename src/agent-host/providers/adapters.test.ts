@@ -827,13 +827,16 @@ describe('managed ACP providers', () => {
           harness,
           provider,
           apiKey: 'sensitive-value',
-          model: 'sample-model',
+          model: 'gpt-6.1-sol',
           bridge,
           endpoint: 'https://example.test',
           fetch: async (url, init) => {
             expect(url).toBe('https://example.test/v1/chat/completions')
             expect(new Headers(init?.headers).get('authorization')).toBe('Bearer sensitive-value')
-            expect(JSON.parse(String(init?.body)).model).toBe('sample-model')
+            expect(JSON.parse(String(init?.body))).toMatchObject({
+              model: 'gpt-6.1-sol',
+              reasoning_effort: 'high',
+            })
             return Response.json({ ok: true })
           },
         })
@@ -843,15 +846,7 @@ describe('managed ACP providers', () => {
         expect(JSON.stringify(launch)).not.toContain('sensitive-value')
         expect(launch.acpModel).toBeTruthy()
         const { env } = launch
-        const local = env.OPENAI_BASE_URL ?? env.ACP_GLM_BASE_URL
-        if (local) {
-          const res = await fetch(local + '/chat/completions', {
-            method: 'POST',
-            headers: { authorization: 'Bearer ' + launch.bridgeLease!.token },
-            body: JSON.stringify({ messages: [] }),
-          })
-          expect(res.status).toBe(200)
-        }
+        let local: string | undefined = env.OPENAI_BASE_URL ?? env.ACP_GLM_BASE_URL
         for (const [key, file] of [
           ['CODEBUDDY_CONFIG_DIR', 'models.json'],
           ['KIMI_CODE_HOME', 'config.toml'],
@@ -859,9 +854,19 @@ describe('managed ACP providers', () => {
         ] as const) {
           if (!env[key]) continue
           const content = await readFile(path.join(env[key], file), 'utf8')
-          expect(content).toContain('sample-model')
+          local = content.match(/http:\/\/127\.0\.0\.1:\d+\/v1/)?.[0]
+          expect(content).toContain('gpt-6.1-sol')
           expect(content).not.toContain('sensitive-value')
         }
+        expect(local).toBeTruthy()
+        expect(launch.providerEffort?.value).toBe('medium')
+        launch.providerEffort!.value = 'high'
+        const res = await fetch(local + '/chat/completions', {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + launch.bridgeLease!.token },
+          body: JSON.stringify({ messages: [], reasoning_effort: 'low' }),
+        })
+        expect(res.status).toBe(200)
         if (harness === 'kimi' || harness === 'minimax') {
           expect(acpLaunchArgs(harness, ['entry.js', 'acp'], launch.args)).toEqual([
             'entry.js',

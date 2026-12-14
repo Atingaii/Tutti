@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { MAX_PINNED_MODELS, type AgentStatus } from '@shared/agent-host'
 import {
   encodeProviderModelChoice,
+  isManagedProviderChoice,
   formatContextTokens,
   resolveProviderRoute,
   supportsModelProviders,
@@ -69,8 +70,15 @@ export function FavoriteModelsGroup({ status }: { status: AgentStatus }) {
   const pinned = sent && sent.over === stored ? sent.next : stored
   const choices = entry?.config.find((o) => o.category === 'model' && isSelect(o))?.choices
   const lists = useMemo(
-    () => (choices?.length ? modelLists(choices, undefined, { pinned }) : null),
-    [choices, pinned],
+    () =>
+      choices?.length
+        ? modelLists(
+            choices.filter((c) => !isManagedProviderChoice(c, status.harnessId)),
+            undefined,
+            { pinned },
+          )
+        : null,
+    [choices, pinned, status.harnessId],
   )
 
   const allItems = useMemo<FavoriteModelItem[]>(() => {
@@ -116,9 +124,14 @@ export function FavoriteModelsGroup({ status }: { status: AgentStatus }) {
     }
 
     for (const { provider, binding } of enabledProviders) {
-      const enabled = provider.models.filter((m) => m.enabled)
-      const candidates = enabled.length > 0 ? [...enabled] : [...provider.models]
-      if (candidates.length === 0 && binding.mainModel?.trim()) {
+      const available = provider.models.filter(
+        (m) =>
+          !m.missingUpstream &&
+          resolveProviderRoute(status.harnessId, provider, binding, m).kind !== 'unavailable',
+      )
+      const enabled = available.filter((m) => m.enabled)
+      const candidates = enabled.length > 0 ? [...enabled] : [...available]
+      if (provider.models.length === 0 && binding.mainModel?.trim()) {
         candidates.push({
           id: binding.mainModel.trim(),
           name: binding.mainModel.trim(),

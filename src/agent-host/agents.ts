@@ -11045,6 +11045,7 @@ export class AgentManager {
       name: slot.name,
       harnessId: slot.def.id,
       ...(isCustomAcpHarness(slot.def.id) && { customAcpProvider: true }),
+      customProviderEffort: true,
       harnessName: slot.def.name,
       isDefault: !slot.added,
       registered: this.has(agentId),

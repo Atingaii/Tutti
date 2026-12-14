@@ -14,7 +14,10 @@ const LEFT_OUT: Partial<Record<SectionDef['id'], readonly string[] | 'all'>> = {
   'computer-use': 'all',
   browser: ['proxy', 'open-links-in', 'clear-data', 'allowed-sites'],
   ...(isHosted ? {} : { account: 'all' as const }),
-  ...(isWorkspace ? { remote: 'all' as const, hosts: ['device-name', 'forget'] } : {}),
+  // The Linux workspace daemon cannot publish or manage artifact shares.
+  ...(isWorkspace
+    ? { remote: 'all' as const, sharing: 'all' as const, hosts: ['device-name', 'forget'] }
+    : {}),
   // Tutti's cloud is switched on the computer itself.
   account: [
     ...(isHosted

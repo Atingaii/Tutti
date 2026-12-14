@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildProviderEffortOption,
+  isManagedProviderChoice,
+  withNativeModels,
   classifyProviderSwitch,
   isProviderConversionEnabled,
   resolveConvertedProtocolProbe,
@@ -481,5 +484,58 @@ describe('classifyProviderSwitch (D7 next-turn cross-protocol policy)', () => {
         next: { kind: 'official' },
       }),
     ).toEqual({ kind: 'same-protocol' })
+  })
+})
+
+describe('custom session model and reasoning boundaries', () => {
+  it.each(['codebuddy', 'glm', 'qwen', 'minimax', 'kimi', 'deepseek'] as const)(
+    'only advertises supported provider effort for %s',
+    (id) => {
+      const model = { id: 'gpt-6.1-sol' }
+      expect(buildProviderEffortOption(id, model, 'high')).toMatchObject({
+        id: 'tutti_provider_effort',
+        value: 'high',
+      })
+      expect(buildProviderEffortOption(id, { ...model, reasoning: false })).toBeNull()
+      expect(buildProviderEffortOption(id, { id: 'chat-only' })).toBeNull()
+      expect(
+        buildProviderEffortOption(id, {
+          id: 'custom',
+          reasoningLevels: ['low', 'high'],
+        })?.choices?.map((c) => c.value),
+      ).toEqual(['low', 'high'])
+    },
+  )
+  it('excludes managed aliases without hiding native ids for the same model', () => {
+    expect(isManagedProviderChoice({ value: '$runtime|openai|gpt-6.1-sol(openai)' }, 'qwen')).toBe(
+      true,
+    )
+    expect(isManagedProviderChoice({ value: 'tutti' }, 'kimi')).toBe(true)
+    expect(isManagedProviderChoice({ value: 'tutti' }, 'glm')).toBe(false)
+    expect(isManagedProviderChoice({ value: 'custom-local:gpt-6.1-sol' }, 'codebuddy')).toBe(true)
+    for (const value of [
+      'custom_provider:tutti/gpt-6.1-sol',
+      'kettu_x/gpt-6.1-sol',
+      'kettu-provider:x/gpt-6.1-sol',
+    ])
+      expect(isManagedProviderChoice({ value })).toBe(true)
+    for (const value of [
+      'gpt-6.1-sol',
+      'my-provider/gpt-6.1-sol',
+      'custom_provider:user/gpt-6.1-sol',
+    ])
+      expect(isManagedProviderChoice({ value })).toBe(false)
+  })
+  it('drops custom effort and restores the native option when returning to official', () => {
+    const native = {
+      id: 'effort',
+      category: 'thought_level' as const,
+      type: 'select' as const,
+      name: 'Effort',
+      value: 'low',
+    }
+    expect(
+      withNativeModels([{ ...native, id: 'tutti_provider_effort', value: 'high' }], [native]),
+    ).toEqual([native])
   })
 })

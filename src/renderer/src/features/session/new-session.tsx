@@ -24,7 +24,7 @@ import type { TuttiRole, Project, SessionSummary, StartNotice } from '@shared/ag
 import { harnessOf } from '@shared/agents'
 import {
   buildProviderEffortOption,
-  providerEffortOptionId,
+  PROVIDER_EFFORT_ID,
   interactiveProviderChoice,
   resolveProviderRoute,
   routeUpstreamProtocol,
@@ -712,8 +712,6 @@ function DraftComposer({
     const binding = agentProviderConfig.bindings.find((b) => b.providerId === def.providerId)
     const provider = hostProviders.find((p) => p.id === def.providerId)
     if (!binding || !provider) return null
-    const protocol = routeUpstreamProtocol(resolveProviderRoute(harnessId, provider, binding))
-    if (!protocol) return null
     const chosenModel =
       def.model?.trim() ||
       binding.mainModel?.trim() ||
@@ -721,6 +719,15 @@ function DraftComposer({
       provider.models[0]?.id ||
       ''
     if (!chosenModel) return null
+    const protocol = routeUpstreamProtocol(
+      resolveProviderRoute(
+        harnessId,
+        provider,
+        binding,
+        provider.models.find((m) => m.id === chosenModel),
+      ),
+    )
+    if (!protocol) return null
     return {
       providerId: provider.id,
       protocol,
@@ -743,9 +750,15 @@ function DraftComposer({
     if (role) applyRole(role, agentId, roleAgents, hostId, config)
   }, [role, agentId, roleAgents, hostId, config])
   const model = config?.find((o): o is SelectOption => o.category === 'model' && isSelect(o))
-  const activePicks = useAgentOptionsStore((s) =>
-    agentId ? picksOf(s, hostId, agentId) : undefined,
-  )
+  // A provider draft must never be sent to a prewarmed official session.
+  const [providerEfforts, setProviderEfforts] = useState<Record<string, string>>({})
+  const effortScope = JSON.stringify([
+    hostId,
+    agentId,
+    displayProvider?.providerId,
+    displayProvider?.model,
+  ])
+  const pickedEffort = providerEfforts[effortScope]
   const rawEffort = agentId
     ? config?.find((o): o is SelectOption => o.category === 'thought_level' && isSelect(o))
     : undefined
@@ -754,28 +767,30 @@ function DraftComposer({
     if (!displayProvider) return rawEffort
     const harnessId = harnessOf(agentId)
     const providerRecord = hostProviders.find((p) => p.id === displayProvider.providerId)
-    const modelMeta = providerRecord?.models.find((m) => m.id === displayProvider.model) ?? null
-    if (modelMeta?.reasoning === false) return undefined
-    const effortOptId = providerEffortOptionId(harnessId)
-    const picked =
-      effortOptId && typeof activePicks?.[effortOptId] === 'string'
-        ? (activePicks[effortOptId] as string)
-        : rawEffort?.value !== undefined
-          ? String(rawEffort.value)
-          : undefined
-    if (!modelMeta?.reasoningLevels?.length) {
-      const known = cachedEntry?.levels?.[displayProvider.model]
-      if (known && isSelect(known) && known.choices.length > 0) {
-        return {
-          ...known,
-          value:
-            picked && known.choices.some((c) => c.value === picked) ? picked : String(known.value),
-        }
-      }
+    const modelMeta = providerRecord?.models.find((m) => m.id === displayProvider.model) ?? {
+      id: displayProvider.model,
     }
-    const built = buildProviderEffortOption(harnessId, modelMeta, picked)
+    const built = buildProviderEffortOption(
+      harnessId,
+      modelMeta,
+      pickedEffort,
+      displayProvider.protocol,
+    )
+    if (built?.id === PROVIDER_EFFORT_ID && !status?.customProviderEffort) return undefined
     return built && isSelect(built) ? built : undefined
-  }, [agentId, displayProvider, rawEffort, hostProviders, activePicks, cachedEntry?.levels])
+  }, [
+    agentId,
+    displayProvider,
+    rawEffort,
+    hostProviders,
+    pickedEffort,
+    status?.customProviderEffort,
+  ])
+  const menuConfig = useMemo(() => {
+    if (!displayProvider) return config
+    const rest = (config ?? []).filter((opt) => opt.category !== 'thought_level')
+    return effort ? [...rest, effort] : rest
+  }, [displayProvider, config, effort])
   // 供 Workflow 执行蓝图实时展示当前所选 Agent、Model 与思考力度（所见即所得）。
   const sessionPick = useMemo<StepPick | null>(() => {
     if (!agentId) return null
@@ -950,12 +965,14 @@ function DraftComposer({
               prepared: preparedList,
             })
           : null
-      const providerEffortId = providerArg ? providerEffortOptionId(harnessOf(activeAgentId)) : null
-      const providerEffortPick = providerEffortId ? picks?.[providerEffortId] : undefined
-      const options =
-        providerEffortId && typeof providerEffortPick === 'string'
-          ? { ...(baseOptions ?? {}), [providerEffortId]: providerEffortPick }
-          : baseOptions
+      const options = providerArg ? { ...(baseOptions ?? {}) } : baseOptions
+      if (providerArg && options) {
+        for (const native of [...(entry?.config ?? []), ...(preparedList ?? [])]) {
+          if (native.category === 'thought_level' || native.category === 'model')
+            delete options[native.id]
+        }
+        if (effort && typeof effort.value === 'string') options[effort.id] = effort.value
+      }
       if (startingTask && (workflow || marketTarget)) {
         const sourceConfig = preparedList ?? entry?.config ?? config ?? undefined
         const settledConfig = sourceConfig
@@ -1249,7 +1266,9 @@ function DraftComposer({
   })()
   // New session's picks only change what the session starts with, which the send reads.
   const pick = (optionId: string, value: string | boolean) => {
-    if (agentId) setOption(hostId, agentId, optionId, value)
+    if (displayProvider && optionId === effort?.id && typeof value === 'string') {
+      setProviderEfforts((prev) => ({ ...prev, [effortScope]: value }))
+    } else if (agentId) setOption(hostId, agentId, optionId, value)
     return Promise.resolve(true)
   }
   const rawMode = config?.find((o): o is SelectOption => o.category === 'mode' && isSelect(o))
@@ -1445,7 +1464,7 @@ function DraftComposer({
                 hostId={hostId}
                 agentId={agentId}
                 agents={railAgents}
-                config={config}
+                config={menuConfig}
                 readingCurrent={config === null && readingOptions}
                 roles={workflowMode ? undefined : roles}
                 activeRoleRef={role?.ref ?? null}

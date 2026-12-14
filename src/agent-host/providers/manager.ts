@@ -17,6 +17,7 @@ import type {
   DiscoveredConfigProvider,
 } from '@shared/agent-providers'
 import {
+  buildProviderEffortOption,
   isCustomAcpHarness,
   resolveProviderRoute,
   supportsModelProviders,
@@ -760,6 +761,60 @@ export class AgentProviderManager {
           fetch: proxyFetch(() => this.deps.agents.envOf(params.agentId), this.deps.platform),
         })
         return { launch, providerId: provider.id, protocol, model: resolvedModel, converted: false }
+      }
+      if (harnessId === 'deepseek' && (protocol === 'chat' || protocol === 'responses')) {
+        const effort = buildProviderEffortOption(harnessId, modelMeta ?? { id: resolvedModel })
+        if (effort) {
+          // dsh's native effort picker only controls its own routes. Use the same isolated
+          // request boundary as ACP so a remote provider sees the requested level.
+          const launch = buildSessionProviderLaunch({
+            harnessId,
+            provider,
+            binding,
+            protocol,
+            model: resolvedModel,
+            baseUrl: endpoint,
+            apiKey,
+          })
+          const spec = launch.dshProvider!
+          const endpointUrl = new URL(validateBaseUrl(endpoint))
+          const base = endpointUrl.pathname === '/' ? endpointUrl.origin + '/v1' : endpointUrl.href
+          const lease = await this.localBridge.direct({
+            agentId: params.agentId,
+            providerId: provider.id,
+            model: resolvedModel,
+            protocol,
+            effort,
+            url: inferenceEndpointUrl(base, protocol),
+            headers: buildProviderAuthHeaders(
+              protocol,
+              provider.authKind,
+              apiKey,
+              sanitizeCustomHeaders(provider.headers),
+            ),
+            fetch: proxyFetch(() => this.deps.agents.envOf(params.agentId), this.deps.platform),
+          })
+          launch.dshProvider = {
+            ...spec,
+            apiKey: lease.apiKey,
+            authKind: 'bearer',
+            headers: undefined,
+            baseUrl: lease.baseUrl,
+          }
+          launch.bridgeLease = {
+            token: lease.apiKey,
+            upstreamProtocol: protocol,
+            release: lease.release,
+          }
+          launch.providerEffort = effort
+          return {
+            launch,
+            providerId: provider.id,
+            protocol,
+            model: resolvedModel,
+            converted: false,
+          }
+        }
       }
       const launch = await this.withHarnessHome(
         params.agentId,

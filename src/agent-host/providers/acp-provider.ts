@@ -3,6 +3,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, writeFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
+import { buildProviderEffortOption } from '@shared/agent-providers'
 import type { ModelProvider } from '@shared/providers'
 import type { AgentId } from '@shared/thread'
 import type { SessionProviderLaunchSpec } from './adapters'
@@ -57,7 +58,13 @@ export async function prepareAcpProvider(input: AcpProvider): Promise<SessionPro
     input.apiKey ? validateSecretToken(input.apiKey) : null,
     sanitizeCustomHeaders(provider.headers),
   )
+  const effort =
+    buildProviderEffortOption(
+      harness,
+      provider.models.find((m) => m.id === model) ?? { id: model },
+    ) ?? undefined
   const route = await input.bridge.direct({
+    effort,
     agentId,
     providerId: provider.id,
     model,
@@ -76,6 +83,7 @@ export async function prepareAcpProvider(input: AcpProvider): Promise<SessionPro
     acpModel,
     args,
     bridgeLease: lease,
+    providerEffort: effort,
   })
   try {
     switch (harness) {

@@ -28,7 +28,11 @@ function fakeConnection(): Fake {
     close,
     prompt,
     initialize: () => Promise.resolve({ capabilities: {} }),
-    newSession: () => Promise.resolve({ sessionId: `s${++next}`, config: [] }),
+    newSession: () =>
+      Promise.resolve({
+        sessionId: `s${++next}`,
+        config: [{ id: 'model', category: 'model', type: 'select', name: 'Model', value: 'm4' }],
+      }),
     loadSession: () => Promise.resolve({ config: [] }),
     closeSession: () => Promise.resolve(),
     register: () => {},
@@ -122,4 +126,28 @@ describe('FolderConnections on a model provider', () => {
 
     expect(own[0]!.signal.aborted).toBe(false)
   })
+})
+
+it('applies managed effort locally and refuses unknown levels instead of forwarding them to ACP', async () => {
+  const { folders } = setup()
+  const providerEffort = {
+    id: 'tutti_provider_effort',
+    name: 'Reasoning',
+    category: 'thought_level' as const,
+    type: 'select' as const,
+    value: 'medium',
+    choices: ['medium', 'high'].map((value) => ({ value, name: value })),
+  }
+  const opened = await folders.newSession('/work', {
+    providerLaunch: { env: { OPENAI_MODEL: 'custom' }, providerEffort },
+  })
+  expect(opened.config).toContainEqual(providerEffort)
+  const next = await folders.setConfigOption(opened.sessionId, providerEffort.id, 'high')
+  expect(next.find((o) => o.id === 'model')?.value).toBe('m4')
+  expect(providerEffort.value).toBe('high')
+  expect(next.find((o) => o.id === providerEffort.id)?.value).toBe('high')
+  expect(opened.config.find((o) => o.id === providerEffort.id)?.value).toBe('medium')
+  await expect(
+    folders.setConfigOption(opened.sessionId, providerEffort.id, 'ultra'),
+  ).rejects.toThrow()
 })

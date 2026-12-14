@@ -478,6 +478,20 @@ export function isProviderUnreachable(provider: Pick<ModelProvider, 'status'>): 
 /** 统一会话模型菜单中用于编码服务商模型选项的前缀。 */
 const PROVIDER_CHOICE_PREFIX = 'kettu-provider:'
 
+// Session-only identifiers emitted by the managed CLI profiles. A bare model id can be
+// offered by both an official account and a custom endpoint and is never sufficient evidence.
+export function isManagedProviderChoice(
+  choice: { value: string; group?: string; modelId?: string },
+  harness?: HarnessId,
+): boolean {
+  if (harness === 'kimi' && choice.value === 'tutti') return true
+  if (harness === 'qwen' && /^\$runtime\|openai\|[^|]+\(openai\)$/.test(choice.value)) return true
+  return [choice.value, choice.modelId, choice.group].some(
+    (id) =>
+      id && /^(?:kettu-provider:|kettu_|custom_provider:tutti(?:\/|$)|custom-local:)/i.test(id),
+  )
+}
+
 export function encodeProviderModelChoice(providerId: string, modelId: string): string {
   return `${PROVIDER_CHOICE_PREFIX}${encodeURIComponent(providerId)}/${modelId}`
 }
@@ -543,8 +557,12 @@ function capitalizeEffort(level: string): string {
   return level.charAt(0).toUpperCase() + level.slice(1)
 }
 
+// A distinct key prevents an official harness's remembered effort from overriding a custom API.
+export const PROVIDER_EFFORT_ID = 'tutti_provider_effort'
+
 /** Returns the harness's `thought_level` config option id when custom provider effort is supported. */
 export function providerEffortOptionId(harnessId: HarnessId): string | null {
+  if (isCustomAcpHarness(harnessId) || harnessId === 'deepseek') return PROVIDER_EFFORT_ID
   switch (harnessId) {
     case 'codex':
       return 'reasoning_effort'
@@ -582,6 +600,15 @@ export function providerModelEffortLevels(
     return out
   }
 
+  // OpenAI-compatible model listings often omit capabilities. For unknown models require
+  // an explicit capability; never send a reasoning argument to an ordinary chat model.
+  const gpt = /(?:^|\/)(?:gpt-(?:[5-9]|[1-9]\d+)(?:[.-]|$)|o[134](?:-|$))/i.test(model?.id ?? '')
+  if (isCustomAcpHarness(harnessId) || harnessId === 'deepseek' || harnessId === 'opencode') {
+    if (model?.reasoningLevels?.length) return normalize(model.reasoningLevels, CODEX_EFFORT_LEVELS)
+    if (gpt) return [...CODEX_DEFAULT_EFFORT_LEVELS]
+    return model?.reasoning === true ? ['low', 'medium', 'high'] : []
+  }
+
   switch (harnessId) {
     case 'codex': {
       if (model?.reasoningLevels && model.reasoningLevels.length > 0) {
@@ -605,7 +632,7 @@ export function providerModelEffortLevels(
         })
         if (levels.length > 0) return levels
       }
-      if (model?.reasoning === true) return [...PI_DEFAULT_EFFORT_LEVELS]
+      if (model?.reasoning === true || gpt) return [...PI_DEFAULT_EFFORT_LEVELS]
       return []
     }
     default:
@@ -621,7 +648,15 @@ export function buildProviderEffortOption(
   harnessId: HarnessId,
   model?: Pick<ProviderModel, 'id' | 'reasoning' | 'reasoningLevels'> | null,
   currentValue?: string | null,
+  protocol?: ProviderProtocol,
 ): ConfigOption | null {
+  if (
+    (harnessId === 'deepseek' || harnessId === 'opencode') &&
+    protocol &&
+    protocol !== 'chat' &&
+    protocol !== 'responses'
+  )
+    return null
   const optionId = providerEffortOptionId(harnessId)
   if (!optionId) return null
   const levels = providerModelEffortLevels(harnessId, model)
@@ -630,6 +665,7 @@ export function buildProviderEffortOption(
   const value = carried ?? (levels.includes('medium') ? 'medium' : levels[0]!)
   return {
     id: optionId,
+    ...(optionId === PROVIDER_EFFORT_ID ? { idleOnly: true } : {}),
     name: harnessId === 'codex' ? 'Reasoning effort' : harnessId === 'pi' ? 'Thinking' : 'Effort',
     category: 'thought_level',
     type: 'select',
@@ -682,6 +718,7 @@ export function withNativeModels(
   config: readonly ConfigOption[],
   native: readonly ConfigOption[] | undefined,
 ): ConfigOption[] {
-  const models = native?.filter((option) => option.category === 'model') ?? []
-  return [...config.filter((option) => option.category !== 'model'), ...models]
+  const fromModel = (option: ConfigOption) =>
+    option.category === 'model' || option.category === 'thought_level'
+  return [...config.filter((option) => !fromModel(option)), ...(native?.filter(fromModel) ?? [])]
 }

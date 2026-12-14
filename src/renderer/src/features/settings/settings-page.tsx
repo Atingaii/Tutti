@@ -276,7 +276,9 @@ function SettingsLayout({
   const active =
     (isWorkspaceDesktop || isWorkspace) && (shown === 'sync' || shown === 'account')
       ? 'hosts'
-      : (shown ?? 'general')
+      : isWorkspace && shown === 'sharing'
+        ? 'artifacts'
+        : (shown ?? 'general')
   const computerDetail = (id: SettingsSection) =>
     isWorkspaceDesktop && (id === 'remote' || id === 'devices')
   const phone = usePhoneWindow()

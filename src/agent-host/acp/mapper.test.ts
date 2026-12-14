@@ -1524,6 +1524,13 @@ describe('config options', () => {
       ).map((o) => o.id),
     ).toEqual(['mode'])
     const synthetic = mapConfig(null, modes)
+    const effort = {
+      ...synthetic[0]!,
+      id: 'tutti_provider_effort',
+      category: 'thought_level' as const,
+      value: 'high',
+    }
+    expect(mergeConfig([effort], synthetic)).toEqual([...synthetic, effort])
     expect(mergeConfig(synthetic, []).map((o) => o.id)).toEqual(['__mode'])
   })
 })

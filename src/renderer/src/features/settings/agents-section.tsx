@@ -110,6 +110,7 @@ import {
   WithCode,
 } from './agent-parts'
 import { AgentProviders, ModelProviders, ProviderBalances } from './agent-providers'
+import { useAgentProviderConfig } from '@renderer/stores/agent-providers'
 import { AgentModelProvidersSection } from './agent-model-providers'
 import { AgentHealthGroup } from './agent-health-panel'
 import {
@@ -1319,6 +1320,9 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
   const running = status.state === 'ready'
   const providerMode = status.providers !== undefined
   const modelProviderMode = status.modelProviders !== undefined
+  const providerConfig = useAgentProviderConfig(hostId, status.id)
+  const onlyCustom =
+    providerConfig.config.bindings.length > 0 && (!status.account || status.account.kind === 'none')
   // A DeepSeek account is billed by use like an API key, with no plan limits.
   const dshAccount = status.harnessId === 'deepseek' && status.account?.kind === 'account'
   const terminalSignIn = status.authMethods.find((m) => m.type === 'terminal' && m.command)
@@ -1616,13 +1620,14 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
           />
         )}
 
-        <AgentModelProvidersSection status={status} />
+        <AgentModelProvidersSection key={JSON.stringify([hostId, status.id])} status={status} />
 
         {/* Spending is a usage statistic, shown on the Usage page; what is billed by use, as an
             API key, a gateway, a provider or a DeepSeek account, has no plan limits to show here. */}
         {status.disabled ||
         providerMode ||
         modelProviderMode ||
+        onlyCustom ||
         status.account?.kind === 'api_key' ||
         status.account?.kind === 'gateway' ||
         dshAccount ? null : (

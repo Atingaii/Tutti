@@ -740,6 +740,47 @@ describe('SessionManager 纯静态服务商硬不变量（#1 / #2 / #4 / #5）',
     expect(failing.authRequired).not.toHaveBeenCalled()
   })
 
+  it('saves managed effort on an older closed session without launching the agent', async () => {
+    const model = 'gpt-6.1-sol'
+    const id = 'session_old_provider'
+    const { sessions, store, resumedOptions } = await createHarness({
+      agentId: 'deepseek',
+      providerOverrides: {
+        endpoints: { chat: 'https://api.example.test/v1' },
+        models: [{ ...makeProvider().models[0]!, id: model, name: model }],
+      },
+      agentProvidersConfig: {
+        deepseek: { bindings: [{ providerId: 'deepseek', mainModel: model }] },
+      },
+      seedSessions: (dir) => [
+        {
+          id,
+          agentId: 'deepseek',
+          worktree: { path: '', branch: '', base: '', baseOid: '', removed: 'branch' },
+          acpSessionId: 'old-provider',
+          projectPath: dir,
+          title: 'Old custom session',
+          createdAt: 1,
+          updatedAt: 1,
+          lastViewedAt: 1,
+          parentId: null,
+          origin: 'user',
+          description: null,
+          branch: null,
+          provider: { providerId: 'deepseek', protocol: 'chat', model },
+          model,
+        },
+      ],
+    })
+    await expect(sessions.setConfigOption(id, 'tutti_provider_effort', 'ultra')).rejects.toThrow()
+    await sessions.setConfigOption(id, 'tutti_provider_effort', 'high')
+    await sessions.flush()
+    expect(resumedOptions).toHaveLength(0)
+    expect(
+      (await store.load()).sessions.find((s) => s.id === id)?.config?.tutti_provider_effort,
+    ).toBe('high')
+  })
+
   it('switches models under the same custom provider without reusing a stale prepared thread', async () => {
     const { sessions, repoDir, receivedOptions } = await createHarness({
       providerOverrides: {
@@ -1086,4 +1127,43 @@ describe('SessionManager 纯静态服务商硬不变量（#1 / #2 / #4 / #5）',
     expect(receivedOptions[0].providerLaunch).toBeUndefined()
     expect(receivedOptions[0].officialProviderIsolation).toBe(true)
   })
+})
+
+it('repairs a cached ACP alias without removing a native namesake or its provider favorite', async () => {
+  const dir = await makeTempDir('tutti-native-options-')
+  const file = agentOptionsFile(dir, () => {})
+  const stale = 'custom_provider:tutti/gpt-6.1-sol'
+  const favorite = 'kettu-provider:zz/gpt-6.1-sol'
+  const model: ConfigOption = {
+    id: 'model',
+    name: 'Model',
+    category: 'model',
+    type: 'select',
+    value: stale,
+    choices: ['m4', stale, 'gpt-6.1-sol'].map((value) => ({ value, name: value })),
+  }
+  file.save({
+    version: 1,
+    nativeModelsOnly: true,
+    agents: {
+      minimax: {
+        agentId: 'minimax',
+        config: [model],
+        levels: {},
+        remembered: { model: stale },
+        pinned: [stale, favorite],
+        observedAt: 1,
+      },
+    },
+  })
+  await file.flush()
+  const store = new AgentOptionsStore({ file: agentOptionsFile(dir, () => {}), changed: () => {} })
+  await store.load()
+  expect(store.get('minimax')?.config[0]?.choices?.map((c) => c.value)).toEqual([
+    'm4',
+    'gpt-6.1-sol',
+  ])
+  expect(store.get('minimax')?.remembered).toEqual({})
+  expect(store.get('minimax')?.pinned).toEqual([favorite])
+  await store.flush()
 })

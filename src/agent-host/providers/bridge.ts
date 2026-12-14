@@ -3,6 +3,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { ConfigOption } from '@shared/thread'
 import type { ProviderProtocol } from '@shared/providers'
 import { readLimited } from '../registry'
 import { inferenceEndpointUrl } from './probe'
@@ -20,6 +21,8 @@ interface Route {
 
 interface DirectRoute extends Omit<Route, 'from' | 'to'> {
   model: string
+  protocol?: 'chat' | 'responses'
+  effort?: ConfigOption
 }
 const limit = 32 * 1024 * 1024
 const token = () => randomBytes(32).toString('hex')
@@ -178,7 +181,12 @@ export class ProviderBridge {
       typeof addr !== 'string' &&
       req.headers.host === '127.0.0.1:' + addr.port
     ) {
-      if (req.method !== 'POST' || req.url !== '/v1/chat/completions') return fail(res, 404)
+      const responses = direct.protocol === 'responses'
+      if (
+        req.method !== 'POST' ||
+        req.url !== (responses ? '/v1/responses' : '/v1/chat/completions')
+      )
+        return fail(res, 404)
       const abort = new AbortController()
       res.once('close', () => abort.abort())
       const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(15 * 60 * 1000)])
@@ -195,9 +203,29 @@ export class ProviderBridge {
       } catch {
         return fail(res, 400)
       }
-      if (!Array.isArray(input.messages)) return fail(res, 400)
+      if (
+        responses
+          ? !Array.isArray(input.input) && typeof input.input !== 'string'
+          : !Array.isArray(input.messages)
+      )
+        return fail(res, 400)
       if (this.directRoutes.get(auth!.slice(7)) !== direct) return fail(res, 403)
       input.model = direct.model
+      const level = direct.effort?.value
+      if (
+        typeof level === 'string' &&
+        direct.effort?.choices?.some((choice) => choice.value === level)
+      ) {
+        if (responses) {
+          const existing =
+            input.reasoning &&
+            typeof input.reasoning === 'object' &&
+            !Array.isArray(input.reasoning)
+              ? input.reasoning
+              : {}
+          input.reasoning = { ...existing, effort: level }
+        } else input.reasoning_effort = level
+      }
       const response = await direct.fetch(direct.url, {
         method: 'POST',
         redirect: 'error',

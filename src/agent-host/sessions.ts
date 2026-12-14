@@ -1,9 +1,10 @@
-import { withNativeModels } from '@shared/agent-providers'
 // Live sessions: the authoritative thread state, prompts, permissions, cancellation, the
 // session lifecycle, sub-sessions, and the session index.
 
 import {
   buildProviderEffortOption,
+  PROVIDER_EFFORT_ID,
+  withNativeModels,
   classifyProviderSwitch,
   decodeProviderModelChoice,
   sameSessionProvider,
@@ -20768,16 +20769,7 @@ export class SessionManager {
           this.attach(live, runtime.connection)
           this.attachedOn(live, setup.harnessVersion, false)
           live.sessionDirty = true
-          this.deps.options?.started(
-            agentId,
-            setup.config,
-            pathKey(live.record.projectPath, this.deps.platform),
-            setup.modelLevels,
-            setup.modelSpeeds,
-          )
-          if (setup.config.length > 0) {
-            void this.deps.agents.noteOptionsObserved?.(agentId, live.record.projectPath)
-          }
+          this.cacheStartedOptions(live, setup.config, setup.modelLevels, setup.modelSpeeds)
           this.update(live, {
             acpSessionId: setup.sessionId,
             config: setup.config,
@@ -21844,16 +21836,7 @@ export class SessionManager {
         attach.providerLaunch?.bridgeLease?.release()
         throw error
       }
-      this.deps.options?.started(
-        record.agentId,
-        config,
-        pathKey(record.projectPath, this.deps.platform),
-        modelLevels,
-        modelSpeeds,
-      )
-      if (config.length > 0) {
-        void this.deps.agents.noteOptionsObserved?.(record.agentId, record.projectPath)
-      }
+      this.cacheStartedOptions(live, config, modelLevels, modelSpeeds)
     } else if (caps.resumeSession) {
       let attach = await this.attachOptions(live.id, record, runtime)
       if (resumeFullAccess) attach = { ...attach, fullAccess: true }
@@ -21902,16 +21885,7 @@ export class SessionManager {
             throw renewErr
           }
           if (takeover) {
-            this.deps.options?.started(
-              record.agentId,
-              config,
-              pathKey(record.projectPath, this.deps.platform),
-              modelLevels,
-              modelSpeeds,
-            )
-            if (config.length > 0) {
-              void this.deps.agents.noteOptionsObserved?.(record.agentId, record.projectPath)
-            }
+            this.cacheStartedOptions(live, config, modelLevels, modelSpeeds)
           }
         } else if (error instanceof AgentRequestError && unknownSession(error)) {
           const checked = this.otherConfig(live, error)
@@ -22302,7 +22276,8 @@ export class SessionManager {
     live.refreshedModels.clear()
     this.update(live, { config })
     if (live.saved) this.persist(live)
-    this.deps.options?.opened(agentId, config, modelLevels, modelSpeeds)
+    if (!live.record.provider && live.record.origin !== 'subagent')
+      this.deps.options?.opened(agentId, config, modelLevels, modelSpeeds)
   }
 
   /** Attaches a closed session for something only its agent can do, such as a setting or a fork. */
@@ -23277,20 +23252,13 @@ export class SessionManager {
       const curConfig = live.thread.session.config
       const prevEffort = curConfig.find((o) => o.category === 'thought_level')
       const prevEffortVal = typeof prevEffort?.value === 'string' ? prevEffort.value : null
-      const cachedKnownLevel =
-        modelMeta?.reasoning !== false && !modelMeta?.reasoningLevels?.length
-          ? this.deps.options?.get(live.record.agentId)?.levels?.[provider.model]
-          : undefined
-      const nextEffort =
-        cachedKnownLevel && cachedKnownLevel.type === 'select' && cachedKnownLevel.choices?.length
-          ? {
-              ...cachedKnownLevel,
-              value:
-                (prevEffortVal && cachedKnownLevel.choices.some((c) => c.value === prevEffortVal)
-                  ? prevEffortVal
-                  : cachedKnownLevel.value) ?? cachedKnownLevel.choices[0]!.value,
-            }
-          : buildProviderEffortOption(harnessOf(live.record.agentId), modelMeta, prevEffortVal)
+      const harness = harnessOf(live.record.agentId)
+      const nextEffort = buildProviderEffortOption(
+        harness,
+        modelMeta ?? { id: provider.model },
+        prevPid === nextPid ? prevEffortVal : null,
+        provider.protocol,
+      )
       if (nextEffort) {
         const idx = curConfig.findIndex((o) => o.category === 'thought_level')
         if (idx >= 0) {
@@ -23300,7 +23268,7 @@ export class SessionManager {
           const insertAt = modelIdx >= 0 ? modelIdx + 1 : curConfig.length
           nextConfig = [...curConfig.slice(0, insertAt), nextEffort, ...curConfig.slice(insertAt)]
         }
-      } else if (modelMeta?.reasoning === false && prevEffort) {
+      } else if (prevEffort) {
         nextConfig = curConfig.filter((o) => o.category !== 'thought_level')
       }
     }
@@ -33725,6 +33693,32 @@ export class SessionManager {
       const status = live.thread.session.status
       if (live.opening || live.rewinding) {
         throw busyError(status)
+      }
+      // A saved conversation from an older host has no managed effort option yet.
+      // Validate against its own provider and restore the selection at the next attach.
+      const provider = live.record.provider
+      if (optionId === PROVIDER_EFFORT_ID && provider && !live.connection) {
+        if (live.turn || (status !== 'ready' && status !== 'closed')) throw busyError(status)
+        const library = await this.deps.agentProviders?.getProvider(provider.providerId)
+        if (live.closing || this.live.get(sessionId) !== live) return
+        if (!live.connection && live.record.provider === provider && library) {
+          const next = buildProviderEffortOption(
+            harnessOf(live.record.agentId),
+            library.models.find((m) => m.id === provider.model) ?? { id: provider.model },
+            null,
+            provider.protocol,
+          )
+          if (!next || next.id !== optionId || !isValueOf(next, value)) {
+            throw invalidParams(t('session.noConfigOption', { option: optionId }))
+          }
+          const config = live.thread.session.config.filter((o) => o.category !== 'thought_level')
+          this.update(live, { config: [...config, { ...next, value }] })
+          if (live.saved) {
+            this.persist(live)
+            await this.flushed(live)
+          }
+          return
+        }
       }
       const option = live.thread.session.config.find((o) => o.id === optionId)
       if (!option) throw invalidParams(t('session.noConfigOption', { option: optionId }))

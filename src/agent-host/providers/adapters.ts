@@ -32,7 +32,7 @@ import {
   type ProviderModel,
   type ProviderProtocol,
 } from '@shared/providers'
-import type { AgentId, HarnessId } from '@shared/thread'
+import type { AgentId, ConfigOption, HarnessId } from '@shared/thread'
 import { hasCustomClaudeBaseUrl, mergeClaudeSettings } from '../claude/reports'
 import {
   CODEX_CLI_ORIGINATOR,
@@ -144,6 +144,8 @@ export interface SessionBridgeLease {
 /** 启动或打开 Tutti 托管会话时应用到智能体适配器的覆盖配置。 */
 export interface SessionProviderLaunchSpec {
   acpModel?: string
+  /** Owned by this launch only. The loopback route reads it when the next request starts. */
+  providerEffort?: ConfigOption
   /** 合并到智能体进程环境的变量。 */
   env: Record<string, string>
   /** 启动独立会话服务商进程时追加的命令行参数（如 Gemini CLI 的 `--model`）。 */
@@ -334,7 +336,16 @@ export function buildOpenCodeProviderEntry(params: {
         : m.contextWindow
           ? { context: m.contextWindow }
           : undefined
+    const levels = params.protocol === 'anthropic' ? [] : providerModelEffortLevels('opencode', m)
     modelsRecord[m.id] = {
+      ...(levels.length
+        ? {
+            reasoning: true,
+            variants: Object.fromEntries(
+              levels.map((level) => [level, { reasoningEffort: level }]),
+            ),
+          }
+        : {}),
       name: m.name ?? m.id,
       ...(limit ? { limit } : {}),
     }
@@ -523,7 +534,7 @@ export function buildSessionProviderLaunch(
         return {
           id: m.id,
           name: m.name ?? m.id,
-          reasoning: m.reasoning === true,
+          reasoning: m.reasoning === true || providerModelEffortLevels('pi', m).length > 0,
           input: ['text', 'image'] as ('text' | 'image')[],
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
           contextWindow: ctx,

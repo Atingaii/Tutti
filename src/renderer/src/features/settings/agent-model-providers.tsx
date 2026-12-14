@@ -1,8 +1,3 @@
-// Agent detail page › Model providers & Model menu override:
-// Every library provider is one compact row with a switch; clicking expands Advanced in place
-// (no Main model, no New session default). Includes Converted tag & toggle, inline status fixes,
-// empty inline 6-preset catalog, and per-agent Model menu count override.
-
 import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import {
   Add01Icon,
@@ -47,8 +42,10 @@ import {
   DropdownMenuTrigger,
 } from '@renderer/components/ui/dropdown-menu'
 import { toast } from '@renderer/components/ui/toast'
+import { isWorkspace } from '@renderer/lib/platform'
 import { errorMessage } from '@renderer/lib/host'
 import {
+  loadHostModelProviders,
   refreshHostProviderModels,
   reloadAgentProviderConfig,
   reloadHostProvidersList,
@@ -80,6 +77,12 @@ import {
   SyncModelsDialog,
   UpdateKeyDialog,
 } from './providers/provider-detail-dialogs'
+import {
+  WorkspaceProviderDefault,
+  WorkspaceProviderPicker,
+  type ProviderDrafts,
+} from './providers/workspace-agent-providers'
+import { EmptyCard, GroupLabel, Thing, PendingCard } from './rows'
 import { ProviderStatusDot } from './providers/providers-rows'
 import {
   DIALOG_FIELD,
@@ -135,7 +138,8 @@ function selectableModelsFor(provider: ModelProvider, currentModel?: string | nu
 export function AgentModelProvidersSection({ status }: { status: AgentStatus }) {
   const { t } = useTranslation('settings')
   const { hostId, request } = useHostScope()
-  const { providers, config } = useAgentProviderConfig(hostId, status.id)
+  const { providers, config, loaded, loading } = useAgentProviderConfig(hostId, status.id)
+  const [picker, setPicker] = useState<ProviderDrafts | null>(null)
   const libraryState = useHostProviders(hostId)
   const providerActions = useProvidersActions()
 
@@ -385,6 +389,7 @@ export function AgentModelProvidersSection({ status }: { status: AgentStatus }) 
     () =>
       supported &&
       providers.some((p) => {
+        if (isWorkspace && !bindingById.has(p.id)) return false
         const route = resolveProviderRoute(status.harnessId, p, bindingById.get(p.id) ?? null)
         return (
           route.kind === 'convert' ||
@@ -409,26 +414,48 @@ export function AgentModelProvidersSection({ status }: { status: AgentStatus }) 
     )
   }
 
+  const visibleProviders = isWorkspace ? providers.filter((p) => bindingById.has(p.id)) : providers
   const showFastModel = status.harnessId === 'claude-code'
   const terminalWrite = supportsTerminalProviderConfig(status.harnessId)
 
   return (
     <>
-      <section className="kmp-sec" aria-label={t('agents.modelProviders.title')}>
-        <div className="kmp-sec__h">
-          <h2>
-            {t('agents.modelProviders.title')}
-            <small>{t('agents.modelProviders.sectionSubtitle', { agent: status.name })}</small>
-          </h2>
-          <SetButton
-            variant="ghost"
-            size="sm"
-            icon={<Icon icon={Add01Icon} size={14} />}
-            onClick={() => openAdd({ kind: 'pick' })}
-          >
-            {t('providers.list.addShort')}
-          </SetButton>
-        </div>
+      <section
+        className={isWorkspace ? 'k-group' : 'kmp-sec'}
+        aria-label={t('agents.modelProviders.title')}
+      >
+        {isWorkspace ? (
+          <GroupLabel
+            group={{
+              id: 'model-providers',
+              label: t('agents.modelProviders.title'),
+              actions: (
+                <SetButton
+                  disabled={!loaded}
+                  icon={<Icon icon={Add01Icon} size={14} />}
+                  onClick={() => setPicker(new Map())}
+                >
+                  {t('agents.modelProviders.pickButton')}
+                </SetButton>
+              ),
+            }}
+          />
+        ) : (
+          <div className="kmp-sec__h">
+            <h2>
+              {t('agents.modelProviders.title')}
+              <small>{t('agents.modelProviders.sectionSubtitle', { agent: status.name })}</small>
+            </h2>
+            <SetButton
+              variant="ghost"
+              size="sm"
+              icon={<Icon icon={Add01Icon} size={14} />}
+              onClick={() => openAdd({ kind: 'pick' })}
+            >
+              {t('providers.list.addShort')}
+            </SetButton>
+          </div>
+        )}
 
         <ControlError error={error} wrap />
 
@@ -449,7 +476,36 @@ export function AgentModelProvidersSection({ status }: { status: AgentStatus }) 
           </div>
         )}
 
-        {providers.length === 0 ? (
+        {isWorkspace && !loaded ? (
+          loading ? (
+            <PendingCard label={t('agents.modelProviders.title')} />
+          ) : (
+            <EmptyCard
+              title={t('hostPicker.failed')}
+              action={
+                <SetButton onClick={() => void loadHostModelProviders(hostId)}>
+                  {t('hostPicker.retry')}
+                </SetButton>
+              }
+            />
+          )
+        ) : isWorkspace && !visibleProviders.length ? (
+          <EmptyCard
+            title={t('agents.modelProviders.emptyTitle')}
+            hint={t(
+              providers.length
+                ? 'agents.modelProviders.emptyHintPick'
+                : 'agents.modelProviders.emptyHintLibrary',
+            )}
+            action={
+              !providers.length ? (
+                <SetButton onClick={() => openAdd()}>
+                  {t('agents.modelProviders.addNewProvider')}
+                </SetButton>
+              ) : undefined
+            }
+          />
+        ) : providers.length === 0 ? (
           <div className="kmp-card kmp-agent-empty">
             <p>{t('agents.modelProviders.emptyCatalogLead')}</p>
             <div className="kmp-cat-grid">
@@ -488,8 +544,8 @@ export function AgentModelProvidersSection({ status }: { status: AgentStatus }) 
           </div>
         ) : (
           <>
-            <div className="kmp-card">
-              {providers.map((provider) => {
+            <div className={isWorkspace ? 'ui-sg-card' : 'kmp-card'}>
+              {visibleProviders.map((provider) => {
                 const binding = bindingById.get(provider.id) ?? null
                 const route = resolveProviderRoute(status.harnessId, provider, binding)
                 const convertEnabled = isProviderConversionEnabled(binding)
@@ -547,131 +603,165 @@ export function AgentModelProvidersSection({ status }: { status: AgentStatus }) 
                 return (
                   <div
                     key={provider.id}
-                    className="kmp-arow"
+                    className={isWorkspace ? 'k-row' : 'kmp-arow'}
                     data-open={isOpen ? '' : undefined}
                     data-unavail={isUnavailable ? '' : undefined}
                   >
-                    <div
-                      className="kmp-arow__main"
-                      role="button"
-                      tabIndex={0}
-                      aria-expanded={isOpen}
-                      onClick={() =>
-                        setExpandedId((cur) => (cur === provider.id ? null : provider.id))
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault()
+                    {isWorkspace ? (
+                      <div className="ui-sg-row">
+                        <Thing
+                          mark={
+                            <ProviderMark
+                              name={provider.name}
+                              icon={provider.icon}
+                              presetId={provider.presetId}
+                              local={provider.isLocal}
+                              size={24}
+                            />
+                          }
+                          name={provider.name}
+                        >
+                          <small>{binding?.mainModel || modelsSummary}</small>
+                        </Thing>
+                        <span className="ui-sg-control">
+                          {isUnavailable || isAuthBad || isDown || isErr ? (
+                            <ProviderStatusDot provider={provider} />
+                          ) : (
+                            balance && <span className="k-num">{balance}</span>
+                          )}
+                          <SetButton
+                            aria-expanded={isOpen}
+                            onClick={() => setExpandedId(isOpen ? null : provider.id)}
+                          >
+                            {t('agents.modelProviders.configure')}
+                          </SetButton>
+                        </span>
+                      </div>
+                    ) : (
+                      <div
+                        className="kmp-arow__main"
+                        role="button"
+                        tabIndex={0}
+                        aria-expanded={isOpen}
+                        onClick={() =>
                           setExpandedId((cur) => (cur === provider.id ? null : provider.id))
                         }
-                      }}
-                    >
-                      <span className="kmp-arow__chev" aria-hidden="true">
-                        <Icon icon={isOpen ? ArrowDown01Icon : ArrowRight01Icon} size={13} />
-                      </span>
-                      <ProviderMark
-                        id={provider.icon || provider.presetId || provider.id}
-                        name={provider.name}
-                        isLocal={provider.isLocal}
-                        size={20}
-                        boxSize={20}
-                      />
-                      <b>{provider.name}</b>
-                      {needsConvert && (
-                        <span className="kmp-via">
-                          <Icon icon={Exchange01Icon} size={11} />
-                          {t('agents.modelProviders.convertedBadge')}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            setExpandedId((cur) => (cur === provider.id ? null : provider.id))
+                          }
+                        }}
+                      >
+                        <span className="kmp-arow__chev" aria-hidden="true">
+                          <Icon icon={isOpen ? ArrowDown01Icon : ArrowRight01Icon} size={13} />
                         </span>
-                      )}
-                      <span className="kmp-arow__models" title={modelsSummary}>
-                        {modelsSummary}
-                      </span>
-                      <span className="kmp-arow__end" onClick={(e) => e.stopPropagation()}>
-                        {isAuthBad ? (
-                          <>
-                            <ProviderStatusDot provider={provider} />
-                            <button
-                              type="button"
-                              className="kmp-link kmp-arow__fix"
-                              onClick={() => setKeyTarget(provider)}
-                            >
-                              {t('providers.list.actionChangeKey')}
-                            </button>
-                          </>
-                        ) : isDown || isErr ? (
-                          <>
-                            <ProviderStatusDot provider={provider} />
-                            <button
-                              type="button"
-                              className="kmp-link kmp-arow__fix"
-                              disabled={retryingId === provider.id}
-                              onClick={() => handleRetryProvider(provider)}
-                            >
-                              {t('providers.list.actionRetry')}
-                            </button>
-                          </>
-                        ) : balance ? (
-                          <span className="kmp-num kmp-muted">{balance}</span>
-                        ) : null}
-                        <DropdownMenu>
-                          <DropdownMenuTrigger
-                            render={
+                        <ProviderMark
+                          id={provider.icon || provider.presetId || provider.id}
+                          name={provider.name}
+                          isLocal={provider.isLocal}
+                          size={20}
+                          boxSize={20}
+                        />
+                        <b>{provider.name}</b>
+                        {needsConvert && (
+                          <span className="kmp-via">
+                            <Icon icon={Exchange01Icon} size={11} />
+                            {t('agents.modelProviders.convertedBadge')}
+                          </span>
+                        )}
+                        <span className="kmp-arow__models" title={modelsSummary}>
+                          {modelsSummary}
+                        </span>
+                        <span className="kmp-arow__end" onClick={(e) => e.stopPropagation()}>
+                          {isAuthBad ? (
+                            <>
+                              <ProviderStatusDot provider={provider} />
                               <button
                                 type="button"
-                                className="ui-buttonc kmp-arow__more"
-                                data-variant="ghost"
-                                data-size="sm"
-                                data-icon-only="true"
-                                aria-label={t('providers.detail.moreActions')}
+                                className="kmp-link kmp-arow__fix"
+                                onClick={() => setKeyTarget(provider)}
                               >
-                                <span className="ui-buttonc__icon" aria-hidden="true">
-                                  <Icon icon={MoreHorizontalIcon} size={15} />
-                                </span>
+                                {t('providers.list.actionChangeKey')}
                               </button>
-                            }
+                            </>
+                          ) : isDown || isErr ? (
+                            <>
+                              <ProviderStatusDot provider={provider} />
+                              <button
+                                type="button"
+                                className="kmp-link kmp-arow__fix"
+                                disabled={retryingId === provider.id}
+                                onClick={() => handleRetryProvider(provider)}
+                              >
+                                {t('providers.list.actionRetry')}
+                              </button>
+                            </>
+                          ) : balance ? (
+                            <span className="kmp-num kmp-muted">{balance}</span>
+                          ) : null}
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <button
+                                  type="button"
+                                  className="ui-buttonc kmp-arow__more"
+                                  data-variant="ghost"
+                                  data-size="sm"
+                                  data-icon-only="true"
+                                  aria-label={t('providers.detail.moreActions')}
+                                >
+                                  <span className="ui-buttonc__icon" aria-hidden="true">
+                                    <Icon icon={MoreHorizontalIcon} size={15} />
+                                  </span>
+                                </button>
+                              }
+                            />
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem
+                                onClick={() => setModelDialogTarget({ provider, model: null })}
+                              >
+                                {t('providers.detail.models.addId')}
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => openSyncFor(provider)}>
+                                {t('providers.detail.models.sync')}
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem onClick={() => setEndpointsTarget(provider)}>
+                                {t('agents.modelProviders.editConnection')}
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => setKeyTarget(provider)}>
+                                {t(
+                                  provider.key.set
+                                    ? 'agents.modelProviders.replaceApiKey'
+                                    : 'agents.modelProviders.setApiKey',
+                                )}
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  openHostSettingsItem(hostId, 'providers', provider.id)
+                                }
+                              >
+                                {t('agents.modelProviders.openDetail')}
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                variant="destructive"
+                                onClick={() => setRemoveTarget(provider)}
+                              >
+                                {t('providers.detail.remove.button')}
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                          <SettingSwitch
+                            label={provider.name}
+                            checked={isEnabled}
+                            disabled={busyId === provider.id || isUnavailable}
+                            onChange={(next) => void toggleProvider(provider, next)}
                           />
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem
-                              onClick={() => setModelDialogTarget({ provider, model: null })}
-                            >
-                              {t('providers.detail.models.addId')}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => openSyncFor(provider)}>
-                              {t('providers.detail.models.sync')}
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem onClick={() => setEndpointsTarget(provider)}>
-                              {t('agents.modelProviders.editConnection')}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => setKeyTarget(provider)}>
-                              {t(
-                                provider.key.set
-                                  ? 'agents.modelProviders.replaceApiKey'
-                                  : 'agents.modelProviders.setApiKey',
-                              )}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => openHostSettingsItem(hostId, 'providers', provider.id)}
-                            >
-                              {t('agents.modelProviders.openDetail')}
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              variant="destructive"
-                              onClick={() => setRemoveTarget(provider)}
-                            >
-                              {t('providers.detail.remove.button')}
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                        <SettingSwitch
-                          label={provider.name}
-                          checked={isEnabled}
-                          disabled={busyId === provider.id || isUnavailable}
-                          onChange={(next) => void toggleProvider(provider, next)}
-                        />
-                      </span>
-                    </div>
+                        </span>
+                      </div>
+                    )}
 
                     {isEnabled && route.kind === 'convert' && (
                       <ProtocolBridgeRowStatus hostId={hostId} />
@@ -872,6 +962,13 @@ export function AgentModelProvidersSection({ status }: { status: AgentStatus }) 
                   </div>
                 )
               })}
+              {isWorkspace && (
+                <WorkspaceProviderDefault
+                  status={status}
+                  config={config}
+                  providers={visibleProviders}
+                />
+              )}
             </div>
 
             {anyNeedsConversion && (
@@ -887,6 +984,19 @@ export function AgentModelProvidersSection({ status }: { status: AgentStatus }) 
         )}
       </section>
 
+      {picker && !addState.open && (
+        <WorkspaceProviderPicker
+          status={status}
+          providers={providers}
+          config={config}
+          initial={picker}
+          onClose={() => setPicker(null)}
+          onAdd={(drafts) => {
+            setPicker(drafts)
+            openAdd()
+          }}
+        />
+      )}
       <AddProviderDialog
         open={addState.open}
         start={addState.start}
@@ -898,26 +1008,32 @@ export function AgentModelProvidersSection({ status }: { status: AgentStatus }) 
         onCreate={async (input) => {
           const added = await providerActions.createProvider(input)
           await reloadHostProvidersList(hostId)
-          try {
-            const selections = [
-              ...config.bindings.map((b) => ({
-                providerId: b.providerId,
-                ...(b.mainModel ? { mainModel: b.mainModel } : {}),
-                fastModel: b.fastModel ?? null,
-                subagentModel: b.subagentModel ?? null,
-                contextWindow: b.contextWindow ?? null,
-                ...(b.convert !== undefined ? { convert: b.convert } : {}),
-              })),
-              { providerId: added.id },
-            ]
-            const nextCfg = await request('agentProviders.setSelected', {
-              agentId: status.id,
-              selections,
-            })
-            setAgentProviderConfig(hostId, status.id, nextCfg)
-            ensureBridgeFor(added, nextCfg)
-          } catch {
-            await reloadAgentProviderConfig(hostId, status.id)
+          if (picker) {
+            if (resolveProviderRoute(status.harnessId, added).kind !== 'unavailable') {
+              setPicker(new Map(picker).set(added.id, ''))
+            }
+          } else {
+            try {
+              const selections = [
+                ...config.bindings.map((b) => ({
+                  providerId: b.providerId,
+                  ...(b.mainModel ? { mainModel: b.mainModel } : {}),
+                  fastModel: b.fastModel ?? null,
+                  subagentModel: b.subagentModel ?? null,
+                  contextWindow: b.contextWindow ?? null,
+                  ...(b.convert !== undefined ? { convert: b.convert } : {}),
+                })),
+                { providerId: added.id },
+              ]
+              const nextCfg = await request('agentProviders.setSelected', {
+                agentId: status.id,
+                selections,
+              })
+              setAgentProviderConfig(hostId, status.id, nextCfg)
+              ensureBridgeFor(added, nextCfg)
+            } catch {
+              await reloadAgentProviderConfig(hostId, status.id)
+            }
           }
           toast(t('providers.toast.providerAdded'))
           void providerActions

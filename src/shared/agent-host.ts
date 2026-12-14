@@ -842,6 +842,8 @@ export type AgentProtocol =
 export interface AgentStatus {
   /** Host supports isolated ACP model provider launches for this harness. */
   customAcpProvider?: boolean
+  /** This host can apply a custom model's reasoning level on the actual inference request. */
+  customProviderEffort?: boolean
   id: AgentId
   name: string // the agent's: the harness's own for its default agent
   harnessId: HarnessId

@@ -1,5 +1,5 @@
 import { accountCategory, personal, type Category } from './account-categories'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Skeleton } from '@renderer/components/ui/skeleton'
 import { isWorkspace } from '@renderer/lib/platform'
@@ -45,8 +45,19 @@ function MachineBody({ section }: { section: SectionDef }) {
     </>
   )
 }
-function Providers() {
-  return <MachineBody section={useProvidersSection()} />
+function Providers({ heading }: { heading?: ReactNode }) {
+  const section = useProvidersSection()
+  return (
+    <>
+      {heading && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {heading}
+          {section.addButton}
+        </div>
+      )}
+      <MachineBody section={section} />
+    </>
+  )
 }
 function Servers() {
   return <MachineBody section={useSshServersSection()} />
@@ -76,24 +87,29 @@ const sections = {
   usage: Usage,
 }
 
-function MachineSettings({ category }: { category: Category }) {
+function MachineSettings({ category, heading }: { category: Category; heading?: ReactNode }) {
   const { t } = useTranslation('settings')
   const scope = useHostScope()
   const loaded = scope.useSettingsStore((s) => s.loaded)
   const failed = scope.useSettingsStore((s) => s.readFailed)
   if ((!loaded || failed) && scope.hostId !== null)
-    return failed ? (
-      <div className="flex items-center justify-between">
-        {t('hostPicker.failed')}
-        <SetButton onClick={() => hostScopeOpened(scope.hostId!)}>
-          {t('hostPicker.retry')}
-        </SetButton>
-      </div>
-    ) : (
-      <Skeleton className="h-12" />
+    return (
+      <>
+        {heading}
+        {failed ? (
+          <div className="flex items-center justify-between">
+            {t('hostPicker.failed')}
+            <SetButton onClick={() => hostScopeOpened(scope.hostId!)}>
+              {t('hostPicker.retry')}
+            </SetButton>
+          </div>
+        ) : (
+          <Skeleton className="h-12" />
+        )}
+      </>
     )
   const Section = sections[category]
-  return <Section />
+  return <Section heading={heading} />
 }
 
 export function AccountSections({ page, category }: { page: SectionDef; category: Category }) {
@@ -141,6 +157,15 @@ export function AccountSections({ page, category }: { page: SectionDef; category
         </div>
       )}
       {shown.map(({ id, name, online }) => {
+        const providerHeader = isWorkspace && category === 'providers' && online
+        const heading = !pickUsage && (
+          <h3 className="flex min-w-0 items-center gap-2 text-base font-semibold">
+            <span className="truncate">{name || self}</span>
+            <span className="shrink-0 text-xs font-normal text-muted-foreground">
+              {online ? t('accountScope.online') : t('hostPicker.offline')}
+            </span>
+          </h3>
+        )
         // Item pages live outside the list. Pin their origin before a nested action navigates.
         const select = () => {
           if (useSettingsHostStore.getState().hostId !== id)
@@ -153,17 +178,11 @@ export function AccountSections({ page, category }: { page: SectionDef; category
             onClickCapture={select}
             onFocusCapture={select}
           >
-            {!pickUsage && (
-              <h3 className="flex min-w-0 items-center gap-2 text-base font-semibold">
-                <span className="truncate">{name || self}</span>
-                <span className="shrink-0 text-xs font-normal text-muted-foreground">
-                  {online ? t('accountScope.online') : t('hostPicker.offline')}
-                </span>
-              </h3>
-            )}
+            {!providerHeader && heading}
             {online && (
               <HostScopeContext.Provider value={id === null ? LOCAL_SCOPE : hostScope(id)}>
                 <AgentMarkHost.Provider value={id}>
+                  {providerHeader && <MachineSettings category="providers" heading={heading} />}
                   {(isWorkspace || id !== null) &&
                     connected
                       .filter((other) => other.id !== id && other.online)
@@ -174,7 +193,7 @@ export function AccountSections({ page, category }: { page: SectionDef; category
                           <ServerTemplates key={other.id ?? ''} source={other} />
                         ) : null,
                       )}
-                  <MachineSettings category={category} />
+                  {!providerHeader && <MachineSettings category={category} />}
                 </AgentMarkHost.Provider>
               </HostScopeContext.Provider>
             )}

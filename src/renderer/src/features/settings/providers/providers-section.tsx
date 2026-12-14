@@ -1,13 +1,11 @@
-// Settings › Model providers section: compact header, discovered config strip,
-// compact 4-column table (no "Used in"), and flat inline catalog empty state.
-
-import { useCallback, useEffect, useState } from 'react'
-import { Add01Icon, PlugSocketIcon } from '@hugeicons/core-free-icons'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Add01Icon, CloudServerIcon, PlugSocketIcon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import type { DiscoveredConfigProvider, ModelProvider } from '@shared/providers'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { toast } from '@renderer/components/ui/toast'
 import { useHostContext } from '@renderer/lib/host-features'
+import { isWorkspace } from '@renderer/lib/platform'
 import { agentName } from '@renderer/stores/agents'
 import { reloadAgentProviderConfig } from '@renderer/stores/agent-providers'
 import { useHostScope } from '@renderer/stores/host-scope'
@@ -22,15 +20,20 @@ import { openProviderSettings, useViewStore } from '@renderer/stores/view'
 import { ImportConfigProviderDialog } from '../agent-model-providers'
 import { ControlError, SetButton } from '../controls'
 import type { GroupDef, RowDef, SectionDef } from '../model'
-import { PendingCard } from '../rows'
+import { EmptyCard, PendingCard } from '../rows'
 import { AddProviderDialog, type AddProviderStart } from './add-provider-dialog'
 import { hostOfEndpoints } from './helpers'
 import { UpdateKeyDialog } from './provider-detail-dialogs'
 import { ProviderDetailPage } from './provider-detail-page'
-import { DiscoveredStrip, EmptyProvidersCatalog, ProviderListTable } from './providers-rows'
+import {
+  DiscoveredStrip,
+  EmptyProvidersCatalog,
+  ProviderListTable,
+  WorkspaceProviderList,
+} from './providers-rows'
 import './providers.css'
 
-export function useProvidersSection(): SectionDef {
+export function useProvidersSection(): SectionDef & { addButton: ReactNode } {
   const { t } = useTranslation('settings')
   const onHost = useHostContext()
   const { hostId, request } = useHostScope()
@@ -94,18 +97,20 @@ export function useProvidersSection(): SectionDef {
       .finally(() => setRetryingId((cur) => (cur === provider.id ? null : cur)))
   }
 
+  const addButton = (
+    <SetButton
+      variant={isWorkspace ? 'primary' : 'secondary'}
+      icon={<Icon icon={Add01Icon} size={14} />}
+      onClick={() => openAdd()}
+    >
+      {t(isWorkspace ? 'providers.list.addProvider' : 'providers.list.addShort')}
+    </SetButton>
+  )
   const hero = (
     <header className="kmp-head">
       <div className="kmp-head__row">
         <h1 className="ui-as-page-title">{t('sections.providers')}</h1>
-        <span className="kmp-head__end">
-          <SetButton
-            icon={<Icon icon={Add01Icon} size={14} />}
-            onClick={() => openAdd({ kind: 'pick' })}
-          >
-            {t('providers.list.addShort')}
-          </SetButton>
-        </span>
+        <span className="kmp-head__end">{addButton}</span>
       </div>
       <p className="kmp-head__sub">{t('pages.providers', onHost)}</p>
     </header>
@@ -115,7 +120,7 @@ export function useProvidersSection(): SectionDef {
     id: 'providers',
     title: t('sections.providers'),
     description: t('pages.providers', onHost),
-    icon: PlugSocketIcon,
+    icon: isWorkspace ? CloudServerIcon : PlugSocketIcon,
     hero,
     itemPage: (item: string) => <ProviderDetailPage providerId={item} />,
   }
@@ -188,6 +193,7 @@ export function useProvidersSection(): SectionDef {
   if (!state.loaded && state.loading) {
     return {
       ...base,
+      addButton,
       rows: [
         { id: 'providers-list', setting: 'providers.list', searchOnly: true, render: () => null },
       ],
@@ -200,6 +206,7 @@ export function useProvidersSection(): SectionDef {
     }
   }
 
+  const ProviderList = isWorkspace ? WorkspaceProviderList : ProviderListTable
   const plainGroup: GroupDef = {
     id: 'providers-main',
     label: t('sections.providers'),
@@ -217,12 +224,22 @@ export function useProvidersSection(): SectionDef {
         <div className="kmp-page">
           <DiscoveredStrip entries={discovered} onImport={setImporting} />
           {state.providers.length > 0 ? (
-            <ProviderListTable
+            <ProviderList
               providers={state.providers}
               retryingId={retryingId}
               onOpen={(id) => openProviderSettings(id)}
               onRetry={handleRetry}
               onChangeKey={setKeyTarget}
+            />
+          ) : isWorkspace ? (
+            <EmptyCard
+              title={t('providers.empty.title')}
+              hint={t('providers.empty.description')}
+              action={
+                <SetButton onClick={() => openAdd({ kind: 'custom' })}>
+                  {t('providers.catalog.customAddress')}
+                </SetButton>
+              }
             />
           ) : (
             <EmptyProvidersCatalog
@@ -248,6 +265,7 @@ export function useProvidersSection(): SectionDef {
 
   return {
     ...base,
+    addButton,
     rows,
     footer: (
       <>

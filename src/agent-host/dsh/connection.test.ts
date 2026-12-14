@@ -577,9 +577,7 @@ describe('dsh static model provider temporary --patch', () => {
     expect(opened.config.some((o) => o.category === 'thought_level')).toBe(false)
 
     const turn = connection.prompt(opened.sessionId, [{ type: 'text', text: 'hello' }])
-    await new Promise((resolve) => setTimeout(resolve, 25))
-
-    expect(capturedArgs).toContain('--profile')
+    await expect.poll(() => capturedArgs).toContain('--profile')
     expect(capturedArgs).toContain('sdk')
     expect(patchFileDuringRun).toBeTruthy()
     expect(patchFileDuringRun).not.toBe(homePatchPath)
@@ -619,6 +617,64 @@ describe('dsh static model provider temporary --patch', () => {
     expect(await readFile(credsPath, 'utf8')).toBe(originalCreds)
     expect(accounts).toHaveLength(0)
 
+    connection.close()
+  })
+
+  it('changes only the managed provider effort without sending a native command', async () => {
+    const connection = new DshConnection({
+      def: DEEPSEEK,
+      spec: {
+        command: 'dsh',
+        args: [],
+        env: {},
+        shell: false,
+        display: { command: 'dsh', args: [], env: {} },
+      },
+      env: { DSH_HOME: '/nonexistent-dsh-home' },
+      spawn: () => {
+        throw new Error('unexpected launch')
+      },
+      hooks: {
+        log: () => {},
+        traffic: () => {},
+        ignored: () => {},
+        account: () => {},
+      },
+    })
+
+    const providerEffort = {
+      id: 'tutti_provider_effort',
+      name: 'Effort',
+      type: 'select' as const,
+      category: 'thought_level' as const,
+      value: 'medium',
+      choices: ['medium', 'high'].map((value) => ({ name: value, value })),
+    }
+    const opened = await connection.newSession('/repo', {
+      providerLaunch: {
+        env: {},
+        providerEffort,
+        dshProvider: {
+          providerKey: 'kettu_custom',
+          displayName: 'Custom',
+          api: 'openai-completions',
+          baseUrl: 'https://proxy.example.com/v1',
+          model: 'gpt-6.1-sol',
+          authKind: 'bearer',
+          apiKey: 'sk-secret',
+          models: [{ id: 'gpt-6.1-sol', name: 'GPT', input: ['text', 'image'] }],
+        },
+      },
+    })
+
+    expect(opened.config).toContainEqual(providerEffort)
+    const updated = await connection.setConfigOption(opened.sessionId, providerEffort.id, 'high')
+    expect(providerEffort.value).toBe('high')
+    expect(updated).toContainEqual(providerEffort)
+    expect(opened.config.find((o) => o.id === providerEffort.id)?.value).toBe('medium')
+    await expect(
+      connection.setConfigOption(opened.sessionId, providerEffort.id, 'ultra'),
+    ).rejects.toThrow()
     connection.close()
   })
 

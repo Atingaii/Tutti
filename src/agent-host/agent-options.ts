@@ -5,6 +5,7 @@
 
 import path from 'node:path'
 import { MAX_PINNED_MODELS, MAX_RECENT_MODELS, type AgentOptions } from '@shared/agent-host'
+import { isManagedProviderChoice, PROVIDER_EFFORT_ID } from '@shared/agent-providers'
 import { harnessOf, isStartMode } from '@shared/agents'
 import { carriedLevel } from '@shared/effort'
 import { modeOptionIdFor } from '@shared/permission-modes'
@@ -357,6 +358,45 @@ function repairClaudeAliases(
   return true
 }
 
+// A previous release could cache the private launch profile on resume. Prune only
+// generated ids, leaving the user's own accounts and encoded provider favorites intact.
+function repairProviderOptions(entry: AgentOptions) {
+  const stale = new Set<string>()
+  const harness = harnessOf(entry.agentId)
+  const clean = entry.config.filter((o) => o.id !== PROVIDER_EFFORT_ID)
+  let changed = clean.length !== entry.config.length
+  for (const model of clean) {
+    if (model.category !== 'model' || !model.choices) continue
+    const kept = model.choices.filter((c) => {
+      if (!isManagedProviderChoice(c, harness)) return true
+      stale.add(c.value)
+      return false
+    })
+    if (kept.length === model.choices.length) continue
+    changed = true
+    model.choices = kept
+    if (typeof model.value === 'string' && stale.has(model.value))
+      model.value = kept[0]?.value ?? ''
+    for (const values of [entry.remembered, ...Object.values(entry.defaults ?? {})]) {
+      const value = values[model.id]
+      if (typeof value === 'string' && stale.has(value)) delete values[model.id]
+    }
+  }
+  if (!changed) return false
+  entry.config = clean.filter((o) => o.category !== 'model' || o.choices?.length !== 0)
+  for (const key of stale) {
+    delete entry.levels[key]
+    if (entry.speeds) delete entry.speeds[key]
+  }
+  const keep = (value: string) => !stale.has(value) || value.startsWith('kettu-provider:')
+  if (entry.recent) entry.recent = entry.recent.filter(keep)
+  if (entry.pinned) entry.pinned = entry.pinned.filter(keep)
+  if (entry.noLevels) entry.noLevels = entry.noLevels.filter(keep)
+  if (entry.noSpeeds) entry.noSpeeds = entry.noSpeeds.filter(keep)
+  entry.provisional = true
+  return true
+}
+
 export class AgentOptionsStore {
   private readonly byAgent = new Map<AgentId, AgentOptions>()
   private readonly fingerprints = new Map<AgentId, string>()
@@ -373,7 +413,8 @@ export class AgentOptionsStore {
     const file = await this.deps.file.load()
     let repaired = false
     for (const [agentId, entry] of Object.entries(file.agents) as [AgentId, AgentOptions][]) {
-      if (!file.nativeModelsOnly && repairClaudeAliases(entry, providers)) {
+      const repairedProfile = repairProviderOptions(entry)
+      if ((!file.nativeModelsOnly && repairClaudeAliases(entry, providers)) || repairedProfile) {
         if (file.configFingerprints) delete file.configFingerprints[agentId]
         repaired = true
       }

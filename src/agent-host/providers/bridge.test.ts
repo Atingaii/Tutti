@@ -503,3 +503,64 @@ it('isolates concurrent custom ACP requests by model and lease without forwardin
     bridge.dispose()
   }
 })
+
+it.each(['chat', 'responses'] as const)(
+  'sets %s effort on only the chosen model lease',
+  async (protocol) => {
+    const bridge = new ProviderBridge()
+    const bodies: Record<string, unknown>[] = []
+    const route = {
+      agentId: 'deepseek',
+      providerId: 'custom',
+      model: 'gpt-6.1-sol',
+      protocol,
+      url: 'https://gateway.test/v1/' + (protocol === 'chat' ? 'chat/completions' : 'responses'),
+      headers: {},
+      fetch: async (_: unknown, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)))
+        return Response.json({})
+      },
+    }
+    const effort = {
+      id: 'tutti_provider_effort',
+      name: 'Reasoning',
+      category: 'thought_level' as const,
+      type: 'select' as const,
+      value: 'high',
+      choices: [
+        { value: 'high', name: 'High' },
+        { value: 'low', name: 'Low' },
+      ],
+    }
+    try {
+      const a = await bridge.direct({ ...route, effort })
+      const b = await bridge.direct(route)
+      const send = async (key: string) => {
+        const input =
+          protocol === 'chat' ? { messages: [] } : { input: [], reasoning: { summary: 'auto' } }
+        const res = await fetch(
+          a.baseUrl + (protocol === 'chat' ? '/chat/completions' : '/responses'),
+          {
+            method: 'POST',
+            headers: { authorization: 'Bearer ' + key },
+            body: JSON.stringify(input),
+          },
+        )
+        expect(res.status).toBe(200)
+        await res.json()
+      }
+      await send(a.apiKey)
+      effort.value = 'low'
+      await send(b.apiKey)
+      await send(a.apiKey)
+      expect(
+        bodies.map((b) =>
+          protocol === 'chat' ? b.reasoning_effort : (b.reasoning as { effort?: string }).effort,
+        ),
+      ).toEqual(['high', undefined, 'low'])
+      if (protocol === 'responses') expect(bodies[0]?.reasoning).toMatchObject({ summary: 'auto' })
+    } finally {
+      bridge.dispose()
+    }
+  },
+)

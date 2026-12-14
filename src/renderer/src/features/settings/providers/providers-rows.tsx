@@ -1,9 +1,16 @@
-// Providers page building blocks: compact 4-column library table (no "Used in"),
-// one-line discovered-config notice strip, and inline empty catalog matching the Add dialog.
-
+import { useMemo } from 'react'
 import { Add01Icon, ArrowRight01Icon, File01Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
-import type { DiscoveredConfigProvider, ModelProvider, ProviderPreset } from '@shared/providers'
+import { formatProviderBalance } from '@shared/agent-providers'
+import {
+  providerProtocols,
+  type DiscoveredConfigProvider,
+  type ModelProvider,
+  type ProviderPreset,
+} from '@shared/providers'
+import type { AgentId } from '@shared/thread'
+import { useHostModelProviders } from '@renderer/stores/agent-providers'
+import { ItemLine, ItemRow, RowGroup, RowShell } from '../rows'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { ProviderMark } from '@renderer/components/providers/provider-mark'
 import { agentName } from '@renderer/stores/agents'
@@ -100,19 +107,109 @@ export function DiscoveredStrip({
   )
 }
 
+interface ProviderListProps {
+  providers: readonly ModelProvider[]
+  retryingId: string | null
+  onOpen(providerId: string): void
+  onRetry(provider: ModelProvider): void
+  onChangeKey(provider: ModelProvider): void
+}
+
+export function WorkspaceProviderList({
+  providers,
+  retryingId,
+  onOpen,
+  onRetry,
+  onChangeKey,
+}: ProviderListProps) {
+  const { t } = useTranslation('settings')
+  const { hostId } = useHostScope()
+  const { configs, loaded } = useHostModelProviders(hostId)
+  const agents = useMemo(() => {
+    const map = new Map<string, string[]>()
+    for (const [id, config] of Object.entries(configs)) {
+      for (const { providerId } of config?.bindings ?? []) {
+        const names = map.get(providerId) ?? []
+        names.push(agentName(id as AgentId, hostId))
+        map.set(providerId, names)
+      }
+    }
+    return map
+  }, [configs, hostId])
+
+  return (
+    <RowGroup label={t('sections.providers')}>
+      {providers.map((p) => {
+        const names = agents.get(p.id)
+        const info = [
+          p.isLocal
+            ? t('providers.badges.localProxy')
+            : p.kind === 'custom' && t('providers.list.customTag'),
+          ...providerProtocols(p).map((proto) => t(`providers.protocols.${proto}`)),
+          t('agents.modelProviders.modelCount', { count: enabledModelsCount(p.models) }),
+          names
+            ? t('providers.list.usedBy', { agents: formatNameList(names) })
+            : loaded && t('providers.list.notConnected'),
+        ].filter(Boolean)
+        const balance =
+          !p.isLocal && formatProviderBalance(p.balance, t('providers.detail.balance.unlimited'))
+        return (
+          <RowShell key={p.id} id={`provider:${p.id}`}>
+            <ItemRow
+              item={p.id}
+              label={p.name}
+              name={p.name}
+              tile={
+                <ProviderMark
+                  name={p.name}
+                  icon={p.icon}
+                  presetId={p.presetId}
+                  local={p.isLocal}
+                  size={24}
+                  boxSize={32}
+                />
+              }
+              onOpen={() => onOpen(p.id)}
+              right={
+                p.status.state === 'auth_error' ? (
+                  <SetButton size="sm" onClick={() => onChangeKey(p)}>
+                    {t('providers.list.actionChangeKey')}
+                  </SetButton>
+                ) : p.status.state === 'unreachable' || p.status.state === 'error' ? (
+                  <SetButton size="sm" loading={retryingId === p.id} onClick={() => onRetry(p)}>
+                    {t('providers.list.actionRetry')}
+                  </SetButton>
+                ) : (
+                  <>
+                    {balance && <span className="k-num">{balance}</span>}
+                    <ProviderStatusDot provider={p} />
+                  </>
+                )
+              }
+            >
+              <ItemLine wrap>
+                {info.map((part, i) => (
+                  <span key={i} className="inline-block">
+                    {i > 0 && <span aria-hidden="true"> · </span>}
+                    {part}
+                  </span>
+                ))}
+              </ItemLine>
+            </ItemRow>
+          </RowShell>
+        )
+      })}
+    </RowGroup>
+  )
+}
+
 export function ProviderListTable({
   providers,
   retryingId,
   onOpen,
   onRetry,
   onChangeKey,
-}: {
-  providers: readonly ModelProvider[]
-  retryingId: string | null
-  onOpen: (providerId: string) => void
-  onRetry: (provider: ModelProvider) => void
-  onChangeKey: (provider: ModelProvider) => void
-}) {
+}: ProviderListProps) {
   const { t } = useTranslation('settings')
 
   return (

@@ -74,6 +74,9 @@ export class FolderConnections<C extends AgentConnection> implements AgentConnec
   private readonly on = new Map<string, C>()
   /** The connections that each run one session on a model provider. */
   private readonly own = new Set<C>()
+  // A managed process has a private loopback route. Its effort belongs to that route,
+  // not to the native agent, which may use an unrelated option for its own models.
+  private readonly efforts = new WeakMap<C, { effort: ConfigOption; native: ConfigOption[] }>()
   /** Own connections closed on purpose, whose end does not end the others. */
   private readonly ending = new Set<C>()
   /** Sessions on an own connection the host just let go, stopped unless it takes them back. */
@@ -171,6 +174,8 @@ export class FolderConnections<C extends AgentConnection> implements AgentConnec
         stop.signal,
         providerArgs,
       )
+      const effort = options?.providerLaunch?.providerEffort
+      if (effort) this.efforts.set(own, { effort, native: [] })
       this.stops.set(own, stop)
       return this.startOwn(own)
     }
@@ -261,9 +266,20 @@ export class FolderConnections<C extends AgentConnection> implements AgentConnec
   }
 
   /** Runs an attach on `connection`, stopping an own one the attach did not take. */
-  private async attaching<T>(connection: C, attach: () => Promise<T>): Promise<T> {
+  private withProviderEffort(connection: C, config: ConfigOption[]) {
+    const profile = this.efforts.get(connection)
+    if (!profile) return config
+    profile.native = config.filter((o) => o.category !== 'thought_level')
+    return [...profile.native, { ...profile.effort }]
+  }
+
+  private async attaching<T extends SessionSetup>(
+    connection: C,
+    attach: () => Promise<T>,
+  ): Promise<T> {
     try {
-      return await attach()
+      const setup = await attach()
+      return { ...setup, config: this.withProviderEffort(connection, setup.config) }
     } catch (error) {
       this.release(connection)
       throw error
@@ -440,11 +456,24 @@ export class FolderConnections<C extends AgentConnection> implements AgentConnec
     return this.of(sessionId).setMode(sessionId, modeId)
   }
 
-  setConfigOption(
+  async setConfigOption(
     sessionId: string,
     optionId: string,
     value: string | boolean,
   ): Promise<ConfigOption[]> {
-    return this.of(sessionId).setConfigOption(sessionId, optionId, value)
+    const connection = this.of(sessionId)
+    const profile = this.efforts.get(connection)
+    if (profile && optionId === profile.effort.id) {
+      const { effort } = profile
+      if (!effort.choices?.some((choice) => choice.value === value))
+        throw new Error('Unsupported provider effort')
+      effort.value = value
+      const current = this.targets.get(sessionId)?.context().thread.session.config
+      return this.withProviderEffort(connection, current ?? profile.native)
+    }
+    return this.withProviderEffort(
+      connection,
+      await connection.setConfigOption(sessionId, optionId, value),
+    )
   }
 }

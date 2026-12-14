@@ -64,7 +64,6 @@ import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
-import cn.sparkon.tutti.app.MarketTabKind
 import cn.sparkon.tutti.app.SessionRef
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.HostSystemIcon
@@ -1970,7 +1969,6 @@ private fun BotWhoCanCallSettingsBlock(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onNavigate(AppRoute.Marketplace(host.id, MarketTabKind.Discover)) }
                         .padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1982,13 +1980,7 @@ private fun BotWhoCanCallSettingsBlock(
                             style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
                             color = colors.ink,
                         )
-                        Text(
-                            text = KettuStrings.t("Install Telegram, Feishu, or GitHub from Marketplace"),
-                            style = KettuType.tag,
-                            color = colors.ink3,
-                        )
                     }
-                    KettuIconView(icon = KettuIcon.ChevronRight, size = 13.dp, tint = colors.faint)
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
             } else {

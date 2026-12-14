@@ -64,7 +64,6 @@ import cn.sparkon.tutti.app.HostManagePage
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.HostUpdateBadge
 import cn.sparkon.tutti.app.KettuStrings
-import cn.sparkon.tutti.app.MarketTabKind
 import cn.sparkon.tutti.app.NewSessionTarget
 import cn.sparkon.tutti.app.RelayDisplay
 import cn.sparkon.tutti.app.SessionPanelKind
@@ -727,13 +726,6 @@ fun HostDashboardScreen(
                         icon = KettuIcon.Package,
                         enabled = online,
                         onClick = { onNavigate(AppRoute.HostManage(host.id, HostManagePage.Harnesses)) },
-                    )
-                    HostCardDivider()
-                    HostNavRow(
-                        title = KettuStrings.t("Marketplace"),
-                        icon = KettuIcon.Marketplace,
-                        enabled = online,
-                        onClick = { onNavigate(AppRoute.Marketplace(host.id, MarketTabKind.Discover)) },
                     )
                     HostCardDivider()
                     HostNavRow(

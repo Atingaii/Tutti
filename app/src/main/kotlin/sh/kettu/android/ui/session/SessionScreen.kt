@@ -117,7 +117,6 @@ import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
-import cn.sparkon.tutti.app.MarketTabKind
 import cn.sparkon.tutti.app.RoutineRunRef
 import cn.sparkon.tutti.app.SessionModel
 import cn.sparkon.tutti.app.SessionPanelKind
@@ -1740,9 +1739,6 @@ fun SessionScreen(
                                             null
                                         },
                                         onUndo = { sessionModel.undoMcpChange(entry.id) },
-                                        onOpenMarketplace = {
-                                            onNavigate(AppRoute.Marketplace(host.id, MarketTabKind.Installed))
-                                        },
                                     )
 
                                     is ThreadEntry.GenUi -> GenUiTimelineCard(

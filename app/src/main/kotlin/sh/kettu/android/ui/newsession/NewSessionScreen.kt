@@ -103,7 +103,6 @@ import cn.sparkon.tutti.app.HostManagePage
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
-import cn.sparkon.tutti.app.MarketTabKind
 import cn.sparkon.tutti.app.NewSessionTarget
 import cn.sparkon.tutti.app.SessionRef
 import cn.sparkon.tutti.app.TaskRef
@@ -1317,15 +1316,6 @@ private fun NewSessionBodyList(
                         pinsExpanded = form.stepPinsExpanded,
                         onTogglePins = { form.stepPinsExpanded = !form.stepPinsExpanded },
                         stepPins = form.stepPins,
-                        onNavigateMarketplace = {
-                            onNavigate(
-                                AppRoute.Marketplace(
-                                    selectedHost.id,
-                                    MarketTabKind.Discover,
-                                    initialFilter = "workflows",
-                                ),
-                            )
-                        },
                     )
                 }
             }
@@ -2217,7 +2207,6 @@ private fun WorkflowTaskConfigSection(
     pinsExpanded: Boolean,
     onTogglePins: () -> Unit,
     stepPins: MutableMap<String, StepPick>,
-    onNavigateMarketplace: () -> Unit,
 ) {
     val colors = Palette.colors
     val selectedEntry = workflows.firstOrNull { it.id == selectedWorkflowId }
@@ -2252,21 +2241,6 @@ private fun WorkflowTaskConfigSection(
                     style = KettuType.rowTitle,
                     color = colors.ink,
                 )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = KettuStrings.t("Install a workflow from Marketplace to run multi-step tasks."),
-                    style = KettuType.facts,
-                    color = colors.ink3,
-                )
-                if (host != null) {
-                    Spacer(Modifier.height(12.dp))
-                    KettuButton(
-                        text = KettuStrings.t("Browse Marketplace"),
-                        icon = KettuIcon.Marketplace,
-                        onClick = onNavigateMarketplace,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
             }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

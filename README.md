@@ -1,6 +1,6 @@
 # Tutti for Android
 
-[Download Tutti 0.1.1](https://github.com/Atingaii/Tutti/releases/download/v0.1.1/Tutti-0.1.1.apk) · [SHA-256 checksums](https://github.com/Atingaii/Tutti/releases/download/v0.1.1/SHA256SUMS) · [简体中文](./README.zh-CN.md)
+[Download Tutti 0.1.103](https://github.com/Atingaii/Tutti/releases/download/v0.1.103/Tutti-0.1.103.apk) · [SHA-256 checksums](https://github.com/Atingaii/Tutti/releases/download/v0.1.103/SHA256SUMS) · [简体中文](./README.zh-CN.md)
 
 Use your Tutti account to reach your Linux computers from Android 8.0 or later. The app uses the original Android client's Kotlin and Jetpack Compose screens for conversations, files and terminals.
 
@@ -16,4 +16,4 @@ You can check for updates on the sign-in screen or in **Settings → About**. Au
 
 Use JDK 17 and Android SDK 36. Set ANDROID_HOME to the SDK directory and run `./gradlew :app:assembleRelease`. The unsigned APK is written to `app/build/outputs/apk/release/`. Sign your own builds with your own key. Android requires the same signing key for subsequent in-place updates.
 
-The [corresponding source](https://github.com/Atingaii/Tutti/releases/download/v0.1.1/Tutti-0.1.1-source.tar.gz) includes the app, protocol library and Gradle wrapper. See [NOTICE](./NOTICE), [LICENSE](./LICENSE) and [LICENSE-EXCEPTION](./LICENSE-EXCEPTION) for attribution and terms.
+The [corresponding source](https://github.com/Atingaii/Tutti/releases/download/v0.1.103/Tutti-0.1.103-source.tar.gz) includes the app, protocol library and Gradle wrapper. See [NOTICE](./NOTICE), [LICENSE](./LICENSE) and [LICENSE-EXCEPTION](./LICENSE-EXCEPTION) for attribution and terms.

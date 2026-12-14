@@ -1,3 +1,5 @@
+import { useToastFloor } from '@renderer/components/ui/toast'
+import { usePaneFocused } from '@renderer/features/split/pane-context'
 import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
 import { memo, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -108,6 +110,9 @@ export const JumpToLatest = memo(function JumpToLatest({
 }) {
   const { t } = useTranslation('session')
   const { end: below } = useMessageScrollerScrollable()
+  const button = useRef<HTMLButtonElement>(null)
+  const activePane = usePaneFocused()
+  useToastFloor('latest', button, below && activePane)
   const { phase, count } = useThreadsStore(
     useShallow((s) => replicaTurnPhase(s.replicas[sessionId])),
   )
@@ -146,6 +151,7 @@ export const JumpToLatest = memo(function JumpToLatest({
       <TooltipTrigger
         render={
           <MessageScrollerButton
+            ref={button}
             variant="ghost"
             data-jump=""
             data-mark={mark}

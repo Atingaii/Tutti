@@ -2,7 +2,12 @@
 // folding for large catalogs and multi-vendor aggregators, search + All/Selected/New tabs, hover details.
 
 import { useMemo, useState, type ReactNode } from 'react'
-import { ArrowDown01Icon, ArrowRight01Icon, Search01Icon } from '@hugeicons/core-free-icons'
+import {
+  PencilEdit02Icon,
+  ArrowDown01Icon,
+  ArrowRight01Icon,
+  Search01Icon,
+} from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import type { ProviderModel } from '@shared/providers'
 import { Icon } from '@renderer/components/affect/app-shell'
@@ -118,33 +123,46 @@ export function ModelFamilyPicker({
     const { model } = item
     const dot = model.isNew ? 'new' : model.contextWindow === null ? 'unknown' : ''
     return (
-      <button
-        key={model.id}
-        type="button"
-        className="kmp-chip"
-        aria-pressed={model.enabled}
-        onClick={() => onToggleModel(model.id, !model.enabled)}
-        onContextMenu={(e) => {
-          if (!onEditModel) return
-          e.preventDefault()
-          onEditModel(model)
-        }}
-        onMouseEnter={(e) => {
-          const body = e.currentTarget.closest('.kmp-m3-body')
-          if (!body) return
-          const bRect = body.getBoundingClientRect()
-          const cRect = e.currentTarget.getBoundingClientRect()
-          setHovered({
-            item,
-            top: cRect.bottom - bRect.top + 6,
-            left: Math.min(Math.max(8, cRect.left - bRect.left), Math.max(8, bRect.width - 250)),
-          })
-        }}
-        onMouseLeave={() => setHovered((prev) => (prev?.item.model.id === model.id ? null : prev))}
-      >
-        <span>{highlightMatch(item.variant, trimmedQuery)}</span>
-        {dot && <i data-dot={dot} aria-hidden="true" />}
-      </button>
+      <span key={model.id} className="group/model inline-flex min-w-0 items-center gap-0.5">
+        <button
+          type="button"
+          className="kmp-chip"
+          aria-pressed={model.enabled}
+          onClick={() => onToggleModel(model.id, !model.enabled)}
+          onContextMenu={(e) => {
+            if (!onEditModel) return
+            e.preventDefault()
+            onEditModel(model)
+          }}
+          onMouseEnter={(e) => {
+            const body = e.currentTarget.closest('.kmp-m3-body')
+            if (!body) return
+            const bRect = body.getBoundingClientRect()
+            const cRect = e.currentTarget.getBoundingClientRect()
+            setHovered({
+              item,
+              top: cRect.bottom - bRect.top + 6,
+              left: Math.min(Math.max(8, cRect.left - bRect.left), Math.max(8, bRect.width - 250)),
+            })
+          }}
+          onMouseLeave={() =>
+            setHovered((prev) => (prev?.item.model.id === model.id ? null : prev))
+          }
+        >
+          <span>{highlightMatch(item.variant, trimmedQuery)}</span>
+          {dot && <i data-dot={dot} aria-hidden="true" />}
+        </button>
+        {onEditModel && (
+          <button
+            type="button"
+            aria-label={t('modelSources.edit', { model: model.id })}
+            className="rounded p-1 text-muted-foreground hover:bg-muted focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 group-focus-within/model:opacity-100 group-hover/model:opacity-100"
+            onClick={() => onEditModel(model)}
+          >
+            <Icon icon={PencilEdit02Icon} size={12} />
+          </button>
+        )}
+      </span>
     )
   }
 

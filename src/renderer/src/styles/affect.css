@@ -16366,7 +16366,8 @@ body[data-sidebar-sorting] .tutti-bot-row :is(.tutti-bot-row__head, .tutti-bot-r
   flex: none;
   align-items: baseline;
   gap: calc(6px * var(--spacing-scale));
-  max-width: 62%;
+  max-width: 100%;
+  flex-shrink: 1;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -16379,12 +16380,15 @@ body[data-sidebar-sorting] .tutti-bot-row :is(.tutti-bot-row__head, .tutti-bot-r
   border-radius: 50%;
 }
 .tutti-agent-picker__head-name {
-  flex: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: var(--weight-medium);
   color: var(--ui-mdpc-ink);
 }
 .tutti-agent-picker__head-sub {
-  min-width: 0;
+  flex: none;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--ui-mdpc-muted);

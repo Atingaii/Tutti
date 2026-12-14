@@ -3934,7 +3934,16 @@ export function createValidators(platform: Platform): Validators {
     },
     'sessions.page': (params) => {
       const o = fields(params)
+      if (o.exact !== undefined && typeof o.exact !== 'boolean')
+        throw invalidParams('Invalid page mode')
+      if (
+        o.exact &&
+        (position(o, 'before') <= position(o, 'from') ||
+          position(o, 'before') - position(o, 'from') > 128)
+      )
+        throw invalidParams('Invalid history range')
       return {
+        ...(o.exact ? { exact: true } : {}),
         sessionId: sessionId(o),
         before: position(o, 'before'),
         ...(o.from === undefined ? {} : { from: position(o, 'from') }),

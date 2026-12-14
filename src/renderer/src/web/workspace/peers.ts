@@ -1,3 +1,4 @@
+import { hostRead } from '../host-read'
 import type { HostEvent } from '@shared/agent-host'
 import { isOtherHostMethod, type HostSessionChange } from '@shared/host-sessions'
 import type { TuttiApi } from '@shared/ipc'
@@ -424,7 +425,7 @@ export function workspacePeers(
         pending?.addEventListener('abort', cancel, { once: true })
         peer.abort.signal.addEventListener('abort', cancel, { once: true })
         try {
-          return await peer.link.request(method, params, request.signal)
+          return await hostRead(peer.link, method, params, request.signal)
         } finally {
           pending?.removeEventListener('abort', cancel)
           peer.abort.signal.removeEventListener('abort', cancel)

@@ -281,8 +281,12 @@ export function useToastArea(
 
 // What toasts sit above at the bottom of the area, such as the active composer and its open tray,
 // so bottom toasts never cover the composer input focus area.
-type ToastFloorSlot = 'composer' | 'tray'
-const floors: Record<ToastFloorSlot, HTMLElement | null> = { composer: null, tray: null }
+type ToastFloorSlot = 'composer' | 'tray' | 'latest'
+const floors: Record<ToastFloorSlot, HTMLElement | null> = {
+  composer: null,
+  tray: null,
+  latest: null,
+}
 let floorSnapshot: readonly HTMLElement[] = []
 const floorListeners = new Set<() => void>()
 const subscribeFloor = (listener: () => void) => {

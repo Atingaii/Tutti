@@ -36,7 +36,19 @@ export function legacyUpdateCommand(origin: unknown, key: unknown): string {
 }
 
 export async function startLegacyUpdate(link: HostLink, origin: unknown, key: unknown) {
-  const command = legacyUpdateCommand(origin, key)
+  return runUpdater(link, legacyUpdateCommand(origin, key))
+}
+
+export async function startConfirmedUpdate(link: HostLink, revision: number) {
+  if (!Number.isSafeInteger(revision) || revision <= 0) throw new Error('Invalid revision')
+  // The authenticated terminal only launches the installed updater. Its origin
+  // and trust pin come from the enrolled computer, never from the browser.
+  const command =
+    'exec systemd-run --quiet --user --collect --on-active=5s --timer-property=AccuracySec=1s "$HOME/.local/share/tutti/current/node/bin/node" "$HOME/.local/share/tutti/current/daemon/workspace-update.cjs" --force-revision ' +
+    String(revision)
+  return runUpdater(link, command)
+}
+async function runUpdater(link: HostLink, command: string) {
   if (link.state.kind !== 'connected' || !link.state.welcome.terminal)
     throw new Error('Terminal access unavailable')
   const signal = AbortSignal.timeout(20_000)

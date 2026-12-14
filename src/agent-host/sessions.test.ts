@@ -49,6 +49,7 @@ import { SYNTHETIC_MODE_ID } from './session-updates'
 import {
   entryHolds,
   fallbackTitle,
+  forkCut,
   opensWithCommand,
   SessionManager,
   type SessionEvents,
@@ -68,7 +69,7 @@ import {
 import { FakeAppServer, threadResponse, turn as codexTurn } from './testing/fake-app-server'
 import { FakeChild, FakeClaudeSdk } from './testing/fake-claude-sdk'
 import { ThreadDb } from './threads/db'
-import { historyPage } from './carried-context'
+import { formatHistoryTurn, historyPage } from './carried-context'
 import {
   EMPTY_SESSION,
   type PositionedEntry,
@@ -13478,6 +13479,7 @@ describe('sessions.retry error recovery and subagent guard', () => {
     const { sessions } = manager(
       {},
       {
+        timings: { agyPoisonRetryBackoffMs: [] },
         agents: {
           name: () => 'Google Antigravity',
           has: () => true,
@@ -13633,6 +13635,7 @@ describe('sessions.retry error recovery and subagent guard', () => {
       {},
       {
         options: optionsStore,
+        timings: { agyPoisonRetryBackoffMs: [] },
         agents: {
           name: () => 'Google Antigravity',
           has: () => true,
@@ -15495,7 +15498,7 @@ describe('Antigravity full-access switching under prompts, background work, and 
     }[] = []
     const fx = await setupAgyFixture({ agyStore: async () => subagents })
     try {
-      // 1. Persistent daemon background command (`stillRunning.commands > 0`).
+      // 1. Persistent daemon background command (kept on session.background, passive in stillRunning).
       fx.holdPrompt()
       await fx.sessions.prompt(fx.sessionId, [{ type: 'text', text: 'start server' }])
       await vi.waitFor(() => expect(fx.sent.map((m) => m.method)).toEqual(['prompt']))
@@ -15517,10 +15520,19 @@ describe('Antigravity full-access switching under prompts, background work, and 
         },
       })
       fx.finishPrompt('end_turn')
-      await vi.waitFor(() => {
+      await vi.waitFor(async () => {
         const summary = fx.sessions.list().find((s) => s.id === fx.sessionId)
         expect(summary?.status).toBe('ready')
-        expect(summary?.stillRunning?.commands).toBe(1)
+        expect(summary?.stillRunning).toBeNull()
+        const snap = await fx.sessions.snapshot(fx.sessionId)
+        expect(snap?.session.background).toEqual([
+          expect.objectContaining({
+            id: 'bg-daemon-1',
+            kind: 'shell',
+            status: 'running',
+            daemon: true,
+          }),
+        ])
       })
 
       await expect(
@@ -15539,9 +15551,11 @@ describe('Antigravity full-access switching under prompts, background work, and 
           status: 'failed',
         },
       })
-      await vi.waitFor(() => {
+      await vi.waitFor(async () => {
         const summary = fx.sessions.list().find((s) => s.id === fx.sessionId)
         expect(summary?.stillRunning).toBeNull()
+        const snap = await fx.sessions.snapshot(fx.sessionId)
+        expect(snap?.session.background?.[0]?.status).toBe('failed')
       })
 
       await fx.sessions.setConfigOption(fx.sessionId, 'mode', AGY_FULL)
@@ -28939,6 +28953,11 @@ describe('waitingBackground completion notification and unread state (#5478)', (
       effects: [{ kind: 'waitingBackground', waiting: true }],
     })
     expect(sessions.summary(created.id).attention).toBe('none')
+    expect(sessions.summary(created.id).stillRunning).toEqual({
+      commands: 0,
+      subagents: 1,
+      reportsBack: true,
+    })
     expect(attentions).toEqual([])
 
     // Phase 2: Worker finishes (waiting), preview dev server shell runs, coordinator wakes up and delivers summary.
@@ -28955,6 +28974,7 @@ describe('waitingBackground completion notification and unread state (#5478)', (
                 kind: 'shell',
                 title: 'Preview server',
                 status: 'running',
+                daemon: true,
                 startedAt: clock - 2_000,
                 endedAt: null,
                 summary: null,
@@ -28981,8 +29001,9 @@ describe('waitingBackground completion notification and unread state (#5478)', (
       effects: [{ kind: 'waitingBackground', waiting: true }],
     })
 
-    // Session is not in foreground -> marked unread and emits turn-ended attention once.
+    // Session is not in foreground -> marked unread, clears stillRunning so unread blue dot is not hidden, and emits turn-ended attention once.
     expect(sessions.summary(created.id).attention).toBe('unread')
+    expect(sessions.summary(created.id).stillRunning).toBeNull()
     expect(attentions).toHaveLength(1)
     expect(attentions[0]).toMatchObject({
       sessionId: created.id,
@@ -29137,5 +29158,341 @@ describe('waitingBackground completion notification and unread state (#5478)', (
     await vi.waitFor(() => expect(sessions.summary(created.id).status).toBe('ready'))
     expect(attentions).toHaveLength(2)
     expect(attentions[1]!.body).toBe('Follow-up summary ready.')
+  })
+
+  it('notifies unread and suppresses background-dots stillRunning for ordinary sessions running only a passive daemon preview server (#5796)', async () => {
+    const repo = path.join(dir, 'repo-daemon-preview')
+    await mkdir(repo, { recursive: true })
+
+    const attentions: Array<{ sessionId: string; kind: string; body: string }> = []
+    const hold = makeHoldAgent()
+    let clock = 1_764_400_200_000
+
+    const { sessions } = manager(
+      {},
+      {
+        agents: hold.agents,
+        now: () => clock,
+        events: {
+          attention: (sessionId, kind, _title, body) => {
+            attentions.push({ sessionId, kind, body })
+          },
+        },
+      },
+    )
+    await sessions.load()
+
+    const created = await sessions.create({
+      agentId: 'antigravity',
+      projectPath: repo,
+      prompt: [{ type: 'text', text: 'Start local preview server' }],
+    })
+    await vi.waitFor(() => expect(hold.prompts).toHaveLength(1))
+    const target = hold.targets.get(hold.prompts[0]!.acpSessionId)!
+
+    // Ordinary (non-Swarm) session starts a passive daemon preview server and replies.
+    target.apply({
+      patches: [
+        {
+          op: 'session.update',
+          changes: {
+            background: [
+              {
+                id: 'preview-1',
+                kind: 'shell',
+                title: 'npm run preview',
+                command: 'npm run preview',
+                status: 'running',
+                daemon: true,
+                startedAt: clock,
+                endedAt: null,
+                summary: null,
+                stopCapability: 'process_tree',
+                outputReadable: true,
+              },
+            ],
+          },
+        },
+        {
+          op: 'entry.add',
+          entry: {
+            kind: 'agent',
+            id: 'a-preview',
+            markdown: 'Preview server is running at http://127.0.0.1:4179/.',
+            attachments: [],
+            streaming: false,
+          },
+        },
+      ],
+      effects: [{ kind: 'waitingBackground', waiting: true }],
+    })
+
+    // Fires turn-ended notification + unread blue dot, with stillRunning === null (no grey 9-dots).
+    expect(attentions).toHaveLength(1)
+    expect(attentions[0]).toMatchObject({
+      sessionId: created.id,
+      kind: 'turn-ended',
+      body: 'Preview server is running at http://127.0.0.1:4179/.',
+    })
+    expect(sessions.summary(created.id).attention).toBe('unread')
+    expect(sessions.summary(created.id).stillRunning).toBeNull()
+
+    // Prompt resolves cleanly while the passive daemon keeps running on session.background.
+    clock += 2_000
+    hold.prompts[0]!.resolve({ stopReason: 'end_turn', tokens: null, models: [] })
+    await vi.waitFor(() => expect(sessions.summary(created.id).status).toBe('ready'))
+    expect(sessions.summary(created.id).stillRunning).toBeNull()
+    expect(sessions.summary(created.id).attention).toBe('unread')
+    expect(attentions).toHaveLength(1)
+    expect((await sessions.snapshot(created.id))?.session.background).toEqual([
+      expect.objectContaining({ id: 'preview-1', status: 'running', daemon: true }),
+    ])
+  })
+})
+
+describe('multi-compaction forkCut and empty-answer request_user_input reconciliation', () => {
+  it('forkCut slices pre-compaction replies across multiple auto-compactions and post-turn_end autonomous turns', () => {
+    const entries: ThreadEntry[] = [
+      { kind: 'user', id: 'u:1', content: [{ type: 'text', text: 'Turn 1' }] },
+      {
+        kind: 'agent',
+        id: 'm:msg_pre_1',
+        markdown: 'Done.',
+        attachments: [],
+        streaming: false,
+      },
+      { kind: 'turn_end', id: 'e:1', stopReason: 'end_turn', durationMs: 100 },
+      // Autonomous post-compaction continuation without a user entry between turns.
+      { kind: 'compaction', id: 'c:1', status: 'completed', summary: '' },
+      {
+        kind: 'agent',
+        id: 'm:msg_pre_2',
+        markdown: 'After first compact',
+        attachments: [],
+        streaming: false,
+      },
+      { kind: 'turn_end', id: 'e:2', stopReason: 'end_turn', durationMs: 120 },
+      { kind: 'user', id: 'u:2', content: [{ type: 'text', text: 'Turn 3' }] },
+      { kind: 'compaction', id: 'c:2', status: 'completed', summary: '' },
+      {
+        kind: 'agent',
+        id: 'm:msg_mid_3',
+        markdown: 'Working...',
+        attachments: [],
+        streaming: false,
+      },
+      {
+        kind: 'agent',
+        id: 'm:msg_post_3',
+        markdown: 'Done.',
+        attachments: [],
+        streaming: false,
+      },
+      { kind: 'turn_end', id: 'e:3', stopReason: 'end_turn', durationMs: 150 },
+    ]
+    const thread = {
+      order: entries.map((e) => e.id),
+      byId: Object.fromEntries(entries.map((e) => [e.id, e])),
+    }
+
+    const firstCut = forkCut(thread, 'm:msg_pre_1')
+    expect(firstCut).not.toBeNull()
+    expect(firstCut!.point).toEqual({ messageId: 'msg_pre_1', text: 'Done.', occurrence: 1 })
+    expect(firstCut!.entries.map((e) => e.id)).toEqual(['u:1', 'm:msg_pre_1', 'e:1'])
+
+    const secondCut = forkCut(thread, 'm:msg_pre_2')
+    expect(secondCut).not.toBeNull()
+    expect(secondCut!.point).toEqual({
+      messageId: 'msg_pre_2',
+      text: 'After first compact',
+      occurrence: 1,
+    })
+    expect(secondCut!.entries.map((e) => e.id)).toEqual([
+      'u:1',
+      'm:msg_pre_1',
+      'e:1',
+      'c:1',
+      'm:msg_pre_2',
+      'e:2',
+    ])
+
+    // True mid-turn intermediate agent message (no turn_end before the next agent message) is still rejected.
+    expect(() => forkCut(thread, 'm:msg_mid_3')).toThrow(HostError)
+    // Latest turn still returns null unless forcePoint is requested.
+    expect(forkCut(thread, 'm:msg_post_3')).toBeNull()
+    expect(forkCut(thread, 'm:msg_post_3', true)?.point).toEqual({
+      messageId: 'msg_post_3',
+      text: 'Done.',
+      occurrence: 2,
+    })
+  })
+
+  it('reconciles completed request_user_input with empty answers out of pendingRequests, awaiting_permission, asking, and history', async () => {
+    const repo = path.join(dir, 'repo-5850-empty-answers')
+    await mkdir(repo, { recursive: true })
+    let sessionTarget: SessionTarget | null = null
+    let finishTurn!: () => void
+    const waitingCalls: Array<[string, boolean]> = []
+    const codexModeConfig: ConfigOption[] = [
+      {
+        id: 'mode',
+        name: 'Mode',
+        type: 'select',
+        category: 'mode',
+        value: 'agent',
+        choices: [
+          { value: 'read-only', name: 'Read only' },
+          { value: 'agent', name: 'Agent' },
+        ],
+      },
+    ]
+    const runtime = {
+      agentId: 'codex' as const,
+      kettu: true,
+      connection: {
+        isClosed: false,
+        closed: new Promise<void>(() => {}),
+        close: () => {},
+        newSession: async () => ({ sessionId: 'codex-step-1', config: codexModeConfig }),
+        loadSession: async () => ({ config: codexModeConfig }),
+        resumeSession: async () => ({ config: codexModeConfig }),
+        prompt: async () => {
+          await new Promise<void>((resolve) => {
+            finishTurn = resolve
+          })
+          return { stopReason: 'end_turn' as StopReason }
+        },
+        cancel: async () => {},
+        setConfigOption: async () => codexModeConfig,
+        register: (_id: string, target: SessionTarget) => {
+          sessionTarget = target
+        },
+        unregister: () => {},
+      },
+      init: {
+        version: '1.0.0',
+        capabilities: {
+          loadSession: true,
+          resumeSession: true,
+          forkSession: false,
+          forkAtMessage: false,
+          prompt: { image: false, audio: false, embeddedContext: false },
+        },
+      },
+    }
+    const agents = {
+      has: () => true,
+      name: () => 'Codex',
+      isDisabled: () => false,
+      readConfig: async () => [],
+      signedIn: () => {},
+      authRequired: () => {},
+      status: () => ({ capabilities: runtime.init.capabilities, limits: [] }),
+      hasContext: () => false,
+      refreshLimits: async () => {},
+      runtime: () => runtime,
+      ensureReady: async () => runtime,
+    }
+    const taskHooks = {
+      current: {
+        sessionCreated: () => {},
+        turnStarted: () => {},
+        turnEnded: () => {},
+        turnLimit: () => {},
+        waiting: (sid: string, waiting: boolean) => {
+          waitingCalls.push([sid, waiting])
+        },
+        sessionGone: () => {},
+        working: () => true,
+      },
+    }
+    const { sessions } = manager({}, { agents, task: taskHooks })
+    await sessions.load()
+    const created = await sessions.createStep({
+      agentId: 'codex',
+      projectPath: repo,
+      worktree: null,
+      prepare: false,
+      options: {},
+      title: 'Step',
+      prompt: 'Ask if needed then report',
+      task: { taskId: 'task-1', roundId: 'round-1', stepId: 'plan' },
+    })
+    await vi.waitFor(() => expect(sessionTarget).not.toBeNull())
+
+    // 1. Live blocking request_user_input puts the session in awaiting_permission and reports pending details.
+    const askEntry: Extract<ThreadEntry, { kind: 'tool' }> = {
+      kind: 'tool',
+      id: 't:ask-1',
+      title: 'request_user_input',
+      toolKind: 'other',
+      status: 'pending',
+      question: 'Confirm target branch?',
+      content: [],
+      locations: [],
+      permission: null,
+      permissionResult: null,
+    }
+    const permissionPromise = sessionTarget!.requestPermission(
+      {
+        toolCallId: 'ask-1',
+        toolEntryId: 't:ask-1',
+        output: { patches: [{ op: 'entry.add', entry: askEntry }], effects: [] },
+        options: [
+          { id: 'answer:0', name: 'dev', kind: 'allow_once' },
+          { id: 'other', name: 'Other', kind: 'reject_once' },
+        ],
+        questions: [
+          {
+            header: 'Branch',
+            question: 'Confirm target branch?',
+            multiSelect: false,
+            options: [{ label: 'dev' }],
+            allowsText: true,
+            secret: false,
+          },
+        ],
+      },
+      new AbortController().signal,
+    )
+    expect(sessions.hasPending(created.id)).toBe(true)
+    expect(sessions.pendingRequests(created.id)).toEqual([
+      {
+        id: expect.any(String),
+        entryId: 't:ask-1',
+        summary: 'Confirm target branch?',
+      },
+    ])
+    expect((await sessions.snapshot(created.id)).session.status).toBe('awaiting_permission')
+    expect(waitingCalls).toContainEqual([created.id, true])
+
+    // 2. When the tool settles directly with empty `{ answers: {} }`, pendingRequests/asking/awaiting_permission clear.
+    sessionTarget!.apply({
+      patches: [
+        {
+          op: 'entry.update',
+          id: 't:ask-1',
+          changes: {
+            content: [{ type: 'markdown', markdown: '{"answers":{}}' }],
+          },
+        },
+      ],
+      effects: [],
+    })
+    await expect(permissionPromise).resolves.toEqual({ answers: [] })
+    expect(sessions.hasPending(created.id)).toBe(false)
+    expect(sessions.pendingRequests(created.id)).toEqual([])
+    expect((await sessions.snapshot(created.id)).session.status).toBe('running')
+    expect(waitingCalls.at(-1)).toEqual([created.id, false])
+
+    // 3. Session history must not report the settled empty-answer question as pending.
+    const page = await sessions.historyTurnPage(created.id, undefined, 5)
+    expect(page.turns).toHaveLength(1)
+    const rendered = formatHistoryTurn(page.turns[0]!, 'Codex', 8192)
+    expect(rendered).toContain('[tool: request_user_input (completed)]')
+    expect(rendered).not.toContain('(pending)')
+
+    finishTurn()
+    await sessions.shutdown()
   })
 })

@@ -198,6 +198,7 @@ function runPlain(
         request.from,
         request.images,
         request.digest,
+        request.exact,
       )
     case 'tail':
       return db.tail(request.sessionId, request.from, request.images, request.digest)

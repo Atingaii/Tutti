@@ -177,7 +177,18 @@ export function validateAgentProviderDisconnect(params: unknown): {
   }
 }
 
-export function validateAgentProviderSetDefault(params: unknown): {
+export function validateAgentProviderSetDefault(params: unknown) {
+  const result = parseDefault(params)
+  const { officialDisabled } = fields(params)
+  if (officialDisabled === undefined) return result
+  if (
+    typeof officialDisabled !== 'boolean' ||
+    (officialDisabled && result.choice?.kind !== 'provider')
+  )
+    throw invalidParams('Invalid official source selection')
+  return { ...result, officialDisabled }
+}
+function parseDefault(params: unknown): {
   agentId: AgentId
   choice: AgentDefaultProviderChoice | null
 } {

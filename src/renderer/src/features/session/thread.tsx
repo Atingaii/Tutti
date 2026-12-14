@@ -33,7 +33,7 @@ import { DEFAULT_SETTINGS } from '@shared/settings'
 import { useFindStore } from '@renderer/stores/find'
 import { REVEAL_TTL_MS, useRevealStore } from '@renderer/stores/reveal'
 import { useSettingsStore } from '@renderer/stores/settings'
-import { loadOlder, loadThrough, useThreadsStore } from '@renderer/stores/threads'
+import { fillHistoryGap, loadOlder, seekHistory, useThreadsStore } from '@renderer/stores/threads'
 import { useViewStore } from '@renderer/stores/view'
 import { allPanes } from '@renderer/features/split/layout'
 import { Entry } from './entries/entry'
@@ -43,6 +43,7 @@ import { ToolGroup } from './entries/tool-group'
 import { TurnStepsGroup } from './entries/turn-steps-group'
 import { resetTurnStepsExpanded } from './entries/turn-steps-model'
 import { FindInSession } from './find/find-in-session'
+import { positionHint } from './outline/bookmarks'
 import { JumpToLatest } from './jump-to-latest'
 import { LimitReachedNotice } from './limit-reached-notice'
 import { MessageOutline } from './outline/message-outline'
@@ -215,6 +216,41 @@ function sameThreadItem(a: ThreadItemProps, b: ThreadItemProps): boolean {
   )
 }
 
+const gapKey = 'tutti:history-gap'
+function HistoryBoundary({ sessionId }: { sessionId: string }) {
+  const { t } = useTranslation('session')
+  const ref = useRef<HTMLButtonElement>(null)
+  const [loading, setLoading] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const more = useCallback(() => {
+    setLoading(true)
+    void fillHistoryGap(sessionId).then((ok) => {
+      setFailed(!ok)
+      setLoading(false)
+    })
+  }, [sessionId])
+  useEffect(() => {
+    const button = ref.current
+    if (!button || failed || loading) return
+    const observer = new IntersectionObserver((entries) => {
+      if (entries[0]?.isIntersecting) more()
+    })
+    observer.observe(button)
+    return () => observer.disconnect()
+  }, [more, failed, loading])
+  return (
+    <MessageScrollerItem messageId={gapKey}>
+      <button
+        ref={ref}
+        className="w-full rounded-lg py-3 text-sm text-muted-foreground hover:bg-muted"
+        disabled={loading}
+        onClick={more}
+      >
+        {loading ? t('thread.outline.loading') : t(failed ? 'navigation.retry' : 'navigation.more')}
+      </button>
+    </MessageScrollerItem>
+  )
+}
 const ThreadItem = memo(function ThreadItem({
   item,
   sessionId,
@@ -431,6 +467,7 @@ function hasPendingReveal(sessionId: string): boolean {
 
 /** What a jump in the outline needs of the thread. */
 export interface ThreadJumps {
+  location(): { entryId: string; pos: number | null; offset: number } | null
   /** Resolves with the rendered top-level item key once `key` (or the run/group holding it) is rendered. */
   reveal(key: string): Promise<string | void>
   /**
@@ -638,10 +675,15 @@ export const Thread = memo(function Thread({
   }, [autoCollapseAfterTurn])
   const allOrder = useThreadsStore((s) => s.replicas[sessionId]?.state?.order)
   const allSignature = useThreadsStore((s) => signatureOf(s.replicas[sessionId]?.state))
-  const { order, signature } = useMemo(
-    () => withoutHidden(allOrder ?? [], allSignature),
-    [allOrder, allSignature],
-  )
+  const boundary = useThreadsStore((s) => s.replicas[sessionId]?.gap?.first)
+  const { order, signature } = useMemo(() => {
+    const at = boundary ? (allOrder?.indexOf(boundary) ?? -1) : -1
+    if (!allOrder || at < 0) return withoutHidden(allOrder ?? [], allSignature)
+    return withoutHidden(
+      [...allOrder.slice(0, at), gapKey, ...allOrder.slice(at)],
+      allSignature.slice(0, at) + 'o' + allSignature.slice(at),
+    )
+  }, [allOrder, allSignature, boundary])
   const items = useMemo(
     () => buildItems(order, signature, working, autoCollapseAfterTurn),
     [order, signature, working, autoCollapseAfterTurn],
@@ -680,6 +722,13 @@ export const Thread = memo(function Thread({
     defaultBottomStart,
   )
   const revealing = useRef<{ key: string; resolve: (itemKey?: string) => void } | null>(null)
+  useEffect(
+    () => () => {
+      revealing.current?.resolve()
+      revealing.current = null
+    },
+    [],
+  )
   const [revealTick, setRevealTick] = useState(0)
   // A jump far back (or returning mid-thread) renders a window's worth from its target; the items
   // past that window, from `start` up to `end`, hold their estimated height and render a window's
@@ -745,6 +794,17 @@ export const Thread = memo(function Thread({
   // 避免切回长会话或大纲跳转后在视口外一口气挂载数百条消息导致 CPU 暴涨。
   const jumps = useMemo<ThreadJumps>(
     () => ({
+      location: () => {
+        const view = viewport.current
+        const column = content.current
+        if (!view || !column) return null
+        const top = itemAtTop(view, column, { detached: true })
+        const item = top && latest.current.items.find((each) => each.key === top.item)
+        const entryId = firstEntryOf(item ?? undefined)
+        return top && entryId && entryId !== gapKey
+          ? { entryId, pos: positionHint(sessionId, entryId), offset: top.offset }
+          : null
+      },
       reveal: (key) =>
         new Promise((resolve) => {
           detachedRef.current = true
@@ -756,12 +816,13 @@ export const Thread = memo(function Thread({
           setReturnTo(null)
           setReturnPositioned(true)
           setPinnedKey(key)
+          revealing.current?.resolve()
           revealing.current = { key, resolve }
           setRevealTick((tick) => tick + 1)
         }),
       hold: setHeld,
     }),
-    [],
+    [sessionId],
   )
   const older = useThreadsStore((s) => s.replicas[sessionId]?.older ?? null)
   const hasOlder = older !== null
@@ -773,13 +834,13 @@ export const Thread = memo(function Thread({
   useEffect(() => {
     if (!needsPages) return
     let live = true
-    void loadThrough(sessionId, loadTo).then(() => {
+    void seekHistory(sessionId, loadTo, returnTo.entry ?? returnTo.item, () => live).then(() => {
       if (live) setPagesLoaded(true)
     })
     return () => {
       live = false
     }
-  }, [needsPages, sessionId, loadTo])
+  }, [needsPages, sessionId, loadTo, returnTo])
   const prepareReturnWindow = useCallback(
     (position: ReadingPosition, at: number) => {
       const byId = useThreadsStore.getState().replicas[sessionId]?.state?.byId
@@ -1164,8 +1225,12 @@ export const Thread = memo(function Thread({
       const { items, shownFrom } = latest.current
       const item = top && items.find((each) => each.key === top.item)
       const from = entryFrom(items, shownFrom)
-      const older = useThreadsStore.getState().replicas[sessionId]?.older ?? null
-      leaveThread(sessionId, top && { ...top, entry: firstEntryOf(item ?? undefined), from, older })
+      const entry = firstEntryOf(item ?? undefined)
+      const older =
+        (entry ? positionHint(sessionId, entry) : null) ??
+        useThreadsStore.getState().replicas[sessionId]?.older ??
+        null
+      leaveThread(sessionId, top && { ...top, entry, from, older })
     }
   }, [sessionId])
   // Cleared too, so StrictMode's remount plays it again.
@@ -1234,9 +1299,12 @@ export const Thread = memo(function Thread({
               {shownFrom === 0 && hasOlder && <OlderFailed sessionId={sessionId} />}
               {items.slice(shownFrom).map((item, shownIndex) => {
                 const index = shownFrom + shownIndex
+                if (item.type === 'entry' && item.id === gapKey)
+                  return <HistoryBoundary key={gapKey} sessionId={sessionId} />
                 const estimate = estimateOf(item, byId)
                 const spacingClass = index > 0 ? spacing(item, items[index - 1]!) : ''
-                const gapPlaceholder = gapOpen && index >= gapStart && index < gapEnd
+                const gapPlaceholder =
+                  item.key !== pinnedKey && gapOpen && index >= gapStart && index < gapEnd
                 const measured = canVirtualize ? windowState.heights.get(item.key) : undefined
                 const virtualizedHeight =
                   !gapPlaceholder &&

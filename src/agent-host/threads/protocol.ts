@@ -52,6 +52,7 @@ export type ThreadRequest =
   | {
       id: number
       op: 'page'
+      exact?: boolean
       sessionId: string
       before: number | null
       from: number | null

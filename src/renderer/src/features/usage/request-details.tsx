@@ -8,6 +8,7 @@ import {
   type TokenParts,
   type UsageScope,
   type UsageSummary,
+  type ApiSample,
 } from '@shared/usage'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { Button } from '@renderer/components/ui/button'
@@ -161,6 +162,86 @@ function BotTotals({ parts, scope }: { parts: TokenParts; scope: UsageScope }) {
   )
 }
 
+function Health({ samples, host }: { samples: ApiSample[]; host: string }) {
+  const { t } = useTranslation('usage')
+  const [provider, setProvider] = useState('')
+  const ids = [...new Set(samples.map((s) => s.providerId))]
+  const rows =
+    provider && ids.includes(provider) ? samples.filter((s) => s.providerId === provider) : samples
+  if (!rows.length) return null
+  const ok = rows.filter((s) => s.status >= 200 && s.status < 300)
+  const avg = (ms: number[]) =>
+    ms.length ? Math.round(ms.reduce((a, b) => a + b, 0) / ms.length) + ' ms' : '—'
+  const retries = rows.filter((r) => r.retry !== null)
+  const value = (x: ApiSample) =>
+    x.status === 0
+      ? t('health.interrupted')
+      : x.status === 408 || x.status === 504
+        ? t('health.timeout')
+        : x.status === 429
+          ? t('health.limited')
+          : 'HTTP ' + x.status
+  return (
+    <details className="mx-4 my-2 rounded-xl border border-(--border-subtle) text-xs">
+      <summary className="cursor-pointer px-3 py-2 font-medium">
+        {host} · {t('health.title')} · {t('health.rate')}{' '}
+        {((ok.length / rows.length) * 100).toFixed(1)}%
+      </summary>
+      <div className="space-y-2 px-3 pb-3">
+        <p className="text-muted-foreground">{t('health.hint')}</p>
+        <select
+          aria-label={t('health.providers')}
+          className="max-w-full rounded-lg border bg-background p-1"
+          value={provider}
+          onChange={(e) => setProvider(e.target.value)}
+        >
+          <option value="">{t('health.providers')}</option>
+          {ids.map((id) => (
+            <option key={id} value={id}>
+              {id}
+            </option>
+          ))}
+        </select>
+        <div className="grid grid-cols-2 gap-2 tabular-nums sm:grid-cols-3">
+          {[
+            [t('health.samples'), rows.length],
+            [t('health.failed'), rows.length - ok.length],
+            [t('health.retries'), retries.length ? retries.filter((r) => r.retry).length : '—'],
+            [t('health.mean'), avg(ok.map((r) => r.duration))],
+            [t('health.first'), avg(ok.flatMap((r) => (r.firstMs === null ? [] : [r.firstMs])))],
+            [
+              t('health.errors'),
+              rows.filter((r) => [408, 504].includes(r.status)).length +
+                ' / ' +
+                rows.filter((r) => r.status === 429).length,
+            ],
+          ].map(([k, v]) => (
+            <div key={k} className="flex flex-col gap-1">
+              <span className="text-muted-foreground">{k}</span>
+              <strong>{v}</strong>
+            </div>
+          ))}
+        </div>
+        <div className="max-h-48 overflow-y-auto">
+          <div className="text-muted-foreground">{t('health.models')}</div>
+          {rows
+            .slice()
+            .reverse()
+            .map((r, i) => (
+              <div key={i} className="flex flex-wrap gap-2 border-t border-(--border-subtle) py-1">
+                <span className="min-w-0 flex-1 wrap-anywhere">
+                  {r.model} → {r.returned ?? '—'}
+                </span>
+                <span>
+                  {value(r)} · {r.duration} ms
+                </span>
+              </div>
+            ))}
+        </div>
+      </div>
+    </details>
+  )
+}
 function ComputerRows({
   page,
   agent,
@@ -177,6 +258,7 @@ function ComputerRows({
   const [offset, setOffset] = useState(0)
   const [attempt, setAttempt] = useState(0)
   const [data, setData] = useState<ReadState>(null)
+  const [health, setHealth] = useState<ApiSample[]>([])
   const {
     range: { from, to },
     filters: { scope, model, project, bot },
@@ -205,6 +287,7 @@ function ComputerRows({
       sessions: { offset, ...(agent === 'all' ? {} : { agentId: agent }) },
     }).then(
       (result) => {
+        if (current) setHealth(result.apiHealth ?? [])
         if (current)
           setData(bot && result.botId !== bot.id ? 'update' : (result.sessions ?? 'update'))
       },
@@ -237,6 +320,7 @@ function ComputerRows({
         </div>
       ) : (
         <>
+          {!bot && health.length > 0 && <Health host={hostLabel} samples={health} />}
           {data.rows.map((row, position) => (
             <SessionRow
               key={JSON.stringify([row.agentId, row.acpSessionId, row.project, position])}

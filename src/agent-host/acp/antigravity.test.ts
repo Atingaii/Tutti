@@ -2967,6 +2967,7 @@ describe("agy's commands that outlive their turn", () => {
         entryId: 't:call-1',
         stopCapability: 'process_tree',
         outputReadable: true,
+        daemon: true,
       },
     ])
     expect(thread.last('backgroundRunning')).toMatchObject({ running: true, listed: false })

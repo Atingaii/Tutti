@@ -107,7 +107,8 @@ function WorkspaceComputerRow({
           <ComputerUpdateControl
             key={id}
             info={list.updates[id]}
-            request={() => list.update(id)}
+            request={(target) => list.update(id, target)}
+            computerName={name}
             online={state === 'online'}
           />
         </div>

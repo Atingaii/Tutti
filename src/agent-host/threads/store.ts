@@ -472,9 +472,10 @@ export class ThreadStore {
     from: number | null = null,
     images: ImageMode = 'refs',
     digest = false,
+    exact = false,
   ): Promise<ThreadPage | null> {
     return this.read(
-      { op: 'page', sessionId, before, from, images, ...(digest ? { digest: true } : {}) },
+      { op: 'page', exact, sessionId, before, from, images, ...(digest ? { digest: true } : {}) },
       sessionId,
     )
   }

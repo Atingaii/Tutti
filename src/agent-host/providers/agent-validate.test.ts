@@ -122,6 +122,13 @@ describe('agent-validate 静态模型服务商 RPC 校验', () => {
       validateAgentProviderDisconnect({ agentId: 'codex', providerId: 'openai-proxy' }),
     ).toEqual({ agentId: 'codex', providerId: 'openai-proxy' })
 
+    expect(() =>
+      validateAgentProviderSetDefault({
+        agentId: 'claude-code',
+        choice: null,
+        officialDisabled: 'yes',
+      }),
+    ).toThrow()
     expect(validateAgentProviderSetDefault({ agentId: 'claude-code', choice: null })).toEqual({
       agentId: 'claude-code',
       choice: null,

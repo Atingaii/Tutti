@@ -464,5 +464,15 @@
       "unreachable": "Tutti can’t reach its relay. Check this device’s connection.",
       "retry": "Try again"
     }
+  },
+  "force": {
+    "options": "Update options",
+    "title": "Update {{name}}",
+    "safe": "Safe updates wait for a checkpoint. Supported sessions resume automatically. You can continue interrupted sessions from their history.",
+    "warning": "Forcing revision {{revision}} may interrupt tools and terminals. Unfinished commands will not be replayed. Requires terminal access.",
+    "wait": "Keep waiting",
+    "now": "Force update",
+    "queued": "Update requested",
+    "failed": "Could not start the update. Check terminal access and reconnect."
   }
 }

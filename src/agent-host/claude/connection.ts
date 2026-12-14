@@ -80,6 +80,7 @@ import {
   defaultModeFromSettings,
   effortLevelsForModel,
   OPTION_IDS,
+  resolveListedModel,
   settingsModel,
   type InheritedEffort,
   type SessionChoices,
@@ -124,6 +125,7 @@ import {
 } from './reports'
 import {
   chainForkedUuids,
+  forkCut as transcriptForkCut,
   forkedFromSessions,
   forkedUuids,
   hasDirectRef,
@@ -1015,29 +1017,59 @@ export class ClaudeConnection implements AgentConnection {
 
   /**
    * The uuid of the message a fork ends at: the API message id Tutti has, as this connection saw
-   * it or the history has it, else the message with its text at its occurrence, which also finds
-   * one the ACP adapter named.
+   * it, in the full on-disk transcript (which preserves turns before automatic compactions), or
+   * else in the SDK's history; falls back to text and occurrence for adapter-era threads.
    */
   private async forkUuid(sessionId: string, cwd: string, point: ForkPoint): Promise<string | null> {
     const live = this.sessions.get(sessionId)?.uuids.get(point.messageId)
     if (live) return live
+    const records = await this.transcript(sessionId, cwd).catch(() => null)
+    if (records && records.length > 0) {
+      const hasMessageId = records.some(
+        (record) =>
+          record.type === 'assistant' &&
+          (record.message as { id?: unknown } | undefined)?.id === point.messageId,
+      )
+      const resolvedRefs =
+        !hasMessageId && forkedFromSessions(records).length > 0
+          ? await this.resolveAncestorRefs(sessionId, cwd, records, point.messageId)
+          : undefined
+      const found = transcriptForkCut(records, point, resolvedRefs)
+      if (found) return found
+    }
     const sdk = this.requireSdk()
     const history = await this.withConfigDir(() => sdk.getSessionMessages(sessionId, { dir: cwd }))
-    const groups = new Map<string, { uuid: string; text: string }>()
+    const groups = new Map<string, { uuid: string; text: string; uuids: Set<string> }>()
     for (const message of history) {
       if (message.type !== 'assistant' || message.parent_tool_use_id) continue
       const inner = message.message as AssistantMessage['message'] | undefined
       const id = inner?.id ?? message.uuid
-      const group = groups.get(id) ?? { uuid: message.uuid, text: '' }
+      const group = groups.get(id) ?? {
+        uuid: message.uuid,
+        text: '',
+        uuids: new Set<string>(),
+      }
       group.uuid = message.uuid
-      for (const block of inner?.content ?? []) {
-        if (block.type === 'text') group.text += (block as { text: string }).text
+      group.uuids.add(message.uuid)
+      const content = inner?.content
+      if (typeof content === 'string') {
+        group.text += content
+      } else if (Array.isArray(content)) {
+        for (const block of content) {
+          if (block.type === 'text') group.text += (block as { text: string }).text
+        }
       }
       groups.set(id, group)
     }
     const exact = groups.get(point.messageId)
     if (exact) return exact.uuid
-    const same = [...groups.values()].filter((group) => group.text === point.text)
+    for (const group of groups.values()) {
+      if (group.uuids.has(point.messageId)) return group.uuid
+    }
+    const targetText = point.text.replace(/\r\n/g, '\n')
+    const same = [...groups.values()].filter(
+      (group) => group.text.replace(/\r\n/g, '\n') === targetText,
+    )
     return same[point.occurrence - 1]?.uuid ?? null
   }
 
@@ -2700,14 +2732,18 @@ export class ClaudeConnection implements AgentConnection {
         return
       case OPTION_IDS.model: {
         if (typeof value !== 'string') break
-        await query.setModel(value === DEFAULT_MODEL ? undefined : value)
-        session.choices.model = value
+        const resolved =
+          value === DEFAULT_MODEL
+            ? DEFAULT_MODEL
+            : (resolveListedModel(session.models, value, { allowDefault: true })?.value ?? value)
+        await query.setModel(resolved === DEFAULT_MODEL ? undefined : resolved)
+        session.choices.model = resolved
         // The effort and fast mode a model offers are its own: a chosen effort it lacks goes to the
         // nearest lower level it offers, else to its default.
         const levels =
           session.customEffortLevels !== undefined
             ? [...session.customEffortLevels]
-            : effortLevelsForModel(session.models, value)
+            : effortLevelsForModel(session.models, resolved)
         const effort = session.choices.effort
         if (effort !== DEFAULT_EFFORT && !levels.includes(effort)) {
           const carried = carriedEffort(levels, effort)

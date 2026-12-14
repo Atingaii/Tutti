@@ -29,8 +29,17 @@ export function workspaceRelease(
   publicKey: string,
   origin: string,
   installed: number,
+  confirmed?: number,
 ): boolean {
   const revision = signedRevision(installer, signature, publicKey, origin)
+  if (
+    confirmed !== undefined &&
+    (confirmed !== revision ||
+      confirmed <= installed ||
+      !Number.isSafeInteger(confirmed) ||
+      /^destination='[^']+'/m.test(installer.toString('utf8')))
+  )
+    throw new Error('The confirmed update has changed')
   if (!Number.isSafeInteger(installed) || installed <= 0)
     throw new Error('Invalid installed revision')
   if (revision !== installed) return revision > installed

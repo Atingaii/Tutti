@@ -3501,5 +3501,17 @@
       "postCount": "{{count}} posts",
       "open": "Open panel"
     }
+  },
+  "navigation": {
+    "save": "Bookmark",
+    "remove": "Remove bookmark",
+    "all": "All",
+    "saved": "Bookmarks",
+    "back": "Back",
+    "next": "Forward",
+    "retry": "Retry",
+    "more": "Load newer messages",
+    "storageError": "Could not save bookmarks on this device.",
+    "unavailable": "Could not load this message."
   }
 }

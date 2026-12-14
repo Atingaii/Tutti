@@ -45,6 +45,8 @@ import { flushFrame, registerThreadFrameFlush, scheduleFrameFlush } from './fram
 // sequence order; a gap or a patch for an unknown entry refetches a snapshot.
 
 export interface Replica {
+  windows?: { from: number; end: number; page: OlderPage }[] | undefined
+  gap?: HistoryGap | undefined
   state: ThreadState | null // null until the first snapshot arrives
   seq: number
   status: 'loading' | 'ready' | 'error'
@@ -282,20 +284,23 @@ function fetchSnapshot(
   const existing = snapshotsInFlight.get(sessionId)
   if (existing) return existing
   const current = useThreadsStore.getState().replicas[sessionId]
-  // A replica that holds older pages keeps them: the snapshot reaches back as far as it does.
+  // Reconnect from a bounded tail, preserving an older prefix only across verified overlap.
   const request =
-    method === 'sessions.snapshot' && current?.state
-      ? host(method, { sessionId, from: current.older ?? 0 })
+    method === 'sessions.snapshot' && current?.state && current.state.order.length <= SLICE_SIZE * 2
+      ? host(method, { sessionId, from: current.gap?.tail ?? current.older ?? 0 })
       : host(method, { sessionId })
   const run = request
-    .then((snapshot) => receiveSnapshot(sessionId, snapshot))
+    .then((snapshot) => {
+      if (useThreadsStore.getState().replicas[sessionId]) receiveSnapshot(sessionId, snapshot)
+    })
     .catch((error: unknown) => {
       const latest = useThreadsStore.getState().replicas[sessionId]
+      if (!latest) return
       setReplica(sessionId, {
         ...EMPTY,
         ...latest,
         loadingOlder: false,
-        status: 'error',
+        status: latest.state ? 'ready' : 'error',
         error: errorMessage(error),
       })
     })
@@ -333,12 +338,35 @@ function receiveSnapshot(sessionId: string, snapshot: SessionSnapshot): void {
   if (suggestionHolds.has(sessionId)) state = withClearedSuggestion(state)
   if (activity && writingEntryId(state) !== activity.entryId) activity = null
   const writingStalled = setWritingActivity(sessionId, activity, now)
+  const previous = useThreadsStore.getState().replicas[sessionId]
+  const split = previous?.gap
+  const first = state.order[0]
+  const prefix = first && previous?.state ? previous.state.order.indexOf(first) : -1
+  const oldTail = split && previous?.state ? previous.state.order.indexOf(split.first) : 0
+  const retain =
+    previous?.state &&
+    prefix > 0 &&
+    first &&
+    snapshot.older !== null &&
+    previous.seq <= snapshot.seq &&
+    oldTail >= 0 &&
+    prefix >= oldTail &&
+    !buffered.some((batch) => batch.patches.some((p) => p.op === 'thread.reset')) &&
+    previous.state.order.slice(prefix).every((id, i) => state.order[i] === id)
+  if (retain && previous?.state) {
+    const old = previous.state
+    state = prependEntries(
+      state,
+      old.order.slice(0, prefix).map((id) => old.byId[id]!),
+    )
+  }
   setReplica(sessionId, {
+    gap: retain ? split : undefined,
     state,
     seq,
     status: 'ready',
     error: null,
-    older: snapshot.older,
+    older: retain && previous ? previous.older : snapshot.older,
     loadingOlder: false,
     olderFailure: null,
     plan: snapshot.plan,
@@ -419,9 +447,10 @@ function flush(): void {
       }
       const hadSending = sending.has(batch.sessionId)
       let state = applyPatches(prevState, batch.patches, {
-        partial: replica.older !== null,
+        partial: !!replica.gap || replica.older !== null,
       })
       if (resets) {
+        seekEpoch.delete(batch.sessionId)
         if (hadSending) state = settleSnapshot(batch.sessionId, state)
         if (suggestionHolds.has(batch.sessionId)) state = withClearedSuggestion(state)
       } else {
@@ -447,7 +476,13 @@ function flush(): void {
       )
       const writingStalled = setWritingActivity(batch.sessionId, activity, now)
       next ??= { ...replicas }
-      next[batch.sessionId] = { ...replica, state, seq: batch.seq, writingStalled }
+      next[batch.sessionId] = {
+        ...replica,
+        ...(resets ? { gap: undefined, windows: undefined } : {}),
+        state,
+        seq: batch.seq,
+        writingStalled,
+      }
       if (mayHaveMutatedMedia(prevState, state, batch.patches)) {
         invalidateMediaForSession(batch.sessionId)
         invalidateFilePreviewCache({
@@ -639,12 +674,156 @@ export function loadOlder(sessionId: string, now = false): Promise<boolean> | un
   return requestPage(sessionId, replica, replica.older)
 }
 
+// Keep one remote history window alongside the live tail. Only the view
+// inserts a separator, so it can never leak into exports or turn counts.
+export interface HistoryGap {
+  next: number
+  tail: number
+  first: string
+}
+const SLICE_SIZE = 64
+const seekEpoch = new Map<string, symbol>()
+export function beginSeek(id: string) {
+  const epoch = Symbol()
+  seekEpoch.set(id, epoch)
+  return () => seekEpoch.get(id) === epoch
+}
+const replicaOf = (id: string) => useThreadsStore.getState().replicas[id]
+async function historySlice(
+  sessionId: string,
+  from: number,
+  before: number,
+  anchor: number,
+  valid: () => boolean,
+) {
+  for (;;) {
+    try {
+      const page = await host('sessions.page', { sessionId, from, before, exact: true })
+      return { page, end: before }
+    } catch (error) {
+      if (
+        !valid() ||
+        before - from <= 1 ||
+        !/32 MiB|too (long|large)|过长|过大|太大/i.test(errorMessage(error))
+      )
+        throw error
+      const mid = from + Math.floor((before - from) / 2)
+      if (anchor < mid) before = mid
+      else from = mid
+    }
+  }
+}
+export async function seekHistory(
+  sessionId: string,
+  pos: number | null,
+  entryId: string,
+  valid: () => boolean,
+): Promise<boolean> {
+  const pending = snapshotsInFlight.get(sessionId) ?? pagesInFlight.get(sessionId)
+  if (pending) await pending
+  const start = replicaOf(sessionId)
+  if (!valid() || !start?.state) return false
+  if (start.state.byId[entryId]) return true
+  const tail = start.gap?.tail ?? start.older
+  if (pos === null || tail === null || pos >= tail) return loadThrough(sessionId, 0, valid, entryId)
+  const from = Math.max(0, pos - SLICE_SIZE / 2)
+  const before = Math.min(tail, pos + SLICE_SIZE / 2)
+  const cached = start.windows?.find(
+    (w) => w.from === from && w.end === before && w.page.entries.some((e) => e.id === entryId),
+  )
+  const { page, end } = cached ?? (await historySlice(sessionId, from, before, pos, valid))
+  flushFrame()
+  const now = replicaOf(sessionId)
+  if (
+    !valid() ||
+    !now?.state ||
+    now.gap !== start.gap ||
+    now.older !== start.older ||
+    snapshotsInFlight.has(sessionId)
+  )
+    return false
+  if (!page.entries.some((e) => e.id === entryId)) return loadThrough(sessionId, 0, valid, entryId)
+  let latest = now.state
+  if (now.gap) {
+    const at = latest.order.indexOf(now.gap.first)
+    if (at < 0) return false
+    const order = latest.order.slice(at)
+    const byId = { ...latest.byId }
+    for (const id of latest.order.slice(0, at)) delete byId[id]
+    latest = { ...latest, order, byId }
+  }
+  const first = latest.order[0]
+  if (!first) return false
+  const gap = end < tail ? { next: end, tail, first } : undefined
+  setReplica(sessionId, {
+    ...now,
+    windows: [{ from, end, page }, ...(now.windows ?? []).filter((w) => w.from !== from)].slice(
+      0,
+      3,
+    ),
+    state: prependEntries(latest, page.entries),
+    older: page.older,
+    gap,
+    olderFailure: null,
+    loadingOlder: false,
+  })
+  return true
+}
+
+const filling = new Map<string, Promise<boolean>>()
+export function fillHistoryGap(sessionId: string): Promise<boolean> {
+  const existing = filling.get(sessionId)
+  if (existing) return existing
+  const gap = replicaOf(sessionId)?.gap
+  if (!gap) return Promise.resolve(true)
+  const valid = () => replicaOf(sessionId)?.gap === gap
+  const run = historySlice(
+    sessionId,
+    gap.next,
+    Math.min(gap.tail, gap.next + SLICE_SIZE),
+    gap.next,
+    valid,
+  )
+    .then(({ page, end }) => {
+      flushFrame()
+      const current = replicaOf(sessionId)
+      if (!current?.state || !valid()) return false
+      const { state } = current
+      const at = state.order.indexOf(gap.first)
+      if (at < 0) return false
+      const added = page.entries.filter((e) => !state.byId[e.id])
+      const byId = { ...state.byId }
+      for (const entry of added) byId[entry.id] = entry
+      const order = [
+        ...state.order.slice(0, at),
+        ...added.map((e) => e.id),
+        ...state.order.slice(at),
+      ]
+      setReplica(sessionId, {
+        ...current,
+        state: { ...state, order, byId },
+        gap: end < gap.tail ? { ...gap, next: end } : undefined,
+      })
+      return true
+    })
+    .catch(() => false)
+    .finally(() => filling.delete(sessionId))
+  filling.set(sessionId, run)
+  return run
+}
+
 /**
- * Loads everything back to the position `pos` in one request, for a jump to an entry the replica
+ * Loads everything back to the position `pos` in bounded requests, for a jump to an entry the replica
  * does not hold yet. False when a page failed or the replica went away.
  */
-export async function loadThrough(sessionId: string, pos: number): Promise<boolean> {
+export async function loadThrough(
+  sessionId: string,
+  pos: number,
+  valid: () => boolean = () => true,
+  entryId?: string,
+): Promise<boolean> {
   for (;;) {
+    if (!valid()) return false
     const waiting = snapshotsInFlight.get(sessionId) ?? pagesInFlight.get(sessionId)
     if (waiting) {
       await waiting
@@ -652,8 +831,21 @@ export async function loadThrough(sessionId: string, pos: number): Promise<boole
     }
     const replica = useThreadsStore.getState().replicas[sessionId]
     if (!replica?.state) return false
+    if (entryId && replica.state.byId[entryId]) return true
+    if (replica.gap && (entryId || pos < replica.gap.tail)) {
+      if (!(await fillHistoryGap(sessionId))) return false
+      continue
+    }
     if (replica.older === null || replica.older <= pos) return true
-    if (!(await requestPage(sessionId, replica, replica.older, pos))) return false
+    if (
+      !(await requestPage(
+        sessionId,
+        replica,
+        replica.older,
+        Math.max(pos, replica.older - SLICE_SIZE),
+      ))
+    )
+      return false
   }
 }
 
@@ -665,10 +857,14 @@ function requestPage(
   from?: number,
 ): Promise<boolean> {
   setReplica(sessionId, { ...replica, loadingOlder: true })
-  const run = host(
-    'sessions.page',
-    from === undefined ? { sessionId, before } : { sessionId, before, from },
+  const run = historySlice(
+    sessionId,
+    from ?? Math.max(0, before - SLICE_SIZE),
+    before,
+    before - 1,
+    () => true,
   )
+    .then(({ page }) => page)
     .then((page) => {
       receivePage(sessionId, before, page)
       return true
@@ -729,6 +925,7 @@ export function keepWatched(sessionIds: readonly string[]): void {
 }
 
 function clearSessionBuffers(sessionId: string): void {
+  seekEpoch.delete(sessionId)
   pending.delete(sessionId)
   pendingOverflow.delete(sessionId)
   fresh.delete(sessionId)

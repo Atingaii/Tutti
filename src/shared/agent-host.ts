@@ -1564,6 +1564,29 @@ export function isWaitingBackground(summary: Pick<SessionSummary, 'status' | 'ph
 }
 
 /**
+ * Whether a session currently has active background work expected to finish or report back
+ * (non-daemon commands, sub-agents, monitors, schedules, or an unnamed wait). When the host
+ * explicitly reports `stillRunning: null`, passive waits (such as idle Swarm workers or daemon
+ * preview servers) do not count as active background work even while the prompt stays open.
+ */
+export function hasActiveBackgroundWork(
+  summary: Pick<SessionSummary, 'status' | 'phase' | 'stillRunning'>,
+): boolean {
+  const still = summary.stillRunning
+  if (still != null) {
+    return (
+      still.commands > 0 ||
+      still.subagents > 0 ||
+      (still.monitors ?? 0) > 0 ||
+      (still.scheduled ?? 0) > 0 ||
+      still.unnamed === true
+    )
+  }
+  if (still === null) return false
+  return isWaitingBackground(summary)
+}
+
+/**
  * Whether a session is actively running a turn (as opposed to idle or only waiting on background
  * work).
  */
@@ -2947,7 +2970,7 @@ export interface HostContract {
   }
   // With `from`, reaching back to the turn holding that position, for a jump in the outline.
   'sessions.page': {
-    params: { sessionId: string; before: number; from?: number }
+    params: { sessionId: string; before: number; from?: number; exact?: boolean }
     result: OlderPage
     deviceResult: OlderPage | DigestedPage
   }
@@ -4199,7 +4222,11 @@ export interface HostContract {
     result: AgentProvidersConfig
   }
   'agentProviders.setDefault': {
-    params: { agentId: AgentId; choice: AgentDefaultProviderChoice | null }
+    params: {
+      agentId: AgentId
+      choice: AgentDefaultProviderChoice | null
+      officialDisabled?: boolean
+    }
     result: AgentProvidersConfig
   }
   'agentProviders.discover': {

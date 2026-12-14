@@ -1,3 +1,4 @@
+import { hostRead } from './host-read'
 // `window.tutti` for the web client: the agent and terminal hosts over the encrypted channel, the
 // host's settings and host-level actions as its owner's calls to the host, and in place of main
 // what a browser can do itself. What needs the desktop app's own window is never offered: the
@@ -1069,7 +1070,7 @@ export function webApi(link: HostLink, settings: WebSettings, context: WebHostCo
     agents: {
       request: ((method: string, params: unknown) =>
         mediaRequest(link, method, params) ??
-        link.request(method, params)) as TuttiApi['agents']['request'],
+        hostRead(link, method, params)) as TuttiApi['agents']['request'],
       onEvent: (listener) => link.onHostEvent((event) => listener(event as HostEvent)),
       onConnection: connectionListener,
       // The link connects again by itself; a host that stopped its agent host starts it here.

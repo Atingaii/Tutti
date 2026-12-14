@@ -165,6 +165,14 @@ async function main(): Promise<void> {
     }
     return
   }
+  const confirmed = process.argv[2] === '--force-revision' ? Number(process.argv[3]) : undefined
+  if (confirmed !== undefined) {
+    if (!Number.isSafeInteger(confirmed) || confirmed <= 0)
+      throw new Error('Invalid update revision')
+    // A scheduled update may already be in its four-minute safe wait.
+    // Never interrupt it or bypass the lock in the signed installer.
+    await exec('flock', ['-w', '270', path.join(base, 'install.lock'), 'true'], { timeout: 275000 })
+  }
   const binding = await readWorkspaceBinding(data)
   if (!binding) return
   // Price snapshots are data. Refresh even when sessions keep a release upgrade on hold.
@@ -189,14 +197,22 @@ async function main(): Promise<void> {
   if (!key) throw new Error('Missing workspace update key')
   const url = `${binding.origin}/workspace/install.sh`
   const [installer, signature] = await Promise.all([download(url), download(url + '.sig')])
-  if (!workspaceRelease(installer, signature, key, binding.origin, Number(installed))) return
+  if (!workspaceRelease(installer, signature, key, binding.origin, Number(installed), confirmed))
+    return
+  const work =
+    confirmed === undefined
+      ? null
+      : await workspaceRestartSample(controlSocketPath(data) ?? '').catch(() => null)
+  if (confirmed !== undefined && (!work || work.work.incomplete))
+    throw new Error('Workspace state is unavailable')
+  const force = work && workspaceRestartSessions(work.work, true) === null
   // Stage the signed package even during a turn. The installer guards activation
   // under the install lock, after downloading and verifying the archive.
   const { stdout, stderr } = await exec('/bin/sh', [
     '-c',
     installer.toString('utf8'),
     'sh',
-    '--auto-upgrade',
+    force ? '--upgrade' : '--auto-upgrade',
   ]).catch((error: unknown) => {
     const detail =
       error && typeof error === 'object' && 'stderr' in error

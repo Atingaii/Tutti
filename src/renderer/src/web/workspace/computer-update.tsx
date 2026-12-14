@@ -33,22 +33,27 @@ export function ComputerUpdateControl({
   request,
   online,
   compact,
+  computerName,
 }: {
+  computerName?: string
   info?: ComputerUpdate
-  request: () => Promise<void>
+  request: (target?: number) => Promise<void>
   online: boolean
   compact?: { name: string; dismiss: () => void }
 }) {
   const { t } = useTranslation('web')
   const [progress, setProgress] = useState<'sending' | 'error' | null>(null)
+  const [confirmation, confirm] = useState<number | null>(null)
+  const [queued, markQueued] = useState<number | null>(null)
   if (!info) return null
   const { state, target, migration, revision } = info
   const waiting = progress === 'sending' || state === 'pending'
-  const run = async () => {
-    if (waiting || !online) return
+  const run = async (force = false) => {
+    if ((waiting && !force) || !online || progress === 'sending') return
     setProgress('sending')
     try {
-      await request()
+      await request(force ? target : undefined)
+      if (force) markQueued(target)
       setProgress(null)
     } catch {
       setProgress('error')
@@ -148,6 +153,54 @@ export function ComputerUpdateControl({
       </span>
       {state !== 'current' && versions}
       {action}
+      {online &&
+        revision !== null &&
+        revision < target &&
+        !migration &&
+        computerName &&
+        state !== 'current' &&
+        (queued === target ? (
+          <span>{t('force.queued')}</span>
+        ) : (
+          <Popover
+            open={confirmation === target}
+            onOpenChange={(open) => confirm(open ? target : null)}
+          >
+            <PopoverTrigger
+              render={<Button size="xs" variant="ghost" disabled={progress === 'sending'} />}
+            >
+              {t('force.options')}
+            </PopoverTrigger>
+            <PopoverContent side="top" className="max-w-[min(21rem,90vw)] space-y-2">
+              <PopoverTitle>{t('force.title', { name: computerName })}</PopoverTitle>
+              <PopoverDescription>{t('force.safe')}</PopoverDescription>
+              <p className="text-sm text-muted-foreground">
+                {t('force.warning', { revision: target })}
+              </p>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button size="sm" variant="outline" onClick={() => confirm(null)}>
+                  {t('force.wait')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={!online || confirmation !== target}
+                  onClick={() => {
+                    confirm(null)
+                    void run(true)
+                  }}
+                >
+                  {t('force.now')}
+                </Button>
+              </div>
+            </PopoverContent>
+          </Popover>
+        ))}
+      {progress === 'error' && (
+        <span role="alert" className="text-destructive">
+          {t('force.failed')}
+        </span>
+      )}
     </div>
   )
 }

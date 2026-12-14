@@ -13,7 +13,7 @@ interface UpdateNotice {
 interface ComputerList {
   currentId: string | null
   updates: Record<string, ComputerUpdate | undefined>
-  update(id: string): Promise<void>
+  update(id: string, confirmed?: number): Promise<void>
   current: string
   others: { id: string; name: string; status: 'online' | 'offline' | 'unknown'; href: string }[]
   add(): void

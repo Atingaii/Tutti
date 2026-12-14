@@ -190,9 +190,9 @@ export function WorkspaceWorkbench({
     pending
   const [dismissed, setDismissed] = useState<string[]>([])
   const updateComputer = useCallback(
-    async (id: string) => {
+    async (id: string, confirmed?: number) => {
       try {
-        await session.updateComputer(id)
+        await session.updateComputer(id, confirmed)
         listRevision.current += 1
         setSnapshot((current) => ({
           ...current,
@@ -616,7 +616,8 @@ export function WorkspaceWorkbench({
                       {(active || desktop) && <ConnectionDetail id={machine.id} />}
                       <ComputerUpdateControl
                         info={machine.update}
-                        request={() => updateComputer(machine.id)}
+                        request={(target) => updateComputer(machine.id, target)}
+                        computerName={machine.name}
                         online={status === 'online'}
                       />
                     </div>

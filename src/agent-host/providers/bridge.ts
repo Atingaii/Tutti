@@ -1,3 +1,4 @@
+import type { ApiSample } from '@shared/usage'
 import { randomBytes } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -74,6 +75,122 @@ function fail(res: ServerResponse, status: number): void {
 // Each random capability identifies one fixed upstream. No proxy URL, upstream key or
 // forwarded headers ever come from a client request.
 export class ProviderBridge {
+  private readonly samples: ApiSample[] = []
+  health() {
+    return this.samples.slice()
+  }
+  clearHealth() {
+    this.samples.length = 0
+  }
+
+  // Inspect a bounded prefix, without buffering the stream for a second consumer.
+  // Never keep a prompt, URL, header value, response text or exception message.
+  private observe(
+    req: IncomingMessage,
+    res: ServerResponse,
+    route: Pick<Route, 'providerId' | 'agentId' | 'fetch'>,
+    model: string,
+  ) {
+    const count = req.headers['x-stainless-retry-count'] ?? req.headers['x-retry-count']
+    const sample: ApiSample = {
+      at: Date.now(),
+      providerId: route.providerId,
+      agentId: route.agentId,
+      model: model.slice(0, 160),
+      returned: null,
+      firstMs: null,
+      duration: 0,
+      status: 0,
+      retry: typeof count === 'string' && /^\d+$/.test(count) ? Number(count) > 0 : null,
+    }
+    const start = performance.now()
+    const elapsed = () => Math.round(performance.now() - start)
+    let finished = false
+    const done = (status: number) => {
+      if (finished) return
+      finished = true
+      sample.status = status
+      sample.duration = elapsed()
+      this.samples.push(sample)
+      if (this.samples.length > 256) this.samples.shift()
+    }
+    res.once('finish', () => done(res.statusCode))
+    res.once('close', () => done(0))
+    let buffer = ''
+    let remaining = 65536
+    const inspect = (line: string, stream: boolean) => {
+      try {
+        const x = JSON.parse(line) as {
+          model?: string
+          response?: { model?: string }
+          message?: { model?: string }
+          modelVersion?: string
+          choices?: {
+            delta?: { content?: string; reasoning_content?: string; tool_calls?: unknown[] }
+          }[]
+          delta?: unknown
+          type?: string
+        }
+        const m = x.model ?? x.response?.model ?? x.message?.model ?? x.modelVersion
+        if (typeof m === 'string' && /^[a-zA-Z0-9._/:@+-]{1,160}$/.test(m) && !/^sk-/i.test(m))
+          sample.returned = m
+        const delta = x.choices?.[0]?.delta
+        if (
+          stream &&
+          sample.firstMs === null &&
+          (delta?.content ||
+            delta?.reasoning_content ||
+            delta?.tool_calls?.length ||
+            (x.type?.endsWith('.delta') && x.delta) ||
+            x.type === 'content_block_delta')
+        )
+          sample.firstMs = elapsed()
+      } catch {
+        /* Ignore incomplete frames and non-JSON streams. */
+      }
+    }
+    return async (url: string, init: RequestInit) => {
+      let response: Response
+      try {
+        response = await route.fetch(url, init)
+      } catch (err) {
+        const cause = err instanceof Error ? err.cause : undefined
+        done(
+          err instanceof Error &&
+            (err.name === 'TimeoutError' ||
+              (cause instanceof Error && cause.name.includes('Timeout')))
+            ? 408
+            : 0,
+        )
+        throw err
+      }
+      if (!response.ok || !response.body) return response
+      const stream = response.headers.get('content-type')?.includes('text/event-stream') === true
+      const decoder = new TextDecoder()
+      const body = response.body.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          transform(bytes, controller) {
+            if (remaining > 0 && (sample.firstMs === null || !sample.returned)) {
+              buffer += decoder.decode(bytes.subarray(0, remaining), { stream: true })
+              remaining -= bytes.length
+              if (stream) {
+                const lines = buffer.split('\n')
+                buffer = lines.pop() ?? ''
+                for (const line of lines) if (line.startsWith('data:')) inspect(line.slice(5), true)
+              }
+              if (remaining <= 0) buffer = ''
+            }
+            controller.enqueue(bytes)
+          },
+          flush() {
+            if (!stream && buffer) inspect(buffer + decoder.decode(), false)
+          },
+        }),
+      )
+      return new Response(body, { status: response.status, headers: response.headers })
+    }
+  }
+
   private readonly directRoutes = new Map<string, DirectRoute>()
   private readonly routes = new Map<string, Route & { signatures: Map<string, string> }>()
   private readonly server = createServer((req, res) => {
@@ -226,7 +343,12 @@ export class ProviderBridge {
           input.reasoning = { ...existing, effort: level }
         } else input.reasoning_effort = level
       }
-      const response = await direct.fetch(direct.url, {
+      const response = await this.observe(
+        req,
+        res,
+        direct,
+        direct.model,
+      )(direct.url, {
         method: 'POST',
         redirect: 'error',
         headers: { ...direct.headers, 'content-type': 'application/json' },
@@ -292,7 +414,12 @@ export class ProviderBridge {
             request.stream ? ':streamGenerateContent?alt=sse' : ':generateContent',
           )
         : route.url
-    const upstream = await route.fetch(url, {
+    const upstream = await this.observe(
+      req,
+      res,
+      route,
+      request.model,
+    )(url, {
       method: 'POST',
       headers: { ...route.headers, 'content-type': 'application/json' },
       redirect: 'error',

@@ -487,5 +487,21 @@
     "hit": "缓存命中率",
     "unpriced": "估算费用不含缺少价格的模型。",
     "update": "请先更新所选电脑上的 Tutti，才能按 Bot 筛选用量。"
+  },
+  "health": {
+    "title": "API 健康",
+    "hint": "仅统计本机服务启动以来经本地 API 转发的最近 256 次请求，按所选日期筛选。未获取的数据以横线表示。",
+    "models": "请求模型 → 接口返回模型",
+    "providers": "全部服务商",
+    "samples": "请求数",
+    "failed": "失败",
+    "retries": "已报告重试",
+    "mean": "平均响应耗时",
+    "first": "平均首 Token",
+    "errors": "超时 / 限流",
+    "timeout": "超时",
+    "limited": "限流",
+    "interrupted": "连接中断",
+    "rate": "成功率"
   }
 }

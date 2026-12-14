@@ -938,7 +938,7 @@ function applyJsoncChanges(
  */
 export async function writeTerminalProviderConfig(
   params: TerminalWriteParams,
-): Promise<{ file: string; backupId: string | null }> {
+): Promise<{ file: string; backupId: string | null; written: boolean }> {
   const file = terminalConfigPath(params)
   if (!file) throw new Error(`Terminal configuration is not supported for ${params.harnessId}`)
 
@@ -957,7 +957,7 @@ export async function writeTerminalProviderConfig(
   const providerKey = managedProviderKey(params.provider.id)
   const customHeaders = sanitizeCustomHeaders(params.provider.headers)
 
-  const { backupId } = await params.backups.writeFile({
+  const { backupId, written } = await params.backups.writeFile({
     agentId: params.agentId,
     file,
     reason: 'write',
@@ -1090,7 +1090,7 @@ export async function writeTerminalProviderConfig(
     },
   })
 
-  return { file, backupId }
+  return { file, backupId, written }
 }
 
 /**

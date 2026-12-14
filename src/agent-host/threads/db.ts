@@ -1614,10 +1614,12 @@ export class ThreadDb {
     reach: number | null = null,
     images: ImageMode = 'refs',
     digest = false,
+    exact = false,
   ): ThreadPage | null {
     return this.guard((sql) => {
       const bound = before ?? END
       if (reach !== null && reach < bound) {
+        if (exact) return this.pageOf(sql, sessionId, reach, bound, images, digest)
         const turn = sql.turnFrom.get(sessionId, reach)?.turn
         const start = turn === undefined || turn === null ? reach : Math.min(Number(turn), reach)
         return this.pageOf(sql, sessionId, start, bound, images, digest)

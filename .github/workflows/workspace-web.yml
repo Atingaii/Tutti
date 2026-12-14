@@ -12,6 +12,20 @@ permissions:
   contents: read
 
 jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm test --maxWorkers=3
   workspace:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -32,7 +46,7 @@ jobs:
       - name: Verify account and marketplace boundaries
         run: node --test --test-concurrency=1 tools/workspace/account-service.test.mjs
       - name: Check the Web client
-        run: pnpm typecheck:web
+        run: pnpm typecheck
       - name: Build the Web workspace
         run: |
           pnpm exec vite build -c vite.viewers.config.mts

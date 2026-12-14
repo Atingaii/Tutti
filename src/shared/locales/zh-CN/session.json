@@ -3349,5 +3349,17 @@
       "postCount": "共 {{count}} 条留言",
       "open": "打开面板"
     }
+  },
+  "navigation": {
+    "save": "收藏",
+    "remove": "取消收藏",
+    "all": "全部",
+    "saved": "已收藏",
+    "back": "后退",
+    "next": "前进",
+    "retry": "重试",
+    "more": "加载后续消息",
+    "storageError": "无法在此设备上保存收藏。",
+    "unavailable": "无法加载这条消息。"
   }
 }

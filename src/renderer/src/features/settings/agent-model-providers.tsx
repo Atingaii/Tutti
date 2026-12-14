@@ -457,6 +457,57 @@ export function AgentModelProvidersSection({ status }: { status: AgentStatus }) 
           </div>
         )}
 
+        {loaded && config.bindings.length > 0 && (
+          <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
+            <span>{t('modelSources.official')}</span>
+            <SettingSwitch
+              label={t('modelSources.official')}
+              checked={!config.officialDisabled}
+              disabled={busyId !== null}
+              onChange={(enabled) => {
+                const binding =
+                  config.bindings.find(
+                    (b) =>
+                      b.providerId ===
+                      (config.defaultSelection?.kind === 'provider'
+                        ? config.defaultSelection.providerId
+                        : null),
+                  ) ?? config.bindings[0]
+                if (!binding) return
+                const provider = providers.find((p) => p.id === binding.providerId)
+                const available = provider?.models.filter((m) => m.enabled && !m.missingUpstream)
+                const model =
+                  available?.find((m) => m.id === binding.mainModel)?.id ??
+                  available?.[0]?.id ??
+                  (!provider?.models.length ? binding.mainModel : null)
+                if (!enabled && (!provider || !model)) {
+                  setError(t('modelSources.required'))
+                  return
+                }
+                setError(null)
+                setBusyId('official')
+                void request('agentProviders.setDefault', {
+                  agentId: status.id,
+                  officialDisabled: !enabled,
+                  choice: enabled
+                    ? (config.defaultSelection ?? null)
+                    : {
+                        kind: 'provider',
+                        providerId: binding.providerId,
+                        ...(model ? { model } : {}),
+                      },
+                })
+                  .then((next) => {
+                    setAgentProviderConfig(hostId, status.id, next)
+                    if (Boolean(next.officialDisabled) === enabled)
+                      setError(t('modelSources.upgrade'))
+                  })
+                  .catch((err: unknown) => setError(errorMessage(err)))
+                  .finally(() => setBusyId(null))
+              }}
+            />
+          </div>
+        )}
         <ControlError error={error} wrap />
 
         {discovered.length > 0 && (

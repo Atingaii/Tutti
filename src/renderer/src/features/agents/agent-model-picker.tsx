@@ -1015,7 +1015,7 @@ export function AgentModelPicker({
     const turnsApply = viewingCurrent && hasTurns
     const officialAll = [...basePicker.models, ...basePicker.more]
 
-    if (officialAll.length > 0) {
+    if (officialAll.length > 0 && (isBotMode || !shownProviderConfig.officialDisabled)) {
       const officialGroup = t('providers.officialGroup')
       const officialRow = shownStatus ? agentPickerRow(shownStatus) : null
       const officialSource: RowSource = {
@@ -1267,6 +1267,8 @@ export function AgentModelPicker({
     return { direct, more, sources, order: allRows.map((r) => r.id), hasFavorites: false }
   }, [
     useGroupedMenu,
+    isBotMode,
+    shownProviderConfig.officialDisabled,
     shownHarnessId,
     shownId,
     basePicker.models,

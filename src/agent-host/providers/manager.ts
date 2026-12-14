@@ -80,6 +80,8 @@ export interface AgentProviderManagerDeps {
   onChange?: (agentId: AgentId, config: AgentProvidersConfig) => void
   /** 当 OpenCode 智能体所需的 `OPENCODE_CONFIG_CONTENT` 镜像发生变化时通知宿主刷新进程环境。 */
   onOpenCodeEnvChanged?: (agentId: AgentId) => void | Promise<void>
+  /** Notifies the host when a managed terminal config file (e.g. Codex config.toml) is written or cleared. */
+  onTerminalConfigChanged?: (agentId: AgentId, cleared: boolean) => void | Promise<void>
 }
 
 /** Resolved session launch parameters (direct upstream or via a per-process protocol bridge lease). */
@@ -98,6 +100,12 @@ interface OpenCodeCachedEntry {
 
 export class AgentProviderManager {
   private readonly localBridge = new ProviderBridge()
+  health() {
+    return this.localBridge.health()
+  }
+  clearHealth() {
+    this.localBridge.clearHealth()
+  }
   private port: ProviderLibraryPort
   private unsubProviders: (() => void) | null = null
   private readonly changeListeners = new Set<
@@ -451,7 +459,10 @@ export class AgentProviderManager {
       }
     }
 
+    if (current.officialDisabled && !defaultSelection && nextBindings[0])
+      defaultSelection = { kind: 'provider', providerId: nextBindings[0].providerId }
     const next: AgentProvidersConfig = {
+      ...(current.officialDisabled && nextBindings.length ? { officialDisabled: true } : {}),
       bindings: nextBindings,
       ...(defaultSelection ? { defaultSelection } : {}),
     }
@@ -565,6 +576,7 @@ export class AgentProviderManager {
         : { kind: 'provider', providerId: defaultSelection.providerId }
     }
     const next: AgentProvidersConfig = {
+      ...(current.officialDisabled ? { officialDisabled: true } : {}),
       bindings,
       ...(defaultSelection ? { defaultSelection } : {}),
     }
@@ -585,6 +597,7 @@ export class AgentProviderManager {
   async setDefaultSelection(
     agentId: AgentId,
     choice: AgentDefaultProviderChoice | null,
+    officialDisabled?: boolean,
   ): Promise<AgentProvidersConfig> {
     const current = this.getConfig(agentId)
     if (choice?.kind === 'provider') {
@@ -592,7 +605,10 @@ export class AgentProviderManager {
         throw new Error(`Provider ${choice.providerId} is not selected for ${agentId}`)
       }
     }
+    const disabled = officialDisabled ?? current.officialDisabled
+    if (disabled && choice?.kind !== 'provider') throw new Error('Select a bound model API first.')
     const next: AgentProvidersConfig = {
+      ...(disabled ? { officialDisabled: true } : {}),
       bindings: current.bindings,
       ...(choice ? { defaultSelection: choice } : {}),
     }
@@ -1222,7 +1238,7 @@ export class AgentProviderManager {
     if (!provider.isLocal && provider.authKind !== 'none' && !directKey) {
       throw new Error(`No API key is stored for ${provider.name}`)
     }
-    const { backupId } = await writeTerminalProviderConfig({
+    const { backupId, written } = await writeTerminalProviderConfig({
       ...ctx,
       provider,
       binding,
@@ -1231,6 +1247,9 @@ export class AgentProviderManager {
       token: directKey,
       backups: this.deps.backups,
     })
+    if (written) {
+      await this.deps.onTerminalConfigChanged?.(ctx.agentId, false)
+    }
     return {
       enabled: true,
       backedUp: Boolean(previous?.backedUp || backupId !== null),
@@ -1242,11 +1261,14 @@ export class AgentProviderManager {
     binding: AgentProviderBinding,
   ): Promise<void> {
     if (binding.terminal?.enabled) {
-      await clearTerminalProviderConfig({
+      const cleared = await clearTerminalProviderConfig({
         ...ctx,
         providerId: binding.providerId,
         backups: this.deps.backups,
-      }).catch(() => {})
+      }).catch(() => false)
+      if (cleared) {
+        await this.deps.onTerminalConfigChanged?.(ctx.agentId, true)
+      }
     }
   }
 }

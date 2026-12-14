@@ -169,6 +169,9 @@ describe('the thread database', () => {
     const db = open()
     const all = turns(40, 5) // 8 entries a turn, 320 in all
     db.write('s1', { head, entries: all })
+    expect(ids(db.page('s1', 13, 10, 'refs', false, true)!.entries)).toEqual(
+      ids(all.slice(10, 13).map((p) => p.entry)),
+    )
 
     const latest = db.page('s1', null)!
     expect(latest.entries.length).toBeGreaterThanOrEqual(PAGE_ENTRIES)

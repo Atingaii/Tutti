@@ -519,5 +519,21 @@
     "hit": "Cache hit rate",
     "unpriced": "Estimates exclude models without pricing.",
     "update": "Update Tutti on the selected computers to filter usage by Bot."
+  },
+  "health": {
+    "title": "API health",
+    "hint": "Up to 256 recent requests through this computer’s local API bridge since startup, filtered by date. A dash means unavailable.",
+    "models": "Requested → returned model",
+    "providers": "All providers",
+    "samples": "Requests",
+    "failed": "Failed",
+    "retries": "Reported retries",
+    "mean": "Mean duration",
+    "first": "First token",
+    "errors": "Timeouts / rate limits",
+    "timeout": "Timeout",
+    "limited": "Rate limit",
+    "interrupted": "Connection interrupted",
+    "rate": "Success"
   }
 }

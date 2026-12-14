@@ -380,10 +380,10 @@
   flex: none;
   white-space: pre;
 }
-/* Message Actions is a size container, so it takes no width from its one button on its own. */
+/* Reserve two controls inside the size container even when the row is quiet. */
 .ks-user__meta .ui-mac {
   flex: none;
-  width: 28px;
+  width: 58px;
 }
 .ks-user:hover .ks-user__meta,
 .ks-user__meta:focus-within {
@@ -410,9 +410,9 @@
   left: auto;
   translate: 50% 0;
 }
-/* Edit from here before Copy: two buttons and the gap between them. */
+/* An editable prompt has a third control. */
 .ks-user__meta .ui-mac.ks-user__actions--edit {
-  width: 58px;
+  width: 88px;
 }
 .ks-user__meta[data-open] {
   opacity: 1;
@@ -557,11 +557,11 @@
 /* 流式输出末尾闪烁光标：按 10fps 步进呼吸，整除 60/100/120Hz 避免连续满帧提交，并在降动效下静止。 */
 .ks-answer
   .ui-ansc[data-phase='writing']
-  .markdown-chunk:last-child
+  .markdown-chunk[data-chunk-last]
   > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
 .ks-answer
   .ui-ansc[data-phase='writing']
-  .markdown-chunk:last-child
+  .markdown-chunk[data-chunk-last]
   > :is(ul, ol):last-child
   > li:last-child::after {
   content: '';
@@ -582,11 +582,11 @@
 @media (prefers-reduced-motion: reduce) {
   .ks-answer
     .ui-ansc[data-phase='writing']
-    .markdown-chunk:last-child
+    .markdown-chunk[data-chunk-last]
     > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
   .ks-answer
     .ui-ansc[data-phase='writing']
-    .markdown-chunk:last-child
+    .markdown-chunk[data-chunk-last]
     > :is(ul, ol):last-child
     > li:last-child::after {
     animation: none;
@@ -595,12 +595,12 @@
 :root[data-reduce-motion='always']
   .ks-answer
   .ui-ansc[data-phase='writing']
-  .markdown-chunk:last-child
+  .markdown-chunk[data-chunk-last]
   > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
 :root[data-reduce-motion='always']
   .ks-answer
   .ui-ansc[data-phase='writing']
-  .markdown-chunk:last-child
+  .markdown-chunk[data-chunk-last]
   > :is(ul, ol):last-child
   > li:last-child::after {
   animation: none;
@@ -1859,10 +1859,10 @@
     animation: none;
   }
 }
-::highlight(find-match) {
+:root::highlight(find-match) {
   background-color: var(--mark);
 }
-::highlight(find-current) {
+:root::highlight(find-current) {
   background-color: color-mix(in srgb, var(--attention-dot) 45%, transparent);
 }
 @keyframes ks-step-draw {
@@ -6396,4 +6396,14 @@
 .ks-project-config-banner__close:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+.markdown :is(th, td) :is(.thread-link, .ks-ref-page) {
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.markdown :is(th, td) .thread-link {
+  display: inline;
 }

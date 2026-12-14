@@ -5603,5 +5603,11 @@
     "pending": "Some changes have not synced. Check your connection.",
     "memory": "Sync global memory across computers",
     "memoryDetail": "Merge global entries and sync changes and deletions across online computers on this account. Project and bot memories stay local. Turning this off keeps existing copies."
+  },
+  "modelSources": {
+    "official": "Official models",
+    "required": "Enable a model from a connected API first.",
+    "upgrade": "Update this computer to change model sources.",
+    "edit": "Edit model and pricing for {{model}}"
   }
 }

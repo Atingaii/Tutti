@@ -177,9 +177,24 @@ export class WorkspaceSession {
     })
   }
 
-  async updateComputer(id: string): Promise<void> {
+  async updateComputer(id: string, confirmed?: number): Promise<void> {
     const machine = (await this.snapshot()).machines.find((item) => item.id === id)
     if (!machine?.update || machine.update.state === 'current') throw new WorkspaceError(409)
+    if (confirmed !== undefined) {
+      if (
+        machine.update.revision === null ||
+        machine.update.migration ||
+        confirmed !== machine.update.target ||
+        confirmed <= machine.update.revision
+      )
+        throw new WorkspaceError(409)
+      const { withUpdateLink, startConfirmedUpdate } = await import('./legacy-update')
+      await withUpdateLink(this, this.client, machine, this.identity.account.id, (link) =>
+        startConfirmedUpdate(link, confirmed),
+      )
+      changed()
+      return
+    }
     const legacy = machine.update.revision === null
     const post = (body: object) =>
       workspaceWrite('/update-computer', 'POST', body, this.identity.sessionId)

@@ -52,6 +52,7 @@ export type AgentDefaultProviderChoice =
 /** 每个智能体持久化的模型服务商配置。 */
 export interface AgentProvidersConfig {
   bindings: AgentProviderBinding[]
+  officialDisabled?: boolean
   defaultSelection?: AgentDefaultProviderChoice | null
 }
 

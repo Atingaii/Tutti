@@ -1,3 +1,4 @@
+import { useBookmarkAction } from '../outline/bookmarks'
 import { memo, useRef, useState } from 'react'
 import { ArrowTurnDownIcon, PencilEdit02Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -75,6 +76,7 @@ export function UserActions({
   end?: { stopReason: StopReason; durationMs: number }
 }) {
   const { t } = useTranslation('session')
+  const bookmark = useBookmarkAction(sessionId, entryId)
   const labels = useCopyLabels(t('userActions.copyMessage'))
   const editable = useEditable(sessionId, entryId)
   const edit = useEditFrom(sessionId, entryId)
@@ -128,8 +130,9 @@ export function UserActions({
         label={t('userActions.label')}
         labels={labels}
         className={editable ? 'ks-user__actions--edit' : undefined}
-        leadingActions={
-          editable
+        leadingActions={[
+          bookmark,
+          ...(editable
             ? [
                 {
                   key: 'edit',
@@ -140,8 +143,8 @@ export function UserActions({
                     edit.start(row.current?.querySelector('.ui-mac__btn--edit') ?? null),
                 },
               ]
-            : []
-        }
+            : []),
+        ]}
       />
       {edit.popover}
     </span>
@@ -190,6 +193,7 @@ export const ReplyFooter = memo(
   }) {
     const { t } = useTranslation('session')
     const lastId = agentIds.at(-1)!
+    const bookmark = useBookmarkAction(sessionId, lastId)
     const end = useEntry(sessionId, endId ?? '', 'turn_end')
     const animation = useEntryAnimation(sessionId, endId ?? lastId)
     const at = useThreadsStore((s) => {
@@ -322,6 +326,7 @@ export const ReplyFooter = memo(
             <MessageActions
               quiet={false}
               onCopy={copyText}
+              leadingActions={lastId ? [bookmark] : []}
               actions={['copy']}
               label={t('replyFooter.label')}
               labels={labels}

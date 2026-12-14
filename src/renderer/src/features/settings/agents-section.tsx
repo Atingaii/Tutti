@@ -1322,7 +1322,8 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
   const modelProviderMode = status.modelProviders !== undefined
   const providerConfig = useAgentProviderConfig(hostId, status.id)
   const onlyCustom =
-    providerConfig.config.bindings.length > 0 && (!status.account || status.account.kind === 'none')
+    providerConfig.config.bindings.length > 0 &&
+    (providerConfig.config.officialDisabled || !status.account || status.account.kind === 'none')
   // A DeepSeek account is billed by use like an API key, with no plan limits.
   const dshAccount = status.harnessId === 'deepseek' && status.account?.kind === 'account'
   const terminalSignIn = status.authMethods.find((m) => m.type === 'terminal' && m.command)

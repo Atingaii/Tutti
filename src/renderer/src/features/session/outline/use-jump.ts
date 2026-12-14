@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { useMessageScroller } from '@renderer/components/ui/message-scroller'
 import { prefersReducedMotion } from '@renderer/stores/settings'
-import { loadThrough, useThreadsStore } from '@renderer/stores/threads'
+import { beginSeek, seekHistory, useThreadsStore } from '@renderer/stores/threads'
 import type { ThreadJumps } from '../thread'
 
 // A jump shows its spinner only when it waits this long for its pages.
@@ -33,6 +33,7 @@ export interface JumpOptions {
   onRevealed?: () => void
   /** Scrolls at once instead of smoothly, as for a thread just opened. */
   instant?: boolean
+  offset?: number
 }
 
 /**
@@ -112,7 +113,8 @@ export function useJumpToMessage(
       const column = content.current
       if (!view || !column) return false
       const id = ++jumping.current
-      const current = (): boolean => jumping.current === id
+      const active = beginSeek(sessionId)
+      const current = (): boolean => jumping.current === id && active()
       const timer = setTimeout(() => {
         if (current()) setWaiting(target.entryId)
       }, SPINNER_AFTER_MS)
@@ -120,28 +122,29 @@ export function useJumpToMessage(
       try {
         const hasEntry = (): boolean =>
           useThreadsStore.getState().replicas[sessionId]?.state?.byId[target.entryId] !== undefined
-        if (!hasEntry()) {
-          if (!(await loadThrough(sessionId, target.pos ?? 0))) return false
-          if (!current()) return false
-          if (!hasEntry()) {
-            const after = useThreadsStore.getState().replicas[sessionId]
-            if (after?.older !== null && after?.older !== undefined && (target.pos ?? 0) > 0) {
-              if (!(await loadThrough(sessionId, 0))) return false
-              if (!current()) return false
-            }
-          }
-        }
-        if (!hasEntry()) return false
+        if (!hasEntry() && !(await seekHistory(sessionId, target.pos, target.entryId, current)))
+          return false
+        if (!current() || !hasEntry()) return false
         resolvedKey = (await jumps.reveal(target.entryId)) ?? target.entryId
+      } catch {
+        return false
       } finally {
         clearTimeout(timer)
-        if (current()) setWaiting(null)
+        if (jumping.current === id) setWaiting(null)
       }
       if (!current()) return false
       options.onRevealed?.()
       jumps.hold(true)
       try {
-        return await settle(view, column, resolvedKey, options.instant ?? false, current)
+        const arrived = await settle(view, column, resolvedKey, options.instant ?? false, current)
+        const targetElement = column.querySelector(`[data-message-id="${CSS.escape(resolvedKey)}"]`)
+        if (!arrived || !targetElement) return false
+        if (options.offset !== undefined)
+          view.scrollTop +=
+            targetElement.getBoundingClientRect().top -
+            view.getBoundingClientRect().top -
+            options.offset
+        return true
       } finally {
         if (current()) jumps.hold(false)
       }

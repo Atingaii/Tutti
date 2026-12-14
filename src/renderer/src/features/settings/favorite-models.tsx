@@ -103,10 +103,10 @@ export function FavoriteModelsGroup({ status }: { status: AgentStatus }) {
           .filter((item): item is NonNullable<typeof item> => item !== null)
       : []
 
-    const hasOfficial = Boolean(lists && lists.all.length > 0)
+    const hasOfficial = Boolean(!providerConfig.officialDisabled && lists && lists.all.length > 0)
     const multiSource = (hasOfficial ? 1 : 0) + enabledProviders.length > 1
 
-    if (lists) {
+    if (hasOfficial && lists) {
       for (const read of lists.all) {
         const [short, qualifier] = read.isDefault ? [read.name, ''] : splitQualifier(read.name)
         const sourcePart = multiSource ? officialLabel : lists.several ? read.provider : ''
@@ -171,6 +171,7 @@ export function FavoriteModelsGroup({ status }: { status: AgentStatus }) {
     return items
   }, [
     lists,
+    providerConfig.officialDisabled,
     providerConfig.bindings,
     providers,
     status.account,

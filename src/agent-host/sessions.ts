@@ -91,7 +91,12 @@ import {
   type StartNotice,
   type StillRunning,
 } from '@shared/agent-host'
-import { ANTIGRAVITY_FULL_ACCESS, isFullAccessMode, type HarnessId } from '@shared/agents'
+import {
+  ANTIGRAVITY_FULL_ACCESS,
+  canonicalClaudeModel,
+  isFullAccessMode,
+  type HarnessId,
+} from '@shared/agents'
 import {
   botModeAllowedByCeiling,
   captureTaskPermissionFromConfig,
@@ -457,6 +462,7 @@ import { parseContextReport } from './acp/claude-reports'
 import { workflowToolStructured } from './workflow/tools'
 import {
   isValueOf,
+  resolveModelChoiceValue,
   resolveStartOption,
   startModeIn,
   startOrder,
@@ -645,6 +651,7 @@ import {
 } from './started-mode'
 import type { RoutineSessionHooksRef, RoutineSessionStart } from './routines/hooks'
 import type {
+  PendingSessionRequest,
   StepLimit,
   StepSendDelivery,
   StepSendOptions,
@@ -669,6 +676,7 @@ import { BranchNaming } from './worktrees/naming'
 import {
   carriedContext,
   compactedTurns,
+  hasSettledAnswersPayload,
   historyPage,
   latestTurnReply,
   sideContext,
@@ -890,6 +898,8 @@ export interface SessionTimings {
   botReportSilentStallMs: number
   /** Undo grace window before a decision answer is dispatched to the session. */
   decisionUndoGraceMs: number
+  /** Bounded backoff delays (ms) for retrying a native Antigravity turn after evicting a poisoned process. */
+  agyPoisonRetryBackoffMs: readonly number[]
 }
 
 /** The longest a thread's write waits after writes that failed. */
@@ -964,6 +974,7 @@ export const SESSION_TIMINGS: SessionTimings = {
   runningHeartbeatMs: 30_000,
   botReportSilentStallMs: 300_000,
   decisionUndoGraceMs: DECISION_UNDO_GRACE_MS,
+  agyPoisonRetryBackoffMs: [2_000, 5_000],
 }
 
 /** Bot 汇报/唤醒回合命中静默超时后允许自动执行的最多安全唤醒重试次数。 */
@@ -1531,6 +1542,8 @@ interface Turn {
   /** 取消请求发出后的阶段耗时追踪记录，在 endTurn/failTurn 收敛时消费并输出日志。 */
   cancelTrace?: TurnCancelTrace
   fallback: ReturnType<typeof setTimeout> | null
+  /** Aborts an in-flight poisoned-process backoff timer immediately on cancel, close, or shutdown. */
+  agyPoisonRetryAbort?: (() => void) | null
   /** Bot 汇报/唤醒回合的保守型静默超时探针状态；普通回合或未启用时为 null。 */
   silentStall: SilentStallState | null
   /** The agent reported a request of the session's thread during the turn. */
@@ -2820,6 +2833,65 @@ function outsideOptionValues(
 
 function agentValues(config: readonly ConfigOption[]): Record<string, string | boolean> {
   return Object.fromEntries(config.map((option) => [option.id, option.value]))
+}
+
+/**
+ * Reconciles saved model option values in `values` against a freshly opened `offered` config:
+ * - maps aliases <-> full model ids via `resolveModelChoiceValue` and the saved choice's
+ *   `shownAs`/`modelId` metadata when the agent renamed or changed choice ids across processes;
+ * - preserves the concrete model when a Claude session previously ran on `default` (pointing to
+ *   e.g. `claude-fable-5-2`) and the reopened session's `default` now resolves to another model.
+ */
+function resolveRestoredModelValues(
+  sourceConfig: readonly ConfigOption[],
+  offeredConfig: readonly ConfigOption[],
+  values: Record<string, string | boolean>,
+): void {
+  for (const ownModel of sourceConfig) {
+    if (ownModel.category !== 'model' || ownModel.type !== 'select') continue
+    const wanted = values[ownModel.id]
+    if (typeof wanted !== 'string') continue
+    const offeredModel = offeredConfig.find(
+      (option) => option.id === ownModel.id && option.type === 'select',
+    )
+    if (!offeredModel?.choices?.length) continue
+    const ownChoice = ownModel.choices?.find((choice) => choice.value === wanted)
+    if (wanted.toLowerCase() === CLAUDE_DEFAULT_MODEL) {
+      const ownConcrete =
+        ownChoice?.modelId ??
+        (ownChoice?.shownAs && ownChoice.shownAs.toLowerCase() !== CLAUDE_DEFAULT_MODEL
+          ? ownChoice.shownAs
+          : undefined)
+      const offeredDefault = offeredModel.choices.find(
+        (choice) => choice.value.toLowerCase() === CLAUDE_DEFAULT_MODEL,
+      )
+      const offeredConcrete =
+        offeredDefault?.modelId ??
+        (offeredDefault?.shownAs && offeredDefault.shownAs.toLowerCase() !== CLAUDE_DEFAULT_MODEL
+          ? offeredDefault.shownAs
+          : undefined)
+      if (
+        ownConcrete &&
+        offeredConcrete &&
+        canonicalClaudeModel(ownConcrete) !== canonicalClaudeModel(offeredConcrete)
+      ) {
+        const mapped =
+          (ownChoice?.shownAs && ownChoice.shownAs.toLowerCase() !== CLAUDE_DEFAULT_MODEL
+            ? resolveModelChoiceValue(offeredModel, ownChoice.shownAs)
+            : null) ?? resolveModelChoiceValue(offeredModel, ownConcrete)
+        if (mapped !== null) values[ownModel.id] = mapped
+      }
+      continue
+    }
+    if (isValueOf(offeredModel, wanted)) continue
+    const mapped =
+      resolveModelChoiceValue(offeredModel, wanted) ??
+      (ownChoice?.shownAs && ownChoice.shownAs.toLowerCase() !== CLAUDE_DEFAULT_MODEL
+        ? resolveModelChoiceValue(offeredModel, ownChoice.shownAs)
+        : null) ??
+      (ownChoice?.modelId ? resolveModelChoiceValue(offeredModel, ownChoice.modelId) : null)
+    if (mapped !== null) values[ownModel.id] = mapped
+  }
 }
 
 /** True when `config` only holds a synthetic Claude ultracode fallback added to an empty thread. */
@@ -13094,13 +13166,15 @@ export class SessionManager {
     live: Live,
     before: number,
     from: number | undefined,
+    exact = false,
   ): { start: number; end: number } {
     const { order, byId } = live.thread
     const end = this.indexAt(live, before)
     let start = from === undefined ? pageStart(order, byId, end) : this.indexAt(live, from)
     if (from !== undefined) {
       start = Math.min(start, end)
-      while (start > 0 && !opensTurn(byId[order[start]!]!, byId[order[start - 1]!]!)) start--
+      while (!exact && start > 0 && !opensTurn(byId[order[start]!]!, byId[order[start - 1]!]!))
+        start--
     }
     return { start, end }
   }
@@ -13164,17 +13238,18 @@ export class SessionManager {
     from?: number,
     images: ImageMode = 'refs',
     digest = false,
+    exact = false,
   ): Promise<OlderPage> {
     const live = this.live.get(sessionId)
     if (live) {
       if (this.leftOut(live) > 0) {
-        const { start } = this.pageRange(live, before, from)
+        const { start } = this.pageRange(live, before, from, exact)
         if (before <= live.windowFrom || this.posAt(live, start) < live.windowFrom) {
           const page = await this.readBack(live, (store) =>
-            store.page(sessionId, before, from ?? null, images, digest),
+            store.page(sessionId, before, from ?? null, images, digest, exact),
           )
           if (this.live.get(sessionId) !== live) {
-            return this.page(sessionId, before, from, images, digest)
+            return this.page(sessionId, before, from, images, digest, exact)
           }
           return this.withBytes(live, images, () => {
             this.flushPatches(live)
@@ -13190,7 +13265,7 @@ export class SessionManager {
         // Patches go out before the page, so the renderer has every change to the entries it holds.
         this.flushPatches(live)
         const { order, byId } = live.thread
-        const { start, end } = this.pageRange(live, before, from)
+        const { start, end } = this.pageRange(live, before, from, exact)
         return {
           entries: order.slice(start, end).map((id) => stripLegacyBotContextFromEntry(byId[id]!)),
           older: start > 0 ? this.posAt(live, start) : null,
@@ -13199,16 +13274,16 @@ export class SessionManager {
     }
     const record = this.recordOf(sessionId)
     const page = await this.readPage(record, (store) =>
-      store.page(sessionId, before, from ?? null, images, digest),
+      store.page(sessionId, before, from ?? null, images, digest, exact),
     )
     if (this.live.has(sessionId) || !this.has(sessionId)) {
-      return this.page(sessionId, before, from, images, digest)
+      return this.page(sessionId, before, from, images, digest, exact)
     }
     const hydrated = await this.hydratePage(sessionId, page)
     if (!hydrated) return { entries: [], older: null }
     await this.persistStaleBotTargetCards(record, hydrated.entries)
     if (this.live.has(sessionId) || !this.has(sessionId)) {
-      return this.page(sessionId, before, from, images, digest)
+      return this.page(sessionId, before, from, images, digest, exact)
     }
     const now = this.now()
     const result: OlderPage = {
@@ -14351,6 +14426,28 @@ export class SessionManager {
           provider: { providerId: def.providerId, model },
           explicitOfficial: false,
           options: providerOptions(),
+        }
+      }
+    }
+    if (!def && cfg && cfg.bindings.length > 0) {
+      const status = this.deps.agents.status(agentId)
+      const isAdded = status.isDefault === false
+      const nativeClaudeCustom =
+        harnessOf(agentId) === 'claude-code' &&
+        this.deps.agentProviders?.inspectClaudeNativeEndpoint(agentId).customBaseUrl === true
+      const missingNativeSignIn =
+        status.signIn === 'required' ||
+        status.account?.kind === 'none' ||
+        (isAdded && !nativeClaudeCustom && status.signIn !== 'signed-in' && status.account === null)
+      if (missingNativeSignIn) {
+        const binding = cfg.bindings.find((b) => Boolean(b.mainModel?.trim()))
+        const model = binding?.mainModel?.trim() || ''
+        if (binding && model) {
+          return {
+            provider: { providerId: binding.providerId, model },
+            explicitOfficial: false,
+            options: cleanOptions,
+          }
         }
       }
     }
@@ -15588,6 +15685,16 @@ export class SessionManager {
     if (patches.length > 0) {
       const emitTouched = this.emit(live, patches, { deferTouch: true })
       if (emitTouched) summaryRelevant = true
+      if (live.permissions.size > 0) {
+        const touched = new Set<string>()
+        for (const patch of patches) {
+          if (patch.op === 'entry.update') touched.add(patch.id)
+          else if (patch.op === 'entry.add') touched.add(patch.entry.id)
+        }
+        if (touched.size > 0 && this.reconcileSettledPermissions(live, touched)) {
+          summaryRelevant = true
+        }
+      }
     }
     if (
       !live.replaying &&
@@ -20605,6 +20712,91 @@ export class SessionManager {
    * 回收因启动模型表为空或模型查找失败而毒化的 Antigravity（`agy acp`）子进程连接：
    * 仅在当前无活跃后台工作/子代理时断开并关闭底层会话子进程，确保下次发送或重试拉起全新进程。
    */
+  /** Returns true when a poisoned native Antigravity connection can be evicted right now. */
+  private canEvictPoisonedAgyNow(live: Live): boolean {
+    if (live.record.provider || harnessOf(live.record.agentId) !== 'antigravity') return false
+    if (!this.canReopen(live)) return false
+    return !live.background && live.scheduled === 0 && this.workingSubagents(live).length === 0
+  }
+
+  /**
+   * Returns true when a native Antigravity connection is confirmed poisoned before prompting.
+   * Distinguishes confirmed poison (connection poison signal, broken model option, or a poisoned
+   * reattach from `attachStored`) from minimal connections returning an empty config on `newSession`.
+   */
+  private hasConfirmedPrePromptAgyPoison(
+    live: Live,
+    connection: AgentConnection,
+    hadConnectionBeforeConnect: boolean,
+  ): boolean {
+    if (live.record.provider || harnessOf(live.record.agentId) !== 'antigravity') return false
+    if (!live.agyPoisonedProcess) return false
+    if (!hadConnectionBeforeConnect) return true
+    if (connection.isAgySessionPoisoned?.(live.record.acpSessionId) === true) return true
+    const modelOption = agyModelOptionOf(live.thread.session.config)
+    return (
+      modelOption !== undefined &&
+      !isValidAgyModelId(modelOption.value) &&
+      pickFallbackAgyModel(modelOption) === null
+    )
+  }
+
+  /** Returns true when a native Antigravity session hit a poisoned model table error. */
+  private isPoisonedAgyTurnError(live: Live, error: unknown): boolean {
+    if (live.record.provider || harnessOf(live.record.agentId) !== 'antigravity') return false
+    const mapped = agentError(error)
+    if (mapped.code === 'auth_required' || mapped.code === 'agent_unavailable') return false
+    if (isOutOfCredit(mapped) || isContextOverflowError(mapped) || isContextOverflowError(error)) {
+      return false
+    }
+    return (
+      live.agyPoisonedProcess ||
+      isAgyPoisonedModelError(error) ||
+      isAgyPoisonedModelError(mapped.message) ||
+      live.connection?.isAgySessionPoisoned?.(live.record.acpSessionId) === true
+    )
+  }
+
+  /** Clears any active poisoned-process backoff timer on `turn`. */
+  private abortAgyPoisonRetryWait(turn: Turn): void {
+    const abort = turn.agyPoisonRetryAbort
+    if (!abort) return
+    turn.agyPoisonRetryAbort = null
+    abort()
+  }
+
+  /**
+   * Waits for `delayMs` before retrying a turn whose poisoned Antigravity process was evicted.
+   * Resolves to `false` immediately if the turn is cancelled, ended, closed, or the host stops.
+   */
+  private waitForAgyPoisonRetry(live: Live, turn: Turn, delayMs: number): Promise<boolean> {
+    if (
+      this.stopped ||
+      turn.ended ||
+      turn.cancelRequested ||
+      live.closing ||
+      live.removing ||
+      live.turn !== turn
+    ) {
+      return Promise.resolve(false)
+    }
+    if (delayMs <= 0) return Promise.resolve(true)
+    return new Promise<boolean>((resolve) => {
+      let settled = false
+      const finish = (ok: boolean): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        if (turn.agyPoisonRetryAbort === abort) turn.agyPoisonRetryAbort = null
+        resolve(ok)
+      }
+      const abort = (): void => finish(false)
+      const timer = setTimeout(() => finish(true), delayMs)
+      timer.unref?.()
+      turn.agyPoisonRetryAbort = abort
+    })
+  }
+
   private async evictPoisonedAgySession(live: Live, reason: string): Promise<void> {
     if (live.record.provider || harnessOf(live.record.agentId) !== 'antigravity') return
     live.agyPoisonedProcess = false
@@ -21374,23 +21566,42 @@ export class SessionManager {
     if (status !== 'ready' && status !== 'running' && status !== 'awaiting_permission') {
       return null
     }
+    const hasSwarm = Boolean(live.thread.session.swarm)
+    const subagents = this.workingSubagents(live).length
+    const workingSwarmMembers =
+      live.thread.session.swarm?.members.filter(
+        (member) => member.role !== 'coordinator' && member.state === 'working',
+      ).length ?? 0
+    const activeSubagents = Math.max(subagents, workingSwarmMembers)
+
     let commands = 0
     let monitors = 0
     let scheduled = 0
+    let passiveDaemons = 0
     for (const task of live.thread.session.background ?? []) {
       if (task.status !== 'running') continue
       if (task.schedule?.mode === 'timer' || task.schedule?.mode === 'cron') scheduled++
       else if (task.kind === 'monitor') monitors++
-      else commands++
+      else if (
+        (task.daemon === true && !task.schedule) ||
+        (hasSwarm && activeSubagents === 0 && task.kind === 'shell' && !task.schedule)
+      ) {
+        passiveDaemons++
+      } else {
+        commands++
+      }
     }
     const totalScheduled = Math.max(scheduled, live.scheduled)
-    const subagents = this.workingSubagents(live).length
-    if (commands + monitors + totalScheduled + subagents === 0) {
-      return idleWaiting ? { commands: 0, subagents: 0, reportsBack: true, unnamed: true } : null
+    if (commands + monitors + totalScheduled + activeSubagents === 0) {
+      if (!idleWaiting) return null
+      if (passiveDaemons > 0 || hasSwarm || live.turn?.notifiedByWait === true) {
+        return null
+      }
+      return { commands: 0, subagents: 0, reportsBack: true, unnamed: true }
     }
     return {
       commands,
-      subagents,
+      subagents: activeSubagents,
       ...(monitors > 0 ? { monitors } : {}),
       ...(totalScheduled > 0 ? { scheduled: totalScheduled } : {}),
       reportsBack: idleWaiting || live.connection?.reportsBack === true,
@@ -22699,12 +22910,15 @@ export class SessionManager {
         delete values[modelId]
       }
     }
+    if (!takeover && !useRecordFallback) {
+      resolveRestoredModelValues(baseWanted, config, values)
+    }
     if (Object.keys(values).length > 0) {
       config = await this.applyStartOptions(live, connection, values, {
         restore: !takeover,
         from: config,
         stop: () => gone() || connection.isClosed,
-        resend: resumed ? resentOnResume(record.agentId, values) : undefined,
+        resend: resumed || !takeover ? resentOnResume(record.agentId, values) : undefined,
       })
     }
     if (!record.provider && harnessOf(record.agentId) === 'antigravity') {
@@ -26887,6 +27101,7 @@ export class SessionManager {
     for (const id of attemptedOmitted) {
       if (!baseConfig.some((candidate) => candidate.id === id)) delete carriedValues[id]
     }
+    resolveRestoredModelValues(carried, baseConfig, carriedValues)
     let config = await this.applyStartOptions(live, connection, carriedValues, {
       restore: true,
       from: baseConfig,
@@ -27335,6 +27550,12 @@ export class SessionManager {
       if (turn.ended) return
     }
     let attempt = 0
+    let prePromptEvicted = false
+    let agyPoisonRetries = 0
+    let promptPrepared = false
+    let attachmentsCommitted = false
+    let pluginAttachmentsLoaded = false
+    let cachedPluginAttachments: PromptBlock[] = []
     const turnOpening = turn.entryId ? live.thread.byId[turn.entryId] : undefined
     const allowRecoverGoneWorktree =
       turn.recoverGoneWorktree === true ||
@@ -27375,11 +27596,46 @@ export class SessionManager {
           await this.detachStale(live)
           if (turn.ended) return
         }
+        const hadConnectionBeforeConnect = live.connection !== null
         connection = await this.connect(
           live,
           undefined,
           allowRecoverGoneWorktree ? { recoverGoneWorktree: true, worktreeHintText } : undefined,
         )
+        if (turn.ended || live.turn !== turn) return
+        // Evict a poisoned native Antigravity process before prompting so the turn starts clean.
+        if (
+          attempt === 0 &&
+          !prePromptEvicted &&
+          !live.record.provider &&
+          harnessOf(live.record.agentId) === 'antigravity' &&
+          this.hasConfirmedPrePromptAgyPoison(live, connection, hadConnectionBeforeConnect) &&
+          !turn.cancelRequested &&
+          !live.closing &&
+          !live.removing &&
+          !this.stopped &&
+          this.canEvictPoisonedAgyNow(live)
+        ) {
+          prePromptEvicted = true
+          await this.evictPoisonedAgySession(live, 'pre-prompt poisoned agy process')
+          if (turn.ended || live.turn !== turn || live.closing || live.removing || this.stopped) {
+            return
+          }
+          if (turn.cancelRequested) {
+            this.endTurn(live, turn, 'cancelled', null)
+            return
+          }
+          if (!live.connection) {
+            connection = await this.connect(
+              live,
+              undefined,
+              allowRecoverGoneWorktree
+                ? { recoverGoneWorktree: true, worktreeHintText }
+                : undefined,
+            )
+            if (turn.ended || live.turn !== turn) return
+          }
+        }
       } catch (error) {
         if (!turn.ended) {
           if (attempt > 0) this.failTurn(live, turn, error)
@@ -27391,7 +27647,8 @@ export class SessionManager {
       try {
         const resolved = await this.resolveAttachments(live, turn.content)
         if (turn.ended) return
-        if (attempt === 0) {
+        if (!promptPrepared) {
+          promptPrepared = true
           // A message given back goes to a composer, which sends an image with its bytes.
           turn.written = resolved.written
           if (resolved.ids.length > 0) {
@@ -27457,10 +27714,12 @@ export class SessionManager {
             wire = [{ type: 'text', text: `${botMentionGuidance}\n\n` }, ...wire]
           }
         }
-        const attached =
-          attempt === 0 ? await this.pluginAttachments(live, turn, resolved.wire) : []
+        if (!pluginAttachmentsLoaded) {
+          pluginAttachmentsLoaded = true
+          cachedPluginAttachments = await this.pluginAttachments(live, turn, resolved.wire)
+        }
         if (turn.ended) return
-        if (attached.length > 0) wire = [...wire, ...attached]
+        if (cachedPluginAttachments.length > 0) wire = [...wire, ...cachedPluginAttachments]
         // Someone else's message the owner replied to in a chat channel goes as data after theirs.
         if (opening?.kind === 'user' && opening.channel?.quoted) {
           wire = [...wire, { type: 'text', text: quotedDataBlock(opening.channel.quoted) }]
@@ -27514,7 +27773,8 @@ export class SessionManager {
             if (live.unansweredCancel === turn) live.unansweredCancel = null
           })
         this.refreshContext(live)
-        if (attempt === 0) {
+        if (!attachmentsCommitted) {
+          attachmentsCommitted = true
           // Sent: a retry after a failed sign-in sends what the thread shows, and the records stay
           // until the turn ends, in case its message is given back.
           this.commitAttachments(live, resolved)
@@ -27625,6 +27885,53 @@ export class SessionManager {
       } catch (error) {
         this.disarmSilentStallTimer(turn)
         if (turn.ended || live.turn !== turn) return
+        const backoffMs = this.timings.agyPoisonRetryBackoffMs
+        if (
+          !turn.hadOutput &&
+          !turn.cancelRequested &&
+          !live.closing &&
+          !live.removing &&
+          !this.stopped &&
+          agyPoisonRetries < backoffMs.length &&
+          this.isPoisonedAgyTurnError(live, error) &&
+          this.canEvictPoisonedAgyNow(live)
+        ) {
+          const delayMs = backoffMs[agyPoisonRetries]!
+          agyPoisonRetries++
+          this.deps.diagnostics.log(
+            'warn',
+            `Session ${live.id} (${live.record.agentId}): poisoned agy model error with no output; evicting process and retrying (${agyPoisonRetries}/${backoffMs.length}) in ${delayMs}ms`,
+          )
+          this.deps.diagnostics.event(
+            live.record.agentId,
+            'agy poisoned prompt retry',
+            `${live.id}: retry=${agyPoisonRetries}/${backoffMs.length} delayMs=${delayMs}`,
+          )
+          await this.evictPoisonedAgySession(live, 'prompt poisoned agy process retry')
+          if (turn.ended || live.turn !== turn || live.closing || live.removing || this.stopped) {
+            return
+          }
+          if (turn.cancelRequested) {
+            this.endTurn(live, turn, 'cancelled', null)
+            return
+          }
+          const waited = await this.waitForAgyPoisonRetry(live, turn, delayMs)
+          if (
+            !waited ||
+            turn.ended ||
+            live.turn !== turn ||
+            live.closing ||
+            live.removing ||
+            this.stopped
+          ) {
+            if (turn.cancelRequested && !turn.ended && live.turn === turn) {
+              this.endTurn(live, turn, 'cancelled', null)
+            }
+            return
+          }
+          attempt++
+          continue
+        }
         this.failTurn(live, turn, error)
         return
       }
@@ -28143,8 +28450,8 @@ export class SessionManager {
     let listedDaemonScheduled = 0
     for (const task of live.thread.session.background ?? []) {
       if (task.status !== 'running') continue
-      if (task.schedule?.daemon === true) {
-        if (task.schedule.mode === 'timer' || task.schedule.mode === 'cron') {
+      if (task.daemon === true || task.schedule?.daemon === true) {
+        if (task.schedule?.mode === 'timer' || task.schedule?.mode === 'cron') {
           listedDaemonScheduled++
         }
         continue
@@ -28417,6 +28724,7 @@ export class SessionManager {
     for (const ended of turn.ends.splice(0)) ended()
     if (turn.fallback) clearTimeout(turn.fallback)
     turn.fallback = null
+    this.abortAgyPoisonRetryWait(turn)
     this.disarmSilentStall(turn)
     if (live.turn === turn) live.turn = null
     this.releaseUpdateAutoResumeSlot(live.id)
@@ -31226,6 +31534,7 @@ export class SessionManager {
       fallbackTriggered: false,
     }
     turn.cancelTrace = cancelTrace
+    this.abortAgyPoisonRetryWait(turn)
     this.disarmSilentStall(turn)
     // Exclude user-cancelled turns from the persisted running snapshot immediately.
     this.syncRunningSnapshot()
@@ -34183,10 +34492,96 @@ export class SessionManager {
     this.touch(live.id)
   }
 
+  /**
+   * Reconciles stale entries in `live.permissions` whose underlying tool entry has already settled
+   * (for example, a completed `request_user_input` returning `{ answers: {} }` or an answered
+   * async question) so `awaiting_permission` and workflow `asking` cannot remain stuck.
+   */
+  private reconcileSettledPermissions(live: Live, onlyToolEntryIds?: ReadonlySet<string>): boolean {
+    let changed = false
+    for (const [requestId, pending] of [...live.permissions]) {
+      if (onlyToolEntryIds && !onlyToolEntryIds.has(pending.toolEntryId)) continue
+      const entry = live.thread.byId[pending.toolEntryId]
+      if (!entry || entry.kind !== 'tool') continue
+      const terminalStatus =
+        entry.status === 'completed' || entry.status === 'failed' || entry.status === 'cancelled'
+      const isQuestionEntry =
+        pending.questions !== undefined ||
+        entry.question !== undefined ||
+        /\brequest_user_input(?:_async)?\b/i.test(entry.title)
+      const resultText = entry.content
+        .map((item) => (item.type === 'markdown' ? item.markdown : ''))
+        .filter((text) => text.trim() !== '')
+        .join('\n')
+      const settledAnswers =
+        !pending.nonBlocking && isQuestionEntry && hasSettledAnswersPayload(resultText)
+      const alreadySettled =
+        entry.permissionResult !== null ||
+        (!pending.nonBlocking && (terminalStatus || settledAnswers))
+      if (!alreadySettled) continue
+      const emptyQuestionSettlement =
+        pending.questions !== undefined && (entry.status === 'completed' || settledAnswers)
+      const result: NonNullable<ToolEntry['permissionResult']> =
+        entry.permissionResult ??
+        (emptyQuestionSettlement ? questionsResult(pending.questions!, []) : 'withdrawn')
+      const statusUpdate =
+        entry.status === 'pending' && settledAnswers ? { status: 'completed' as const } : {}
+      live.permissions.delete(requestId)
+      this.emit(live, [
+        {
+          op: 'entry.update',
+          id: pending.toolEntryId,
+          changes: {
+            permission: null,
+            permissionResult: result,
+            ...statusUpdate,
+          },
+        },
+      ])
+      this.stopWaiting(live)
+      if (live.permissions.size === 0 && live.record.origin === 'routine') {
+        this.deps.routine?.current?.waiting(live.id, false)
+      }
+      if (live.permissions.size === 0 && live.record.origin === 'task') {
+        this.deps.task?.current?.waiting(live.id, false)
+      }
+      if (live.record.origin === 'bot_work') {
+        this.deps.botWorkPermissionSettled?.(live.id, requestId, result)
+      }
+      this.updateBadge()
+      pending.answer(emptyQuestionSettlement ? { answers: [] } : 'cancelled')
+      changed = true
+    }
+    return changed
+  }
+
+  /** Lists live pending permission/question requests for asking reconciliation and diagnostics. */
+  pendingRequests(sessionId: string): PendingSessionRequest[] {
+    const live = this.live.get(sessionId)
+    if (!live) return []
+    this.reconcileSettledPermissions(live)
+    const out: PendingSessionRequest[] = []
+    for (const [requestId, pending] of live.permissions) {
+      const entry = live.thread.byId[pending.toolEntryId]
+      const tool = entry?.kind === 'tool' ? entry : undefined
+      const summary =
+        pending.questions?.[0]?.question?.trim() ||
+        tool?.question?.trim() ||
+        tool?.title?.trim() ||
+        undefined
+      out.push({
+        id: requestId,
+        entryId: pending.toolEntryId,
+        ...(summary ? { summary } : {}),
+        ...(pending.nonBlocking ? { nonBlocking: true } : {}),
+      })
+    }
+    return out
+  }
+
   /** 判断会话内存中是否仍有挂起的待答权限/提问卡片（供工作流引擎强对账 round.asking）。 */
   hasPending(sessionId: string): boolean {
-    const live = this.live.get(sessionId)
-    return live !== undefined && live.permissions.size > 0
+    return this.pendingRequests(sessionId).length > 0
   }
 
   /**
@@ -34543,6 +34938,10 @@ export class SessionManager {
         return
       }
       try {
+        const preAttachChoice =
+          option.category === 'model' && option.type === 'select' && typeof value === 'string'
+            ? option.choices?.find((choice) => choice.value === value)
+            : undefined
         const targetMode =
           option.category === 'mode' && typeof value === 'string' ? value : undefined
         const connection = await this.attachClosed(live, targetMode)
@@ -34560,14 +34959,37 @@ export class SessionManager {
           }
         } else {
           const previousConfig = live.thread.session.config
+          const liveOption = previousConfig.find((o) => o.id === optionId)
+          let effectiveValue = value
+          if (
+            liveOption &&
+            liveOption.category === 'model' &&
+            liveOption.type === 'select' &&
+            typeof value === 'string' &&
+            !isValueOf(liveOption, value)
+          ) {
+            const resolved =
+              resolveModelChoiceValue(liveOption, value) ??
+              (preAttachChoice?.shownAs
+                ? resolveModelChoiceValue(liveOption, preAttachChoice.shownAs)
+                : null) ??
+              (preAttachChoice?.modelId
+                ? resolveModelChoiceValue(liveOption, preAttachChoice.modelId)
+                : null)
+            if (resolved !== null) effectiveValue = resolved
+          }
           let config: ConfigOption[]
           let recreated = false
-          if (this.shouldRecreateEmptyAgyMode(live, connection, option, value)) {
+          if (this.shouldRecreateEmptyAgyMode(live, connection, option, effectiveValue)) {
             recreated = true
-            config = await this.recreateEmptyAgyMode(live, connection, option, value)
+            config = await this.recreateEmptyAgyMode(live, connection, option, effectiveValue)
           } else {
             try {
-              config = await connection.setConfigOption(live.record.acpSessionId, optionId, value)
+              config = await connection.setConfigOption(
+                live.record.acpSessionId,
+                optionId,
+                effectiveValue,
+              )
             } catch (error) {
               if (
                 isAgyProcessLostError(error) &&
@@ -34588,12 +35010,12 @@ export class SessionManager {
                 throw error
               }
               // A model its agent process did not list when it attached is new to that process.
-              if (!this.listedAfterAttach(live, option, value)) throw error
+              if (!this.listedAfterAttach(live, option, effectiveValue)) throw error
               live = await this.attachAgain(live)
               config = await live.connection!.setConfigOption(
                 live.record.acpSessionId,
                 optionId,
-                value,
+                effectiveValue,
               )
             }
           }
@@ -34621,8 +35043,13 @@ export class SessionManager {
               : {}),
           })
           if (live.saved) this.persist(live)
-          if (opts.remember && this.shouldRememberOption(live, option)) {
-            this.rememberSessionOption(live, option, value, next)
+          const appliedOption = next.find((o) => o.id === optionId) ?? liveOption ?? option
+          const rememberedValue =
+            appliedOption.category === 'model' && typeof appliedOption.value === 'string'
+              ? appliedOption.value
+              : effectiveValue
+          if (opts.remember && this.shouldRememberOption(live, appliedOption)) {
+            this.rememberSessionOption(live, appliedOption, rememberedValue, next)
           }
         }
         // Keep workflow step permission policy synchronized when the user switches mode directly.
@@ -40807,7 +41234,10 @@ export class SessionManager {
         clearTimeout(live.turn.fallback)
         live.turn.fallback = null
       }
-      if (live.turn) this.disarmSilentStall(live.turn)
+      if (live.turn) {
+        this.abortAgyPoisonRetryWait(live.turn)
+        this.disarmSilentStall(live.turn)
+      }
       if (live.releaseTimer) {
         clearTimeout(live.releaseTimer)
         live.releaseTimer = null
@@ -41295,9 +41725,12 @@ export function forkSlice(
   fromIndex = 0,
 ): { entries: ThreadEntry[]; point: ForkPoint | null } | null {
   const entry = thread.byId[entryId]
-  if (entry?.kind !== 'agent') throw new HostError('invalid_params', t('session.noForkPoint'))
   const at = thread.order.indexOf(entryId)
+  if (entry?.kind !== 'agent' || at < 0) {
+    throw new HostError('invalid_params', t('session.noForkPoint'))
+  }
   let end = at + 1
+  let sawTurnEnd = false
   while (end < thread.order.length) {
     const next = thread.byId[thread.order[end]!]
     if (
@@ -41307,6 +41740,18 @@ export function forkSlice(
     ) {
       break
     }
+    // An autonomous or post-compaction turn starting after `turn_end` begins a separate reply,
+    // matching `turnsOf` in thread-items so earlier turns remain forkable without a user prompt.
+    if (
+      sawTurnEnd &&
+      (next?.kind === 'agent' ||
+        next?.kind === 'thought' ||
+        next?.kind === 'tool' ||
+        next?.kind === 'compaction')
+    ) {
+      break
+    }
+    if (next?.kind === 'turn_end') sawTurnEnd = true
     end++
   }
   // Only the message that ends its reply, since Claude Code's adapter forks at the message itself.

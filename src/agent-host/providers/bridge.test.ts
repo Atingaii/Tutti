@@ -564,3 +564,40 @@ it.each(['chat', 'responses'] as const)(
     }
   },
 )
+
+it('retains only bounded health metadata from authenticated inference streams', async () => {
+  const bridge = new ProviderBridge()
+  try {
+    const lease = await bridge.direct({
+      agentId: 'qwen',
+      providerId: 'test',
+      model: 'choice',
+      url: 'https://example.test',
+      headers: { authorization: 'Bearer private' },
+      fetch: async () =>
+        new Response(
+          'data: {"model":"answer","choices":[{"delta":{"content":"not for diagnostics"}}]}\n\ndata: [DONE]\n\n',
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+    })
+    const response = await fetch(lease.baseUrl + '/chat/completions', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + lease.apiKey, 'x-stainless-retry-count': '1' },
+      body: JSON.stringify({ messages: [] }),
+    })
+    await response.text()
+    const samples = bridge.health()
+    expect(samples).toMatchObject([
+      {
+        model: 'choice',
+        returned: 'answer',
+        retry: true,
+        status: 200,
+        firstMs: expect.any(Number),
+      },
+    ])
+    expect(JSON.stringify(samples)).not.toMatch(/private|not for diagnostics|Bearer/)
+  } finally {
+    bridge.dispose()
+  }
+})

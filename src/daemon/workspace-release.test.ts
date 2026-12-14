@@ -9,6 +9,8 @@ it('only accepts new workspace installers signed for this origin by the enrolled
   const body = Buffer.from(`#!/bin/sh\norigin='${origin}'\nrevision='42'\n`)
   const signature = sign(null, body, privateKey)
   expect(workspaceRelease(body, signature, key, origin, 41)).toBe(true)
+  expect(() => workspaceRelease(body, signature, key, origin, 41, 43)).toThrow()
+  expect(workspaceRelease(body, signature, key, origin, 41, 42)).toBe(true)
   expect(workspaceRelease(body, signature, key, origin, 42)).toBe(false)
   expect(workspaceRelease(body, signature, key, origin, 43)).toBe(false)
   const edited = Buffer.concat([body, Buffer.from('exit 0\n')])

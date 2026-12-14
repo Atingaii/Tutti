@@ -12,6 +12,8 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
+import { useBookmarks } from './bookmarks'
+import { toast } from '@renderer/components/ui/toast'
 import { Copy01Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { onAppEvent } from '@renderer/app/events'
@@ -188,6 +190,14 @@ export const MessageOutline = memo(function MessageOutline({
 }) {
   const { t } = useTranslation('session')
   const { rows, opened, refresh } = useOutline(sessionId)
+  const marks = useBookmarks(sessionId)
+  const [onlySaved, filterSaved] = useState(false)
+  const [back, setBack] = useState<OutlineRow[]>([])
+  const [ahead, setAhead] = useState<OutlineRow[]>([])
+  const currentJump = useRef(0)
+  useEffect(() => {
+    if (!marks.length) filterSaved(false)
+  }, [marks])
   const { height, density } = useRailBox(viewport, content)
   const { jumpTo, waiting } = useJumpToMessage(sessionId, viewport, content, jumps)
   const focused = usePaneFocused()
@@ -292,6 +302,9 @@ export const MessageOutline = memo(function MessageOutline({
 
   if (trackedSessionId !== sessionId) {
     setTrackedSessionId(sessionId)
+    setBack([])
+    setAhead([])
+    filterSaved(false)
     if (promptMenuOpen) setPromptMenuOpen(false)
     if (promptMenu !== null) setPromptMenu(null)
     if (cardOpen) setCardOpen(false)
@@ -321,6 +334,10 @@ export const MessageOutline = memo(function MessageOutline({
   useLayoutEffect(() => {
     const view = list.current
     if (!listOpen || !place || !view) return
+    if (onlySaved) {
+      view.scrollTop = 0
+      return
+    }
     const state = followRef.current
     if (state) {
       applyFollow(view, state.baseTop, state.currentTop, state.currentScroll)
@@ -328,7 +345,7 @@ export const MessageOutline = memo(function MessageOutline({
       view.style.translate = ''
       view.scrollTop = place.scroll
     }
-  }, [listOpen, place])
+  }, [listOpen, place, onlySaved])
 
   const point = (index: number | null): void => {
     pointed.current = index
@@ -427,17 +444,40 @@ export const MessageOutline = memo(function MessageOutline({
     }
   }
 
-  const jump = (row: OutlineRow): void => {
+  const jump = (row: OutlineRow, direction: 'back' | 'next' | 'open' = 'open'): void => {
+    const prior = rows[readingIndex]
+    const location = jumps.location()
+    const origin = prior && location ? { ...prior, ...location } : prior
+    const ticket = ++currentJump.current
+    let revealed = false
     void jumpTo(
       { entryId: row.entryId, pos: row.pos },
       {
+        ...(row.offset !== undefined ? { offset: row.offset, instant: true } : {}),
         onRevealed: () => {
+          revealed = true
           closeCard()
           closeList()
         },
       },
     ).then((arrived) => {
-      if (arrived && content.current) markFound(content.current, row.entryId)
+      if (ticket !== currentJump.current) return
+      if (!revealed) {
+        toast(t('navigation.unavailable'), {
+          label: t('navigation.retry'),
+          onClick: () => jump(row, direction),
+        })
+        return
+      }
+      if (arrived && content.current) {
+        markFound(content.current, row.entryId)
+        if (direction === 'back') setBack((prev) => prev.slice(1))
+        else if (origin && origin.entryId !== row.entryId)
+          setBack((prev) => [origin, ...prev].slice(0, 32))
+        if (direction === 'next') setAhead((prev) => prev.slice(1))
+        else if (direction === 'back' && origin) setAhead((prev) => [origin, ...prev].slice(0, 32))
+        else setAhead([])
+      }
     })
   }
 
@@ -450,7 +490,7 @@ export const MessageOutline = memo(function MessageOutline({
     closeList()
   }
 
-  const visible = rows.length >= 2 && height > 0
+  const visible = (rows.length >= 2 || (rows.length > 0 && marks.length > 0)) && height > 0
   const compact = density === 'compact'
   const maxList = Math.round(height * 0.6)
 
@@ -866,28 +906,74 @@ export const MessageOutline = memo(function MessageOutline({
             }}
           >
             <GlideHighlight />
-            {rows.map((row, i) => (
-              <button
-                key={row.entryId}
-                type="button"
-                tabIndex={-1}
-                data-highlighted={i === at || undefined}
-                data-reading={i === listReading || undefined}
-                data-hits={finds && finds.counts[i]! > 0 ? '' : undefined}
-                data-quiet={finds?.counts[i] === 0 || undefined}
-                className="ks-outline__item relative flex h-8 w-full cursor-default items-center gap-2.5 rounded-lg text-left outline-hidden select-none"
-                onPointerEnter={() => {
-                  if (!menuOpen.current) point(i)
-                }}
-                onClick={() => choose(i)}
-                onContextMenu={(event) => openPromptMenu(event, row, i)}
-              >
-                <span className="min-w-0 flex-1 truncate">
-                  {row.label || t('thread.outline.noText')}
-                </span>
-                {rowEnd(row, i)}
-              </button>
-            ))}
+            {(marks.length > 0 || back.length > 0 || ahead.length > 0) && (
+              <div className="sticky top-0 z-10 flex items-center gap-1 border-b bg-popover px-1 py-1 text-xs">
+                {marks.length > 0 &&
+                  [false, true].map((saved) => (
+                    <button
+                      key={String(saved)}
+                      type="button"
+                      aria-pressed={onlySaved === saved}
+                      className="rounded-md px-2 py-1 hover:bg-muted aria-pressed:bg-muted"
+                      onClick={() => filterSaved(saved)}
+                    >
+                      {t(saved ? 'navigation.saved' : 'navigation.all')}
+                    </button>
+                  ))}
+                <span className="flex-1" />
+                {back.length > 0 && (
+                  <button
+                    type="button"
+                    className="rounded-md px-2 py-1 hover:bg-muted"
+                    onClick={() => jump(back[0]!, 'back')}
+                  >
+                    {t('navigation.back')}
+                  </button>
+                )}
+                {ahead.length > 0 && (
+                  <button
+                    type="button"
+                    className="rounded-md px-2 py-1 hover:bg-muted"
+                    onClick={() => jump(ahead[0]!, 'next')}
+                  >
+                    {t('navigation.next')}
+                  </button>
+                )}
+              </div>
+            )}
+            {onlySaved
+              ? marks.map((row) => (
+                  <button
+                    key={row.entryId}
+                    type="button"
+                    className="flex h-8 w-full items-center rounded-lg px-2 text-sm hover:bg-muted"
+                    onClick={() => jump(row)}
+                  >
+                    <span className="w-full truncate text-left">{row.label}</span>
+                  </button>
+                ))
+              : rows.map((row, i) => (
+                  <button
+                    key={row.entryId}
+                    type="button"
+                    tabIndex={-1}
+                    data-highlighted={i === at || undefined}
+                    data-reading={i === listReading || undefined}
+                    data-hits={finds && finds.counts[i]! > 0 ? '' : undefined}
+                    data-quiet={finds?.counts[i] === 0 || undefined}
+                    className="ks-outline__item relative flex h-8 w-full cursor-default items-center gap-2.5 rounded-lg text-left outline-hidden select-none"
+                    onPointerEnter={() => {
+                      if (!menuOpen.current) point(i)
+                    }}
+                    onClick={() => choose(i)}
+                    onContextMenu={(event) => openPromptMenu(event, row, i)}
+                  >
+                    <span className="min-w-0 flex-1 truncate">
+                      {row.label || t('thread.outline.noText')}
+                    </span>
+                    {rowEnd(row, i)}
+                  </button>
+                ))}
           </HoverCardContent>
         </HoverCard>
       )}

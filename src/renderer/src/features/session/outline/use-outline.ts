@@ -35,6 +35,7 @@ function userIdsOf(state: ThreadState | null | undefined): string[] {
 
 /** A row of the outline; `pos` is null for a message the host has not listed yet. */
 export interface OutlineRow {
+  offset?: number
   entryId: string
   pos: number | null
   /** The title, or the first line until it has one. */
@@ -60,7 +61,9 @@ export function useOutline(sessionId: string): {
   refresh: () => void
 } {
   const hasState = useThreadsStore((s) => s.replicas[sessionId]?.state !== undefined)
-  const older = useThreadsStore((s) => s.replicas[sessionId]?.older ?? null)
+  const older = useThreadsStore(
+    (s) => s.replicas[sessionId]?.gap?.tail ?? s.replicas[sessionId]?.older ?? null,
+  )
   // Subscribe only to user message IDs (cached per `state.order`) so non-user entries never
   // re-render the outline rail or re-run `ReadingTracker.setMessages`.
   const userIds = useThreadsStore(useShallow((s) => userIdsOf(s.replicas[sessionId]?.state)))

@@ -2874,6 +2874,8 @@ export class AgentHost {
         this.hub.broadcast({ type: 'agentProviders.changed', agentId })
       },
       onOpenCodeEnvChanged: (agentId) => this.agents.agentEnvChanged(agentId).catch(() => {}),
+      onTerminalConfigChanged: (agentId, cleared) =>
+        this.agents.terminalConfigChanged(agentId, cleared).catch(() => {}),
     })
     this.sessions = new SessionManager({
       platform,
@@ -4038,6 +4040,7 @@ export class AgentHost {
         },
         withdrawPending: (sessionId) => this.sessions.withdrawPending(sessionId),
         hasPending: (sessionId) => this.sessions.hasPending(sessionId),
+        pendingRequests: (sessionId) => this.sessions.pendingRequests(sessionId),
         delete: (sessionId) => this.sessions.delete(sessionId),
         has: (sessionId) => this.sessions.has(sessionId),
         usesStructuredReport: (sessionId) => this.sessions.usesStructuredReport(sessionId),
@@ -9328,11 +9331,11 @@ export class AgentHost {
           await sessions.snapshot(sessionId, from, imagesFor(device), wantsDigest),
         )
       },
-      'sessions.page': async ({ sessionId, before, from }, { device }) => {
+      'sessions.page': async ({ sessionId, before, from, exact }, { device }) => {
         const wantsDigest = !device || device.toolDigests
         return digestsFor(
           device,
-          await sessions.page(sessionId, before, from, imagesFor(device), wantsDigest),
+          await sessions.page(sessionId, before, from, imagesFor(device), wantsDigest, exact),
         )
       },
       'sessions.entry': ({ sessionId, entryId }, { device }) =>
@@ -10405,7 +10408,7 @@ export class AgentHost {
         await this.assertOpenFolder(root)
         return this.media.authorize(root, path, sessionId ?? null)
       },
-      'usage.summary': ({
+      'usage.summary': async ({
         dayStarts,
         from,
         to,
@@ -10416,8 +10419,8 @@ export class AgentHost {
         botId,
         byBot,
         sessions: detail,
-      }) =>
-        this.usage.summary(
+      }) => {
+        const result = await this.usage.summary(
           dayStarts,
           from,
           to,
@@ -10433,12 +10436,30 @@ export class AgentHost {
                 byBot,
                 ...(botId || byBot ? { botSessions: sessions.botUsageSessions(botId) } : {}),
               },
-        ),
+        )
+        if (!detail || botId || byBot || project !== undefined) return result
+        return {
+          ...result,
+          apiHealth: this.agentProviders
+            .health()
+            .filter(
+              (row) =>
+                row.at >= from &&
+                row.at < to &&
+                (!detail.agentId || row.agentId === detail.agentId) &&
+                (model === undefined || row.model === model),
+            ),
+        }
+      },
       'usage.total': ({ from, to }) => this.usage.total(from, to),
       'usage.status': () => this.usage.status(),
       'usage.sync': () => this.usage.sync(),
       'usage.reimport': ({ agentId }) => this.usage.reimport(agentId),
-      'usage.clearRecord': () => this.usage.clearRecord(),
+      'usage.clearRecord': async () => {
+        const result = await this.usage.clearRecord()
+        this.agentProviders.clearHealth()
+        return result
+      },
       'artifacts.list': async ({ deleted }) => {
         const [list, synced, office] = await Promise.all([
           artifacts.list({ deleted: deleted ?? false }),
@@ -10937,8 +10958,8 @@ export class AgentHost {
         ),
       'agentProviders.disconnect': ({ agentId, providerId }) =>
         this.agentProviders.disconnectProvider(agentId, providerId),
-      'agentProviders.setDefault': ({ agentId, choice }) =>
-        this.agentProviders.setDefaultSelection(agentId, choice),
+      'agentProviders.setDefault': ({ agentId, choice, officialDisabled }) =>
+        this.agentProviders.setDefaultSelection(agentId, choice, officialDisabled),
       'agentProviders.discover': ({ agentId }) => this.agentProviders.discoverForAgent(agentId),
       'agentProviders.import': async (params) => {
         const result = await this.agentProviders.importDiscoveredProvider(params)

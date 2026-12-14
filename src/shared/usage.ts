@@ -109,7 +109,19 @@ export interface BotUsageFigures extends TokenParts {
   name: string
 }
 
+export interface ApiSample {
+  at: number
+  agentId: string
+  providerId: string
+  model: string
+  returned: string | null
+  status: number
+  duration: number
+  firstMs: number | null
+  retry: boolean | null
+}
 export interface UsageSummary {
+  apiHealth?: ApiSample[]
   /** Echoed only when the host actually applied the filter. */
   botId?: string
   bots?: BotUsageFigures[]

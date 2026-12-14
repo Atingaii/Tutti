@@ -110,10 +110,11 @@ function checkThemeColors(path, text, backgrounds) {
  * @param {string} path forward-slash path from the repository root
  * @param {string} text
  * @param {{ light: string, dark: string }} backgrounds
- * @returns {string[]} one `path:line:col message` per literal; none for the token file
+ * @returns {string[]} one `path:line:col message` per literal; none for the token file or the
+ *   brand's drawings
  */
 export function checkFile(path, text, backgrounds) {
-  if (path === TOKEN_FILE) return []
+  if (path === TOKEN_FILE || BRAND_FILES.includes(path)) return []
   const markup = !path.toLowerCase().endsWith('.css')
   const meta = markup ? checkThemeColors(path, text, backgrounds) : { text, problems: [] }
   const literals = findColorLiterals(meta.text, { css: true, markup }).map(({ index, match }) => {

@@ -33,8 +33,7 @@ import {
 } from './model'
 import { useAgentColor, usageAgentName } from './series'
 import { shareWhole } from './text'
-import { botRows, useBotUsage, type BotUsage } from './bot-usage'
-import { RequestDetails } from './request-details'
+import { botRows, useBotUsage } from './bot-usage'
 
 /** Folded "other" slice color, kept neutral so it stays distinct from the top series hues. */
 const REST = 'var(--share-rest)'
@@ -88,6 +87,7 @@ export function BreakdownCard({
   onDrillModel,
   onDrillProject,
   onDrillAgent,
+  onDrillBot,
   className,
 }: {
   page: PageData
@@ -107,6 +107,7 @@ export function BreakdownCard({
   selectedProject?: string | null
   onDrillModel?: (model: string | null) => void
   onDrillProject?: (project: string | null) => void
+  onDrillBot: (bot: PageData['filters']['bot']) => void
   onDrillAgent?: (agent: AgentFilter) => void
   className?: string
 }) {
@@ -122,8 +123,7 @@ export function BreakdownCard({
   const chosen = controlledGrouping ?? innerGrouping
   const grouping = groupings.includes(chosen) ? chosen : 'model'
   const { report, retry } = useBotUsage(grouping === 'bot' ? page : null, agent)
-  const bots = report && report !== 'error' ? report : null
-  const [opened, setOpened] = useState<{ bot: BotUsage; page: PageData } | null>(null)
+  const bots = report && typeof report !== 'string' ? report : null
   const [innerExpanded, setInnerExpanded] = useState(defaultExpanded)
   const expanded = controlledExpanded ?? innerExpanded
   const setGrouping = (next: Grouping) => {
@@ -285,12 +285,12 @@ export function BreakdownCard({
     (key: string, selected: boolean) => {
       if (grouping === 'bot') {
         const bot = bots?.bots.get(key)
-        if (bot) setOpened({ bot, page })
+        if (bot) onDrillBot(selected ? null : { id: bot.id, name: bot.name })
       } else if (grouping === 'model') onDrillModel?.(selected ? null : key)
       else if (grouping === 'project') onDrillProject?.(selected ? null : key)
       else if (grouping === 'agent') onDrillAgent?.(selected ? 'all' : (key as AgentId))
     },
-    [bots, page, grouping, onDrillModel, onDrillProject, onDrillAgent],
+    [bots, onDrillBot, grouping, onDrillModel, onDrillProject, onDrillAgent],
   )
 
   const canDrill =
@@ -300,13 +300,15 @@ export function BreakdownCard({
     (grouping === 'agent' && Boolean(onDrillAgent))
 
   const selectedKey =
-    grouping === 'model'
-      ? selectedModel
-      : grouping === 'project'
-        ? selectedProject
-        : grouping === 'agent'
-          ? agent
-          : null
+    grouping === 'bot'
+      ? (page.filters.bot?.id ?? null)
+      : grouping === 'model'
+        ? selectedModel
+        : grouping === 'project'
+          ? selectedProject
+          : grouping === 'agent'
+            ? agent
+            : null
 
   return (
     <section className={`k-u-card k-u-bd ${className ?? ''}`} aria-labelledby="breakdown-title">
@@ -322,23 +324,15 @@ export function BreakdownCard({
           options={groupings.map((id) => ({ value: id, label: t(`breakdown.groups.${id}`) }))}
         />
       </header>
-      {opened && (
-        <RequestDetails
-          page={opened.page}
-          agent={agent}
-          bot={opened.bot}
-          close={() => setOpened(null)}
-        />
-      )}
       {grouping === 'bot' && !report ? (
         <div className="grid gap-3 p-4" aria-busy="true">
           <Skeleton className="size-20 rounded-full" />
           <Skeleton className="h-5" />
           <Skeleton className="h-5" />
         </div>
-      ) : grouping === 'bot' && report === 'error' ? (
+      ) : grouping === 'bot' && typeof report === 'string' ? (
         <div role="status" className="k-u-bd__none flex-col gap-2">
-          <span>{t('detail.failed')}</span>
+          <span>{t(report === 'update' ? 'bot.update' : 'detail.failed')}</span>
           <Button variant="outline" size="sm" onClick={retry}>
             {t('detail.retry')}
           </Button>
@@ -552,14 +546,11 @@ const BreakdownTableRow = memo(function BreakdownTableRow({
             type="button"
             className="k-u-bd__row-btn"
             title={line.title}
-            aria-pressed={grouping === 'bot' ? undefined : selected}
-            aria-haspopup={grouping === 'bot' ? 'dialog' : undefined}
+            aria-pressed={selected}
             aria-label={
-              grouping === 'bot'
-                ? t('bot.open', { name: line.label })
-                : selected
-                  ? t('breakdown.drillClearAction', { name: line.label })
-                  : t('breakdown.drillAction', { name: line.label })
+              selected
+                ? t('breakdown.drillClearAction', { name: line.label })
+                : t('breakdown.drillAction', { name: line.label })
             }
             onClick={(event) => {
               event.stopPropagation()
@@ -579,7 +570,7 @@ const BreakdownTableRow = memo(function BreakdownTableRow({
                 </>
               ) : (
                 <>
-                  <span>{t(grouping === 'bot' ? 'bot.details' : 'breakdown.drillDown')}</span>
+                  <span>{t('breakdown.drillDown')}</span>
                   <Icon icon={ArrowUpRight01Icon} size={11} />
                 </>
               )}

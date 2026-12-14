@@ -307,6 +307,7 @@ export function formatUsageJson(input: UsageExportInput): string {
       agent: filters.agent,
       model: filters.model,
       project: filters.project,
+      ...(filters.bot ? { bot: filters.bot } : {}),
       range: {
         kind: filters.range.kind,
         from: isoLocalDay(page.range.from),

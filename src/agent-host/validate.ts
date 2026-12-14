@@ -5695,6 +5695,9 @@ export function createValidators(platform: Platform): Validators {
       if (o.scope !== 'computer' && o.scope !== 'kettu') {
         throw invalidParams('scope must be computer or kettu')
       }
+      const botId = o.botId === undefined ? undefined : string(o, 'botId', ID_CHARS)
+      const byBot = optionalFlag(o, 'byBot')
+      if (byBot && (botId || o.sessions !== undefined)) throw invalidParams('Invalid Bot breakdown')
       const model = optionalUsageFilterValue(o, 'model', 512)
       const project = optionalUsageFilterValue(o, 'project', PATH_CHARS)
       const sessions = o.sessions === undefined ? undefined : fields(o.sessions)
@@ -5702,6 +5705,8 @@ export function createValidators(platform: Platform): Validators {
       if (sessions && (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0))
         throw invalidParams('Invalid session offset')
       return {
+        ...(botId !== undefined ? { botId } : {}),
+        ...(byBot ? { byBot } : {}),
         ...(sessions && typeof offset === 'number'
           ? {
               sessions: {

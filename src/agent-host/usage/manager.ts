@@ -584,7 +584,7 @@ export class UsageManager {
     to: number,
     scope: UsageScope,
     clock?: ClockRequest,
-    filter?: UsageSummaryFilter,
+    filter?: UsageSummaryFilter & Pick<DbSummaryFilter, 'botSessions'>,
   ): Promise<UsageSummary> {
     const sources = this.sources(scope)
     const { store } = this.deps
@@ -593,6 +593,8 @@ export class UsageManager {
       .reduce<number | null>((min, s) => (min === null || s.first < min ? s.first : min), null)
     const agents = this.agentsWithUsage()
     const empty: UsageSummary = {
+      ...(filter?.botId ? { botId: filter.botId } : {}),
+      ...(filter?.byBot ? { bots: [] } : {}),
       ...(filter?.sessions ? { sessions: { rows: [], more: false } } : {}),
       days: [],
       clock: [],
@@ -609,6 +611,12 @@ export class UsageManager {
     let dbFilter: DbSummaryFilter | undefined
     if (filter) {
       dbFilter = { sessions: filter.sessions }
+      if (filter.botId || filter.byBot) {
+        if (!filter.botSessions?.length) return empty
+        dbFilter.botId = filter.botId
+        dbFilter.byBot = filter.byBot
+        dbFilter.botSessions = filter.botSessions
+      }
       if (filter.model !== undefined) dbFilter.model = filter.model
       if (filter.project !== undefined) {
         const stored = await store.projects()
@@ -641,7 +649,14 @@ export class UsageManager {
             : this.deps.worktreeProject?.(row.project) || row.project
       }
     }
-    return { ...summary, projects, sources, first, agents }
+    return {
+      ...summary,
+      ...(filter?.botId ? { botId: filter.botId } : {}),
+      projects,
+      sources,
+      first,
+      agents,
+    }
   }
 
   private agentsWithUsage(): AgentId[] {

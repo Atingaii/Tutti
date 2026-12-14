@@ -10318,6 +10318,32 @@ export class SessionManager {
     return record ? this.isNonEmptyBotMain(record) : false
   }
 
+  /** Only an unambiguous local harness session can own usage, including archived chats. */
+  botUsageSessions(botId?: string) {
+    const owners = new Map<string, SessionRecord | null>()
+    const remember = (record: SessionRecord) => {
+      if (!record.acpSessionId) return
+      const key = JSON.stringify([record.agentId, record.acpSessionId])
+      owners.set(key, owners.has(key) ? null : record)
+    }
+    for (const record of this.records.values()) if (!this.live.has(record.id)) remember(record)
+    for (const live of this.live.values()) remember(live.record)
+    const result = []
+    for (const record of owners.values()) {
+      if (!record?.bot || (botId !== undefined && record.bot.botId !== botId)) continue
+      if (record.origin !== 'bot_main' && record.origin !== 'bot_work') continue
+      const bot = record.bot
+      result.push({
+        agentId: record.agentId,
+        sessionId: record.acpSessionId,
+        botId: bot.botId,
+        role: bot.role,
+        name: bot.botName || bot.botHandle || bot.botId,
+      })
+    }
+    return result
+  }
+
   /** Returns all local `bot_work` and `bot_main` records owned by the given Bot. */
   private botRecords(botId: string): SessionRecord[] {
     const seen = new Set<string>()

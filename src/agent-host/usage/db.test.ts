@@ -157,6 +157,13 @@ describe('request pricing in usage buckets', () => {
       for (const row of [...summary.days, ...summary.models, ...summary.projects]) {
         expect(row.cost).toBeCloseTo(expected, 10)
       }
+      const bot = db.summary([0, 900000], 0, 900000, sources, undefined, {
+        botId: 'owner',
+        botSessions: [{ botId: 'owner', agentId: 'codex', sessionId: 's', role: 'main' }],
+      })
+      expect(bot.days[0]?.cost).toBeCloseTo(expected, 10)
+      expect(bot.days[0]?.cacheSaved).toBeCloseTo(totals().cacheSaved, 10)
+      expect(bot.models[0]?.requests).toBe(3)
       expect(totals().cacheSaved).toBeCloseTo((270000 + 270001 * 4) * 0.0000019, 10)
       db.write([{ ...long, cost: 0.08 }])
       expect(totals().cost).toBeCloseTo(0.0415 + 0.08 + 0.07, 10)
@@ -787,6 +794,88 @@ describe('placeholder model overwrite and usage.db v5 migration', () => {
 })
 
 describe('UsageDb.summary drill-down filters', () => {
+  it('isolates bot charts, price buckets and session pages across sources and dates', () => {
+    const file = tempFile()
+    const db = UsageDb.open(file, () => {})
+    const day = 86400000
+    const owners = [
+      { agentId: 'codex', sessionId: 'a', botId: 'one', role: 'main' },
+      { agentId: 'codex', sessionId: 'b', botId: 'one', role: 'work' },
+      { agentId: 'codex', sessionId: 'c', botId: 'two', role: 'main' },
+    ] as const
+    const clock = { from: 0, to: day * 2, zones: [{ from: 0, offset: 0 }] }
+    const starts = [0, day, day * 2]
+    const sources = { codex: 'log', 'claude-code': 'log' } as const
+    const base = {
+      source: 'log',
+      agentId: 'codex',
+      sessionId: 'a',
+      model: 'gpt-5.4',
+      project: '/x',
+      at: 3600000,
+      input: 42,
+      output: 8,
+      cacheRead: 4,
+      cacheWrite: 0,
+      cacheWrite1h: 0,
+      reasoning: null,
+      turn: 0,
+    } as const
+    try {
+      db.write([
+        { ...base, key: '1', cost: 1 },
+        { ...base, key: '2', cost: 2, at: day + 7200000 },
+        { ...base, key: '3', sessionId: 'b', project: '/y', model: 'other', cost: 3 },
+        { ...base, key: '4', sessionId: 'c', cost: 10 },
+        { ...base, key: '5', sessionId: 'plain', input: 300000, cost: 11 },
+        { ...base, key: '6', agentId: 'claude-code', cost: 12 },
+        { ...base, key: '7', source: 'kettu', cost: 13, turn: 1 },
+      ])
+      const filter = { botSessions: owners, botId: 'one' }
+      const result = db.summary(starts, 0, 2 * day, sources, clock, filter)
+      expect(result.days.map((r) => [r.day, r.requests, r.cost])).toEqual([
+        [0, 2, 4],
+        [1, 1, 2],
+      ])
+      expect(result.clock.map((r) => [r.hour, r.cost])).toEqual([
+        [1, 4],
+        [2, 2],
+      ])
+      expect(result.models.map((r) => r.model).sort()).toEqual(['gpt-5.4', 'other'])
+      expect(result.projects.map((r) => r.project).sort()).toEqual(['/x', '/y'])
+      expect(
+        db.summary(starts, day, 2 * day, sources, clock, {
+          ...filter,
+          projects: ['/x'],
+          model: 'gpt-5.4',
+        }).models[0],
+      ).toMatchObject({ requests: 1, cost: 2 })
+      expect(
+        db.summary([], 0, 2 * day, sources, undefined, { ...filter, sessions: { offset: 1 } })
+          .sessions,
+      ).toMatchObject({ more: false, rows: [{ acpSessionId: 'b', botRole: 'work', cost: 3 }] })
+      expect(
+        db.summary([], 0, 2 * day, { codex: 'kettu' }, undefined, filter).models[0],
+      ).toMatchObject({ turns: 1, cost: 13 })
+      expect(
+        db
+          .summary([], 0, 2 * day, sources, undefined, { botSessions: owners, byBot: true })
+          .bots?.map((b) => [b.botId, b.cost]),
+      ).toEqual([
+        ['one', 6],
+        ['two', 10],
+      ])
+      expect(
+        db.summary(starts, 0, 2 * day, sources, clock, { ...filter, botSessions: [] }).days,
+      ).toEqual([])
+      expect(
+        db.summary([], 0, 2 * day, sources).models.reduce((sum, m) => sum + m.requests, 0),
+      ).toBe(6)
+    } finally {
+      db.close()
+    }
+  })
+
   it('filters days, clock, models and projects by model, project list, and empty values', () => {
     const file = tempFile()
     const db = UsageDb.open(file, () => {})

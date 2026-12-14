@@ -189,7 +189,14 @@ export function FigureCards({
           )
         }
       />
-      {detail && <RequestDetails page={page} agent={agent} close={() => setDetail(false)} />}
+      {detail && (
+        <RequestDetails
+          parts={facts.parts}
+          page={page}
+          agent={agent}
+          close={() => setDetail(false)}
+        />
+      )}
       <Figure
         icon={ArrowUpRight01Icon}
         label={

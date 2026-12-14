@@ -2242,6 +2242,14 @@ describe('comment and direct edit requests', () => {
   it('takes a usage summary by hour of the day only over zones that cover it', () => {
     const base = { dayStarts: [0, 900_000], from: 0, to: 900_000, scope: 'computer' }
     expect(posix['usage.summary'](base)).toEqual(base)
+    expect(posix['usage.summary']({ ...base, botId: 'one', botSessions: ['fake'] })).toEqual({
+      ...base,
+      botId: 'one',
+    })
+    expect(posix['usage.summary']({ ...base, byBot: true })).toEqual({ ...base, byBot: true })
+    for (const botId of [null, '', 123, 'x'.repeat(4096)])
+      rejects(() => posix['usage.summary']({ ...base, botId }))
+    rejects(() => posix['usage.summary']({ ...base, byBot: 'yes' }))
     const zones = [
       { from: 0, offset: -240 },
       { from: 900_000 * 4, offset: -300 },

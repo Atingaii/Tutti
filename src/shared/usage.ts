@@ -9,6 +9,9 @@ export type UsageScope = 'computer' | 'kettu'
 
 /** Optional breakdown drill-down filters applied when computing a usage summary. */
 export interface UsageSummaryFilter {
+  botId?: string
+  /** Request just the Bot ranking for this range, on demand. */
+  byBot?: boolean
   sessions?: { offset: number; agentId?: AgentId }
   /** Exact model id, or '' for rows without a recorded model. */
   model?: string
@@ -84,6 +87,8 @@ export interface HourUsage extends TokenParts {
 export const SESSION_PAGE_SIZE = 20
 
 export interface SessionUsageFigures {
+  botRole?: 'main' | 'work'
+  cost?: number | null
   agentId: AgentId
   acpSessionId: string | null
   project: string | null
@@ -98,7 +103,16 @@ export interface SessionUsageFigures {
   reasoning: number | null
 }
 
+export interface BotUsageFigures extends TokenParts {
+  botId: string
+  agentId: AgentId
+  name: string
+}
+
 export interface UsageSummary {
+  /** Echoed only when the host actually applied the filter. */
+  botId?: string
+  bots?: BotUsageFigures[]
   /** Only requested while the session drill-down is open. */
   sessions?: { rows: SessionUsageFigures[]; more: boolean }
   days: DayUsage[]

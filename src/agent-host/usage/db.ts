@@ -583,6 +583,16 @@ export type DbSummary = Omit<UsageSummary, 'sources' | 'first' | 'agents' | 'pro
 
 /** Optional drill-down filters applied by `UsageDb.summary`. */
 export interface DbSummaryFilter {
+  botId?: string
+  byBot?: boolean
+  /** Resolved by the host from its own session records, never from IPC. */
+  botSessions?: readonly {
+    botId: string
+    agentId: AgentId
+    sessionId: string
+    name?: string
+    role: 'main' | 'work'
+  }[]
   sessions?: UsageSummaryFilter['sessions']
   /** Exact model id, or '' for rows without a model. */
   model?: string
@@ -637,7 +647,8 @@ const PRICE_JOIN = `
     AND l.agent_id = b.agent_id AND l.model = b.model AND l.project = b.project
     AND l.reported = b.reported`
 
-const SUMS = `
+function bucketSums(long: string) {
+  return `
   SUM(b.rows) AS requests,
   SUM(b.turns) AS turns,
   SUM(b.input) AS input,
@@ -647,17 +658,38 @@ const SUMS = `
   SUM(b.cache_write) AS cache_write,
   SUM(CASE WHEN b.reported = 1 THEN b.cost
     WHEN p.model IS NOT NULL THEN
-      b.input * p.input + (b.output + b.reasoning) * p.output
+      b.input * p.input + (b.output + COALESCE(b.reasoning,0)) * p.output
       + b.cache_read * p.cache_read
       + (b.cache_write - b.cache_write_1h) * p.cache_write + b.cache_write_1h * p.cache_write_1h
-      + COALESCE(l.input * p.extra_input + l.output * p.extra_output
-          + l.cache_read * p.extra_read + l.cache_write * p.extra_write, 0)
+      + COALESCE(${long}input * p.extra_input + ${long}output * p.extra_output
+          + ${long}cache_read * p.extra_read + ${long}cache_write * p.extra_write, 0)
     ELSE NULL END) AS cost,
   SUM(CASE WHEN b.reported = 1 OR p.model IS NOT NULL THEN 0
-    ELSE b.input + b.output + b.reasoning + b.cache_read + b.cache_write END) AS unpriced_tokens,
+    ELSE b.input + b.output + COALESCE(b.reasoning,0) + b.cache_read + b.cache_write END) AS unpriced_tokens,
   SUM(CASE WHEN p.model IS NOT NULL THEN b.cache_read * (p.input - p.cache_read)
-    + COALESCE(l.cache_read * (p.extra_input - p.extra_read), 0) ELSE 0 END)
+    + COALESCE(${long}cache_read * (p.extra_input - p.extra_read), 0) ELSE 0 END)
     AS cache_saved`
+}
+
+const SUMS = bucketSums('l.')
+
+// The precomputed buckets deliberately omit session identities. For a Bot query, price
+// only the matching rows, including the long-input surcharge on individual log requests.
+const BOT_USAGE = `
+  WITH matched AS (
+    SELECT u.*,o.bot_id,o.name,o.role, CAST(u.at / ${QUARTER_MS} AS INTEGER) AS quarter,
+           u.source = 'log' AND u.input+u.cache_read+u.cache_write > ${LONG_INPUT} AS is_long
+    FROM usage u CROSS JOIN temp.bot_owners o USING(agent_id, session_id, source)
+    WHERE u.at>=? AND u.at<? AND (? IS NULL OR u.model=?)
+      AND (? IS NULL OR COALESCE(u.project,'') IN (SELECT value FROM json_each(?)))
+  ), priced AS (
+    SELECT *,1 AS rows,turn AS turns,cost IS NOT NULL AS reported,
+      is_long * input AS long_input, is_long * (output+COALESCE(reasoning,0)) AS long_output,
+      is_long * cache_read AS long_cache_read, is_long * cache_write AS long_cache_write
+    FROM matched
+  )`
+const BOT_SUMS = bucketSums('b.long_')
+const BOT_FROM = 'FROM priced b LEFT JOIN temp.prices AS p ON p.model=b.model'
 
 const FILTER_WHERE = `
   WHERE b.quarter >= ? AND b.quarter < ?
@@ -666,6 +698,12 @@ const FILTER_WHERE = `
 
 function prepareAll(db: DatabaseSync) {
   const sql = (text: string): StatementSync => db.prepare(text)
+  // Pin the small side of the join to an indexed temporary table. Otherwise SQLite
+  // can rescan an agent's entire history once per delegated session.
+  db.exec(`CREATE TEMP TABLE bot_owners (
+    agent_id TEXT, session_id TEXT, source TEXT, bot_id TEXT, name TEXT, role TEXT,
+    PRIMARY KEY(agent_id,session_id,source)
+  ) WITHOUT ROWID`)
   const cursor = sql('SELECT * FROM cursors WHERE id = ?')
   // mtime_ns is past 2^53.
   cursor.setReadBigInts(true)
@@ -673,6 +711,10 @@ function prepareAll(db: DatabaseSync) {
     cursor,
     ...preparePrices(db),
     addLongInput: prepareLongInputs(db),
+    clearOwners: sql('DELETE FROM temp.bot_owners'),
+    setOwners: sql(`INSERT INTO temp.bot_owners
+      SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4, value ->> 5
+      FROM json_each(?)`),
     row: sql('SELECT * FROM usage WHERE key = ?'),
     insertRow: sql(`
       INSERT INTO usage (key, source, agent_id, session_id, project, model, at, input, output,
@@ -739,6 +781,16 @@ function prepareAll(db: DatabaseSync) {
       SELECT b.agent_id, b.source, b.model, ${SUMS} FROM buckets b ${PRICE_JOIN}
       ${FILTER_WHERE}
       GROUP BY b.agent_id, b.source, b.model`),
+    botTotals: sql(`${BOT_USAGE}
+      SELECT b.agent_id,b.bot_id,coalesce(max(case when b.role='main' then b.name end),max(b.name)) AS name,${BOT_SUMS}
+      ${BOT_FROM} GROUP BY b.bot_id,b.agent_id`),
+    botBuckets: sql(`${BOT_USAGE}
+      SELECT b.quarter,b.agent_id,b.model,b.project,${BOT_SUMS}
+      ${BOT_FROM} GROUP BY b.quarter,b.agent_id,b.model,b.project ORDER BY b.quarter`),
+    botDetails: sql(`${BOT_USAGE}
+      SELECT b.agent_id,b.session_id,b.source,b.role,b.project,max(b.at) AS last,${BOT_SUMS}
+      ${BOT_FROM} GROUP BY b.agent_id,b.session_id,b.source,b.role,b.project
+      ORDER BY last DESC,b.agent_id,b.session_id,b.project LIMIT ? OFFSET ?`),
     // Read the underlying records only on demand. The chart buckets omit session IDs.
     sessionGroups: sql(`
       SELECT u.agent_id, u.session_id, u.source, u.project, MAX(u.at) AS last,
@@ -794,6 +846,135 @@ function prepareAll(db: DatabaseSync) {
 }
 
 type Statements = ReturnType<typeof prepareAll>
+
+function botSummary(
+  sql: Statements,
+  dayStarts: readonly number[],
+  from: number,
+  to: number,
+  sources: SourceMap,
+  clock: ClockRequest | undefined,
+  filter: DbSummaryFilter,
+): DbSummary {
+  const owners = (filter.botSessions ?? []).filter(
+    (owner) =>
+      sources[owner.agentId] &&
+      (filter.botId === undefined || filter.botId === owner.botId) &&
+      (!filter.sessions?.agentId || owner.agentId === filter.sessions.agentId),
+  )
+  const ids = JSON.stringify(
+    owners.map((o) => [
+      o.agentId,
+      o.sessionId,
+      sources[o.agentId],
+      o.botId,
+      o.name || o.botId,
+      o.role,
+    ]),
+  )
+  if (owners.length) sql.setOwners.run(ids)
+  const args = (a: number, b: number) => [
+    a * QUARTER_MS,
+    b * QUARTER_MS,
+    filter.model ?? null,
+    filter.model ?? null,
+    filter.projects ? 1 : null,
+    filter.projects ? JSON.stringify(filter.projects) : null,
+  ]
+  const start = quarterOf(from),
+    end = quarterOf(to)
+  const empty: DbSummary = {
+    days: [],
+    models: [],
+    projects: [],
+    clock: [],
+    pricesAsOf: sql.pricesAsOf(),
+  }
+  if (filter.byBot) {
+    const rows = owners.length ? sql.botTotals.all(...args(start, end)) : []
+    return {
+      ...empty,
+      bots: rows.map((row) => ({
+        botId: String(row.bot_id),
+        name: String(row.name),
+        agentId: String(row.agent_id) as AgentId,
+        ...parts(row),
+      })),
+    }
+  }
+  if (filter.sessions) {
+    const rows = owners.length
+      ? sql.botDetails.all(...args(start, end), SESSION_PAGE_SIZE + 1, filter.sessions.offset)
+      : []
+    return {
+      ...empty,
+      sessions: {
+        more: rows.length > SESSION_PAGE_SIZE,
+        rows: rows.slice(0, SESSION_PAGE_SIZE).map((row) => ({
+          ...parts(row),
+          agentId: String(row.agent_id) as AgentId,
+          acpSessionId: String(row.session_id),
+          source: String(row.source) as UsageSource,
+          project: row.project ? String(row.project) : null,
+          last: num(row.last),
+          reasoning: row.reasoning === null ? null : num(row.reasoning),
+          botRole: row.role === 'main' ? ('main' as const) : ('work' as const),
+        })),
+      },
+    }
+  }
+  if (!owners.length) return empty
+  const boundaries = dayStarts.map(quarterOf)
+  const days = new Map<string, DayUsage>()
+  const hours = new Map<string, HourUsage>()
+  const models = new Map<string, UsageSummary['models'][number]>()
+  const projects = new Map<string, DbSummary['projects'][number]>()
+  const a = Math.min(start, boundaries[0] ?? start, clock ? quarterOf(clock.from) : start)
+  const b = Math.max(end, boundaries.at(-1) ?? end, clock ? quarterOf(clock.to) : end)
+  let day = 0,
+    zone = 0
+  for (const row of sql.botBuckets.iterate(...args(a, b))) {
+    const q = num(row.quarter)
+    const agentId = String(row.agent_id) as AgentId
+    const values = parts(row)
+    while (day + 1 < boundaries.length && q >= boundaries[day + 1]!) day++
+    if (day + 1 < boundaries.length && q >= boundaries[day]!) {
+      const key = JSON.stringify([day, agentId])
+      const sum = days.get(key)
+      if (sum) addParts(sum, values)
+      else days.set(key, { day, agentId, ...values })
+    }
+    if (clock && q >= quarterOf(clock.from) && q < quarterOf(clock.to)) {
+      while (zone + 1 < clock.zones.length && q >= quarterOf(clock.zones[zone + 1]!.from)) zone++
+      const offset = clock.zones[zone]!.offset / 15
+      const hour = Math.floor(
+        ((((q + offset) % QUARTERS_A_DAY) + QUARTERS_A_DAY) % QUARTERS_A_DAY) / 4,
+      )
+      const key = JSON.stringify([hour, agentId])
+      const sum = hours.get(key)
+      if (sum) addParts(sum, values)
+      else hours.set(key, { hour, agentId, ...values })
+    }
+    if (q < start || q >= end) continue
+    const model = String(row.model)
+    const project = row.project ? String(row.project) : null
+    const mk = JSON.stringify([agentId, model]),
+      pk = JSON.stringify([agentId, project])
+    const m = models.get(mk),
+      p = projects.get(pk)
+    if (m) addParts(m, values)
+    else models.set(mk, { agentId, model, ...values })
+    if (p) addParts(p, values)
+    else projects.set(pk, { agentId, project, ...values })
+  }
+  return {
+    days: [...days.values()],
+    clock: [...hours.values()],
+    models: [...models.values()],
+    projects: [...projects.values()],
+    pricesAsOf: empty.pricesAsOf,
+  }
+}
 
 export class UsageDb {
   private db: DatabaseSync | null = null
@@ -1085,6 +1266,13 @@ export class UsageDb {
   ): DbSummary {
     return this.guard(
       (sql) => {
+        if (filter?.botId !== undefined || filter?.byBot) {
+          try {
+            return botSummary(sql, dayStarts, from, to, sources, clock, filter)
+          } finally {
+            sql.clearOwners.run()
+          }
+        }
         if (filter?.projects !== undefined && filter.projects.length === 0) {
           return {
             ...(filter.sessions ? { sessions: { rows: [], more: false } } : {}),

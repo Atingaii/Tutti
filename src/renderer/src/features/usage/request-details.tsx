@@ -5,6 +5,7 @@ import {
   SESSION_PAGE_SIZE,
   partsTotal,
   type SessionUsageFigures,
+  type TokenParts,
   type UsageScope,
   type UsageSummary,
 } from '@shared/usage'
@@ -24,7 +25,6 @@ import { hostAt, sessionHost } from '@renderer/lib/host'
 import { useResolveHostLabel } from '@renderer/stores/hosts'
 import { sessionTitle, useSessionsStore } from '@renderer/stores/sessions'
 import type { UsagePage } from '@renderer/stores/usage'
-import type { BotUsage, BotSessionUsage } from './bot-usage'
 import type { AgentFilter } from './model'
 import { usageAgentName } from './series'
 import { useRangeText } from './text'
@@ -51,14 +51,12 @@ function SessionRow({
   hostLabel,
   scope,
   onOpen,
-  item,
 }: {
   row: SessionUsageFigures
   session: Selected | undefined
   hostLabel: string
   scope: UsageScope
   onOpen: (s: Selected) => void
-  item?: BotSessionUsage
 }) {
   const { t } = useTranslation(['usage', 'requests'])
   const unit = useTokenUnit()
@@ -66,6 +64,7 @@ function SessionRow({
   const folder = row.project ? basename(row.project) : t('breakdown.noProject')
   const context = [folder, usageAgentName(row.agentId), hostLabel].filter(Boolean).join(' · ')
   const input = row.input + row.cacheRead + row.cacheWrite
+  const total = input + row.output + (row.reasoning ?? 0)
   const count = scope === 'kettu' ? row.turns : row.requests
   const fields = [
     [t('requests:totals.input'), tokens(input, unit), exactCount(input)],
@@ -81,25 +80,21 @@ function SessionRow({
       row.reasoning === null ? undefined : exactCount(row.reasoning),
     ],
   ]
-  if (item)
-    fields.push([t('metrics.cost'), item.parts.cost === null ? t('noPrice') : usd(item.parts.cost)])
+  if (row.botRole) fields.push([t('metrics.cost'), row.cost == null ? t('noPrice') : usd(row.cost)])
   const body = (
     <>
       <span className="flex min-w-0 items-center gap-2">
-        {item && (
+        {row.botRole && (
           <span className="shrink-0 rounded bg-(--bg-hover) px-1.5 py-0.5 text-xs text-(--text-secondary)">
-            {t(item.role === 'main' ? 'bot.main' : 'bot.work')}
+            {t(row.botRole === 'main' ? 'bot.main' : 'bot.work')}
           </span>
         )}
         <b className="flex-1 truncate" title={session?.title}>
           {session?.title ?? t(row.source === 'log' ? 'detail.external' : 'detail.unlinked')}
         </b>
-        {item && (
-          <span
-            className="k-num hidden shrink-0 text-xs sm:inline"
-            title={exactCount(partsTotal(item.parts))}
-          >
-            {tokens(partsTotal(item.parts), unit)} {t('metrics.tokens')}
+        {row.botRole && (
+          <span className="k-num hidden shrink-0 text-xs sm:inline" title={exactCount(total)}>
+            {tokens(total, unit)} {t('metrics.tokens')}
           </span>
         )}
         <span className="k-num shrink-0 font-medium">
@@ -113,10 +108,10 @@ function SessionRow({
         {context} · {monthDayTime(row.last)}
       </span>
       <span className="k-num mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-        {item && (
-          <span className="sm:hidden" title={exactCount(partsTotal(item.parts))}>
+        {row.botRole && (
+          <span className="sm:hidden" title={exactCount(total)}>
             <span className="text-(--text-tertiary)">{t('metrics.tokens')}</span>{' '}
-            {tokens(partsTotal(item.parts), unit)}
+            {tokens(total, unit)}
           </span>
         )}
         {fields.map(([label, value, exact]) => (
@@ -137,24 +132,9 @@ function SessionRow({
   )
 }
 
-function BotRows({
-  bot,
-  scope,
-  onOpen,
-}: {
-  bot: BotUsage
-  scope: UsageScope
-  onOpen: (s: Selected) => void
-}) {
+function BotTotals({ parts, scope }: { parts: TokenParts; scope: UsageScope }) {
   const { t } = useTranslation('usage')
   const unit = useTokenUnit()
-  const hostName = useResolveHostLabel()
-  const [offset, setOffset] = useState(0)
-  const rows = useMemo(
-    () => [...bot.sessions.values()].sort((a, b) => b.row.last - a.row.last),
-    [bot],
-  )
-  const parts = bot.parts
   const input = parts.input + parts.cacheRead + parts.cacheWrite
   const totals = [
     [t('metrics.tokens'), tokens(partsTotal(parts), unit)],
@@ -176,40 +156,6 @@ function BotRows({
       </dl>
       {parts.unpricedTokens > 0 && (
         <p className="px-4 pt-2 text-xs text-(--text-secondary)">{t('bot.unpriced')}</p>
-      )}
-      {rows.slice(offset, offset + SESSION_PAGE_SIZE).map((item) => {
-        const hostLabel = hostName(item.hostId)
-        return (
-          <SessionRow
-            key={JSON.stringify([item.hostId, item.id])}
-            row={item.row}
-            item={item}
-            hostLabel={hostLabel}
-            scope={scope}
-            session={{ id: item.id, title: item.title, context: hostLabel }}
-            onOpen={onOpen}
-          />
-        )
-      })}
-      {rows.length > SESSION_PAGE_SIZE && (
-        <div className="flex items-center justify-end gap-2 p-3">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!offset}
-            onClick={() => setOffset(offset - SESSION_PAGE_SIZE)}
-          >
-            {t('detail.previous')}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={offset + SESSION_PAGE_SIZE >= rows.length}
-            onClick={() => setOffset(offset + SESSION_PAGE_SIZE)}
-          >
-            {t('detail.next')}
-          </Button>
-        </div>
       )}
     </>
   )
@@ -233,7 +179,7 @@ function ComputerRows({
   const [data, setData] = useState<ReadState>(null)
   const {
     range: { from, to },
-    filters: { scope, model, project },
+    filters: { scope, model, project, bot },
   } = page
   const summaries = useSessionsStore((s) => s.byId)
   const linked = useMemo(() => {
@@ -253,12 +199,14 @@ function ComputerRows({
       from,
       to,
       scope,
+      ...(bot ? { botId: bot.id } : {}),
       ...(project !== null ? { project } : {}),
       ...(model !== null ? { model } : {}),
       sessions: { offset, ...(agent === 'all' ? {} : { agentId: agent }) },
     }).then(
       (result) => {
-        if (current) setData(result.sessions ?? 'update')
+        if (current)
+          setData(bot && result.botId !== bot.id ? 'update' : (result.sessions ?? 'update'))
       },
       () => {
         if (current) setData('error')
@@ -267,7 +215,7 @@ function ComputerRows({
     return () => {
       current = false
     }
-  }, [hostId, agent, from, to, scope, project, model, offset, attempt])
+  }, [hostId, agent, from, to, scope, project, model, bot, offset, attempt])
 
   const retry = (next: number) => {
     setData(null)
@@ -331,17 +279,18 @@ function ComputerRows({
 }
 
 export function RequestDetails({
-  bot,
+  parts,
   page,
   agent,
   close,
 }: {
   page: Page
   agent: AgentFilter
-  bot?: BotUsage
+  parts: TokenParts
   close: () => void
 }) {
   const { t } = useTranslation('usage')
+  const bot = page.filters.bot
   const [selected, setSelected] = useState<Selected | null>(null)
   const rangeText = useRangeText()
   const hosts = Object.keys(page.used).filter(
@@ -382,22 +331,17 @@ export function RequestDetails({
           </div>
         </div>
         <div hidden={!!selected} className="min-h-0 flex-1 overflow-y-auto">
-          {bot ? (
-            <BotRows bot={bot} scope={page.filters.scope} onOpen={setSelected} />
-          ) : (
-            hosts.map((id) => (
-              <ComputerRows
-                key={id}
-                page={page}
-                agent={agent}
-                hostId={id || null}
-                onOpen={setSelected}
-              />
-            ))
-          )}
-          {!bot && !hosts.length && (
-            <p className="p-4 text-(--text-tertiary)">{t('detail.empty')}</p>
-          )}
+          {bot && <BotTotals parts={parts} scope={page.filters.scope} />}
+          {hosts.map((id) => (
+            <ComputerRows
+              key={id}
+              page={page}
+              agent={agent}
+              hostId={id || null}
+              onOpen={setSelected}
+            />
+          ))}
+          {!hosts.length && <p className="p-4 text-(--text-tertiary)">{t('detail.empty')}</p>}
         </div>
         {selected && (
           <Suspense fallback={<Loading />}>

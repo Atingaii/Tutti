@@ -10405,16 +10405,34 @@ export class AgentHost {
         await this.assertOpenFolder(root)
         return this.media.authorize(root, path, sessionId ?? null)
       },
-      'usage.summary': ({ dayStarts, from, to, scope, clock, model, project, sessions: detail }) =>
+      'usage.summary': ({
+        dayStarts,
+        from,
+        to,
+        scope,
+        clock,
+        model,
+        project,
+        botId,
+        byBot,
+        sessions: detail,
+      }) =>
         this.usage.summary(
           dayStarts,
           from,
           to,
           scope,
           clock,
-          model === undefined && project === undefined && !detail
+          model === undefined && project === undefined && !detail && !botId && !byBot
             ? undefined
-            : { model, project, sessions: detail },
+            : {
+                model,
+                project,
+                sessions: detail,
+                botId,
+                byBot,
+                ...(botId || byBot ? { botSessions: sessions.botUsageSessions(botId) } : {}),
+              },
         ),
       'usage.total': ({ from, to }) => this.usage.total(from, to),
       'usage.status': () => this.usage.status(),

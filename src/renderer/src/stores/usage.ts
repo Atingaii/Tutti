@@ -28,7 +28,7 @@ import {
 } from '@renderer/features/usage/model'
 import { addCost, mergeSummaries } from '@renderer/features/usage/merge'
 import { errorMessage, host, hostAt } from '@renderer/lib/host'
-import { currentLocale } from '@renderer/lib/i18n'
+import { currentLocale, i18n } from '@renderer/lib/i18n'
 import { limitWays, type HostAgentList, type LimitWay } from '@renderer/lib/plan-readings'
 import {
   isUsagePageFresh,
@@ -61,6 +61,7 @@ export interface UsageFilters {
   model: string | null
   /** Selected project path ('' for no project / scratch), or null for all projects. */
   project: string | null
+  bot: { id: string; name: string } | null
 }
 
 /** The page's figures, with the days they were read for. */
@@ -68,7 +69,7 @@ export interface UsagePage {
   /** The hosts they were read for, as `usageKey` names them. */
   key: string
   /** The range, source and drill-down filters they were read for. */
-  filters: Pick<UsageFilters, 'range' | 'scope' | 'model' | 'project'>
+  filters: Pick<UsageFilters, 'range' | 'scope' | 'model' | 'project' | 'bot'>
   /** The `figures` generation of the range and source they were read for. */
   generation: number
   today: number
@@ -149,6 +150,7 @@ export const DEFAULT_FILTERS: UsageFilters = {
   scope: 'computer',
   model: null,
   project: null,
+  bot: null,
 }
 
 export const useUsageStore = create<UsageStore>()(() => ({
@@ -375,11 +377,6 @@ interface PageParts {
   sameTime: Map<string | null, UsageSummary>
 }
 
-/** Limit session lookups to models actually used on this host, even on the combined page. */
-export function usageModelsOn(page: UsagePage, hostId: string | null) {
-  return parts?.page === page ? (parts.summaries.get(hostId)?.models ?? []) : page.summary.models
-}
-
 let pageOpen = false
 let request = 0
 let parts: PageParts | null = null
@@ -438,7 +435,8 @@ export function setUsageFilters(patch: Partial<UsageFilters>): void {
     filters.range !== before.range ||
     filters.scope !== before.scope ||
     filters.model !== before.model ||
-    filters.project !== before.project
+    filters.project !== before.project ||
+    filters.bot?.id !== before.bot?.id
   useUsageStore.setState({
     filters,
     generations: {
@@ -458,6 +456,10 @@ async function readEach<T>(
   read: (hostId: string | null) => Promise<T>,
 ): Promise<T[]> {
   const settled = await Promise.allSettled(hosts.map(read))
+  for (const result of settled) {
+    if (result.status === 'rejected' && result.reason instanceof MissingBotFilter)
+      throw result.reason
+  }
   const answers = settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
   if (answers.length === 0) {
     throw (settled.find((result) => result.status === 'rejected') as PromiseRejectedResult).reason
@@ -510,9 +512,8 @@ export async function loadUsagePage(): Promise<void> {
             async (hostId) =>
               [
                 hostId,
-                await hostAt(
+                await querySummary(
                   hostId,
-                  'usage.summary',
                   summaryParams(
                     span,
                     filters.scope,
@@ -520,6 +521,7 @@ export async function loadUsagePage(): Promise<void> {
                     byHour ? clock : null,
                     filters.model,
                     filters.project,
+                    filters.bot?.id,
                   ),
                 ),
               ] as const,
@@ -548,6 +550,7 @@ export async function loadUsagePage(): Promise<void> {
           scope: filters.scope,
           model: filters.model,
           project: filters.project,
+          bot: filters.bot,
         },
         generation: generations.figures,
         today,
@@ -586,6 +589,16 @@ function usedBy(summaries: ReadonlyMap<string | null, UsageSummary>): Record<str
   )
 }
 
+class MissingBotFilter extends Error {}
+
+async function querySummary(hostId: string | null, params: ReturnType<typeof summaryParams>) {
+  const result = await hostAt(hostId, 'usage.summary', params)
+  // An older host silently drops unknown fields. Its unfiltered totals must never appear under a Bot chip.
+  if (params.botId && result.botId !== params.botId)
+    throw new MissingBotFilter(i18n.t('usage:bot.update'))
+  return result
+}
+
 /** What the page asks a host: its range by day, with the hours of the day over `clock`. */
 function summaryParams(
   range: DayRange,
@@ -594,8 +607,10 @@ function summaryParams(
   clock: DayRange | null,
   model: string | null,
   project: string | null,
+  botId?: string,
 ) {
   return {
+    ...(botId ? { botId } : {}),
     dayStarts,
     from: range.from,
     to: range.to,
@@ -624,9 +639,8 @@ async function readHostPart(hostId: string | null): Promise<void> {
     if (compare.range.to !== page.compare.range.to) return readPage()
   }
   const ask = (dayStarts: number[], clock: DayRange | null, span = page.range) =>
-    hostAt(
+    querySummary(
       hostId,
-      'usage.summary',
       summaryParams(
         span,
         page.filters.scope,
@@ -634,6 +648,7 @@ async function readHostPart(hostId: string | null): Promise<void> {
         clock,
         page.filters.model,
         page.filters.project,
+        page.filters.bot?.id,
       ),
     )
   const sameTime = page.compare.kind === 'sameTime' ? page.compare.range : null
@@ -655,6 +670,10 @@ async function readHostPart(hostId: string | null): Promise<void> {
   }
   // As in a whole read, a host that does not answer is left out, and fails the page only when no
   // other host answered.
+  if (failed instanceof MissingBotFilter) {
+    useUsageStore.setState({ error: failed.message })
+    return
+  }
   const summaries = new Map(base.summaries)
   const byHour = new Map(base.hours)
   const sameTimes = new Map(base.sameTime)

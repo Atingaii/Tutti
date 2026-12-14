@@ -181,14 +181,15 @@ function Page() {
   const unavailable = useStatusStore((s) => s.status?.unavailable ?? false)
   const importing = useStatusStore((s) => (s.status?.scanning?.bytes ?? 0) >= IMPORT_SHOWN)
   const fromComputer = useStatusStore((s) => !!s.status?.fromComputer)
-  const page = useUsageStore((s) => s.page)
+  const page = useUsageStore((s) => (s.page?.filters.bot?.id === s.filters.bot?.id ? s.page : null))
   const error = useUsageStore((s) => s.error)
   // Tutti only or an active drill-down filter can be empty while overall logs are not; keep filters.
   const narrowed = useUsageStore(
     (s) =>
       (s.filters.scope === 'kettu' && fromComputer) ||
       s.filters.model !== null ||
-      s.filters.project !== null,
+      s.filters.project !== null ||
+      s.filters.bot !== null,
   )
   const awayHost = useUsageHostAway()
   const away = awayHost !== null
@@ -712,7 +713,8 @@ function ExportMenu({ page, waiting }: { page: PageData | null; waiting: boolean
     page.filters.range !== filters.range ||
     page.filters.scope !== filters.scope ||
     page.filters.model !== filters.model ||
-    page.filters.project !== filters.project
+    page.filters.project !== filters.project ||
+    page.filters.bot?.id !== filters.bot?.id
   const disabled = stale || waiting
 
   const hostLabel = useMemo(() => {
@@ -806,7 +808,9 @@ function DrillFilterBar({ away }: { away: boolean }) {
   const { t } = useTranslation('usage')
   const model = useUsageStore((s) => s.filters.model)
   const project = useUsageStore((s) => s.filters.project)
-  if (model === null && project === null) return null
+  const bot = useUsageStore((s) => s.filters.bot)
+  const count = [model, project, bot].filter((value) => value !== null).length
+  if (!count) return null
 
   const modelLabel = model === '' ? t('breakdown.unknownModel') : (model ?? '')
   const projectLabel = project === '' ? t('breakdown.noProject') : project ? basename(project) : ''
@@ -819,6 +823,20 @@ function DrillFilterBar({ away }: { away: boolean }) {
       inert={away || undefined}
       data-away={away || undefined}
     >
+      {bot && (
+        <button
+          type="button"
+          className="k-u-chip"
+          title={bot.name}
+          aria-label={t('drill.remove', { kind: t('breakdown.groups.bot'), name: bot.name })}
+          onClick={() => setUsageFilters({ bot: null })}
+        >
+          <Icon icon={Layers01Icon} size={12} />
+          <span className="k-u-chip__kind">{t('breakdown.groups.bot')}</span>
+          <span className="k-u-chip__value">{bot.name}</span>
+          <Icon icon={Cancel01Icon} size={12} />
+        </button>
+      )}
       {model !== null && (
         <button
           type="button"
@@ -849,11 +867,11 @@ function DrillFilterBar({ away }: { away: boolean }) {
           <Icon icon={Cancel01Icon} size={12} />
         </button>
       )}
-      {model !== null && project !== null && (
+      {count > 1 && (
         <button
           type="button"
           className="k-u-drill__clear"
-          onClick={() => setUsageFilters({ model: null, project: null })}
+          onClick={() => setUsageFilters({ model: null, project: null, bot: null })}
         >
           {t('drill.clearAll')}
         </button>
@@ -1144,7 +1162,8 @@ function useWaiting(page: PageData | null): boolean {
     (page.filters.range !== filters.range ||
       page.filters.scope !== filters.scope ||
       page.filters.model !== filters.model ||
-      page.filters.project !== filters.project)
+      page.filters.project !== filters.project ||
+      page.filters.bot?.id !== filters.bot?.id)
   const [late, setLate] = useState<object | null>(null)
   useEffect(() => {
     if (!other) return
@@ -1241,6 +1260,7 @@ function Body({
         onExpandedChange={(breakdownExpanded) => setUsageUi({ breakdownExpanded })}
         selectedModel={filters.model}
         selectedProject={filters.project}
+        onDrillBot={(bot) => setUsageFilters({ bot })}
         onDrillModel={(model) => setUsageFilters({ model })}
         onDrillProject={(project) => setUsageFilters({ project })}
         onDrillAgent={(next) => setUsageFilters({ agent: next })}

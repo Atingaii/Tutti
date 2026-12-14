@@ -515,10 +515,9 @@
     "title": "Usage for {{name}}",
     "hint": "Includes linked main chats and dispatched tasks only",
     "empty": "No linked Bot usage for these filters",
-    "open": "View session usage for {{name}}",
-    "details": "Details",
     "estimate": "Estimated cost",
     "hit": "Cache hit rate",
-    "unpriced": "Estimates exclude models without pricing."
+    "unpriced": "Estimates exclude models without pricing.",
+    "update": "Update Tutti on the selected computers to filter usage by Bot."
   }
 }

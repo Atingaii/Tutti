@@ -66,10 +66,6 @@ import {
   openSettingsItem,
   useViewStore,
 } from '@renderer/stores/view'
-import {
-  CheckAllUpdatesButton,
-  FleetUpdateCard,
-} from '@renderer/features/updates/fleet-update-card'
 import { canCustomizeToolbarPin, toolbarRow } from '@renderer/features/shell/toolbar-model'
 import { availablePage, pageRow } from '@renderer/features/sidebar/sidebar-pages'
 import {
@@ -82,6 +78,7 @@ import {
   UpdateRow,
 } from './about-section'
 import { AppIconTiles } from './app-icon-section'
+import { EffortStyleSection } from './effort-style-section'
 import { TrayIconSection } from './tray-icon-section'
 import { useIdleSessionRows } from './idle-sessions'
 import { IslandManageRow } from './island-row'
@@ -133,6 +130,7 @@ import {
   HostsNote,
   OtherAccountHosts,
   SelfRow,
+  ThisComputerNameChoice,
 } from './hosts-section'
 import { ClientRelayNodesSummary } from './client-relay-nodes'
 import {
@@ -178,7 +176,6 @@ import {
   ConfirmLinks,
   ConversationWidth,
   DefaultAgent,
-  EffortControl,
   FontSize,
   GeneralSwitch,
   GuidedQuestions,
@@ -218,7 +215,11 @@ import {
 import { useAllowedSites } from './allowed-sites'
 import { SidebarCard } from './sidebar-pages'
 import { ToolbarCard } from './toolbar-settings'
-import { ThemeTiles } from './theme-section'
+import {
+  CheckAllUpdatesButton,
+  FleetUpdateCard,
+} from '@renderer/features/updates/fleet-update-card'
+import { ThemeRow } from './theme-section'
 import {
   ClearRecord,
   FromComputer,
@@ -316,6 +317,17 @@ export function useGeneralSection(): SectionDef {
         group: sessions,
         render: () => (
           <GeneralSwitch field="restoreLastSession" label={t('general.restore.name')} />
+        ),
+      },
+      {
+        id: 'auto-resume-after-update',
+        setting: 'general.auto-resume-after-update',
+        group: sessions,
+        render: () => (
+          <GeneralSwitch
+            field="autoResumeAfterUpdate"
+            label={t('general.autoResumeAfterUpdate.name')}
+          />
         ),
       },
       {
@@ -531,6 +543,7 @@ export function useConversationSection(): SectionDef {
 
 export function useAppearanceSection(clientOnly = false): SectionDef {
   const { t } = useTranslation('settings')
+  const themeGroup = group('theme', t('appearance.groups.theme'))
   const scale = group('scale', t('appearance.groups.scale'))
   const fonts = group('fonts', t('appearance.groups.fonts'), {
     card: () => <FontsCard />,
@@ -588,16 +601,35 @@ export function useAppearanceSection(clientOnly = false): SectionDef {
       {
         id: 'theme',
         setting: 'appearance.theme',
-        group: group('theme', t('appearance.groups.theme'), {
-          actions: <ColorMode />,
-          plain: true,
-        }),
+        group: themeGroup,
         layout: 'custom',
-        render: () => (clientOnly ? null : <ThemeTiles />),
+        render: () => (clientOnly ? null : <ThemeRow />),
       },
       {
         id: 'color-mode',
         setting: 'appearance.color-mode',
+        group: themeGroup,
+        render: () => <ColorMode />,
+      },
+      {
+        id: 'effort-style',
+        setting: 'appearance.effort-style',
+        group: group('model-picker', t('appearance.groups.modelPicker'), {
+          description: t('appearance.effortStyle.description'),
+          plain: true,
+        }),
+        layout: 'custom',
+        render: () => <EffortStyleSection />,
+      },
+      {
+        id: 'effort-glow',
+        setting: 'appearance.effort-glow',
+        searchOnly: true,
+        render: () => null,
+      },
+      {
+        id: 'effort-trigger-bars',
+        setting: 'appearance.effort-trigger-bars',
         searchOnly: true,
         render: () => null,
       },
@@ -735,12 +767,6 @@ export function useAppearanceSection(clientOnly = false): SectionDef {
         group: sidebar,
         render: () => null,
       })),
-      {
-        id: 'effort-control',
-        setting: 'appearance.effort-control',
-        group: group('model-menu', t('appearance.groups.modelMenu')),
-        render: () => <EffortControl />,
-      },
       {
         id: 'reduce-motion',
         setting: 'appearance.reduce-motion',
@@ -1069,6 +1095,14 @@ export function useAgentsSection(): SectionDef {
       group: sessions,
       render: () => (
         <GeneralSwitch field="promptSuggestions" label={t('general.promptSuggestions.name')} />
+      ),
+    },
+    {
+      id: 'strict-permissions',
+      setting: 'general.strict-permissions',
+      group: sessions,
+      render: () => (
+        <GeneralSwitch field="strictPermissions" label={t('general.strictPermissions.name')} />
       ),
     },
     {
@@ -1879,6 +1913,12 @@ function useDesktopHostsSection(): SectionDef {
       ),
     })
   }
+  rows.push({
+    id: 'this-computer-name',
+    setting: 'hosts.this-computer-name',
+    group: group('naming', t('hosts.naming.group')),
+    render: () => <ThisComputerNameChoice label={t('hosts.naming.name')} />,
+  })
   // Only render the SSH daemon auto-update switch when at least one SSH host exists.
   if (hasSshHosts) {
     const sshUpdates = group('ssh-updates', t('hosts.sshUpdates.group'))
@@ -1929,7 +1969,7 @@ function usePublishedTitles(some: boolean): ReadonlyMap<string, string> {
 
 export function useSharingSection(): SectionDef {
   const { t } = useTranslation('settings')
-  const active = useViewStore((s) => s.settings.open && s.settings.section === 'sharing')
+  const active = useViewStore((s) => s.settings.open && s.settings.section === 'artifacts')
   const { hostId, sharing } = useHostScope()
   const { useSharingStore } = sharing
   const account = useSharingStore((s) => s.status?.cloudflare ?? null)

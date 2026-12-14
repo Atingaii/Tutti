@@ -330,7 +330,7 @@ export function BreakdownCard({
                 {grouping === 'type' ? (
                   cache.share !== null && (
                     <Trans
-                      t={t}
+                      ns="usage"
                       i18nKey="breakdown.fromCache"
                       values={{ share: percent(cache.share) }}
                       components={{ b: <b /> }}
@@ -338,14 +338,14 @@ export function BreakdownCard({
                   )
                 ) : kind === 'cost' ? (
                   <Trans
-                    t={t}
+                    ns="usage"
                     i18nKey="breakdown.tokens"
                     values={{ tokens: formatCount(tokensTotal) }}
                     components={{ b: <b /> }}
                   />
                 ) : facts.parts.cost !== null ? (
                   <Trans
-                    t={t}
+                    ns="usage"
                     i18nKey="breakdown.atPrices"
                     values={{ cost: usd(facts.parts.cost) }}
                     components={{ b: <b /> }}

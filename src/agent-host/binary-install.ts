@@ -70,7 +70,7 @@ export interface BinaryInstalls {
   scriptHomeWin?: string[]
   /**
    * Additional home-relative folders that hold a standalone/script install (e.g. a direct binary
-   * placed in `~/.local/bin`).
+   * placed in `~/.local/bin` or `~/.gemini/bin`).
    */
   scriptExtraHomes?: string[][]
   /** The program's own update command, for a script install that has one, such as `claude update`. */
@@ -499,10 +499,20 @@ export function installMethodOf(
     const base = normalizeForCompare(folder)
     return file.startsWith(base.endsWith('/') ? base : `${base}/`)
   }
-  const global = installs.npm ? globalInstallOf(cleanReal, installs.npm, ctx.platform) : null
-  // A package manager's global store (or bun's global dir) always beats script folders, including
-  // a pnpm global store nested under ~/.local/bin.
-  if (global && (global.dir !== null || global.manager === 'bun')) return global.manager
+  const global = installs.npm ? globalInstallOf(realPath, installs.npm, ctx.platform) : null
+  // A package manager's global store (pnpm/yarn/bun, or Unix npm `<prefix>/lib/node_modules`)
+  // always beats script folders, including a pnpm global store nested under ~/.local/bin.
+  // Non-global node_modules trees (and Windows app-managed homes like ~/.pi/agent/install) yield
+  // to dedicated scriptHome folders, while still taking precedence over generic scriptExtraHomes.
+  if (
+    global &&
+    (global.manager === 'pnpm' ||
+      global.manager === 'yarn' ||
+      global.manager === 'bun' ||
+      (ctx.platform !== 'win32' && global.dir !== null))
+  ) {
+    return global.manager
+  }
   const scriptHome =
     ctx.platform === 'win32' ? (installs.scriptHomeWin ?? installs.scriptHome) : installs.scriptHome
   if (scriptHome && under(p.join(cleanHome, ...scriptHome))) return 'script'
@@ -529,7 +539,7 @@ export function installMethodOf(
   if (installs.brewCask && file.includes(foldCase ? '/caskroom/' : '/Caskroom/')) return 'brew'
   if (installs.winget && file.includes('/winget/')) return 'winget'
   if (global) return global.manager
-  if (installs.scriptExtraHomes?.some((folder) => under(p.join(cleanHome, ...folder)))) {
+  if (installs.scriptExtraHomes?.some((folder) => under(p.join(ctx.home, ...folder)))) {
     return 'script'
   }
   return null
@@ -648,6 +658,28 @@ export interface UpdatePlan {
 }
 
 /**
+ * Builds the program's own self-update command (e.g. `agy update` or `/custom/bin/agy update`).
+ * Uses the bare executable name for standard script installs and the full path for custom locations
+ * so a copy-pasted command targets the exact active binary.
+ */
+export function selfUpdatePlan(
+  installs: Pick<BinaryInstalls, 'selfUpdate'>,
+  program: string,
+  platform: Platform,
+  fullPath = false,
+): UpdatePlan | null {
+  if (!installs.selfUpdate) return null
+  const words = {
+    command: fullPath ? program : platformPath(platform).basename(program),
+    args: installs.selfUpdate,
+  }
+  return {
+    command: formatCommand(words, platform),
+    run: { program, args: installs.selfUpdate },
+  }
+}
+
+/**
  * The update for the way the program was installed: its own update command or the install script
  * again, `brew upgrade`, `winget upgrade`, or the package manager's global install at the latest
  * version.
@@ -669,19 +701,8 @@ export async function updatePlan(
   if (ctx.version !== undefined && !isVersion(ctx.version)) return null
   switch (method) {
     case 'script': {
-      const pinned = platform === 'linux' && ctx.version ? installs.versionedUpdate : undefined
-      const args = pinned && ctx.version ? [...pinned.args, ctx.version] : undefined
-      const selfUpdate = pinned?.via === 'program' ? args : installs.selfUpdate
-      if (selfUpdate) {
-        const words = {
-          command: platformPath(platform).basename(ctx.program),
-          args: selfUpdate,
-        }
-        return {
-          command: formatCommand(words, platform),
-          run: { program: ctx.program, args: selfUpdate },
-        }
-      }
+      const selfPlan = selfUpdatePlan(installs, ctx.program, platform)
+      if (selfPlan) return selfPlan
       if (platform === 'win32') {
         if (!installs.scriptWin) return null
         const powershell = await findPowerShell(ctx)
@@ -699,7 +720,7 @@ export async function updatePlan(
         shell,
         curl,
         platform,
-        pinned?.via === 'script' ? args : installs.scriptArgs,
+        installs.scriptArgs,
       )
       return { command: plan.command, run: plan.run }
     }

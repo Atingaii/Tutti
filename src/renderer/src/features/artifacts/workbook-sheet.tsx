@@ -641,7 +641,7 @@ export function WorkbookSheet({
               <TurnDots phase="working" />
               <span>
                 <Trans
-                  t={t}
+                  ns="artifacts"
                   i18nKey="viewer.follow.filling"
                   values={{ agent: follow.name, range: agentRange }}
                   components={{ b: <b /> }}

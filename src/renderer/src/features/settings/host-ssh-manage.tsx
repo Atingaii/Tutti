@@ -115,7 +115,7 @@ function failureText(
     case 'update_foreground':
       return (
         <Trans
-          t={t}
+          ns="settings"
           i18nKey="hosts.page.kettu.foreground"
           values={values}
           components={{ code: <code className="k-code" /> }}
@@ -130,7 +130,7 @@ function failureText(
     default:
       return (
         <Trans
-          t={t}
+          ns="settings"
           i18nKey={`hosts.add.ssh.errors.${reason.slice(4) as SshErrorKey}`}
           values={values}
           components={{ code: <code className="k-code" /> }}

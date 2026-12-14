@@ -94,7 +94,7 @@ export function Added({
             <Icon icon={Shield01Icon} size={16} />
             <span>
               <Trans
-                t={t}
+                ns="settings"
                 i18nKey="hosts.add.oneWayCallout"
                 values={{ self: selfName, target: displayName }}
                 components={{ strong: <strong /> }}

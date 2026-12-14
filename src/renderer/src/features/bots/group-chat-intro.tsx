@@ -25,7 +25,7 @@ export function GroupChatIntro({ sessionId }: { sessionId: string }) {
       <Glyph icon={UserMultiple02Icon} size={14} className="shrink-0" />
       <span className="min-w-0">
         <Trans
-          t={t}
+          ns="bots"
           i18nKey="chats.groupIntro"
           values={{
             group: chat.channel.chatTitle || chat.title,

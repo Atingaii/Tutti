@@ -254,7 +254,7 @@ export function OwnAddresses({ text }: { text: ReactNode }) {
             t('remote.direct.own.repeat')
           ) : (
             <Trans
-              t={t}
+              ns="settings"
               i18nKey="remote.direct.own.invalid"
               components={{
                 strong: <span />,

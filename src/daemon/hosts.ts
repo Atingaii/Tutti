@@ -46,6 +46,7 @@ import type {
   RemoteSyncPeerNotificationWire,
   SettingsCallAnswer,
   TerminalHostToMain,
+  ThemeCallAnswer,
 } from '@shared/host-control'
 import { pushedAttention } from '@shared/attention'
 import { mcpBridgeFile } from '@shared/mcp-bridge'
@@ -75,6 +76,7 @@ import {
   parseHostStatus,
   type ClientRelayNodes,
   type HostPairingState,
+  type HostRelayRoute,
   type HostStatus as KnownHostStatus,
   type SshAddress,
 } from '@shared/remote/hosts'
@@ -97,13 +99,19 @@ import {
   type RemoteInboxSettings,
   type SettingsFile,
 } from '@shared/settings'
-import type { SshAuditRecord, SshSecretsPush, SshVaultSnapshot } from '@shared/ssh-vault'
+import type {
+  SshAuditRecord,
+  SshSecretsPush,
+  SshTestResult,
+  SshVaultSnapshot,
+} from '@shared/ssh-vault'
 import { processControl, stopTrees, type ProcessId } from '../agent-host/process-tree'
 import { readOsSystemProxy } from '../agent-host/proxy-resolve'
 import { botRemoteSessionUpdateEvent, handleBotRemoteCall } from '../main/bot-remote-dispatch'
 import { handleHostBridgeCall } from '../main/host-bridge'
 import { t } from '../main/i18n'
 import { createLogger } from '../main/log'
+import { protocolBridgeFailure } from '../main/native-plugins/protocol-bridge'
 import { marketCallOf } from '../main/market-api'
 import type { MarketKeysPush } from '../main/market-keys'
 import {
@@ -213,6 +221,8 @@ export interface HostsOptions {
   sshSecrets?(): SshSecretsPush
   /** Appends an SSH audit record emitted by agent-host to the host-local audit log. */
   onSshAudit?(record: SshAuditRecord): void
+  /** Persists Managed SSH probe results emitted by agent-host into ssh-servers.json. */
+  onSshProbeResults?(results: SshTestResult[]): void
   /** The agent host asks to keep or clear a server's OAuth sign-in, checked against the settings. */
   marketOAuth?(serverId: unknown, state: unknown): void
   /** 可选：宿主外部浏览器打开回调；无头 daemon 默认不提供并返回 false。 */
@@ -223,6 +233,10 @@ export interface HostsOptions {
   marketCall?(call: MarketCall): Promise<MarketCallAnswer>
   /** An agent's settings tool reads or changes the daemon's settings. */
   settingsCall?(call: unknown): SettingsCallAnswer
+  /** An agent's extension tools list, install, or undo themes via the daemon's ThemeStore. */
+  themeCall?(call: unknown): Promise<ThemeCallAnswer>
+  /** The installed protocol converter's binary, downloaded first when missing. */
+  ensureProtocolBridge?(onProgress: (percent: number) => void): Promise<string>
   /** Keeps a plugin's secret in the key store, or clears it; null once the store holds it. */
   installMcp?(entries: McpInstallEntry[]): Promise<string | null>
   /** Makes the key store's backup key if it has none: null once it is there, else why not. */
@@ -304,6 +318,7 @@ export class Hosts {
   private readonly pluginHost: PluginHost
   private readonly hostPool: DaemonHostPool
   private remoteHosts: KnownHostStatus[] = []
+  private remoteHostsReady = false
   private relayNodesState: ClientRelayNodes | undefined = undefined
   private readonly hostsListeners = new Set<() => void>()
   private readonly hostPairings = new Map<number, (pairing: HostPairingState) => void>()
@@ -678,6 +693,7 @@ export class Hosts {
             own: this.relayNodesState.own.map((node) => ({ ...node, inUse: false })),
           }
         }
+        this.remoteHostsReady = false
         this.setRemoteHosts([])
         this.voidCodes()
         this.failHostPairings('unreachable')
@@ -1521,6 +1537,11 @@ export class Hosts {
     )
   }
 
+  /** This computer's host X25519 public key in base64 once remote access has started. */
+  publicKey(): string | null {
+    return this.remoteStatus?.publicKey ?? null
+  }
+
   /** What a computer adding this one over SSH connects with; throws while it cannot. */
   sshInfo(): { publicKey: string; port: number } {
     const status = this.remoteStatus
@@ -1616,6 +1637,23 @@ export class Hosts {
   /** Outbound paired hosts reported by the remote host. */
   knownHosts(): KnownHostStatus[] {
     return [...this.remoteHosts]
+  }
+
+  /** Known hosts snapshot once reported by the remote host, or null while not ready yet. */
+  knownHostsSnapshot(): KnownHostStatus[] | null {
+    return this.remoteHostsReady ? [...this.remoteHosts] : null
+  }
+
+  /** Sets the local display alias for a known outbound host; false when unknown. */
+  setHostDisplayName(id: string, name: string | null): boolean {
+    if (!this.remoteHosts.some((entry) => entry.id === id)) return false
+    return this.remote.post({ type: 'remote-host:host-display-name', id, name })
+  }
+
+  /** Sets the per-host relay route preference ('auto', 'own', or 'official'); false when unknown. */
+  setHostRelayRoute(id: string, route: HostRelayRoute): boolean {
+    if (!this.remoteHosts.some((entry) => entry.id === id)) return false
+    return this.remote.post({ type: 'remote-host:host-relay-route', id, route })
   }
 
   /** Client-side relay selection snapshot from the remote host, when reported. */
@@ -2209,6 +2247,7 @@ export class Hosts {
           const parsedNodes = parseClientRelayNodes(message.relayNodes)
           if (parsedNodes) this.relayNodesState = parsedNodes
         }
+        this.remoteHostsReady = true
         this.setRemoteHosts(parsed)
         break
       }
@@ -2340,6 +2379,11 @@ export class Hosts {
           this.options.onSshAudit?.(message.record)
         }
         break
+      case 'host:ssh-probe-results':
+        if (Array.isArray(message.results)) {
+          this.options.onSshProbeResults?.(message.results)
+        }
+        break
       case 'host:first-start':
         this.options.firstStart?.(message.harnesses)
         break
@@ -2461,6 +2505,24 @@ export class Hosts {
           })
         }
         break
+      case 'host:theme-call':
+        if (Number.isSafeInteger(message.callId)) {
+          const run = this.options.themeCall
+          void (
+            run
+              ? run(message.call)
+              : Promise.resolve<ThemeCallAnswer>({
+                  error: 'The daemon keeps no themes for agents.',
+                })
+          ).then((answer) =>
+            this.agent.post({
+              type: 'theme-result',
+              callId: message.callId,
+              answer,
+            }),
+          )
+        }
+        break
       case 'host:resolve-proxy': {
         const { callId, url } = message
         if (!Number.isSafeInteger(callId)) break
@@ -2474,6 +2536,32 @@ export class Hosts {
             ? readOsSystemProxy(validUrl, process.platform).catch(() => null)
             : Promise.resolve<string | null>(null)
         ).then((proxy) => this.agent.post({ type: 'proxy-result', callId, proxy }))
+        break
+      }
+      case 'host:protocol-bridge': {
+        const { callId } = message
+        if (!Number.isSafeInteger(callId)) break
+        const run = this.options.ensureProtocolBridge
+        if (!run) {
+          this.agent.post({
+            type: 'protocol-bridge-result',
+            callId,
+            path: null,
+            error: {
+              code: 'not_found',
+              message: 'This build cannot install the protocol converter',
+            },
+          })
+          break
+        }
+        void run((percent) =>
+          this.agent.post({ type: 'protocol-bridge-progress', callId, percent }),
+        )
+          .then(
+            (binary) => ({ path: binary, error: null }),
+            (error: unknown) => ({ path: null, error: protocolBridgeFailure(error) }),
+          )
+          .then((answer) => this.agent.post({ type: 'protocol-bridge-result', callId, ...answer }))
         break
       }
       case 'host:mcp-install': {

@@ -2,8 +2,8 @@
 // session is a Codex thread under the thread's own id; its settings live here and go with each
 // turn, since app-server keeps none between them that Tutti could read back.
 
-import os from 'node:os'
 import type { AgentAccount, PlanLimit } from '@shared/agent-host'
+import { providerModelEffortLevels } from '@shared/agent-providers'
 import type { ContextEstimates } from '@shared/context'
 import type { Platform } from '@shared/platform'
 import type { ConfigOption, PermissionOption, SideChatStep, TokenTotals } from '@shared/thread'
@@ -48,6 +48,7 @@ import type { Env } from '../find-command'
 import { t } from '../i18n'
 import { planMarkdown } from '../plan-revision'
 import {
+  findToolEntryId,
   mergeConfig,
   titleWithoutAhead,
   type MapperEffect,
@@ -87,6 +88,8 @@ import {
 import {
   applyOption,
   buildConfig,
+  buildModelLevels,
+  buildModelSpeeds,
   COLLABORATION_ID,
   ConfigValueError,
   DEFAULT_MODE,
@@ -112,11 +115,18 @@ import { estimateMcpServers, estimateSkills } from './context'
 import { CodexRolloutContextTracker, resolveCodexActiveContextTokens } from './context-usage'
 import {
   configWarningDedupeKey,
+  isMissingModelMetadataWarningMessage,
   isOmittedServiceTierWarningMessage,
   parseConfigWarningNotification,
 } from './config-warning'
 import { readCodexGeneratedImage } from './generated-image'
-import { childThreads, childTurnEffect, ThreadMapper } from './mapper'
+import {
+  childThreads,
+  childTurnEffect,
+  normalizeSubagentTitle,
+  subagentPathTitle,
+  ThreadMapper,
+} from './mapper'
 import {
   errorDetail,
   inlineCode,
@@ -148,6 +158,8 @@ import type {
   SandboxPolicy,
   SkillMetadata,
   SkillsListResponse,
+  SubAgentSource,
+  SubAgentThreadSpawnSource,
   Thread,
   ThreadGoalSetResponse,
   ThreadItem,
@@ -164,6 +176,7 @@ import type {
   TurnError,
   UserInput,
 } from './protocol'
+import { neutralCodexCwd } from './neutral-cwd'
 import { messageStream, methodNotFound, RpcClosed, RpcError, RpcPeer } from './rpc'
 import { unwrapSubagentNotification, wrapSubagentNotification } from './subagent-notification'
 
@@ -446,12 +459,18 @@ function extractConfiguredMcp(
  * refreshes MCP tools mid-session after `notifications/tools/list_changed`; and with Tutti's
  * memory Codex's own off, so it neither reads its memories nor makes them from it.
  */
+interface BuiltSessionConfig {
+  config: Record<string, JsonValue>
+  /** MCP server keys injected dynamically for this thread only (absent from `config.toml`). */
+  dynamicMcpServers: ReadonlySet<string>
+}
+
 function sessionConfig(
   cwd: string,
   options: SessionOptions,
   folders: readonly string[] = [cwd],
   configured: ConfiguredMcpServers | null = null,
-): Record<string, JsonValue> {
+): BuiltSessionConfig {
   const trust_level = options.projectTrusted ? 'trusted' : 'untrusted'
   const features: Record<string, JsonValue> = {
     default_mode_request_user_input: true,
@@ -512,7 +531,7 @@ function sessionConfig(
     features.memories = false
     config.memories = { use_memories: false, generate_memories: false }
   }
-  return config
+  return { config, dynamicMcpServers: used }
 }
 
 /** A server as a thread's `mcp_servers` entry; none for SSE, which Codex cannot speak. */
@@ -609,6 +628,10 @@ interface ThreadRecord {
   mapper: ThreadMapper
   running: Running | null
   prompting: Prompting | null
+  /** Active autonomous turn started by Codex without a Tutti prompt (for example, `/goal`). */
+  agentTurnId: string | null
+  /** MCP server names injected dynamically via per-thread config (not in `config.toml`). */
+  dynamicMcpServers: ReadonlySet<string>
   /** The latest token use Codex reported. */
   usage: ThreadTokenUsage | null
   /** Disk path to the thread's rollout file when reported by app-server. */
@@ -651,6 +674,8 @@ interface ThreadRecord {
   sandboxConstrained: boolean
   /** Latest turn id that finished with `status: 'completed'`, cleared once another turn begins. */
   lastCompletedTurnId: string | null
+  /** True when the thread runs on a custom/third-party model provider rather than official OpenAI. */
+  customProvider: boolean
   /** Tunable effort levels from a third-party provider model when absent from Codex's catalog. */
   customEffortLevels?: readonly string[]
 }
@@ -679,6 +704,8 @@ function threadRecord(
     additionalDirectories: [...(fields.additionalDirectories ?? [])],
     running: null,
     prompting: null,
+    agentTurnId: null,
+    dynamicMcpServers: new Set(),
     usage: null,
     rolloutPath: null,
     contextTracker: new CodexRolloutContextTracker(),
@@ -697,7 +724,13 @@ function threadRecord(
     deferredModeSync: false,
     sandboxConstrained: false,
     lastCompletedTurnId: null,
+    customProvider: false,
   }
+}
+
+function isCustomModelProvider(modelProvider: string | null | undefined): boolean {
+  const trimmed = modelProvider?.trim().toLowerCase()
+  return Boolean(trimmed && trimmed !== 'openai')
 }
 
 const UNKNOWN_SETTINGS: Settings = {
@@ -730,17 +763,21 @@ function isToolResultItem(item: ThreadItem): boolean {
 }
 
 type Delivery = { method: string; params: unknown }
+type PendingItem =
+  { kind: 'notification'; delivery: Delivery } | { kind: 'effects'; effects: MapperEffect[] }
 
 export class CodexConnection implements AgentConnection {
   private readonly rpc: RpcPeer
   private readonly closeTransport: () => void
   private readonly threads = new Map<string, ThreadRecord>()
   private readonly targets = new Map<string, SessionTarget>()
-  private readonly pending = new Map<string, { at: number; updates: Delivery[] }>()
+  private readonly pending = new Map<string, { at: number; items: PendingItem[] }>()
   private readonly unregistered = new Set<string>()
   private readonly collectors = new Map<string, (delivery: Delivery) => void>()
   /** Subagent threads, to the thread each runs under. */
   private readonly parents = new Map<string, string>()
+  /** Formal titles observed for subagent threads (from thread metadata or renames). */
+  private readonly subagentTitles = new Map<string, string>()
   /** 当前各线程正阻塞等待用户确认的审批请求数，用于避免切换模式时与阻塞审批互锁。 */
   private readonly openApprovals = new Map<string, number>()
   /** Who waits for `thread/closed`, by thread. */
@@ -773,6 +810,7 @@ export class CodexConnection implements AgentConnection {
   private limitPlanOverride: { email: string | null; label: string } | null = null
   /** 已针对某 `(email, label)` 触发过后台令牌刷新的去重键，避免轮询反复刷 OAuth token。 */
   private tokenRefreshAttemptedKey: string | null = null
+  /** 正在进行中的后台 OAuth 令牌刷新，供隐藏选项探测等待其落盘后再拉取新套餐模型。 */
   private tokenRefresh: Promise<AgentAccount | null> | null = null
   /** 首轮 initialize 发起的账号查询，供启动阶段 readAuthStatus 复用，避免重复发 RPC。 */
   private initialAccountRead: Promise<AgentAccount | null> | null = null
@@ -793,7 +831,24 @@ export class CodexConnection implements AgentConnection {
       traffic: (direction, message) => hooks.traffic(direction, message),
       log: (level, message) => hooks.log(level, message),
     })
-    void this.rpc.closed.then(() => this.startup.close())
+    void this.rpc.closed.then(() => {
+      const closedError = new AgentRequestError('closed', 'The agent connection closed')
+      for (const record of this.threads.values()) {
+        if (record.agentTurnId === null) continue
+        record.agentTurnId = null
+        record.running = null
+        record.activeTurnSandbox = null
+        const target = this.targets.get(record.id)
+        if (target) {
+          target.apply({
+            patches: [],
+            effects: [{ kind: 'agentTurn', phase: 'failed', error: closedError }],
+          })
+        }
+      }
+      this.pending.clear()
+      this.startup.close()
+    })
   }
 
   get closed(): Promise<void> {
@@ -949,7 +1004,7 @@ export class CodexConnection implements AgentConnection {
     const run = await (launch.run ?? runProgram)({
       program: launch.spec.command,
       args: ['logout'],
-      cwd: os.homedir(),
+      cwd: neutralCodexCwd(),
       env: { ...launch.env, ...launch.spec.env },
       platform: launch.platform,
       timeoutMs,
@@ -1034,6 +1089,7 @@ export class CodexConnection implements AgentConnection {
     const prev = this.account
     this.account = account
     this.hooks.account(account)
+    // 账号登录态、邮箱或订阅套餐发生变化（含后台令牌刷新后 JWT 套餐落盘）时失效模型缓存，重新拉取新账号/套餐对应的模型与档位。
     if (
       jwtPlanChanged ||
       (prev !== null &&
@@ -1223,15 +1279,18 @@ export class CodexConnection implements AgentConnection {
   private async buildSessionConfig(
     cwd: string,
     options: SessionOptions,
-  ): Promise<Record<string, JsonValue>> {
+  ): Promise<BuiltSessionConfig> {
     const [folders, configured] = await Promise.all([
       this.trustRoots(cwd, options),
       this.configuredMcpServers(cwd, options),
     ])
-    const base = sessionConfig(cwd, options, folders, configured)
+    const built = sessionConfig(cwd, options, folders, configured)
     const providerConfig = options.providerLaunch?.codexThreadConfig?.config
-    if (!providerConfig) return base
-    return { ...base, ...(providerConfig as Record<string, JsonValue>) }
+    if (!providerConfig) return built
+    return {
+      config: { ...built.config, ...(providerConfig as Record<string, JsonValue>) },
+      dynamicMcpServers: built.dynamicMcpServers,
+    }
   }
 
   private async record(
@@ -1241,6 +1300,7 @@ export class CodexConnection implements AgentConnection {
     hidden: boolean,
     base?: Settings,
     additionalDirectories?: readonly string[],
+    customProvider?: boolean,
     customEffortLevels?: readonly string[],
   ): Promise<ThreadRecord> {
     const models = await this.listModels()
@@ -1248,8 +1308,17 @@ export class CodexConnection implements AgentConnection {
     const modelId = base?.model ?? response.model
     const model = findModel(models, modelId)
     const seen = this.threads.get(id)
+    const isCustom =
+      customProvider ??
+      (isCustomModelProvider(response.modelProvider) || (seen?.customProvider ?? false))
     const resolvedCustomEffortLevels =
-      customEffortLevels ?? (base ? seen?.customEffortLevels : undefined)
+      customEffortLevels !== undefined
+        ? customEffortLevels
+        : seen?.customEffortLevels !== undefined
+          ? seen.customEffortLevels
+          : isCustom
+            ? providerModelEffortLevels('codex', null)
+            : undefined
     const settings: Settings = base
       ? { ...base, effort: effortFor(model, base.effort, resolvedCustomEffortLevels) }
       : {
@@ -1260,7 +1329,8 @@ export class CodexConnection implements AgentConnection {
           serviceTier: initialServiceTier(response.serviceTier, model),
         }
     const configContext = { codexHome: this.codexHome, cwd }
-    const mapper = seen?.mapper ?? new ThreadMapper(configContext)
+    const mapper =
+      seen?.mapper ?? new ThreadMapper(configContext, (childId) => this.subagentTitles.has(childId))
     mapper.setConfigContext(configContext)
     const record = threadRecord(id, settings, {
       cwd,
@@ -1276,20 +1346,31 @@ export class CodexConnection implements AgentConnection {
     record.historyMode = response.thread.historyMode ?? seen?.historyMode
     record.usage = seen?.usage ?? null
     record.rolloutPath = response.thread.path ?? seen?.rolloutPath ?? null
+    record.customProvider = isCustom
     record.customEffortLevels = resolvedCustomEffortLevels
     if (seen) {
       record.contextTracker = seen.contextTracker
       record.calibratedContextTokens = seen.calibratedContextTokens
+      record.dynamicMcpServers = seen.dynamicMcpServers
     }
     this.threads.set(id, record)
     void this.publishCommands(id)
     return record
   }
 
-  private async config(record: ThreadRecord): Promise<ConfigOption[]> {
-    const config = buildConfig(record.settings, await this.listModels(), record.customEffortLevels)
+  private async setup(record: ThreadRecord): Promise<SessionSetup> {
+    const models = await this.listModels()
+    const config = buildConfig(record.settings, models, record.customEffortLevels)
     record.configKey = JSON.stringify(config)
-    return config
+    return {
+      config,
+      ...(models.length > 0
+        ? {
+            modelLevels: buildModelLevels(models),
+            modelSpeeds: buildModelSpeeds(models),
+          }
+        : {}),
+    }
   }
 
   async newSession(cwd: string, options: SessionOptions = {}): Promise<OpenedSession> {
@@ -1308,12 +1389,13 @@ export class CodexConnection implements AgentConnection {
       options.fullAccess === true && !hidden ? 'agent-full-access' : DEFAULT_MODE
     const mode = modeOf(initialMode)!
     await this.setSkillRoots(options.skillRoots)
+    const builtConfig = await this.buildSessionConfig(cwd, options)
     const response = await this.call<ThreadResponse>('thread/start', {
       cwd,
       approvalPolicy: mode.approvalPolicy,
       approvalsReviewer: mode.approvalsReviewer,
       sandbox: sandboxMode(mode.sandbox),
-      config: await this.buildSessionConfig(cwd, options),
+      config: builtConfig.config,
       ...(codexProvider
         ? {
             modelProvider: codexProvider.modelProvider,
@@ -1332,8 +1414,10 @@ export class CodexConnection implements AgentConnection {
       hidden,
       undefined,
       options.additionalDirectories ?? [],
+      Boolean(codexProvider) || isCustomModelProvider(response.modelProvider),
       options.providerLaunch?.effortLevels,
     )
+    record.dynamicMcpServers = builtConfig.dynamicMcpServers
     record.settings = { ...record.settings, mode: initialMode }
     this.reconcileConstrainedSandbox(record, response.approvalPolicy, response.sandbox)
     if (!hidden && this.startupConfigWarnings.size > 0) {
@@ -1341,7 +1425,7 @@ export class CodexConnection implements AgentConnection {
         this.deliver(record.id, { method: 'configWarning', params: warning })
       }
     }
-    return { sessionId: record.id, config: await this.config(record) }
+    return { sessionId: record.id, ...(await this.setup(record)) }
   }
 
   private async resume(
@@ -1357,6 +1441,7 @@ export class CodexConnection implements AgentConnection {
     const initialFullAccess = !known && options.fullAccess === true && !hidden
     const mode = known ? modeOf(known.mode) : initialFullAccess ? modeOf('agent-full-access') : null
     await this.setSkillRoots(options.skillRoots)
+    const builtConfig = await this.buildSessionConfig(cwd, options)
     const response = await this.resumeThread({
       threadId,
       cwd,
@@ -1367,7 +1452,7 @@ export class CodexConnection implements AgentConnection {
             sandbox: sandboxMode(mode.sandbox),
           }
         : {}),
-      config: await this.buildSessionConfig(cwd, options),
+      config: builtConfig.config,
       ...(codexProvider
         ? {
             modelProvider: codexProvider.modelProvider,
@@ -1385,13 +1470,26 @@ export class CodexConnection implements AgentConnection {
       hidden,
       known,
       options.additionalDirectories ?? [],
+      Boolean(codexProvider) || isCustomModelProvider(response.modelProvider),
       options.providerLaunch?.effortLevels,
     )
+    record.dynamicMcpServers = builtConfig.dynamicMcpServers
     if (initialFullAccess) {
       record.settings = { ...record.settings, mode: 'agent-full-access' }
     }
     this.reconcileConstrainedSandbox(record, response.approvalPolicy, response.sandbox)
     record.prompted = true
+    const parentId = subagentParentId(response.thread)
+    if (parentId) {
+      this.learnChild(response.thread.id, parentId)
+      const title = subagentTitle(response.thread)
+      if (title) {
+        this.noteFormalSubagentTitle(response.thread.id, title, parentId)
+        this.toParent(response.thread.id, [
+          { kind: 'subagent', sessionId: response.thread.id, canCancel: true, title },
+        ])
+      }
+    }
     return record
   }
 
@@ -1433,7 +1531,7 @@ export class CodexConnection implements AgentConnection {
   ): Promise<SessionSetup> {
     const record = await this.resume(sessionId, cwd, options)
     this.scheduleContextSync(record.id)
-    return { config: await this.config(record) }
+    return this.setup(record)
   }
 
   /** `thread/resume`, then the thread's items to its target, as a replay. */
@@ -1443,32 +1541,69 @@ export class CodexConnection implements AgentConnection {
     options: SessionOptions = {},
   ): Promise<SessionSetup> {
     const record = await this.resume(sessionId, cwd, options)
-    const children = await this.replay(record)
-    for (const child of children) {
-      // A subagent's own history, for a child Tutti shows; one it cannot read stays as it was.
-      if (!this.targets.has(child)) continue
-      const childRecord = this.threads.get(child) ?? this.child(child, record.id)
-      await this.replay(childRecord).catch((error: unknown) => {
+    const replayed = new Set<string>([record.id])
+    const queue: Array<{ childId: string; parentId: string }> = []
+    const enqueue = (parentId: string, children: string[]): void => {
+      for (const childId of children) {
+        if (replayed.has(childId)) continue
+        replayed.add(childId)
+        queue.push({ childId, parentId })
+      }
+    }
+    const rootReplay = await this.replay(record)
+    enqueue(record.id, rootReplay.children)
+    while (queue.length > 0) {
+      const { childId, parentId } = queue.shift()!
+      // A subagent's own history, for a child Tutti shows; still backfill its title from metadata.
+      if (!this.targets.has(childId)) {
+        await this.backfillSubagentTitle(childId, parentId, null, null)
+        continue
+      }
+      const childRecord = this.threads.get(childId) ?? this.child(childId, parentId)
+      try {
+        const childReplay = await this.replay(childRecord)
+        await this.backfillSubagentTitle(
+          childId,
+          parentId,
+          childReplay.thread,
+          childReplay.firstUserText,
+        )
+        enqueue(childId, childReplay.children)
+      } catch (error: unknown) {
         this.hooks.log(
           'warn',
-          `Could not replay Codex subagent ${child}: ${(error as Error).message}`,
+          `Could not replay Codex subagent ${childId}: ${(error as Error).message}`,
         )
-      })
+        await this.backfillSubagentTitle(childId, parentId, null, null)
+      }
     }
     this.scheduleContextSync(record.id)
-    return { config: await this.config(record) }
+    return this.setup(record)
   }
 
   /** The thread's history, oldest first, each item with its turn. */
   private async items(threadId: string): Promise<ThreadItemsListResponse['data']> {
-    const readTurns = async (): Promise<ThreadItemsListResponse['data']> => {
+    return (await this.readHistory(threadId)).entries
+  }
+
+  /** The thread's history, oldest first, each item with its turn and optional thread metadata. */
+  private async readHistory(
+    threadId: string,
+  ): Promise<{ entries: ThreadItemsListResponse['data']; thread: Thread | null }> {
+    const readTurns = async (): Promise<{
+      entries: ThreadItemsListResponse['data']
+      thread: Thread | null
+    }> => {
       const { thread } = await this.call<ThreadReadResponse>('thread/read', {
         threadId,
         includeTurns: true,
       })
-      return (thread.turns ?? []).flatMap((turn) =>
-        turn.items.map((item) => ({ turnId: turn.id, item })),
-      )
+      return {
+        entries: (thread.turns ?? []).flatMap((turn) =>
+          turn.items.map((item) => ({ turnId: turn.id, item })),
+        ),
+        thread,
+      }
     }
     // Legacy rollouts store history in one file and serve turns through `thread/read`.
     if (this.threads.get(threadId)?.historyMode === 'legacy') return readTurns()
@@ -1483,7 +1618,7 @@ export class CodexConnection implements AgentConnection {
         entries.push(...page.data)
         cursor = page.nextCursor
       } while (cursor)
-      return entries
+      return { entries, thread: null }
     } catch (error) {
       if (isUnsupportedRpcError(error)) {
         return readTurns()
@@ -1492,12 +1627,21 @@ export class CodexConnection implements AgentConnection {
     }
   }
 
-  /** Replays a thread's items to its target; returns the subagents they name. */
-  private async replay(record: ThreadRecord): Promise<string[]> {
-    const entries = await this.items(record.id)
+  /** Replays a thread's items to its target; returns discovered subagents and metadata. */
+  private async replay(record: ThreadRecord): Promise<{
+    children: string[]
+    thread: Thread | null
+    firstUserText: string | null
+  }> {
+    const { entries, thread } = await this.readHistory(record.id)
+    record.mapper.resetSubagentFallbackTitles()
     const children: string[] = []
     const codexHome = this.effectiveCodexHome()
+    let firstUserText: string | null = null
     for (const { item } of entries) {
+      if (firstUserText === null && item.type === 'userMessage') {
+        firstUserText = firstUserItemText(item.content)
+      }
       for (const child of childThreads(item)) {
         this.learnChild(child, record.id)
         if (!children.includes(child)) children.push(child)
@@ -1506,7 +1650,46 @@ export class CodexConnection implements AgentConnection {
       const target = this.targets.get(record.id)
       if (target) target.apply(record.mapper.replay(hydrated, target.context()))
     }
-    return children
+    return { children, thread, firstUserText }
+  }
+
+  /** Reads subagent thread metadata during replay and backfills a readable title on its parent. */
+  private async backfillSubagentTitle(
+    childId: string,
+    parentId: string,
+    loadedThread: Thread | null,
+    firstUserText: string | null,
+  ): Promise<void> {
+    if (this.isClosed) return
+    let thread = loadedThread
+    if (!thread) {
+      try {
+        const response = await this.call<ThreadReadResponse>('thread/read', {
+          threadId: childId,
+          includeTurns: false,
+        })
+        thread = response.thread
+      } catch {
+        thread = null
+      }
+    }
+    const formal =
+      (thread ? subagentTitle(thread) : null) ?? this.subagentTitles.get(childId) ?? null
+    if (formal) {
+      this.noteFormalSubagentTitle(childId, formal, parentId)
+      this.toParent(childId, [
+        { kind: 'subagent', sessionId: childId, canCancel: true, title: formal },
+      ])
+      return
+    }
+    const parentMapper = this.threads.get(parentId)?.mapper
+    if (parentMapper?.hasSubagentTitle(childId)) return
+    const fallback = normalizeSubagentTitle(firstUserText)
+    if (!fallback) return
+    parentMapper?.noteSubagentTitled(childId)
+    this.toParent(childId, [
+      { kind: 'subagent', sessionId: childId, canCancel: true, title: fallback },
+    ])
   }
 
   /**
@@ -1553,6 +1736,7 @@ export class CodexConnection implements AgentConnection {
       source?.mode ?? (options.fullAccess === true && !hidden ? 'agent-full-access' : DEFAULT_MODE)
     const mode = modeOf(initialMode)!
     await this.setSkillRoots(options.skillRoots)
+    const builtConfig = await this.buildSessionConfig(cwd, options)
     const response = await this.call<ThreadResponse>('thread/fork', {
       threadId: sessionId,
       ...(lastTurnId ? { lastTurnId } : {}),
@@ -1562,7 +1746,7 @@ export class CodexConnection implements AgentConnection {
       sandbox: sandboxMode(mode.sandbox),
       // A fork takes the model and effort of the configuration, not of its source.
       ...(source ? { model: source.model } : {}),
-      config: await this.buildSessionConfig(cwd, options),
+      config: builtConfig.config,
       ...developerInstructions(options),
       ephemeral: hidden,
       excludeTurns: true,
@@ -1574,13 +1758,17 @@ export class CodexConnection implements AgentConnection {
       hidden,
       source,
       options.additionalDirectories ?? [],
+      Boolean(options.providerLaunch?.codexThreadConfig) ||
+        isCustomModelProvider(response.modelProvider) ||
+        (from?.customProvider ?? false),
     )
+    record.dynamicMcpServers = builtConfig.dynamicMcpServers
     if (!source && initialMode === 'agent-full-access') {
       record.settings = { ...record.settings, mode: 'agent-full-access' }
     }
     this.reconcileConstrainedSandbox(record, response.approvalPolicy, response.sandbox)
     record.prompted = true
-    return { sessionId: record.id, config: await this.config(record) }
+    return { sessionId: record.id, ...(await this.setup(record)) }
   }
 
   /**
@@ -1788,6 +1976,7 @@ export class CodexConnection implements AgentConnection {
     this.hooks.traffic('out', { method: 'sideQuestion', sessionId })
     // Keep `developerInstructions` identical to the parent thread so OpenAI prompt caching stays
     // warm across the entire inherited history; `SIDE_INSTRUCTIONS` goes in the tail user turn.
+    const builtConfig = await this.buildSessionConfig(cwd, { ...options, mcpServers: servers })
     const response = await this.call<ThreadResponse>('thread/fork', {
       threadId: sessionId,
       cwd,
@@ -1795,12 +1984,13 @@ export class CodexConnection implements AgentConnection {
       sandbox: 'read-only',
       ...(forkModel ? { model: forkModel } : {}),
       ...(forkServiceTier !== undefined ? { serviceTier: forkServiceTier } : {}),
-      config: await this.buildSessionConfig(cwd, { ...options, mcpServers: servers }),
+      config: builtConfig.config,
       ...developerInstructions(options),
       ephemeral: true,
       excludeTurns: true,
     })
     const record = await this.record(response.thread.id, cwd, response, true, source)
+    record.dynamicMcpServers = builtConfig.dynamicMcpServers
     if (ask.lightweight) {
       record.settings = suggestionSettings(record.settings, models ?? (await this.listModels()))
     } else if (hasOverrides) {
@@ -1907,7 +2097,8 @@ export class CodexConnection implements AgentConnection {
   ): Promise<SampleNextMessageResult | null> {
     if (this.threadSampleUnsupported || this.isClosed || signal.aborted) return null
     const record = this.threads.get(sessionId)
-    if (!record || record.hidden || record.running || record.prompting) return null
+    if (!record || record.hidden || record.running || record.prompting || record.agentTurnId)
+      return null
     const turnId = expectedTurnId ?? record.lastCompletedTurnId
     if (!turnId) return null
     if (
@@ -2044,7 +2235,10 @@ export class CodexConnection implements AgentConnection {
     const early = this.pending.get(sessionId)
     if (early) {
       this.pending.delete(sessionId)
-      for (const update of early.updates) this.toTarget(sessionId, target, update)
+      for (const item of early.items) {
+        if (item.kind === 'notification') this.toTarget(sessionId, target, item.delivery)
+        else target.apply({ patches: [], effects: item.effects } satisfies MapperOutput)
+      }
     }
     void this.publishCommands(sessionId)
   }
@@ -2055,7 +2249,10 @@ export class CodexConnection implements AgentConnection {
     if (options?.unload) return
     this.pending.delete(sessionId)
     const record = this.threads.get(sessionId)
-    if (record) record.commands = null
+    if (record) {
+      record.commands = null
+      record.agentTurnId = null
+    }
     this.unregistered.add(sessionId)
     if (this.unregistered.size > CLOSED_THREADS) {
       this.unregistered.delete(this.unregistered.values().next().value!)
@@ -2084,6 +2281,16 @@ export class CodexConnection implements AgentConnection {
     if (this.parents.size > KNOWN_CHILDREN) this.parents.delete(this.parents.keys().next().value!)
   }
 
+  private noteFormalSubagentTitle(childId: string, title: string, parentId?: string): void {
+    this.subagentTitles.delete(childId)
+    this.subagentTitles.set(childId, title)
+    if (this.subagentTitles.size > KNOWN_CHILDREN) {
+      this.subagentTitles.delete(this.subagentTitles.keys().next().value!)
+    }
+    const parent = parentId ?? this.parents.get(childId)
+    if (parent) this.threads.get(parent)?.mapper.noteSubagentTitled(childId)
+  }
+
   private child(id: string, parent: string): ThreadRecord {
     const from = this.threads.get(parent)
     const cwd = from?.cwd ?? null
@@ -2092,8 +2299,11 @@ export class CodexConnection implements AgentConnection {
       hidden: false,
       known: false,
       prompted: true,
-      mapper: new ThreadMapper({ codexHome: this.codexHome, cwd }),
+      mapper: new ThreadMapper({ codexHome: this.codexHome, cwd }, (childId) =>
+        this.subagentTitles.has(childId),
+      ),
     })
+    if (from) record.dynamicMcpServers = from.dynamicMcpServers
     this.threads.set(id, record)
     return record
   }
@@ -2236,7 +2446,9 @@ export class CodexConnection implements AgentConnection {
       hidden: false,
       known: false,
       prompted: true,
-      mapper: new ThreadMapper({ codexHome: this.codexHome, cwd: null }),
+      mapper: new ThreadMapper({ codexHome: this.codexHome, cwd: null }, (childId) =>
+        this.subagentTitles.has(childId),
+      ),
     })
     this.threads.set(id, created)
     return created
@@ -2247,6 +2459,31 @@ export class CodexConnection implements AgentConnection {
     const mapped = record.mapper.notification(method, params, target.context())
     if (mapped) target.apply(mapped)
     else this.hooks.ignored(threadId, `notification ${method}`)
+  }
+
+  private enqueuePending(threadId: string, item: PendingItem): void {
+    if (this.isClosed) return
+    if (this.unregistered.has(threadId)) {
+      this.hooks.ignored(threadId, 'update for a session Tutti closed')
+      return
+    }
+    const now = Date.now()
+    for (const [id, entry] of this.pending) {
+      if (now - entry.at > PENDING_TTL_MS) {
+        this.pending.delete(id)
+        this.hooks.ignored(id, `${entry.items.length} updates for a session Tutti does not have`)
+      }
+    }
+    let entry = this.pending.get(threadId)
+    if (!entry) {
+      if (this.pending.size >= PENDING_THREADS) {
+        this.hooks.ignored(threadId, 'update for an unknown session')
+        return
+      }
+      entry = { at: now, items: [] }
+      this.pending.set(threadId, entry)
+    }
+    if (entry.items.length < PENDING_UPDATES) entry.items.push(item)
   }
 
   private deliver(threadId: string, delivery: Delivery): void {
@@ -2260,34 +2497,20 @@ export class CodexConnection implements AgentConnection {
       this.toTarget(threadId, target, delivery)
       return
     }
-    if (this.unregistered.has(threadId)) {
-      this.hooks.ignored(threadId, 'update for a session Tutti closed')
-      return
-    }
-    const now = Date.now()
-    for (const [id, entry] of this.pending) {
-      if (now - entry.at > PENDING_TTL_MS) {
-        this.pending.delete(id)
-        this.hooks.ignored(id, `${entry.updates.length} updates for a session Tutti does not have`)
-      }
-    }
-    let entry = this.pending.get(threadId)
-    if (!entry) {
-      if (this.pending.size >= PENDING_THREADS) {
-        this.hooks.ignored(threadId, 'update for an unknown session')
-        return
-      }
-      entry = { at: now, updates: [] }
-      this.pending.set(threadId, entry)
-    }
-    if (entry.updates.length < PENDING_UPDATES) entry.updates.push(delivery)
+    this.enqueuePending(threadId, { kind: 'notification', delivery })
   }
 
   /** Effects for the session a subagent runs under, which Tutti keeps the subagent's state on. */
   private toParent(childId: string, effects: MapperEffect[]): void {
+    if (effects.length === 0) return
     const parent = this.parents.get(childId)
-    const target = parent ? this.targets.get(parent) : undefined
-    if (target) target.apply({ patches: [], effects } satisfies MapperOutput)
+    if (!parent) return
+    const target = this.targets.get(parent)
+    if (target) {
+      target.apply({ patches: [], effects } satisfies MapperOutput)
+      return
+    }
+    this.enqueuePending(parent, { kind: 'effects', effects })
   }
 
   private recordConfigWarning(warning: ConfigWarningNotification): void {
@@ -2388,6 +2611,15 @@ export class CodexConnection implements AgentConnection {
       case 'thread/closed':
         for (const done of [...(this.closedWaiters.get(threadId) ?? [])]) done()
         break
+      case 'thread/name/updated': {
+        const renamed = normalizeSubagentTitle(
+          typeof p.threadName === 'string' ? p.threadName : null,
+        )
+        if (renamed && this.parents.has(threadId)) {
+          this.noteFormalSubagentTitle(threadId, renamed)
+        }
+        break
+      }
       case 'item/started':
       case 'item/completed': {
         const item = p.item as ThreadItem
@@ -2401,7 +2633,10 @@ export class CodexConnection implements AgentConnection {
     }
     if (!QUIET.has(method)) {
       if (method === 'warning' && typeof p.message === 'string') {
-        if (isOmittedServiceTierWarningMessage(p.message)) {
+        if (
+          isOmittedServiceTierWarningMessage(p.message) ||
+          (isMissingModelMetadataWarningMessage(p.message) && this.isCustomProviderThread(threadId))
+        ) {
           this.hooks.log('info', `Codex: ${p.message.trim()}`)
         } else {
           const matched = this.recentConfigWarnings.get(p.message.trim())
@@ -2441,6 +2676,18 @@ export class CodexConnection implements AgentConnection {
     }
   }
 
+  private isCustomProviderThread(threadId: string): boolean {
+    if (this.threads.get(threadId)?.customProvider) return true
+    const root = this.rootOf(threadId)
+    return root !== threadId && this.threads.get(root)?.customProvider === true
+  }
+
+  private isDynamicMcpServer(threadId: string, serverName: string): boolean {
+    if (this.threads.get(threadId)?.dynamicMcpServers.has(serverName)) return true
+    const root = this.rootThreadId(threadId)
+    return root !== threadId && this.threads.get(root)?.dynamicMcpServers.has(serverName) === true
+  }
+
   /**
    * Asks the user a question Codex does not wait for, and sends the answer into the running turn,
    * or as a turn of its own once none runs, as Codex's own client does.
@@ -2463,9 +2710,11 @@ export class CodexConnection implements AgentConnection {
   }
 
   private threadStarted(thread: Thread | undefined): void {
-    if (!thread?.parentThreadId) return
-    this.learnChild(thread.id, thread.parentThreadId)
-    const title = thread.agentNickname ?? thread.agentRole
+    const parentId = thread ? subagentParentId(thread) : null
+    if (!thread || !parentId) return
+    this.learnChild(thread.id, parentId)
+    const title = subagentTitle(thread)
+    if (title) this.noteFormalSubagentTitle(thread.id, title, parentId)
     this.toParent(thread.id, [
       {
         kind: 'subagent',
@@ -2482,11 +2731,25 @@ export class CodexConnection implements AgentConnection {
     record.lastCompletedTurnId = null
     record.plan = null
     const prompting = record.prompting
-    if (prompting && prompting.turnId === null) {
-      // The turn a review runs in has the one it started as its root, which is the one that ends.
-      const turnId = turn.rootTurnId ?? turn.id
-      prompting.turnId = turnId
-      if (prompting.cancel) void this.interrupt(threadId, turnId)
+    if (prompting) {
+      if (prompting.turnId === null) {
+        // The turn a review runs in has the one it started as its root, which is the one that ends.
+        const turnId = turn.rootTurnId ?? turn.id
+        prompting.turnId = turnId
+        if (prompting.cancel) void this.interrupt(threadId, turnId)
+      }
+    } else if (
+      !record.hidden &&
+      !this.parents.has(threadId) &&
+      !this.collectors.has(threadId) &&
+      record.agentTurnId === null
+    ) {
+      // Autonomous turn started by Codex on a live main thread (for example, `/goal` continuation).
+      const target = this.targets.get(threadId)
+      if (target) {
+        record.agentTurnId = turn.rootTurnId ?? turn.id
+        target.apply({ patches: [], effects: [{ kind: 'agentTurn', phase: 'started' }] })
+      }
     }
     record.watch?.('turn')
     if (this.parents.has(threadId)) this.toParent(threadId, [childTurnEffect(threadId, null, null)])
@@ -2618,18 +2881,39 @@ export class CodexConnection implements AgentConnection {
     const plan = record.plan
     record.plan = null
     const prompting = record.prompting
-    if (!prompting || (prompting.turnId !== null && prompting.turnId !== turn.id)) return
-    record.prompting = null
-    if (turn.status === 'failed') {
-      prompting.reject(this.turnFailure(turn.error ?? running?.error ?? null))
-      return
-    }
-    prompting.resolve({
+    const matchesPrompt =
+      prompting !== null && (prompting.turnId === null || prompting.turnId === turn.id)
+    const matchesAgentTurn =
+      !matchesPrompt && record.agentTurnId !== null && record.agentTurnId === turn.id
+    if (!matchesPrompt && !matchesAgentTurn) return
+    const result: PromptResult = {
       stopReason: turn.status === 'interrupted' ? 'cancelled' : 'end_turn',
       tokens,
       models: tokens && record.settings.model ? [{ model: record.settings.model, tokens }] : [],
       ...(turn.id ? { turnId: turn.id } : {}),
-    })
+    }
+    if (matchesPrompt) {
+      record.prompting = null
+      if (turn.status === 'failed') {
+        prompting.reject(this.turnFailure(turn.error ?? running?.error ?? null))
+        return
+      }
+      prompting.resolve(result)
+    } else {
+      record.agentTurnId = null
+      const target = this.targets.get(threadId)
+      if (target) {
+        const effect: MapperEffect =
+          turn.status === 'failed'
+            ? {
+                kind: 'agentTurn',
+                phase: 'failed',
+                error: this.turnFailure(turn.error ?? running?.error ?? null),
+              }
+            : { kind: 'agentTurn', phase: 'ended', result }
+        target.apply({ patches: [], effects: [effect] })
+      }
+    }
     if (plan && turn.status === 'completed' && record.settings.collaboration === 'plan') {
       // The host ends the turn, and with it the turn's requests, once the prompt has answered.
       setTimeout(() => void this.proposePlan(record, plan), 0)
@@ -2643,10 +2927,11 @@ export class CodexConnection implements AgentConnection {
   private async proposePlan(record: ThreadRecord, itemId: string): Promise<void> {
     const target = this.targets.get(record.id)
     // A turn that started meanwhile means the user went on without answering.
-    if (!target || this.isClosed || record.prompting || record.running) return
-    const entryId = `t:${itemId}`
-    const entry = target.context().thread.byId[entryId]
-    if (entry?.kind !== 'tool') return
+    if (!target || this.isClosed || record.prompting || record.running || record.agentTurnId) return
+    const ctx = target.context()
+    const entryId = findToolEntryId(ctx, itemId)
+    const entry = entryId ? ctx.thread.byId[entryId] : undefined
+    if (!entryId || entry?.kind !== 'tool') return
     const mode = t(`codex.mode.${record.settings.mode}.name`)
     const options: PermissionOption[] = [
       {
@@ -2759,8 +3044,12 @@ export class CodexConnection implements AgentConnection {
       case 'item/tool/requestUserInput':
         approval = userInputApproval(params as never, record.mapper, ctx)
         break
-      default:
-        approval = elicitationApproval(params as never, id, record.mapper, ctx)
+      default: {
+        const serverName = (params as { serverName?: unknown })?.serverName
+        const allowAlways =
+          typeof serverName !== 'string' || !this.isDynamicMcpServer(threadId, serverName)
+        approval = elicitationApproval(params as never, id, record.mapper, ctx, { allowAlways })
+      }
     }
     if (!approval) {
       this.hooks.ignored(threadId, `${method} that Tutti cannot ask`)
@@ -2918,6 +3207,13 @@ export class CodexConnection implements AgentConnection {
       record.prompted = true
       if (turnId !== null && prompting.turnId === null) {
         prompting.turnId = turnId
+        if (record.agentTurnId === turnId) {
+          record.agentTurnId = null
+          const target = this.targets.get(record.id)
+          if (target) {
+            target.apply({ patches: [], effects: [{ kind: 'agentTurn', phase: 'joined' }] })
+          }
+        }
         if (prompting.cancel) void this.interrupt(record.id, turnId)
       }
     } catch (error) {
@@ -2999,7 +3295,7 @@ export class CodexConnection implements AgentConnection {
     // A command waits for the turn to end and runs as a prompt of its own.
     if (!options?.interSession && parseCommand(prompt)) return 'promptRequired'
     const record = this.threads.get(sessionId)
-    const turnId = record?.running?.id ?? record?.prompting?.turnId ?? null
+    const turnId = record?.running?.id ?? record?.prompting?.turnId ?? record?.agentTurnId ?? null
     if (!turnId) return 'promptRequired'
     try {
       await this.rpc.request('turn/steer', {
@@ -3028,7 +3324,7 @@ export class CodexConnection implements AgentConnection {
       return
     }
     // A review's own turn runs inside the one it started, which is the one to stop.
-    const turnId = record.prompting?.turnId ?? record.running?.id ?? null
+    const turnId = record.prompting?.turnId ?? record.running?.id ?? record.agentTurnId ?? null
     if (turnId) {
       await this.interrupt(sessionId, turnId)
       return
@@ -3538,6 +3834,56 @@ export class CodexConnection implements AgentConnection {
     }
     return mapped.limits
   }
+}
+
+function subAgentSource(thread: Thread): SubAgentSource | null {
+  const source = thread.source
+  if (!source || typeof source !== 'object') return null
+  return source.subAgent ?? source.sub_agent ?? null
+}
+
+function threadSpawnSource(thread: Thread): SubAgentThreadSpawnSource | null {
+  const subAgent = subAgentSource(thread)
+  if (!subAgent || typeof subAgent !== 'object') return null
+  return subAgent.thread_spawn ?? subAgent.threadSpawn ?? null
+}
+
+function subagentParentId(thread: Thread): string | null {
+  if (typeof thread.parentThreadId === 'string' && thread.parentThreadId.trim() !== '') {
+    return thread.parentThreadId
+  }
+  const spawn = threadSpawnSource(thread)
+  const fromSpawn = spawn?.parent_thread_id ?? spawn?.parentThreadId
+  return typeof fromSpawn === 'string' && fromSpawn.trim() !== '' ? fromSpawn : null
+}
+
+function subagentTitle(thread: Thread): string | null {
+  const spawn = threadSpawnSource(thread)
+  const candidates: Array<string | null> = [
+    normalizeSubagentTitle(thread.name),
+    normalizeSubagentTitle(thread.title),
+    normalizeSubagentTitle(thread.agentNickname),
+    normalizeSubagentTitle(thread.agentRole),
+    normalizeSubagentTitle(spawn?.agent_nickname ?? spawn?.agentNickname),
+    normalizeSubagentTitle(spawn?.agent_role ?? spawn?.agentRole),
+    subagentPathTitle(spawn?.agent_path ?? spawn?.agentPath),
+    normalizeSubagentTitle(thread.preview),
+  ]
+  for (const candidate of candidates) {
+    if (candidate) return candidate
+  }
+  const subAgent = subAgentSource(thread)
+  if (typeof subAgent === 'string') return normalizeSubagentTitle(subAgent)
+  if (subAgent && typeof subAgent === 'object') return normalizeSubagentTitle(subAgent.other)
+  return null
+}
+
+function firstUserItemText(content: readonly UserInput[]): string | null {
+  const text = content
+    .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+    .join(' ')
+    .trim()
+  return text === '' ? null : text
 }
 
 function listedTitle(thread: Thread): string | null {

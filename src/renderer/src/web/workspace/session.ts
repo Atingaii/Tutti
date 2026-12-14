@@ -50,6 +50,13 @@ export class WorkspaceSession {
     private readonly client: Hello['client'],
   ) {}
 
+  private polling?: Promise<WorkspaceSnapshot>
+  poll(): Promise<WorkspaceSnapshot> {
+    return (this.polling ??= this.snapshot().finally(() => {
+      this.polling = undefined
+    }))
+  }
+
   async snapshot(): Promise<WorkspaceSnapshot> {
     const snapshot = await readWorkspace()
     if (

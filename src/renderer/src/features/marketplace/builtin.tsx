@@ -200,6 +200,7 @@ export function BuiltinServerPage({ back }: { tab: MarketplaceTab; back: () => v
     }
   }, [server?.tools, filterConfig])
 
+  // 统计总体启用工具数、上下文体积、Claude 首屏预加载与核心网关直出体积及关联内置技能生效数。
   const summary = useMemo(() => {
     let totalTools = 0
     let onTools = 0

@@ -134,12 +134,12 @@ function Destination({ direction, label }: { direction: Direction; label: string
 }
 
 function DestinationName({ direction, place }: { direction: Direction; place: HistoryPlace }) {
-  const { t } = useTranslation('shell')
+  useTranslation('shell')
   const title = usePlaceTitle(place)
   return (
     <span className="min-w-0 truncate">
       <Trans
-        t={t}
+        ns="shell"
         i18nKey={direction === 'back' ? 'topBar.backTo' : 'topBar.forwardTo'}
         components={{ title: <b className="font-semibold">{title}</b> }}
       />

@@ -1,0 +1,48 @@
+name: Tutti Web
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Web version
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  workspace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      TUTTI_DAEMON_BUILD_VERSION: ${{ inputs.version }}
+      NODE_OPTIONS: --max-old-space-size=10240
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: '[[ "$TUTTI_DAEMON_BUILD_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify account and marketplace boundaries
+        run: node --test --test-concurrency=1 tools/workspace/account-service.test.mjs
+      - name: Check the Web client
+        run: pnpm typecheck:web
+      - name: Build the Web workspace
+        run: |
+          pnpm exec vite build -c vite.viewers.config.mts
+          pnpm exec vite build -c vite.web.config.mts --mode workspace
+          head -c 1024 out/web-workspace/index.html | grep -iq 'charset="utf-8"'
+          node tools/workspace/precompress.mjs out/web-workspace
+          tar -cf out/Tutti-web.tar -C out web-workspace
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Tutti-web
+          path: out/Tutti-web.tar
+          compression-level: 0
+          retention-days: 3

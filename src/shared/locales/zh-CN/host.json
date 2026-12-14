@@ -177,6 +177,12 @@
         "noChange": "找不到这次对 MCP 服务器的更改",
         "noUndo": "这次更改不能撤销"
       },
+      "extensionChange": {
+        "gone": "这张扩展卡片已不再等待回答",
+        "answered": "这张扩展卡片已经回答过了",
+        "noChange": "找不到这次对扩展的更改",
+        "noUndo": "这次更改不能撤销"
+      },
       "bot": {
         "gone": "这张 Bot 确认卡片已不再等待回答",
         "answered": "这张 Bot 确认卡片已经回答过了"
@@ -234,7 +240,7 @@
     },
     "outOfCredit": {
       "title": "{{model}} 余额不足",
-      "titleNoModel": "{{agent}} 的模型服务商余额不足"
+      "titleNoModel": "{{agent}} 的模型 API 余额不足"
     },
     "contextOverflow": {
       "title": "上下文窗口已满",
@@ -245,6 +251,21 @@
       "compacting": "上下文窗口已达到上限，正在压缩上下文后继续…"
     },
     "turnFailed": "本轮对话失败",
+    "protocolConversionFailed": "协议转换失败",
+    "protocolBridgeDownloadFailed": "协议转换组件下载失败",
+    "protocolBridgeUpstreamFailed": "模型服务商返回错误",
+    "protocolBridgeReason": {
+      "network": "无法连接下载服务器。请检查网络或代理后重试。",
+      "integrity": "下载的文件与签名校验值不一致，未安装。",
+      "untrusted": "下载内容的签名校验未通过，未安装。",
+      "not_found": "此版本的 Kettu 没有适用于这台电脑的协议转换组件。",
+      "invalid": "协议转换组件不支持这台电脑。",
+      "io": "无法保存协议转换组件。请检查磁盘空间后重试。",
+      "unknown": "下载时出错，请稍后重试。"
+    },
+    "protocolConversionDetailWithStatus": "HTTP {{status}} · {{detail}}",
+    "protocolConversionFallback": "无法为此 API 转换当前请求或响应。",
+    "protocolBridgeUpstreamFallback": "模型服务商拒绝了该请求。",
     "limitAutoSwitched": {
       "title": "已自动切换至 {{to}} 继续",
       "description": "{{from}} 触发{{limit}}限额，已自动切换至同模型可用账号 {{to}}（{{model}}）接力。",
@@ -258,8 +279,8 @@
     "notArchivedByAgent": {
       "title": "{{agent}} 没有归档此会话",
       "description": "它要求这一轮结束后归档，但这一轮留下了仍在运行的工作：{{work}}。",
-      "inViewDescription": "它要求这一轮结束后归档，但你正在查看此会话，已为你保留在侧栏。",
-      "disabledDescription": "它要求这一轮结束后归档，但你已关闭「自动归档已完成会话」，已为你保留在侧栏。"
+      "disabledDescription": "它要求这一轮结束后归档，但你已关闭「允许智能体归档会话」，已为你保留在侧栏。",
+      "inViewDescription": "它要求这一轮结束后归档，但你正在查看此会话，已为你保留在侧栏。"
     },
     "scheduledJobs_other": "{{count}} 个定时唤醒",
     "backgroundWork": "后台任务",
@@ -345,6 +366,10 @@
       "agentSignIn": "{{agent}} 需要先登录后才能继续此会话。",
       "heldOutside": "此会话正在外部终端中打开，请在外部退出后再手动继续。",
       "failed": "自动恢复失败：{{reason}}"
+    },
+    "continueColdCachePaused": {
+      "title": "已暂停自动继续（提示词缓存已过期）",
+      "description": "等待限额重置期间，当前会话的提示词缓存已过期且上下文较大（约 {{tokens}} tokens）。为避免冷缓存全量重写消耗大量额度，已暂停自动继续。你可以选择手动继续、压缩上下文或开启新会话。"
     }
   },
   "attention": {
@@ -398,6 +423,8 @@
     "mcpAdd": "想添加 MCP 服务器「{{name}}」",
     "mcpOn": "想开启 MCP 服务器「{{name}}」",
     "mcpOff": "想关闭 MCP 服务器「{{name}}」",
+    "extensionInstall": "想安装扩展「{{name}}」",
+    "extensionSwitch": "想调整扩展「{{name}}」",
     "botCreate": "想新建 Bot「{{name}}」",
     "botUpdate": "想修改 Bot「{{name}}」",
     "botDelete": "想删除 Bot「{{name}}」",
@@ -523,17 +550,7 @@
     "busyTask": "{{agent}} 正在安装或更新",
     "alreadyInstalled": "{{agent}} 已安装",
     "updateFailed": "无法更新 {{agent}}。{{message}}",
-    "sdkUpdateFailed": "无法更新 {{agent}} 的 SDK（{{package}}）。{{message}}",
-    "sdkUpdateFailedFallback": "无法更新 {{agent}} 的 SDK（{{package}}），将继续使用 {{fallback}}。{{message}}",
-    "cliUpdatedSdkFailed": "{{agent}} CLI 已更新至 {{cliVersion}}，但无法更新其 SDK（{{package}}）。{{message}}",
-    "cliUpdatedSdkFailedFallback": "{{agent}} CLI 已更新至 {{cliVersion}}，但无法更新其 SDK（{{package}}），将继续使用 SDK {{fallback}}。{{message}}",
-    "sdkVerifyRolledBack": "{{package}} {{version}} 校验失败（{{reason}}），已安全回滚至 {{fallback}}。",
-    "sdkVerifyFailed": "{{package}} {{version}} 校验失败（{{reason}}）。",
     "update": {
-      "notApplied": "目标版本为 {{target}}，但 {{path}} 检测到的版本为 {{version}}。请检查安装日志和选中的可执行文件。",
-      "notAppliedHint": "目标版本为 {{target}}，但 {{path}} 检测到的版本为 {{version}}。请检查 PATH 中是否有更靠前的 {{command}} 或覆盖项（{{source}}）。",
-      "cliFailed": "无法更新 {{agent}} CLI。{{message}}",
-      "cliRestored": "无法更新 {{agent}} CLI，已恢复先前的可执行文件。{{message}}",
       "none": "{{agent}} 没有可安装的更新",
       "noNpm": "检查更新需要 npm，但在 PATH 中找不到 npm。",
       "checkFailed": "无法检查更新。{{reason}}",
@@ -543,7 +560,11 @@
       "registryOffline": "无法连接 ACP Registry。",
       "registryTimeout": "ACP Registry 没有在 {{seconds}} 秒内响应。",
       "registryUnreadable": "无法读取 ACP Registry 的列表。",
-      "stopped": "检查已停止。"
+      "stopped": "检查已停止。",
+      "notApplied": "目标版本为 {{target}}，但 {{path}} 检测到的版本为 {{version}}。请检查安装日志和选中的可执行文件。",
+      "notAppliedHint": "目标版本为 {{target}}，但 {{path}} 检测到的版本为 {{version}}。请检查 PATH 中是否有更靠前的 {{command}} 或覆盖项（{{source}}）。",
+      "cliFailed": "无法更新 {{agent}} CLI。{{message}}",
+      "cliRestored": "无法更新 {{agent}} CLI，已恢复先前的可执行文件。{{message}}"
     },
     "binaryInstall": {
       "noMethod": "找不到安装 {{agent}} 的方式：PATH 中没有 Homebrew、curl 和 bash，也没有 npm。",
@@ -617,6 +638,12 @@
     },
     "sessionFolderMissing": "会话的文件夹 {{folder}} 不存在",
     "noSessionFlag": "这个智能体没有用来启动会话的参数",
+    "sdkUpdateFailed": "无法更新 {{agent}} 的 SDK（{{package}}）。{{message}}",
+    "sdkUpdateFailedFallback": "无法更新 {{agent}} 的 SDK（{{package}}），将继续使用 {{fallback}}。{{message}}",
+    "cliUpdatedSdkFailed": "{{agent}} CLI 已更新至 {{cliVersion}}，但无法更新其 SDK（{{package}}）。{{message}}",
+    "cliUpdatedSdkFailedFallback": "{{agent}} CLI 已更新至 {{cliVersion}}，但无法更新其 SDK（{{package}}），将继续使用 SDK {{fallback}}。{{message}}",
+    "sdkVerifyRolledBack": "{{package}} {{version}} 校验失败（{{reason}}），已安全回滚至 {{fallback}}。",
+    "sdkVerifyFailed": "{{package}} {{version}} 校验失败（{{reason}}）。",
     "health": {
       "cli": {
         "ok": "{{command}} {{version}}",
@@ -1180,7 +1207,7 @@
     "account": {
       "none": "未登录",
       "apiKey": "OpenAI API key",
-      "gateway": "自定义模型服务商"
+      "gateway": "自定义模型 API"
     },
     "approval": {
       "allowOnce": "允许一次",
@@ -1403,7 +1430,7 @@
     "account": {
       "account": "DeepSeek 账号",
       "apiKey": "DeepSeek API key",
-      "gateway": "自定义模型服务商"
+      "gateway": "自定义模型 API"
     },
     "balanceExpired": "DeepSeek 账号的登录已过期，在终端里重新登录后才能看到余额。",
     "mode": {
@@ -1474,7 +1501,8 @@
     "loginFailed": "ZCode 登录失败。",
     "loginCancelled": "ZCode 登录已取消。",
     "loginTimedOut": "ZCode 授权超时，请重试登录。",
-    "secureStorageUnavailable": "ZCode 无法访问系统凭据存储（CREDENTIAL_SECURE_STORAGE_UNAVAILABLE）。请先解锁系统钥匙串后重试，或配置 ZCODE_CREDENTIAL_SECRET_FILE，或在 Tutti 中新增隔离的 ZCode 实例。"
+    "secureStorageUnavailable": "ZCode 无法访问系统凭据存储（CREDENTIAL_SECURE_STORAGE_UNAVAILABLE）。请先解锁系统钥匙串后重试，或配置 ZCODE_CREDENTIAL_SECRET_FILE，或在 Tutti 中新增隔离的 ZCode 实例。",
+    "modelNotSelected": "ZCode 尚未选择默认模型。请重新登录 ZCode，或在 ZCode 中选择默认模型后重试。"
   },
   "opencode": {
     "option": {
@@ -1664,7 +1692,8 @@
       "missing": "找不到更新日志：无法定位 pi 的安装包。"
     },
     "permissions": {
-      "requiresExtension": "需要 Pi {{version}} 或更高版本，Tutti 才能强制执行工具权限。"
+      "requiresExtension": "需要 Pi {{version}} 或更高版本，Tutti 才能强制执行工具权限。",
+      "disabled": "Pi 的 Kettu 权限模式未开启。请在「设置 › 智能体 › Pi」中开启后再切换模式。"
     },
     "noAnswer": "pi 没有在 {{seconds}} 秒内响应 {{command}}",
     "refused": "pi 拒绝了这个请求"
@@ -2117,6 +2146,7 @@
     "link": "技能里有一个链接，Tutti 不会复制链接：{{path}}",
     "tooManyFiles": "技能的文件超过了 {{count}} 个",
     "tooLarge": "技能超过了 {{mb}} MB",
+    "tooLargeDetail": "技能大小为 {{size}}，超过了 {{mb}} MB 上限（最大文件：{{files}}）",
     "github": {
       "timeout": "GitHub 在 {{seconds}} 秒内没有响应",
       "unreachable": "连不上 GitHub：{{reason}}",

@@ -313,7 +313,7 @@ export function PromptStashDock() {
             )
           ) : (
             <Trans
-              t={t}
+              ns="composer"
               i18nKey={count > 0 ? 'stash.earTooltipCount' : 'stash.earTooltip'}
               values={{ count, shortcut: toggleShortcut }}
               components={{ shortcut: <span className="opacity-60" /> }}
@@ -367,7 +367,7 @@ export function PromptStashDock() {
                     t('stash.stashAction')
                   ) : (
                     <Trans
-                      t={t}
+                      ns="composer"
                       i18nKey="stash.stashTooltip"
                       values={{ shortcut: stashShortcut }}
                       components={{ shortcut: <span className="opacity-60" /> }}
@@ -415,7 +415,7 @@ export function PromptStashDock() {
                   t('stash.closeDrawer')
                 ) : (
                   <Trans
-                    t={t}
+                    ns="composer"
                     i18nKey="stash.closeDrawerTooltip"
                     values={{ shortcut: toggleShortcut }}
                     components={{ shortcut: <span className="opacity-60" /> }}

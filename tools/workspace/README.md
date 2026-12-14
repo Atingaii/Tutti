@@ -84,9 +84,9 @@ In the HTTPS server block, revalidate the public HTML on each visit. Only the ha
 are immutable. Keep account responses and installation files out of browser caches.
 
 ```nginx
-location ~ ^/(login|register|forgot-password)/$ { return 302 /$1; }
+location ~ ^/(login|register|forgot-password|admin|market)/$ { return 302 /$1; }
 
-location ~ ^/(?:login|register|forgot-password|pair/?|pair\.html|index\.html)?$ {
+location ~ ^/(?:login|register|forgot-password|admin|market|pair/?|pair\.html|index\.html)?$ {
     charset utf-8;
     add_header Cache-Control "no-cache" always;
     add_header Content-Security-Policy "frame-ancestors 'none'" always;
@@ -324,7 +324,7 @@ and recheck the version there.
 
 ## Verify a new account by email
 
-Ship `account-service.mjs` and `registration.mjs` together. Existing accounts still sign in with
+Ship `account-service.mjs`, `management.mjs` and `registration.mjs` together. Existing accounts still sign in with
 their password. If registration has no mail configuration, new accounts stay disabled. Never
 expose the registration database, challenge responses, mail queue or service environment in the
 web root or logs.
@@ -411,3 +411,26 @@ node tools/workspace/desktop-feed.mjs "$version" release feed
 Upload the release files to GitHub. Publish `feed/download/v<version>` before atomically replacing
 `workspace/desktop/latest` with `feed/latest`. Keep previous versions available while clients update,
 then follow the [cleanup checks](#after-deployment).
+
+## Administration and marketplace
+
+Deploy the three service modules together, including `management.mjs`. After the
+service has migrated the database, run `node tools/workspace/bootstrap-admin.mjs`
+as its system user with `TUTTI_WORKSPACE_STORE` set and the verified email on stdin.
+This only creates the first administrator. Further grants and revocations use
+`/admin`. An administrator can review registration, invitations, computers, client
+versions, access changes and submissions, without access to the contents of a
+computer. Disabling an account retires its sessions and device grants. Enabling
+it again does not reissue those grants.
+
+Revoking access leaves the identity reserved. Unbinding retires its keys permanently.
+Use a separate Linux user with a fresh data directory to transfer a computer to a
+different person. Never give another account a copy of an existing user's agent data.
+
+At `/market`, authenticated members can submit public GitHub repositories. An
+administrator reviews each version before publishing. The separate upstream
+catalog uses only public, official metadata fetched without user credentials.
+The connected workspace uses the selected computer's installation and consent flows.
+
+For a client release, prepend the output of `node tools/workspace/downloads.mjs vX.Y.Z`
+to the release notes after all referenced artifacts are verified.

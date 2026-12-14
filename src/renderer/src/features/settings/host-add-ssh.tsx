@@ -607,7 +607,7 @@ function SshFailure({
   } else if (reason.startsWith('ssh_')) {
     text = (
       <Trans
-        t={t}
+        ns="settings"
         i18nKey={`hosts.add.ssh.errors.${reason.slice(4) as SshErrorKey}`}
         values={{ target, command }}
         components={{ code: <code className="k-code" /> }}

@@ -19,6 +19,7 @@ import { workspaceCatalog } from './tools/build/workspace-catalog'
 import { tuttiCatalog, tuttiText } from './src/shared/workspace-brand'
 import { integrity } from './tools/build/integrity'
 import { pdfjsData } from './tools/build/pdfjs-data'
+import { themeIcons } from './tools/build/theme-icons'
 import { agentMarkNotice, standaloneThirdPartyNotices } from './tools/build/third-party-notices'
 import { artifactFileType } from './src/shared/artifact-files'
 import {
@@ -247,6 +248,7 @@ export default defineConfig(({ mode }) => {
         },
       },
       devSourceLinks(),
+      themeIcons(source('.')),
       react(),
       tailwindcss(),
       cn({ full: true, out: 'src/lib/cn-tables.ts', cwd: source('src/renderer') }),

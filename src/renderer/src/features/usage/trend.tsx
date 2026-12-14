@@ -461,7 +461,7 @@ export function TrendCard({
           {busiest && (
             <span>
               <Trans
-                t={t}
+                ns="usage"
                 i18nKey="trend.busiest"
                 values={{
                   when:
@@ -476,7 +476,7 @@ export function TrendCard({
           )}
           <span>
             <Trans
-              t={t}
+              ns="usage"
               i18nKey={`trend.active.${unit}`}
               values={{ active, count: past.length }}
               components={{ b: <b /> }}
@@ -485,7 +485,7 @@ export function TrendCard({
           {perPeriod !== null && (
             <span>
               <Trans
-                t={t}
+                ns="usage"
                 i18nKey={`trend.per.${unit}`}
                 values={{ value: format(perPeriod) }}
                 components={{ b: <b /> }}
@@ -495,7 +495,7 @@ export function TrendCard({
           {above !== null && (
             <span>
               <Trans
-                t={t}
+                ns="usage"
                 i18nKey="trend.above"
                 values={{ count: above }}
                 components={{ b: <b /> }}

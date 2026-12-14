@@ -23,7 +23,7 @@ import {
   useArchivedStatsStore,
 } from '@renderer/stores/archived-sessions'
 import { findProjectForSession, useProjectsStore } from '@renderer/stores/projects'
-import { sessionArchived, useSessionsStore } from '@renderer/stores/sessions'
+import { projectGroupSummaries, sessionArchived, useSessionsStore } from '@renderer/stores/sessions'
 import { useHostLabel } from './host-label'
 import { workAtStake, type WorkItem } from './running-work'
 import { RunningWorkList } from './running-work-list'
@@ -52,7 +52,7 @@ export function ArchiveProjectDialog({
   }, [open, hostId])
   const [activeSessions, running, sessionIdsKey] = useSessionsStore(
     useShallow((s) => {
-      const own = Object.values(s.byId).filter(
+      const own = projectGroupSummaries(s.byId, project, hostId, projects).filter(
         (x) =>
           !x.scratch &&
           x.origin !== 'subagent' &&

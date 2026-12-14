@@ -1,18 +1,28 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { IconSvgElement } from '@hugeicons/react'
-import { Cancel01Icon, MoreHorizontalIcon, SidebarRightIcon } from '@hugeicons/core-free-icons'
+import {
+  ArrowDown01Icon,
+  Cancel01Icon,
+  MoreHorizontalIcon,
+  SidebarRightIcon,
+} from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import type { SessionSummary } from '@shared/agent-host'
+import { countSwarmActivity } from '@shared/swarm'
 import type { SessionView } from '@shared/thread'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from '@renderer/components/ui/dropdown-menu'
+import { GlideHighlight } from '@renderer/components/glide-highlight'
+import { useGlideRows } from '@renderer/components/glide-rows'
+import type { SessionWorkspaceModel } from '@renderer/features/session/session-header-hooks'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { summaryParts } from '@renderer/features/board/board-model'
 import { useBoardActivity, useBoardNews } from '@renderer/features/board/use-board-activity'
 import { useSwarmContext } from '@renderer/features/swarm/use-swarm'
+import { useSwarmApprovals } from '@renderer/features/swarm/use-swarm-approvals'
 import { usePane } from '@renderer/features/split/pane-context'
 import {
   DeleteSessionDialog,
@@ -54,10 +64,9 @@ import { PaneIcon } from './panel-button'
 import { NoDrag } from './top-bar'
 import {
   computeTopBarToolSlots,
-  measureTopBarOuterMetrics,
-  observeTopBarOuterContainer,
+  subscribeTopBarOuterMetrics,
+  type TopBarOuterMetrics,
 } from './top-bar-layout'
-import { createShellResizeDeferrer } from './shell-resize'
 
 function useShownVisiblePane(panel: string, projectPath: string | null): SidePane | undefined {
   const sessionId = panelSession(panel)
@@ -125,8 +134,10 @@ export function HeaderTools({
   })
   const buttons = tools.slice(0, slots)
   const hidden = tools.filter((tool) => !buttons.includes(tool))
+  useGlideRows(ref, '.kp-tool')
   return (
-    <NoDrag ref={ref} className="kp-bar-tools">
+    <NoDrag ref={ref} className="kp-bar-tools ks-glide-zone">
+      <GlideHighlight className="rounded-lg bg-hover" />
       {summary && onRename && onNewSubSession && (
         <SessionMoreMenu
           summary={summary}
@@ -163,40 +174,27 @@ interface Tool {
 /** 计算顶栏在保证标题可读的前提下最多可容纳的快捷按钮数量（基于不受 `compactBar` 内边距影响的外层容器宽度）。 */
 function useToolSlots(ref: RefObject<HTMLElement | null>, fixedSlots: number): number {
   const [slots, setSlots] = useState(Number.POSITIVE_INFINITY)
+  const metricsRef = useRef<TopBarOuterMetrics | null>(null)
+  const fixedSlotsRef = useRef(fixedSlots)
+
+  useLayoutEffect(() => {
+    fixedSlotsRef.current = fixedSlots
+    const metrics = metricsRef.current
+    if (!metrics || metrics.outerWidth <= 0) return
+    const next = computeTopBarToolSlots(metrics, fixedSlots)
+    setSlots((prev) => (prev === next ? prev : next))
+  }, [fixedSlots])
+
   useLayoutEffect(() => {
     const bar = ref.current?.closest('header')
     if (!bar) return
-    let observer: ResizeObserver | null = null
-    let observedCorner: HTMLElement | null = null
-    const syncCornerObserver = () => {
-      if (!observer) return
-      const nextCorner = bar.querySelector<HTMLElement>('[data-corner-space]')
-      if (nextCorner === observedCorner) return
-      if (observedCorner) observer.unobserve(observedCorner)
-      if (nextCorner) observer.observe(nextCorner)
-      observedCorner = nextCorner
-    }
-    const measure = () => {
-      syncCornerObserver()
-      const metrics = measureTopBarOuterMetrics(bar)
+    return subscribeTopBarOuterMetrics(bar, (metrics) => {
+      metricsRef.current = metrics
       if (metrics.outerWidth <= 0) return
-      const next = computeTopBarToolSlots(metrics, fixedSlots)
+      const next = computeTopBarToolSlots(metrics, fixedSlotsRef.current)
       setSlots((prev) => (prev === next ? prev : next))
-    }
-    const resizeDefer = createShellResizeDeferrer(bar, measure)
-    if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => {
-        if (resizeDefer.defer()) return
-        measure()
-      })
-      observeTopBarOuterContainer(observer, bar)
-    }
-    measure()
-    return () => {
-      resizeDefer.dispose()
-      observer?.disconnect()
-    }
-  }, [ref, fixedSlots])
+    })
+  }, [ref])
   return slots
 }
 
@@ -226,6 +224,10 @@ function useBarTools({
   const activity = useBoardActivity(sessionId ?? '')
   const boardNews = useBoardNews(sessionId)
   const swarm = useSwarmContext(sessionId)
+  const { approvals: swarmApprovals } = useSwarmApprovals(
+    swarm.coordinatorSessionId,
+    swarm.snapshot,
+  )
   // 选中标签并打开面板；非焦点分屏点击时先聚焦该分屏。
   const select = (id: Tool['id']) => () => {
     if (context && !context.focused) focusPane(context.paneId)
@@ -242,10 +244,11 @@ function useBarTools({
   const swarmShortcut = useFormattedShortcut('toggleSwarm')
   const tools: Tool[] = []
   if (swarm.hasSwarm && sessionId) {
-    const activeCount = swarm.snapshot
-      ? swarm.snapshot.members.filter((member) => member.state === 'working').length
-      : (swarm.badge?.activeCount ?? 0)
-    const waitingApproval = swarm.badge?.waitingApprovalCount ?? 0
+    const { workingCount: activeCount, needsYouCount: waitingApproval } = countSwarmActivity(
+      swarm.snapshot,
+      swarmApprovals,
+      swarm.badge,
+    )
     const swarmDot: Tool['dot'] =
       waitingApproval > 0 ? 'needs' : activeCount > 0 && shownPane !== 'swarm' ? 'news' : undefined
     tools.push({
@@ -415,12 +418,17 @@ export function SessionMoreMenu({
   onRename,
   onNewSubSession,
   menu,
+  trigger = 'tool',
+  scripts,
 }: {
   summary: SessionSummary
   session: SessionView | undefined
   onRename: () => void
   onNewSubSession: () => void
   menu?: { finalFocus: () => boolean; onOpenChangeComplete: (open: boolean) => void }
+  /** A pane button, or the chevron right after the session's title. */
+  trigger?: 'tool' | 'title'
+  scripts?: { model: SessionWorkspaceModel; onManage: () => void }
 }) {
   const { t } = useTranslation('sidebar')
   const [deleting, setDeleting] = useState(false)
@@ -431,11 +439,21 @@ export function SessionMoreMenu({
           <TooltipTrigger
             render={
               <DropdownMenuTrigger
-                render={<button type="button" aria-label={t('row.more')} className="kp-tool" />}
+                render={
+                  <button
+                    type="button"
+                    aria-label={t('row.more')}
+                    className={trigger === 'title' ? 'ks-title-more' : 'kp-tool'}
+                  />
+                }
               />
             }
           >
-            <PaneIcon icon={MoreHorizontalIcon} size={16} />
+            {trigger === 'title' ? (
+              <PaneIcon icon={ArrowDown01Icon} size={12} />
+            ) : (
+              <PaneIcon icon={MoreHorizontalIcon} size={16} />
+            )}
           </TooltipTrigger>
           <TooltipContent>{t('row.more')}</TooltipContent>
         </Tooltip>
@@ -452,6 +470,7 @@ export function SessionMoreMenu({
             onRename={onRename}
             onNewSubSession={onNewSubSession}
             onDelete={() => setDeleting(true)}
+            scripts={scripts}
           />
         </DropdownMenuContent>
       </DropdownMenu>

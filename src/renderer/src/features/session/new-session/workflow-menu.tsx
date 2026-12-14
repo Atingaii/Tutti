@@ -189,7 +189,7 @@ export function TaskWorktreeTag({ base }: { base: string | null }) {
         <span className="tutti-tray-link__text">
           {base ? (
             <Trans
-              t={t}
+              ns="session"
               i18nKey="worktree.newTrigger"
               values={{ branch: base }}
               components={{ name: <span className="font-mono" /> }}
@@ -206,14 +206,14 @@ export function TaskWorktreeTag({ base }: { base: string | null }) {
 
 /** Under the composer, where the worktree's note is: where a task in a Git project works. */
 export function TaskWorktreeNote({ base }: { base: string | null }) {
-  const { t } = useTranslation('session')
+  useTranslation('session')
   if (!base) return <p aria-hidden className={NOTE} />
   return (
     <p className={NOTE}>
       <Glyph icon={WORKTREE_ICON} size={12} className="shrink-0 text-icon" />
       <span className="min-w-0 truncate">
         <Trans
-          t={t}
+          ns="session"
           i18nKey="newSession.workflow.worktreeNote"
           components={{ base: <b className="font-medium" /> }}
           values={{ base }}

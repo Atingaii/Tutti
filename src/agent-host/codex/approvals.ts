@@ -15,7 +15,7 @@ import type { OptionAnswer, PermissionAnswer, PermissionRequest } from '../conne
 import { formFields, isWebUrl } from '../elicitation'
 import { t } from '../i18n'
 import { answerWords } from '../question-answers'
-import type { MapperContext, MapperOutput } from '../session-updates'
+import { findActiveToolEntryId, type MapperContext, type MapperOutput } from '../session-updates'
 import { replyText, type AsyncQuestionItem, type QuestionReply } from './async-questions'
 import { commandFacts, type ThreadMapper } from './mapper'
 import type {
@@ -199,7 +199,7 @@ export function commandApproval(
       : []),
     ...permissionsText(params.additionalPermissions),
   ]
-  const started = ctx.thread.byId[`t:${params.itemId}`]?.kind === 'tool'
+  const started = findActiveToolEntryId(ctx, params.itemId) !== null
   const entryId = mapper.tool(ctx, out, params.itemId, {
     ...(started
       ? {}
@@ -238,7 +238,7 @@ export function fileChangeApproval(
   ctx: MapperContext,
 ): Approval {
   const out = output()
-  const started = ctx.thread.byId[`t:${params.itemId}`]?.kind === 'tool'
+  const started = findActiveToolEntryId(ctx, params.itemId) !== null
   const entryId = mapper.tool(ctx, out, params.itemId, {
     ...(started ? {} : { title: t('codex.tool.editFiles'), toolKind: 'edit', status: 'pending' }),
     ...(params.reason ? { description: params.reason } : {}),
@@ -498,11 +498,21 @@ export function isMcpToolCallApproval(params: McpServerElicitationRequestParams)
  * An MCP server's request: a form to fill in, a page to open, or a message to confirm. Null for a
  * form Tutti cannot show, and for a page that is not a web page, which are declined unasked.
  */
+export interface ElicitationApprovalOptions {
+  /**
+   * Whether Codex can persist an `allow_always` approval for this server (requires the server to be
+   * configured in `config.toml` or an enabled plugin; dynamically thread-injected MCP servers such
+   * as `kettu` only support session-scoped persistence).
+   */
+  allowAlways?: boolean
+}
+
 export function elicitationApproval(
   params: McpServerElicitationRequestParams,
   requestId: RequestId,
   mapper: ThreadMapper,
   ctx: MapperContext,
+  approvalOptions?: ElicitationApprovalOptions,
 ): Approval | null {
   const server = params.serverName
   const toolCallId = `elicitation:${String(requestId)}`
@@ -581,7 +591,8 @@ export function elicitationApproval(
         ? meta[TOOL_TITLE_KEY].trim()
         : null
   const allowSession = supportsPersistMode(meta, PERSIST_SESSION)
-  const allowAlways = supportsPersistMode(meta, PERSIST_ALWAYS)
+  const allowAlways =
+    (approvalOptions?.allowAlways ?? true) && supportsPersistMode(meta, PERSIST_ALWAYS)
   const out = output()
   const entryId = mapper.tool(ctx, out, toolCallId, {
     title:

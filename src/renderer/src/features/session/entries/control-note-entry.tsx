@@ -40,21 +40,21 @@ export const ControlNoteEntry = memo(function ControlNoteEntry({ sessionId, entr
       <MarkerContent>
         {entry.event === 'used' ? (
           <Trans
-            t={t}
+            ns="control"
             i18nKey={USED_NOTE[entry.surface]}
             values={{ name: entry.name, agent: agent ?? t('agent') }}
             components={{ b }}
           />
         ) : entry.event === 'paused' ? (
           <Trans
-            t={t}
+            ns="control"
             i18nKey="note.paused.computer"
             values={{ app: entry.app, agent: agent ?? t('agent') }}
             components={{ b }}
           />
         ) : (
           <Trans
-            t={t}
+            ns="control"
             i18nKey={`note.handedBack.${entry.surface}`}
             values={{ duration: duration(entry.durationMs) }}
             components={{ b }}

@@ -234,6 +234,11 @@ export interface SessionSetup {
    * Code's `init.models`); `null` marks a model known to offer no effort levels.
    */
   modelLevels?: Record<string, ConfigOption | null>
+  /**
+   * Per-model speed tier options (`fast-mode` / `service-tier`) reported up front for every
+   * listed model (e.g. Codex's `model/list`); `null` marks a model known to offer no speed tiers.
+   */
+  modelSpeeds?: Record<string, ConfigOption | null>
 }
 
 /** A session the agent opened, with its own id for it. */
@@ -837,6 +842,11 @@ export interface AgentConnection {
     optionId: string,
     value: string | boolean,
   ): Promise<ConfigOption[]>
+  /**
+   * Returns true when an Antigravity (`agy acp`) session subprocess has been observed with an
+   * empty model table or model lookup failure and should be evicted before the next retry.
+   */
+  isAgySessionPoisoned?(sessionId: string): boolean
   /** Pauses or resumes agent-side post-turn prompt suggestions when the session is out of view. */
   setPromptSuggestionsPaused?(sessionId: string, paused: boolean): Promise<void>
   /**

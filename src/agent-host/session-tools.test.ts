@@ -21,6 +21,7 @@ import {
   reportText,
   SESSION_TOOLS,
   SessionTools,
+  sessionRoleRestrictionNote,
   sessionToolsForRole,
   sliceReply,
   startLimit,
@@ -311,6 +312,129 @@ describe("send_message to a Bot's job", () => {
     expect(remoteFail.isError).toBe(true)
     expect(order).toEqual(['rearm:devbox:remote-own', 'rollback'])
   })
+
+  it('suppresses generic inter-session reports on send_message when BotManager already reports work completion (#5479)', async () => {
+    const send = vi.fn<SessionToolsDeps['send']>(async () => ({ delivered: 'sent' }))
+    const sendFromBot = vi.fn<NonNullable<SessionToolsDeps['sendFromBot']>>(async () => ({
+      delivered: 'sent',
+    }))
+    const sendRemoteFromTool = vi.fn(async () => ({ delivered: 'sent' as const }))
+    const rearmBotWork = vi.fn<NonNullable<SessionToolsDeps['rearmBotWork']>>(async () => ({
+      rollback: async () => {},
+    }))
+    const botReportsWorkTo = vi.fn<NonNullable<SessionToolsDeps['botReportsWorkTo']>>(
+      (hostId, sessionId, callerId) =>
+        callerId === 'bot-main' &&
+        ((hostId === null && (sessionId === 'job-priv' || sessionId === 'job-collab')) ||
+          (hostId === 'devbox' && sessionId === 'remote-own')),
+    )
+
+    const sessions: ToolSession[] = [
+      { ...session('bot-main', null), origin: 'bot_main', botId: 'bot-a' },
+      { ...session('bot-side', null), origin: 'bot_main', botId: 'bot-a' },
+      { ...session('job-priv', null), origin: 'bot_work', botId: 'bot-a' },
+      {
+        ...session('job-collab', null),
+        origin: 'bot_work',
+        botId: 'bot-a',
+        botVisibility: 'project',
+        projectPath: '/granted',
+      },
+    ]
+    const remoteHost: HostBridgeTarget = {
+      hostId: 'devbox',
+      name: 'DevBox',
+      platform: 'linux',
+      online: true,
+      self: false,
+      projects: [{ path: '/granted', name: 'granted' }],
+      agents: [],
+      load: { cpuPct: 10, memPct: 20, workingSessions: 0 },
+    }
+    const inspectRemoteSession = vi.fn(async (_hostId: string, sessionId: string) => ({
+      summary: {
+        id: sessionId,
+        title: sessionId,
+        agentId: 'codex' as const,
+        status: 'ready' as const,
+        attention: 'none' as const,
+        permissionCount: 0,
+        createdAt: 0,
+        updatedAt: 0,
+        parentId: null,
+        origin: 'bot_work' as ToolSessionOrigin,
+        routine: null,
+        bot: { botId: 'bot-a', role: 'work' as const, requestId: 'req-r1', homeHostId: null },
+        description: null,
+        missing: false,
+        projectPath: '/granted',
+        archivedAt: null,
+        worktree: null,
+      },
+      mode: null,
+      choices: { model: null, effort: null },
+    }))
+
+    const t = new SessionTools({
+      info: (sid: string) => sessions.find((item) => item.id === sid) ?? null,
+      name: (sid: string) => sid,
+      send,
+      sendFromBot,
+      rearmBotWork,
+      botReportsWorkTo,
+      starterRank: () => null,
+      botIdOfSession: (sid: string) => sessions.find((item) => item.id === sid)?.botId ?? null,
+      botUserSessionLevel: (_caller: string, target: { projectPath: string }) =>
+        target.projectPath === '/granted' ? 'commands' : null,
+      botSender: () => ({ name: 'Dev Bot' }),
+      dispatcher: {
+        resolveHost: async (ref: string) => (ref === 'devbox' ? remoteHost : null),
+        inspectRemoteSession,
+        isRemoteStartedBy: () => false,
+        sendRemoteFromTool,
+      } as unknown as SessionDispatcher,
+    } as unknown as SessionToolsDeps)
+
+    const botMain: Caller = { sessionId: 'bot-main', project: '/repo' }
+    const botSide: Caller = { sessionId: 'bot-side', project: '/repo' }
+
+    // 1. Local private bot_work owned by bot-main suppresses generic report.
+    await t.call(botMain, 'send_message', { id: 'job-priv', text: 'Continue privately' })
+    expect(send).toHaveBeenLastCalledWith(
+      'job-priv',
+      'Continue privately',
+      expect.objectContaining({ sessionId: 'bot-main', report: false }),
+      false,
+    )
+
+    // 2. Local collaborative project-visible bot_work owned by bot-main suppresses generic report.
+    await t.call(botMain, 'send_message', { id: 'job-collab', text: 'Continue collaboratively' })
+    expect(sendFromBot).toHaveBeenLastCalledWith(
+      'job-collab',
+      'Continue collaboratively',
+      expect.objectContaining({ sessionId: 'bot-main', report: false }),
+    )
+
+    // 3. Remote bot_work reported back to bot-main suppresses cross-host report.
+    await t.call(botMain, 'send_message', {
+      host: 'devbox',
+      id: 'remote-own',
+      text: 'Continue remotely',
+    })
+    expect(sendRemoteFromTool).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        originSessionId: 'bot-main',
+        targetSessionId: 'remote-own',
+        report: false,
+      }),
+    )
+
+    // 4. Another chat not targeted by BotManager still keeps generic reporting enabled.
+    await t.call(botSide, 'send_message', { id: 'job-priv', text: 'Side follow-up' })
+    const sideFrom = send.mock.calls.at(-1)?.[2]
+    expect(sideFrom?.sessionId).toBe('bot-side')
+    expect(sideFrom?.report).toBeUndefined()
+  })
 })
 
 function work(sessionId: string, running: Partial<RunningWork> = {}): RunningWork {
@@ -418,34 +542,6 @@ describe('archive_session', () => {
     expect(archiveNow).toHaveBeenCalledWith('started', 'Claude Code')
   })
 
-  it('refuses to auto-archive any session currently open in view (#4923)', async () => {
-    const sessions: ToolSession[] = [
-      { ...session('starter', null), status: 'running' },
-      { ...session('started', 'starter'), status: 'ready' },
-    ]
-    const archiveAfterTurn = vi.fn<SessionToolsDeps['archiveAfterTurn']>()
-    const archiveNow = vi.fn<SessionToolsDeps['archiveNow']>(async () => {})
-    const t = new SessionTools({
-      info: (id: string) => sessions.find((item) => item.id === id) ?? null,
-      agentName: () => 'Claude Code',
-      work: () => [],
-      archiveAfterTurn,
-      archiveNow,
-      isShowing: () => true,
-      autoArchiveSettings: () => ({ finishedSessions: true, finishedBotWork: true }),
-    } as unknown as SessionToolsDeps)
-
-    const selfBlocked = await t.call(caller, 'archive_session', {})
-    expect(selfBlocked.isError).toBe(true)
-    expect(text(selfBlocked)).toContain('open in view')
-    expect(archiveAfterTurn).not.toHaveBeenCalled()
-
-    const childBlocked = await t.call(caller, 'archive_session', { id: 'started' })
-    expect(childBlocked.isError).toBe(true)
-    expect(text(childBlocked)).toContain('open in view')
-    expect(archiveNow).not.toHaveBeenCalled()
-  })
-
   it('respects Settings > Conversation toggles for top-level user and bot_work auto-archiving (#4923)', async () => {
     const sessions: ToolSession[] = [
       { ...session('starter', null), status: 'running', origin: 'user' },
@@ -467,7 +563,6 @@ describe('archive_session', () => {
       work: () => [],
       archiveAfterTurn,
       archiveNow,
-      isShowing: () => false,
       autoArchiveSettings: () => ({ finishedSessions, finishedBotWork }),
     } as unknown as SessionToolsDeps)
 
@@ -493,7 +588,7 @@ describe('archive_session', () => {
     const stillBlocked = await t.call(caller, 'archive_session', {})
     expect(stillBlocked.isError).toBe(true)
 
-    // Turn on finishedSessions -> top-level user self-archive succeeds when not in view
+    // Turn on finishedSessions -> top-level user self-archive succeeds
     finishedSessions = true
     const selfAllowed = await t.call(caller, 'archive_session', {})
     expect(selfAllowed.isError).toBeUndefined()
@@ -543,6 +638,7 @@ function starting(
     starterRank?: ModeRank | null
     inheritanceScope?: StartedScope
     offersFullAccess?: boolean | Record<string, boolean>
+    piPermissionModes?: boolean
     mode?: ToolMode
     roles?: TuttiRole[]
     others?: { id: string; name: string }[]
@@ -621,6 +717,9 @@ function starting(
               ? (opts.offersFullAccess[agentId] ?? true)
               : opts.offersFullAccess!,
         }
+      : {}),
+    ...(opts.piPermissionModes !== undefined
+      ? { piPermissionModes: () => opts.piPermissionModes === true }
       : {}),
     carried: () => ({ ...(opts.carried ?? {}) }),
     agentOptions: () => cache,
@@ -1280,7 +1379,7 @@ describe('start_session mode', () => {
     )
   })
 
-  it('refuses explicit mode on unranked harnesses like OpenCode, Gemini, and Cursor while accepting ranked Pi modes', async () => {
+  it('refuses explicit mode on unranked harnesses and native Pi by default, while accepting ranked Pi modes when opted in', async () => {
     const { tools: t, start } = starting({
       agent: { id: 'codex', name: 'Codex' },
       others: [
@@ -1290,7 +1389,7 @@ describe('start_session mode', () => {
         { id: 'cursor', name: 'Cursor' },
       ],
     })
-    for (const agentId of ['opencode', 'gemini', 'cursor']) {
+    for (const agentId of ['opencode', 'pi', 'gemini', 'cursor']) {
       const out = await t.call(caller, 'start_session', {
         prompt: 'x',
         agent: agentId,
@@ -1301,13 +1400,23 @@ describe('start_session mode', () => {
     }
     expect(start).not.toHaveBeenCalled()
 
-    const piStarted = await t.call(caller, 'start_session', {
+    const listedDefault = await t.call(caller, 'list_agents', { agent: 'pi' })
+    expect(
+      (listedDefault.structuredContent as { agents: { modes: unknown[] }[] }).agents[0]!.modes,
+    ).toEqual([])
+
+    const optedIn = starting({
+      agent: { id: 'codex', name: 'Codex' },
+      others: [{ id: 'pi', name: 'Pi' }],
+      piPermissionModes: true,
+    })
+    const piStarted = await optedIn.tools.call(caller, 'start_session', {
       prompt: 'x',
       agent: 'pi',
       mode: 'accept-edits',
     })
     expect(piStarted.isError).toBeUndefined()
-    expect(start).toHaveBeenCalledWith(
+    expect(optedIn.start).toHaveBeenCalledWith(
       'starter',
       expect.objectContaining({ agentId: 'pi', mode: 'accept-edits' }),
     )
@@ -1334,6 +1443,100 @@ describe('list_agents models', () => {
     expect(readOptions).toHaveBeenCalledWith('codex')
     const agents = (out.structuredContent as { agents: { models: unknown[] }[] }).agents
     expect(agents[0]!.models).toHaveLength(2)
+  })
+
+  it('probes Cursor options during unfiltered list_agents when Cursor cache is empty', async () => {
+    const cursorOptions: AgentOptions = {
+      agentId: 'cursor',
+      config: [
+        {
+          id: 'model',
+          name: 'Model',
+          category: 'model',
+          type: 'select',
+          value: 'composer-2-fast',
+          choices: [
+            { value: 'auto', name: 'Auto' },
+            { value: 'composer-2-fast', name: 'Composer 2 Fast' },
+          ],
+        },
+      ],
+      levels: {},
+      remembered: {},
+      observedAt: 1,
+    }
+    let cached: AgentOptions | null = null
+    const readOptions = vi.fn(async (id: string) => {
+      if (id === 'cursor') cached = cursorOptions
+    })
+    const tools = new SessionTools({
+      agents: () => [
+        {
+          id: 'cursor',
+          name: 'Cursor',
+          harnessId: 'cursor',
+          harnessName: 'Cursor',
+          state: 'available',
+          signIn: 'signed-in',
+        } as AgentStatus,
+      ],
+      agentOptions: (id: string) => (id === 'cursor' ? cached : null),
+      readOptions,
+      offersFullAccess: () => true,
+      info: () => ({
+        sessionId: 'parent',
+        agentId: 'codex',
+        projectPath: '/repo',
+        worktree: null,
+        origin: 'user',
+        startedBy: null,
+      }),
+      starterRank: () => 4,
+      roles: async () => [],
+      start: async () => {
+        throw new Error('unused')
+      },
+      sessions: () => [],
+      get: async () => {
+        throw new Error('unused')
+      },
+      send: async () => {
+        throw new Error('unused')
+      },
+      stop: async () => {
+        throw new Error('unused')
+      },
+      archive: async () => {
+        throw new Error('unused')
+      },
+      unarchive: async () => {
+        throw new Error('unused')
+      },
+      history: async () => {
+        throw new Error('unused')
+      },
+    } as unknown as SessionToolsDeps)
+    const out = await tools.call(caller, 'list_agents', {})
+    expect(readOptions).toHaveBeenCalledWith('cursor')
+    const listed = (out.structuredContent as { agents: { id: string; models: unknown[] }[] }).agents
+    expect(listed[0]).toMatchObject({
+      id: 'cursor',
+      models: [
+        { id: 'auto', name: 'Auto' },
+        { id: 'composer-2-fast', name: 'Composer 2 Fast' },
+      ],
+    })
+  })
+
+  it('documents that start_session mode should be omitted in Full access and avoid intermediate modes', () => {
+    const startTool = SESSION_TOOLS.find((tool) => tool.name === 'start_session')
+    const modeDesc = (
+      startTool?.inputSchema.properties as Record<string, { description?: string }> | undefined
+    )?.mode?.description
+    expect(modeDesc).toContain('Omit to inherit')
+    expect(modeDesc).toContain('Full access')
+    expect(modeDesc).toContain('workspace-write')
+    expect(modeDesc).toContain('agent')
   })
 
   it('exposes effort levels for Claude aliases even when cached levels only recorded default', async () => {
@@ -4943,5 +5146,1397 @@ describe('unarchive_session (#4647)', () => {
       unarchived_count: unarchivedCap,
     })
     expect(unarchiveRemoteSession).not.toHaveBeenCalled()
+  })
+})
+
+describe('acpSessionId fallback resolution (#5232)', () => {
+  function setupLocal(options?: {
+    sessions?: ToolSession[]
+    listAll?: () => ToolSession[]
+    botIdOfSession?: SessionToolsDeps['botIdOfSession']
+    botUserSessionLevel?: SessionToolsDeps['botUserSessionLevel']
+    requestBotGrant?: SessionToolsDeps['requestBotGrant']
+  }) {
+    const sessions: ToolSession[] = options?.sessions ?? [
+      { ...session('starter', null), acpSessionId: 'acp-starter', title: 'Starter Chat' },
+      {
+        ...session('peer-1', null),
+        acpSessionId: 'acp-peer-1',
+        title: 'Peer Session',
+        agentId: 'antigravity',
+        status: 'ready',
+        projectPath: '/other-repo',
+        updatedAt: 200,
+      },
+      {
+        ...session('arch-1', null),
+        acpSessionId: 'acp-arch-1',
+        title: 'Archived Session',
+        status: 'closed',
+        archived: true,
+        updatedAt: 150,
+      },
+    ]
+    const lastReply = vi.fn<SessionToolsDeps['lastReply']>(async (id) => `reply:${id}`)
+    const history = vi.fn<SessionToolsDeps['history']>(async () => ({ turns: [], total: 0 }))
+    const send = vi.fn<SessionToolsDeps['send']>(async () => ({ delivered: 'sent' }))
+    const sendFromBot = vi.fn<NonNullable<SessionToolsDeps['sendFromBot']>>(async () => ({
+      delivered: 'sent',
+    }))
+    const stop = vi.fn<SessionToolsDeps['stop']>(async () => ({
+      stoppedTurn: true,
+      clearedQueue: 0,
+      stoppedSubagents: [],
+      stoppedSessions: [],
+      stoppedTasks: [],
+      alreadyIdle: false,
+    }))
+    const rename = vi.fn<SessionToolsDeps['rename']>((id, title) => {
+      const target = sessions.find((item) => item.id === id)
+      if (target) target.title = title
+    })
+    const archiveNow = vi.fn<SessionToolsDeps['archiveNow']>(async () => {})
+    const archiveAfterTurn = vi.fn<SessionToolsDeps['archiveAfterTurn']>()
+    const unarchive = vi.fn<SessionToolsDeps['unarchive']>(async (id) => {
+      const target = sessions.find((item) => item.id === id)
+      if (target) target.archived = false
+    })
+    const markRead = vi.fn<SessionToolsDeps['markRead']>(() => ({
+      cleared: true,
+      attention: 'none',
+      when: 'now',
+    }))
+
+    const deps = {
+      info: (id: string) =>
+        sessions.find((item) => item.id === id && item.origin !== 'subagent') ?? null,
+      list: (projectPath: string) =>
+        sessions.filter((item) => item.projectPath === projectPath && item.origin !== 'subagent'),
+      listAll: options?.listAll ?? (() => sessions.filter((item) => item.origin !== 'subagent')),
+      lastReply,
+      history,
+      mode: async () => null,
+      choices: async () => ({ model: null, effort: null }),
+      send,
+      sendFromBot,
+      stop,
+      rename,
+      work: () => [],
+      archiveNow,
+      archiveAfterTurn,
+      unarchive,
+      markRead,
+      started: (callerId: string) => sessions.filter((item) => item.startedBy === callerId),
+      limits: () => DEFAULT_STARTED_LIMITS,
+      name: (id: string) => sessions.find((item) => item.id === id)?.title ?? 'Untitled session',
+      agentName: () => 'Codex',
+      agentLabel: () => 'Codex',
+      starterRank: () => null,
+      botSender: () => ({ name: 'Dev Bot' }),
+      ...(options?.botIdOfSession ? { botIdOfSession: options.botIdOfSession } : {}),
+      ...(options?.botUserSessionLevel ? { botUserSessionLevel: options.botUserSessionLevel } : {}),
+      ...(options?.requestBotGrant ? { requestBotGrant: options.requestBotGrant } : {}),
+    } as unknown as SessionToolsDeps
+
+    return {
+      tools: new SessionTools(deps),
+      lastReply,
+      history,
+      send,
+      sendFromBot,
+      stop,
+      rename,
+      archiveNow,
+      archiveAfterTurn,
+      unarchive,
+      markRead,
+    }
+  }
+
+  it('gives direct Tutti session.id precedence over another session matching by acpSessionId', async () => {
+    const fx = setupLocal({
+      sessions: [
+        { ...session('starter', null), title: 'Starter' },
+        { ...session('shared-uuid', null), acpSessionId: 'acp-direct', title: 'Direct Session' },
+        { ...session('other-kettu', null), acpSessionId: 'shared-uuid', title: 'Fallback Session' },
+      ],
+    })
+
+    const out = await fx.tools.call(caller, 'get_session', { id: 'shared-uuid' })
+    expect(out.isError).toBeUndefined()
+    expect(out.structuredContent).toMatchObject({
+      id: 'shared-uuid',
+      title: 'Direct Session',
+      last_reply: 'reply:shared-uuid',
+    })
+    expect(fx.lastReply).toHaveBeenCalledWith('shared-uuid')
+  })
+
+  it('resolves unique acpSessionId fallback across all local session tools', async () => {
+    const fx = setupLocal()
+
+    const got = await fx.tools.call(caller, 'get_session', { id: 'acp-peer-1' })
+    expect(got.isError).toBeUndefined()
+    expect(got.structuredContent).toMatchObject({
+      id: 'peer-1',
+      title: 'Peer Session',
+      last_reply: 'reply:peer-1',
+    })
+
+    const hist = await fx.tools.call(caller, 'read_session_history', { id: 'acp-peer-1' })
+    expect(hist.isError).toBeUndefined()
+    expect(fx.history).toHaveBeenCalledWith('peer-1', undefined, 5)
+
+    const sent = await fx.tools.call(caller, 'send_message', {
+      id: 'acp-peer-1',
+      text: 'follow up',
+    })
+    expect(sent.isError).toBeUndefined()
+    expect(sent.structuredContent).toEqual({ id: 'peer-1', delivered: 'sent' })
+    expect(fx.send).toHaveBeenCalledWith('peer-1', 'follow up', expect.anything(), false)
+
+    const stopped = await fx.tools.call(caller, 'stop_session', { id: 'acp-peer-1' })
+    expect(stopped.isError).toBeUndefined()
+    expect(stopped.structuredContent).toMatchObject({ id: 'peer-1', stopped_turn: true })
+    expect(fx.stop).toHaveBeenCalledWith('peer-1', true)
+
+    const renamed = await fx.tools.call(caller, 'rename_session', {
+      id: 'acp-peer-1',
+      title: 'Renamed Peer',
+    })
+    expect(renamed.isError).toBeUndefined()
+    expect(renamed.structuredContent).toMatchObject({ id: 'peer-1', title: 'Renamed Peer' })
+    expect(fx.rename).toHaveBeenCalledWith('peer-1', 'Renamed Peer')
+
+    const marked = await fx.tools.call(caller, 'mark_session_read', { id: 'acp-peer-1' })
+    expect(marked.isError).toBeUndefined()
+    expect(marked.structuredContent).toMatchObject({ id: 'peer-1', cleared: true })
+    expect(fx.markRead).toHaveBeenCalledWith('peer-1', { deferIfRunning: false })
+
+    const markedSelf = await fx.tools.call(caller, 'mark_session_read', { id: 'acp-starter' })
+    expect(markedSelf.isError).toBeUndefined()
+    expect(fx.markRead).toHaveBeenCalledWith('starter', { deferIfRunning: true })
+
+    const archived = await fx.tools.call(caller, 'archive_session', { id: 'acp-peer-1' })
+    expect(archived.isError).toBeUndefined()
+    expect(archived.structuredContent).toEqual({ id: 'peer-1', archived: 'now' })
+    expect(fx.archiveNow).toHaveBeenCalledWith('peer-1', 'Codex')
+
+    const archivedSelf = await fx.tools.call(caller, 'archive_session', { id: 'acp-starter' })
+    expect(archivedSelf.isError).toBeUndefined()
+    expect(archivedSelf.structuredContent).toEqual({ id: 'starter', archived: 'after_turn' })
+    expect(fx.archiveAfterTurn).toHaveBeenCalledWith('starter', 'Codex')
+
+    const unarchived = await fx.tools.call(caller, 'unarchive_session', { id: 'acp-arch-1' })
+    expect(unarchived.isError).toBeUndefined()
+    expect(unarchived.structuredContent).toEqual({ id: 'arch-1', unarchived: true })
+    expect(fx.unarchive).toHaveBeenCalledWith('arch-1')
+  })
+
+  it('returns a clear disambiguation error when multiple visible sessions share the same acpSessionId', async () => {
+    const fx = setupLocal({
+      sessions: [
+        { ...session('starter', null), title: 'Starter' },
+        {
+          ...session('kettu-old', null),
+          acpSessionId: 'acp-dup',
+          title: 'Original Copy',
+          agentId: 'antigravity',
+          updatedAt: 100,
+        },
+        {
+          ...session('kettu-new', null),
+          acpSessionId: 'acp-dup',
+          title: 'Forked Copy',
+          agentId: 'antigravity',
+          updatedAt: 300,
+        },
+      ],
+    })
+
+    const out = await fx.tools.call(caller, 'get_session', { id: 'acp-dup' })
+    expect(out.isError).toBe(true)
+    expect(out.structuredContent).toMatchObject({ code: 'invalid' })
+    const message = (out.structuredContent as { message: string }).message
+    expect(message).toContain('acp-dup')
+    expect(message).toContain('kettu-new')
+    expect(message).toContain('Forked Copy')
+    expect(message).toContain('kettu-old')
+    expect(message).toContain('Original Copy')
+    expect(message.indexOf('kettu-new')).toBeLessThan(message.indexOf('kettu-old'))
+    expect(fx.lastReply).not.toHaveBeenCalled()
+
+    // Ensure the error structuredContent conforms to the declared outputSchema.
+    const schemaValidator = new AjvJsonSchemaValidator()
+    const getSchema = SESSION_TOOLS.find((tool) => tool.name === 'get_session')!.outputSchema!
+    const validate = schemaValidator.getValidator(getSchema as Record<string, unknown>)
+    expect(validate(out.structuredContent).valid).toBe(true)
+
+    // Unknown ID still returns the existing not_found error.
+    const missing = await fx.tools.call(caller, 'get_session', { id: 'acp-missing' })
+    expect(missing.isError).toBe(true)
+    expect(missing.structuredContent).toEqual({
+      code: 'not_found',
+      message: 'No session acp-missing found. list_sessions shows the ones you can use.',
+    })
+  })
+
+  it('enforces Bot, subagent, self/ancestor, bot_main, and external MCP scope boundaries during acpSessionId fallback', async () => {
+    const requestBotGrant = vi.fn<NonNullable<SessionToolsDeps['requestBotGrant']>>(
+      async () => 'denied',
+    )
+    const sessions: ToolSession[] = [
+      { ...session('bot-a-main', null), origin: 'bot_main', botId: 'bot-a', title: 'Bot A Main' },
+      {
+        ...session('bot-a-work', null),
+        origin: 'bot_work',
+        botId: 'bot-a',
+        acpSessionId: 'acp-shared-bots',
+        title: 'Bot A Work',
+        status: 'ready',
+      },
+      {
+        ...session('bot-b-work', null),
+        origin: 'bot_work',
+        botId: 'bot-b',
+        acpSessionId: 'acp-shared-bots',
+        title: 'Bot B Secret Work',
+        status: 'ready',
+      },
+      {
+        ...session('bot-b-only', null),
+        origin: 'bot_work',
+        botId: 'bot-b',
+        acpSessionId: 'acp-bot-b-only',
+        title: 'Bot B Private',
+        status: 'ready',
+      },
+      {
+        ...session('user-ungranted', null),
+        origin: 'user',
+        projectPath: '/secret-repo',
+        acpSessionId: 'acp-secret-user',
+        title: 'Secret Repo Chat',
+        status: 'ready',
+      },
+      {
+        ...session('user-archived', null),
+        origin: 'user',
+        projectPath: '/granted-repo',
+        acpSessionId: 'acp-archived-user',
+        title: 'Archived User Chat',
+        archived: true,
+        status: 'closed',
+      },
+      {
+        ...session('user-granted', null),
+        origin: 'user',
+        projectPath: '/granted-repo',
+        acpSessionId: 'acp-granted-user',
+        title: 'Granted User Chat',
+        status: 'ready',
+      },
+      {
+        ...session('hidden-subagent', 'bot-a-main'),
+        origin: 'subagent',
+        acpSessionId: 'acp-subagent',
+        title: 'Internal Subagent',
+      },
+      {
+        ...session('ext-owned', 'external:mcp'),
+        origin: 'user',
+        projectPath: '/granted-repo',
+        acpSessionId: 'acp-ext-owned',
+        title: 'External Session',
+        status: 'ready',
+      },
+      {
+        ...session('parent-user', null),
+        origin: 'user',
+        projectPath: '/granted-repo',
+        acpSessionId: 'acp-parent',
+        title: 'Parent Chat',
+      },
+      {
+        ...session('child-user', 'parent-user'),
+        origin: 'user',
+        projectPath: '/granted-repo',
+        acpSessionId: 'acp-child',
+        title: 'Child Chat',
+      },
+    ]
+
+    const fx = setupLocal({
+      sessions,
+      // Include subagent in listAll intentionally to prove fallback filters it out.
+      listAll: () => sessions,
+      botIdOfSession: (id) => sessions.find((item) => item.id === id)?.botId ?? null,
+      botUserSessionLevel: (_callerId, target) =>
+        target.projectPath === '/granted-repo' ? 'commands' : null,
+      requestBotGrant,
+    })
+
+    const botACaller: Caller = { sessionId: 'bot-a-main', project: '/granted-repo' }
+
+    // 1. Inaccessible sessions (other Bot, ungranted project, archived user, subagent) are NOT matched or leaked.
+    for (const secretAcpId of [
+      'acp-bot-b-only',
+      'acp-secret-user',
+      'acp-archived-user',
+      'acp-subagent',
+    ]) {
+      const denied = await fx.tools.call(botACaller, 'get_session', { id: secretAcpId })
+      expect(denied.isError).toBe(true)
+      expect(denied.structuredContent).toEqual({
+        code: 'not_found',
+        message: `No session ${secretAcpId} found. list_sessions shows the ones you can use.`,
+      })
+    }
+    expect(requestBotGrant).not.toHaveBeenCalled()
+
+    // 2. Shared acpSessionId between Bot A and Bot B resolves cleanly to Bot A's own session without leaking Bot B.
+    const ownResolved = await fx.tools.call(botACaller, 'get_session', { id: 'acp-shared-bots' })
+    expect(ownResolved.isError).toBeUndefined()
+    expect(ownResolved.structuredContent).toMatchObject({ id: 'bot-a-work', title: 'Bot A Work' })
+
+    // 3. Granted user session resolves for read/send (via sendFromBot), while manage actions are still refused by guardBot.
+    const grantedRead = await fx.tools.call(botACaller, 'get_session', { id: 'acp-granted-user' })
+    expect(grantedRead.isError).toBeUndefined()
+    expect(grantedRead.structuredContent).toMatchObject({ id: 'user-granted' })
+
+    const grantedSend = await fx.tools.call(botACaller, 'send_message', {
+      id: 'acp-granted-user',
+      text: 'hello from bot',
+    })
+    expect(grantedSend.isError).toBeUndefined()
+    expect(fx.sendFromBot).toHaveBeenCalledWith('user-granted', 'hello from bot', expect.anything())
+
+    const grantedStop = await fx.tools.call(botACaller, 'stop_session', { id: 'acp-granted-user' })
+    expect(grantedStop.isError).toBe(true)
+    expect(grantedStop.structuredContent).toMatchObject({ code: 'not_allowed' })
+    expect(fx.stop).not.toHaveBeenCalled()
+
+    // 4. Child session still cannot stop itself or its parent via acpSessionId.
+    const childCaller: Caller = { sessionId: 'child-user', project: '/granted-repo' }
+    const stopSelf = await fx.tools.call(childCaller, 'stop_session', { id: 'acp-child' })
+    expect(stopSelf.isError).toBe(true)
+    expect(stopSelf.structuredContent).toMatchObject({ code: 'not_allowed' })
+
+    const stopParent = await fx.tools.call(childCaller, 'stop_session', { id: 'acp-parent' })
+    expect(stopParent.isError).toBe(true)
+    expect(stopParent.structuredContent).toMatchObject({ code: 'not_allowed' })
+    expect(fx.stop).not.toHaveBeenCalled()
+
+    // 5. External MCP can read user session by acpSessionId, is denied mutating it, and can mutate its own started session.
+    const extCaller: Caller = {
+      sessionId: 'external:conn-1',
+      project: '/granted-repo',
+      external: { starterId: 'external:mcp', label: 'Cursor', transport: 'http' },
+    }
+    const extRead = await fx.tools.call(extCaller, 'get_session', { id: 'acp-granted-user' })
+    expect(extRead.isError).toBeUndefined()
+    expect(extRead.structuredContent).toMatchObject({ id: 'user-granted' })
+
+    const extSendUser = await fx.tools.call(extCaller, 'send_message', {
+      id: 'acp-granted-user',
+      text: 'hijack',
+    })
+    expect(extSendUser.isError).toBe(true)
+    expect(extSendUser.structuredContent).toMatchObject({ code: 'not_allowed' })
+    expect(fx.send).not.toHaveBeenCalled()
+
+    const extSendOwn = await fx.tools.call(extCaller, 'send_message', {
+      id: 'acp-ext-owned',
+      text: 'continue',
+    })
+    expect(extSendOwn.isError).toBeUndefined()
+    expect(fx.send).toHaveBeenCalledWith('ext-owned', 'continue', expect.anything(), false)
+  })
+
+  it('resolves unique remote acpSessionId fallback with precedence, disambiguation, and Bot/external scoping', async () => {
+    const remoteHost: HostBridgeTarget = {
+      hostId: 'devbox',
+      name: 'DevBox',
+      platform: 'linux',
+      online: true,
+      self: false,
+      projects: [{ path: '/granted', name: 'granted' }],
+      agents: [],
+      load: { cpuPct: 5, memPct: 10, workingSessions: 0 },
+    }
+    const remoteSummaries = [
+      {
+        id: 'rem-1',
+        acpSessionId: 'acp-rem-1',
+        title: 'Remote One',
+        agentId: 'antigravity' as const,
+        status: 'ready' as const,
+        attention: 'none' as const,
+        permissionCount: 0,
+        createdAt: 100,
+        updatedAt: 200,
+        parentId: null,
+        origin: 'user' as const,
+        routine: null,
+        bot: null,
+        description: null,
+        missing: false,
+        projectPath: '/granted',
+        archivedAt: null,
+        worktree: null,
+      },
+      {
+        id: 'rem-secret',
+        acpSessionId: 'acp-rem-secret',
+        title: 'Remote Ungranted',
+        agentId: 'codex' as const,
+        status: 'ready' as const,
+        attention: 'none' as const,
+        permissionCount: 0,
+        createdAt: 100,
+        updatedAt: 250,
+        parentId: null,
+        origin: 'user' as const,
+        routine: null,
+        bot: null,
+        description: null,
+        missing: false,
+        projectPath: '/secret',
+        archivedAt: null,
+        worktree: null,
+      },
+      {
+        id: 'rem-dup-1',
+        acpSessionId: 'acp-rem-dup',
+        title: 'Remote Dup A',
+        agentId: 'codex' as const,
+        status: 'ready' as const,
+        attention: 'none' as const,
+        permissionCount: 0,
+        createdAt: 100,
+        updatedAt: 150,
+        parentId: null,
+        origin: 'user' as const,
+        routine: null,
+        bot: null,
+        description: null,
+        missing: false,
+        projectPath: '/granted',
+        archivedAt: null,
+        worktree: null,
+      },
+      {
+        id: 'rem-dup-2',
+        acpSessionId: 'acp-rem-dup',
+        title: 'Remote Dup B',
+        agentId: 'codex' as const,
+        status: 'ready' as const,
+        attention: 'none' as const,
+        permissionCount: 0,
+        createdAt: 100,
+        updatedAt: 350,
+        parentId: null,
+        origin: 'user' as const,
+        routine: null,
+        bot: null,
+        description: null,
+        missing: false,
+        projectPath: '/granted',
+        archivedAt: null,
+        worktree: null,
+      },
+    ]
+
+    const byId = new Map(remoteSummaries.map((s) => [s.id, s]))
+    const listRemoteSessions = vi.fn(async () => remoteSummaries)
+    const inspectRemoteSession = vi.fn(async (_hostId: string, sessionId: string) => {
+      const summary = byId.get(sessionId)
+      if (!summary) throw new HostError('not_found', `No session ${sessionId} found.`)
+      return {
+        summary,
+        lastReply: `remote-reply:${summary.id}`,
+        mode: null,
+        choices: { model: null, effort: null },
+        held: false,
+      }
+    })
+    const readRemoteHistory = vi.fn(async (_hostId: string, sessionId: string) => {
+      if (!byId.has(sessionId)) throw new HostError('not_found', `No session ${sessionId} found.`)
+      return [{ number: 1, agentName: 'Antigravity', text: `turn:${sessionId}` }]
+    })
+    const sendRemoteFromTool = vi.fn(async (params: { targetSessionId: string }) => {
+      if (!byId.has(params.targetSessionId)) {
+        throw new HostError('not_found', `No session ${params.targetSessionId} found.`)
+      }
+      return { delivered: 'sent' as const }
+    })
+    const stopRemoteSession = vi.fn(async (_hostId: string, sessionId: string) => {
+      if (!byId.has(sessionId)) throw new HostError('not_found', `No session ${sessionId} found.`)
+      return {
+        stoppedTurn: true,
+        clearedQueue: 0,
+        stoppedSubagents: [],
+        stoppedSessions: [],
+        stoppedTasks: [],
+        alreadyIdle: false,
+      }
+    })
+    const renameRemoteSession = vi.fn(async (_hostId: string, sessionId: string, title: string) => {
+      const summary = byId.get(sessionId)
+      if (!summary) throw new HostError('not_found', `No session ${sessionId} found.`)
+      summary.title = title
+    })
+    const archiveRemoteSession = vi.fn(
+      async (_ownerId: string, _hostId: string, sessionId: string) => {
+        if (!byId.has(sessionId)) {
+          throw new HostError('not_found', `No session ${sessionId} found.`)
+        }
+      },
+    )
+    const unarchiveRemoteSession = vi.fn(async (_hostId: string, sessionId: string) => {
+      if (!byId.has(sessionId)) throw new HostError('not_found', `No session ${sessionId} found.`)
+      return { unarchived: true }
+    })
+    const markRemoteSessionRead = vi.fn(async (_hostId: string, sessionId: string) => {
+      if (!byId.has(sessionId)) throw new HostError('not_found', `No session ${sessionId} found.`)
+      return { cleared: true, attention: 'none' as const, when: 'now' as const }
+    })
+
+    const localSessions: ToolSession[] = [
+      { ...session('starter', null), title: 'Starter' },
+      { ...session('bot-main', null), origin: 'bot_main', botId: 'bot-a', title: 'Bot A' },
+    ]
+    const t = new SessionTools({
+      info: (id: string) => localSessions.find((s) => s.id === id) ?? null,
+      list: () => localSessions,
+      listAll: () => localSessions,
+      started: () => [],
+      limits: () => DEFAULT_STARTED_LIMITS,
+      agentName: () => 'Codex',
+      name: () => 'Starter',
+      botIdOfSession: (id: string) => localSessions.find((s) => s.id === id)?.botId ?? null,
+      botUserSessionLevel: (_callerId: string, target: { projectPath: string }) =>
+        target.projectPath === '/granted' ? 'read' : null,
+      dispatcher: {
+        resolveHost: async (ref: string) => (ref === 'devbox' ? remoteHost : null),
+        listRemoteSessions,
+        inspectRemoteSession,
+        readRemoteHistory,
+        sendRemoteFromTool,
+        stopRemoteSession,
+        renameRemoteSession,
+        archiveRemoteSession,
+        unarchiveRemoteSession,
+        markRemoteSessionRead,
+        isRemoteStartedBy: (ownerId: string, _hostId: string, sessionId: string) =>
+          ownerId === 'external:mcp' && sessionId === 'rem-1',
+      } as unknown as SessionDispatcher,
+    } as unknown as SessionToolsDeps)
+
+    // Direct Tutti ID avoids extra listRemoteSessions call.
+    const direct = await t.call(caller, 'get_session', { host: 'devbox', id: 'rem-1' })
+    expect(direct.isError).toBeUndefined()
+    expect(direct.structuredContent).toMatchObject({
+      id: 'rem-1',
+      last_reply: 'remote-reply:rem-1',
+    })
+    expect(listRemoteSessions).not.toHaveBeenCalled()
+
+    // Unique remote acpSessionId works across remote tools.
+    const got = await t.call(caller, 'get_session', { host: 'devbox', id: 'acp-rem-1' })
+    expect(got.isError).toBeUndefined()
+    expect(got.structuredContent).toMatchObject({ id: 'rem-1', last_reply: 'remote-reply:rem-1' })
+
+    const hist = await t.call(caller, 'read_session_history', { host: 'devbox', id: 'acp-rem-1' })
+    expect(hist.isError).toBeUndefined()
+    expect(readRemoteHistory).toHaveBeenCalledWith('devbox', 'rem-1')
+
+    const sent = await t.call(caller, 'send_message', {
+      host: 'devbox',
+      id: 'acp-rem-1',
+      text: 'ping',
+    })
+    expect(sent.isError).toBeUndefined()
+    expect(sent.structuredContent).toMatchObject({ id: 'rem-1', delivered: 'sent' })
+
+    const stopped = await t.call(caller, 'stop_session', { host: 'devbox', id: 'acp-rem-1' })
+    expect(stopped.isError).toBeUndefined()
+    expect(stopped.structuredContent).toMatchObject({ id: 'rem-1', stopped_turn: true })
+
+    const renamed = await t.call(caller, 'rename_session', {
+      host: 'devbox',
+      id: 'acp-rem-1',
+      title: 'Remote One Updated',
+    })
+    expect(renamed.isError).toBeUndefined()
+    expect(renamed.structuredContent).toMatchObject({ id: 'rem-1', title: 'Remote One Updated' })
+
+    const archived = await t.call(caller, 'archive_session', { host: 'devbox', id: 'acp-rem-1' })
+    expect(archived.isError).toBeUndefined()
+    expect(archived.structuredContent).toEqual({ id: 'rem-1', archived: 'now' })
+
+    const unarchived = await t.call(caller, 'unarchive_session', {
+      host: 'devbox',
+      id: 'acp-rem-1',
+    })
+    expect(unarchived.isError).toBeUndefined()
+    expect(unarchived.structuredContent).toEqual({ id: 'rem-1', unarchived: true })
+
+    const marked = await t.call(caller, 'mark_session_read', { host: 'devbox', id: 'acp-rem-1' })
+    expect(marked.isError).toBeUndefined()
+    expect(marked.structuredContent).toMatchObject({ id: 'rem-1', cleared: true })
+
+    // Ambiguous remote acpSessionId returns disambiguation error.
+    const dup = await t.call(caller, 'get_session', { host: 'devbox', id: 'acp-rem-dup' })
+    expect(dup.isError).toBe(true)
+    expect(dup.structuredContent).toMatchObject({ code: 'invalid' })
+    expect((dup.structuredContent as { message: string }).message).toContain('rem-dup-2')
+    expect((dup.structuredContent as { message: string }).message).toContain('rem-dup-1')
+
+    // Bot caller cannot resolve or leak an ungranted remote session by acpSessionId.
+    const botCaller: Caller = { sessionId: 'bot-main', project: '/granted' }
+    const botHidden = await t.call(botCaller, 'get_session', {
+      host: 'devbox',
+      id: 'acp-rem-secret',
+    })
+    expect(botHidden.isError).toBe(true)
+    expect(botHidden.structuredContent).toMatchObject({ code: 'not_found' })
+
+    // External MCP can stop its own remote session by acpSessionId, and is denied stopping a user remote session.
+    const extCaller: Caller = {
+      sessionId: 'external:conn-1',
+      project: '/granted',
+      external: { starterId: 'external:mcp', label: 'Cursor', transport: 'http' },
+    }
+    stopRemoteSession.mockClear()
+    const extStopOwn = await t.call(extCaller, 'stop_session', {
+      host: 'devbox',
+      id: 'acp-rem-1',
+    })
+    expect(extStopOwn.isError).toBeUndefined()
+    expect(stopRemoteSession).toHaveBeenCalledWith('devbox', 'rem-1', true, 'external:mcp')
+
+    stopRemoteSession.mockClear()
+    const extStopOther = await t.call(extCaller, 'stop_session', {
+      host: 'devbox',
+      id: 'acp-rem-secret',
+    })
+    expect(extStopOther.isError).toBe(true)
+    expect(extStopOther.structuredContent).toMatchObject({ code: 'not_allowed' })
+    expect(stopRemoteSession).not.toHaveBeenCalled()
+  })
+
+  it('passes ownSession when renaming caller session (with or without id) and reports preserved user title on other sessions', async () => {
+    const own: ToolSession = {
+      ...session('starter', null),
+      acpSessionId: 'acp-starter',
+      title: 'Old Custom Title',
+      status: 'running',
+    }
+    const other: ToolSession = {
+      ...session('other-1', null),
+      title: 'User Locked Title',
+      status: 'ready',
+    }
+    const all = [own, other]
+    const renameCalls: Array<{
+      id: string
+      title: string
+      options?: { ownSession?: boolean }
+    }> = []
+    const t = new SessionTools({
+      info: (id: string) => all.find((item) => item.id === id) ?? null,
+      list: () => all,
+      listAll: () => all,
+      rename: (id: string, value: string, options?: { ownSession?: boolean }) => {
+        renameCalls.push({ id, title: value, ...(options ? { options } : {}) })
+        if (options?.ownSession) {
+          const found = all.find((item) => item.id === id)
+          if (found) found.title = value
+        }
+      },
+    } as unknown as SessionToolsDeps)
+
+    // 1. Omitting `id` renames the caller's own session with `ownSession: true`.
+    const withoutId = await t.call(caller, 'rename_session', { title: '  中文   标题  ' })
+    expect(withoutId.isError).toBeUndefined()
+    expect(text(withoutId)).toContain('中文 标题')
+    expect(withoutId.structuredContent).toMatchObject({
+      id: 'starter',
+      title: '中文 标题',
+      is_you: true,
+    })
+    expect(renameCalls[0]).toEqual({
+      id: 'starter',
+      title: '中文 标题',
+      options: { ownSession: true },
+    })
+
+    // 2. Passing explicit own `id` also sets `ownSession: true`.
+    const withOwnId = await t.call(caller, 'rename_session', {
+      id: 'starter',
+      title: 'English Own Title',
+    })
+    expect(withOwnId.isError).toBeUndefined()
+    expect(text(withOwnId)).toContain('English Own Title')
+    expect(withOwnId.structuredContent).toMatchObject({
+      id: 'starter',
+      title: 'English Own Title',
+      is_you: true,
+    })
+    expect(renameCalls[1]).toEqual({
+      id: 'starter',
+      title: 'English Own Title',
+      options: { ownSession: true },
+    })
+
+    // 3. Passing own `acpSessionId` resolves to own session and sets `ownSession: true`.
+    const withOwnAcp = await t.call(caller, 'rename_session', {
+      id: 'acp-starter',
+      title: 'Resolved Own ACP Title',
+    })
+    expect(withOwnAcp.isError).toBeUndefined()
+    expect(withOwnAcp.structuredContent).toMatchObject({
+      id: 'starter',
+      title: 'Resolved Own ACP Title',
+      is_you: true,
+    })
+    expect(renameCalls[2]).toEqual({
+      id: 'starter',
+      title: 'Resolved Own ACP Title',
+      options: { ownSession: true },
+    })
+
+    // 4. Renaming another session does not pass `ownSession`, and honestly reports when the
+    // existing user title takes precedence.
+    const otherRes = await t.call(caller, 'rename_session', {
+      id: 'other-1',
+      title: 'Attempted Override',
+    })
+    expect(otherRes.isError).toBeUndefined()
+    expect(renameCalls[3]).toEqual({ id: 'other-1', title: 'Attempted Override' })
+    expect(otherRes.structuredContent).toMatchObject({
+      id: 'other-1',
+      title: 'User Locked Title',
+      is_you: false,
+    })
+    expect(text(otherRes)).toContain('User Locked Title')
+    expect(text(otherRes)).not.toContain('Renamed session other-1 to "Attempted Override"')
+  })
+
+  it('exposes start_session, list_targets, list_agents for top-level user sessions and explains restricted roles', () => {
+    const topUserNames = sessionToolsForRole({ origin: 'user', isDerived: false }).map(
+      (tool) => tool.name,
+    )
+    expect(topUserNames).toEqual(
+      expect.arrayContaining([
+        'start_session',
+        'list_targets',
+        'list_agents',
+        'get_session',
+        'read_session_history',
+        'list_sessions',
+      ]),
+    )
+    expect(sessionRoleRestrictionNote({ origin: 'user', isDerived: false })).toBeNull()
+
+    const derivedNames = sessionToolsForRole({ origin: 'user', isDerived: true }).map(
+      (tool) => tool.name,
+    )
+    expect(derivedNames).toEqual(
+      expect.arrayContaining(['get_session', 'read_session_history', 'list_sessions']),
+    )
+    expect(derivedNames).not.toContain('start_session')
+    expect(derivedNames).not.toContain('list_targets')
+    expect(derivedNames).not.toContain('list_agents')
+    const derivedNote = sessionRoleRestrictionNote({ origin: 'user', isDerived: true })
+    expect(derivedNote).toContain('start_session')
+    expect(derivedNote).toContain('list_targets')
+    expect(derivedNote).toContain('list_agents')
+
+    const routineNames = sessionToolsForRole({
+      origin: 'routine',
+      isDerived: false,
+      routineAllowSubsessions: false,
+    }).map((tool) => tool.name)
+    expect(routineNames).toContain('list_targets')
+    expect(routineNames).toContain('list_agents')
+    expect(routineNames).not.toContain('start_session')
+    const routineNote = sessionRoleRestrictionNote({
+      origin: 'routine',
+      isDerived: false,
+      routineAllowSubsessions: false,
+    })
+    expect(routineNote).toContain('start_session')
+    expect(routineNote).toContain('Allow sub-sessions')
+  })
+})
+
+describe('Modules 1 & 2: Bot work visibility, unified authorized Project session management, and security redlines', () => {
+  function makeBotProjectHarness(
+    options: {
+      ownerDirect?: boolean
+      grants?: Record<string, 'read' | 'write' | 'commands' | 'full'>
+      sendFromBotImpl?: SessionToolsDeps['sendFromBot']
+      requestBotGrantImpl?: SessionToolsDeps['requestBotGrant']
+    } = {},
+  ) {
+    const grants: Record<string, 'read' | 'write' | 'commands' | 'full'> = {
+      '/granted-rw': 'commands',
+      '/granted-ro': 'read',
+      ...options.grants,
+    }
+    const sessions = new Map<string, ToolSession>([
+      [
+        'bot-main',
+        {
+          id: 'bot-main',
+          title: 'Dev main',
+          agentId: 'claude-code',
+          projectPath: '/bot-space',
+          status: 'running',
+          origin: 'bot_main',
+          botId: 'b1',
+          archived: false,
+          parentId: null,
+          startedBy: null,
+          createdAt: 1,
+          updatedAt: 100,
+        },
+      ],
+      [
+        'own-work-private',
+        {
+          id: 'own-work-private',
+          title: 'Private Task',
+          agentId: 'claude-code',
+          projectPath: '/granted-rw',
+          status: 'ready',
+          origin: 'bot_work',
+          botId: 'b1',
+          botVisibility: 'bot_private',
+          archived: false,
+          parentId: null,
+          startedBy: 'bot-main',
+          createdAt: 2,
+          updatedAt: 200,
+        },
+      ],
+      [
+        'own-work-project',
+        {
+          id: 'own-work-project',
+          title: 'Shared Task',
+          agentId: 'claude-code',
+          projectPath: '/granted-rw',
+          status: 'ready',
+          origin: 'bot_work',
+          botId: 'b1',
+          botVisibility: 'project',
+          archived: false,
+          parentId: null,
+          startedBy: 'bot-main',
+          createdAt: 3,
+          updatedAt: 210,
+        },
+      ],
+      [
+        'user-rw',
+        {
+          id: 'user-rw',
+          title: 'User RW Session',
+          agentId: 'claude-code',
+          projectPath: '/granted-rw',
+          status: 'running',
+          origin: 'user',
+          archived: false,
+          parentId: null,
+          startedBy: null,
+          createdAt: 4,
+          updatedAt: 300,
+        },
+      ],
+      [
+        'user-rw-archived',
+        {
+          id: 'user-rw-archived',
+          title: 'Archived User RW',
+          agentId: 'claude-code',
+          projectPath: '/granted-rw',
+          status: 'closed',
+          origin: 'user',
+          archived: true,
+          parentId: null,
+          startedBy: null,
+          createdAt: 5,
+          updatedAt: 250,
+        },
+      ],
+      [
+        'user-ro',
+        {
+          id: 'user-ro',
+          title: 'User RO Session',
+          agentId: 'claude-code',
+          projectPath: '/granted-ro',
+          status: 'running',
+          origin: 'user',
+          archived: false,
+          parentId: null,
+          startedBy: null,
+          createdAt: 6,
+          updatedAt: 260,
+        },
+      ],
+      [
+        'user-ro-archived',
+        {
+          id: 'user-ro-archived',
+          title: 'Archived User RO',
+          agentId: 'claude-code',
+          projectPath: '/granted-ro',
+          status: 'closed',
+          origin: 'user',
+          archived: true,
+          parentId: null,
+          startedBy: null,
+          createdAt: 7,
+          updatedAt: 240,
+        },
+      ],
+      [
+        'user-scratch',
+        {
+          id: 'user-scratch',
+          title: 'Scratch Chat',
+          agentId: 'claude-code',
+          projectPath: '/tmp/scratch-1',
+          scratch: true,
+          status: 'ready',
+          origin: 'user',
+          archived: false,
+          parentId: null,
+          startedBy: null,
+          createdAt: 8,
+          updatedAt: 220,
+        },
+      ],
+      [
+        'other-bot-work',
+        {
+          id: 'other-bot-work',
+          title: 'Other Bot Private Work',
+          agentId: 'claude-code',
+          projectPath: '/granted-rw',
+          status: 'ready',
+          origin: 'bot_work',
+          botId: 'b2',
+          botVisibility: 'bot_private',
+          archived: false,
+          parentId: null,
+          startedBy: 'other-bot-main',
+          createdAt: 9,
+          updatedAt: 230,
+        },
+      ],
+      [
+        'other-bot-main',
+        {
+          id: 'other-bot-main',
+          title: 'Other Bot Main',
+          agentId: 'claude-code',
+          projectPath: '/other-bot-space',
+          status: 'ready',
+          origin: 'bot_main',
+          botId: 'b2',
+          archived: false,
+          parentId: null,
+          startedBy: null,
+          createdAt: 10,
+          updatedAt: 150,
+        },
+      ],
+      [
+        'workflow-step',
+        {
+          id: 'workflow-step',
+          title: 'Workflow Step',
+          agentId: 'claude-code',
+          projectPath: '/granted-rw',
+          status: 'ready',
+          origin: 'task',
+          archived: false,
+          parentId: null,
+          startedBy: null,
+          createdAt: 11,
+          updatedAt: 140,
+        },
+      ],
+      [
+        'routine-run',
+        {
+          id: 'routine-run',
+          title: 'Routine Run',
+          agentId: 'claude-code',
+          projectPath: '/granted-rw',
+          status: 'ready',
+          origin: 'routine',
+          archived: false,
+          parentId: null,
+          startedBy: null,
+          createdAt: 12,
+          updatedAt: 130,
+        },
+      ],
+    ])
+
+    const stop = vi.fn(async () => ({
+      stopped: true,
+      stoppedSessions: [],
+      stoppedSubagents: [],
+      stoppedTasks: [],
+      clearedQueue: 0,
+      remaining: [],
+    }))
+    const rename = vi.fn((sessionId: string, title: string) => {
+      const s = sessions.get(sessionId)
+      if (s) s.title = title
+    })
+    const archive = vi.fn(async (sessionId: string) => {
+      const s = sessions.get(sessionId)
+      if (s) s.archived = true
+    })
+    const unarchive = vi.fn(async (sessionId: string) => {
+      const s = sessions.get(sessionId)
+      if (s) s.archived = false
+    })
+    const setBotWorkVisibility = vi.fn(
+      (sessionId: string, visibility: 'bot_private' | 'project') => {
+        const s = sessions.get(sessionId)
+        if (s) s.botVisibility = visibility
+      },
+    )
+    const botDispatch = vi.fn(
+      async (params: { title: string; visibility?: 'bot_private' | 'project' }) => ({
+        sessionId: 'dispatched-1',
+        title: params.title,
+        agentId: 'claude-code' as const,
+        status: 'running' as const,
+        queued: false,
+        requestId: 'req-1',
+        visibility: params.visibility ?? 'bot_private',
+      }),
+    )
+    const sendFromBot = vi.fn(
+      options.sendFromBotImpl ?? (async () => ({ delivered: 'sent' as const })),
+    )
+    const requestBotGrant = vi.fn(options.requestBotGrantImpl ?? (async () => 'Denied by user'))
+    const deps = {
+      list: () => [...sessions.values()],
+      info: (id: string) => sessions.get(id) ?? null,
+      name: (id: string) => sessions.get(id)?.title ?? id,
+      agentName: () => 'Claude Code',
+      work: () => [],
+      limits: () => ({ working: null, unarchived: null }),
+      projects: () => ['/granted-rw', '/granted-ro'],
+      agents: () => [{ id: 'claude-code', name: 'Claude Code', state: 'ready', capabilities: {} }],
+      dispatcher: {
+        listTargets: async () => [
+          {
+            hostId: null,
+            name: 'This Mac',
+            platform: 'darwin',
+            online: true,
+            projects: [
+              { path: '/granted-rw', name: 'granted-rw' },
+              { path: '/granted-ro', name: 'granted-ro' },
+            ],
+          },
+        ],
+        resolveProject: (_host: unknown, param: string) => ({ path: param }),
+      },
+      agentOptions: () => null,
+      readOptions: async () => {},
+      startMode: () => undefined,
+      starterRank: () => 4,
+      readReply: async () => null,
+      readHistory: async () => ({ total: 0, entries: [], truncated: false }),
+      start: vi.fn(),
+      send: vi.fn(async () => ({ delivered: 'sent' as const })),
+      stop,
+      rename,
+      archiveNow: archive,
+      unarchive,
+      markRead: () => ({ cleared: true, attention: 'none', when: 'now' }),
+      sendFromBot,
+      requestBotGrant,
+      botDispatch,
+      setBotWorkVisibility,
+      isOwnerDirectBot: () => options.ownerDirect ?? true,
+      botIdOfSession: (id: string) => sessions.get(id)?.botId ?? null,
+      botUserSessionLevel: (_caller: string, target: { projectPath: string }) =>
+        grants[target.projectPath] ?? null,
+      botSender: () => ({ name: 'Dev' }),
+    } as unknown as SessionToolsDeps
+    return {
+      tools: new SessionTools(deps),
+      grants,
+      sessions,
+      stop,
+      rename,
+      archive,
+      unarchive,
+      setBotWorkVisibility,
+      botDispatch,
+      sendFromBot,
+      requestBotGrant,
+    }
+  }
+
+  const botCaller: Caller = { sessionId: 'bot-main', project: '/bot-space' }
+  const userCaller: Caller = { sessionId: 'user-rw', project: '/granted-rw' }
+
+  it('defaults bot_main list_sessions (without project) to all granted projects + own work sessions (including bot_private), while hiding bot_private from user sessions', async () => {
+    const h = makeBotProjectHarness({ ownerDirect: true })
+
+    // Bot calls list_sessions with NO project arg: sees own private/project work + granted project user sessions (NOT scratch, other Bots, workflow, routine).
+    const botList = await h.tools.call(botCaller, 'list_sessions', {})
+    expect(botList.isError).toBeUndefined()
+    const botIds = (botList.structuredContent as { sessions: Array<{ id: string }> }).sessions.map(
+      (s) => s.id,
+    )
+    expect(botIds).toEqual(
+      expect.arrayContaining(['own-work-private', 'own-work-project', 'user-rw', 'user-ro']),
+    )
+    expect(botIds).not.toContain('user-scratch')
+    expect(botIds).not.toContain('other-bot-work')
+    expect(botIds).not.toContain('other-bot-main')
+    expect(botIds).not.toContain('workflow-step')
+    expect(botIds).not.toContain('routine-run')
+
+    // With include_archived: true, owner-direct Bot sees archived user sessions in non-read granted projects, NOT in read-only projects.
+    const botArchived = await h.tools.call(botCaller, 'list_sessions', { include_archived: true })
+    const archivedIds = (
+      botArchived.structuredContent as { sessions: Array<{ id: string }> }
+    ).sessions.map((s) => s.id)
+    expect(archivedIds).toContain('user-rw-archived')
+    expect(archivedIds).not.toContain('user-ro-archived')
+
+    // Ordinary user session in /granted-rw sees project-visible bot_work, NEVER bot_private bot_work.
+    const userList = await h.tools.call(userCaller, 'list_sessions', {})
+    const userIds = (
+      userList.structuredContent as { sessions: Array<{ id: string }> }
+    ).sessions.map((s) => s.id)
+    expect(userIds).toContain('own-work-project')
+    expect(userIds).not.toContain('own-work-private')
+    expect(userIds).not.toContain('other-bot-work')
+  })
+
+  it('allows owner-direct non-read Bot to manage granted user sessions (stop/rename/archive/unarchive/send now: true)', async () => {
+    const h = makeBotProjectHarness({ ownerDirect: true })
+
+    expect(
+      (await h.tools.call(botCaller, 'stop_session', { id: 'user-rw' })).isError,
+    ).toBeUndefined()
+    expect(h.stop).toHaveBeenCalledWith('user-rw', true)
+
+    expect(
+      (await h.tools.call(botCaller, 'rename_session', { id: 'user-rw', title: 'Renamed By Bot' }))
+        .isError,
+    ).toBeUndefined()
+    expect(h.rename).toHaveBeenCalledWith('user-rw', 'Renamed By Bot')
+
+    // Archive requires non-running session
+    h.sessions.get('user-rw')!.status = 'ready'
+    expect(
+      (await h.tools.call(botCaller, 'archive_session', { id: 'user-rw' })).isError,
+    ).toBeUndefined()
+    expect(h.archive).toHaveBeenCalledWith('user-rw', 'Claude Code')
+
+    expect(
+      (await h.tools.call(botCaller, 'unarchive_session', { id: 'user-rw-archived' })).isError,
+    ).toBeUndefined()
+    expect(h.unarchive).toHaveBeenCalledWith('user-rw-archived')
+
+    // Owner-direct non-read Bot can send with now: true (interruption/steering)
+    h.sessions.get('user-rw')!.archived = false
+    h.sessions.get('user-rw')!.status = 'running'
+    const sentNow = await h.tools.call(botCaller, 'send_message', {
+      id: 'user-rw',
+      text: 'Switch branch now',
+      now: true,
+    })
+    expect(sentNow.isError).toBeUndefined()
+    expect(h.sendFromBot).toHaveBeenCalledWith(
+      'user-rw',
+      'Switch branch now',
+      expect.objectContaining({ sessionId: 'bot-main' }),
+      { now: true },
+    )
+  })
+
+  it('triggers requestBotGrant upgrade card automatically when sendFromBot fails with botGrantTooNarrow', async () => {
+    let calls = 0
+    const h = makeBotProjectHarness({
+      ownerDirect: true,
+      grants: { '/granted-rw': 'write' },
+      sendFromBotImpl: async (_id, _text, from) => {
+        calls++
+        if (calls === 1) {
+          throw new HostError('invalid_params', 'narrow grant', { botGrantTooNarrow: true })
+        }
+        expect(from.bot?.level).toBe('full')
+        return { delivered: 'sent' }
+      },
+      requestBotGrantImpl: async () => {
+        h.grants['/granted-rw'] = 'full'
+        return null
+      },
+    })
+
+    const res = await h.tools.call(botCaller, 'send_message', {
+      id: 'user-rw',
+      text: 'Proceed after upgrade',
+    })
+    expect(res.isError).toBeUndefined()
+    expect(h.requestBotGrant).toHaveBeenCalledWith(
+      'bot-main',
+      { hostId: null, projectPath: '/granted-rw' },
+      'full',
+      expect.stringContaining('Upgrade access'),
+    )
+    expect(calls).toBe(2)
+  })
+
+  it('enforces ALL Module 2 security redlines: read-only project, external entry, scratch, other Bots, workflow, routine', async () => {
+    // Redline 1: read-only project forbids manage actions, archived user access, and now: true interruption
+    const hReadOnly = makeBotProjectHarness({ ownerDirect: true })
+    for (const [tool, args] of [
+      ['stop_session', { id: 'user-ro' }],
+      ['rename_session', { id: 'user-ro', title: 'Nope' }],
+      ['archive_session', { id: 'user-ro' }],
+      ['unarchive_session', { id: 'user-ro-archived' }],
+      ['get_session', { id: 'user-ro-archived' }],
+    ] as const) {
+      const out = await hReadOnly.tools.call(botCaller, tool, args)
+      expect(out.isError).toBe(true)
+      expect(out.structuredContent).toMatchObject({ code: 'not_allowed' })
+    }
+    const roNow = await hReadOnly.tools.call(botCaller, 'send_message', {
+      id: 'user-ro',
+      text: 'try interrupt',
+      now: true,
+    })
+    expect(roNow.isError).toBeUndefined()
+    // Must NOT pass { now: true } on a read-only grant
+    expect(hReadOnly.sendFromBot).toHaveBeenCalledWith(
+      'user-ro',
+      'try interrupt',
+      expect.objectContaining({ sessionId: 'bot-main' }),
+    )
+
+    // Redline 2: external / untrusted entry (ownerDirect: false) cannot manage user sessions or interrupt with now: true
+    const hExternal = makeBotProjectHarness({ ownerDirect: false })
+    for (const [tool, args] of [
+      ['stop_session', { id: 'user-rw' }],
+      ['rename_session', { id: 'user-rw', title: 'Nope' }],
+      ['archive_session', { id: 'user-rw' }],
+      ['unarchive_session', { id: 'user-rw-archived' }],
+      ['get_session', { id: 'user-rw-archived' }],
+    ] as const) {
+      const out = await hExternal.tools.call(botCaller, tool, args)
+      expect(out.isError).toBe(true)
+      expect(out.structuredContent).toMatchObject({ code: 'not_allowed' })
+    }
+    const extNow = await hExternal.tools.call(botCaller, 'send_message', {
+      id: 'user-rw',
+      text: 'try interrupt',
+      now: true,
+    })
+    expect(extNow.isError).toBeUndefined()
+    expect(hExternal.sendFromBot).toHaveBeenCalledWith(
+      'user-rw',
+      'try interrupt',
+      expect.objectContaining({ sessionId: 'bot-main' }),
+    )
+
+    // Redline 3 & 4: scratch, other Bots, workflow steps, and routine runs remain isolated
+    for (const targetId of [
+      'user-scratch',
+      'other-bot-work',
+      'other-bot-main',
+      'workflow-step',
+      'routine-run',
+    ]) {
+      const out = await hReadOnly.tools.call(botCaller, 'stop_session', { id: targetId })
+      expect(out.isError).toBe(true)
+      expect(out.structuredContent).toMatchObject({ code: 'not_allowed' })
+    }
+  })
+
+  it('supports start_session(visibility) and set_session_visibility with strict ownership and owner-direct guards (Module 1)', async () => {
+    const h = makeBotProjectHarness({ ownerDirect: true })
+
+    // Only bot_main sees set_session_visibility in tool catalog
+    expect(
+      sessionToolsForRole({ origin: 'bot_main', isDerived: false }).map((t) => t.name),
+    ).toContain('set_session_visibility')
+    expect(
+      sessionToolsForRole({ origin: 'user', isDerived: false }).map((t) => t.name),
+    ).not.toContain('set_session_visibility')
+    expect(
+      sessionToolsForRole({ origin: 'bot_work', isDerived: false }).map((t) => t.name),
+    ).not.toContain('set_session_visibility')
+
+    // start_session forwards visibility override to botDispatch
+    const started = await h.tools.call(botCaller, 'start_session', {
+      project: '/granted-rw',
+      title: 'Visible Task',
+      prompt: 'Run tests',
+      visibility: 'project',
+    })
+    expect(started.isError).toBeUndefined()
+    expect(h.botDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ visibility: 'project', projectPath: '/granted-rw' }),
+    )
+
+    // Owner-direct bot_main can toggle its own bot_work session both ways
+    const toProject = await h.tools.call(botCaller, 'set_session_visibility', {
+      id: 'own-work-private',
+      visibility: 'project',
+    })
+    expect(toProject.isError).toBeUndefined()
+    expect(h.setBotWorkVisibility).toHaveBeenCalledWith('own-work-private', 'project')
+
+    const backPrivate = await h.tools.call(botCaller, 'set_session_visibility', {
+      id: 'own-work-private',
+      visibility: 'bot_private',
+    })
+    expect(backPrivate.isError).toBeUndefined()
+    expect(h.setBotWorkVisibility).toHaveBeenCalledWith('own-work-private', 'bot_private')
+
+    // Refuses non-bot_work (user session) and other Bot's work session
+    const onUser = await h.tools.call(botCaller, 'set_session_visibility', {
+      id: 'user-rw',
+      visibility: 'project',
+    })
+    expect(onUser.isError).toBe(true)
+    expect(onUser.structuredContent).toMatchObject({ code: 'not_allowed' })
+
+    const onOtherBot = await h.tools.call(botCaller, 'set_session_visibility', {
+      id: 'other-bot-work',
+      visibility: 'project',
+    })
+    expect(onOtherBot.isError).toBe(true)
+    expect(onOtherBot.structuredContent).toMatchObject({ code: 'not_allowed' })
+
+    // External/untrusted caller cannot toggle visibility even for its own bot_work
+    const hExt = makeBotProjectHarness({ ownerDirect: false })
+    const extToggle = await hExt.tools.call(botCaller, 'set_session_visibility', {
+      id: 'own-work-private',
+      visibility: 'project',
+    })
+    expect(extToggle.isError).toBe(true)
+    expect(extToggle.structuredContent).toMatchObject({ code: 'not_allowed' })
   })
 })

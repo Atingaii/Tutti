@@ -722,7 +722,7 @@ function StackUnavailable({
       {reason === 'gh-missing' ? (
         <p className="text-small text-secondary">
           <Trans
-            t={t}
+            ns="git"
             i18nKey="ref.stackInstallGh"
             components={{
               cli: (
@@ -821,7 +821,7 @@ function Missing({
       {ghMissing ? (
         <p className="text-small text-secondary">
           <Trans
-            t={t}
+            ns="git"
             i18nKey="ref.installGh"
             components={{
               cli: (

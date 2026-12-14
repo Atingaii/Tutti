@@ -11,6 +11,8 @@ import {
   isDiffHunk,
   isKettuDividerEvent,
   isLatestLimitContinueNotice,
+  isMemoryProposal,
+  isMemoryStep,
   isThreadEntry,
   isToolAutoReview,
   isToolContent,
@@ -886,6 +888,52 @@ describe('isThreadEntry', () => {
       after: 'm:1',
     },
     {
+      kind: 'extension_change',
+      id: 'e:22b',
+      action: 'install',
+      install: {
+        kind: 'plugin',
+        installedId: 'p111111111111',
+        listingId: 'abcdefgh23',
+        name: 'demo-plugin',
+        title: 'Demo Plugin',
+        publisher: '@kettu-labs',
+        trust: 'official',
+        sourceKind: 'kettu',
+        sourceLabel: '@kettu-labs/demo-plugin',
+        risk: 'low',
+        runtimeTier: 2,
+        counts: { skills: 1 },
+        hasScript: true,
+        permissions: [{ permission: 'sessions.summary', risk: 'normal' }],
+      },
+      items: [],
+      restore: [{ kind: 'uninstall_plugin', pluginId: 'p111111111111', installedAt: 1_000 }],
+      expiresAt: 1_700_000_000_000,
+      outcome: { kind: 'done', needsSetup: ['apiToken'] },
+      after: null,
+    },
+    {
+      kind: 'extension_change',
+      id: 'e:22c',
+      action: 'switch',
+      install: null,
+      items: [
+        {
+          kind: 'theme',
+          id: 'nord',
+          title: 'Nord',
+          field: 'theme',
+          from: 'Tutti',
+          to: 'Nord',
+        },
+      ],
+      restore: [{ kind: 'theme_active', from: 'kettu', to: 'nord' }],
+      expiresAt: 0,
+      outcome: { kind: 'done' },
+      after: 'm:1',
+    },
+    {
       kind: 'settings_change',
       id: 'e:21',
       items: [
@@ -1432,7 +1480,10 @@ describe('entryMessageId', () => {
   it("gives the agent's message id of a message entry", () => {
     expect(entryMessageId('m:msg_1')).toBe('msg_1')
     expect(entryMessageId('m:msg_1#agent')).toBe('msg_1')
+    expect(entryMessageId('m:msg_1#agent#2')).toBe('msg_1')
     expect(entryMessageId('m:item-3#thought')).toBe('item-3')
+    expect(entryMessageId('m:item-3#thought#3')).toBe('item-3')
+    expect(entryMessageId('m:step-1#user#2')).toBe('step-1')
   })
 
   it('gives null for an entry without one', () => {
@@ -2394,5 +2445,22 @@ describe('pendingInterSession read-only task projection (#5015)', () => {
       { op: 'session.update', changes: { pendingInterSession: [] } },
     ])
     expect(cleared.session.pendingInterSession).toEqual([])
+  })
+})
+
+describe('isMemoryProposal and isMemoryStep', () => {
+  it('classifies global, project, and bot memory entries by status rather than layer', () => {
+    for (const layer of ['global', 'project', 'bot'] as const) {
+      expect(isMemoryProposal({ layer, status: 'written' })).toBe(false)
+      expect(isMemoryStep({ layer, status: 'written' })).toBe(true)
+      expect(isMemoryProposal({ layer, status: 'undone' })).toBe(false)
+      expect(isMemoryStep({ layer, status: 'undone' })).toBe(true)
+      expect(isMemoryProposal({ layer, status: 'proposed' })).toBe(true)
+      expect(isMemoryStep({ layer, status: 'proposed' })).toBe(false)
+      expect(isMemoryProposal({ layer, status: 'accepted' })).toBe(true)
+      expect(isMemoryStep({ layer, status: 'accepted' })).toBe(false)
+      expect(isMemoryProposal({ layer, status: 'declined' })).toBe(true)
+      expect(isMemoryStep({ layer, status: 'declined' })).toBe(false)
+    }
   })
 })

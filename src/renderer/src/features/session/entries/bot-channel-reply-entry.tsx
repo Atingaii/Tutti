@@ -58,7 +58,7 @@ function ReplyLine({
   channelName: string
   className?: string
 }) {
-  const { t } = useTranslation('session')
+  useTranslation('session')
   const place = placeOf(entry, channelName)
   const time = entry.at ? clockTime(entry.at) : ''
   const key =
@@ -92,7 +92,7 @@ function ReplyLine({
       />
       <span className="min-w-0 truncate">
         <Trans
-          t={t}
+          ns="session"
           i18nKey={key}
           values={{ place, time }}
           components={{ b: <b className="font-medium text-foreground" dir="auto" /> }}
@@ -150,7 +150,7 @@ function ReplyCard({
         <ChannelMark channel={channel} size={16} />
         <span className="min-w-0 truncate">
           <Trans
-            t={t}
+            ns="session"
             i18nKey="channelReply.waiting"
             values={{ place }}
             components={{ b: <b className="font-medium text-foreground" dir="auto" /> }}

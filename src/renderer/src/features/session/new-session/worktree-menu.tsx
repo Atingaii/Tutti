@@ -6,7 +6,6 @@ import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
   CloudIcon,
-  Folder01Icon,
   FolderLinksIcon,
   GitBranchIcon,
   GitCommitIcon,
@@ -38,7 +37,6 @@ import { Skeleton } from '@renderer/components/ui/skeleton'
 import { toast } from '@renderer/components/ui/toast'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { Glyph } from '@renderer/features/shell/glyph'
-import { ProjectFolderMark } from '@renderer/features/shell/project-icon'
 import { shortAgo } from '@renderer/lib/format'
 import { errorMessage, host } from '@renderer/lib/host'
 import { glide } from '@renderer/lib/motion'
@@ -68,7 +66,7 @@ import {
   type LocalBranchGroup,
   type LocalBranchSwitchFailure,
 } from './local-branch'
-import { currentBase, useWorktreeStatus } from './worktree-base'
+import { currentBase, useGitStatus, useWorktreeStatus } from './worktree-base'
 import {
   buildWorktreeBaseGroups,
   resolveSelectedWorktreeRepos,
@@ -188,6 +186,8 @@ export function WorktreeMenu({
     branchesRepoPath && read && sameRepoPath(read.repoPath, branchesRepoPath) ? read.loaded : null
   const baseLoaded = worktree ? loaded : null
 
+  const rawLocalStatus = useGitStatus(status ? '' : projectPath)
+  const localStatus = status ?? rawLocalStatus
   const localCurrent = status ? currentBase(status) : null
   const baseInfo = useMemo(
     () =>
@@ -248,9 +248,14 @@ export function WorktreeMenu({
     setPage(next)
   }
   const localLabel = (value: string | null): string =>
-    status && value && value === status.head.oid && !status.head.branch
+    localStatus && value && value === localStatus.head.oid && !localStatus.head.branch
       ? shortOid(value)
       : (value ?? '')
+  const localBranch = localStatus ? localLabel(currentBase(localStatus)) : ''
+  const localDetached = Boolean(
+    localStatus && !localStatus.head.branch && (localStatus.head.detached || localStatus.head.oid),
+  )
+  const localIcon = localDetached ? GitCommitIcon : GitBranchIcon
   const baseLabel = (value: string | null): string =>
     baseStatus && value && value === baseStatus.head.oid && !baseStatus.head.branch
       ? shortOid(value)
@@ -328,30 +333,21 @@ export function WorktreeMenu({
           />
         }
       >
-        <Glyph
-          icon={
-            worktree
-              ? WORKTREE_ICON
-              : !status
-                ? Folder01Icon
-                : status.head.branch
-                  ? GitBranchIcon
-                  : GitCommitIcon
-          }
-          size={13}
-        />
+        <Glyph icon={worktree ? WORKTREE_ICON : localIcon} size={13} />
         <span className="tutti-tray-link__text">
           {worktree && multiRepo ? (
             t('worktree.newMultiTrigger', { count: selectedRepos.length })
-          ) : !status ? (
-            t('worktree.local')
-          ) : (
+          ) : worktree && status ? (
             <Trans
-              t={t}
-              i18nKey={worktree ? 'worktree.newTrigger' : 'worktree.localTrigger'}
-              values={{ branch: worktree ? baseLabel(base) : localLabel(localCurrent) }}
+              ns="session"
+              i18nKey="worktree.newTrigger"
+              values={{ branch: baseLabel(base) }}
               components={{ name: <span className="font-mono" /> }}
             />
+          ) : localBranch ? (
+            <span className="font-mono">{localBranch}</span>
+          ) : (
+            t('worktree.local')
           )}
         </span>
       </PopoverTrigger>
@@ -372,6 +368,8 @@ export function WorktreeMenu({
               baseCurrent={worktreeCurrent}
               baseDetached={baseInfo.detached}
               base={base}
+              localBranch={localBranch}
+              localIcon={localIcon}
               localLabel={localLabel}
               baseLabel={baseLabel}
               loaded={baseLoaded}
@@ -508,6 +506,8 @@ function Home({
   baseCurrent,
   baseDetached,
   base,
+  localBranch,
+  localIcon,
   localLabel,
   baseLabel,
   loaded,
@@ -532,6 +532,8 @@ function Home({
   baseCurrent: string | null
   baseDetached: boolean
   base: string | null
+  localBranch: string
+  localIcon: IconSvgElement
   localLabel: (value: string | null) => string
   baseLabel: (value: string | null) => string
   loaded: Loaded
@@ -572,7 +574,11 @@ function Home({
         value={where}
         onChange={onChangeWhere}
         options={[
-          { value: 'local', label: t('worktree.local'), icon: <ProjectFolderMark size={16} /> },
+          {
+            value: 'local',
+            label: localBranch || t('worktree.local'),
+            icon: <Glyph icon={localIcon} size={15} />,
+          },
           {
             value: 'worktree',
             label: t('worktree.new'),
@@ -1327,7 +1333,7 @@ function NamePage({ projectPath, onBack }: { projectPath: string; onBack: () => 
         ) : (
           <p className="text-meta text-tertiary">
             <Trans
-              t={t}
+              ns="session"
               i18nKey="worktree.nameHelp"
               values={{ example }}
               components={{ code: <span className="font-mono text-code" /> }}
@@ -1415,7 +1421,7 @@ export function WorktreeNote({
         <Glyph icon={WORKTREE_ICON} size={12} className="shrink-0 text-icon" />
         <span className="min-w-0 truncate">
           <Trans
-            t={t}
+            ns="session"
             i18nKey={named ? 'worktree.noteMultiNamed' : 'worktree.noteMultiAuto'}
             count={selectedRepoCount}
             components={{ branch: code(named ? branch : '') }}
@@ -1444,7 +1450,7 @@ export function WorktreeNote({
       <Glyph icon={WORKTREE_ICON} size={12} className="shrink-0 text-icon" />
       <span className="min-w-0 truncate">
         <Trans
-          t={t}
+          ns="session"
           i18nKey={key}
           components={{
             base: detached ? code(shortOid(base)) : <b className="font-medium">{base}</b>,

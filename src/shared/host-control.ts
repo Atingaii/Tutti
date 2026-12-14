@@ -20,7 +20,7 @@ import type { ComputerApp, ComputerFrame, ComputerHold } from './computer-use'
 import type { FileAccessCopiedFile, FileAccessMode, FileAccessStatus } from './file-access'
 import type { ExternalMcpStatus } from './external-mcp'
 import type { ControlOutcome } from './control'
-import type { SshAuditRecord, SshSecretsPush, SshVaultSnapshot } from './ssh-vault'
+import type { SshAuditRecord, SshSecretsPush, SshTestResult, SshVaultSnapshot } from './ssh-vault'
 import type { Locale } from './locale'
 import type { MarketAccount, MarketCall, MarketCallAnswer } from './market-publish'
 import type { MediaGrantRecord } from './media'
@@ -28,6 +28,7 @@ import type { NotificationSoundScenario } from './notification-sounds'
 import type { Platform } from './platform'
 import type { PlanLimitNoticeLevel } from './plan-limits'
 import type { PortError } from './port-rpc'
+import type { ProtocolBridgeFailureCode } from './protocol-bridge'
 import type { DeviceActivity, PairedVia } from './remote/activity'
 import type { NewDevice, PairedDevice, PortDevice } from './remote/device'
 import type {
@@ -77,6 +78,7 @@ import type {
   SettingsPatch,
   TerminalSettings,
 } from './settings'
+import type { ThemeMarketplaceInstallResult } from './themes'
 import type { LiveQuickOptions } from './remote/push'
 import type { AgentId, HarnessId } from './thread'
 import type { UpdateResumeSession } from './update-resume'
@@ -288,8 +290,19 @@ export type MainToHost =
   | { type: 'open-browser-result'; callId: number; ok: boolean }
   // The answer to a host:resolve-proxy: PAC proxy string from the OS/Chromium proxy stack, or null.
   | { type: 'proxy-result'; callId: number; proxy: string | null }
+  // How far the download a host:protocol-bridge started has come, 0 to 100.
+  | { type: 'protocol-bridge-progress'; callId: number; percent: number }
+  // The answer to a host:protocol-bridge: the installed binary, or why it could not be installed.
+  | {
+      type: 'protocol-bridge-result'
+      callId: number
+      path: string | null
+      error: { code: ProtocolBridgeFailureCode; message: string } | null
+    }
   // The answer to a host:settings-call.
   | { type: 'settings-result'; callId: number; answer: SettingsCallAnswer }
+  // The answer to a host:theme-call.
+  | { type: 'theme-result'; callId: number; answer: ThemeCallAnswer }
   // The answer to a host:plugin-secret: null once the key store holds the change, else why not.
   | { type: 'plugin-secret-result'; callId: number; error: string | null }
   // The answer to a host:bot-webhook-secret: null once the key store holds the change, else why not.
@@ -393,6 +406,30 @@ export type SettingsCall =
 
 /** The snapshot after the call, or why the owner refused the change, which changed nothing. */
 export type SettingsCallAnswer = { result: SettingsSnapshot } | { error: string }
+
+/** Summary of an installed theme returned by main/daemon to agent-host extension tools. */
+export interface HostThemeSummary {
+  id: string
+  name: string
+  active: boolean
+  source: 'builtin' | 'marketplace' | 'plugin' | 'file'
+  listingId?: string
+  pluginId?: string
+  handle?: string
+  official?: boolean
+}
+
+export type ThemeCall =
+  | { kind: 'list' }
+  | { kind: 'installMarketplace'; listingId: string; use: boolean }
+  | { kind: 'remove'; id: string }
+
+export type ThemeCallResult =
+  | { kind: 'list'; chosen: string; themes: HostThemeSummary[] }
+  | { kind: 'installMarketplace'; result: ThemeMarketplaceInstallResult; chosen: string }
+  | { kind: 'remove'; removed: boolean }
+
+export type ThemeCallAnswer = { result: ThemeCallResult } | { error: string }
 
 /** A file of an artifact's version: its path in the artifact, and where its bytes lie on disk. */
 export interface ArtifactContentFile {
@@ -655,6 +692,8 @@ export type HostToMain =
       allowUpload?: string
       /** 是否为隔离 Bot 工作会话（强制锁定内置浏览器）。 */
       isolated?: boolean
+      /** Whether external `http(s)` origins require per-site confirmation cards for this session. */
+      strictOrigins?: boolean
     }
   // The last running turn that used the session's page ended: the page is nobody's now.
   | { type: 'host:browser-turn-ended'; sessionId: string }
@@ -687,6 +726,9 @@ export type HostToMain =
   | { type: 'host:open-browser'; callId: number; url: string }
   // Ask main or the daemon to resolve the OS system proxy for an http(s) URL; answered by proxy-result.
   | { type: 'host:resolve-proxy'; callId: number; url: string }
+  // Ask main or the daemon for the installed protocol converter, downloading it first when missing;
+  // answered by protocol-bridge-result, after protocol-bridge-progress while it downloads.
+  | { type: 'host:protocol-bridge'; callId: number }
   // Keeps a plugin's secret in the key store, or with a null value clears it; with a null key it
   // clears every secret of the plugin. Answered by plugin-secret-result, after host:market-keys.
   | {
@@ -717,6 +759,9 @@ export type HostToMain =
   // An agent's settings tool reads the settings, or changes them through the same checks as the
   // Settings page, from whoever keeps the file: main or the daemon. Answered by settings-result.
   | { type: 'host:settings-call'; callId: number; call: SettingsCall }
+  // An agent's extension tools list, install, or undo themes via main or daemon ThemeStore.
+  // Answered by theme-result.
+  | { type: 'host:theme-call'; callId: number; call: ThemeCall }
   // The artifacts service's port (and optional external HTTP MCP port), which browser pages must never reach.
   | { type: 'host:service-port'; port: number | null; externalPort?: number | null }
   // A session's card allowed an app always: main keeps it in the settings, which come back.
@@ -731,6 +776,8 @@ export type HostToMain =
   | { type: 'host:plugin-themes' }
   // Append one host-local Managed SSH audit record to ssh-audit.jsonl.
   | { type: 'host:ssh-audit'; record: SshAuditRecord }
+  // Persist Managed SSH probe results (status, remote OS, known_hosts metadata) into ssh-servers.json.
+  | { type: 'host:ssh-probe-results'; results: SshTestResult[] }
   // Ask main to render an HTML preview or artifact canvas frame to PNG for a decision card.
   | {
       type: 'host:decision-render'

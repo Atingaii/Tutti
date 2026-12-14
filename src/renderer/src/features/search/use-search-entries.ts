@@ -21,7 +21,6 @@ import { languageText, surfaceTitle } from '@renderer/features/plugin-views/plug
 import { scheduleWords } from '@renderer/features/routines/model'
 import { projectNameHints } from '@renderer/features/session/project-names'
 import { shortcutList, type ShortcutAction } from '@renderer/features/shell/shortcuts'
-import { useCloudOff } from '@renderer/lib/cloud'
 import { basename, dirname, shortAgo } from '@renderer/lib/format'
 import { hostOfPath, hostPath } from '@renderer/lib/host-paths'
 import { i18n } from '@renderer/lib/i18n'
@@ -58,7 +57,6 @@ import { sidebarPageForSearchAction } from '@shared/sidebar-nav-hidden'
 import { useGitHubStarStore } from '@renderer/stores/github-star'
 import { useSettingsStore } from '@renderer/stores/settings'
 import { useTasksStore } from '@renderer/stores/tasks'
-import type { SettingsSection } from '@renderer/stores/view'
 import {
   useHostName,
   useNamesHosts,
@@ -67,33 +65,8 @@ import {
   useWindowHosts,
 } from '@renderer/stores/window-host'
 import { useWorkflowsStore, workflowsKey } from '@renderer/stores/workflows'
+import { SETTINGS_SECTIONS } from '@shared/settings-catalog'
 import { haystackOf, SEARCH_ACTIONS, type SearchAction, type SearchEntry } from './search-model'
-
-/** Settings sections in the order the page lists them. */
-const SECTIONS: readonly SettingsSection[] = [
-  'general',
-  'conversation',
-  'appearance',
-  'shortcuts',
-  'notifications',
-  'account',
-  'sync',
-  'hosts',
-  'browser',
-  'agents',
-  'harnesses',
-  'providers',
-  'memory',
-  'usage',
-  'git',
-  'archived',
-  'artifacts',
-  'sharing',
-  'terminal',
-  'remote',
-  'advanced',
-  'about',
-]
 
 const ACTION_SHORTCUT: Partial<Record<SearchAction, ShortcutAction>> = {
   newSession: 'newSession',
@@ -328,6 +301,7 @@ function useLazyArchivedSessions(includeArchived: boolean, query: string): Sessi
 function useSessionEntries(includeArchived: boolean, query: string): SearchEntry[] {
   const { t } = useTranslation('sidebar')
   const byId = useSessionsStore((s) => s.byId)
+  const botsById = useBotsStore((s) => s.byId)
   const projects = useProjectsStore(useShallow((s) => s.projects))
   const lineOf = useSessionLine()
   const shows = useShowsHost()
@@ -343,6 +317,8 @@ function useSessionEntries(includeArchived: boolean, query: string): SearchEntry
       if (
         !isSessionSearchable({
           origin: summary.origin,
+          bot: summary.bot,
+          botConfig: summary.bot?.botId ? botsById[summary.bot.botId] : undefined,
           prepared: summary.prepared,
           missing: summary.missing,
           empty: summary.empty,
@@ -378,7 +354,7 @@ function useSessionEntries(includeArchived: boolean, query: string): SearchEntry
       for (const summary of lazyArchived) pushSummary(summary, true)
     }
     return out
-  }, [byId, lazyArchived, projects, lineOf, shows, includeArchived, t])
+  }, [byId, botsById, lazyArchived, projects, lineOf, shows, includeArchived, t])
 }
 
 /**
@@ -388,6 +364,7 @@ function useSessionEntries(includeArchived: boolean, query: string): SearchEntry
 export function useArchivedSessionMatchCount(query: string, enabled: boolean): number {
   const { t } = useTranslation('sidebar')
   const byId = useSessionsStore((s) => s.byId)
+  const botsById = useBotsStore((s) => s.byId)
   const projects = useProjectsStore(useShallow((s) => s.projects))
   const lineOf = useSessionLine()
   const shows = useShowsHost()
@@ -454,6 +431,8 @@ export function useArchivedSessionMatchCount(query: string, enabled: boolean): n
       if (
         !isSessionSearchable({
           origin: summary.origin,
+          bot: summary.bot,
+          botConfig: summary.bot?.botId ? botsById[summary.bot.botId] : undefined,
           prepared: summary.prepared,
           missing: summary.missing,
           empty: summary.empty,
@@ -468,7 +447,7 @@ export function useArchivedSessionMatchCount(query: string, enabled: boolean): n
       if (matchesSearchWords(haystack, words)) count++
     }
     return count
-  }, [enabled, query, byId, projects, lineOf, shows, lazyHosts])
+  }, [enabled, query, byId, botsById, projects, lineOf, shows, lazyHosts])
 
   const lazyCount =
     enabled && lazyHosts.length > 0 && lazyState.key === countKey ? lazyState.count : 0
@@ -988,17 +967,15 @@ function usePluginSettingEntries(): SearchEntry[] {
 
 function useSectionEntries(): SearchEntry[] {
   const { t } = useTranslation(['settings', 'usage'])
-  const cloudOff = useCloudOff()
   return useMemo(() => {
     const english = i18n.getFixedT('en', ['settings', 'usage'])
-    const noAccount = isWeb || cloudOff
-    return SECTIONS.filter(
-      (id) => !(noAccount && id === 'account') && !(isWeb && id === 'sync'),
-    ).map((id): SearchEntry => {
+    return SETTINGS_SECTIONS.filter((id) => !(isWeb && id === 'account')).map((id): SearchEntry => {
       const usage = id === 'usage'
       const title = usage ? t('usage:settings.title') : t(`settings:sections.${id}`)
       const inEnglish = usage ? english('usage:settings.title') : english(`settings:sections.${id}`)
-      const description = usage ? t('usage:settings.description') : t(`settings:pages.${id}`)
+      const description = usage
+        ? t('usage:settings.description')
+        : t(id === 'artifacts' ? 'settings:pages.artifactsSection' : `settings:pages.${id}`)
       return {
         kind: 'section',
         key: `section:${id}`,
@@ -1010,5 +987,5 @@ function useSectionEntries(): SearchEntry[] {
         section: id,
       }
     })
-  }, [t, cloudOff])
+  }, [t])
 }

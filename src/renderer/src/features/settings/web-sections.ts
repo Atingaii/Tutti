@@ -16,16 +16,17 @@ const LEFT_OUT: Partial<Record<SectionDef['id'], readonly string[] | 'all'>> = {
   ...(isHosted ? {} : { account: 'all' as const }),
   ...(isWorkspace ? { remote: 'all' as const, hosts: ['device-name', 'forget'] } : {}),
   // Tutti's cloud is switched on the computer itself.
-  general: [
-    'confirm-quit',
-    'background',
-    'open-at-login',
-    'tray-icon',
+  account: [
+    ...(isHosted
+      ? []
+      : ['account', 'plan', 'devices', 'storage', 'points', 'subscription', 'account-footer']),
     'cloud',
     'other-connections',
   ],
+  general: ['confirm-quit', 'background', 'open-at-login'],
   appearance: [
     'app-icon',
+    'tray-icon',
     'tray-icon-style',
     'tray-icon-color',
     'zoom',
@@ -33,6 +34,8 @@ const LEFT_OUT: Partial<Record<SectionDef['id'], readonly string[] | 'all'>> = {
     'toolbar-pin',
   ],
   notifications: ['badge'],
+  permissions: ['allowed-sites'],
+  advanced: ['browser-proxy'],
 }
 
 /**

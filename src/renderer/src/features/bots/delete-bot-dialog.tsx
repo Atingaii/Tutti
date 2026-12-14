@@ -172,25 +172,25 @@ export function DeleteBotDialog({
         <div className="kbd__label">{t('delete.goes')}</div>
         <ul className="kbd__list">
           <Line icon={BubbleChatIcon}>
-            <Trans t={t} i18nKey="delete.chats" count={chats} components={bold} />
+            <Trans ns="bots" i18nKey="delete.chats" count={chats} components={bold} />
           </Line>
           <Line icon={Idea01Icon}>
             {spaceBytes ? (
               <Trans
-                t={t}
+                ns="bots"
                 i18nKey="delete.memorySize"
                 count={bot.memoryCount}
                 values={{ size: storageBytes(spaceBytes) }}
                 components={bold}
               />
             ) : (
-              <Trans t={t} i18nKey="delete.memory" count={bot.memoryCount} components={bold} />
+              <Trans ns="bots" i18nKey="delete.memory" count={bot.memoryCount} components={bold} />
             )}
           </Line>
           {entries.length > 0 && (
             <Line icon={Plug01Icon}>
               <Trans
-                t={t}
+                ns="bots"
                 i18nKey={hasWebhooks ? 'delete.entriesWebhook' : 'delete.entries'}
                 count={entries.length}
                 values={{ names: entries.join(sep) }}
@@ -206,7 +206,7 @@ export function DeleteBotDialog({
               {kept.count > 0 && (
                 <Line icon={Folder01Icon}>
                   <Trans
-                    t={t}
+                    ns="bots"
                     i18nKey={kept.projects.length > 0 ? 'delete.work' : 'delete.workNoProject'}
                     count={kept.count}
                     values={{ projects: projectList }}
@@ -220,7 +220,7 @@ export function DeleteBotDialog({
                     t('delete.routine', { name: routines[0].name })
                   ) : (
                     <Trans
-                      t={t}
+                      ns="bots"
                       i18nKey="delete.routines"
                       count={routines.length}
                       components={bold}

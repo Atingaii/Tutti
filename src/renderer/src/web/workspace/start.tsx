@@ -134,7 +134,7 @@ async function openMachine(
           })
           stopWatching = watchWorkspace(async () => {
             try {
-              const next = await session.snapshot()
+              const next = await session.poll()
               if (signal.aborted) return
               registered = next.machines
               const current = registered.find(({ id }) => id === machine.id)

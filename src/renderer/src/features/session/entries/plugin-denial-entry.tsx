@@ -12,7 +12,7 @@ export const PluginDenialEntry = memo(function PluginDenialEntry({
   sessionId,
   entryId,
 }: EntryProps) {
-  const { t } = useTranslation('session')
+  useTranslation('session')
   const entry = useEntry(sessionId, entryId, 'plugin_denial')
   const animation = useEntryAnimation(sessionId, entryId)
   if (!entry) return null
@@ -24,7 +24,7 @@ export const PluginDenialEntry = memo(function PluginDenialEntry({
       </MarkerIcon>
       <MarkerContent data-selectable="">
         <Trans
-          t={t}
+          ns="session"
           i18nKey="pluginDenial.text"
           values={{ plugin: entry.plugin, request: entry.request, reason: entry.reason }}
           components={{ b }}

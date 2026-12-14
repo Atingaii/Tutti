@@ -39,7 +39,6 @@ import {
   ZOOM_LEVELS,
   stepZoom,
   type CustomProxyUrlIssue,
-  type EffortControl as EffortControlStyle,
   type LightModel,
   type SettingsFile,
   type ThinkingTranslationModel,
@@ -93,7 +92,6 @@ import { agentName, isInstalled, menuAgents, usableAgents } from '@renderer/stor
 import { useHostScope } from '@renderer/stores/host-scope'
 import { openSettingsRow } from '@renderer/stores/view'
 import { advancedProxyBrowserLinkage } from '@renderer/stores/browser-proxy-state'
-import { useSettingsStore } from '@renderer/stores/settings'
 import { useOtherHost } from '@renderer/stores/hosts'
 import { moveBoardPlacement } from '@renderer/features/shell/open-surfaces'
 import { setNewSessionBoardMode, useViewStore } from '@renderer/stores/view'
@@ -133,16 +131,7 @@ import {
 import type { AllowedSite } from './allowed-sites'
 import { LanguageFlag } from './language-flag'
 import { modelGroups, modelName, pinnedValue } from './model-picker-options'
-import {
-  BlockLine,
-  FlashMark,
-  GroupNote,
-  ItemLine,
-  Notice,
-  PendingItemRow,
-  RowLine,
-  Thing,
-} from './rows'
+import { BlockLine, GroupNote, ItemLine, Notice, PendingItemRow, RowLine, Thing } from './rows'
 import { useApply } from './use-apply'
 
 /** The settings of the host the section shows, this computer's own keys among them. */
@@ -242,6 +231,7 @@ export function GeneralSwitch({
 }: {
   field:
     | 'restoreLastSession'
+    | 'autoResumeAfterUpdate'
     | 'confirmQuitWhileRunning'
     | 'sessionTitles'
     | 'localizeUpstreamTitles'
@@ -251,6 +241,7 @@ export function GeneralSwitch({
     | 'autoArchiveFinishedSessions'
     | 'autoArchiveFinishedBotWork'
     | 'promptSuggestions'
+    | 'strictPermissions'
     | 'agentPasswords'
     | 'documentProjectFiles'
     | 'background'
@@ -915,14 +906,13 @@ type ColorMode = SettingsFile['appearance']['theme']
 
 const COLOR_MODES: readonly ColorMode[] = ['system', 'light', 'dark']
 
-/** The color mode, at the end of the Theme group's label, where search finds it as its own row. */
+/** The color mode selector in Settings > Appearance. */
 export function ColorMode() {
   const { t } = useTranslation('settings')
   const value = useSettings().appearance.theme
   const [apply, error] = useApply()
   return (
-    <span data-setting-row="color-mode" className="k-row k-end">
-      <FlashMark id="color-mode" />
+    <span className="k-end">
       <ControlError error={error} />
       <Segmented
         label={t('appearance.colorMode.name')}
@@ -1030,7 +1020,7 @@ export function TextSize({ label }: { label: ReactNode }) {
       {/* The thread's own prose rules, its inline code included. */}
       <p aria-hidden className="markdown k-inset text-prose">
         <Trans
-          t={t}
+          ns="settings"
           i18nKey="appearance.textSize.preview"
           components={{ code: <code data-streamdown="inline-code" /> }}
         />
@@ -1239,34 +1229,6 @@ export function ReduceMotion() {
           { value: 'always', label: t('appearance.reduceMotion.always') },
         ]}
         onChange={(v) => apply({ appearance: { reduceMotion: v } })}
-      />
-    </>
-  )
-}
-
-export function EffortControl() {
-  const { t } = useTranslation('settings')
-  // 外观页归属本端窗口（桌面端改本机并广播给 Web 端，Web 端经 WebSettings 与主机双向同步），避免受 HostPicker 影响
-  const value = useSettingsStore((s) => s.settings.appearance.effortControl)
-  const [error, setError] = useState<string | null>(null)
-  const apply = (effortControl: EffortControlStyle) => {
-    setError(null)
-    useSettingsStore
-      .getState()
-      .update({ appearance: { effortControl } })
-      .catch((e: unknown) => setError(errorMessage(e)))
-  }
-  return (
-    <>
-      <ControlError error={error} />
-      <Segmented
-        label={t('appearance.effortControl.name')}
-        value={value}
-        options={[
-          { value: 'dial', label: t('appearance.effortControl.dial') },
-          { value: 'segments', label: t('appearance.effortControl.segments') },
-        ]}
-        onChange={apply}
       />
     </>
   )

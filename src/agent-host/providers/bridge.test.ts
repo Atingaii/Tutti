@@ -461,3 +461,45 @@ it('tries alternate model listings after a 403 only on the configured origin', a
   ])
   expect(result.models[0]?.id).toBe('example')
 })
+
+it('isolates concurrent custom ACP requests by model and lease without forwarding credentials from the caller', async () => {
+  const bridge = new ProviderBridge()
+  try {
+    const received: { model: string; secret: string | null }[] = []
+    const start = (model: string) =>
+      bridge.direct({
+        agentId: 'qwen',
+        providerId: 'same',
+        model,
+        url: 'https://example.test/v1/chat/completions',
+        headers: { authorization: 'Bearer private' },
+        fetch: async (_, init) => {
+          received.push({
+            model: JSON.parse(String(init?.body)).model,
+            secret: new Headers(init?.headers).get('authorization'),
+          })
+          return Response.json({ ok: true })
+        },
+      })
+    const a = await start('first'),
+      b = await start('second')
+    const run = (token: string) =>
+      fetch(a.baseUrl + '/chat/completions', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + token },
+        body: JSON.stringify({ model: 'ignore', messages: [] }),
+      })
+    expect(a.apiKey).not.toEqual('private')
+    expect((await run(a.apiKey)).status).toBe(200)
+    a.release()
+    expect((await run(a.apiKey)).status).toBe(403)
+    expect((await run(b.apiKey)).status).toBe(200)
+    b.release()
+    expect(received).toEqual([
+      { model: 'first', secret: 'Bearer private' },
+      { model: 'second', secret: 'Bearer private' },
+    ])
+  } finally {
+    bridge.dispose()
+  }
+})

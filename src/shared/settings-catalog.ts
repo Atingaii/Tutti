@@ -2,7 +2,7 @@
 // reads and changes, and what agents may do with it. The page draws its rows' words from here, and
 // Tutti's settings tools read the same entries, so a row added to the page is one agents see.
 
-import { isFullAccessMode } from './agents'
+import { isFullAccessMode, takesOptionalPermissionModes } from './agents'
 import { AUTOFIX_FAILURES_MAX, AUTOFIX_FAILURES_MIN } from './autofix'
 import { takesAutoCompact } from './auto-compact'
 import { IDLE_RELEASE_MODES } from './idle-release'
@@ -24,6 +24,7 @@ import {
   CODE_SIZES,
   CONVERSATION_WIDTHS,
   DEFAULT_TRAY_ICON_COLOR,
+  EFFORT_STYLES,
   isFontFamilyName,
   isSessionTitleConstraints,
   isTrayIconColor,
@@ -35,6 +36,7 @@ import {
   NEW_SESSION_WORKSPACES,
   REMOTE_PREVENT_SLEEP_MODES,
   RUNNING_SENDS,
+  THIS_COMPUTER_NAMES,
   THOUGHT_EXPAND_MODES,
   TOKEN_UNITS,
   TRAY_ICON_STYLES,
@@ -54,42 +56,87 @@ import { STARTED_LIMIT_MAX, STARTED_LIMIT_MIN, type StartedLimitKey } from './st
 import type { AgentId, HarnessId } from './thread'
 import { WORKING_STEP_LIMITS } from './workflow'
 
+/** The sections Settings lists, in its order: this client's, then a host's, then About. */
 export const SETTINGS_SECTIONS = [
   'general',
-  'conversation',
   'appearance',
+  'conversation',
+  'notifications',
   'shortcuts',
+  'account',
+  'browser',
+  'remote',
   'agents',
   'harnesses',
   'providers',
   'memory',
-  'terminal',
-  'ssh-servers',
-  'git',
-  'notifications',
-  'account',
-  'sync',
-  'usage',
-  'archived',
+  'workflows',
+  'bots',
+  'devtools',
+  'permissions',
   'artifacts',
-  'sharing',
-  'remote',
-  'hosts',
-  'browser',
-  'devices',
-  'computer-use',
-  'system-permissions',
-  'project-config',
+  'usage',
+  'storage',
   'advanced',
   'about',
 ] as const
-export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number] | keyof typeof SETTINGS_PARTS
+
+/**
+ * Sections Settings had before they were gathered into others, and the section each is part of
+ * now. Links, catalog rows and saved places still name them, so they open that part of it.
+ */
+export const SETTINGS_PARTS = {
+  hosts: 'remote',
+  devices: 'permissions',
+  sync: 'account',
+  sharing: 'artifacts',
+  archived: 'storage',
+  git: 'devtools',
+  terminal: 'devtools',
+  'ssh-servers': 'devtools',
+  'computer-use': 'permissions',
+  'system-permissions': 'permissions',
+  'project-config': 'permissions',
+} as const satisfies Record<string, (typeof SETTINGS_SECTIONS)[number]>
+
+export type SettingsPart = SettingsSection | keyof typeof SETTINGS_PARTS
+
+/** Parts that are a page of their own inside their section, opened from a row there. */
+const PART_PAGES: ReadonlySet<SettingsPart> = new Set(['sync', 'archived'])
+
+export function isSettingsPart(value: string): value is SettingsPart {
+  return (
+    (SETTINGS_SECTIONS as readonly string[]).includes(value) || Object.hasOwn(SETTINGS_PARTS, value)
+  )
+}
+
+/** The section a part is in. */
+export function sectionOfPart(part: SettingsPart): SettingsSection {
+  return Object.hasOwn(SETTINGS_PARTS, part)
+    ? SETTINGS_PARTS[part as keyof typeof SETTINGS_PARTS]
+    : (part as SettingsSection)
+}
+
+/**
+ * Where a part's page, or one of its items, is now: its section, and the item that section
+ * knows it by, `part:item` for a part gathered into it, or the part for one that is a page there.
+ */
+export function settingsPlace(
+  part: SettingsPart,
+  item: string | null,
+): { section: SettingsSection; item: string | null } {
+  const section = sectionOfPart(part)
+  if (section === part) return { section, item }
+  if (PART_PAGES.has(part)) return { section, item: part }
+  return { section, item: item === null ? null : `${part}:${item}` }
+}
 
 /**
  * Where a row is: a section of Settings, or `marketplace` for a plugin's settings, which are on the
  * plugin's own page there.
  */
-export type CatalogSection = SettingsSection | 'marketplace'
+export type CatalogSection = SettingsPart | 'marketplace'
 
 /**
  * What a row's value is: one the tools may change (a switch, a choice, a number, a text), one they
@@ -437,13 +484,9 @@ function notificationSoundScenario(scenario: NotificationSoundScenario): Catalog
 /** An optional guardrail limit on the sessions agents start (null = unlimited). */
 function startedLimit(
   key: StartedLimitKey,
-): Pick<
-  CatalogEntry,
-  'access' | 'warning' | 'kind' | 'min' | 'max' | 'nullable' | 'get' | 'patch'
-> {
+): Pick<CatalogEntry, 'access' | 'kind' | 'min' | 'max' | 'nullable' | 'get' | 'patch'> {
   return {
-    access: 'raise',
-    warning: 'agentSettings.warning.startedLimits',
+    access: 'change',
     kind: 'number',
     min: STARTED_LIMIT_MIN,
     max: STARTED_LIMIT_MAX,
@@ -458,7 +501,7 @@ const ENTRIES = {
   'general.language': {
     section: 'general',
     row: 'language',
-    group: 'general.groups.input',
+    group: 'general.groups.language',
     name: 'general.language.name',
     description: 'general.language.description',
     keywords: 'general.language.keywords',
@@ -470,9 +513,9 @@ const ENTRIES = {
     ]),
   },
   'general.send-key': {
-    section: 'general',
+    section: 'conversation',
     row: 'send-key',
-    group: 'general.groups.input',
+    group: 'conversation.groups.composer',
     name: 'general.sendKey.name',
     description: 'general.sendKey.description',
     keywords: 'general.sendKey.keywords',
@@ -487,9 +530,9 @@ const ENTRIES = {
     ]),
   },
   'general.running-send': {
-    section: 'general',
+    section: 'conversation',
     row: 'running-send',
-    group: 'general.groups.input',
+    group: 'conversation.groups.composer',
     name: 'general.runningSend.name',
     description: 'general.runningSend.description',
     keywords: 'general.runningSend.keywords',
@@ -521,9 +564,9 @@ const ENTRIES = {
     patch: (value) => ({ general: { defaultAgent: value as AgentId | null } }),
   },
   'general.new-session-list': {
-    section: 'general',
+    section: 'conversation',
     row: 'new-session-list',
-    group: 'general.groups.sessions',
+    group: 'conversation.groups.composer',
     name: 'general.newSessionList.name',
     description: 'general.newSessionList.description',
     keywords: 'general.newSessionList.keywords',
@@ -539,17 +582,28 @@ const ENTRIES = {
   'general.restore': {
     section: 'general',
     row: 'restore',
-    group: 'general.groups.sessions',
+    group: 'general.groups.startup',
     name: 'general.restore.name',
     description: 'general.restore.description',
     part: 'desktop',
     access: 'change',
     ...flag('general', 'restoreLastSession', (file) => file.general.restoreLastSession),
   },
+  'general.auto-resume-after-update': {
+    section: 'general',
+    row: 'auto-resume-after-update',
+    group: 'general.groups.startup',
+    name: 'general.autoResumeAfterUpdate.name',
+    description: 'general.autoResumeAfterUpdate.description',
+    keywords: 'general.autoResumeAfterUpdate.keywords',
+    part: 'host',
+    access: 'change',
+    ...flag('general', 'autoResumeAfterUpdate', (file) => file.general.autoResumeAfterUpdate),
+  },
   'general.confirm-quit': {
     section: 'general',
     row: 'confirm-quit',
-    group: 'general.groups.sessions',
+    group: 'general.groups.startup',
     name: 'general.confirmQuit.name',
     description: 'general.confirmQuit.description',
     keywords: 'general.confirmQuit.keywords',
@@ -571,7 +625,7 @@ const ENTRIES = {
   'general.continue-after-limit': {
     section: 'agents',
     row: 'continue-after-limit',
-    group: 'agents.groups.sessions',
+    group: 'agents.groups.limits',
     name: 'general.continueAfterLimit.name',
     description: 'general.continueAfterLimit.description',
     keywords: 'general.continueAfterLimit.keywords',
@@ -590,10 +644,21 @@ const ENTRIES = {
     access: 'change',
     ...flag('general', 'promptSuggestions', (file) => file.general.promptSuggestions),
   },
+  'general.strict-permissions': {
+    section: 'permissions',
+    row: 'strict-permissions',
+    name: 'general.strictPermissions.name',
+    description: 'general.strictPermissions.description',
+    keywords: 'general.strictPermissions.keywords',
+    part: 'host',
+    access: 'ask',
+    warning: 'agentSettings.warning.strictPermissions',
+    ...flag('general', 'strictPermissions', (file) => file.general.strictPermissions),
+  },
   'general.agent-passwords': {
-    section: 'agents',
+    section: 'permissions',
     row: 'agent-passwords',
-    group: 'agents.groups.sessions',
+    group: 'permissions.groups.agents',
     name: 'general.agentPasswords.name',
     description: 'general.agentPasswords.description',
     keywords: 'general.agentPasswords.keywords',
@@ -655,7 +720,7 @@ const ENTRIES = {
   'general.background': {
     section: 'general',
     row: 'background',
-    group: 'general.groups.sessions',
+    group: 'general.groups.startup',
     name: 'general.background.name',
     description: {
       mac: 'general.background.descriptionMac',
@@ -668,9 +733,9 @@ const ENTRIES = {
     ...flag('general', 'background', (file) => file.general.background),
   },
   'general.outline-summaries': {
-    section: 'general',
+    section: 'conversation',
     row: 'outline-summaries',
-    group: 'general.groups.thread',
+    group: 'conversation.groups.display',
     name: 'general.outlineSummaries.name',
     description: 'general.outlineSummaries.description',
     keywords: 'general.outlineSummaries.keywords',
@@ -679,9 +744,9 @@ const ENTRIES = {
     ...flag('thread', 'outlineSummaries', (file) => file.thread.outlineSummaries),
   },
   'general.prompt-cache-drop-notice': {
-    section: 'general',
+    section: 'conversation',
     row: 'prompt-cache-drop-notice',
-    group: 'general.groups.thread',
+    group: 'conversation.groups.promptCache',
     name: 'general.promptCacheDropNotice.name',
     description: 'general.promptCacheDropNotice.description',
     keywords: 'general.promptCacheDropNotice.keywords',
@@ -690,9 +755,9 @@ const ENTRIES = {
     ...flag('thread', 'promptCacheDropNotice', (file) => file.thread.promptCacheDropNotice),
   },
   'general.thought-expand': {
-    section: 'general',
+    section: 'conversation',
     row: 'thought-expand',
-    group: 'general.groups.thread',
+    group: 'conversation.groups.display',
     name: 'general.thoughtExpand.name',
     description: 'general.thoughtExpand.description',
     keywords: 'general.thoughtExpand.keywords',
@@ -706,9 +771,9 @@ const ENTRIES = {
     ),
   },
   'general.auto-expand-tools': {
-    section: 'general',
+    section: 'conversation',
     row: 'auto-expand-tools',
-    group: 'general.groups.thread',
+    group: 'conversation.groups.display',
     name: 'general.autoExpandTools.name',
     description: 'general.autoExpandTools.description',
     keywords: 'general.autoExpandTools.keywords',
@@ -722,9 +787,9 @@ const ENTRIES = {
     ),
   },
   'general.auto-expand-depth': {
-    section: 'general',
+    section: 'conversation',
     row: 'auto-expand-depth',
-    group: 'general.groups.thread',
+    group: 'conversation.groups.display',
     name: 'general.autoExpandDepth.name',
     description: 'general.autoExpandDepth.description',
     keywords: 'general.autoExpandDepth.keywords',
@@ -738,9 +803,9 @@ const ENTRIES = {
     ),
   },
   'general.auto-collapse-after-turn': {
-    section: 'general',
+    section: 'conversation',
     row: 'auto-collapse-after-turn',
-    group: 'general.groups.thread',
+    group: 'conversation.groups.display',
     name: 'general.autoCollapseAfterTurn.name',
     description: 'general.autoCollapseAfterTurn.description',
     keywords: 'general.autoCollapseAfterTurn.keywords',
@@ -749,9 +814,9 @@ const ENTRIES = {
     ...flag('thread', 'autoCollapseAfterTurn', (file) => file.thread.autoCollapseAfterTurn),
   },
   'general.web-link-previews': {
-    section: 'general',
+    section: 'conversation',
     row: 'web-link-previews',
-    group: 'general.groups.thread',
+    group: 'conversation.groups.display',
     name: 'general.webLinkPreviews.name',
     description: 'general.webLinkPreviews.description',
     keywords: 'general.webLinkPreviews.keywords',
@@ -771,7 +836,7 @@ const ENTRIES = {
     ...flag('general', 'openAtLogin', (file) => file.general.openAtLogin),
   },
   'general.tray-icon': {
-    section: 'general',
+    section: 'appearance',
     row: 'tray-icon',
     group: {
       mac: 'general.groups.menuBar',
@@ -794,19 +859,18 @@ const ENTRIES = {
     ...flag('general', 'trayIcon', (file) => file.general.trayIcon),
   },
   'general.cloud': {
-    section: 'general',
+    section: 'account',
     row: 'cloud',
     group: 'general.groups.cloud',
     name: 'general.cloud.name',
     description: 'general.cloud.note',
     keywords: 'general.cloud.keywords',
     part: 'desktop',
-    access: 'ask',
-    warning: 'agentSettings.warning.cloud',
+    access: 'change',
     ...flag('cloud', 'enabled', (file) => file.cloud.enabled),
   },
   'general.other-connections': {
-    section: 'general',
+    section: 'account',
     row: 'other-connections',
     group: 'general.groups.cloud',
     name: 'general.others.name',
@@ -888,7 +952,7 @@ const ENTRIES = {
   'conversation.prompt-cache-expiry-notice': {
     section: 'conversation',
     row: 'prompt-cache-expiry-notice',
-    group: 'conversation.groups.composer',
+    group: 'conversation.groups.promptCache',
     name: 'conversation.promptCacheExpiryNotice.name',
     description: 'conversation.promptCacheExpiryNotice.description',
     keywords: 'conversation.promptCacheExpiryNotice.keywords',
@@ -897,9 +961,9 @@ const ENTRIES = {
     ...flag('thread', 'promptCacheExpiryNotice', (file) => file.thread.promptCacheExpiryNotice),
   },
   'conversation.auto-switch-account-on-limit': {
-    section: 'conversation',
+    section: 'agents',
     row: 'auto-switch-account-on-limit',
-    group: 'conversation.groups.limits',
+    group: 'agents.groups.limits',
     name: 'conversation.autoSwitchAccountOnLimit.name',
     description: 'conversation.autoSwitchAccountOnLimit.description',
     keywords: 'conversation.autoSwitchAccountOnLimit.keywords',
@@ -908,9 +972,9 @@ const ENTRIES = {
     ...flag('general', 'autoSwitchAccountOnLimit', (file) => file.general.autoSwitchAccountOnLimit),
   },
   'conversation.auto-archive-finished-bot-work': {
-    section: 'conversation',
+    section: 'bots',
     row: 'auto-archive-finished-bot-work',
-    group: 'conversation.groups.archive',
+    group: 'bots.groups.work',
     name: 'conversation.autoArchiveFinishedBotWork.name',
     description: 'conversation.autoArchiveFinishedBotWork.description',
     keywords: 'conversation.autoArchiveFinishedBotWork.keywords',
@@ -923,9 +987,9 @@ const ENTRIES = {
     ),
   },
   'conversation.auto-archive-finished-sessions': {
-    section: 'conversation',
+    section: 'agents',
     row: 'auto-archive-finished-sessions',
-    group: 'conversation.groups.archive',
+    group: 'agents.started.group',
     name: 'conversation.autoArchiveFinishedSessions.name',
     description: 'conversation.autoArchiveFinishedSessions.description',
     keywords: 'conversation.autoArchiveFinishedSessions.keywords',
@@ -1034,6 +1098,44 @@ const ENTRIES = {
       },
     }),
   },
+  'appearance.effort-style': {
+    section: 'appearance',
+    row: 'effort-style',
+    group: 'appearance.groups.modelPicker',
+    name: 'appearance.effortStyle.name',
+    description: 'appearance.effortStyle.description',
+    keywords: 'appearance.effortStyle.keywords',
+    part: 'desktop',
+    access: 'change',
+    ...pick(
+      'appearance',
+      'effortStyle',
+      (file) => file.appearance.effortStyle,
+      choices(EFFORT_STYLES, (style) => `appearance.effortStyle.options.${style}`),
+    ),
+  },
+  'appearance.effort-glow': {
+    section: 'appearance',
+    row: 'effort-glow',
+    group: 'appearance.groups.modelPicker',
+    name: 'appearance.effortGlow.name',
+    description: 'appearance.effortGlow.description',
+    keywords: 'appearance.effortGlow.keywords',
+    part: 'desktop',
+    access: 'change',
+    ...flag('appearance', 'effortGlow', (file) => file.appearance.effortGlow),
+  },
+  'appearance.effort-trigger-bars': {
+    section: 'appearance',
+    row: 'effort-trigger-bars',
+    group: 'appearance.groups.modelPicker',
+    name: 'appearance.effortTriggerBars.name',
+    description: 'appearance.effortTriggerBars.description',
+    keywords: 'appearance.effortTriggerBars.keywords',
+    part: 'desktop',
+    access: 'change',
+    ...flag('appearance', 'effortTriggerBars', (file) => file.appearance.effortTriggerBars),
+  },
   'appearance.zoom': {
     section: 'appearance',
     row: 'zoom',
@@ -1093,9 +1195,9 @@ const ENTRIES = {
   'appearance.font-code': userFont('code'),
   'appearance.font-code-cjk': userCjkFont('code'),
   'appearance.conversation-width': {
-    section: 'appearance',
+    section: 'conversation',
     row: 'conversation-width',
-    group: 'appearance.groups.conversation',
+    group: 'conversation.groups.display',
     name: 'appearance.conversationWidth.name',
     description: 'appearance.conversationWidth.description',
     keywords: 'appearance.conversationWidth.keywords',
@@ -1109,9 +1211,9 @@ const ENTRIES = {
     ),
   },
   'appearance.code-block-wrap': {
-    section: 'appearance',
+    section: 'conversation',
     row: 'code-block-wrap',
-    group: 'appearance.groups.conversation',
+    group: 'conversation.groups.display',
     name: 'appearance.codeBlockWrap.name',
     description: 'appearance.codeBlockWrap.description',
     keywords: 'appearance.codeBlockWrap.keywords',
@@ -1120,9 +1222,9 @@ const ENTRIES = {
     ...flag('appearance', 'codeBlockWrap', (file) => file.appearance.codeBlockWrap),
   },
   'appearance.code-block-expand': {
-    section: 'appearance',
+    section: 'conversation',
     row: 'code-block-expand',
-    group: 'appearance.groups.conversation',
+    group: 'conversation.groups.display',
     name: 'appearance.codeBlockExpand.name',
     description: 'appearance.codeBlockExpand.description',
     keywords: 'appearance.codeBlockExpand.keywords',
@@ -1203,22 +1305,6 @@ const ENTRIES = {
   'appearance.sidebar-routines': sidebarPage('routines'),
   'appearance.sidebar-marketplace': sidebarPage('marketplace'),
   'appearance.sidebar-usage': sidebarPage('usage'),
-  'appearance.effort-control': {
-    section: 'appearance',
-    row: 'effort-control',
-    group: 'appearance.groups.modelMenu',
-    name: 'appearance.effortControl.name',
-    description: 'appearance.effortControl.description',
-    keywords: 'appearance.effortControl.keywords',
-    part: 'desktop',
-    access: 'change',
-    ...pick(
-      'appearance',
-      'effortControl',
-      (file) => file.appearance.effortControl,
-      choices(['dial', 'segments'], (style) => `appearance.effortControl.${style}`),
-    ),
-  },
   'appearance.reduce-motion': {
     section: 'appearance',
     row: 'reduce-motion',
@@ -1419,6 +1505,7 @@ const ENTRIES = {
   'account.storage': {
     section: 'account',
     row: 'storage',
+    group: 'account.groups.storage',
     name: 'account.storage.name',
     description: 'account.storage.description',
     keywords: 'account.storage.keywords',
@@ -1445,6 +1532,16 @@ const ENTRIES = {
     part: 'desktop',
     kind: 'info',
     on: (ctx) => ctx.desktop && ctx.cloud,
+  },
+  'account.sync': {
+    section: 'account',
+    row: 'sync',
+    name: 'sections.sync',
+    description: 'pages.sync',
+    keywords: 'sync.keywords',
+    part: 'desktop',
+    kind: 'action',
+    on: (ctx) => ctx.desktop,
   },
 
   // ---- Cloud Sync
@@ -1735,9 +1832,9 @@ const ENTRIES = {
     on: (ctx) => ctx.desktop,
   },
   'sync.relay-push': {
-    section: 'sync',
+    section: 'remote',
     row: 'relay-push',
-    group: 'sync.backend.group',
+    group: 'sections.sync',
     name: 'sync.backend.relayPushName',
     description: 'sync.backend.relayPushDesc',
     keywords: 'sync.keywords',
@@ -1781,6 +1878,22 @@ const ENTRIES = {
     name: 'hosts.self.label',
     part: 'desktop',
     kind: 'info',
+  },
+  'hosts.this-computer-name': {
+    section: 'hosts',
+    row: 'this-computer-name',
+    group: 'hosts.naming.group',
+    name: 'hosts.naming.name',
+    description: 'hosts.naming.description',
+    keywords: 'hosts.naming.keywords',
+    part: 'desktop',
+    access: 'change',
+    ...pick(
+      'appearance',
+      'thisComputerName',
+      (file) => file.appearance.thisComputerName,
+      choices(THIS_COMPUTER_NAMES, (name) => `hosts.naming.${name}`),
+    ),
   },
   'hosts.auto-update-ssh-daemons': {
     section: 'hosts',
@@ -1911,15 +2024,14 @@ const ENTRIES = {
     ]),
   },
   'browser.proxy': {
-    section: 'browser',
-    row: 'proxy',
-    group: 'browser.groups.network',
+    section: 'advanced',
+    row: 'browser-proxy',
+    group: 'advanced.groups.network',
     name: 'browser.proxy.name',
     description: 'browser.proxy.catalogDescription',
     keywords: 'browser.proxy.keywords',
     part: 'desktop',
-    access: 'ask',
-    warning: 'agentSettings.warning.browserProxy',
+    access: 'change',
     kind: 'text',
     chars: 2048,
     normalize: normalizeBrowserProxyCatalogValue,
@@ -2024,7 +2136,7 @@ const ENTRIES = {
     kind: 'action',
   },
   'browser.allowed-sites': {
-    section: 'browser',
+    section: 'permissions',
     row: 'allowed-sites',
     group: 'browser.groups.allowedSites',
     name: 'browser.allowedSites.name',
@@ -2050,7 +2162,7 @@ const ENTRIES = {
   'computer-use.enabled': {
     section: 'computer-use',
     row: 'enabled',
-    group: 'computer.groups.use',
+    group: 'sections.computer-use',
     name: 'computer.enabled.name',
     description: 'computer.enabled.description',
     keywords: 'computer.enabled.keywords',
@@ -2062,7 +2174,7 @@ const ENTRIES = {
   'computer-use.pause-on-use': {
     section: 'computer-use',
     row: 'pause-on-use',
-    group: 'computer.groups.use',
+    group: 'sections.computer-use',
     name: 'computer.pauseOnUse.name',
     description: 'computer.pauseOnUse.description',
     keywords: 'computer.pauseOnUse.keywords',
@@ -2073,7 +2185,7 @@ const ENTRIES = {
   'computer-use.stop-shortcut': {
     section: 'computer-use',
     row: 'stop-shortcut',
-    group: 'computer.groups.use',
+    group: 'sections.computer-use',
     name: 'computer.stopShortcut.name',
     description: 'computer.stopShortcut.description',
     keywords: 'computer.stopShortcut.keywords',
@@ -2125,6 +2237,7 @@ const ENTRIES = {
   'system-permissions.full-disk-access': {
     section: 'system-permissions',
     row: 'full-disk-access',
+    group: 'sections.system-permissions',
     name: 'systemPermissions.fullDiskAccess.name',
     description: 'systemPermissions.fullDiskAccess.description',
     keywords: 'systemPermissions.fullDiskAccess.keywords',
@@ -2135,6 +2248,7 @@ const ENTRIES = {
   'system-permissions.accessibility': {
     section: 'system-permissions',
     row: 'accessibility',
+    group: 'sections.system-permissions',
     name: 'systemPermissions.accessibility.name',
     description: 'systemPermissions.accessibility.description',
     keywords: 'computer.enabled.keywords',
@@ -2145,6 +2259,7 @@ const ENTRIES = {
   'system-permissions.screen-recording': {
     section: 'system-permissions',
     row: 'screen-recording',
+    group: 'sections.system-permissions',
     name: 'systemPermissions.screenRecording.name',
     description: 'systemPermissions.screenRecording.description',
     keywords: 'computer.enabled.keywords',
@@ -2168,7 +2283,7 @@ const ENTRIES = {
   'project-config.permissions': {
     section: 'project-config',
     row: 'project-config-permissions',
-    group: 'projectConfig.group',
+    group: 'permissions.groups.agents',
     name: 'sections.project-config',
     description: 'pages.project-config',
     keywords: 'projectConfig.keywords',
@@ -2232,8 +2347,7 @@ const ENTRIES = {
     name: 'agents.enable.name',
     description: 'agents.enable.on',
     part: 'host',
-    access: 'ask',
-    warning: 'agentSettings.warning.agentOff',
+    access: 'change',
     item: 'agent',
     on: isAgent,
     kind: 'switch',
@@ -2243,6 +2357,22 @@ const ENTRIES = {
       const others = file.disabledAgents.filter((id) => id !== item)
       return { disabledAgents: value === true ? others : [...others, item as AgentId] }
     },
+  },
+  'agents.pi-permission-modes': {
+    section: 'agents',
+    row: 'pi-permission-modes',
+    name: 'agents.piPermissionModes.name',
+    description: 'agents.piPermissionModes.description',
+    keywords: 'agents.piPermissionModes.keywords',
+    part: 'host',
+    access: 'ask',
+    warning: 'agentSettings.warning.piPermissionModes',
+    item: 'agent',
+    on: (ctx, item) => isAgent(ctx, item) && takesOptionalPermissionModes(item as AgentId),
+    kind: 'switch',
+    options: ON_OFF,
+    get: (file) => file.agents.pi?.permissionModes === true,
+    patch: (value) => ({ agents: { pi: { permissionModes: value === true } } }),
   },
   'agents.start-mode': {
     section: 'agents',
@@ -2272,8 +2402,7 @@ const ENTRIES = {
     description: 'agents.proxy.catalogDescription',
     keywords: 'agents.proxy.keywords',
     part: 'host',
-    access: 'ask',
-    warning: 'agentSettings.warning.agentProxy',
+    access: 'change',
     item: 'agent',
     on: isAgent,
     kind: 'text',
@@ -2322,8 +2451,7 @@ const ENTRIES = {
     name: 'agentSettings.agent.kettuMcp',
     description: 'agents.mcpServers.description',
     part: 'host',
-    access: 'ask',
-    warning: 'agentSettings.warning.kettuMcp',
+    access: 'change',
     item: 'agent',
     on: isAgent,
     kind: 'switch',
@@ -2454,7 +2582,7 @@ const ENTRIES = {
     ...startedLimit('unarchived'),
   },
   'agents.workflow-auto': {
-    section: 'agents',
+    section: 'workflows',
     row: 'workflow-auto',
     group: 'agents.workflow.auto.group',
     name: 'agents.workflow.auto.group',
@@ -2464,7 +2592,7 @@ const ENTRIES = {
     kind: 'list',
   },
   'agents.workflow-enabled': {
-    section: 'agents',
+    section: 'workflows',
     row: 'workflow-enabled',
     group: 'agents.workflow.group',
     name: 'agents.workflow.enabled.name',
@@ -2475,7 +2603,7 @@ const ENTRIES = {
     ...flag('workflow', 'enabled', (file) => file.workflow.enabled !== false),
   },
   'agents.workflow-suggest': {
-    section: 'agents',
+    section: 'workflows',
     row: 'workflow-suggest',
     group: 'agents.workflow.group',
     name: 'agents.workflow.suggest.name',
@@ -2485,7 +2613,7 @@ const ENTRIES = {
     kind: 'info',
   },
   'agents.workflow-steps': {
-    section: 'agents',
+    section: 'workflows',
     row: 'workflow-steps',
     group: 'agents.workflow.group',
     name: 'agents.workflow.steps.name',
@@ -2501,7 +2629,7 @@ const ENTRIES = {
     ),
   },
   'agents.workflow-default-step-agent': {
-    section: 'agents',
+    section: 'workflows',
     row: 'workflow-default-step-agent',
     group: 'agents.workflow.group',
     name: 'agents.workflow.defaultStepAgent.name',
@@ -2511,7 +2639,7 @@ const ENTRIES = {
     kind: 'info',
   },
   'agents.workflow-custom-models': {
-    section: 'agents',
+    section: 'workflows',
     row: 'workflow-custom-models',
     group: 'agents.workflow.group',
     name: 'agents.workflow.customModels.name',
@@ -2521,7 +2649,7 @@ const ENTRIES = {
     kind: 'info',
   },
   'agents.bots-manage': {
-    section: 'agents',
+    section: 'bots',
     row: 'bots-manage',
     group: 'agents.bots.group',
     name: 'agents.bots.manage.name',
@@ -2531,15 +2659,14 @@ const ENTRIES = {
     kind: 'list',
   },
   'agents.bots-max-concurrent': {
-    section: 'agents',
+    section: 'bots',
     row: 'bots-max-concurrent',
     group: 'agents.bots.group',
     name: 'agents.bots.maxConcurrent.name',
     description: 'agents.bots.maxConcurrent.description',
     keywords: 'agents.bots.keywords',
     part: 'host',
-    access: 'raise',
-    warning: 'agentSettings.warning.startedLimits',
+    access: 'change',
     kind: 'number',
     min: 1,
     max: 50,
@@ -2548,7 +2675,7 @@ const ENTRIES = {
     patch: (value) => ({ bots: { maxConcurrent: value === null ? null : Number(value) } }),
   },
   'agents.bots-allow-handoff': {
-    section: 'agents',
+    section: 'bots',
     row: 'bots-allow-handoff',
     group: 'agents.bots.group',
     name: 'agents.bots.allowHandoff.name',
@@ -2731,7 +2858,7 @@ const ENTRIES = {
   'git.git': {
     section: 'git',
     row: 'git',
-    group: 'git.groups.tools',
+    group: 'sections.git',
     name: 'git.git.name',
     description: 'git.git.description',
     part: 'host',
@@ -2740,7 +2867,7 @@ const ENTRIES = {
   'git.gh': {
     section: 'git',
     row: 'gh',
-    group: 'git.groups.tools',
+    group: 'sections.git',
     name: 'git.gh.name',
     description: 'git.gh.description',
     keywords: 'git.gh.keywords',
@@ -2750,7 +2877,7 @@ const ENTRIES = {
   'git.fetch': {
     section: 'git',
     row: 'fetch',
-    group: 'git.groups.sync',
+    group: 'sections.git',
     name: 'git.fetch.name',
     description: 'git.fetch.description',
     part: 'host',
@@ -2811,6 +2938,16 @@ const ENTRIES = {
     part: 'host',
     kind: 'list',
   },
+  'storage.archived': {
+    section: 'storage',
+    row: 'archived-sessions',
+    group: 'storage.groups.sessions',
+    name: 'sections.archived',
+    description: 'pages.archived',
+    keywords: 'archived.keywords',
+    part: 'host',
+    kind: 'action',
+  },
 
   // ---- Artifacts
   'artifacts.document-project-files': {
@@ -2825,7 +2962,7 @@ const ENTRIES = {
     ...flag('general', 'documentProjectFiles', (file) => file.general.documentProjectFiles),
   },
   'artifacts.page-permissions': {
-    section: 'artifacts',
+    section: 'permissions',
     row: 'page-permissions',
     group: 'artifacts.group',
     name: 'sections.artifacts',
@@ -2892,7 +3029,7 @@ const ENTRIES = {
   'terminal.shell': {
     section: 'terminal',
     row: 'shell',
-    group: 'terminal.groups.shell',
+    group: 'sections.terminal',
     name: 'terminal.shell.name',
     description: {
       windows: 'terminal.shell.descriptionWindows',
@@ -2905,7 +3042,7 @@ const ENTRIES = {
   'terminal.font-family': {
     section: 'terminal',
     row: 'font-family',
-    group: 'terminal.groups.display',
+    group: 'sections.terminal',
     name: 'terminal.fontFamily.name',
     description: 'terminal.fontFamily.description',
     keywords: 'terminal.fontFamily.keywords',
@@ -2922,7 +3059,7 @@ const ENTRIES = {
   'terminal.font-size': {
     section: 'terminal',
     row: 'font-size',
-    group: 'terminal.groups.display',
+    group: 'sections.terminal',
     name: 'terminal.fontSize.name',
     description: 'terminal.fontSize.description',
     part: 'desktop',
@@ -2937,7 +3074,7 @@ const ENTRIES = {
   'terminal.ctrl-copy-paste': {
     section: 'terminal',
     row: 'ctrl-copy-paste',
-    group: 'terminal.groups.shortcuts',
+    group: 'sections.terminal',
     name: 'terminal.ctrlCopyPaste.name',
     description: 'terminal.ctrlCopyPaste.description',
     keywords: 'terminal.ctrlCopyPaste.keywords',
@@ -3042,8 +3179,7 @@ const ENTRIES = {
     description: 'remote.direct.port.description',
     keywords: 'remote.direct.keywords',
     part: 'host',
-    access: 'ask',
-    warning: 'agentSettings.warning.direct',
+    access: 'change',
     kind: 'number',
     min: 1024,
     max: 65535,
@@ -3247,8 +3383,7 @@ const ENTRIES = {
     description: 'advanced.proxy.description',
     keywords: 'advanced.proxy.keywords',
     part: 'host',
-    access: 'ask',
-    warning: 'agentSettings.warning.proxy',
+    access: 'change',
     kind: 'text',
     chars: 2048,
     // A proxy with a password is set on the page, so none goes through an agent or its thread.
@@ -3321,9 +3456,9 @@ const ENTRIES = {
     kind: 'action',
   },
   'advanced.scratch-root': {
-    section: 'advanced',
+    section: 'storage',
     row: 'scratch-root',
-    group: 'advanced.groups.data',
+    group: 'storage.groups.sessions',
     name: 'advanced.scratchRoot.name',
     description: 'advanced.scratchRoot.description',
     keywords: 'advanced.scratchRoot.keywords',
@@ -3332,18 +3467,18 @@ const ENTRIES = {
     get: (file) => file.general.scratchRoot,
   },
   'advanced.data-folder': {
-    section: 'advanced',
+    section: 'storage',
     row: 'data-folder',
-    group: 'advanced.groups.data',
+    group: 'storage.groups.space',
     name: 'advanced.dataFolder.name',
     description: 'advanced.dataFolder.description',
     part: 'host',
     kind: 'path',
   },
   'advanced.storage': {
-    section: 'advanced',
+    section: 'storage',
     row: 'storage',
-    group: 'advanced.groups.storage',
+    group: 'storage.groups.space',
     name: 'advanced.storage.name',
     description: 'advanced.storage.description',
     keywords: 'advanced.storage.keywords',
@@ -3351,7 +3486,7 @@ const ENTRIES = {
     kind: 'action',
   },
   'advanced.remove-sessions': {
-    section: 'advanced',
+    section: 'storage',
     row: 'remove-sessions',
     group: 'advanced.groups.danger',
     name: 'advanced.removeSessions.name',
@@ -3467,6 +3602,7 @@ const ENTRIES = {
   'ssh-servers.enabled': {
     section: 'ssh-servers',
     row: 'enabled',
+    group: 'sections.ssh-servers',
     name: 'sshServers.enabled.name',
     description: 'sshServers.enabled.description',
     keywords: 'sshServers.enabled.keywords',
@@ -3477,6 +3613,7 @@ const ENTRIES = {
   'ssh-servers.servers': {
     section: 'ssh-servers',
     row: 'servers',
+    group: 'sections.ssh-servers',
     name: 'sshServers.servers.name',
     description: 'sshServers.servers.description',
     keywords: 'sshServers.servers.keywords',
@@ -3487,6 +3624,7 @@ const ENTRIES = {
   'ssh-servers.credentials': {
     section: 'ssh-servers',
     row: 'credentials',
+    group: 'sections.ssh-servers',
     name: 'sshServers.credentials.name',
     description: 'sshServers.credentials.description',
     keywords: 'sshServers.credentials.keywords',
@@ -3497,6 +3635,7 @@ const ENTRIES = {
   'ssh-servers.audit': {
     section: 'ssh-servers',
     row: 'audit',
+    group: 'sections.ssh-servers',
     name: 'sshServers.audit.name',
     description: 'sshServers.audit.description',
     keywords: 'sshServers.audit.keywords',

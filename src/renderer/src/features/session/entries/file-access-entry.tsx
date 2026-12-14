@@ -33,6 +33,7 @@ import {
 import type { FileAccessEntry as FileAccessEntryModel, ThreadEntry } from '@shared/thread'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { ApprovalCard } from '@renderer/components/affect/approval-card'
+import { ProtectedSurface } from '@renderer/components/ui/protected-surface'
 import { BrandIcon } from '@renderer/components/brand'
 import { Spinner } from '@renderer/components/ui/spinner'
 import { errorMessage, host } from '@renderer/lib/host'
@@ -688,7 +689,7 @@ export const FileAccessEntry = memo(function FileAccessEntry({
         <p className="fa-why">
           {modeName ? (
             <Trans
-              t={t}
+              ns="session"
               i18nKey="fileAccess.whyWithMode"
               values={{ agent: agentName, mode: modeName }}
               components={{ b: <b /> }}
@@ -762,7 +763,7 @@ export const FileAccessEntry = memo(function FileAccessEntry({
           <span className="ks-plan__label">{t('computerSetup.step', { n: 1, count: 2 })}</span>
           <h4 className="fa-step-title">{t('fileAccess.step1.title')}</h4>
           <p className="fa-step-text">
-            <Trans t={t} i18nKey="fileAccess.step1.body" components={{ b: <b /> }} />
+            <Trans ns="session" i18nKey="fileAccess.step1.body" components={{ b: <b /> }} />
           </p>
           {openedSettings && <p className="fa-step-note">{t('fileAccess.step1.pickLaterNote')}</p>}
           <DraggableKettuTile />
@@ -798,26 +799,30 @@ export const FileAccessEntry = memo(function FileAccessEntry({
       data-elsewhere={here ? undefined : ''}
       className={cn('min-w-0', animation)}
     >
-      <ApprovalCard
-        className={cn('ks-setup fa-card', isQuiet && 'fa-card--quiet')}
-        title={cardTitle(t, entry, agentName)}
-        icon={<Icon icon={FileLockedIcon} size={15} />}
-        badge={isQuiet ? undefined : <WaitingTag />}
-        approveLabel={approveLabel}
-        denyLabel={denyLabel}
-        allowAlways={false}
-        shortcuts
-        status="pending"
-        approveDisabled={!here || busy}
-        onApprove={() => onContinue()}
-        onDeny={() => void decline()}
-        preview={preview}
-      />
-      {error && (
-        <p role="alert" className="ks-card-error">
-          {error}
-        </p>
-      )}
+      <ProtectedSurface surface="permission" scope="thread" elevated>
+        <div data-elsewhere={here ? undefined : ''}>
+          <ApprovalCard
+            className={cn('ks-setup fa-card', isQuiet && 'fa-card--quiet')}
+            title={cardTitle(t, entry, agentName)}
+            icon={<Icon icon={FileLockedIcon} size={15} />}
+            badge={isQuiet ? undefined : <WaitingTag />}
+            approveLabel={approveLabel}
+            denyLabel={denyLabel}
+            allowAlways={false}
+            shortcuts
+            status="pending"
+            approveDisabled={!here || busy}
+            onApprove={() => onContinue()}
+            onDeny={() => void decline()}
+            preview={preview}
+          />
+          {error && (
+            <p role="alert" className="ks-card-error">
+              {error}
+            </p>
+          )}
+        </div>
+      </ProtectedSurface>
     </div>
   )
 })

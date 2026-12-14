@@ -12,10 +12,12 @@ import {
 } from '@shared/bot-grants'
 import {
   botChats,
+  botWorkVisibility,
   channelModeOf,
   effectiveAuthorizedHosts,
   isBotAvatarPalette,
   isBotLimits,
+  isBotWorkReadOnly,
   normalizeBotAvatar,
   normalizeBotLimits,
   type BotAvatar,
@@ -38,6 +40,7 @@ import {
   type BotStatus,
   type BotView,
   type BotWebhookInput,
+  type BotWorkVisibility,
   type BotWorkspaceFileContent,
   type BotWorkspaceList,
 } from '@shared/bots'
@@ -553,6 +556,67 @@ export function shownBotChatSession(botId: string): string | null {
   if (!bot) return null
   const chat = botChats(bot).find((item) => !item.archived && item.id === state.chatShown?.[botId])
   return (chat ? chat.sessionId : bot.mainSessionId) ?? null
+}
+
+/** Stable signature of Bot IDs whose project work sessions default to shown in the project sidebar. */
+export function shownProjectBotIdsKey(
+  byId: Readonly<Record<string, Pick<BotView, 'showWorkInProjects'>>>,
+): string {
+  let ids: string[] | null = null
+  for (const id in byId) {
+    if (!Object.hasOwn(byId, id)) continue
+    if (byId[id]?.showWorkInProjects === true) {
+      ids ??= []
+      ids.push(id)
+    }
+  }
+  if (!ids) return ''
+  ids.sort()
+  return ids.join('\0')
+}
+
+/** Parses `shownProjectBotIdsKey` back into a set, returning undefined when no Bot defaults to shown. */
+export function parseShownProjectBotIds(key: string): ReadonlySet<string> | undefined {
+  return key ? new Set(key.split('\0')) : undefined
+}
+
+/** Non-reactive helper for stores/callbacks: true only for `bot_private` Bot work sessions. */
+export function isSummaryBotWorkReadOnly(
+  summary: Pick<SessionSummary, 'origin' | 'bot'> | null | undefined,
+  botsById: Readonly<Record<string, Pick<BotView, 'showWorkInProjects'>>> = useBotsStore.getState()
+    .byId,
+): boolean {
+  if (!summary || summary.origin !== 'bot_work') return false
+  const botId = summary.bot?.botId
+  return isBotWorkReadOnly(summary, botId ? botsById[botId] : undefined)
+}
+
+/** Reactive effective visibility (`bot_private` | `project`) for a Bot work session, else null. */
+export function useBotWorkVisibility(
+  summary: Pick<SessionSummary, 'origin' | 'bot'> | null | undefined,
+): BotWorkVisibility | null {
+  const botId = summary?.origin === 'bot_work' ? (summary.bot?.botId ?? null) : null
+  const showWorkInProjects = useBotsStore((s) =>
+    botId ? s.byId[botId]?.showWorkInProjects : undefined,
+  )
+  if (!summary || summary.origin !== 'bot_work') return null
+  return botWorkVisibility(
+    summary,
+    showWorkInProjects === undefined ? undefined : { showWorkInProjects },
+  )
+}
+
+/** Reactive read-only check: `bot_private` Bot work sessions are watch-only; `project` ones are collaborative. */
+export function useBotWorkReadOnly(
+  summary: Pick<SessionSummary, 'origin' | 'bot'> | null | undefined,
+): boolean {
+  return useBotWorkVisibility(summary) === 'bot_private'
+}
+
+/** Reactive read-only check by sessionId for surface panes and terminal/browser controls. */
+export function useSessionBotWorkReadOnly(sessionId: string | null | undefined): boolean {
+  const summary = useSessionsStore((s) => (sessionId ? s.byId[sessionId] : undefined))
+  return useBotWorkReadOnly(summary)
 }
 
 export function normalizeBotView(raw: BotView): BotView {

@@ -34,7 +34,7 @@ export function AgentFollowLayer({
           </span>
           <span className="k-agf-words">
             <Trans
-              t={t}
+              ns="artifacts"
               i18nKey="viewer.follow.following"
               values={{ agent: following.name }}
               components={{ b: <b /> }}
@@ -57,7 +57,7 @@ export function AgentFollowLayer({
       <span className="k-agf-words">
         {chip.place ? (
           <Trans
-            t={t}
+            ns="artifacts"
             i18nKey={chip.sight === 'away' ? 'viewer.follow.writingOn' : 'viewer.follow.writingIn'}
             values={{ agent: chip.name, place: chip.place }}
             components={{ b: <b /> }}

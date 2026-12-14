@@ -683,7 +683,7 @@ export function PublishBranchForm({ status, onClose }: { status: GitStatus; onCl
       <Body>
         <p className="text-control leading-normal text-secondary">
           <Trans
-            t={t}
+            ns="git"
             i18nKey="dialog.publishBranch.description"
             values={{ remote: remote ?? 'origin' }}
             components={{ remote: <span className="font-mono text-command text-primary" /> }}
@@ -925,7 +925,7 @@ function PublishRepoForm({ status, onClose }: { status: GitStatus; onClose: () =
               t('dialog.publish.ghSignedOut')
             ) : (
               <Trans
-                t={t}
+                ns="git"
                 i18nKey="dialog.publish.ghMissing"
                 components={{
                   cli: <a href="https://cli.github.com" target="_blank" rel="noreferrer" />,

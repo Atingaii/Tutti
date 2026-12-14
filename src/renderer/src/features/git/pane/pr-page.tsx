@@ -79,7 +79,7 @@ export function PullRequestPage({
         <div className={PAGE_PAD}>
           <Note icon={Alert02Icon} tone="warn">
             <Trans
-              t={t}
+              ns="git"
               i18nKey="mrPart.installGlab"
               components={{
                 cli: (
@@ -131,7 +131,7 @@ export function PullRequestPage({
       <div className={PAGE_PAD}>
         <Note icon={Alert02Icon} tone="warn">
           <Trans
-            t={t}
+            ns="git"
             i18nKey="prPart.installGh"
             components={{
               cli: (

@@ -1,8 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { createShellResizeDeferrer } from '@renderer/features/shell/shell-resize'
 import {
-  measureTopBarOuterMetrics,
-  observeTopBarOuterContainer,
+  subscribeTopBarOuterMetrics,
   TOP_BAR_CHROME_GAP,
   type TopBarOuterMetrics,
 } from '@renderer/features/shell/top-bar-layout'
@@ -11,8 +9,7 @@ import {
 export type HeaderTier = 'wide' | 'mid' | 'narrow' | 'xs'
 
 /** Stable slot identifiers for the optional context chips in `SessionHeader`. */
-export type HeaderChipId =
-  'swarm' | 'family' | 'branch' | 'workspace' | 'worktree' | 'pr' | 'plan' | 'viewers'
+export type HeaderChipId = 'swarm' | 'family' | 'branch' | 'workspace' | 'pr' | 'plan' | 'viewers'
 
 /** Layout metadata for a single active context chip in the session top bar. */
 export interface HeaderChipDescriptor {
@@ -23,6 +20,8 @@ export interface HeaderChipDescriptor {
   fullWidth: number
   /** Approximate pixel width in `mid` / `narrow` (icon + count) mode. */
   compactWidth: number
+  /** Optional width in `mid` when the chip keeps a shortened label there (the plan's step). */
+  midWidth?: number
   /** Optional icon-only width used in `narrow` or `xs` (e.g. worktree mark or plan ring). */
   iconWidth?: number
   /** Whether icon-only mode starts at `narrow` instead of `xs`. */
@@ -47,13 +46,13 @@ export interface SessionHeaderLayout {
 
 /** Priority order: active alerts and running work stay visible; passive metadata folds first. */
 export const HEADER_CHIP_PRIORITY = {
+  swarmNeeds: 8,
   familyAlert: 10,
+  swarmActive: 12,
   workspaceWarn: 15,
-  swarmActive: 18,
   familyActive: 20,
   planActive: 25,
   workspace: 30,
-  worktree: 30,
   pr: 35,
   swarmQuiet: 36,
   planEnded: 38,
@@ -75,8 +74,8 @@ const MID_TITLE_MIN = 156
 const NARROW_TITLE_MIN = 132
 const XS_TITLE_MIN = 100
 
-const WIDE_CHROME_BASE = 62
-const COMPACT_CHROME_BASE = 54
+const WIDE_CHROME_BASE = 88
+const COMPACT_CHROME_BASE = 68
 const WIDE_CRUMB_WIDTH = 136
 const COMPACT_CRUMB_WIDTH = 44
 const ROUND_BADGE_WIDE = 48
@@ -136,6 +135,7 @@ export function computeTopBarContentWidth(metrics: TopBarOuterMetrics): number {
 }
 
 function chipCompactWidth(chip: HeaderChipDescriptor, tier: Exclude<HeaderTier, 'wide'>): number {
+  if (tier === 'mid' && chip.midWidth !== undefined) return chip.midWidth
   if (chip.iconWidth !== undefined) {
     if (tier === 'xs') return chip.iconWidth
     if (tier === 'narrow' && chip.iconAtNarrow) return chip.iconWidth
@@ -206,8 +206,11 @@ export function computeSessionHeaderLayout({
     return { tier, visibleIds: allIds, hiddenIds: [] }
   }
 
-  // Avoid replacing a single nearly-fitting compact chip with an almost equal-width `+1` pill.
-  if (chips.length === 1 && compactTotal <= compactChipBudget + 8) {
+  // Avoid replacing a single nearly-fitting or narrower-than-`+1` compact chip with `+1`.
+  if (
+    chips.length === 1 &&
+    (compactTotal <= compactChipBudget + 8 || compactTotal <= OVERFLOW_CHIP_WIDTH)
+  ) {
     return { tier, visibleIds: allIds, hiddenIds: [] }
   }
 
@@ -309,54 +312,28 @@ export function useSessionHeaderLayout(
     const bar = group?.closest('header')
     if (!bar) return
 
-    let observer: ResizeObserver | null = null
-    let observedCorner: HTMLElement | null = null
-
-    const syncCornerObserver = () => {
-      if (!observer) return
-      const nextCorner = bar.querySelector<HTMLElement>('[data-corner-space]')
-      if (nextCorner === observedCorner) return
-      if (observedCorner) observer.unobserve(observedCorner)
-      if (nextCorner) observer.observe(nextCorner)
-      observedCorner = nextCorner
-    }
-
-    const measure = () => {
-      syncCornerObserver()
-      const metrics = measureTopBarOuterMetrics(bar)
-      // 忽略主列折叠或最大化隐藏期间的 0 宽度测量，避免误将滞回档位污染为 `xs`。
-      if (metrics.outerWidth <= 0) return
-      const nextWidth = computeTopBarContentWidth(metrics)
-      const prev = measuredRef.current
-      const nextTier = nextWidth > 0 ? resolveNonWideTier(nextWidth, prev.nonWideTier) : null
-      if (prev.contentWidth === nextWidth && prev.nonWideTier === nextTier) return
-      measuredRef.current = { contentWidth: nextWidth, nonWideTier: nextTier }
-      const { hasCrumb: curCrumb, hasRoundBadge: curBadge, chips: curChips } = inputsRef.current
-      const next = computeSessionHeaderLayout({
-        contentWidth: nextWidth,
-        hasCrumb: curCrumb,
-        hasRoundBadge: curBadge,
-        chips: curChips,
-        previousTier: nextTier,
-      })
-      setLayout((current) => (sameHeaderLayout(current, next) ? current : next))
-    }
-
-    const resizeDefer = createShellResizeDeferrer(bar, measure)
-    if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => {
-        if (resizeDefer.defer()) return
-        measure()
-      })
-      observeTopBarOuterContainer(observer, bar)
-      const tools = bar.querySelector<HTMLElement>('.kp-bar-tools')
-      if (tools) observer.observe(tools)
-    }
-    measure()
-    return () => {
-      resizeDefer.dispose()
-      observer?.disconnect()
-    }
+    return subscribeTopBarOuterMetrics(
+      bar,
+      (metrics) => {
+        // 忽略主列折叠或最大化隐藏期间的 0 宽度测量，避免误将滞回档位污染为 `xs`。
+        if (metrics.outerWidth <= 0) return
+        const nextWidth = computeTopBarContentWidth(metrics)
+        const prev = measuredRef.current
+        const nextTier = nextWidth > 0 ? resolveNonWideTier(nextWidth, prev.nonWideTier) : null
+        if (prev.contentWidth === nextWidth && prev.nonWideTier === nextTier) return
+        measuredRef.current = { contentWidth: nextWidth, nonWideTier: nextTier }
+        const { hasCrumb: curCrumb, hasRoundBadge: curBadge, chips: curChips } = inputsRef.current
+        const next = computeSessionHeaderLayout({
+          contentWidth: nextWidth,
+          hasCrumb: curCrumb,
+          hasRoundBadge: curBadge,
+          chips: curChips,
+          previousTier: nextTier,
+        })
+        setLayout((current) => (sameHeaderLayout(current, next) ? current : next))
+      },
+      { observeTools: true },
+    )
   }, [groupRef])
 
   return layout

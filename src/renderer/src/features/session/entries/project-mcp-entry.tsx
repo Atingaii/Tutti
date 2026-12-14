@@ -79,7 +79,7 @@ export const ProjectMcpEntry = memo(function ProjectMcpEntry({
         </MarkerIcon>
         <MarkerContent data-selectable="">
           <Trans
-            t={t}
+            ns="session"
             i18nKey="projectMcp.notice"
             values={{
               agent: agentName,

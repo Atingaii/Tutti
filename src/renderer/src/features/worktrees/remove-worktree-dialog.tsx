@@ -196,7 +196,7 @@ function RemovalForm({ question }: { question: RemovalQuestion }) {
           {inspected.uncommitted > 0 && (
             <span className="block">
               <Trans
-                t={t}
+                ns="sidebar"
                 i18nKey="worktree.uncommitted"
                 count={inspected.uncommitted}
                 components={{ files: <b className="font-semibold text-primary" /> }}
@@ -206,7 +206,7 @@ function RemovalForm({ question }: { question: RemovalQuestion }) {
           {inspected.unpushed > 0 && !inspected.merged && (
             <span className="block">
               <Trans
-                t={t}
+                ns="sidebar"
                 i18nKey="worktree.unpushed"
                 count={inspected.unpushed}
                 components={{ files: <b className="font-semibold text-primary" /> }}

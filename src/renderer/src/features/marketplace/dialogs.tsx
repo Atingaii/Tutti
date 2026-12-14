@@ -51,7 +51,7 @@ export function KeysDialog({
   onOpenChange: (open: boolean) => void
 }) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog protected surface="secret-entry" open={open} onOpenChange={onOpenChange}>
       <SettingsDialogContent>
         {open && <KeysForm server={server} onDone={() => onOpenChange(false)} />}
       </SettingsDialogContent>
@@ -412,26 +412,28 @@ export function ConfirmDialog({
 }
 
 export function AddSkillDialog({
+  initialUrl,
   open,
   onOpenChange,
 }: {
+  initialUrl?: string
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog protected surface="install" open={open} onOpenChange={onOpenChange}>
       <SettingsDialogContent>
-        {open && <AddSkillForm onDone={() => onOpenChange(false)} />}
+        {open && <AddSkillForm initialUrl={initialUrl} onDone={() => onOpenChange(false)} />}
       </SettingsDialogContent>
     </Dialog>
   )
 }
 
-function AddSkillForm({ onDone }: { onDone: () => void }) {
+function AddSkillForm({ initialUrl = '', onDone }: { initialUrl?: string; onDone: () => void }) {
   const { t } = useTranslation(['marketplace', 'common'])
   const scope = useHostScope()
   const id = useId()
-  const [url, setUrl] = useState('')
+  const [url, setUrl] = useState(initialUrl)
   const [agents, setAgents] = useState<AgentChoice>('all')
   const [busy, setBusy] = useState(false)
   const ready = isGithubUrl(url.trim())

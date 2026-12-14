@@ -1,3 +1,4 @@
+import { isAccountSidebar, type AccountSidebar } from '@shared/remote/workspace'
 import type { MemoryDraft, MemoryEntry, MemoryScope } from '@shared/memory'
 import { hostAt } from '@renderer/lib/host'
 import { clientPatch, saveSidebar, useProfile } from '@renderer/stores/account-preferences'
@@ -51,6 +52,60 @@ interface IndexEdit {
   restored: string
 }
 const pending: IndexEdit[] = []
+let activeSession: string | undefined
+let layout: AccountSidebar | undefined
+function storePending() {
+  if (!activeSession) return
+  try {
+    const key = 'tutti.sync.' + activeSession
+    if (!layout && !pending.length) sessionStorage.removeItem(key)
+    else
+      sessionStorage.setItem(
+        key,
+        JSON.stringify({
+          layout,
+          edits: pending.map(({ removed, restored }) => [removed, restored]),
+        }),
+      )
+  } catch {
+    // Storage may be disabled. The in-memory queue still retries while this tab is open.
+  }
+}
+function switchOwner(owner: Profile | null) {
+  if (activeSession !== owner?.session) {
+    if (activeSession) {
+      layout = undefined
+      pending.length = 0
+      storePending()
+    }
+    activeSession = owner?.session
+    if (!owner) return
+    try {
+      const data = JSON.parse(sessionStorage.getItem('tutti.sync.' + owner.session) ?? '{}') as {
+        layout?: unknown
+        edits?: unknown
+      }
+      if (isAccountSidebar(data.layout)) layout = data.layout
+      if (Array.isArray(data.edits)) {
+        for (const pair of data.edits) {
+          if (
+            !Array.isArray(pair) ||
+            pair.length !== 2 ||
+            !pair.every((v) => typeof v === 'string' && /^(?:[a-f0-9]{64})?$/.test(v))
+          )
+            continue
+          pending.push({ session: owner.session, removed: pair[0], restored: pair[1] })
+        }
+      }
+    } catch {
+      // Never replay invalid storage.
+    }
+  }
+  if (!owner?.preferences.syncMemory && pending.length) {
+    pending.length = 0
+    storePending()
+  }
+}
 let indexing: Promise<void> | undefined
 let revision = 0
 let editing = 0
@@ -66,7 +121,10 @@ async function flushIndex(session: string) {
       const { removed, restored } = edit
       indexing = workspaceWrite('/memory-index', 'POST', { removed, restored }, session)
         .then(() => {
-          if (pending[0] === edit) pending.shift()
+          if (pending[0] === edit) {
+            pending.shift()
+            storePending()
+          }
         })
         .finally(() => {
           indexing = undefined
@@ -97,7 +155,9 @@ export async function recordGlobalEdit(
     const removed = await fingerprint(owner.account, before)
     const restored = await fingerprint(owner.account, after)
     if (useProfile.getState().profile?.session !== owner.session) return
+    switchOwner(owner)
     pending.push({ session: owner.session, removed, restored })
+    storePending()
     await flushIndex(owner.session)
   } catch {
     // The host already committed the edit. Retrying a creation would duplicate it.
@@ -159,7 +219,27 @@ function accountSlots(owner: Profile) {
 
 export function startAccountSync(signal: AbortSignal): void {
   let applying = false
-  let saving = 0
+  switchOwner(useProfile.getState().profile)
+  let saving = false
+  async function flushLayout(owner: Profile) {
+    if (saving || signal.aborted || owner.session !== activeSession) return
+    saving = true
+    try {
+      while (layout && activeSession === owner.session && !signal.aborted) {
+        const current = layout
+        const updated = { ...current }
+        if (updated.machines && updated.machines.some((id) => !owner.machines.includes(id)))
+          delete updated.machines
+        if (isAccountSidebar(updated)) await saveSidebar(updated)
+        if (layout === current) {
+          layout = undefined
+          storePending()
+        }
+      }
+    } finally {
+      saving = false
+    }
+  }
   const restoreLayout = (owner: Profile) => {
     const layout = owner.sidebarLayout
     if (!layout || saving) return
@@ -200,15 +280,12 @@ export function startAccountSync(signal: AbortSignal): void {
       ...(s.projectSort !== p.projectSort && { projectSort: s.projectSort }),
     }
     if (!Object.keys(patch).length) return
-    saving++
-    void saveSidebar(patch)
-      .catch(() => {
-        if (!signal.aborted && useProfile.getState().profile?.session === owner.session)
-          useProfile.setState({ incomplete: true })
-      })
-      .finally(() => {
-        saving--
-      })
+    layout = { ...layout, ...patch }
+    storePending()
+    void flushLayout(owner).catch(() => {
+      if (!signal.aborted && useProfile.getState().profile?.session === owner.session)
+        useProfile.setState({ incomplete: true })
+    })
   })
   let timer: ReturnType<typeof setTimeout> | undefined
   let running = false
@@ -225,6 +302,16 @@ export function startAccountSync(signal: AbortSignal): void {
     if (running) {
       queued = true
       return
+    }
+    if (layout) {
+      if (saving) return
+      try {
+        await flushLayout(owner)
+      } catch {
+        if (activeSession === owner.session) useProfile.setState({ incomplete: true })
+        return
+      }
+      if (signal.aborted || owner !== useProfile.getState().profile) return
     }
     restoreLayout(owner)
     running = true
@@ -299,8 +386,7 @@ export function startAccountSync(signal: AbortSignal): void {
   const stops = [
     stopSidebar,
     useProfile.subscribe((s, p) => {
-      if (s.profile?.session !== p.profile?.session || !s.profile?.preferences.syncMemory)
-        pending.length = 0
+      switchOwner(s.profile)
       if (s.profile !== p.profile) schedule()
     }),
     useSettingsStore.subscribe((s, p) => {
@@ -323,8 +409,9 @@ export function startAccountSync(signal: AbortSignal): void {
     }),
   ]
   const retry = setInterval(() => {
-    if (useProfile.getState().incomplete) schedule()
+    if (useProfile.getState().incomplete || pending.length || layout) schedule()
   }, 60_000)
+  window.addEventListener('online', schedule, { signal })
   signal.addEventListener(
     'abort',
     () => {

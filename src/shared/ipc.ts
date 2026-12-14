@@ -1,5 +1,6 @@
 import type { AccountStatus } from './account'
 import type { AgentsApi, HostMethod } from './agent-host'
+import type { ProviderImportLink, ProviderImportLinkErrorReason } from './provider-links'
 import type {
   ArtifactImportKind,
   ArtifactImportResult,
@@ -110,6 +111,7 @@ import type {
   SshCredentialUpsertInput,
   SshImportCandidate,
   SshServerUpsertInput,
+  SshTrustHostKeyEntry,
   SshVaultSnapshot,
 } from './ssh-vault'
 import type { ToggleWindowShortcutStatus } from './shortcuts'
@@ -123,7 +125,15 @@ import type { ProvidersApi } from './providers'
 import type { TerminalMethod, TerminalsApi } from './terminal-host'
 import type { DeviceCaptureKind, DevicesApi } from './device-host'
 import type { PreparedReport, ReportFileView, ReportRequest, ReportSubmitResult } from './report'
-import type { CatalogInstallResult, CatalogState, ThemeInstallResult, ThemesState } from './themes'
+import type {
+  ThemePackageExportOptions,
+  ThemePackageExportResult,
+  ThemeTweakAssetCategory,
+  ThemeTweakAssetResult,
+  ThemeTweakSaveInput,
+  ThemeTweakSaveResult,
+} from './theme-tweaks'
+import type { ThemeInstallResult, ThemeMarketplaceInstallResult, ThemesState } from './themes'
 import type { IslandState } from './island'
 import type { NativePluginId, NativePluginRecord, NativePluginsSnapshot } from './native-plugins'
 import type { AgentId, HarnessId } from './thread'
@@ -135,6 +145,7 @@ import type {
   TrayWidgetItem,
 } from './tray'
 import type {
+  ReleaseHighlightRequestOptions,
   ReleaseNotes,
   ReleaseNotesRange,
   ReleaseNotesRangeRequestOptions,
@@ -275,6 +286,10 @@ export type AppCommand =
   | { kind: 'window-hidden' }
   /** 主窗口恢复可见，重新上报当前前台会话。 */
   | { kind: 'window-shown' }
+  /** External `kettu://provider/import` link opened the app to prefill a model provider. */
+  | { kind: 'import-provider'; draft: ProviderImportLink }
+  /** External `kettu://provider/import` link was malformed and could not be imported. */
+  | { kind: 'import-provider-invalid'; reason: ProviderImportLinkErrorReason }
 
 /**
  * `artifact:open`: the artifact's origin URL, without a query, or why it cannot be shown:
@@ -354,6 +369,16 @@ export interface PageRect {
   height: number
 }
 
+export interface ThemeAssetPayload {
+  mimeType: string
+  dataBase64: string
+}
+
+export interface PowerState {
+  onBattery: boolean
+  lowPower: boolean
+}
+
 /** Request/response contract of every `ipcRenderer.invoke` channel, keyed by channel name. */
 export interface IpcInvokeContract {
   'app:get-info': { args: []; result: AppInfo }
@@ -369,6 +394,7 @@ export interface IpcInvokeContract {
   'login-item:status': { args: []; result: LoginItemStatus }
   'themes:get': { args: []; result: ThemesState }
   'themes:install': { args: []; result: ThemeInstallResult }
+  'themes:install-folder': { args: []; result: ThemeInstallResult }
   // `token`: from the `conflict` answer of the last `themes:install`.
   'themes:replace': { args: [token: string]; result: ThemeInstallResult }
   'themes:remove': { args: [id: string]; result: void }
@@ -376,9 +402,31 @@ export interface IpcInvokeContract {
   // when cancelled.
   'themes:export': { args: [text: string]; result: string | null }
   'themes:reveal': { args: [id: string]; result: void }
-  // `refresh`: read the index from GitHub again rather than the copy main kept.
-  'themes:catalog': { args: [refresh: boolean]; result: CatalogState }
-  'themes:install-catalog': { args: [id: string]; result: CatalogInstallResult }
+  // Downloads and validates a theme package from the Tutti Marketplace before writing anything.
+  'themes:install-marketplace': {
+    args: [listingId: string, options?: { update?: boolean; use?: boolean }]
+    result: ThemeMarketplaceInstallResult
+  }
+  'themes:read-css': { args: [id: string]; result: string | null }
+  'themes:read-tweak-css': { args: [id: string]; result: string }
+  'themes:read-code-theme': { args: [id: string, asset: string]; result: string | null }
+  'themes:set-tweak': {
+    args: [id: string, input: ThemeTweakSaveInput]
+    result: ThemeTweakSaveResult
+  }
+  'themes:clear-tweak': { args: [id: string]; result: ThemesState }
+  'themes:pick-tweak-asset': {
+    args: [id: string, category: ThemeTweakAssetCategory]
+    result: ThemeTweakAssetResult
+  }
+  'themes:remove-tweak-asset': { args: [id: string, asset: string]; result: ThemesState }
+  'themes:export-package': {
+    args: [options: ThemePackageExportOptions]
+    result: ThemePackageExportResult
+  }
+  'themes:enter-safe-mode': { args: []; result: ThemesState }
+  'themes:exit-safe-mode': { args: [keepBuiltin: boolean]; result: ThemesState }
+  'power:get': { args: []; result: PowerState }
   // `url`: a trusted GitHub or Gravatar avatar URL; null when it is none or did not load.
   'avatars:load': { args: [url: string]; result: string | null }
   'dialog:open-project': { args: []; result: string | null }
@@ -479,6 +527,12 @@ export interface IpcInvokeContract {
     result: NativePluginRecord
   }
   'native-plugins:restart': { args: [id: NativePluginId]; result: NativePluginRecord }
+  'native-plugins:check-updates': {
+    args: [id?: NativePluginId | null]
+    result: NativePluginRecord[]
+  }
+  'native-plugins:update': { args: [id: NativePluginId]; result: NativePluginRecord }
+  'native-plugins:rollback': { args: [id: NativePluginId]; result: NativePluginRecord }
   'update:get-status': { args: []; result: UpdateStatus }
   'update:check': { args: []; result: UpdateStatus }
   'update:download': { args: []; result: void }
@@ -496,6 +550,10 @@ export interface IpcInvokeContract {
   'update:release-notes-range': {
     args: [version: string, options?: ReleaseNotesRangeRequestOptions]
     result: ReleaseNotesRange
+  }
+  'update:release-notes-highlight': {
+    args: [version: string, options: ReleaseHighlightRequestOptions]
+    result: string | null
   }
   'agent-host:restart': { args: []; result: void }
   'terminal-host:restart': { args: []; result: void }
@@ -598,7 +656,7 @@ export interface IpcInvokeContract {
   }
   'ssh-vault:delete-servers': { args: [ids: string[]]; result: SshVaultSnapshot }
   'ssh-vault:trust-host-keys': {
-    args: [entries: { serverId: string; algorithm: string; fingerprint: string }[]]
+    args: [entries: SshTrustHostKeyEntry[]]
     result: SshVaultSnapshot
   }
   'ssh-vault:upsert-credential': {
@@ -616,6 +674,7 @@ export interface IpcInvokeContract {
   }
   'ssh-vault:query-audit': { args: [query?: SshAuditQuery]; result: SshAuditRecord[] }
   'ssh-vault:export-audit': { args: []; result: string }
+  'ssh-vault:open-config': { args: [serverId?: string]; result: void }
   'remote:status': { args: []; result: RemoteStatus }
   // A pairing code for this page, voiding any other; null while remote access is not on. Its
   // progress comes as `remote:pairing` under the id.
@@ -957,6 +1016,7 @@ export type IpcInvokeResult<C extends IpcInvokeChannel> = IpcInvokeContract[C]['
 export interface IpcEventContract {
   'settings:changed': SettingsFile
   'themes:changed': ThemesState
+  'power:changed': PowerState
   'update:changed': UpdateStatus
   'app:confirm-quit': QuitRequest
   /** Dismisses an open quit confirmation dialog when resolved remotely or cancelled by main. */
@@ -1061,6 +1121,8 @@ export interface IpcSendContract {
   'window:color-mode': [mode: 'light' | 'dark']
   /** Closes the sender's window, as the menu's Close Window does. */
   'app:close-window': []
+  /** Reloads the sender's own main window, allowed even while subframe revocation refuses normal IPC. */
+  'app:reload-window': []
   /** Windows/Linux 桌面端按 Ctrl+Q 请求二次按键退出提示或执行退出。 */
   'app:quit-shortcut': []
   /** The sessions the renderer still lists, so a page closes once its session leaves the host. */
@@ -1136,6 +1198,8 @@ export interface TuttiApi {
     /** 渲染端在主题翻转帧通知主进程对齐原生窗口主题色（仅 Windows 桌面端生效）。 */
     syncColorMode?(mode: 'light' | 'dark'): void
     closeWindow(): void
+    /** Reloads the current app window without restarting background hosts. */
+    reloadWindow(): void
     /** Windows/Linux 桌面端通过 Ctrl+Q 触发与 macOS Cmd+Q 一致的二次按键退出流程。 */
     quitByShortcut(): void
     onCommand(listener: (command: AppCommand) => void): () => void
@@ -1294,9 +1358,7 @@ export interface TuttiApi {
     upsertServer(input: SshServerUpsertInput): Promise<ManagedSshServer>
     bulkUpdateServers(ids: string[], patch: SshBulkUpdatePatch): Promise<SshVaultSnapshot>
     deleteServers(ids: string[]): Promise<SshVaultSnapshot>
-    trustHostKeys(
-      entries: { serverId: string; algorithm: string; fingerprint: string }[],
-    ): Promise<SshVaultSnapshot>
+    trustHostKeys(entries: SshTrustHostKeyEntry[]): Promise<SshVaultSnapshot>
     upsertCredential(input: SshCredentialUpsertInput): Promise<SshCredentialMeta>
     deleteCredential(id: string): Promise<SshVaultSnapshot>
     discoverConfig(): Promise<
@@ -1308,6 +1370,7 @@ export interface TuttiApi {
     ): Promise<{ imported: ManagedSshServer[]; skipped: string[] }>
     queryAudit(query?: SshAuditQuery): Promise<SshAuditRecord[]>
     exportAudit(): Promise<string>
+    openConfig(serverId?: string): Promise<void>
     onChanged(listener: (snapshot: SshVaultSnapshot) => void): () => void
   }
   /** Remote access: devices paired with this computer, and pairing more. */
@@ -1485,6 +1548,8 @@ export interface TuttiApi {
     get(): Promise<ThemesState>
     /** Asks for a theme file and installs it, or names the installed theme it would replace. */
     install(): Promise<ThemeInstallResult>
+    /** Asks for a theme package folder and installs it, or names the theme it would replace. */
+    installFolder(): Promise<ThemeInstallResult>
     /** Installs the file a `conflict` answer named, in place of the installed theme. */
     replace(token: string): Promise<ThemeInstallResult>
     remove(id: string): Promise<void>
@@ -1492,11 +1557,39 @@ export interface TuttiApi {
     export(text: string): Promise<string | null>
     /** Shows an installed theme's file in the file manager. */
     reveal(id: string): Promise<void>
-    /** The online catalog's themes, read from GitHub when `refresh` is set or the first time. */
-    catalog(refresh: boolean): Promise<CatalogState>
-    /** Downloads a catalog theme and installs it, or names the file theme it would replace. */
-    installCatalog(id: string): Promise<CatalogInstallResult>
+    /** Downloads a theme package from the Marketplace, checks it in full, and installs it. */
+    installMarketplace(
+      listingId: string,
+      options?: { update?: boolean; use?: boolean },
+    ): Promise<ThemeMarketplaceInstallResult>
+    /** Validated `theme.css` text (merged base + tweak) for an active theme, or null when absent. */
+    readCss(id: string): Promise<string | null>
+    /** User's custom CSS tweak layer for `id`, or empty string when absent. */
+    readTweakCss(id: string): Promise<string>
+    /** Validated package or tweak TextMate code theme JSON text for an active theme, or null. */
+    readCodeTheme(id: string, asset: string): Promise<string | null>
+    /** Validates and saves per-theme tweaks (and optional tweak CSS) without mutating base files. */
+    setTweak(id: string, input: ThemeTweakSaveInput): Promise<ThemeTweakSaveResult>
+    /** Clears all tweaks, custom CSS, and tweak assets for `id` in one step. */
+    clearTweak(id: string): Promise<ThemesState>
+    /** Picks, validates, and stores a local asset file for a theme tweak. */
+    pickTweakAsset(id: string, category: ThemeTweakAssetCategory): Promise<ThemeTweakAssetResult>
+    /** Removes a stored tweak asset under `assets/tweaks/`. */
+    removeTweakAsset(id: string, asset: string): Promise<ThemesState>
+    /** Exports the theme merged with its active tweaks as a validated format 2 folder or `.zip`. */
+    exportPackage(options: ThemePackageExportOptions): Promise<ThemePackageExportResult>
+    /** Web-only host asset fetch (desktop loads img/font/media through `kettu-theme:`). */
+    readAsset?(id: string, asset: string): Promise<ThemeAssetPayload | null>
+    /** Switches the app into theme safe mode (built-in Tutti theme). */
+    enterSafeMode(): Promise<ThemesState>
+    /** Leaves safe mode, optionally keeping the built-in theme as the saved choice. */
+    exitSafeMode(keepBuiltin: boolean): Promise<ThemesState>
     onChanged(listener: (state: ThemesState) => void): () => void
+  }
+  /** Battery and low-power state used to pause animated theme backgrounds. */
+  power?: {
+    get(): Promise<PowerState>
+    onChanged(listener: (state: PowerState) => void): () => void
   }
   /** Pull request authors' avatars, which main fetches from GitHub's avatar host. */
   avatars: {
@@ -1613,13 +1706,16 @@ export interface TuttiApi {
     retry(): Promise<void>
     onChanged(listener: (state: IslandState) => void): () => void
   }
-  /** 客户端原生插件（Tier 3）：按需装卸、启停与运行状态订阅。 */
+  /** 客户端原生插件（Tier 3）：按需装卸、启停、独立更新与运行状态订阅。 */
   nativePlugins: {
     list(): Promise<NativePluginRecord[]>
     install(id: NativePluginId): Promise<NativePluginRecord>
     uninstall(id: NativePluginId): Promise<NativePluginRecord>
     setEnabled(id: NativePluginId, enabled: boolean): Promise<NativePluginRecord>
     restart(id: NativePluginId): Promise<NativePluginRecord>
+    checkUpdates(id?: NativePluginId | null): Promise<NativePluginRecord[]>
+    update(id: NativePluginId): Promise<NativePluginRecord>
+    rollback(id: NativePluginId): Promise<NativePluginRecord>
     onChanged(listener: (snapshot: NativePluginsSnapshot) => void): () => void
   }
   updates: {
@@ -1647,6 +1743,11 @@ export interface TuttiApi {
       version: string,
       options?: ReleaseNotesRangeRequestOptions,
     ): Promise<ReleaseNotesRange>
+    /** Fetches the validated highlight screenshot for `(version, lang, theme)` as a `data:` URL, or null. */
+    releaseNotesHighlight(
+      version: string,
+      options: ReleaseHighlightRequestOptions,
+    ): Promise<string | null>
     onChanged(listener: (status: UpdateStatus) => void): () => void
   }
   /** Agents using the desktop apps of this computer. */

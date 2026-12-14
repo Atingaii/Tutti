@@ -21,7 +21,7 @@ import {
   useArchivedStatsStore,
 } from '@renderer/stores/archived-sessions'
 import { findProjectForSession, useProjectsStore } from '@renderer/stores/projects'
-import { sessionArchived, useSessionsStore } from '@renderer/stores/sessions'
+import { projectGroupSummaries, sessionArchived, useSessionsStore } from '@renderer/stores/sessions'
 import { useHostLabel } from './host-label'
 import { isRunning } from './session-menu-model'
 
@@ -49,7 +49,7 @@ export function RemoveProjectDialog({
   // A sub-agent is part of its session, so it is not counted on its own.
   const [activeSessions, running] = useSessionsStore(
     useShallow((s) => {
-      const own = Object.values(s.byId).filter(
+      const own = projectGroupSummaries(s.byId, project, hostId, projects).filter(
         (x) =>
           !x.scratch &&
           x.origin !== 'subagent' &&

@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from '@renderer/components/ui/dialog'
 import { RadioGroupItem } from '@renderer/components/ui/radio-group'
+import { eventOriginTarget } from '@renderer/lib/affect-popover'
 import { isShortcutRecordingActive } from '@renderer/lib/shortcuts'
 import { cn } from '@renderer/lib/utils'
 import { closeSettings, settingsBack } from '@renderer/stores/view'
@@ -49,7 +50,9 @@ export function SettingsDialogFrame({
         // Esc steps back from an item's page first, and leaves a field being typed in alone.
         if (details.reason === 'escape-key') {
           details.cancel()
-          if (!isShortcutRecordingActive() && !isEditable(details.event.target)) settingsBack()
+          if (!isShortcutRecordingActive() && !isEditable(eventOriginTarget(details.event))) {
+            settingsBack()
+          }
           return
         }
         closeSettings()
@@ -72,6 +75,7 @@ export function SettingsDialogFrame({
             return false
           }}
           aria-labelledby={titleId}
+          data-kettu-region="settings"
           data-overlay-layer=""
           data-settings-dialog=""
           className="ui-as tutti-settings app-region-no-drag"
@@ -84,8 +88,7 @@ export function SettingsDialogFrame({
 }
 
 /**
- * A dialog over Settings, on the settings' panel: 132 px from the top of the window rather than
- * centred, so a step that grows it grows downward, with its title and close at the top and its
+ * A dialog over Settings, centered in the window, with its title and close at the top and its
  * actions at the end. It carries .ui-as, so the settings screens' parts draw inside it.
  */
 export function SettingsDialogContent({
@@ -98,7 +101,7 @@ export function SettingsDialogContent({
       showCloseButton={false}
       forceOverlay
       className={cn(
-        'ui-as tutti-sd top-33 max-h-[calc(100%-164px)] max-w-[calc(100%-64px)] translate-y-0 grid-cols-1 gap-0 overflow-hidden overflow-y-auto p-0 data-open:slide-in-from-bottom-1 data-open:zoom-in-100 sm:max-w-130',
+        'ui-as tutti-sd max-h-[calc(100%-64px)] max-w-[calc(100%-64px)] grid-cols-1 gap-0 overflow-hidden overflow-y-auto p-0 data-open:slide-in-from-bottom-1 data-open:zoom-in-100 sm:max-w-130',
         className,
       )}
       {...props}

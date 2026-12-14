@@ -11,6 +11,7 @@ import {
   botChatOfSession,
   botRequestChatSession,
   isBotRequestAwaitingApproval,
+  isBotWorkProjectVisible,
   type BotRequest,
   type BotView,
 } from '@shared/bots'
@@ -153,6 +154,10 @@ export interface OverviewRowsOptions {
   routines?: Record<string, RoutineView>
   /** 全量会话摘要表，用于关联定时任务运行会话、收集子会话以及防重。 */
   sessionsById?: Record<string, SessionSummary>
+  /** Optional pre-filtered active sessions to avoid scanning all sessions for routine fallback. */
+  routineSessions?: readonly SessionSummary[]
+  /** Optional indexed child lookup to avoid scanning all sessions when building standalone nodes. */
+  getChildren?: (parentId: string) => readonly SessionSummary[]
   /** 解析定时任务所属主机 ID，供无项目定时任务识别远端主机归属。 */
   routineHostOf?: (routineId: string) => string | null
 }
@@ -344,6 +349,11 @@ export function overviewRows(
   for (const node of botWorkNodes) {
     const state = sessionState(node, workCtx)
     if (!state) continue
+    // `bot_private` 工作会话对外面总览隐藏（仅保留未被主对话覆盖的直审审批项，避免遗漏阻塞审批）。
+    if (state !== 'you') {
+      const bot = node.summary.bot?.botId ? bots?.[node.summary.bot.botId] : undefined
+      if (!isBotWorkProjectVisible(node.summary, bot)) continue
+    }
     rows.push({
       kind: 'session',
       key: `session:${node.summary.id}`,
@@ -374,7 +384,9 @@ export function overviewRows(
         continue
       }
       if (run.sessionId && seenSessionIds.has(run.sessionId)) continue
-      const node = summary ? buildStandaloneSessionNode(summary, sessionsById) : null
+      const node = summary
+        ? buildStandaloneSessionNode(summary, sessionsById, options?.getChildren)
+        : null
       const projectPath = summary?.projectPath ?? routine.projectPath ?? ''
       const hostId =
         (summary ? hostOfPath(summary.projectPath) : null) ??
@@ -398,7 +410,8 @@ export function overviewRows(
   }
   // 兜底：当定时任务列表尚未加载完毕，但本地已有正在运行的 `origin === 'routine'` 实时会话摘要时同样露出。
   if (sessionsById) {
-    for (const summary of Object.values(sessionsById)) {
+    const routineCandidates = options?.routineSessions ?? Object.values(sessionsById)
+    for (const summary of routineCandidates) {
       if (summary.origin !== 'routine' || summary.archivedAt != null) continue
       if (seenSessionIds.has(summary.id)) continue
       if (summary.permissionCount > 0 || summary.status === 'awaiting_permission') continue
@@ -407,7 +420,7 @@ export function overviewRows(
       const matchedRoutine = routineId ? routines?.[routineId] : undefined
       // 若定时任务表已知该任务且其活动运行已结束或转为等待审批，以权威状态为准避免过期摘要滞留。
       if (matchedRoutine && !isRunningRoutineRun(matchedRoutine.activeRun)) continue
-      const node = buildStandaloneSessionNode(summary, sessionsById)
+      const node = buildStandaloneSessionNode(summary, sessionsById, options?.getChildren)
       rows.push({
         kind: 'session',
         key: `session:${summary.id}`,

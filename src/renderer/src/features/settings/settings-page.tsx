@@ -50,6 +50,7 @@ import {
   settingsBack,
   useViewStore,
   type SettingsSection,
+  type SettingsPart,
 } from '@renderer/stores/view'
 import { SetButton, Skel } from './controls'
 import { useProfile } from '@renderer/stores/account-preferences'
@@ -263,9 +264,12 @@ function SettingsLayout({
   const [query, setQuery] = useState('')
   const needle = query.trim()
   const searching = needle.length > 0
-  // 非搜索态跳过对全部 22 个设置分组的 filter/map 重建。
+  // Outside search, the sections' rows are not filtered at all.
   const hits = searching
-    ? sections.map((s) => ({ ...s, rows: s.rows.filter((r) => matches(r, needle)) }))
+    ? sections.map((s) => ({
+        ...s,
+        rows: s.rows.filter((r) => !r.unsearched && matches(r, needle)),
+      }))
     : []
   const hitCount = searching ? hits.reduce((sum, s) => sum + s.rows.length, 0) : 0
   const shown = useViewStore((s) => s.settings.section)
@@ -295,7 +299,7 @@ function SettingsLayout({
     setQuery('')
   }
 
-  const choose = (id: SettingsSection) => {
+  const choose = (id: SettingsPart) => {
     setQuery('')
     openSettings(id)
   }
@@ -390,6 +394,7 @@ function SettingsLayout({
     <>
       <nav
         aria-label={t('page.sections')}
+        data-kettu-region="settings-nav"
         data-phone-view={phoneView}
         className="tutti-settings__nav"
       >
@@ -433,7 +438,12 @@ function SettingsLayout({
           ))}
         </div>
       </nav>
-      <div ref={scroller} data-phone-view={phoneView} className="tutti-settings__page">
+      <div
+        ref={scroller}
+        data-kettu-region="settings-body"
+        data-phone-view={phoneView}
+        className="tutti-settings__page"
+      >
         {phone && phoneView === 'page' ? (
           <div className="tutti-settings__bar">
             {/* Back to the list of sections, or from an item's page to its section, whose own way

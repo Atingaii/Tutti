@@ -15,11 +15,15 @@ import {
   type ShortcutKeyEventLike,
 } from '@shared/shortcuts'
 import { recordAction } from '@renderer/lib/action-log'
+import { deepActiveElement, eventOriginTarget } from '@renderer/lib/affect-popover'
 import { errorMessage } from '@renderer/lib/host'
 import { isMac, isMod, platform } from '@renderer/lib/platform'
+import { queryProtectedOverlayLayers } from '@renderer/lib/protected-surface'
 import { isShortcutRecordingActive } from '@renderer/lib/shortcuts'
 import { isPromptStashDrawerOpen, togglePromptStashDrawer } from '@renderer/stores/prompt-stash'
+import { closeBotSwarm, openBotSwarm, useBotPanelStore } from '@renderer/stores/bot-panel'
 import { useProjectsStore } from '@renderer/stores/projects'
+import { shownProjectBotIdsKey, parseShownProjectBotIds, useBotsStore } from '@renderer/stores/bots'
 import { awayHosts, sidebarHosts } from '@renderer/stores/hosts'
 import { useSessionsStore, visibleOrder } from '@renderer/stores/sessions'
 import { toggleSideChatFocus } from '@renderer/stores/side-chat'
@@ -27,14 +31,15 @@ import { useThreadsStore } from '@renderer/stores/threads'
 import { useTasksStore } from '@renderer/stores/tasks'
 import { useSettingsStore } from '@renderer/stores/settings'
 import { resolveSwarmCoordinatorSessionId } from '@renderer/features/swarm/swarm-model'
+import { markSwarmAutoOpenDismissed } from '@renderer/features/swarm/swarm-store'
 import {
   focusPaneAt,
   openSession,
   openSettings,
-  openSplitSessionIds,
   openTask,
   hasPanelProject,
   panelOf,
+  panelSession,
   sessionsShown,
   shownPanel,
   taskPanel,
@@ -50,7 +55,7 @@ import { newSession, newSessionNoProject, openProjectDialog } from './actions'
 import { toggleAlwaysOnTop } from './always-on-top'
 import { closeCurrent } from './close'
 import { emitAppEvent } from './events'
-import { back, forward, historyKey, toggleHistory } from './history'
+import { back, forward, historyKey, navigateHistory, toggleHistory } from './history'
 import { usedPane } from './used-pane'
 
 /**
@@ -204,9 +209,25 @@ export function useKeyboardShortcuts(): void {
         if (keepHistoryKey(event, platform)) event.preventDefault()
         return
       }
-      const { focus, terminalHost } = collectFocusContext(event.target, document.activeElement)
+      const { focus, terminalHost } = collectFocusContext(
+        eventOriginTarget(event),
+        deepActiveElement(),
+      )
       // 快捷键录制态期间绝不触发任何应用快捷键。
       if (focus.recording) return
+
+      // Emergency safe-mode theme shortcut: Mod+Alt+Shift+T switches to the built-in theme.
+      if (
+        !event.repeat &&
+        isMod(event) &&
+        event.altKey &&
+        event.shiftKey &&
+        (event.code === 'KeyT' || event.key.toLowerCase() === 't')
+      ) {
+        event.preventDefault()
+        void window.tutti?.themes?.enterSafeMode?.()
+        return
+      }
 
       const view = useViewStore.getState()
       const overrides = useSettingsStore.getState().settings.shortcuts?.overrides
@@ -296,15 +317,31 @@ export function useKeyboardShortcuts(): void {
         return run(event, () => emitAppEvent({ kind: 'toggle-browser-devtools' }))
       }
 
-      // 4. 可自定义：Swarm 面板开关（默认 Alt+S）。
+      // 4. Customizable: toggle Swarm panel (default Alt+S).
       if (
         matchCustom('toggleSwarm') &&
         !view.settings.open &&
         !layerOpen() &&
-        sessionsShown(view.main)
+        (sessionsShown(view.main) || view.main.kind === 'bot')
       ) {
-        const focused = focusedPane(view.layout).view
-        const currentSessionId = focused.kind === 'session' ? focused.sessionId : null
+        let currentSessionId: string | null = null
+        let activeBotId: string | null = null
+        if (sessionsShown(view.main)) {
+          const focused = focusedPane(view.layout).view
+          currentSessionId = focused.kind === 'session' ? focused.sessionId : null
+        } else if (view.main.kind === 'bot') {
+          const botId = view.main.botId
+          const botPanelState = useBotPanelStore.getState()
+          const inBotChat =
+            view.botManage?.botId !== botId &&
+            botPanelState.memoryDoc?.botId !== botId &&
+            botPanelState.record !== botId
+          if (inBotChat) {
+            const panel = shownPanel(view)
+            currentSessionId = panel ? panelSession(panel) : null
+            activeBotId = botId
+          }
+        }
         if (currentSessionId) {
           const coordinatorId = resolveSwarmCoordinatorSessionId(
             currentSessionId,
@@ -312,7 +349,22 @@ export function useKeyboardShortcuts(): void {
             useThreadsStore.getState().replicas,
           )
           if (coordinatorId) {
-            return run(event, () => toggleSidePane(currentSessionId, 'swarm'))
+            const targetSessionId = currentSessionId
+            const targetBotId = activeBotId
+            return run(event, () => {
+              if (targetBotId !== null) {
+                if (view.sidePane[targetSessionId] === 'swarm') {
+                  closeBotSwarm(targetSessionId, { markDismissed: true })
+                } else {
+                  openBotSwarm(targetSessionId, targetBotId)
+                }
+                return
+              }
+              if (view.sidePane[targetSessionId] === 'swarm') {
+                markSwarmAutoOpenDismissed(targetSessionId)
+              }
+              toggleSidePane(targetSessionId, 'swarm')
+            })
           }
         }
       }
@@ -575,8 +627,7 @@ export function useKeyboardShortcuts(): void {
     const onMouseUp = (event: MouseEvent) => {
       if ((event.button !== 3 && event.button !== 4) || popupOpen()) return
       event.preventDefault()
-      if (event.button === 3) back()
-      else forward()
+      navigateHistory(event.button === 3 ? 'back' : 'forward', 'mouse')
     }
     window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('keydown', onHistoryKey)
@@ -793,7 +844,11 @@ export function popupOpen(): boolean {
  * mounted while closed, inert and hidden, and a permission card is a dialog of the thread's own.
  */
 function shown(selector: string): boolean {
-  return [...document.querySelectorAll<HTMLElement>(selector)].some(
+  const candidates = [
+    ...document.querySelectorAll<HTMLElement>(selector),
+    ...(queryProtectedOverlayLayers(selector) as HTMLElement[]),
+  ]
+  return candidates.some(
     (el) =>
       !el.matches('.ui-prc__card') &&
       !el.closest('[inert]') &&
@@ -813,9 +868,9 @@ function stepSession(delta: -1 | 1): void {
   const order = visibleOrder(
     {
       ...view,
-      openSessionIds: openSplitSessionIds(view),
       hosts: sidebarHosts(),
       away: awayHosts(),
+      shownBotIds: parseShownProjectBotIds(shownProjectBotIdsKey(useBotsStore.getState().byId)),
     },
     byId,
     projectsState.projects,

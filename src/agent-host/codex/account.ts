@@ -94,7 +94,9 @@ export interface MappedRateLimits {
   balances: ProviderBalance[]
   /** 快照中是否显式携带了非空的 `credits` 对象，用于区分权威空余额与稀疏推送。 */
   hasCreditsField: boolean
+  /** 快照是否显式表明计划已被速率限制阻断（如 wham/usage `allowed === false` 或 `limit_reached === true`）。 */
   planBlocked?: boolean
+  /** 快照是否来自权威的完整 usage 响应（如 `/backend-api/wham/usage`），缺失消费上限时可清理旧的月限残留。 */
   authoritativeSpendControl?: boolean
 }
 
@@ -273,6 +275,7 @@ function isCreditsDepleted(snapshot: RateLimitSnapshot): boolean {
   )
 }
 
+/** 将企业版 `individualLimit` 合并或追加到限额列表中，避免与同周期月限重复或误报超额上限为套餐耗尽。 */
 function applyIndividualLimit(
   snapshot: RateLimitSnapshot,
   pool: string | null,
@@ -574,6 +577,12 @@ export function pruneStaleCodexSpendLimits(
   })
 }
 
+/**
+ * 将 `/backend-api/wham/usage` 解析出的企业版限额/余额无损补充到 `account/rateLimits/read` 结果上：
+ * - 当 app-server 返回空列表时直接采用 wham 限额；
+ * - 当 app-server 已有窗口时保留原有窗口，仅补齐缺失的消费上限、升级缺失单位的 `amount` 或余额；
+ * - 绝不将非阻断的超额消费上限注入到仍有余量的 5h/7d 套餐窗口旁，并清理过期的已耗尽月限残留。
+ */
 export function mergeCodexWhamSupplement(
   currentLimits: readonly PlanLimit[],
   currentBalances: readonly ProviderBalance[],

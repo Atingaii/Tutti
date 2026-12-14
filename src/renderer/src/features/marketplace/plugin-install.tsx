@@ -390,6 +390,8 @@ export function PluginConsent({
   }
   return (
     <Dialog
+      protected
+      surface="plugin-consent"
       open
       onOpenChange={(open) => {
         if (!open && !busy) close()
@@ -518,6 +520,8 @@ export function PluginUpdateDialog({
   }
   return (
     <Dialog
+      protected
+      surface="plugin-consent"
       open={open}
       onOpenChange={(value) => {
         if (!busy) onOpenChange(value)
@@ -616,27 +620,43 @@ export function PluginUpdateDialog({
 
 /** Add a plugin from a GitHub address: a repository, or a folder in one. */
 export function AddPluginGithubDialog({
+  initialUrl,
   open,
   onOpenChange,
   install,
 }: {
+  initialUrl?: string
   open: boolean
   onOpenChange: (open: boolean) => void
   install: PluginInstall
 }) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog protected surface="plugin-consent" open={open} onOpenChange={onOpenChange}>
       <SettingsDialogContent>
-        {open && <AddPluginGithubForm install={install} onDone={() => onOpenChange(false)} />}
+        {open && (
+          <AddPluginGithubForm
+            initialUrl={initialUrl}
+            install={install}
+            onDone={() => onOpenChange(false)}
+          />
+        )}
       </SettingsDialogContent>
     </Dialog>
   )
 }
 
-function AddPluginGithubForm({ install, onDone }: { install: PluginInstall; onDone: () => void }) {
+function AddPluginGithubForm({
+  initialUrl = '',
+  install,
+  onDone,
+}: {
+  initialUrl?: string
+  install: PluginInstall
+  onDone: () => void
+}) {
   const { t } = useTranslation(['marketplace', 'common'])
   const id = useId()
-  const [url, setUrl] = useState('')
+  const [url, setUrl] = useState(initialUrl)
   const [busy, setBusy] = useState(false)
   const trimmed = url.trim()
   const ready = isGithubAddress(trimmed)

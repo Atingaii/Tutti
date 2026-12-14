@@ -30,16 +30,16 @@ import {
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@renderer/components/ui/hover-card'
 import { Glyph } from '@renderer/features/shell/glyph'
 import { TurnDots } from '@renderer/features/session/turn-dots'
-import { SWARM_ICON } from '@renderer/features/swarm/swarm-icon'
-import '@renderer/features/swarm/swarm.css'
+import { SwarmSidebarMemberRows } from '@renderer/features/swarm/swarm-sidebar-rows'
+import { useSwarmSidebarMembers } from '@renderer/features/swarm/use-swarm-sidebar-members'
 import { isMac, isMod, isWorkspace } from '@renderer/lib/platform'
 import { cn } from '@renderer/lib/utils'
 import {
   awayHosts,
   isAway,
   sidebarHosts,
-  useWorkspaceSelf,
   useOtherHost,
+  useWorkspaceSelf,
 } from '@renderer/stores/hosts'
 import { sessionDirectoryTag } from '@renderer/stores/project-repos'
 import { findProjectForSession, useProjectsStore } from '@renderer/stores/projects'
@@ -60,8 +60,9 @@ import {
 import { useSessionDragSource } from '@renderer/features/split/session-drag-model'
 import { useSidebarRowSortState } from '@renderer/features/split/sidebar-reorder'
 import { allPanes, paneWithSession } from '@renderer/features/split/layout'
-import { useBotsStore } from '@renderer/stores/bots'
-import { openSession, openSplitSessionIds, useViewStore } from '@renderer/stores/view'
+import { shownProjectBotIdsKey, parseShownProjectBotIds, useBotsStore } from '@renderer/stores/bots'
+import { useThreadsStore } from '@renderer/stores/threads'
+import { openSession, useViewStore } from '@renderer/stores/view'
 import { useDraftedSelector } from '@renderer/features/session/composer/drafts'
 import { firstWaiting } from '@renderer/features/session/waiting-card'
 import { shownBotChatSessionId } from './activity-sessions'
@@ -162,8 +163,32 @@ export const SessionRow = memo(function SessionRow({
         remoteHost: otherHost,
         away,
       })
-  // A sub-agent has no row, so its parent's stands for it while it shows. Selecting a boolean
-  // directly avoids re-rendering every sidebar row whenever the active session changes.
+  const swarmSnapshot = useThreadsStore((s) => s.replicas[summary.id]?.state?.session.swarm ?? null)
+  const hasSwarm = !away && Boolean(summary.swarm || swarmSnapshot)
+  const swarmMembers = useSwarmSidebarMembers(hasSwarm, swarmSnapshot, node.subagents)
+  const hasSwarmRows = swarmMembers.length > 0
+  const swarmSessionIds = useMemo(() => {
+    if (!hasSwarmRows) return null
+    const set = new Set<string>()
+    for (const member of swarmMembers) {
+      if (member.sessionId) set.add(member.sessionId)
+    }
+    return set
+  }, [hasSwarmRows, swarmMembers])
+  const nonSwarmSubagents = useMemo(
+    () =>
+      swarmSessionIds
+        ? node.subagents.filter((agent) => !swarmSessionIds.has(agent.id))
+        : node.subagents,
+    [swarmSessionIds, node.subagents],
+  )
+  const userExpanded = useViewStore((s) => s.expandedParents[summary.id])
+  const hasChildren = children.length > 0 || hasSwarmRows
+  const childActive = children.some((c) => c.running || c.permissionCount > 0)
+  const expanded = hasChildren && (userExpanded ?? (hasSwarmRows || childActive))
+  const nestedCount = children.length + swarmMembers.length
+  // A sub-agent has no row, so its parent's stands for it while it shows; expanded Swarm member
+  // rows highlight themselves instead of their coordinator.
   const botMainId = summary.origin === 'bot_main' ? (summary.bot?.botId ?? null) : null
   const viewingBot = useViewStore((s) => {
     if (s.settings.open) return false
@@ -176,7 +201,9 @@ export const SessionRow = memo(function SessionRow({
   const currentSession = useViewStore((s) => {
     if (s.settings.open || botMainId || s.main.kind !== 'session') return false
     const shownId = s.main.sessionId
-    return shownId === summary.id || node.subagents.some((agent) => agent.id === shownId)
+    if (shownId === summary.id) return true
+    if (expanded && swarmSessionIds?.has(shownId)) return false
+    return node.subagents.some((agent) => agent.id === shownId)
   })
   const current = botMainId
     ? viewingBot && (shownBotSession === null || shownBotSession === summary.id)
@@ -199,10 +226,6 @@ export const SessionRow = memo(function SessionRow({
   const picked = useSessionSelection((s) => selectionFor(summary.id, s.ids))
   // A row picked alone shows it, though its menu still acts on it alone.
   const marked = useSessionSelection((s) => s.ids.includes(summary.id))
-  const userExpanded = useViewStore((s) => s.expandedParents[summary.id])
-  const hasChildren = children.length > 0
-  const childActive = children.some((c) => c.running || c.permissionCount > 0)
-  const expanded = hasChildren && (userExpanded ?? childActive)
 
   // A parent expands by itself the first time a sub-session needs attention, then stays as left.
   useEffect(() => {
@@ -268,17 +291,34 @@ export const SessionRow = memo(function SessionRow({
   const cache = useSessionCache(summary)
   const gone = useGoneLabel(cache)
   const expiring = cache?.state === 'ending' ? cache.cache : null
-  // Collapsed, a parent speaks for its sub-sessions: their count and the loudest status.
-  const computedStatus = rowStatus(node, hasChildren && !expanded)
+  // Collapsed, a parent speaks for its sub-sessions and Swarm members: their count and loudest status.
+  const rawStatus = rowStatus(node, children.length > 0 && !expanded)
+  const swarmWaitingShown =
+    expanded && hasSwarmRows
+      ? swarmMembers.reduce((sum, member) => sum + (member.summary?.permissionCount ?? 0), 0)
+      : 0
+  const swarmRunningCollapsed =
+    !expanded && hasSwarmRows && swarmMembers.some((member) => member.working)
+  const computedStatus =
+    swarmWaitingShown > 0 || swarmRunningCollapsed
+      ? {
+          ...rawStatus,
+          waiting: Math.max(0, rawStatus.waiting - swarmWaitingShown),
+          running: rawStatus.running || swarmRunningCollapsed,
+        }
+      : rawStatus
   const childWaiting =
-    hasChildren && !expanded ? Math.max(0, node.permissionCount - node.own.permissionCount) : 0
-  // 项目侧边栏中的 bot_work 对用户只读，其自身权限由 Bot 处理或上报至主对话，行尾不展示需用户直接审批的黄点。
+    children.length > 0 && !expanded
+      ? Math.max(0, node.permissionCount - node.own.permissionCount)
+      : 0
+  // Bot work sessions are read-only in the project sidebar; Bot-handled permissions show as running instead of a yellow user-approval dot.
   const baseStatus =
-    summary.origin === 'bot_work' && node.own.permissionCount > 0
+    summary.origin === 'bot_work' &&
+    (node.own.permissionCount > 0 || summary.status === 'awaiting_permission')
       ? {
           ...computedStatus,
           waiting: childWaiting,
-          running: computedStatus.running || node.own.permissionCount > 0,
+          running: true,
         }
       : computedStatus
   const status =
@@ -315,11 +355,10 @@ export const SessionRow = memo(function SessionRow({
   const hasSubagentBadge = useViewStore(
     (s) =>
       !away &&
-      node.subagents.length > 0 &&
-      (s.showFinishedSubagents || node.subagents.some(subagentRunning)),
+      nonSwarmSubagents.length > 0 &&
+      (s.showFinishedSubagents || nonSwarmSubagents.some(subagentRunning)),
   )
-  const swarmBadge = !away ? (summary.swarm ?? null) : null
-  const hasBadges = hasWorktreeBadge || hasPrBadge || hasSubagentBadge || Boolean(swarmBadge)
+  const hasBadges = hasWorktreeBadge || hasPrBadge || hasSubagentBadge
   const activeBadgeBits =
     (hasWorktreeBadge ? BADGE_WORKTREE : 0) |
     (hasPrBadge ? BADGE_PR : 0) |
@@ -362,9 +401,9 @@ export const SessionRow = memo(function SessionRow({
       const order = visibleOrder(
         {
           ...view,
-          openSessionIds: openSplitSessionIds(view),
           hosts: sidebarHosts(),
           away: awayHosts(),
+          shownBotIds: parseShownProjectBotIds(shownProjectBotIdsKey(useBotsStore.getState().byId)),
         },
         useSessionsStore.getState().byId,
         projectsState.projects,
@@ -462,44 +501,25 @@ export const SessionRow = memo(function SessionRow({
           }}
           className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-[11.5px] font-normal text-(--faint) tabular-nums hover:bg-(--hover) hover:text-(--ink)"
         >
-          <span>{children.length}</span>
+          <span>{nestedCount}</span>
           <Glyph icon={expanded ? ArrowDown01Icon : ArrowRight01Icon} size={11} />
         </span>
       ) : (
         hasChildren &&
         !expanded && (
           <span
-            aria-label={t('row.subSessions', { count: children.length })}
+            aria-label={t('row.subSessions', { count: nestedCount })}
             className="shrink-0 text-[12px] font-normal text-(--faint) tabular-nums"
           >
-            {children.length}
+            {nestedCount}
           </span>
         )
       )}
       {gone && <span className="sr-only">{gone}</span>}
-      {swarmBadge && (
-        <span
-          className="ksw-sidebar-badge"
-          data-active={swarmBadge.activeCount > 0 ? 'true' : undefined}
-          title={t('row.swarmTooltip', {
-            title: swarmBadge.title || t('row.swarmUntitled'),
-            active: swarmBadge.activeCount,
-            total: swarmBadge.totalCount,
-            posts: swarmBadge.postCount,
-          })}
-        >
-          <Glyph icon={SWARM_ICON} size={11} className="shrink-0" />
-          <span className="tabular-nums">
-            {swarmBadge.activeCount > 0
-              ? t('row.swarmActive', { count: swarmBadge.activeCount })
-              : t('row.swarmLabel')}
-          </span>
-        </span>
-      )}
       {hasSubagentBadge && (
         <SubagentBadge
           parent={summary}
-          subagents={node.subagents}
+          subagents={nonSwarmSubagents}
           onOpen={() => setCardOpen(false)}
           onPopupOpenChange={(open) => setBadgeOpen(BADGE_SUBAGENT, open)}
         />
@@ -583,6 +603,7 @@ export const SessionRow = memo(function SessionRow({
         inSplit && 'tutti-row-in-view',
         away && 'text-(--faint)!',
       )}
+      data-kettu-slot="sidebar-item"
       data-sidebar-row=""
       data-session-id={summary.id}
       tabIndex={tabStop ? 0 : -1}
@@ -666,7 +687,7 @@ export const SessionRow = memo(function SessionRow({
           </span>
           <span
             className={cn(
-              'kettu-activity-row__context pl-6 text-[11.5px] leading-4 text-(--faint)',
+              'tutti-activity-row__context pl-6 text-[11.5px] leading-4 text-(--faint)',
               contextIcon ? 'tutti-activity-row__context--rich' : 'truncate',
             )}
             title={context}
@@ -736,7 +757,7 @@ export const SessionRow = memo(function SessionRow({
         className="ui-as-chat-row"
         data-indent={indent || undefined}
         data-menu={menuOpen || moreOpen || undefined}
-        data-has-tools={!rename.renaming ? '' : undefined}
+        data-has-tools={!rename.renaming ? (canPin ? '2' : '1') : undefined}
         data-has-badges={hasBadges || inlineChildToggle ? '' : undefined}
         data-badge-open={badgeOpen ? '' : undefined}
       >
@@ -886,6 +907,15 @@ export const SessionRow = memo(function SessionRow({
       {footer}
       {expanded && (
         <ul className="flex flex-col">
+          {hasSwarmRows && (
+            <SwarmSidebarMemberRows
+              coordinator={summary}
+              swarmId={swarmSnapshot?.swarmId ?? summary.id}
+              members={swarmMembers}
+              pad={pad + NESTED_STEP}
+              onOpen={onOpen}
+            />
+          )}
           <AnimatePresence initial={false}>
             {children.map((child, i) => (
               <SessionRow
@@ -919,12 +949,13 @@ export function TreeLine({ last, left }: { last: boolean; left: number }) {
   return (
     <span
       aria-hidden
+      data-last={last ? '' : undefined}
       style={{ left }}
       className={cn(
-        'pointer-events-none absolute w-[9px] border-l border-(--line-strong)',
+        'tutti-tree-line pointer-events-none absolute w-[9px] border-l border-(--line-strong)',
         last
-          ? 'top-0 h-[15px] rounded-bl-[4px] border-b'
-          : 'inset-y-0 before:absolute before:top-[15px] before:-left-px before:w-[9px] before:border-t before:border-(--line-strong)',
+          ? 'rounded-bl-[4px] border-b'
+          : 'before:absolute before:-left-px before:w-[9px] before:border-t before:border-(--line-strong)',
       )}
     />
   )

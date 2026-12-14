@@ -75,7 +75,7 @@ export function PullRequestPart({
           }
         >
           <Trans
-            t={t}
+            ns="git"
             i18nKey="mrPart.installGlab"
             components={{
               cli: (
@@ -137,7 +137,7 @@ export function PullRequestPart({
         }
       >
         <Trans
-          t={t}
+          ns="git"
           i18nKey="prPart.installGh"
           components={{
             cli: (

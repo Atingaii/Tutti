@@ -60,6 +60,7 @@ import {
 } from './api'
 import type { WorkspacePreparation } from './prepare'
 import { ComputerUpdateControl } from './computer-update'
+import { ReleasedDevices } from './released-devices'
 import { WorkspaceWarning } from './warning'
 import { WorkspaceWelcome } from './welcome'
 import {
@@ -255,7 +256,7 @@ export function WorkspaceWorkbench({
         const current = () => mounted && listRevision.current === revision
         let next: WorkspaceSnapshot
         try {
-          next = first ? initial : await session.snapshot()
+          next = first ? initial : await session.poll()
           first = false
           if (!current()) return
           setListError(false)
@@ -416,6 +417,11 @@ export function WorkspaceWorkbench({
 
   const management = (
     <div className="flex min-w-0 flex-col gap-4">
+      {(snapshot.announcement || snapshot.maintenance) && (
+        <WorkspaceWarning>
+          {snapshot.maintenance && t('workspace.account.maintenance')} {snapshot.announcement}
+        </WorkspaceWarning>
+      )}
       <header>
         <h2 className="font-heading text-subheading font-semibold">
           {t('workspace.account.title')}
@@ -427,7 +433,18 @@ export function WorkspaceWorkbench({
           {snapshot.account.email}
         </p>
       </header>
+      {!window.tutti?.workspaceRequest && <ReleasedDevices snapshot={snapshot} />}
       <div className="flex flex-wrap gap-2">
+        {!window.tutti?.workspaceRequest && (
+          <a className={buttonVariants({ variant: 'outline' })} href="/market">
+            {t('workspace.console.market')}
+          </a>
+        )}
+        {snapshot.admin && !window.tutti?.workspaceRequest && (
+          <a className={buttonVariants({ variant: 'outline' })} href="/admin">
+            {t('workspace.account.admin')}
+          </a>
+        )}
         {!snapshot.account.username && (
           <Button
             disabled={signingOut}

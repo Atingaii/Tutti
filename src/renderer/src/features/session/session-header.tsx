@@ -3,10 +3,13 @@ import { useShallow } from 'zustand/react/shallow'
 import { ArrowLeft01Icon, ArrowRight01Icon, BubbleChatIcon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import type { SessionSummary } from '@shared/agent-host'
-import { isBotWorkSession } from '@shared/bots'
+import { countSwarmActivity } from '@shared/swarm'
 import type { SessionView } from '@shared/thread'
+import { useBotWorkReadOnly } from '@renderer/stores/bots'
 import { backTo } from '@renderer/app/history'
 import { Icon } from '@renderer/components/affect/app-shell'
+import { GlideHighlight } from '@renderer/components/glide-highlight'
+import { useGlideRows } from '@renderer/components/glide-rows'
 import { AgentDotWrap, AgentMark } from '@renderer/components/agents/agent-mark'
 import { useAgentDot } from '@renderer/components/agents/use-agent-dot'
 import { Button } from '@renderer/components/ui/button'
@@ -18,6 +21,7 @@ import { Glyph } from '@renderer/features/shell/glyph'
 import { HeaderTools, SessionMoreMenu } from '@renderer/features/shell/header-tools'
 import { SwarmHeaderChip } from '@renderer/features/swarm/swarm-header-chip'
 import { useSwarmContext } from '@renderer/features/swarm/use-swarm'
+import { useSwarmApprovals } from '@renderer/features/swarm/use-swarm-approvals'
 import { StepRoundBadge, TaskCrumb, TaskCrumbLink } from '@renderer/features/tasks/step-crumb'
 import { useStepSessionTitle } from '@renderer/features/tasks/use-task'
 import { BranchNavigator } from './branch-navigator'
@@ -40,12 +44,11 @@ import {
   type HeaderChipDescriptor,
 } from './session-header-layout'
 import { SessionHeaderOverflow } from './session-header-overflow'
-import { SessionWorkspaceChip } from './session-workspace-chip'
+import { SessionWorkspaceChip, SessionWorkspacePopover } from './session-workspace-chip'
 import { SUBAGENT_ICON } from './subagent/icon'
 import { TurnDots } from './turn-dots'
 import { useSessionViewers } from './use-session-viewers'
 import { ViewersChip } from './viewers-chip'
-import { WorktreeBarChip } from './worktree/worktree-tag'
 import { NoDrag, TopBar } from '@renderer/features/shell/top-bar'
 import { SessionTitleField } from '@renderer/features/sidebar/session-menu'
 import { useRenaming } from '@renderer/features/sidebar/use-renaming'
@@ -64,8 +67,11 @@ import { useBotsStore } from '@renderer/stores/bots'
 import { openBot, openRoutine, openSession } from '@renderer/stores/view'
 import { BotAvatar } from '@renderer/features/bots/bot-avatar'
 import { sessionFolder } from '@renderer/lib/session-folder'
-import { workspaceChipMetrics } from '@renderer/lib/workspace-popover'
 import { cn } from '@renderer/lib/utils'
+
+/** What the bar's hover highlight glides between, in each of its groups. */
+const BAR_ITEMS = '.ks-crumb, .ks-title, .ks-title-more, .ks-chip'
+const BAR_GLIDE = 'rounded-[7px] bg-hover'
 
 /** A sub-session's parent at the start of the top bar, then a slash: back to the parent. */
 export function ParentLink({ parent }: { parent: SessionSummary }) {
@@ -152,8 +158,9 @@ function BotCrumb({ summary }: { summary: SessionSummary }) {
 
 /**
  * The session's top bar, as App Shell's chat bar: the agent's mark and the title, which a click
- * renames and which drags its pane, then its More menu, the branch's pull request, the agent's plan
- * and who else has it in front; the pane buttons at the right.
+ * renames and which drags its pane, then the chevron of its More menu; at the right, what is
+ * happening in it as quiet icons and counts (plan, sub-sessions, pull request, branches, viewers,
+ * workspace), then the pane buttons.
  */
 export const SessionHeader = memo(function SessionHeader({
   summary,
@@ -203,7 +210,7 @@ export const SessionHeader = memo(function SessionHeader({
   const sessionIsArchived = useSessionsStore((s) => sessionArchived(s.byId, summary.id))
   const projectIsArchived = useProjectsStore((s) => isSessionInArchivedProject(summary, s.projects))
   const archived = sessionIsArchived || projectIsArchived
-  const botWork = isBotWorkSession(summary)
+  const botWork = useBotWorkReadOnly(summary)
 
   const folder = sessionFolder(summary)
   const branchState = useBranchNavigatorState(summary, session, archived, !botWork)
@@ -213,29 +220,32 @@ export const SessionHeader = memo(function SessionHeader({
   const planState = useSessionPlanState(summary.id, session?.status, planEligible)
   const viewersState = useSessionViewers(summary.id, summary.projectPath)
   const swarm = useSwarmContext(summary.id)
+  const { approvals: swarmApprovals } = useSwarmApprovals(
+    swarm.coordinatorSessionId,
+    swarm.snapshot,
+  )
   const { openSwarmPane } = swarm
-  const swarmActiveCount = swarm.snapshot
-    ? swarm.snapshot.members.filter((member) => member.state === 'working').length
-    : (swarm.badge?.activeCount ?? 0)
-  const swarmTotalCount = swarm.snapshot
-    ? swarm.snapshot.members.filter((member) => member.state !== 'killed').length
-    : (swarm.badge?.totalCount ?? 0)
+  const { workingCount: swarmWorkingCount, needsYouCount: swarmNeedsYouCount } = countSwarmActivity(
+    swarm.snapshot,
+    swarmApprovals,
+    swarm.badge,
+  )
   const swarmOverflowState = useMemo(
     () =>
       swarm.hasSwarm
         ? {
             title: swarm.snapshot?.title || swarm.badge?.title || ts('swarm.untitled'),
-            activeCount: swarmActiveCount,
-            totalCount: swarmTotalCount,
-            onOpen: () => openSwarmPane('members'),
+            workingCount: swarmWorkingCount,
+            needsYouCount: swarmNeedsYouCount,
+            onOpen: openSwarmPane,
           }
         : null,
     [
       swarm.hasSwarm,
       swarm.snapshot?.title,
       swarm.badge?.title,
-      swarmActiveCount,
-      swarmTotalCount,
+      swarmWorkingCount,
+      swarmNeedsYouCount,
       openSwarmPane,
       ts,
     ],
@@ -252,71 +262,18 @@ export const SessionHeader = memo(function SessionHeader({
   const chipDescriptors = useMemo<HeaderChipDescriptor[]>(() => {
     const list: HeaderChipDescriptor[] = []
     if (swarm.hasSwarm) {
+      const both = swarmWorkingCount > 0 && swarmNeedsYouCount > 0
+      const active = swarmWorkingCount > 0 || swarmNeedsYouCount > 0
       list.push({
         id: 'swarm',
         priority:
-          swarmActiveCount > 0 ? HEADER_CHIP_PRIORITY.swarmActive : HEADER_CHIP_PRIORITY.swarmQuiet,
-        fullWidth: 112,
-        compactWidth: 56,
-      })
-    }
-    if (family && !family.parent) {
-      const trig = summarizeFamilyTrigger(family)
-      const priority =
-        trig.tone === 'waiting' || trig.tone === 'error'
-          ? HEADER_CHIP_PRIORITY.familyAlert
-          : trig.tone === 'running' || trig.tone === 'background'
-            ? HEADER_CHIP_PRIORITY.familyActive
-            : HEADER_CHIP_PRIORITY.familyQuiet
-      list.push({
-        id: 'family',
-        priority,
-        fullWidth: trig.showSubduedTotal ? 132 : 112,
-        compactWidth: 40,
-      })
-    }
-    if (!botWork && branchState.supported) {
-      list.push({
-        id: 'branch',
-        priority: HEADER_CHIP_PRIORITY.branch,
-        fullWidth: branchState.hasBranches ? 96 : 44,
-        compactWidth: branchState.hasBranches ? 38 : 26,
-      })
-    }
-    if (workspaceModel) {
-      const metrics = workspaceChipMetrics({
-        isMultiFolder: workspaceModel.isMultiFolder,
-        cwdName: workspaceModel.cwdName,
-        otherCount: workspaceModel.otherCount,
-        worktreeBranch: workspaceModel.worktreeBranch,
-        limitedToCwd: workspaceModel.limitedToCwd,
-      })
-      list.push({
-        id: 'workspace',
-        priority: workspaceModel.limitedToCwd
-          ? HEADER_CHIP_PRIORITY.workspaceWarn
-          : HEADER_CHIP_PRIORITY.workspace,
-        fullWidth: metrics.fullWidth,
-        compactWidth: metrics.compactWidth,
-        ...(metrics.iconWidth !== undefined ? { iconWidth: metrics.iconWidth } : {}),
-      })
-    }
-    if (summary.worktree) {
-      list.push({
-        id: 'worktree',
-        priority: HEADER_CHIP_PRIORITY.worktree,
-        fullWidth: Math.min(176, 36 + summary.worktree.branch.length * 7),
-        compactWidth: 96,
-        iconWidth: 26,
-        iconAtNarrow: true,
-      })
-    }
-    if (pr) {
-      list.push({
-        id: 'pr',
-        priority: HEADER_CHIP_PRIORITY.pr,
-        fullWidth: 64,
-        compactWidth: 58,
+          swarmNeedsYouCount > 0
+            ? HEADER_CHIP_PRIORITY.swarmNeeds
+            : swarmWorkingCount > 0
+              ? HEADER_CHIP_PRIORITY.swarmActive
+              : HEADER_CHIP_PRIORITY.swarmQuiet,
+        fullWidth: both ? 176 : active ? 104 : 68,
+        compactWidth: both ? 132 : 72,
       })
     }
     if (planState) {
@@ -326,28 +283,76 @@ export const SessionHeader = memo(function SessionHeader({
           planState.tone === 'ended'
             ? HEADER_CHIP_PRIORITY.planEnded
             : HEADER_CHIP_PRIORITY.planActive,
-        fullWidth: planState.stepText ? 196 : 56,
-        compactWidth: 50,
+        fullWidth: planState.stepText ? 236 : 56,
+        midWidth: planState.stepText ? 176 : 56,
+        compactWidth: 56,
         iconWidth: 26,
+      })
+    }
+    if (family && !family.parent) {
+      const trig = summarizeFamilyTrigger(family)
+      const alert = trig.tone === 'waiting' || trig.tone === 'error'
+      const priority = alert
+        ? HEADER_CHIP_PRIORITY.familyAlert
+        : trig.tone === 'running' || trig.tone === 'background'
+          ? HEADER_CHIP_PRIORITY.familyActive
+          : HEADER_CHIP_PRIORITY.familyQuiet
+      list.push({
+        id: 'family',
+        priority,
+        fullWidth: alert ? (trig.showSubduedTotal ? 124 : 96) : 44,
+        compactWidth: alert ? 96 : 44,
+      })
+    }
+    if (pr) {
+      list.push({
+        id: 'pr',
+        priority: HEADER_CHIP_PRIORITY.pr,
+        fullWidth: 64,
+        compactWidth: 64,
+      })
+    }
+    // Branches show once there are two to move between.
+    if (!botWork && branchState.supported && branchState.hasBranches) {
+      list.push({
+        id: 'branch',
+        priority: HEADER_CHIP_PRIORITY.branch,
+        fullWidth: 40,
+        compactWidth: 40,
       })
     }
     if (viewersState) {
       list.push({
         id: 'viewers',
         priority: HEADER_CHIP_PRIORITY.viewers,
-        fullWidth: 120,
-        compactWidth: 38,
+        fullWidth: 40,
+        compactWidth: 40,
+      })
+    }
+    // The workspace shows only when it says something: a worktree, several folders, or folders
+    // the agent cannot reach. The More menu and the Files pane cover a plain folder.
+    if (
+      workspaceModel &&
+      (workspaceModel.isMultiFolder || workspaceModel.worktreeBranch || workspaceModel.limitedToCwd)
+    ) {
+      list.push({
+        id: 'workspace',
+        priority: workspaceModel.limitedToCwd
+          ? HEADER_CHIP_PRIORITY.workspaceWarn
+          : HEADER_CHIP_PRIORITY.workspace,
+        fullWidth: 26,
+        compactWidth: 26,
       })
     }
     return list
   }, [
     swarm.hasSwarm,
-    swarmActiveCount,
+    swarmWorkingCount,
+    swarmNeedsYouCount,
     family,
     botWork,
     branchState,
     workspaceModel,
-    summary.worktree,
     pr,
     planState,
     viewersState,
@@ -360,19 +365,32 @@ export const SessionHeader = memo(function SessionHeader({
   })
   const visibleChipSet = useMemo(() => new Set(layout.visibleIds), [layout.visibleIds])
   const compactBar = isCompactBarTier(layout.tier)
+  const chipsRef = useRef<HTMLDivElement>(null)
+  useGlideRows(groupRef, BAR_ITEMS)
+  useGlideRows(chipsRef, BAR_ITEMS)
+  const hasChips = chipDescriptors.length > 0
+  // The workspace popover opens from its chip, or from the More menu's project scripts.
+  const [workspaceOpen, setWorkspaceOpen] = useState(false)
+  const scripts =
+    workspaceModel && (workspaceModel.canRunScripts || workspaceModel.canEditScripts)
+      ? { model: workspaceModel, onManage: () => setWorkspaceOpen(true) }
+      : undefined
 
   return (
     <TopBar
       cornered={pane?.cornered}
       className={cn(compactBar && 'gap-1.5 pr-2.5', compactBar && !pane?.cornered && 'pl-3.5')}
     >
-      {/* Context chips step down into compact icon + count pills before the title gives way;
-          if stacked chips still exceed the narrow bar, lower-priority ones fold into `+N`. */}
+      {/* The session first: its crumbs, mark, title and the chevron of its More menu. */}
       <NoDrag
         ref={groupRef}
         data-header-tier={layout.tier}
-        className={cn('ks-header-group min-w-0 overflow-x-clip', compactBar ? 'gap-1.5' : 'gap-2')}
+        className={cn(
+          'ks-header-group ks-glide-zone min-w-0 overflow-x-clip',
+          compactBar ? 'gap-1' : 'gap-1.5',
+        )}
       >
+        <GlideHighlight className={BAR_GLIDE} />
         {routine && summary.routine && (
           <>
             <Button
@@ -408,10 +426,10 @@ export const SessionHeader = memo(function SessionHeader({
           <SessionTitleField
             summary={summary}
             onDone={rename.finish}
-            // The ring's outer edge is the button's box (28 px tall, text 4 px in, 6 px radius), so
+            // The ring's outer edge is the button's box (26 px tall, text 4 px in, 7 px radius), so
             // the hover fill and the ring match and the text does not move.
             style={{ minWidth: Math.max(titleWidth - 5, 0) }}
-            className="ks-title mx-[2.5px] field-sizing-content h-[23px] rounded-sm bg-transparent px-[1.5px] py-0 font-sans text-label font-medium outline-[1.5px] outline-offset-1 outline-edit-ring outline-solid selection:bg-edit-selection aria-invalid:outline-danger"
+            className="ks-title mx-[2.5px] field-sizing-content h-[21px] rounded-sm bg-transparent px-[1.5px] py-0 font-sans text-label font-medium outline-[1.5px] outline-offset-1 outline-edit-ring outline-solid selection:bg-edit-selection aria-invalid:outline-danger"
           />
         ) : (
           <TitleButton
@@ -436,6 +454,8 @@ export const SessionHeader = memo(function SessionHeader({
         <SessionMoreMenu
           summary={summary}
           session={session}
+          trigger="title"
+          scripts={scripts}
           onRename={() => {
             measureTitle()
             rename.menu.onRename()
@@ -443,55 +463,77 @@ export const SessionHeader = memo(function SessionHeader({
           onNewSubSession={rename.menu.onLeave}
           menu={rename.menu}
         />
-        <div className="ks-header-chips">
-          {swarm.hasSwarm && visibleChipSet.has('swarm') && (
-            <SwarmHeaderChip sessionId={summary.id} />
-          )}
-          {family && !family.parent && visibleChipSet.has('family') && (
-            <SessionFamilyMenu family={family} variant="chip" />
-          )}
-          {!botWork && visibleChipSet.has('branch') && (
-            <BranchNavigator
-              summary={summary}
-              session={session}
-              archived={archived}
-              state={branchState}
-            />
-          )}
-          {visibleChipSet.has('workspace') && (
-            <SessionWorkspaceChip summary={summary} session={session} model={workspaceModel} />
-          )}
-          {summary.worktree && visibleChipSet.has('worktree') && (
-            <WorktreeBarChip worktree={summary.worktree} />
-          )}
-          {visibleChipSet.has('pr') && <PrBarChip projectPath={folder} sessionId={summary.id} />}
-          {session && planEligible && visibleChipSet.has('plan') && (
-            <PlanChip sessionId={summary.id} status={session.status} planState={planState} />
-          )}
-          {visibleChipSet.has('viewers') && (
-            <ViewersChip
-              sessionId={summary.id}
-              projectPath={summary.projectPath}
-              viewersState={viewersState}
-            />
-          )}
-          {layout.hiddenIds.length > 0 && (
-            <SessionHeaderOverflow
-              hiddenIds={layout.hiddenIds}
-              summary={summary}
-              family={family}
-              branchState={branchState}
-              workspaceModel={workspaceModel}
-              worktree={summary.worktree ?? null}
-              pr={pr}
-              planState={planState}
-              viewersState={viewersState}
-              swarmState={swarmOverflowState}
-            />
-          )}
-        </div>
       </NoDrag>
       <span className="flex-1" />
+      {/* What is happening in it, quiet icons and counts; what does not fit folds into +N. */}
+      {hasChips && (
+        <>
+          <NoDrag
+            ref={chipsRef}
+            data-header-tier={layout.tier}
+            className="ks-header-group ks-glide-zone ks-header-chips"
+          >
+            <GlideHighlight className={BAR_GLIDE} />
+            {swarm.hasSwarm && visibleChipSet.has('swarm') && (
+              <SwarmHeaderChip sessionId={summary.id} />
+            )}
+            {session && planEligible && visibleChipSet.has('plan') && (
+              <PlanChip sessionId={summary.id} status={session.status} planState={planState} />
+            )}
+            {family && !family.parent && visibleChipSet.has('family') && (
+              <SessionFamilyMenu family={family} variant="chip" />
+            )}
+            {visibleChipSet.has('pr') && <PrBarChip projectPath={folder} sessionId={summary.id} />}
+            {!botWork && visibleChipSet.has('branch') && (
+              <BranchNavigator
+                summary={summary}
+                session={session}
+                archived={archived}
+                state={branchState}
+              />
+            )}
+            {visibleChipSet.has('viewers') && (
+              <ViewersChip
+                sessionId={summary.id}
+                projectPath={summary.projectPath}
+                viewersState={viewersState}
+              />
+            )}
+            {visibleChipSet.has('workspace') && (
+              <SessionWorkspaceChip
+                summary={summary}
+                session={session}
+                model={workspaceModel}
+                open={workspaceOpen}
+                onOpenChange={setWorkspaceOpen}
+              />
+            )}
+            {layout.hiddenIds.length > 0 && (
+              <SessionHeaderOverflow
+                hiddenIds={layout.hiddenIds}
+                summary={summary}
+                family={family}
+                branchState={branchState}
+                workspaceModel={workspaceModel}
+                pr={pr}
+                planState={planState}
+                viewersState={viewersState}
+                swarmState={swarmOverflowState}
+              />
+            )}
+          </NoDrag>
+          <span aria-hidden className="ks-header-sep" />
+        </>
+      )}
+      {workspaceModel && !visibleChipSet.has('workspace') && (
+        <SessionWorkspacePopover
+          summary={summary}
+          model={workspaceModel}
+          open={workspaceOpen}
+          onOpenChange={setWorkspaceOpen}
+          anchor={titleButtonRef}
+        />
+      )}
       <HeaderTools
         projectPath={summary.projectPath}
         panel={summary.id}
@@ -536,7 +578,7 @@ function TitleButton({
         }}
         title={`${label} · ${description}`}
         data-unfocused={focused ? undefined : ''}
-        className="ks-title inline-flex h-7 min-w-16 shrink-10 items-center px-1 font-sans text-label font-medium text-foreground select-none"
+        className="ks-title inline-flex h-6.5 min-w-0 shrink-10 items-center px-1 font-sans text-label font-medium text-foreground select-none"
       >
         <span className="truncate">{label}</span>
       </span>
@@ -554,7 +596,7 @@ function TitleButton({
       data-regenerating-title={regenerating ? '' : undefined}
       aria-busy={regenerating || undefined}
       className={cn(
-        'ks-title -mx-1 h-7 min-w-16 shrink-10 rounded-md px-1 font-sans text-label font-medium focus-visible:outline-[1.5px] focus-visible:-outline-offset-[1.5px] focus-visible:outline-edit-ring focus-visible:outline-solid active:not-aria-[haspopup]:translate-y-0',
+        'ks-title -mx-1 h-6.5 min-w-0 shrink-10 justify-start rounded-[7px] px-1 font-sans text-label font-medium focus-visible:outline-[1.5px] focus-visible:-outline-offset-[1.5px] focus-visible:outline-edit-ring focus-visible:outline-solid active:not-aria-[haspopup]:translate-y-0',
         regenerating && 'gap-1.5 text-tertiary',
       )}
       onClick={regenerating ? undefined : onRename}

@@ -9,6 +9,34 @@ import { parseTokens } from './contrast.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const SCANNED = /\.(?:css|html|svg)$/i
+// The drawings tools/brand/build.mjs writes keep the brand's own colors: the app icon, its fox,
+// and the glyphs, whose colors only set their masks.
+const BRAND_FILES = [
+  'src/renderer/src/assets/kettu-icon.svg',
+  'src/renderer/src/assets/kettu-icon-ink.svg',
+  'src/renderer/src/assets/kettu-icon-paper.svg',
+  'src/renderer/src/assets/kettu-icon-orange-flat.svg',
+  'src/renderer/src/assets/kettu-icon-ink-sheets.svg',
+  'src/renderer/src/assets/kettu-icon-paper-sheets.svg',
+  'src/renderer/src/assets/kettu-icon-origami-kettu.svg',
+  'src/renderer/src/assets/kettu-icon-origami-warm.svg',
+  'src/renderer/src/assets/kettu-icon-origami-orange.svg',
+  'src/renderer/src/assets/kettu-icon-origami-ink.svg',
+  'src/renderer/src/assets/kettu-icon-origami-paper.svg',
+  'src/renderer/src/assets/kettu-icon-origami-night.svg',
+  'src/renderer/src/assets/kettu-icon-origami-sage.svg',
+  'src/renderer/src/assets/kettu-icon-origami-indigo.svg',
+  'src/renderer/src/assets/kettu-icon-origami-rose.svg',
+  'src/renderer/src/assets/kettu-fox.svg',
+  'src/renderer/src/assets/kettu-glyph-on-dark.svg',
+  'src/renderer/src/assets/kettu-glyph-on-light.svg',
+  // Partner model provider marks keep their vendor colors.
+  'src/renderer/src/assets/providers/yuyu.svg',
+  // Custom file-type icons keep their language brand colors (loaded via <img> URLs).
+  'src/renderer/src/features/files/icons/ets.svg',
+  'src/renderer/src/features/files/icons/ets-def.svg',
+]
+
 /**
  * @param {string} text
  * @param {number} index

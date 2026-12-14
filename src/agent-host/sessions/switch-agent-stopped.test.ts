@@ -1,3 +1,7 @@
+// 回归测试：验证会话在 auth_required（如 401 凭据失效）或 failed 停滞态时，
+// 仍允许通过 sessions.switchAgent / sessions.retry / sessions.setProvider 切换到其他智能体或服务商恢复会话，
+// 同时禁止不切换目标的直接发送以及运行中切换。
+
 import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
@@ -319,6 +323,7 @@ describe('stopped-state agent & provider switching (auth_required / failed)', ()
       expect(sessions.summary(sid).status).toBe('auth_required')
     })
 
+    // 停留在同一失效智能体且未切换服务商时，仍必须拒绝发送。
     await expect(
       sessions.switchAgent({
         sessionId: sid,
@@ -328,6 +333,7 @@ describe('stopped-state agent & provider switching (auth_required / failed)', ()
     ).rejects.toThrow(HostError)
     expect(sessions.summary(sid).status).toBe('auth_required')
 
+    // 切换到其他智能体并发送新消息时，应顺利交接上下文并退出 auth_required。
     await sessions.switchAgent({
       sessionId: sid,
       agentId: 'claude-code',
@@ -430,6 +436,7 @@ describe('stopped-state agent & provider switching (auth_required / failed)', ()
       expect(sessions.summary(sid).status).toBe('ready')
     })
 
+    // 模拟宿主重启后重新打开会话时 resumeSession 失败 -> 进入 failed 状态
     sessions.shutdown()
     await sessions.flush()
     const reloaded = makeManager()
@@ -438,6 +445,7 @@ describe('stopped-state agent & provider switching (auth_required / failed)', ()
     await reloaded.open(sid)
     expect(reloaded.summary(sid).status).toBe('failed')
 
+    // 同一失败智能体仍拒绝直接 switchAgent
     await expect(
       reloaded.switchAgent({
         sessionId: sid,
@@ -446,6 +454,7 @@ describe('stopped-state agent & provider switching (auth_required / failed)', ()
       }),
     ).rejects.toThrow(HostError)
 
+    // 切换到可用智能体时成功交接并进入 running
     await reloaded.switchAgent({
       sessionId: sid,
       agentId: 'claude-code',
@@ -456,6 +465,7 @@ describe('stopped-state agent & provider switching (auth_required / failed)', ()
       expect(reloaded.summary(sid).status).toBe('running')
     })
 
+    // 运行中切换仍必须被拒绝
     failResume = false
     await expect(
       reloaded.switchAgent({
@@ -496,8 +506,10 @@ describe('stopped-state agent & provider switching (auth_required / failed)', ()
       expect(sessions.summary(sid).status).toBe('auth_required')
     })
 
+    // 未更换服务商（仍保持官方 null）时仍报错拒绝
     await expect(sessions.setProvider(sid, null, false)).rejects.toThrow(HostError)
 
+    // 切换到已绑定的第三方模型服务商时恢复为 closed 并清错
     failOfficialAuth = false
     const res = await sessions.setProvider(
       sid,

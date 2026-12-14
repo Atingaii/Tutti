@@ -1427,3 +1427,241 @@ test('sidebar sync accepts only machine IDs owned by the signed-in account', asy
   )
   assert.equal((await api.call(API, { cookie: other.cookie })).body.sidebarLayout, undefined)
 })
+
+test('workspace administration is server-authorized, scoped and revokes disabled sessions', async (t) => {
+  const app = await start(t, { bootstrapAdmin: 'owner@example.test' })
+  const owner = await app.register('owner@example.test')
+  const member = await app.register('user@example.test')
+  const manage = (user, body, extra = {}) =>
+    app.browserWrite('/manage', {
+      cookie: user.cookie,
+      headers: { 'x-tutti-session': user.sessionId },
+      body,
+      ...extra,
+    })
+  assert.equal((await manage(member, { action: 'overview' })).status, 403)
+  assert.equal((await manage(owner, { action: 'overview' }, { headers: {} })).status, 401)
+  assert.equal(
+    (await manage(owner, { action: 'overview' }, { origin: 'https://other.example' })).status,
+    403,
+  )
+  const panel = await manage(owner, { action: 'overview' })
+  assert.equal(panel.status, 200)
+  assert.equal(panel.body.users.length, 2)
+  assert.equal(panel.body.users.find((u) => u.id === owner.account.id).role, 'admin')
+  assert.equal(JSON.stringify(panel.body).includes(owner.sessionId), false)
+  assert.equal(
+    (await manage(owner, { action: 'role', id: owner.account.id, role: 'user' })).status,
+    409,
+  )
+  assert.equal(
+    (await manage(owner, { action: 'limit', id: member.account.id, limit: 1 })).status,
+    200,
+  )
+  const machine = identity('host1', false)
+  const linked = await app.enroll(machine((await app.enrollment(member.cookie)).token))
+  assert.equal(linked.status, 200)
+  assert.equal(
+    (await app.enroll(identity('host2', false)((await app.enrollment(member.cookie)).token)))
+      .status,
+    409,
+  )
+  assert.equal(
+    (await manage(owner, { action: 'disable', id: member.account.id, disabled: true })).status,
+    200,
+  )
+  assert.equal((await app.call(API, { cookie: member.cookie })).status, 401)
+  assert.equal((await app.roster(linked.body.access_token)).status, 401)
+  assert.equal(
+    (
+      await app.browserWrite('/login', {
+        body: { identifier: member.account.email, password: PASSWORD },
+      })
+    ).status,
+    401,
+  )
+  assert.equal(
+    (await manage(owner, { action: 'disable', id: member.account.id, disabled: false })).status,
+    200,
+  )
+  assert.equal(
+    (
+      await app.browserWrite('/login', {
+        body: { identifier: member.account.email, password: PASSWORD },
+      })
+    ).status,
+    200,
+  )
+  assert.equal((await app.call(API, { cookie: member.cookie })).status, 401)
+})
+
+test('market submissions are private until reviewed and cannot claim official origin', async (t) => {
+  const app = await start(t, { bootstrapAdmin: 'owner@example.test' })
+  const owner = await app.register('owner@example.test'),
+    user = await app.register('member@example.test')
+  const run = (u, body) =>
+    app.browserWrite('/manage', {
+      cookie: u.cookie,
+      headers: { 'x-tutti-session': u.sessionId },
+      body,
+    })
+  const post = {
+    action: 'submit',
+    name: 'Test skill',
+    kind: 'skill',
+    description: 'Test entry',
+    url: 'https://github.com/example/demo',
+    version: '1.0.0',
+    official: true,
+  }
+  assert.equal((await run(user, { ...post, url: 'javascript:void(0)' })).status, 400)
+  const entry = await run(user, post)
+  assert.equal(entry.status, 200)
+  const id = entry.body.id
+  assert.equal((await run(user, { action: 'review', id, state: 'published' })).status, 403)
+  assert.equal((await run(owner, { action: 'catalog' })).body.items.length, 0)
+  assert.equal((await run(owner, { action: 'review', id, state: 'published' })).status, 200)
+  const catalog = (await run(user, { action: 'catalog' })).body
+  assert.equal(catalog.items.length, 1)
+  assert.equal(catalog.items[0].official, false)
+  assert.equal((await run(owner, { action: 'review', id, state: 'hidden' })).status, 200)
+  assert.equal((await run(owner, { action: 'catalog' })).body.items.length, 0)
+})
+
+test('a released computer cannot carry its prior keys over to another account', async (t) => {
+  const app = await start(t)
+  const user = await app.register('old@example.test'),
+    next = await app.register('next@example.test')
+  const host = identity('shared', false)
+  await app.enroll(host((await app.enrollment(user.cookie)).token))
+  const { id } = (await app.call(API, { cookie: user.cookie })).body.machines[0]
+  const unbind = (u, confirm) =>
+    app.browserWrite('/manage', {
+      cookie: u.cookie,
+      headers: { 'x-tutti-session': u.sessionId },
+      body: { action: 'unbindOwn', id, confirm },
+    })
+  assert.equal((await unbind(next, id)).status, 404)
+  assert.equal((await unbind(user, '')).status, 400)
+  assert.equal((await unbind(user, id)).status, 200)
+  const token = (await app.enrollment(next.cookie)).token
+  assert.equal((await app.enroll(host(token))).body.error, 'fresh_identity_required')
+  assert.equal((await app.enroll(identity('shared', false)(token))).status, 200)
+})
+
+test('signup requires a single-use invite when enabled, without locking out existing users', async (t) => {
+  const app = await start(t, { bootstrapAdmin: 'admin@example.test' })
+  const admin = await app.register('admin@example.test')
+  const manage = (body) =>
+    app.browserWrite('/manage', {
+      cookie: admin.cookie,
+      headers: { 'x-tutti-session': admin.sessionId },
+      body,
+    })
+  const email = 'join@example.test'
+  const credentials = await app.credentials(email)
+  const policy = {
+    action: 'policy',
+    registration: 'invite',
+    maintenance: false,
+    limit: 10,
+    announcement: '',
+  }
+  assert.equal((await manage(policy)).status, 200)
+  assert.equal((await app.issue('new@example.test')).status, 403)
+  assert.equal((await app.browserWrite('/register', { body: credentials })).status, 403)
+  const { invite } = (await manage({ action: 'invite' })).body
+  assert.equal(
+    (await app.browserWrite('/register', { body: { ...credentials, invite } })).status,
+    200,
+  )
+  assert.equal(
+    (
+      await app.browserWrite('/registration-code', {
+        body: { turnstile: 'valid', email: 'another@example.test', invite },
+      })
+    ).status,
+    403,
+  )
+  assert.equal((await manage({ ...policy, registration: 'closed' })).status, 200)
+  assert.equal((await app.call(API, { cookie: admin.cookie })).status, 200)
+})
+
+test('the public import accepts only explicitly official public entries', async () => {
+  const { officialItems } = await import('./management.mjs')
+  const item = {
+    id: 'abc',
+    name: 'a',
+    description: 'b',
+    kind: 'theme',
+    official: true,
+    visibility: 'public',
+    mine: true,
+  }
+  assert.deepEqual(
+    officialItems([
+      item,
+      { ...item, official: 'true' },
+      { ...item, visibility: 'private' },
+      { ...item, official: false },
+      null,
+    ]),
+    [{ id: 'abc', name: 'a', description: 'b', kind: 'theme', version: '' }],
+  )
+})
+
+test('a reset requested by an administrator sends proof to the member only', async (t) => {
+  const api = await start(t, { bootstrapAdmin: 'owner@example.test' })
+  const admin = await api.register('owner@example.test'),
+    member = await api.register('member@example.test')
+  const run = (u, body) =>
+    api.browserWrite('/manage', {
+      cookie: u.cookie,
+      headers: { 'x-tutti-session': u.sessionId },
+      body,
+    })
+  const body = { action: 'reset', id: member.account.id, language: 'zh-CN' }
+  assert.equal((await run(member, body)).status, 403)
+  const result = await run(admin, body)
+  assert.equal(result.status, 200)
+  assert.deepEqual(result.body, {})
+  const mail = api.sent.at(-1)
+  assert.equal(mail.email, member.account.email)
+  assert.match(mail.resetChallenge, /^[A-Za-z0-9_-]{43}$/)
+  const reset = await api.browserWrite('/reset-password', {
+    body: {
+      email: mail.email,
+      code: mail.code,
+      challengeId: mail.resetChallenge,
+      password: PASSWORD + '!',
+    },
+  })
+  assert.equal(reset.status, 200)
+  assert.equal((await api.call(API, { cookie: member.cookie })).status, 401)
+  assert.equal((await api.call(API, { cookie: admin.cookie })).status, 200)
+})
+
+test('role changes apply to an existing session and the management API rejects a missing tab binding', async (t) => {
+  const api = await start(t, { bootstrapAdmin: 'owner@example.test' })
+  const admin = await api.register('owner@example.test'),
+    member = await api.register('member@example.test')
+  const run = (u, body) =>
+    api.browserWrite('/manage', {
+      cookie: u.cookie,
+      headers: { 'x-tutti-session': u.sessionId },
+      body,
+    })
+  assert.equal(
+    (await api.browserWrite('/manage', { cookie: admin.cookie, body: { action: 'overview' } }))
+      .status,
+    401,
+  )
+  for (const role of ['admin', 'user']) {
+    assert.equal((await run(admin, { action: 'role', role, id: member.account.id })).status, 200)
+    assert.equal((await run(member, { action: 'overview' })).status, role === 'admin' ? 200 : 403)
+    assert.equal(
+      Boolean((await api.call(API, { cookie: member.cookie })).body.admin),
+      role === 'admin',
+    )
+  }
+})

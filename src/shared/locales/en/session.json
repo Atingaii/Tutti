@@ -131,11 +131,13 @@
     "rename_session": "Rename session",
     "archive_session": "Archive session",
     "unarchive_session": "Unarchive session",
+    "set_session_visibility": "Change session visibility",
     "start_session": "Start session",
     "read_session_history": "Read session history",
     "send_message": "Send message",
     "stop_session": "Stop session",
     "request_decision": "Ask to pick an option",
+    "post_inbox": "Post inbox message",
     "request_file_access": "Request file access",
     "set_plan": "Update plan",
     "report_problem": "Draft problem report",
@@ -207,6 +209,10 @@
     "marketplace_mine": "List published",
     "marketplace_unlist": "Unlist from Marketplace",
     "marketplace_delete": "Delete private listing",
+    "search_marketplace": "Search Marketplace",
+    "list_extensions": "List extensions",
+    "install_extension": "Install extension",
+    "switch_extension": "Switch extensions",
     "list_workflows": "List workflows",
     "suggest_workflow": "Suggest workflow",
     "revoke_workflow_suggestion": "Revoke workflow suggestion",
@@ -431,7 +437,8 @@
       "deny": "Denied",
       "timeout": "Not answered in time"
     },
-    "where": "Reads its windows and clicks and types in them, in the background"
+    "where": "Reads its windows and clicks and types in them, in the background",
+    "fromWorkSession": "From task “{{title}}”"
   },
   "projectMcp": {
     "where": "Declared in the project’s .mcp.json. Once used, they run on this computer as you.",
@@ -630,6 +637,7 @@
     "elsewhere": "Finish setting up on {{host}}",
     "elsewhereBody": "The switch and the permissions can only be set in Tutti on that computer. {{agent}} goes on by itself once they are.",
     "thatComputer": "the computer it runs on",
+    "fromWorkSession": "Requested by task “{{title}}”",
     "outcome": {
       "ready": "Computer use set up",
       "declined": "Computer use not set up",
@@ -887,6 +895,12 @@
       "noneWithNote": "None picked: {{note}}"
     },
     "decisionUndo": "Undid the last choice",
+    "inboxAnswer": {
+      "withLabel": "Replied from inbox: {{label}}",
+      "withLabelAndNote": "Replied from inbox: {{label}} — {{note}}",
+      "withNote": "Replied from inbox: {{note}}",
+      "bare": "Replied from inbox"
+    },
     "fileAccessReopened": "Tutti reopened with Full Disk Access · continuing the task",
     "fileAccessAllowed": "Allowed reading {{label}}, continue the task"
   },
@@ -959,22 +973,35 @@
     "labelDone": "Plan: all {{total}} steps done",
     "title": "Plan",
     "count": "{{step}}/{{total}}",
-    "metaRunning": "In progress {{step}}/{{total}}",
-    "metaDone": "Done {{done}}/{{total}}",
-    "metaProgress": "{{done}}/{{total}}",
-    "jumpHint": "Click step to open sub-session",
-    "subagentCount_one": "{{count}} sub-session",
-    "subagentCount_other": "{{count}} sub-sessions",
     "openSubagent": "Open sub-session {{title}}",
-    "toggleSubagents": "Toggle {{count}} sub-sessions for {{step}}",
-    "mainSessionHint": "Handled in main session",
     "subagentStatus": {
       "running": "Running",
       "waiting": "Needs approval",
       "background": "Background",
       "failed": "Failed",
       "done": "Done"
-    }
+    },
+    "trail": {
+      "running": "Working",
+      "waiting": "Needs you",
+      "failed": "Failed",
+      "done": "Done",
+      "pending": "Up next",
+      "empty": "No steps yet",
+      "untitled": "Untitled step",
+      "earlier": "earlier",
+      "more": "more",
+      "fewer": "Show fewer",
+      "count": "{done} of {total} steps done"
+    },
+    "metaRunning": "In progress {{step}}/{{total}}",
+    "metaDone": "Done {{done}}/{{total}}",
+    "metaProgress": "{{done}}/{{total}}",
+    "jumpHint": "Click step to open sub-session",
+    "subagentCount_one": "{{count}} sub-session",
+    "subagentCount_other": "{{count}} sub-sessions",
+    "toggleSubagents": "Toggle {{count}} sub-sessions for {{step}}",
+    "mainSessionHint": "Handled in main session"
   },
   "userActions": {
     "steered": "Steered",
@@ -1061,7 +1088,6 @@
   },
   "workspace": {
     "title": "Workspace",
-    "chipShort": "Workspace",
     "chip_one": "{{name}} + {{count}} folder",
     "chip_other": "{{name}} + {{count}} folders",
     "foldersTitle": "Directories",
@@ -1083,6 +1109,7 @@
     },
     "scripts": {
       "title": "Project scripts",
+      "manage": "Manage scripts…",
       "addShort": "Add",
       "addButton": "Add project script",
       "addTitle": "Add project script",
@@ -1113,7 +1140,8 @@
         "bug": "Debug",
         "spark": "Quick action"
       }
-    }
+    },
+    "chipShort": "Workspace"
   },
   "undoTurn": {
     "title": "Undo turn changes",
@@ -1253,7 +1281,6 @@
     "describeTask": "Describe a task…",
     "send": "Send",
     "host": "Host",
-    "chooseComputer": "Choose a computer",
     "project": "Project",
     "sourceFolder": "Source folder",
     "sourceFolderLabel": "Working folder",
@@ -1356,6 +1383,7 @@
     "updateHarness": "Update the harness…",
     "thisComputer": "This computer",
     "hostOffline": "Offline",
+    "hostsHeader": "Computer",
     "hostNotConnected": "{{host}} is not connected yet",
     "openProjectHere": "Open project on this computer…",
     "openProjectOn": "Open project on {{host}}…",
@@ -1615,7 +1643,8 @@
       "stepAutoWithHint": "Model selection hint: {{hint}}",
       "stepAutoNoHint": "The handing-off agent selects the best model from your prompt complexity and remaining limits.",
       "stepFixedAgentLabel": "Pinned agent & model:"
-    }
+    },
+    "chooseComputer": "Choose a computer"
   },
   "signIn": {
     "title": "Sign in to {{agent}}",
@@ -1711,6 +1740,9 @@
     "off": "Won't continue automatically",
     "cancel": "Cancel auto-continue",
     "cancelFailed": "Couldn't cancel auto-continue"
+  },
+  "protocolConversion": {
+    "useAnotherProvider": "Use another provider"
   },
   "limitReached": {
     "title": "{{limit}} limit reached",
@@ -1878,6 +1910,11 @@
     "copyLatex": "Copy LaTeX",
     "copyMarkdown": "Copy as Markdown",
     "downloadCsv": "Download CSV",
+    "expandTable": "Expand table",
+    "tableDialogTitle": "Table",
+    "filterTable": "Filter rows…",
+    "tableFilteredCount": "{{shown}} / {{total}}",
+    "noMatchingRows": "No matching rows",
     "tableSize": "{{rows}} · {{columns}}",
     "rows_one": "{{count}} row",
     "rows_other": "{{count}} rows",
@@ -2122,7 +2159,6 @@
     "where": "Where the session works",
     "local": "Local",
     "new": "New worktree",
-    "localTrigger": "Local · <name>{{branch}}</name>",
     "newTrigger": "Worktree · <name>{{branch}}</name>",
     "newMultiTrigger_one": "New worktree · {{count}} repo",
     "newMultiTrigger_other": "New worktree · {{count}} repos",
@@ -2197,7 +2233,8 @@
     "gone": "This session's worktree and branch were removed, so it can't continue.",
     "agentWorktree": "Worked in its own worktree <branch/>",
     "agentWorktreeUnnamed": "Worked in its own worktree",
-    "copyPath": "Copy path"
+    "copyPath": "Copy path",
+    "localTrigger": "Local · <name>{{branch}}</name>"
   },
   "workflow": {
     "pace": "Pace",
@@ -2490,7 +2527,8 @@
       "plugin": "Plugin",
       "mcp-server": "MCP server",
       "agent-plugin": "Plugin",
-      "workflow": "Workflow"
+      "workflow": "Workflow",
+      "theme": "Theme"
     },
     "visibility": {
       "public": "Everyone",
@@ -3000,6 +3038,98 @@
     "undo": "Undo",
     "undoLabel": "Undo the change to {{name}}"
   },
+  "extensionChange": {
+    "title_install_plugin": "Install plugin",
+    "title_install_skill": "Install skill",
+    "title_install_theme": "Install theme",
+    "title_switch": "Change extensions",
+    "whoMac_install": "{{agent}} wants to install an extension on this Mac",
+    "whoComputer_install": "{{agent}} wants to install an extension on this computer",
+    "whoOther_install": "{{agent}} wants to install an extension on {{computer}}",
+    "whoMac_switch": "{{agent}} wants to change extensions on this Mac",
+    "whoComputer_switch": "{{agent}} wants to change extensions on this computer",
+    "whoOther_switch": "{{agent}} wants to change extensions on {{computer}}",
+    "rows": "Extension details",
+    "name": "Extension",
+    "source": "Source",
+    "activate": "Activate immediately",
+    "agents": "For",
+    "allowedTools": "Allowed tools",
+    "tier": "Runtime",
+    "tier_1": "Tier 1 · Content only",
+    "tier_2": "Tier 2 · Sandbox script",
+    "tier_3": "Tier 3 · Native plugin",
+    "includes": "Includes",
+    "count_skills_one": "{{count}} skill",
+    "count_skills_other": "{{count}} skills",
+    "count_servers_one": "{{count}} MCP server",
+    "count_servers_other": "{{count}} MCP servers",
+    "count_commands_one": "{{count}} command",
+    "count_commands_other": "{{count}} commands",
+    "count_roles_one": "{{count}} role",
+    "count_roles_other": "{{count}} roles",
+    "count_workflows_one": "{{count}} workflow",
+    "count_workflows_other": "{{count}} workflows",
+    "count_themes_one": "{{count}} theme",
+    "count_themes_other": "{{count}} themes",
+    "count_templates_one": "{{count}} template",
+    "count_templates_other": "{{count}} templates",
+    "mcpServer": "MCP · {{name}}",
+    "permissions": "Permissions",
+    "permRisk_caution": "caution",
+    "permRisk_high": "high risk",
+    "mcpPermissionsNote": "Its MCP servers run with your own permissions.",
+    "nativeNote": "Native plugins run native code outside the script sandbox.",
+    "externalSourceNote": "Installed from an unreviewed external source; review before installing.",
+    "hooksNote": "This plugin’s portable hooks do not run in Kettu.",
+    "kind_plugin": "Plugin",
+    "kind_skill": "Skill",
+    "kind_theme": "Theme",
+    "trust_official": "Official",
+    "trust_verified": "Verified",
+    "trust_community": "Community",
+    "trust_private": "Only me",
+    "trust_external": "External",
+    "yes": "Yes",
+    "no": "No",
+    "itemAgents": "{{name}} · Agents",
+    "view": "View in Marketplace",
+    "declineInstall": "Don’t install",
+    "declineSwitch": "Don’t change",
+    "install": "Install",
+    "apply": "Apply changes",
+    "doing": "Working…",
+    "needsSetup": "Needs setup",
+    "open": "Open",
+    "undo": "Undo",
+    "undoLabel": "Undo the change to {{name}}",
+    "showRows": "Show the changes",
+    "installed_plugin": "Installed plugin <b>{{name}}</b>",
+    "installed_skill": "Installed skill <b>{{name}}</b>",
+    "installed_theme": "Installed theme <b>{{name}}</b>",
+    "notInstalled_plugin": "Didn’t install plugin <b>{{name}}</b>",
+    "notInstalled_skill": "Didn’t install skill <b>{{name}}</b>",
+    "notInstalled_theme": "Didn’t install theme <b>{{name}}</b>",
+    "undoneInstall_plugin": "Undid install of plugin <b>{{name}}</b>",
+    "undoneInstall_skill": "Undid install of skill <b>{{name}}</b>",
+    "undoneInstall_theme": "Undid install of theme <b>{{name}}</b>",
+    "switched_plugin_on": "Turned on plugin <b>{{name}}</b>",
+    "switched_plugin_off": "Turned off plugin <b>{{name}}</b>",
+    "switched_skill_on": "Turned on skill <b>{{name}}</b>",
+    "switched_skill_off": "Turned off skill <b>{{name}}</b>",
+    "switchedAgents_plugin": "Updated agents for plugin <b>{{name}}</b> to {{value}}",
+    "switchedAgents_skill": "Updated agents for skill <b>{{name}}</b> to {{value}}",
+    "switchedTheme": "Switched color theme to <b>{{name}}</b>",
+    "switchedMany_one": "Changed {{count}} extension",
+    "switchedMany_other": "Changed {{count}} extensions",
+    "undone": "Undid: {{what}}",
+    "undoneMany_one": "Undid {{count}} extension change",
+    "undoneMany_other": "Undid {{count}} extension changes",
+    "notSwitched": "Didn’t change: {{what}}",
+    "notSwitchedMany_one": "Didn’t change {{count}} extension",
+    "notSwitchedMany_other": "Didn’t change {{count}} extensions",
+    "row": "{{kind}} · {{name}}: {{from}} → {{to}}"
+  },
   "thoughtTranslation": {
     "translate": "Translate",
     "translating": "Translating…",
@@ -3196,20 +3326,6 @@
   },
   "swarm": {
     "untitled": "Untitled Swarm",
-    "overviewFallback": "Multi-agent overview",
-    "counts": "{{active}} active · {{standby}} standby",
-    "progressRatio": "{{done}} / {{total}} done",
-    "status": {
-      "live": "Live",
-      "idle": "Standby",
-      "done": "Completed"
-    },
-    "tabs": {
-      "label": "Swarm views",
-      "board": "Board",
-      "members": "Members",
-      "graph": "Graph"
-    },
     "empty": {
       "noSwarm": "No Swarm is active in this session.",
       "loading": "Syncing Swarm state…"
@@ -3224,6 +3340,108 @@
       "inherit": "Shared workspace",
       "share": "Isolated copy",
       "branch": "Isolated clone"
+    },
+    "lanes": {
+      "running": "{{count}} running",
+      "needsYou_one": "{{count}} needs you",
+      "needsYou_other": "{{count}} need you",
+      "done": "Done",
+      "lastWindow": "Last {{window}}",
+      "idle": "Idle",
+      "needsYouTag": "Needs you",
+      "now": "now",
+      "approve": "Approve",
+      "reject": "Reject",
+      "showMessages": "Show messages",
+      "state": {
+        "done": "Done",
+        "running": "Running",
+        "waiting": "Needs you",
+        "failed": "Stalled"
+      },
+      "decideLabel": "Decide: {{title}}",
+      "tasksLabel": "{{name}}'s tasks",
+      "took": "took {{duration}}",
+      "liveNeeds_one": "{{count}} task needs you",
+      "liveNeeds_other": "{{count}} tasks need you"
+    },
+    "board": {
+      "title": "Board",
+      "expand": "Expand board",
+      "collapse": "Collapse board",
+      "everyone": "Everyone",
+      "everyoneLower": "everyone",
+      "you": "You",
+      "live": "Live",
+      "to": "to",
+      "toEveryone": "to everyone",
+      "handoff": "Handoff",
+      "needsYou": "Needs you",
+      "reply": "Reply",
+      "writing": "writing…",
+      "emptyLive": "No messages yet — they'll appear here as the team works.",
+      "emptyIdle": "No messages yet.",
+      "newCount": "{{count}} new",
+      "closePreview": "Close preview",
+      "noPreview": "No preview for {{label}}",
+      "factPost": "Post",
+      "factChannel": "Channel",
+      "factModel": "Model",
+      "searchPlaceholder": "Search posts, @member or #seq…",
+      "follow": "Follow",
+      "followTooltip": "Auto-scroll to newest posts",
+      "allChannels": "All",
+      "memberFilter": "@{{name}}",
+      "empty": "No matching board posts.",
+      "newMessages": "New messages",
+      "detailTitle": "Post preview",
+      "filterByAuthor": "Filter @{{name}}"
+    },
+    "headerChip": {
+      "working": "{{count}} working",
+      "needsYou_one": "{{count}} needs you",
+      "needsYou_other": "{{count}} need you",
+      "done": "Done",
+      "tooltip": "{{title}} · Open Swarm panel ({{shortcut}})",
+      "active": "Swarm {{active}}/{{total}}",
+      "idle": "Swarm {{total}}"
+    },
+    "approval": {
+      "needsApproval": "{{member}} needs your approval",
+      "open": "Open",
+      "fallbackTitle": "Approval requested"
+    },
+    "workerBar": {
+      "killedNotice": "<b>@{{name}}</b> was permanently removed by the Coordinator and its workspace was cleaned up.",
+      "backToCoordinator": "Back to Coordinator",
+      "dmBadge": "Direct message · @{{name}}",
+      "privateHint": "Visible only to this member, not posted to the shared board",
+      "askSwitchModel": "Ask Coordinator to switch model",
+      "modelManagedHint": "Swarm member @{{name}}'s model is managed by the Coordinator. Choosing below prefills a switch request in the Coordinator composer.",
+      "modelMenuLabel": "@{{name}} current model: {{model}}",
+      "placeholder": "Direct message @{{name}}…",
+      "inputLabel": "Send direct message to @{{name}}",
+      "defaultModel": "Default model",
+      "acpDirect": "ACP direct",
+      "send": "Send"
+    },
+    "toast": {
+      "switchModelPrefilled": "Switched to Coordinator and prefilled model switch request for @{{name}} — review and send",
+      "killPrefilled": "Switched to Coordinator and prefilled safe removal request for @{{name}} — review and send"
+    },
+    "overviewFallback": "Multi-agent overview",
+    "counts": "{{active}} active · {{standby}} standby",
+    "progressRatio": "{{done}} / {{total}} done",
+    "status": {
+      "live": "Live",
+      "idle": "Standby",
+      "done": "Completed"
+    },
+    "tabs": {
+      "label": "Swarm views",
+      "board": "Board",
+      "members": "Members",
+      "graph": "Graph"
     },
     "workspaceShort": {
       "inherit": "shared",
@@ -3241,17 +3459,6 @@
       "brief": "Brief",
       "done": "Done",
       "stall": "Stall"
-    },
-    "board": {
-      "searchPlaceholder": "Search posts, @member or #seq…",
-      "follow": "Follow",
-      "followTooltip": "Auto-scroll to newest posts",
-      "allChannels": "All",
-      "memberFilter": "@{{name}}",
-      "empty": "No matching board posts.",
-      "newMessages": "New messages",
-      "detailTitle": "Post preview",
-      "filterByAuthor": "Filter @{{name}}"
     },
     "members": {
       "searchPlaceholder": "Search members, roles or models…",
@@ -3283,11 +3490,6 @@
       "openPane": "Open Swarm panel",
       "postCount": "{{count}} messages on the shared board"
     },
-    "headerChip": {
-      "active": "Swarm {{active}}/{{total}}",
-      "idle": "Swarm {{total}}",
-      "tooltip": "{{title}} · Open Swarm panel ({{shortcut}})"
-    },
     "dock": {
       "title": "Swarm · {{title}}",
       "active": "{{active}}/{{total}} active",
@@ -3295,22 +3497,6 @@
       "waitingApproval": "{{count}} awaiting approval",
       "postCount": "{{count}} posts",
       "open": "Open panel"
-    },
-    "workerBar": {
-      "killedNotice": "<b>@{{name}}</b> was permanently removed by the Coordinator and its workspace was cleaned up.",
-      "backToCoordinator": "Back to Coordinator",
-      "dmBadge": "Direct message · @{{name}}",
-      "privateHint": "Visible only to this member, not posted to the shared board",
-      "askSwitchModel": "Request model switch",
-      "placeholder": "Direct message @{{name}} (Enter to send, Shift+Enter for new line)…",
-      "inputLabel": "Send direct message to @{{name}}",
-      "defaultModel": "Default model",
-      "acpDirect": "ACP direct",
-      "send": "Send"
-    },
-    "toast": {
-      "switchModelPrefilled": "Switched to Coordinator and prefilled model switch request for @{{name}} — review and send",
-      "killPrefilled": "Switched to Coordinator and prefilled safe removal request for @{{name}} — review and send"
     }
   }
 }

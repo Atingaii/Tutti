@@ -86,6 +86,8 @@ export function AddHostDialog({
   }
   return (
     <Dialog
+      protected
+      surface="sign-in"
       open={open}
       onOpenChange={(next, details) => {
         if (!next && closeRequest(pairing.current, details.reason) === 'stay') return
@@ -376,7 +378,7 @@ export function AddHostBody({
         <p className="tutti-sd__text">
           {hint ?? (
             <Trans
-              t={t}
+              ns="settings"
               i18nKey="hosts.add.hint"
               components={{
                 code: <code className="k-code" />,

@@ -126,3 +126,26 @@ describe('refused menu items', () => {
     expect(refusedMenuItem([])).toBe(false)
   })
 })
+
+describe('Computer Use & Bot guide boundaries (Module 4)', () => {
+  it('clarifies Codex uses Tutti built-in computer_* MCP tools and Tutti/System Settings are denylisted', async () => {
+    const { guideText } = await import('../guide/guide')
+    const flags = {
+      computer: true,
+      market: false,
+      suggest: false,
+      memory: true,
+      passwords: false,
+    }
+    const computerDoc = guideText('computer', flags) ?? ''
+    expect(computerDoc).toContain('computer_*')
+    expect(computerDoc).toContain('@Computer')
+    expect(computerDoc).toContain('change_settings')
+    expect(computerDoc).toMatch(/Tutti.*System Settings|System Settings.*Tutti/i)
+
+    const botsDoc = guideText('bots', flags) ?? ''
+    expect(botsDoc).toContain('change_settings')
+    expect(botsDoc).toContain('set_session_visibility')
+    expect(botsDoc).toContain('bot_private')
+  })
+})

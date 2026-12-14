@@ -328,19 +328,20 @@ function capitalize(value: string): string {
 
 /**
  * The effort a model runs `wanted` at: the same when it supports it, else the nearest lower one it
- * supports, else its default. Provider capabilities take precedence over a matching catalog id.
+ * supports, else its default. When `model` is not in Codex's catalog (e.g. a third-party provider
+ * model), `customEffortLevels` provides the supported levels.
  */
 export function effortFor(
   model: Model | undefined,
   wanted: string | null,
   customEffortLevels?: readonly string[],
 ): string | null {
-  if (customEffortLevels !== undefined) {
+  if (!model) {
+    if (customEffortLevels === undefined) return wanted
     if (customEffortLevels.length === 0) return null
     const carried = wanted ? carriedEffort(customEffortLevels, wanted) : null
     return carried ?? (customEffortLevels.includes('medium') ? 'medium' : customEffortLevels[0]!)
   }
-  if (!model) return wanted
   const supported = model.supportedReasoningEfforts.map((e) => e.reasoningEffort)
   const carried = wanted ? carriedEffort(supported, wanted) : null
   return carried ?? model.defaultReasoningEffort ?? null
@@ -438,6 +439,22 @@ export function olderModels(models: readonly Model[]): Set<string> {
   return older
 }
 
+function buildEffortOption(model: Model, effort: string): ConfigOption {
+  return {
+    id: EFFORT_ID,
+    name: t('codex.option.effort'),
+    description: t('codex.option.effortDescription'),
+    category: 'thought_level',
+    type: 'select',
+    value: effort,
+    choices: model.supportedReasoningEfforts.map((item) => ({
+      value: item.reasoningEffort,
+      name: capitalize(item.reasoningEffort),
+      ...(item.description ? { description: item.description } : {}),
+    })),
+  }
+}
+
 function buildCustomEffortOption(levels: readonly string[], effort: string): ConfigOption {
   return {
     id: EFFORT_ID,
@@ -451,6 +468,72 @@ function buildCustomEffortOption(levels: readonly string[], effort: string): Con
       name: capitalize(level),
     })),
   }
+}
+
+/** Builds the speed config option (`fast-mode` boolean or `service-tier` select) for `model`, or null when it offers no speed tiers. */
+export function buildSpeedOption(
+  model: Model | undefined,
+  serviceTier: string | null = null,
+): ConfigOption | null {
+  const speedTiers = modelSpeedTiers(model)
+  const activeTier = resolveServiceTier(serviceTier, model)
+  if (speedTiers.length === 1 && isFastTier(speedTiers[0]!)) {
+    const only = speedTiers[0]!
+    return {
+      id: FAST_ID,
+      name: t('codex.option.fast'),
+      description: only.description || t('codex.option.fastDescription'),
+      category: 'model_config',
+      type: 'boolean',
+      value: activeTier !== null && activeTier.toLowerCase() === only.id.toLowerCase(),
+    }
+  }
+  if (speedTiers.length > 0) {
+    return {
+      id: SERVICE_TIER_ID,
+      name: t('codex.option.speed'),
+      description: t('codex.option.speedDescription'),
+      category: 'model_config',
+      type: 'select',
+      value: activeTier ?? STANDARD_SERVICE_TIER,
+      choices: [
+        {
+          value: STANDARD_SERVICE_TIER,
+          name: t('codex.speed.standard'),
+          description: t('codex.speed.standardDescription'),
+        },
+        ...speedTiers.map((tier) => {
+          const description = tier.description || defaultTierDescription(tier)
+          return {
+            value: tier.id,
+            name: displayTierName(tier),
+            ...(description ? { description } : {}),
+          }
+        }),
+      ],
+    }
+  }
+  return null
+}
+
+/** Pre-computed `thought_level` options for every model in Codex's catalog (`null` when a model has no reasoning efforts). */
+export function buildModelLevels(models: readonly Model[]): Record<string, ConfigOption | null> {
+  const result: Record<string, ConfigOption | null> = {}
+  for (const model of models) {
+    const effort = effortFor(model, null)
+    result[model.id] =
+      model.supportedReasoningEfforts.length > 0 && effort ? buildEffortOption(model, effort) : null
+  }
+  return result
+}
+
+/** Pre-computed speed options (`fast-mode` / `service-tier`) for every model in Codex's catalog (`null` when a model has no speed tiers). */
+export function buildModelSpeeds(models: readonly Model[]): Record<string, ConfigOption | null> {
+  const result: Record<string, ConfigOption | null> = {}
+  for (const model of models) {
+    result[model.id] = buildSpeedOption(model, null)
+  }
+  return result
 }
 
 export function buildConfig(
@@ -517,61 +600,16 @@ export function buildConfig(
     },
   ]
   const efforts = current?.supportedReasoningEfforts ?? []
-  if (customEffortLevels !== undefined) {
-    const resolved = effortFor(current, settings.effort, customEffortLevels)
-    if (resolved) options.push(buildCustomEffortOption(customEffortLevels, resolved))
-  } else if (efforts.length > 0 && settings.effort) {
-    options.push({
-      id: EFFORT_ID,
-      name: t('codex.option.effort'),
-      description: t('codex.option.effortDescription'),
-      category: 'thought_level',
-      type: 'select',
-      value: settings.effort,
-      choices: efforts.map((effort) => ({
-        value: effort.reasoningEffort,
-        name: capitalize(effort.reasoningEffort),
-        ...(effort.description ? { description: effort.description } : {}),
-      })),
-    })
+  if (efforts.length > 0 && settings.effort) {
+    options.push(buildEffortOption(current!, settings.effort))
+  } else if (!current && customEffortLevels && customEffortLevels.length > 0) {
+    const resolvedEffort =
+      (settings.effort ? carriedEffort(customEffortLevels, settings.effort) : null) ??
+      (customEffortLevels.includes('medium') ? 'medium' : customEffortLevels[0]!)
+    options.push(buildCustomEffortOption(customEffortLevels, resolvedEffort))
   }
-  const speedTiers = modelSpeedTiers(current)
-  const activeTier = resolveServiceTier(settings.serviceTier, current)
-  if (speedTiers.length === 1 && isFastTier(speedTiers[0]!)) {
-    const only = speedTiers[0]!
-    options.push({
-      id: FAST_ID,
-      name: t('codex.option.fast'),
-      description: only.description || t('codex.option.fastDescription'),
-      category: 'model_config',
-      type: 'boolean',
-      value: activeTier !== null && activeTier.toLowerCase() === only.id.toLowerCase(),
-    })
-  } else if (speedTiers.length > 0) {
-    options.push({
-      id: SERVICE_TIER_ID,
-      name: t('codex.option.speed'),
-      description: t('codex.option.speedDescription'),
-      category: 'model_config',
-      type: 'select',
-      value: activeTier ?? STANDARD_SERVICE_TIER,
-      choices: [
-        {
-          value: STANDARD_SERVICE_TIER,
-          name: t('codex.speed.standard'),
-          description: t('codex.speed.standardDescription'),
-        },
-        ...speedTiers.map((tier) => {
-          const description = tier.description || defaultTierDescription(tier)
-          return {
-            value: tier.id,
-            name: displayTierName(tier),
-            ...(description ? { description } : {}),
-          }
-        }),
-      ],
-    })
-  }
+  const speedOption = buildSpeedOption(current, settings.serviceTier)
+  if (speedOption) options.push(speedOption)
   return options
 }
 
@@ -611,9 +649,9 @@ export function applyOption(
       const model = findModel(models, settings.model)
       const supported =
         typeof value === 'string' &&
-        (customEffortLevels !== undefined
-          ? customEffortLevels.includes(value)
-          : !model || model.supportedReasoningEfforts.some((e) => e.reasoningEffort === value))
+        (model
+          ? model.supportedReasoningEfforts.some((e) => e.reasoningEffort === value)
+          : !customEffortLevels || customEffortLevels.includes(value))
       if (!supported) throw new ConfigValueError(optionId, value)
       return { ...settings, effort: value as string }
     }

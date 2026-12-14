@@ -61,6 +61,7 @@ import {
   isBotTargetMode,
   isBotTargetRef,
   isBotUnassignedTargetPolicy,
+  isBotWorkVisibility,
   normalizeBotChannelConfig,
   BOT_CHANNEL_REPLY_CHARS,
   BOT_CHAT_TITLE_CHARS,
@@ -105,6 +106,7 @@ import {
 } from '@shared/folder-name'
 import { GENUI_KEY_PATTERN, GENUI_LIMITS, validateGenUiState } from '@shared/genui'
 import { DECISION_LIMITS } from '@shared/decision'
+import { AGENT_INBOX_LIMITS, validateAgentInboxAnswer } from '@shared/agent-inbox'
 import type { TurnUndoFileDigest } from '@shared/turn-undo'
 import {
   isMemoryScope,
@@ -134,6 +136,7 @@ import {
   LISTING_NAME_CHARS,
   LISTING_NOTES_CHARS,
   VERSION,
+  isPublishableKind,
   type ListingChange,
   type ListingVisibility,
   type MarketDirectorySort,
@@ -281,6 +284,7 @@ import {
   validateApiKeyValue,
   validateProviderCreate,
   validateProviderId,
+  validateProviderRefreshModels,
   validateProviderSyncApply,
   validateProviderTest,
   validateProviderUpdate,
@@ -903,6 +907,7 @@ function stepPickOf(value: unknown): StepPick | null {
     agentId: value.agentId,
     model: value.model,
     effort: value.effort,
+    ...(value.fast !== undefined ? { fast: value.fast } : {}),
     ...(host !== undefined ? { host } : {}),
     ...(project !== undefined ? { project } : {}),
     ...(value.permissionMode !== undefined ? { permissionMode: value.permissionMode } : {}),
@@ -1665,6 +1670,9 @@ function botDraft(value: unknown): BotDraft {
       ? {}
       : { effort: o.effort === null ? null : string(o, 'effort', 200) }),
     ...(o.chatLevel === undefined ? {} : { chatLevel: grantLevel(o.chatLevel) }),
+    ...(o.showWorkInProjects === undefined
+      ? {}
+      : { showWorkInProjects: flag(o, 'showWorkInProjects') }),
     ...(o.grants === undefined ? {} : { grants: botGrants(o.grants) }),
     ...(o.authorizedHosts === undefined ? {} : { authorizedHosts: o.authorizedHosts }),
     ...(o.unassignedTargetPolicy === undefined
@@ -1705,6 +1713,7 @@ function botChanges(value: unknown): BotChanges {
     'chatLevel',
     'notify',
     'collab',
+    'showWorkInProjects',
   ])
   for (const key of Object.keys(o)) {
     if (!known.has(key)) throw invalidParams(`Unknown Bot change "${key}"`)
@@ -1835,6 +1844,9 @@ function botChanges(value: unknown): BotChanges {
         return id
       })
     }
+  }
+  if (o.showWorkInProjects !== undefined) {
+    changes.showWorkInProjects = flag(o, 'showWorkInProjects')
   }
   return changes
 }
@@ -3068,6 +3080,21 @@ export function createValidators(platform: Platform): Validators {
       const o = fields(params)
       return { sessionId: sessionId(o), entryId: string(o, 'entryId', ID_CHARS) }
     },
+    'market.answerExtensionChange': (params) => {
+      const o = fields(params)
+      if (o.decision !== 'confirm' && o.decision !== 'decline') {
+        throw invalidParams('decision must be confirm or decline')
+      }
+      return {
+        sessionId: sessionId(o),
+        entryId: string(o, 'entryId', ID_CHARS),
+        decision: o.decision,
+      }
+    },
+    'market.undoExtensionChange': (params) => {
+      const o = fields(params)
+      return { sessionId: sessionId(o), entryId: string(o, 'entryId', ID_CHARS) }
+    },
     'settings.undoChange': (params) => {
       const o = fields(params)
       return { sessionId: sessionId(o), entryId: string(o, 'entryId', ID_CHARS) }
@@ -3141,6 +3168,71 @@ export function createValidators(platform: Platform): Validators {
       const o = fields(params)
       return { sessionId: sessionId(o), entryId: string(o, 'entryId', ID_CHARS) }
     },
+    'agentInbox.list': (params) => {
+      const o = params === undefined || params === null ? {} : fields(params)
+      const result: HostParams<'agentInbox.list'> = {}
+      if (o.status !== undefined) {
+        if (o.status !== 'open' && o.status !== 'done' && o.status !== 'all') {
+          throw invalidParams('status must be open, done, or all')
+        }
+        result.status = o.status
+      }
+      if (o.limit !== undefined) {
+        if (
+          typeof o.limit !== 'number' ||
+          !Number.isSafeInteger(o.limit) ||
+          o.limit < 1 ||
+          o.limit > AGENT_INBOX_LIMITS.maxListLimit
+        ) {
+          throw invalidParams(
+            `limit must be an integer between 1 and ${AGENT_INBOX_LIMITS.maxListLimit}`,
+          )
+        }
+        result.limit = o.limit
+      }
+      return result
+    },
+    'agentInbox.answer': (params) => {
+      const o = fields(params)
+      const id = string(o, 'id', AGENT_INBOX_LIMITS.maxIdChars)
+      const checked = validateAgentInboxAnswer(o.answer)
+      if (!checked.ok) throw invalidParams(checked.error)
+      const label = optionalString(o, 'label', AGENT_INBOX_LIMITS.maxLabelChars)
+      return {
+        id,
+        answer: checked.value,
+        ...(label !== undefined ? { label } : {}),
+      }
+    },
+    'agentInbox.markRead': (params) => {
+      const o = fields(params)
+      const id = string(o, 'id', AGENT_INBOX_LIMITS.maxIdChars)
+      const unread = optionalFlag(o, 'unread')
+      return unread === undefined ? { id } : { id, unread }
+    },
+    'agentInbox.markAllRead': (params) => {
+      fields(params ?? {})
+      return {}
+    },
+    'agentInbox.later': (params) => {
+      const o = fields(params)
+      const id = string(o, 'id', AGENT_INBOX_LIMITS.maxIdChars)
+      if (o.until !== undefined) {
+        if (typeof o.until !== 'number' || !Number.isFinite(o.until) || o.until <= 0) {
+          throw invalidParams('until must be a positive timestamp')
+        }
+        return { id, until: o.until }
+      }
+      return { id }
+    },
+    'agentInbox.reopen': (params) => {
+      const o = fields(params)
+      return { id: string(o, 'id', AGENT_INBOX_LIMITS.maxIdChars) }
+    },
+    'agentInbox.archive': (params) => {
+      const o = fields(params)
+      return { id: string(o, 'id', AGENT_INBOX_LIMITS.maxIdChars) }
+    },
     'market.answerPublish': (params) => {
       const o = fields(params)
       if (o.decision !== 'confirm' && o.decision !== 'later') {
@@ -3175,15 +3267,8 @@ export function createValidators(platform: Platform): Validators {
       const q = optionalString(o, 'q', MARKET_QUERY_MAX)?.trim()
       if (q !== undefined && /\p{Cc}/u.test(q)) throw invalidParams('q must be on one line')
       const kind = o.kind
-      if (
-        kind !== undefined &&
-        kind !== 'skill' &&
-        kind !== 'workflow' &&
-        kind !== 'plugin' &&
-        kind !== 'mcp-server' &&
-        kind !== 'agent-plugin'
-      ) {
-        throw invalidParams('kind must be skill, workflow, plugin, mcp-server or agent-plugin')
+      if (kind !== undefined && !isPublishableKind(kind)) {
+        throw invalidParams('kind must be skill, workflow, mcp-server, agent-plugin or theme')
       }
       const cursor = optionalString(o, 'cursor', 256)
       if (cursor !== undefined && !DIRECTORY_CURSOR.test(cursor)) {
@@ -3916,8 +4001,12 @@ export function createValidators(platform: Platform): Validators {
       if (o.sessionIds.length > SHOWN_SESSIONS) {
         throw invalidParams(`sessionIds holds more than ${SHOWN_SESSIONS}`)
       }
+      if (o.focused !== undefined && typeof o.focused !== 'boolean') {
+        throw invalidParams('focused must be a boolean')
+      }
       return {
         sessionIds: o.sessionIds.map((value) => sessionId({ sessionId: value })),
+        ...(o.focused !== undefined ? { focused: o.focused } : {}),
       }
     },
     'sessions.prompt': (params) => {
@@ -4296,7 +4385,15 @@ export function createValidators(platform: Platform): Validators {
       const o = fields(params)
       const from = parseFromSession(o.from)
       if (!from?.bot) throw invalidParams('from must be a valid session origin naming its Bot')
-      return { sessionId: sessionId(o), text: string(o, 'text', PROMPT_BYTES), from }
+      if (o.now !== undefined && typeof o.now !== 'boolean') {
+        throw invalidParams('now must be a boolean')
+      }
+      return {
+        sessionId: sessionId(o),
+        text: string(o, 'text', PROMPT_BYTES),
+        from,
+        ...(o.now !== undefined ? { now: o.now } : {}),
+      }
     },
     'sessions.toolStop': (params) => {
       const o = fields(params)
@@ -4462,6 +4559,13 @@ export function createValidators(platform: Platform): Validators {
     'sessions.rename': (params) => {
       const o = fields(params)
       return { sessionId: sessionId(o), title: o.title === null ? null : string(o, 'title', 200) }
+    },
+    'sessions.setBotWorkVisibility': (params) => {
+      const o = fields(params)
+      if (!isBotWorkVisibility(o.visibility)) {
+        throw invalidParams('visibility must be bot_private or project')
+      }
+      return { sessionId: sessionId(o), visibility: o.visibility }
     },
     'sessions.regenerateTitle': (params) => {
       const o = fields(params)
@@ -5133,6 +5237,7 @@ export function createValidators(platform: Platform): Validators {
       }
       return { kind }
     },
+    'plugins.templates': none,
     'commands.list': none,
     'roles.list': none,
     'workflows.list': none,
@@ -6261,6 +6366,19 @@ export function createValidators(platform: Platform): Validators {
       }
     },
     'sessions.allowProjectConfig': (params) => ({ sessionId: sessionId(fields(params)) }),
+    'sessions.trustGeminiFolder': (params) => {
+      const o = fields(params)
+      const id = sessionId(o)
+      if (o.optionId === undefined && o.value === undefined) return { sessionId: id }
+      const value = o.value
+      if (typeof value !== 'boolean' && typeof value !== 'string') {
+        throw invalidParams('value must be a string or a boolean')
+      }
+      if (typeof value === 'string' && (value.length === 0 || value.length > TEXT_CHARS)) {
+        throw invalidParams(`value must be 1 to ${TEXT_CHARS} characters`)
+      }
+      return { sessionId: id, optionId: string(o, 'optionId', ID_CHARS), value }
+    },
     'projectConfig.consents': none,
     'projectConfig.allow': (params) => ({
       folder: absolutePath(fields(params), 'folder', platform),
@@ -6608,6 +6726,7 @@ export function createValidators(platform: Platform): Validators {
       providerId: validateProviderId(fields(params).providerId),
     }),
     'providers.applyModelSync': validateProviderSyncApply,
+    'providers.refreshModels': validateProviderRefreshModels,
     'providers.discover': validateProvidersDiscover,
     'providers.import': validateAgentProviderImport,
     'agentProviders.listAll': none,
@@ -6618,6 +6737,7 @@ export function createValidators(platform: Platform): Validators {
     'agentProviders.setDefault': validateAgentProviderSetDefault,
     'agentProviders.discover': validateAgentProviderAgentParam,
     'agentProviders.import': validateAgentProviderImport,
+    'protocolBridge.ensure': none,
     'sessions.setProvider': (params) => {
       const o = fields(params)
       const provider = validateOptionalSessionProvider(o.provider)

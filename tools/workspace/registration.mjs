@@ -86,7 +86,7 @@ function copy(language) {
       }
 }
 
-export function verificationEmail({ code, language, origin, purpose }) {
+export function verificationEmail({ code, language, origin, purpose, resetChallenge }) {
   if (!/^[0-9]{6}$/.test(code)) throw new Error('Invalid code')
   const m = copy(language)
   const zh = language === 'zh-CN'
@@ -137,6 +137,9 @@ export function verificationEmail({ code, language, origin, purpose }) {
   if (origin) {
     const site = new URL(origin).host
     m.instruction += zh ? ` 仅在 ${site} 输入此验证码。` : ` Only enter this code on ${site}.`
+  }
+  if (purpose === 'reset' && origin && /^[a-zA-Z0-9_-]{43}$/.test(resetChallenge ?? '')) {
+    m.instruction += ' ' + new URL(origin).origin + '/forgot-password#reset=' + resetChallenge
   }
   const text = [m.title, m.instruction, code, m.expires, m.safety].join('\n\n')
   const html = `<!doctype html><html lang="${m.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${m.subject}</title></head>

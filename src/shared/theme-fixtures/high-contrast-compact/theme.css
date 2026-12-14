@@ -1,0 +1,15 @@
+[data-tutti-slot='composer'] {
+  border: 2px solid var(--border-default);
+}
+
+[data-tutti-slot='code-block'] {
+  border: 1.5px solid var(--border-default);
+}
+
+[data-tutti-slot='button'] {
+  border: 1.5px solid var(--border-default);
+}
+
+[data-tutti-region='sidebar'] {
+  border-right: 1.5px solid var(--border-default);
+}

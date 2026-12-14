@@ -127,6 +127,10 @@
     "cancel": "取消",
     "stop": "停止",
     "openSession": "查看会话",
+    "showInProject": "移到项目列表",
+    "moveToBotPrivate": "收回到仅 Bot 可见",
+    "movedToProject": "已移到项目列表，现在可以直接发消息协作",
+    "movedToBotPrivate": "已收回到仅 Bot 可见",
     "copyAsMySession": "复制为我的会话",
     "copiedToast": "已复制为你的会话",
     "copyConfirmTitle": "复制为你自己的会话？",
@@ -396,8 +400,6 @@
   "avatar": {
     "title": "头像",
     "subtitle": "8 位折纸角色、双色字标或本地图片裁切",
-    "winkfoldSubtitle": "118 款头像、字标或本地图片",
-    "loadFailed": "头像加载失败，请重试。",
     "tabPresets": "折纸",
     "tabMonogram": "字标",
     "tabUpload": "上传",
@@ -444,7 +446,9 @@
       "rose": "玫瑰红",
       "cyan": "青蓝",
       "plum": "梅紫"
-    }
+    },
+    "winkfoldSubtitle": "118 款头像、字标或本地图片",
+    "loadFailed": "头像加载失败，请重试。"
   },
   "examples": {
     "dev-manager": {
@@ -525,6 +529,9 @@
     "fieldResources": "资源",
     "fieldEntries": "入口",
     "fieldLimits": "限额",
+    "fieldShowWorkInProjects": "项目侧边栏",
+    "showWorkInProjectsOn": "展示在项目列表",
+    "showWorkInProjectsOff": "仅 Bot 可见",
     "limitsValue": "同时 {{concurrent}} · 每天 {{daily}} · 时长 {{minutes}} 分钟",
     "limitsUnlimited": "无限制",
     "limitConcurrent": "同时 {{count}}",
@@ -809,6 +816,9 @@
     "handle": "代号",
     "roleFoot": "Bot 自己改不了职责，只能在对话里提议，你点了才写入。",
     "projectsAndComputers": "项目和电脑",
+    "projectSidebar": "项目侧边栏",
+    "showWorkInProjects": "默认在项目列表展示工作会话",
+    "showWorkInProjectsHint": "默认关闭（仅 Bot 私有可见，不打扰外部项目侧边栏）。开启后，{{name}} 在授权项目内新建的工作会话将默认展示在外部项目列表并允许你直接协作接管。",
     "sshServers": "SSH 服务器",
     "sshNote": "只列 Tutti 保管的服务器。{{name}} 用 Tutti 的 SSH 工具操作，审计日志写明是 {{name}}。",
     "noGrants": "还没有授权",
@@ -1560,6 +1570,13 @@
     "resize": "调整浏览器面板宽度",
     "newTab": "新建标签页",
     "closeTab": "关闭标签页"
+  },
+  "swarm": {
+    "title": "Swarm 协作",
+    "close": "收起 Swarm 面板",
+    "expand": "展开 Swarm 面板",
+    "restore": "还原分栏",
+    "resize": "调整 Swarm 面板宽度"
   },
   "needsYou": {
     "clearDismissible": "清理可忽略项",

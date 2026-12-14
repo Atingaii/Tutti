@@ -13,7 +13,7 @@ import { useSessionView } from '../use-thread'
  * current effective permission mode when the agent reports one.
  */
 export function SubSessionStart({ sessionId }: { sessionId: string }) {
-  const { t } = useTranslation('session')
+  useTranslation('session')
   const { t: tc } = useTranslation('composer')
   const parent = useSessionsStore((s) => {
     const summary = s.byId[sessionId]
@@ -39,7 +39,7 @@ export function SubSessionStart({ sessionId }: { sessionId: string }) {
       <AgentMark agent={parent.agentId} size={13} hostId={hostOfSession(parent)} />
       <p className="min-w-0 flex-1">
         <Trans
-          t={t}
+          ns="session"
           i18nKey="subSession.startedFrom"
           values={{ title: sessionTitle(parent) }}
           components={{

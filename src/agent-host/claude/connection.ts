@@ -54,13 +54,14 @@ import {
   firstUserMessage,
   mergeConfig,
   repeatsFirstMessage,
+  toolEntryId,
   type MapperContext,
   type MapperEffect,
   type MapperOutput,
 } from '../session-updates'
 import { SERVICE_NAME } from '../service-name'
 import { GATEWAY_TOOL } from '../tool-gateway'
-import { sideOverridesDiffer } from '../side-chat'
+import { nativeSidePrompt, sideOverridesDiffer } from '../side-chat'
 import { versionAtLeast } from '../versions'
 import {
   compactWindows,
@@ -73,6 +74,7 @@ import {
   availableModes,
   buildConfig,
   buildModelLevels,
+  buildModelSpeeds,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
   defaultModeFromSettings,
@@ -368,10 +370,12 @@ function setupOf(session: Session): SessionSetup {
     session.models.length > 0
       ? buildModelLevels(session.models, session.inheritedEffort)
       : undefined
+  const modelSpeeds = session.models.length > 0 ? buildModelSpeeds(session.models) : undefined
   return {
     config: session.config,
     ...(session.version !== undefined ? { harnessVersion: session.version } : {}),
     ...(modelLevels ? { modelLevels } : {}),
+    ...(modelSpeeds ? { modelSpeeds } : {}),
   }
 }
 
@@ -1350,6 +1354,15 @@ export class ClaudeConnection implements AgentConnection {
           ? (flags.env as Record<string, unknown>)
           : {}
       flags.env = { ...existingFlagEnv, ...providerFlagEnv }
+      // When launching a session with a Tutti-managed model provider, shadow any native
+      // apiKeyHelper or top-level model pinned in ~/.claude/settings.json so external proxy
+      // settings cannot leak credentials or override the selected provider model.
+      if (options.providerLaunch?.claudeFlagEnv) {
+        flags.apiKeyHelper = ''
+        if (providerFlagEnv.ANTHROPIC_MODEL) {
+          flags.model = providerFlagEnv.ANTHROPIC_MODEL
+        }
+      }
       const values = settings.values.env
       const own = typeof values === 'object' && values !== null ? values : {}
       session.compact = compactWindows(
@@ -2633,7 +2646,7 @@ export class ClaudeConnection implements AgentConnection {
     }
     this.context.hooks.traffic('out', { method: 'askSideQuestion', sessionId })
     const history = ask.history.map((turn) => ({ question: turn.question, response: turn.answer }))
-    const answer = await query.askSideQuestion(ask.question, {
+    const answer = await query.askSideQuestion(nativeSidePrompt(ask.question), {
       ...(history.length > 0 ? { history } : {}),
       signal,
     })
@@ -2868,6 +2881,7 @@ export class ClaudeConnection implements AgentConnection {
     if (!target) return permissionResult(null, input, permission)
     // 会话已切到完全访问时，对运行中回合或已启动原生子代理仍发来的普通工具审批自动放行；
     // 提问（AskUserQuestion）与退出计划审批（ExitPlanMode）始终保留给用户确认。
+    // 同时对 `call_kettu_tool` 解包：仅查询 schema 或调用 Tutti 已标记自动放行的内置只读/自确认工具时自动放行。
     const gatewayAutoAllow =
       toolName === `mcp__${SERVICE_NAME}__${GATEWAY_TOOL}` &&
       input.server == null &&
@@ -2880,16 +2894,18 @@ export class ClaudeConnection implements AgentConnection {
         toolName !== 'ExitPlanMode')
     ) {
       const options = permissionOptions(toolName, permission, session.modes)
+      const ctx = target.context()
       const output = session.mapper.permissionTool(
-        target.context(),
+        ctx,
         { type: 'tool_use', id: permission.toolUseID, name: toolName, input },
         targetId,
       )
+      const entryId = toolEntryId(ctx, permission.toolUseID)
       if (target.hasPermissionPlugins?.() && target.checkPermissionPlugin) {
         const denied = await target.checkPermissionPlugin(
           {
             toolCallId: permission.toolUseID,
-            toolEntryId: `t:${permission.toolUseID}`,
+            toolEntryId: entryId,
             output,
             options,
             ...(toolName === 'PowerShell' ? { shell: 'powershell' as const } : {}),
@@ -2947,11 +2963,13 @@ export class ClaudeConnection implements AgentConnection {
       session.modes,
       plan ? this.buildMode(session, target) : undefined,
     )
+    const ctx = target.context()
     const output = session.mapper.permissionTool(
-      target.context(),
+      ctx,
       { type: 'tool_use', id: permission.toolUseID, name: toolName, input },
       targetId,
     )
+    const entryId = toolEntryId(ctx, permission.toolUseID)
     const mcpOrigin = mcpCallOf(toolName)
     let picked: { optionId: string; note?: string } | null
     try {
@@ -2959,7 +2977,7 @@ export class ClaudeConnection implements AgentConnection {
         await target.requestPermission(
           {
             toolCallId: permission.toolUseID,
-            toolEntryId: `t:${permission.toolUseID}`,
+            toolEntryId: entryId,
             output,
             options,
             ...(plan ? { plan: typeof input.plan === 'string' ? input.plan : '' } : {}),
@@ -3019,13 +3037,16 @@ export class ClaudeConnection implements AgentConnection {
     const questions = askedQuestions(input)
     if (!questions) return { behavior: 'deny', message: QUESTION_UNREADABLE, toolUseID }
     const block = { type: 'tool_use' as const, id: toolUseID, name: 'AskUserQuestion', input }
+    const ctx = target.context()
+    const output = session.mapper.permissionTool(ctx, block, session.id)
+    const entryId = toolEntryId(ctx, toolUseID)
     let answer: PermissionAnswer
     try {
       answer = await target.requestPermission(
         {
           toolCallId: toolUseID,
-          toolEntryId: `t:${toolUseID}`,
-          output: session.mapper.permissionTool(target.context(), block, session.id),
+          toolEntryId: entryId,
+          output,
           options: questionOptions(questions[0]!),
           questions: pendingQuestions(questions),
         },

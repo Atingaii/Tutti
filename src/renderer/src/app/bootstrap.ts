@@ -1,6 +1,7 @@
 import type { HostEvent } from '@shared/agent-host'
 import type { AgentId } from '@shared/agents'
 import { botChats } from '@shared/bots'
+import { FrontSessionsTracker } from '@shared/front-sessions'
 import { hostDisplayName, type HostStatus } from '@shared/remote/hosts'
 import {
   closeUnlistedPanes,
@@ -27,7 +28,12 @@ import {
 import { whenHostHas } from '@renderer/lib/host-features'
 import { hostOfPath } from '@renderer/lib/host-paths'
 import { isHosted, isWeb, isWorkspace, platform } from '@renderer/lib/platform'
-import { followPageVisibility, setWindowBlurred } from '@renderer/lib/page-visibility'
+import {
+  followPageVisibility,
+  followWindowFocus,
+  isWindowBlurred,
+  subscribeWindowBlurred,
+} from '@renderer/lib/page-visibility'
 import { setWindowFullScreen } from '@renderer/lib/window-fullscreen'
 import { initAccount, useAccountStore } from '@renderer/stores/account'
 import { initConfigSync } from '@renderer/stores/config-sync'
@@ -111,6 +117,7 @@ import { sessionFolder } from '@renderer/lib/session-folder'
 import { botsHostClosed, botsHostOpened, followBotHosts, useBotsStore } from '@renderer/stores/bots'
 import { routinesHostClosed, routinesHostOpened, useRoutinesStore } from '@renderer/stores/routines'
 import { useIdleReleaseStore } from '@renderer/stores/idle-release'
+import { useProtocolBridgeStore } from '@renderer/stores/protocol-bridge'
 import {
   autoFixHostClosed,
   loadAutoFixSnapshot,
@@ -124,6 +131,11 @@ import {
   observeInboxSessionSummary,
   receiveInboxSuggestion,
 } from '@renderer/features/overview/use-inbox-requests'
+import {
+  agentInboxHostClosed,
+  agentInboxHostOpened,
+  useAgentInboxStore,
+} from '@renderer/stores/agent-inbox'
 import { suggestionsHostOpened, useSuggestionsStore } from '@renderer/stores/workflow-suggestions'
 import { tasksHostClosed, tasksHostOpened, useTasksStore } from '@renderer/stores/tasks'
 import { cancelPendingSummary, enqueueSessionSummary } from '@renderer/stores/frame-batch'
@@ -377,8 +389,14 @@ export function onHostEvent(event: HostEvent, hostId: string | null = null): voi
       useSuggestionsStore.getState().receive(event.suggestion)
       receiveInboxSuggestion(event.suggestion)
       return
+    case 'agentInbox.changed':
+      useAgentInboxStore.getState().receive(event, hostId)
+      return
     case 'idleRelease.changed':
       useIdleReleaseStore.getState().receive(hostId, event.state)
+      return
+    case 'protocolBridge.changed':
+      useProtocolBridgeStore.getState().receive(hostId, event.status)
       return
     case 'host.load':
       receiveLoad(hostId, event.load)
@@ -469,6 +487,7 @@ function loadSessionState(): Promise<unknown> {
     useRoutinesStore.getState().load(),
     useBotsStore.getState().load(),
     useTasksStore.getState().load(),
+    useAgentInboxStore.getState().load(null),
     loadAgentOptions(),
   ])
 }
@@ -602,7 +621,7 @@ function finishLaunch(): void {
   if (over) openArtifact(over.id, over.history ? { history: true } : {})
 }
 
-let shownSessions = ''
+const frontSessions = new FrontSessionsTracker()
 let shownBot: string | null | undefined = undefined
 /** The chat session told last as the shown Bot's, null being its main chat. */
 let shownBotChat: string | null = null
@@ -616,6 +635,24 @@ export function setWindowHidden(hidden: boolean): void {
   if (windowHidden === hidden) return
   windowHidden = hidden
   showFront(true)
+}
+
+function visibleFrontSessionIds(): string[] {
+  if (windowHidden) return []
+  const state = useViewStore.getState()
+  const activeBotId = shownBotId(state)
+  const botsState = useBotsStore.getState()
+  const activeBot = activeBotId ? botsState.byId[activeBotId] : undefined
+  const shownChat = activeBot
+    ? botChats(activeBot).find(
+        (chat) => !chat.archived && chat.id === botsState.chatShown?.[activeBot.id],
+      )
+    : undefined
+  const botMainSessionId = (shownChat ? shownChat.sessionId : activeBot?.mainSessionId) ?? null
+  const layoutShown = shownLayoutSessions(state)
+  return botMainSessionId && !layoutShown.includes(botMainSessionId)
+    ? [...layoutShown, botMainSessionId]
+    : layoutShown
 }
 
 /**
@@ -657,15 +694,35 @@ function showFront(again = false): void {
       ? [...layoutIds, botMainSessionId]
       : layoutIds,
   )
-  const key = sessionIds.map((id) => `${sessionHost(id) ?? ''}\0${id}`).join('\n')
-  if (key !== shownSessions || again) {
-    shownSessions = key
-    void host('sessions.show', { sessionIds }).catch(() => {})
-  }
+  const focused = !windowHidden && !isWindowBlurred()
+  const key =
+    sessionIds.length === 0
+      ? ''
+      : `${focused ? '1' : '0'}\n${sessionIds.map((id) => `${sessionHost(id) ?? ''}\0${id}`).join('\n')}`
+  const sessionsState = useSessionsStore.getState()
+  const unreadShownSessions = windowHidden
+    ? []
+    : sessionIds.filter((id) => sessionsState.byId[id]?.attention === 'unread')
   const shownChatUnread =
     activeBotId !== null &&
     botMainSessionId !== null &&
-    useSessionsStore.getState().byId[botMainSessionId]?.attention === 'unread'
+    sessionsState.byId[botMainSessionId]?.attention === 'unread'
+  frontSessions.sync({
+    sessionIds,
+    key,
+    unreadSessionIds: unreadShownSessions,
+    force: again,
+    send: (ids) => host('sessions.show', { sessionIds: ids, focused }),
+    onClearUnread: (ids) => {
+      const store = useSessionsStore.getState()
+      for (const id of ids) {
+        const currentSummary = store.byId[id]
+        if (currentSummary?.attention === 'unread') {
+          store.upsert({ ...currentSummary, attention: 'none' })
+        }
+      }
+    },
+  })
   const botUnreadWhileShown = activeBotId !== null && activeBot?.unread === true
   if (
     activeBotId !== shownBot ||
@@ -764,6 +821,17 @@ export function bootstrap(): Promise<unknown> {
     rewatchFiles(null)
   })
   useViewStore.subscribe(() => showFront())
+  useSessionsStore.subscribe((state, prev) => {
+    if (windowHidden) return
+    const visibleIds = visibleFrontSessionIds()
+    if (
+      visibleIds.some(
+        (id) => state.byId[id]?.attention === 'unread' && prev.byId[id]?.attention !== 'unread',
+      )
+    ) {
+      showFront()
+    }
+  })
   useBotsStore.subscribe((state, prev) => {
     const activeBotId = windowHidden ? null : shownBotId(useViewStore.getState())
     if (!activeBotId) return
@@ -820,7 +888,6 @@ export function bootstrap(): Promise<unknown> {
   // What the desktop app's main does for its windows; the web client has none of it.
   if (!isWeb) {
     window.tutti.app.onFullScreen?.(setWindowFullScreen)
-    window.tutti.app.onWindowFocus?.((focused) => setWindowBlurred(!focused))
     initDebug().catch((error: unknown) => console.error('Could not read debug mode', error))
   }
   if (!isWeb || isWorkspace) {
@@ -838,6 +905,7 @@ export function bootstrap(): Promise<unknown> {
         tasksHostOpened(hostId)
         suggestionsHostOpened(hostId)
         inboxHostOpened(hostId)
+        agentInboxHostOpened(hostId)
         hostScopeOpened(hostId)
         fleetHostOpened(hostId)
         hostRequestsOpened(hostId)
@@ -860,6 +928,7 @@ export function bootstrap(): Promise<unknown> {
         routinesHostClosed(hostId)
         botsHostClosed(hostId)
         tasksHostClosed(hostId)
+        agentInboxHostClosed(hostId)
         hostLoadClosed(hostId)
         fleetHostClosed(hostId)
         gitHostClosed(hostId)
@@ -868,6 +937,7 @@ export function bootstrap(): Promise<unknown> {
       },
       resync: (hostId) => {
         rewatchAll((sessionId) => sessionHost(sessionId) === hostId)
+        showFront(true)
         rewatchGit(hostId)
       },
     })
@@ -945,7 +1015,17 @@ export function bootstrap(): Promise<unknown> {
   followPageVisibility((hidden) => {
     window.tutti.app?.setPageVisibility?.(hidden)
   })
+  const onDesktopWindowFocus = !isWeb ? window.tutti.app?.onWindowFocus : undefined
+  subscribeWindowBlurred(() => {
+    showFront()
+  })
+  followWindowFocus(
+    onDesktopWindowFocus
+      ? (listener) => onDesktopWindowFocus.call(window.tutti.app, listener)
+      : undefined,
+  )
   window.addEventListener('focus', () => {
+    showFront()
     refreshShownProject()
     refreshWatchedFiles()
   })

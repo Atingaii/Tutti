@@ -66,7 +66,7 @@ export const SessionStartedEntry = memo(function SessionStartedEntry({
       <span className="min-w-0 flex-1 truncate text-tertiary">
         {child ? (
           <Trans
-            t={t}
+            ns="session"
             i18nKey="sessionStarted.label"
             values={{ title }}
             components={{ title: <span className="text-primary" /> }}

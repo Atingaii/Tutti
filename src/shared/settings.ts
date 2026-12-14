@@ -16,7 +16,7 @@ import {
 import type { DirectAddress } from './remote/protocol'
 import type { CustomShortcutOverrides } from './shortcuts'
 import { DEFAULT_STARTED_LIMITS, type StartedSessionLimits } from './started-sessions'
-import { BUILTIN_THEME_ID } from './themes'
+import { BUILTIN_THEME_ID, THEME_MIX_PARTS, type ThemeMix, type ThemeMixPart } from './themes'
 import type { AgentId, HarnessId } from './thread'
 import {
   DEFAULT_TOOLBAR_HIDDEN,
@@ -83,6 +83,7 @@ export {
   type TrayIconStyle,
 }
 export { DEFAULT_WORKFLOW_STEP_AGENT, type WorkflowDefaultStepAgent }
+export { THEME_MIX_PARTS, type ThemeMix, type ThemeMixPart }
 export {
   DEFAULT_NEW_SESSION_WORKSPACE,
   isNewSessionWorkspace,
@@ -132,14 +133,6 @@ export type AutoExpandTools = (typeof AUTO_EXPAND_TOOLS)[number]
 /** How far auto-expanded work in a thread opens: step list, card details, or full content. */
 export const AUTO_EXPAND_DEPTHS = ['groups', 'details', 'full'] as const
 export type AutoExpandDepth = (typeof AUTO_EXPAND_DEPTHS)[number]
-
-/** 思考强度控件样式：弧形刻度盘或分段选择器。 */
-export const EFFORT_CONTROLS = ['dial', 'segments'] as const
-export type EffortControl = (typeof EFFORT_CONTROLS)[number]
-
-export function isEffortControl(value: unknown): value is EffortControl {
-  return (EFFORT_CONTROLS as readonly unknown[]).includes(value)
-}
 
 /** Whether thinking blocks in a thread start collapsed or expanded. */
 export const THOUGHT_EXPAND_MODES = ['collapsed', 'expanded'] as const
@@ -196,6 +189,22 @@ export function isSessionTitleConstraints(value: unknown): value is string {
   )
 }
 
+/** macOS Dynamic Island cutout style: auto-detect, top-attached notch, or floating pill. */
+export const ISLAND_STYLES = ['auto', 'notch', 'pill'] as const
+export type IslandStyle = (typeof ISLAND_STYLES)[number]
+
+/** How the model picker presents adjustable thinking effort levels. */
+export const EFFORT_STYLES = ['morph', 'vernier', 'spectrum', 'harmonic', 'classic'] as const
+export type EffortStyle = (typeof EFFORT_STYLES)[number]
+
+export function isEffortStyle(value: unknown): value is EffortStyle {
+  return typeof value === 'string' && (EFFORT_STYLES as readonly string[]).includes(value)
+}
+
+export function normalizeEffortStyle(value: unknown): EffortStyle | null {
+  return isEffortStyle(value) ? value : null
+}
+
 export interface SettingsFile {
   version: 1
   agentRegistrationVersion?: 1
@@ -219,13 +228,15 @@ export interface SettingsFile {
     promptSuggestions: boolean // the agent guesses the next message after a turn, filled with Tab
     continueAfterLimit: boolean // a session carries on when the window that stopped it resets
     workspaceProjectConfig: boolean
+    autoResumeAfterUpdate: boolean
     /** 遇限额时自动切换至同 Harness 同模型就绪备用账号（默认关闭）。 */
     autoSwitchAccountOnLimit: boolean
-    /** 允许智能体在完成后自动归档普通顶层会话（默认关闭；正处于打开视野内的会话永不自动归档）。 */
+    /** 允许智能体按需归档普通顶层会话（默认开启，授予归档权限而非做完直接归档）。 */
     autoArchiveFinishedSessions: boolean
     /** 允许自动归档已完成的 Bot 工作会话（默认关闭；关闭后保留在侧栏并由用户手动归档）。 */
     autoArchiveFinishedBotWork: boolean
     agentPasswords: boolean // agents type passwords and codes the user gave them or the project holds
+    strictPermissions: boolean // require confirmation cards for non-dangerous actions (off by default)
     documentProjectFiles: boolean // a document an agent makes in a project is saved there and kept in sync
     lightModel: LightModel // replaced whole
     localizeUpstreamTitles: boolean // localize upstream English session titles for non-English UI
@@ -263,9 +274,13 @@ export interface SettingsFile {
   appearance: {
     theme: 'system' | 'light' | 'dark' // the color mode, which picks a theme's variant
     colorTheme: string // an installed theme's id, or BUILTIN_THEME_ID
+    themeMix: ThemeMix // replaced whole; absent part follows the chosen theme
     appIcon: AppIcon // the app's icon in the Dock, taskbar, windows and in-app brand marks
     trayIconStyle: TrayIconStyle | null // null resolves per platform: brand on Windows, auto on macOS/Linux
     trayIconColor: string // #RRGGBB hex tint used when trayIconStyle is 'color'
+    effortStyle: EffortStyle // how the model picker draws adjustable effort levels
+    effortGlow: boolean // ambient depth glow at the bottom of the model picker card
+    effortTriggerBars: boolean // stepped micro bars next to effort on the trigger button
     textSize: 'small' | 'default' | 'large' // the composer: 14, 15 or 16 px; thread prose a pixel less
     codeSize: CodeSize // step for code blocks, inline code, the editor and diffs (-1, 0 or +1 px)
     conversationWidth: ConversationWidth // default column width preset for the thread and composer
@@ -277,6 +292,7 @@ export interface SettingsFile {
     sidebarHover: boolean // pointing at the toggle of a collapsed sidebar shows it over the page
     sidebarAutoFollow: boolean // reveal and scroll to the active session in the sidebar on navigation
     closeSidePanelWithLastTab: boolean // closing the last tab in the side panel collapses it instead of showing the panel list
+    thisComputerName: ThisComputerName // this computer's label without a custom name: "This computer" or its system name
     sidebarOrder: SidebarPage[] // every page once, as the sidebar lists them; replaced whole
     sidebarHidden: SidebarPage[] // pages the sidebar leaves out; replaced whole
     toolbarLeft: ToolbarItem[] // optional title bar buttons in the left group, in order; replaced whole
@@ -284,7 +300,6 @@ export interface SettingsFile {
     toolbarHidden: ToolbarHideableItem[] // toolbar entries the user turned off (history allowed); replaced whole
     trayWidgets: TrayWidgetItem[] // menu bar panel widgets in order with sizes; replaced whole
     fonts: UserFonts // replaced whole; a role left out keeps the theme's face
-    effortControl: EffortControl // how the model and agent menus show the effort levels
   }
   notifications: {
     permission: boolean
@@ -300,11 +315,14 @@ export interface SettingsFile {
     // macOS: the notch island shows what needs the user, in place of the notifications of the
     // kinds it shows, while it runs
     island: boolean
+    // macOS: cutout presentation style — auto-detect, top-attached notch, or floating pill
+    islandStyle: IslandStyle
   }
   // 按 Harness 存储：所选可执行文件、默认 Agent 的自定义名称/目录与可见性。
   // name: 默认 Agent 的自定义展示名，缺省时回退为 Harness 原名。
   // configDir: 历史遗留的默认 Agent 自定义配置目录。
   // autoUpdate: 设为 false 时不再自动跟随 Registry 更新内置安装。
+  // permissionModes: when true, inject Tutti-managed permission modes into interactive Pi sessions (off by default).
   agents: Partial<
     Record<
       HarnessId,
@@ -316,6 +334,7 @@ export interface SettingsFile {
         enabled?: boolean
         uninstalled?: true
         autoUpdate?: false
+        permissionModes?: true
       }
     >
   >
@@ -627,6 +646,10 @@ export function isCodeSize(value: unknown): value is CodeSize {
 }
 
 /** The default width presets for the conversation column (thread and composer). */
+/** How this computer is labeled when it has no custom name. */
+export const THIS_COMPUTER_NAMES = ['thisComputer', 'systemName'] as const
+export type ThisComputerName = (typeof THIS_COMPUTER_NAMES)[number]
+
 export const CONVERSATION_WIDTHS = ['standard', 'wide'] as const
 export type ConversationWidth = (typeof CONVERSATION_WIDTHS)[number]
 
@@ -669,6 +692,7 @@ export type ZoomStep = -1 | 0 | 1
 
 export type ProxySettings =
   | { mode: 'environment' }
+  | { mode: 'off' }
   | {
       mode: 'custom'
       url: string
@@ -814,6 +838,7 @@ export function resolveEffectiveAgentProxy(
       noProxy: agentProxy.noProxy,
     }
   }
+  if (globalProxy.mode === 'off') return { kind: 'direct' }
   if (globalProxy.mode === 'custom') {
     return {
       kind: 'custom',
@@ -851,6 +876,7 @@ export function resolveEffectiveBrowserProxy(
       noProxy: browserProxy.noProxy,
     }
   }
+  if (globalProxy.mode === 'off') return { kind: 'direct' }
   if (appliesCustomProxyToBrowser(globalProxy)) {
     return {
       kind: 'custom',
@@ -883,10 +909,12 @@ export const DEFAULT_SETTINGS: SettingsFile = {
     promptSuggestions: true,
     continueAfterLimit: true,
     workspaceProjectConfig: true,
+    autoResumeAfterUpdate: true,
     autoSwitchAccountOnLimit: false,
-    autoArchiveFinishedSessions: false,
+    autoArchiveFinishedSessions: true,
     autoArchiveFinishedBotWork: false,
     agentPasswords: false,
+    strictPermissions: false,
     documentProjectFiles: false,
     lightModel: { mode: 'small' },
     localizeUpstreamTitles: true,
@@ -921,9 +949,13 @@ export const DEFAULT_SETTINGS: SettingsFile = {
   appearance: {
     theme: 'system',
     colorTheme: BUILTIN_THEME_ID,
+    themeMix: {},
     appIcon: 'kettu',
     trayIconStyle: null,
     trayIconColor: DEFAULT_TRAY_ICON_COLOR,
+    effortStyle: 'morph',
+    effortGlow: false,
+    effortTriggerBars: true,
     textSize: 'default',
     codeSize: 'default',
     conversationWidth: 'standard',
@@ -936,6 +968,7 @@ export const DEFAULT_SETTINGS: SettingsFile = {
     sidebarHover: true,
     sidebarAutoFollow: true,
     closeSidePanelWithLastTab: false,
+    thisComputerName: 'thisComputer',
     sidebarOrder: [...SIDEBAR_PAGES],
     sidebarHidden: [],
     toolbarLeft: [...DEFAULT_TOOLBAR_LEFT],
@@ -943,7 +976,6 @@ export const DEFAULT_SETTINGS: SettingsFile = {
     toolbarHidden: [...DEFAULT_TOOLBAR_HIDDEN],
     trayWidgets: cloneTrayWidgets(DEFAULT_TRAY_WIDGETS),
     fonts: {},
-    effortControl: 'segments',
   },
   notifications: {
     permission: true,
@@ -957,6 +989,7 @@ export const DEFAULT_SETTINGS: SettingsFile = {
     sounds: { ...DEFAULT_NOTIFICATION_SOUNDS },
     badge: true,
     island: true,
+    islandStyle: 'auto',
   },
   agents: {},
   addedAgents: [],
@@ -1071,6 +1104,7 @@ export interface SettingsPatch {
         enabled?: boolean
         uninstalled?: boolean
         autoUpdate?: boolean
+        permissionModes?: boolean
       }
     >
   >
@@ -1157,6 +1191,8 @@ export interface HostSettings {
   addedAgents: AddedAgent[]
   disabledAgents: AgentId[]
   proxy: ProxySettings
+  /** Active self-hosted relay URL (`remote.ownRelay.url` when enabled), auto-bypassed in NO_PROXY. */
+  ownRelayUrl?: string | null
   /** Per-agent proxy overrides; absent from older hosts or test fixtures, which follow global. */
   agentProxies?: SettingsFile['agentProxies']
   git: SettingsFile['git']
@@ -1173,13 +1209,16 @@ export interface HostSettings {
   continueAfterLimit: boolean // carry a session on when the window that stopped it resets
   /** The workspace daemon alone sets this for interactive project sessions. */
   workspaceProjectConfig?: boolean
+  autoResumeAfterUpdate?: boolean
   /** 遇限额时自动切换至同 Harness 同模型就绪备用账号；缺省或 false 表示不自动切换。 */
   autoSwitchAccountOnLimit?: boolean
-  /** 允许智能体在完成后自动归档普通顶层会话；缺省或 false 表示关闭。 */
+  /** 允许智能体按需归档普通顶层会话；缺省或 true 表示授予归档权限，false 表示禁止。 */
   autoArchiveFinishedSessions?: boolean
   /** 允许自动归档已完成的 Bot 工作会话；缺省或 false 表示关闭。 */
   autoArchiveFinishedBotWork?: boolean
   agentPasswords: boolean // agents may type passwords and codes, at a terminal's password prompt too
+  /** Require confirmation cards for non-dangerous guardrails; defaults to false when omitted. */
+  strictPermissions?: boolean
   documentProjectFiles?: boolean // a new document of an agent's is saved into its project and synced
   lightModel: LightModel // which model Tutti's own requests ask
   localizeUpstreamTitles?: boolean // localize upstream English session titles for non-English UI
@@ -1192,6 +1231,13 @@ export interface HostSettings {
   // Tutti's download service may be asked, as for the harness compatibility manifest: off in
   // Local mode and with GitHub only as the download source.
   downloadService: boolean
+}
+
+/** Whether Tutti injects its managed permission modes into interactive Pi sessions (off by default). */
+export function piPermissionModesEnabled(
+  settings: Partial<Pick<SettingsFile, 'agents'>> | Partial<Pick<HostSettings, 'agents'>>,
+): boolean {
+  return settings.agents?.pi?.permissionModes === true
 }
 
 /** The part of the settings the terminal host receives. */

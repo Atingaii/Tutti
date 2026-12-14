@@ -149,7 +149,7 @@ export function TimeOfDay({
           <footer className="k-u-foot">
             <span>
               <Trans
-                t={t}
+                ns="usage"
                 i18nKey="timeOfDay.busiest"
                 values={{ hour: hour.format(atHour(peak)) }}
                 components={{ b: <b /> }}
@@ -159,7 +159,7 @@ export function TimeOfDay({
               <span>
                 <i aria-hidden className="k-u-swatch" data-band="" />
                 <Trans
-                  t={t}
+                  ns="usage"
                   i18nKey={`timeOfDay.holds.${kind}`}
                   values={{
                     from: hour.format(atHour(span.from)),
@@ -173,7 +173,7 @@ export function TimeOfDay({
             {quiet !== null && (
               <span>
                 <Trans
-                  t={t}
+                  ns="usage"
                   i18nKey="timeOfDay.quietest"
                   values={{ hour: hour.format(atHour(quiet)) }}
                   components={{ b: <b /> }}

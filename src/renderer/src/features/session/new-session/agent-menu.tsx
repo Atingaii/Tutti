@@ -49,7 +49,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@renderer/components/u
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { usesModelProviders } from '@renderer/features/agents/readiness'
 import { ChoiceName } from '@renderer/features/session/composer/control-row'
-import { EffortDial } from '@renderer/features/session/composer/effort-dial'
 import {
   dialStops,
   shownLevel,
@@ -232,7 +231,14 @@ export function AgentMenu({
         const live = summary?.provider ? undefined : summary?.prepared
         const own = values && status.id === agentId ? values : picksOf({ picks }, hostId, status.id)
         if (live) {
-          base = preparedConfig(live.config, entry?.levels ?? {}, own, entry?.noLevels)
+          base = preparedConfig(
+            live.config,
+            entry?.levels ?? {},
+            own,
+            entry?.noLevels,
+            entry?.speeds,
+            entry?.noSpeeds,
+          )
         } else if (entry) {
           base = startConfig(entry, own)
         }
@@ -284,7 +290,7 @@ export function AgentMenu({
       ).flatMap(({ provider, protocol, mainModel }) =>
         providerModelEntries(
           provider,
-          mainModel,
+          mainModel ?? '',
           status.id === agentId ? activeProvider : null,
         ).map((m) => ({
           value: encodeProviderModelChoice(provider.id, m.id),
@@ -1228,23 +1234,12 @@ function PaneSelect({ option, onPick }: { option: SelectOption; onPick: (value: 
   )
 }
 
-/** The shown agent's effort on the dial or as segments, as the composer's model menu has it. */
+/** The shown agent's effort as segments, as the composer's model menu has it. */
 function PaneEffort({ effort, onPick }: { effort: SelectOption; onPick: (value: string) => void }) {
   const { t } = useTranslation('composer')
   const labelId = useId()
-  const control = useSettingsStore((s) => s.settings.appearance.effortControl)
   const { stops, shown } = dialStops(effort, String(effort.value))
   const label = effort.name || t('controls.effort')
-  if (control === 'dial')
-    return (
-      <EffortDial
-        label={label}
-        stops={stops}
-        value={shown}
-        onChange={onPick}
-        className="tutti-am-dial"
-      />
-    )
   return (
     <div>
       <div

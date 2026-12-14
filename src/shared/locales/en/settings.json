@@ -1,6 +1,5 @@
 {
   "sections": {
-    "accountComputers": "Account & computers",
     "general": "General",
     "conversation": "Conversation",
     "appearance": "Appearance",
@@ -10,25 +9,31 @@
     "git": "Git",
     "notifications": "Notifications",
     "account": "Account",
-    "sync": "Cloud & Sync",
+    "sync": "Cloud sync",
     "advanced": "Advanced",
     "about": "About",
-    "archived": "Archived",
+    "archived": "Archived sessions",
     "artifacts": "Artifacts",
     "sharing": "Sharing",
-    "incoming": "Access to this computer",
-    "remote": "Remote & Relay",
+    "remote": "Remote control",
     "marketplace": "Marketplace",
     "browser": "Browser",
     "harnesses": "Harnesses",
     "providers": "Model providers",
     "memory": "Memory",
     "hosts": "Hosts",
-    "devices": "Mobile devices",
+    "devices": "Simulators & devices",
     "ssh-servers": "SSH servers",
     "computer-use": "Computer use",
     "system-permissions": "System permissions",
-    "project-config": "Project config"
+    "project-config": "Project config",
+    "workflows": "Workflows",
+    "bots": "Bots",
+    "devtools": "Developer tools",
+    "permissions": "Permissions",
+    "storage": "Storage",
+    "accountComputers": "Account & computers",
+    "incoming": "Access to this computer"
   },
   "page": {
     "title": "Settings",
@@ -42,33 +47,15 @@
     "resultsLine_other": "{{count}} settings match “{{query}}”. Esc clears the search.",
     "close": "Close settings"
   },
-  "accountScope": {
-    "memorySummary": "The memory switch follows your account. Choose a computer for its projects. Only global entries can sync across computers.",
-    "copy": "Copy configuration from {{name}}",
-    "copied": "Configuration copied. Set credentials on this computer separately.",
-    "copyFailed": "Could not copy. Check the connection and configuration.",
-    "providers": "Manage providers across your computers. Keys and local addresses stay on the computer where you configured them.",
-    "ssh-servers": "Manage SSH servers across your computers. Credentials, host trust and audit records stay on each computer.",
-    "archived": "Browse archives across your computers. Sessions and projects are restored on their original computer.",
-    "artifacts": "Document preferences follow your account. Files and access permissions stay on each computer.",
-    "sharing": "Manage shares by computer. Publishing credentials and revocation stay with the original computer.",
-    "terminal": "Font and clipboard preferences follow your account. Each computer has its own shell.",
-    "usage": "Usage includes all accessible computers by default. Display preferences follow your account. Import or clear logs separately on each computer.",
-    "online": "Online",
-    "empty": "No computers available.",
-    "pending": "Some changes have not synced. Check your connection.",
-    "memory": "Sync global memory across computers",
-    "memoryDetail": "Merge global entries and sync changes and deletions across online computers on this account. Project and bot memories stay local. Turning this off keeps existing copies."
-  },
   "hostPicker": {
+    "label": "Settings for",
+    "selfUnnamed": "This computer",
     "target": "Settings for {{name}}",
     "removed": "Computer removed",
     "unavailable": "This computer is offline. Select another computer or wait for it to reconnect.",
     "failed": "Could not read settings from this computer.",
     "retry": "Try again",
-    "label": "Settings for",
     "self": "This computer · {{name}}",
-    "selfUnnamed": "This computer",
     "offline": "Offline"
   },
   "general": {
@@ -109,6 +96,11 @@
       "name": "Restore the last session on launch",
       "description": "A split view comes back with its panes."
     },
+    "autoResumeAfterUpdate": {
+      "name": "Auto-resume sessions after update restart",
+      "description": "On by default. Automatically resumes running sessions interrupted by an update restart, skipping sessions waiting for your approval or input. Turn off to flag them for manual continuation instead.",
+      "keywords": "update restart interrupt auto resume continue recover session"
+    },
     "confirmQuit": {
       "name": "Ask before quitting",
       "keywords": "quit confirm",
@@ -128,6 +120,11 @@
       "name": "Suggest the next message",
       "description": "After a turn, the empty message box shows what you might say next; Tab fills it in. The agent guesses from the conversation, mostly from its prompt cache.",
       "keywords": "suggestion predict next message prompt tab autocomplete composer"
+    },
+    "strictPermissions": {
+      "name": "Strict permissions",
+      "description": "Ask for confirmation before agents or Bots create or edit Bots, access unassigned projects, open new websites, change settings, or use tabs, terminals, or Routines. When off, only high-risk or irreversible actions ask.",
+      "keywords": "strict permissions tighten guardrail confirm card approval bot website browser origin"
     },
     "agentPasswords": {
       "name": "Let agents type passwords",
@@ -278,11 +275,12 @@
       "input": "Language and input",
       "sessions": "Sessions",
       "thread": "Thread",
-      "startup": "Startup",
+      "startup": "Startup and quit",
       "menuBar": "Menu bar",
       "notificationArea": "Notification area",
       "systemTray": "System tray",
-      "cloud": "Tutti cloud"
+      "cloud": "Tutti cloud",
+      "language": "Language"
     }
   },
   "conversation": {
@@ -291,7 +289,9 @@
       "question": "Questions",
       "composer": "Composer",
       "limits": "Plan limits",
-      "archive": "Session archiving"
+      "archive": "Session archiving",
+      "display": "Messages",
+      "promptCache": "Prompt cache notices"
     },
     "boardPlacement": {
       "name": "Board placement",
@@ -342,13 +342,13 @@
     },
     "autoArchiveFinishedBotWork": {
       "name": "Auto-archive finished Bot work sessions",
-      "description": "Off by default. Keep finished Bot work sessions in the sidebar until you archive them manually or use Archive finished sessions. Sessions currently open in view are never auto-archived.",
+      "description": "Off by default. Keep finished Bot work sessions in the sidebar until you archive them manually or use Archive finished sessions.",
       "keywords": "archive auto archive bot work finished sidebar keep manual"
     },
     "autoArchiveFinishedSessions": {
-      "name": "Allow agents to auto-archive finished sessions",
-      "description": "Off by default. Keep finished sessions in the sidebar until you archive them yourself. Sessions currently open in view are never auto-archived even when turned on.",
-      "keywords": "archive auto archive finished session sidebar keep manual agent"
+      "name": "Allow agents to archive sessions",
+      "description": "On by default. Grants agents permission to archive finished sessions when needed—finished sessions are not automatically archived after every task. Turn off to block agents from archiving regular sessions.",
+      "keywords": "archive agent session permission sidebar keep manual auto archive finished"
     }
   },
   "appearance": {
@@ -364,8 +364,9 @@
       "exported": "Saved {{file}} to {{folder}}",
       "remove": "Remove…",
       "install": "Install file…",
+      "installFolder": "Install folder...",
       "moreThemes": "More themes",
-      "moreDescription": "From the Tutti catalog, or a .json file.",
+      "moreDescription": "From the Kettu catalog, a .json file, a .zip package, or a folder.",
       "lowContrast": "Low contrast",
       "contrastPair": "{{mode}}: {{fg}} on {{bg}}, {{ratio}}:1",
       "contrastMore": "and {{count}} more",
@@ -383,44 +384,46 @@
       "removed": "{{name}} is removed",
       "loadFailed": "The theme “{{id}}” couldn’t load",
       "loadFailedDescription": "Tutti’s theme shows instead: {{reason}}.",
+      "pluginLoadFailed": "The plugin theme \"{{id}}\" from {{plugin}} could not load",
+      "pluginLoadFailedDescription": "It was skipped: {{reason}}.",
       "useBuiltIn": "Use Tutti",
+      "restoreDefaultTitle": "Custom theme active",
+      "restoreDefaultDescription": "Switch back to Kettu's built-in theme at any time.",
+      "restoreDefault": "Restore default appearance",
       "errors": {
-        "too-large": "it’s larger than 256 KB",
+        "too-large": "it exceeds the size limit",
+        "file-too-large": "a file exceeds its size limit",
         "not-json": "it isn’t a JSON file",
         "not-theme": "it isn’t a Tutti theme",
+        "not-package": "it is not a valid theme package",
         "newer-format": "it needs a newer version of Tutti",
         "reserved-name": "its name is the built-in theme’s",
         "missing-variant": "it has no {{variant}} variant",
         "invalid-field": "{{path}} isn’t valid",
         "invalid-color": "{{path}} isn’t a color",
+        "unsafe-path": "it contains an unsafe file path",
+        "disallowed-file": "it contains a disallowed file type",
+        "invalid-asset": "it contains an invalid asset file",
+        "invalid-font": "it contains an unsupported font file",
+        "unsafe-svg": "an SVG file contains disallowed markup",
+        "missing-asset": "referenced asset \"{{asset}}\" is missing",
+        "css-syntax": "theme.css has a syntax error",
+        "css-import": "theme.css may not use @import",
+        "css-at-rule": "theme.css may not use @{{rule}}",
+        "css-url": "theme.css url() may only reference package assets",
+        "css-content": "theme.css content may not insert arbitrary text",
         "unreadable": "its file can’t be read",
         "missing": "its file is gone",
         "unreachable": "it couldn’t be downloaded",
-        "mismatch": "the download doesn’t match the catalog"
-      }
-    },
-    "catalog": {
-      "browse": "Browse",
-      "title": "Browse themes",
-      "description": "Themes from the Tutti catalog on GitHub. Installing one applies it.",
-      "search": "Search themes",
-      "byline": "{{author}} · {{license}}",
-      "install": "Install",
-      "installLabel": "Install {{name}}",
-      "update": "Update to {{version}}",
-      "updateLabel": "Update {{name}} to {{version}}",
-      "installed": "Installed",
-      "loading": "Loading themes…",
-      "none": "The catalog has no themes yet.",
-      "noMatch": "No themes match “{{query}}”.",
-      "tryAgain": "Try again",
-      "installFailed": "Couldn’t install {{name}}: {{reason}}.",
-      "errors": {
-        "unreachable": "Couldn’t reach the theme catalog. Check your connection or proxy, then try again.",
-        "invalid": "The theme catalog couldn’t be read.",
-        "newer-format": "The theme catalog needs a newer version of Tutti."
+        "mismatch": "the download does not match the Marketplace listing",
+        "cloud-off": "Kettu cloud services are turned off",
+        "not-found": "the theme listing could not be found",
+        "taken-down": "the theme listing is no longer available",
+        "signed-out": "sign in to access this theme listing"
       },
-      "done": "Done"
+      "manageInMarketplace": "Choose, install, or mix themes in Marketplace",
+      "loadFailedShort": "Could not load \"{{id}}\" - using Kettu",
+      "installErrorTitle": "Could not install theme"
     },
     "colorMode": {
       "name": "Color mode",
@@ -528,6 +531,47 @@
         "show": "Show again"
       }
     },
+    "effortStyle": {
+      "name": "Thinking effort style",
+      "description": "Choose how adjustable thinking effort levels appear and respond inside the model picker.",
+      "keywords": "thinking level effort reasoning picker morph hover capsule bulb vernier spectrum harmonic classic slider",
+      "defaultBadge": "Default",
+      "previewBadge": "Live preview · click or drag",
+      "previewModel": "Gemini 4 Neon",
+      "previewModelDesc": "Flagship reasoning and code architecture",
+      "previewEffortLabel": "Thinking Level",
+      "previewFastMode": "Fast mode",
+      "previewLevels": {
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High",
+        "extra": "Extra"
+      },
+      "options": {
+        "morph": "Hover Capsule",
+        "vernier": "Vernier Fader",
+        "spectrum": "Spectrum Rail",
+        "harmonic": "Harmonic String",
+        "classic": "Classic Segments"
+      },
+      "subtitles": {
+        "morph": "Single row, unfurls on hover",
+        "vernier": "Calibrated micro-ticks & drag scrub",
+        "spectrum": "Cumulative energy trail & sheen",
+        "harmonic": "Standing-wave chamber & soliton",
+        "classic": "Minimal two-row plain segments"
+      }
+    },
+    "effortGlow": {
+      "name": "Card ambient glow",
+      "description": "Cast a subtle blue-to-violet depth glow along the bottom of the model picker at higher effort levels.",
+      "keywords": "effort ambient glow bottom light model picker blue violet"
+    },
+    "effortTriggerBars": {
+      "name": "Trigger depth bars",
+      "description": "Show ascending micro depth bars next to the effort label on the composer model button.",
+      "keywords": "effort trigger bars pips equalizer composer model button"
+    },
     "textSize": {
       "name": "Text size",
       "description": "Thread messages and the composer.",
@@ -564,13 +608,6 @@
       "name": "Expand long code blocks by default",
       "description": "Show code blocks longer than 20 lines in full instead of collapsing them. Individual blocks can still be collapsed.",
       "keywords": "code block expand collapse fold unfold long lines show more"
-    },
-    "effortControl": {
-      "name": "Effort",
-      "description": "How the model menu and the agent menu show the effort levels.",
-      "keywords": "effort reasoning thinking dial segments model menu",
-      "dial": "Dial",
-      "segments": "Segments"
     },
     "reduceMotion": {
       "name": "Reduce motion",
@@ -641,6 +678,7 @@
     },
     "groups": {
       "theme": "Theme",
+      "modelPicker": "Model picker",
       "appIcon": "App icon",
       "trayIconMac": "Menu bar icon",
       "trayIconWindows": "Notification area icon",
@@ -700,6 +738,36 @@
         "cjkName": "Code Chinese font",
         "cjkDescription": "Optional Chinese font for code blocks, inline code, diffs and the editor. Follows the primary code font; leave blank for the system Chinese font."
       }
+    },
+    "catalog": {
+      "browse": "Browse",
+      "title": "Browse themes",
+      "description": "Themes from the Tutti catalog on GitHub. Installing one applies it.",
+      "search": "Search themes",
+      "byline": "{{author}} · {{license}}",
+      "install": "Install",
+      "installLabel": "Install {{name}}",
+      "update": "Update to {{version}}",
+      "updateLabel": "Update {{name}} to {{version}}",
+      "installed": "Installed",
+      "loading": "Loading themes…",
+      "none": "The catalog has no themes yet.",
+      "noMatch": "No themes match “{{query}}”.",
+      "tryAgain": "Try again",
+      "installFailed": "Couldn’t install {{name}}: {{reason}}.",
+      "errors": {
+        "unreachable": "Couldn’t reach the theme catalog. Check your connection or proxy, then try again.",
+        "invalid": "The theme catalog couldn’t be read.",
+        "newer-format": "The theme catalog needs a newer version of Tutti."
+      },
+      "done": "Done"
+    },
+    "effortControl": {
+      "name": "Effort",
+      "description": "How the model menu and the agent menu show the effort levels.",
+      "keywords": "effort reasoning thinking dial segments model menu",
+      "dial": "Dial",
+      "segments": "Segments"
     }
   },
   "terminal": {
@@ -981,6 +1049,9 @@
       "title": "Sign out and clear this browser?",
       "body": "The computers this browser is connected to remove it first. Then it signs out and deletes everything Tutti keeps here: its key, its computers, drafts and settings. Using Tutti here again means pairing again. Choose this on a computer that is not yours.",
       "confirm": "Sign out and clear"
+    },
+    "groups": {
+      "storage": "Cloud storage"
     }
   },
   "browser": {
@@ -1095,7 +1166,7 @@
       "signIns": "Sign-ins",
       "links": "Links from agents",
       "siteData": "Site data",
-      "allowedSites": "Always allowed"
+      "allowedSites": "Always-allowed sites"
     },
     "proxy": {
       "name": "Proxy",
@@ -1507,7 +1578,8 @@
       "list": "On this computer",
       "list_web": "On {{host}}",
       "sessions": "Sessions & runtime",
-      "commandsAndRoles": "Commands & Roles"
+      "commandsAndRoles": "Commands & Roles",
+      "limits": "Plan limits"
     },
     "commandsAndRoles": {
       "commandsName": "Your commands",
@@ -1563,6 +1635,11 @@
       "reset": "Reset to automatic",
       "full": "Up to {{count}} favorite models. Turn one off to choose another.",
       "move": "Move {{name}}"
+    },
+    "piPermissionModes": {
+      "name": "Permission modes",
+      "description": "Off by default to keep Pi native without injecting permission modes or tool interception. Turn on to enable Kettu’s permission modes (Default, Accept edits, Auto, Plan, Full access) for interactive sessions.",
+      "keywords": "pi permission mode native pure inject plan tool gate"
     },
     "startMode": {
       "name": "Mode for new sessions",
@@ -1666,6 +1743,11 @@
     "via": "{{vendor}} · through {{adapter}}",
     "direct": "{{vendor}} · runs in ACP mode itself",
     "ownInterface": "{{vendor}} · through its own interface",
+    "rpcMode": "{{vendor}} · through its RPC mode",
+    "ownServer": "{{vendor}} · through its own server",
+    "ownServerWithAcpFallback": "{{vendor}} · through its own server, with ACP fallback",
+    "ownSdk": "{{vendor}} · through its own SDK",
+    "ownSdkWithAcpFallback": "{{vendor}} · through its own SDK, with ACP fallback",
     "usageUpdated": "Read {{ago}}",
     "refreshUsage": "Read plan usage again",
     "versionGroup": "Version",
@@ -1705,13 +1787,13 @@
       "progressTitleTo": "Updating {{name}} to {{version}}…",
       "progressBody": "Running sessions keep going.",
       "failedTitle": "Update failed",
+      "failedBody": "The current version still works. Check Advanced › Proxy if the network is the problem, then retry.",
+      "doneTitle": "{{name}} is updated",
+      "doneBody": "{{name}} uses the new version from its next start.",
       "failedTitleCli": "CLI update failed",
       "failedTitleSdk": "SDK update failed",
-      "failedBody": "The current version still works. Check Advanced › Proxy if the network is the problem, then retry.",
       "retrySdk": "Retry SDK update",
-      "reinstallSdk": "Reinstall SDK",
-      "doneTitle": "{{name}} is updated",
-      "doneBody": "{{name}} uses the new version from its next start."
+      "reinstallSdk": "Reinstall SDK"
     },
     "task": {
       "dismiss": "Dismiss"
@@ -1746,45 +1828,6 @@
     },
     "openHarnessButton": "Open",
     "harness": "Harness",
-    "health": {
-      "group": "Diagnostics",
-      "title": "Health check",
-      "description": "Checks CLI path and version, SDK, sign-in, proxy, endpoint, and cached models without sending a paid request or restarting sessions.",
-      "button": "Check health",
-      "checking": "Checking…",
-      "copy": "Copy diagnostics",
-      "statusOk": "Healthy",
-      "statusWarn": "Needs attention",
-      "statusError": "Issues found",
-      "checkedJustNow": "Checked just now",
-      "checkedAgo": "Checked {{ago}}",
-      "notChecked": "Run a read-only check to inspect CLI, SDK, auth, proxy, endpoint, and models.",
-      "recentError": "Last error",
-      "items": {
-        "cli": "CLI",
-        "sdk": "SDK & runtime",
-        "auth": "Authentication",
-        "proxy": "Proxy",
-        "endpoint": "Endpoint",
-        "models": "Models"
-      },
-      "modelsAvailable": "{{count}} model(s) available",
-      "modelsAvailableWithDefault": "{{count}} model(s) available · current: {{model}}",
-      "modelsProvisional": "Observed from a previous session; full list loads on the next fresh start.",
-      "modelsObserved": "Last observed {{ago}}",
-      "modelsNone": "No models cached yet",
-      "modelsNoneDetail": "Models are discovered from the agent without paid prompts once it starts.",
-      "fix": {
-        "openHarness": "Open harness",
-        "openProxy": "Proxy settings",
-        "chooseBinary": "Choose executable…",
-        "install": "Install…",
-        "updateCli": "Update CLI",
-        "updateSdk": "Retry SDK update",
-        "reinstallSdk": "Reinstall SDK",
-        "retry": "Retry"
-      }
-    },
     "signInRow": "Sign-in",
     "signInRowHint": "The harness signs in itself, in a terminal; Tutti never sees the credentials.",
     "signInAgain": "Sign in again in terminal",
@@ -2185,7 +2228,7 @@
       }
     },
     "bots": {
-      "group": "Bots",
+      "group": "Bots on this computer",
       "note": "Optional guardrails apply across every Bot on this computer.",
       "keywords": "bot bots coordinator dispatch concurrent handoff",
       "unlimited": "Unlimited",
@@ -2214,8 +2257,10 @@
       "unread": "Shows once {{name}} has started.",
       "hint": "{{name}} signs in to each provider itself: Add provider opens {{name}} in a terminal, where /login signs in to a subscription or an API key is set. Tutti never sees the credentials.",
       "title": "Model providers",
+      "sectionSubtitle": "Toggle providers on to show their models in {{agent}}’s model menu",
       "pickButton": "Choose providers",
       "emptyTitle": "No model providers selected",
+      "emptyCatalogLead": "No model providers added yet. Pick one to add and enable it right here:",
       "emptyHintPick": "Choose from your added model providers to use them in sessions with this agent.",
       "emptyHintLibrary": "Add a model provider right here, or manage your library in Settings › Model providers.",
       "addNewProvider": "Add new provider",
@@ -2236,20 +2281,50 @@
       "pickDescription": "Pick from providers already added to Tutti, then choose each provider’s main and fast models for this agent.",
       "libraryEmpty": "No model providers have been added yet. Click below to add one now.",
       "localTag": "Local proxy",
+      "modelCount": "{{count}} models",
       "modelCount_one": "{{count}} model",
       "modelCount_other": "{{count}} models",
+      "noModelsHint": "0 models · click to add",
+      "emptyModelsDesc": "No models yet. Sync from the API or add a model ID manually.",
+      "openDetail": "Full settings",
+      "editConnection": "Edit connection",
+      "setApiKey": "Set API key",
+      "replaceApiKey": "Replace API key",
+      "convertedBadge": "Converted",
+      "conversionFootnote": "Converted: {{agent}} speaks {{agentProto}}, so Kettu converts locally. Thinking signatures do not carry across protocols, prompt caching uses the upstream cache, and provider-specific server tools are omitted.",
+      "bridge": {
+        "downloading": "Downloading the protocol converter… {{percent}}%",
+        "verifying": "Checking the protocol converter…",
+        "failedTitle": "Couldn't download the protocol converter",
+        "retry": "Retry",
+        "reason": {
+          "network": "Kettu couldn't reach the download server. Check your network or proxy, then retry.",
+          "integrity": "The downloaded file didn't match its signed checksum, so it wasn't installed.",
+          "untrusted": "The download's signature couldn't be verified, so it wasn't installed.",
+          "not_found": "This version of Kettu has no protocol converter for this computer.",
+          "invalid": "The protocol converter doesn't run on this computer.",
+          "io": "Kettu couldn't save the protocol converter. Check free disk space, then retry.",
+          "unknown": "Something went wrong while downloading. Retry in a moment."
+        }
+      },
+      "convertToggleLabel": "Convert when protocols differ",
+      "convertToggleHint": "{{agent}} speaks {{agentProto}} and {{provider}} speaks {{providerProto}}. Turn off to disable this provider for {{agent}}.",
       "incompatNoEndpoint": "{{name}} uses {{needs}}, and this provider has no endpoint configured yet.",
       "incompatProtocol": "{{name}} uses {{needs}}; this provider only has {{has}}.",
       "mainModel": "Main model",
       "fastModel": "Fast model",
       "subagentModel": "Sub-agent model",
       "contextWindow": "Context window",
+      "contextLength": "Context length",
       "followMain": "Follow main model",
+      "followSessionModel": "Follow session model",
       "contextAuto": "Model default",
       "save": "Save",
       "bindingDescription": "Tutti adapts requests to the provider’s {{protocol}} endpoint when needed.",
       "bindingDescriptionGeneric": "Configure models, context window and terminal config for this provider.",
       "terminalTitle": "Also write to terminal config",
+      "terminalWriteLabel": "Write to terminal config",
+      "terminalWriteInlineHint": "Also applies when running {{cmd}} directly in a terminal (encrypted backup saved first)",
       "terminalDescBefore": "Update",
       "terminalDescAfter": "so running this agent directly in your terminal uses this provider too. Tutti saves an encrypted backup before each change.",
       "terminalDirectHint": "Writes the provider’s endpoint and credentials directly into the config file so it keeps working even when Tutti is closed. Tutti saves an encrypted backup before writing and restores it when turned off.",
@@ -2257,7 +2332,8 @@
       "factProtocol": "Protocol",
       "importLocalNoKey": "Local proxy (no key needed)",
       "importMatchedTitle": "Matches “{{name}}” already in Tutti",
-      "importMatchedHint": "Importing binds directly to this provider without creating a duplicate."
+      "importMatchedHint": "Importing binds directly to this provider without creating a duplicate.",
+      "updateHost": "Update Tutti on this computer to use a custom API with this agent. Your current sign-in stays available."
     },
     "capabilities": {
       "title": "Integration capabilities",
@@ -2306,6 +2382,45 @@
         "noSilentSessionDelete": "Harness cannot delete temporary side-chat sessions silently",
         "piExtensionRequired": "Wired through Tutti's Pi extension (requires Pi 1.0+)",
         "sideChatHiddenCopyOnly": "Answers in a hidden session with a copied conversation summary"
+      }
+    },
+    "health": {
+      "group": "Diagnostics",
+      "title": "Health check",
+      "description": "Checks CLI path and version, SDK, sign-in, proxy, endpoint, and cached models without sending a paid request or restarting sessions.",
+      "button": "Check health",
+      "checking": "Checking…",
+      "copy": "Copy diagnostics",
+      "statusOk": "Healthy",
+      "statusWarn": "Needs attention",
+      "statusError": "Issues found",
+      "checkedJustNow": "Checked just now",
+      "checkedAgo": "Checked {{ago}}",
+      "notChecked": "Run a read-only check to inspect CLI, SDK, auth, proxy, endpoint, and models.",
+      "recentError": "Last error",
+      "items": {
+        "cli": "CLI",
+        "sdk": "SDK & runtime",
+        "auth": "Authentication",
+        "proxy": "Proxy",
+        "endpoint": "Endpoint",
+        "models": "Models"
+      },
+      "modelsAvailable": "{{count}} model(s) available",
+      "modelsAvailableWithDefault": "{{count}} model(s) available · current: {{model}}",
+      "modelsProvisional": "Observed from a previous session; full list loads on the next fresh start.",
+      "modelsObserved": "Last observed {{ago}}",
+      "modelsNone": "No models cached yet",
+      "modelsNoneDetail": "Models are discovered from the agent without paid prompts once it starts.",
+      "fix": {
+        "openHarness": "Open harness",
+        "openProxy": "Proxy settings",
+        "chooseBinary": "Choose executable…",
+        "install": "Install…",
+        "updateCli": "Update CLI",
+        "updateSdk": "Retry SDK update",
+        "reinstallSdk": "Reinstall SDK",
+        "retry": "Retry"
       }
     }
   },
@@ -2419,40 +2534,35 @@
     }
   },
   "pages": {
-    "incoming": "Let paired devices connect to this computer. You can access other computers on your account with this turned off.",
-    "workspaceSync": "Display preferences follow your account. Projects, sessions and agents stay on each computer.",
-    "agentsWorkspace": "Agents use the accounts and programs on the selected computer.",
-    "harnessesWorkspace": "Install and update programs on the selected computer. Other computers are unaffected.",
-    "general": "Language, how you type, and what new sessions and launches do.",
-    "conversation": "Board layout and conversation workspace preferences.",
+    "general": "The interface language, and how Kettu starts and quits.",
+    "conversation": "The composer, how messages show, the board and questions.",
     "appearance": "Theme, color mode, zoom and text size. Changes apply at once.",
     "shortcuts": "Customize keyboard shortcuts for frequent actions. Recording pauses global shortcuts, and terminal or form inputs are isolated automatically.",
     "notifications": "How Tutti reaches you when an agent needs you or finishes.",
     "notifications_web": "How this page reaches you when an agent on {{host}} needs you or finishes.",
-    "account": "Your Tutti account, storage quota, and official cloud services.",
+    "account": "Your Kettu account, cloud storage, Kettu cloud services and cloud sync.",
     "sync": "End-to-end encrypted workspace sync across official Tutti Cloud, your own self-hosted relay, or storage plugins; keys stay on your own devices.",
     "agents": "An agent runs on a harness with one account and configuration. {{productName}} adds one for each harness it finds on first start and for each one you install in {{productName}}; add any other you want to use.",
     "agents_web": "An agent on {{host}} runs there on a harness with one account and configuration. {{productName}} adds one there for each harness it finds when {{host}} first starts and for each one you install on it; add any other you want to use.",
     "terminal": "Which shell the side panel’s terminal runs, and how it looks.",
     "git": "The top bar’s branch and changes, pull requests and their checks all come from these two tools.",
-    "advanced": "Network proxy, diagnostics and the data Tutti keeps on this computer.",
-    "advanced_web": "Network proxy, diagnostics and the data Tutti keeps on {{host}}.",
+    "advanced": "Network proxy and diagnostics.",
+    "advanced_web": "Network proxy and diagnostics on {{host}}.",
     "about": "{{productName}}’s version, updates and how to reach us.",
     "archived": "Off the sidebar but kept. Restore a project or session to put it back where it was.",
     "artifacts": "Pages ask before they read project files or ask your agent. Pages that only keep their own data don’t ask.",
     "sharing": "Publish artifacts to links, on Tutti or through your own Cloudflare account; choose who can open a page on Tutti.",
-    "remote": "Paired devices, official or self-hosted relay, direct connections, port tunnels, file inbox, and host-wide file access.",
-    "remote_web": "Paired devices, official or self-hosted relay, direct connections, port tunnels, file inbox, and host-wide file access on {{host}}.",
-    "browser": "Built-in browser, desktop browser extension, sign-ins, and site access.",
+    "remote": "Let phones and other computers reach this computer: devices, relays, direct connections, port tunnels and the file inbox.",
+    "remote_web": "Let phones and other computers reach {{host}}: devices, relays, direct connections, port tunnels and the file inbox.",
+    "browser": "The built-in browser, the desktop browser connection, sign-ins, how links open and site data.",
     "browserWeb": "Links in agents’ replies open in a new tab.",
     "harnesses": "The programs agents run on: Claude Code, Codex and the rest. {{productName}} uses what is already on your computer, and installs a copy only when there is none.",
-    "providers": "Connect third-party APIs or local proxies (such as Magpie, CLIProxy, or Ollama). Define them once for every agent on this computer; API keys stay encrypted in this computer’s keychain.",
+    "providers": "Third-party APIs and local proxies live here. Turn one on inside an agent to show its models in the menu.",
     "providers_web": "Connect third-party APIs or local proxies on {{host}}. Define them once for every agent there; API keys stay encrypted on {{host}}.",
     "memory": "What agents learn about you and about each project, kept on this computer and handed to every agent.",
     "memory_web": "What agents learn about you and about each project, kept on {{host}} and handed to every agent there.",
     "hosts": "Other computers running Tutti that this one connects to. Their sessions show up in your sidebar.",
     "hostsWeb": "The computer this page connects to. Its sessions, projects and agents stay on it; here is only how this browser reaches it.",
-    "hostsWorkspace": "Your account syncs display preferences. Add Linux computers with a one-time command. Projects and sessions stay on their original computer.",
     "devices": "Simulators and phones agents may use without asking.",
     "ssh-servers": "Host-local SSH inventory with isolated credentials, host-key pinning, and per-session approval cards.",
     "computer-use": "Lets agents read and drive the desktop apps of this computer, one app and one session at a time.",
@@ -2460,7 +2570,23 @@
     "system-permissions": "What macOS lets Tutti do on this Mac. Agents and terminals in Tutti get the same.",
     "system-permissions_web": "What macOS lets Tutti do on {{host}}. Agents and terminals in Tutti get the same.",
     "project-config": "Your allow or skip decisions for project-level settings, skills, hooks, and MCP servers in each folder. Switch to allow or reset any time.",
-    "project-config_web": "Your allow or skip decisions for project-level settings, skills, hooks, and MCP servers on {{host}}. Switch to allow or reset any time."
+    "project-config_web": "Your allow or skip decisions for project-level settings, skills, hooks, and MCP servers on {{host}}. Switch to allow or reset any time.",
+    "workflows": "Whether agents may start workflows, how their steps run, and which agents Auto may pick.",
+    "workflows_web": "Whether agents on {{host}} may start workflows, how their steps run, and which agents Auto may pick.",
+    "bots": "The Bots on this computer and the work sessions they start.",
+    "bots_web": "The Bots on {{host}} and the work sessions they start.",
+    "devtools": "The Git, worktrees, terminal and SSH servers agents work with.",
+    "devtools_web": "The Git, worktrees, terminal and SSH servers agents work with on {{host}}.",
+    "permissions": "What Kettu and its agents may do on this computer, and what they may use without asking.",
+    "permissions_web": "What Kettu and its agents may do on {{host}}, and what they may use without asking.",
+    "storage": "Archived sessions, where sessions without a project keep their files, and the space Kettu takes on this computer.",
+    "storage_web": "Archived sessions, where sessions without a project keep their files, and the space Kettu takes on {{host}}.",
+    "artifactsSection": "Documents agents write into projects, and pages published to links.",
+    "incoming": "Let paired devices connect to this computer. You can access other computers on your account with this turned off.",
+    "workspaceSync": "Display preferences follow your account. Projects, sessions and agents stay on each computer.",
+    "agentsWorkspace": "Agents use the accounts and programs on the selected computer.",
+    "harnessesWorkspace": "Install and update programs on the selected computer. Other computers are unaffected.",
+    "hostsWorkspace": "Your account syncs display preferences. Add Linux computers with a one-time command. Projects and sessions stay on their original computer."
   },
   "archived": {
     "description": "{{project}} · archived {{when}}",
@@ -2556,7 +2682,7 @@
     "keywords": "archive restore project"
   },
   "artifacts": {
-    "group": "Page permissions",
+    "group": "Artifact page permissions",
     "keywords": "artifact page permission consent files agent revoke allow",
     "files": "Read files",
     "sample": "Ask {{agent}}",
@@ -2579,9 +2705,6 @@
     }
   },
   "projectConfig": {
-    "automatic": "Allow all project config by default",
-    "automaticHint": "Conversations you start on this computer load project settings, skills, hooks and MCP servers automatically. Hooks and servers can run local commands. Turn this off before opening untrusted projects. Skipped items stay skipped.",
-    "resetDefault": "“{{name}}” now uses this computer’s default project permissions",
     "group": "Project folders",
     "keywords": "project config consent permission allow skip reset revoke skills rules hooks mcp",
     "status": {
@@ -2597,7 +2720,10 @@
     "loadFailed": "Could not read project config permissions: {{error}}",
     "retry": "Try again",
     "emptyTitle": "No project config decisions yet",
-    "emptyHint": "When a project declares its own settings, skills, hooks, or MCP servers and you allow or skip them in a session, they show here."
+    "emptyHint": "When a project declares its own settings, skills, hooks, or MCP servers and you allow or skip them in a session, they show here.",
+    "automatic": "Allow all project config by default",
+    "automaticHint": "Conversations you start on this computer load project settings, skills, hooks and MCP servers automatically. Hooks and servers can run local commands. Turn this off before opening untrusted projects. Skipped items stay skipped.",
+    "resetDefault": "“{{name}}” now uses this computer’s default project permissions"
   },
   "sharing": {
     "groups": {
@@ -2680,10 +2806,8 @@
     }
   },
   "hosts": {
-    "advancedConnection": "Advanced connections…",
     "keywords": "hosts host computer computers connect pair pairing link remote other machine ssh",
     "connectedGroup": "Connected computers",
-    "desktopNote": "Use My computers to manage your account computers. For this computer, manage <settingsLink>incoming access</settingsLink> or <devices>mobile device permissions</devices>.",
     "connectPhone": {
       "button": "Connect phone…",
       "title": "Connect phone",
@@ -2754,6 +2878,14 @@
         "inUse": "In use",
         "standby": "Standing by"
       }
+    },
+    "naming": {
+      "group": "Name",
+      "name": "Call this computer",
+      "description": "How the sidebar, New session and menus name this computer. A name you give it in the list above wins.",
+      "keywords": "this computer name hostname system name label local",
+      "thisComputer": "This computer",
+      "systemName": "Computer name"
     },
     "sshUpdates": {
       "group": "SSH daemons",
@@ -3155,11 +3287,6 @@
       "disk": "Disk",
       "network": "Network",
       "battery": "Battery",
-      "runningTasks": "Running sessions: {{n}}",
-      "responseTime": "Host response: {{ms}} ms",
-      "memoryWarning": "Available memory is low. Wait before starting more work.",
-      "diskWarning": "Less than 512 MB of disk space remains. Free some space before starting more work.",
-      "cpuWarning": "CPU use is staying high. Let running tasks finish first.",
       "cpuLabel": "CPU in use",
       "memoryLabel": "Memory in use",
       "cores_one": "{{count}} core",
@@ -3194,8 +3321,15 @@
       "batteryPowerDischarging": "Battery discharging {{watts}}",
       "batteryPowerIdle": "Battery {{watts}}",
       "old": "Update Tutti on {{name}} to see its load here.",
-      "note": "Only these totals are read: CPU, memory, disk, network, power and battery, and only while you look. They travel only between {{name}} and your own devices, end-to-end encrypted; nothing is kept, and Tutti’s servers never receive them."
-    }
+      "note": "Only these totals are read: CPU, memory, disk, network, power and battery, and only while you look. They travel only between {{name}} and your own devices, end-to-end encrypted; nothing is kept, and Tutti’s servers never receive them.",
+      "runningTasks": "Running sessions: {{n}}",
+      "responseTime": "Host response: {{ms}} ms",
+      "memoryWarning": "Available memory is low. Wait before starting more work.",
+      "diskWarning": "Less than 512 MB of disk space remains. Free some space before starting more work.",
+      "cpuWarning": "CPU use is staying high. Let running tasks finish first."
+    },
+    "advancedConnection": "Advanced connections…",
+    "desktopNote": "Use My computers to manage your account computers. For this computer, manage <settingsLink>incoming access</settingsLink> or <devices>mobile device permissions</devices>."
   },
   "remote": {
     "keywords": "remote access phone iphone ipad android tablet device devices pair pairing qr code scan connect",
@@ -3920,11 +4054,6 @@
     "listSeparator": ", ",
     "manageAgents": "Manage in Agents",
     "versionOut": "{{version}} is out",
-    "manualUpdate": "{{version}} · Update manually",
-    "manualHint": "No automatic update command was found for {{name}}. Update it on this computer using the original installation method, then check the path and version below.",
-    "manualCount": " · {{count}} manual",
-    "cannotVerify": "The command finished, but version {{target}} could not be verified. Check the program path and re-detect.",
-    "stillOutdated": "The update command finished, but {{path}} still reports {{version}}. Check the selected program and its update channel for {{target}}.",
     "autoUpdate": {
       "name": "Automatic updates",
       "on": "Installs the version the ACP Registry lists in the background. Running sessions keep going, and the next start uses it.",
@@ -3979,7 +4108,12 @@
       "title": "Uninstall {{name}}?",
       "body": "{{productName}} deletes its installed package for {{name}} and removes the agents you added here. Any turn still running stops; their sessions stay and can still be read. Your own program, its sign-in and configuration folders are not touched.",
       "program": "Also uninstall the program with this command"
-    }
+    },
+    "manualUpdate": "{{version}} · Update manually",
+    "manualHint": "No automatic update command was found for {{name}}. Update it on this computer using the original installation method, then check the path and version below.",
+    "manualCount": " · {{count}} manual",
+    "cannotVerify": "The command finished, but version {{target}} could not be verified. Check the program path and re-detect.",
+    "stillOutdated": "The update command finished, but {{path}} still reports {{version}}. Check the selected program and its update channel for {{target}}."
   },
   "memory": {
     "keywords": "memory remember forget notes facts preferences global project",
@@ -4094,7 +4228,7 @@
   },
   "devices": {
     "groups": {
-      "allowed": "Always allowed"
+      "allowed": "Always-allowed simulators & devices"
     },
     "allowed": {
       "name": "Always-allowed devices",
@@ -4130,8 +4264,10 @@
       "cloud": "Tutti’s account, relay, push, sharing to Tutti and problem reports go on or off with it.",
       "computer": "Agents will be able to read and operate the apps on this computer.",
       "passwords": "Agents will be able to type passwords and codes into terminals, pages and devices.",
+      "strictPermissions": "Changes whether Kettu asks for confirmation before non-dangerous actions or lets them proceed directly.",
       "agentOff": "A turned-off agent stops its running turns and starts no more sessions.",
       "startMode": "New sessions of this agent will start in this mode without asking.",
+      "piPermissionModes": "Changes whether Kettu injects its permission modes and tool gate into Pi’s interactive sessions.",
       "kettuMcp": "Without it, this agent loses Tutti’s tools and the guide that comes with them.",
       "remote": "Paired devices will be able to connect to this computer and use its sessions.",
       "direct": "Devices on the same network, a VPN or a forwarded port will reach this computer directly.",
@@ -4157,24 +4293,172 @@
   "sshServers": {
     "groups": {
       "general": "Managed SSH",
-      "servers": "Servers"
+      "servers": "Servers",
+      "other": "Other",
+      "none": "None",
+      "newGroup": "New group…"
     },
     "enabled": {
-      "name": "Enable managed SSH tools for agents",
-      "description": "Exposes SSH tools only when enabled and at least one server is configured. Turning this off disconnects all active sessions immediately.",
+      "name": "Let agents use SSH servers",
+      "description": "Agents ask before they connect, and every command goes in the audit log.",
       "keywords": "ssh server remote bastion sftp key"
     },
     "servers": {
-      "name": "Managed SSH servers",
-      "description": "Servers managed on this host with pinned fingerprints and isolated credentials.",
-      "keywords": "ssh host inventory server production bastion"
+      "name": "Servers",
+      "description": "Reached the way ssh does, with your keys and config.",
+      "keywords": "ssh host inventory server production bastion config"
+    },
+    "devtools": {
+      "serversName": "Servers",
+      "serversDesc": "Reached the way <code>ssh</code> does, with your keys and config",
+      "readyCount": "{{count}} ready",
+      "serverCount_one": "{{count}} server",
+      "serverCount_other": "{{count}} servers",
+      "credentialsName": "Credentials",
+      "credentialsDesc": "Passwords and keys for servers your SSH setup cannot sign in to",
+      "auditName": "Audit log",
+      "auditDesc": "What agents ran on each server",
+      "auditToday": "{{count}} today"
+    },
+    "page": {
+      "emptySub": "No servers yet",
+      "emptyTitle": "No servers yet",
+      "emptyHint": "Add them from your SSH config, or enter one by hand.",
+      "totalOnly_one": "{{count}} server",
+      "totalOnly_other": "{{count}} servers",
+      "allReady_one": "{{count}} server · all ready",
+      "allReady_other": "{{count}} servers · all ready",
+      "readyPart": "{{count}} ready",
+      "needYouPart": "{{count}} need you",
+      "unreachablePart": "{{count}} unreachable",
+      "configHint": "Servers from your SSH config sign in the way <code>ssh</code> does in Terminal: same keys, agent, jump hosts and known hosts. Kettu never copies a key."
+    },
+    "checking": {
+      "title_one": "Checking {{count}} server",
+      "title_other": "Checking {{count}} servers",
+      "sub": "{{ready}} ready so far · each one signs in with your SSH setup"
+    },
+    "summary": {
+      "title_one": "{{count}} server needs you",
+      "title_other": "{{count}} servers need you",
+      "newKey_one": "{{count}} new host key",
+      "newKey_other": "{{count}} new host keys",
+      "signin": "{{count}} sign-in failed",
+      "changed": "{{count}} host key changed",
+      "sep": ", ",
+      "join": "{{list}}.",
+      "showOnlyThese": "Show only these",
+      "showAll": "Show all"
+    },
+    "status": {
+      "ready": "Ready",
+      "checking": "Checking",
+      "signinFailed": "Sign-in failed",
+      "newHostKey": "New host key",
+      "hostKeyChanged": "Host key changed",
+      "unreachable": "Unreachable",
+      "gitOnly": "Git only",
+      "unchecked": "Not checked"
+    },
+    "badges": {
+      "production": "Production"
+    },
+    "row": {
+      "via": "via {{jump}}"
+    },
+    "fix": {
+      "newKeyDesc": "First connection to {{alias}}: its host key is not in <code>known_hosts</code> yet. Check that it matches the server.",
+      "trust": "Trust",
+      "notNow": "Not now",
+      "signInWith": "Sign in with…",
+      "checkAgain": "Check again",
+      "signinNeedsPassword": "{{alias}} did not accept the keys from your SSH setup and asks for a password.",
+      "signinTooManyFailures": "{{alias}} closed the connection after too many key attempts from your SSH setup.",
+      "signinConfigFailed": "{{alias}} did not accept the sign-in from your SSH setup.",
+      "signinNoCredential": "{{alias}} has no saved credential to sign in with yet.",
+      "signinCredentialFailed": "{{alias}} rejected the saved credential.",
+      "changedTitle": "Host key changed, connection stopped",
+      "changedBody": "Expected <code1>{{expected}}</code1>, got <code2>{{received}}</code2>. Normal after a reinstall; if the server was not reinstalled, do not trust it.",
+      "trustNewKey": "Trust new key",
+      "copyBoth": "Copy both"
+    },
+    "signIn": {
+      "menuTitle": "Sign in to {{alias}} with",
+      "sshConfig": "SSH config",
+      "failedJustNow": "Failed just now",
+      "chooseCredential": "Choose a credential",
+      "newPassword": "New password…",
+      "newKey": "New key…",
+      "shortPassword": "Password",
+      "shortKey": "Key",
+      "shortAgent": "SSH agent"
+    },
+    "quickCred": {
+      "passwordTitle": "Sign in to {{alias}} with a password",
+      "keyTitle": "Sign in to {{alias}} with a key",
+      "subtitleConfig": "{{address}} · from your SSH config",
+      "name": "Name",
+      "user": "User",
+      "password": "Password",
+      "saveAndCheck": "Save and check",
+      "keepMacKeychain": "Kept in the macOS Keychain on this Mac. Agents never see it.",
+      "keepKeychain": "Kept in this computer’s keychain. Agents never see it.",
+      "keepFile": "Kept in a private 0600 file in Kettu’s data folder. Agents never see it."
+    },
+    "edit": {
+      "title": "Edit {{alias}}",
+      "checkedAgo": "checked {{ago}}",
+      "signInWith": "Sign in with",
+      "signInConfigHint": "Your SSH config picks the key, agent and jump host, as in Terminal.",
+      "signInOverrideHint": "Kettu signs in with this saved credential instead of your SSH config.",
+      "signInCredentialHint": "Kettu signs in with this saved credential.",
+      "signInUnboundHint": "Choose a saved credential, or add a new password or key.",
+      "address": "Address",
+      "inFile": "in {{path}}",
+      "openConfig": "Open config",
+      "addressConfigHint": "Comes from your SSH config; change it there.",
+      "groupPlaceholder": "e.g. Cloud",
+      "note": "Note",
+      "production": "Production",
+      "productionHint": "Agents ask before every command, even read-only ones.",
+      "hostKey": "Host key",
+      "hostKeyUnchecked": "Not checked yet.",
+      "trustedInKnownHosts": "Trusted in {{path}}.",
+      "trustedInKettuKnownHosts": "Trusted in Kettu’s known hosts.",
+      "trustedInKettu": "Pinned in Kettu."
+    },
+    "add": {
+      "title": "Add servers",
+      "descConfig": "Kettu signs in to these the way <code>ssh</code> does in Terminal. Nothing to set up.",
+      "descManual": "Enter a server by hand. Kettu checks it after it is added.",
+      "descCsv": "Paste one server per line. Kettu checks each one after it is added.",
+      "tabs": {
+        "sshConfig": "SSH config",
+        "manual": "Enter manually",
+        "csv": "Paste a list"
+      },
+      "selectedOf": "{{selected}} of {{total}} selected",
+      "tagAdded": "Added",
+      "markProduction": "Mark as production",
+      "footNote": "Each server is checked after it is added.",
+      "submitCount_one": "Add {{count}} server",
+      "submitCount_other": "Add {{count}} servers",
+      "submitOne": "Add server",
+      "submitNone": "Add servers"
+    },
+    "time": {
+      "justNow": "just now",
+      "minutesAgo": "{{count}} min ago",
+      "hoursAgo": "{{count}} hr ago",
+      "daysAgo_one": "{{count}} day ago",
+      "daysAgo_other": "{{count}} days ago"
     },
     "credentials": {
-      "name": "Shared SSH credentials",
-      "description": "Manage private keys, passwords, and SSH agent credentials including 1Password.",
+      "name": "Credentials",
+      "description": "Passwords and keys for servers your SSH setup cannot sign in to.",
       "keywords": "ssh key pem password keychain credential 1password agent ssh-agent",
-      "title": "Shared SSH credentials",
-      "subtitle": "Managed secrets are encrypted in the OS keychain (or a 0600 local file on headless daemons). SSH agents such as 1Password keep private keys in their own vault and sign on demand.",
+      "title": "Credentials",
+      "subtitle": "Passwords and keys for servers your SSH setup cannot sign in to. Kept in the OS keychain (or a 0600 local file on headless daemons).",
       "add": "Add credential",
       "addTitle": "Add SSH credential",
       "editTitle": "Rotate or edit credential",
@@ -4183,7 +4467,7 @@
       "types": {
         "managed_key": "Private key",
         "managed_password": "Password",
-        "key_file": "Local key",
+        "key_file": "Key file",
         "ssh_agent": "SSH agent"
       },
       "agentProviderLabel": "Agent source",
@@ -4228,10 +4512,10 @@
       "toastDeleted": "Deleted credential “{{name}}”."
     },
     "audit": {
-      "name": "SSH audit log",
-      "description": "Host-local record of SSH access grants, commands, file reads, and security alerts.",
+      "name": "Audit log",
+      "description": "What agents ran on each server.",
       "keywords": "ssh audit log history security",
-      "title": "SSH audit log",
+      "title": "Audit log",
       "subtitle": "Stored locally on this host for 30 days. Never included in problem reports or diagnostics bundles.",
       "refresh": "Refresh",
       "export": "Export JSONL",
@@ -4254,6 +4538,8 @@
     },
     "actions": {
       "addServers": "Add servers",
+      "check": "Check",
+      "checkAll": "Check all",
       "credentials": "Credentials",
       "manageCredentials": "Manage credentials",
       "auditLog": "Audit log",
@@ -4261,7 +4547,9 @@
       "verifyUnverified_other": "Verify {{count}} unverified",
       "test": "Test & verify fingerprint",
       "edit": "Edit",
+      "remove": "Remove",
       "delete": "Delete",
+      "copy": "Copy",
       "cancel": "Cancel",
       "close": "Close",
       "save": "Save",
@@ -4271,10 +4559,11 @@
     },
     "loading": "Loading managed SSH servers…",
     "empty": {
-      "title": "No managed SSH servers on this host",
-      "description": "Import servers from ~/.ssh/config, paste a CSV batch, or add one manually. Agents cannot connect until you verify host fingerprints and grant a session lease."
+      "title": "No servers yet",
+      "description": "Add them from your SSH config, or enter one by hand."
     },
     "filter": {
+      "searchShort": "Search servers",
       "searchPlaceholder": "Search alias, host, user, group, or note…",
       "allGroups": "All groups",
       "noMatches": "No servers match the current filters.",
@@ -4324,7 +4613,7 @@
       "credential": "Credential",
       "unboundCredential": "None (bind later)",
       "note": "Purpose note",
-      "notePlaceholder": "e.g. Nginx reverse proxy"
+      "notePlaceholder": "e.g. nginx + node, deploys from CI"
     },
     "aliasError": {
       "empty": "Enter a server alias. Start with an ASCII letter or digit and use only letters, digits, \".\", \"_\", or \"-\" (max {{max}} characters).",
@@ -4346,12 +4635,12 @@
       },
       "discovering": "Reading ~/.ssh/config…",
       "discoverFailed": "Could not read ~/.ssh/config",
-      "discoverEmpty": "No hosts found in ~/.ssh/config. Switch to Manual or Batch CSV to add servers.",
+      "discoverEmpty": "No hosts found in ~/.ssh/config. Switch to Enter manually or Paste a list to add servers.",
       "alreadyAdded": "Already added",
       "csvHelp": "One server per line: alias, user@host:port, group, tier (standard|production) — or just user@host:port",
       "csvBindCredential": "Bind shared credential to imported rows",
-      "csvReady_one": "{{count}} server ready to import",
-      "csvReady_other": "{{count}} servers ready to import",
+      "csvReady_one": "{{count}} server ready to add",
+      "csvReady_other": "{{count}} servers ready to add",
       "autoProbe": "Test connection & verify host keys right after import"
     },
     "fingerprint": {
@@ -4376,17 +4665,25 @@
       "trustSelected_other": "Trust {{count}} fingerprints"
     },
     "leases": {
+      "groupTitle": "Agent access",
       "title": "Active session leases",
       "empty": "No active SSH session leases on this host.",
       "levelRead": "Read-only",
       "levelExec": "Read + Exec",
+      "readOnly": "Read-only",
+      "runCommands": "Run commands",
       "expiresIn": "Expires in {{remaining}}",
       "untilSessionEnds": "this session",
+      "thisSession": "this session",
+      "leftHoursMins": "{{hours}}h {{minutes}}m left",
+      "leftHours": "{{hours}} hr left",
+      "leftMins": "{{minutes}} min left",
+      "leftSecs": "{{seconds}}s left",
       "revoke": "Revoke",
       "revokeAll": "Revoke all"
     },
     "forwards": {
-      "title": "Active port forwards",
+      "title": "Port forwards",
       "open": "Preview",
       "copyUrl": "Copy URL",
       "stop": "Disconnect",
@@ -4407,14 +4704,11 @@
       "allLeasesRevoked": "All SSH leases revoked and connections closed.",
       "forwardStopped": "SSH port forward disconnected.",
       "allForwardsStopped": "All SSH port forwards disconnected.",
-      "forwardCopied": "Copied {{url}}"
+      "forwardCopied": "Copied {{url}}",
+      "copiedBoth": "Copied both fingerprints."
     }
   },
   "providers": {
-    "selectedCount": "{{count}} / {{total}} selected",
-    "selectAll": "Select all",
-    "selectNone": "Deselect all",
-    "invert": "Invert",
     "keywords": "model provider api key proxy custom endpoint deepseek kimi openrouter anthropic openai local magpie cliproxy ollama",
     "protocols": {
       "anthropic": "Anthropic",
@@ -4435,6 +4729,20 @@
       "group": "On this computer",
       "group_web": "On {{host}}",
       "addProvider": "Add provider",
+      "addShort": "Add",
+      "colProvider": "Provider",
+      "colStatus": "Status",
+      "colModels": "Models",
+      "colBalance": "Balance",
+      "localInline": "Local",
+      "statusConnected": "Connected",
+      "statusAuthError": "Invalid key",
+      "statusLocalDown": "Not running",
+      "statusUnreachable": "Unreachable",
+      "statusError": "Error",
+      "statusUntested": "Not tested",
+      "actionRetry": "Retry",
+      "actionChangeKey": "Change key",
       "empty": "No model providers yet. Agents currently use their own sign-ins.",
       "quickCustom": "Custom",
       "customTag": "Custom",
@@ -4445,6 +4753,113 @@
       "localStopped": "Not running",
       "noBalance": "—"
     },
+    "catalog": {
+      "searchPlaceholder": "Search {{count}} providers or model names (e.g. deepseek, claude, gemini)…",
+      "groupPartners": "Partners",
+      "groupPartnersHint": "Sponsored · unified multi-model API",
+      "becomePartner": "Become a partner",
+      "groupCommon": "Common",
+      "groupCodingPlans": "Coding plans",
+      "groupCodingPlansHint": "Flat-rate plans · no balance API",
+      "groupMore": "More",
+      "groupCount": "{{count}}",
+      "groupLocal": "Run locally",
+      "groupLocalHint": "Runs on this computer · API key optional",
+      "added": "Added",
+      "emptyCommonHint": "Pick a provider to add, or enter a custom address:",
+      "viewAll": "All {{count}} providers",
+      "allCount": "All {{count}} providers",
+      "customAddress": "Custom address or local proxy",
+      "customAddressHint": "Self-hosted API, company gateway, or local proxy",
+      "footerLead": "Not listed?",
+      "enterCustomAddress": "Enter a custom address",
+      "importFromLink": "Import from link",
+      "footerTail": "(self-hosted API, company gateway, or local proxy)",
+      "searchNameMatches": "Matching providers",
+      "searchModelMatches": "Providers offering “{{query}}”",
+      "searchModelCountHint": "Model count",
+      "modelCountBadge": "{{count}} models",
+      "searchFootnote": "Counts come from each provider’s catalog; exact availability depends on your account.",
+      "noResults": "No matching providers or models. Enter a custom address below."
+    },
+    "errors": {
+      "authInvalidTitle": "API key invalid",
+      "authInvalidDetail": "Returned 401 Unauthorized. Check that the full key was pasted and has not been revoked in {{console}}.",
+      "authForbiddenTitle": "No permission",
+      "authForbiddenDetail": "Returned 403 Forbidden. The key may be limited to specific models, or API access may not be enabled in {{console}}.",
+      "insufficientBalanceTitle": "Insufficient balance",
+      "insufficientBalanceDetail": "The key is valid, but your balance is empty so requests are rejected. You can still add this provider now and top up before using it.",
+      "rateLimitedTitle": "Rate limited",
+      "rateLimitedDetail": "The key is valid, but requests are currently rate-limited. Wait a moment and retry, or check your account tier.",
+      "invalidAddressTitle": "Address invalid",
+      "invalidAddressDetail": "Reached the server, but protocol paths returned HTTP {{status}}. Check whether the address is missing /v1 or includes an extra path.",
+      "timeoutTitle": "Connection timed out",
+      "timeoutDetail": "No response within 10 seconds. Check your network or proxy settings; company gateways may require a VPN.",
+      "notRunningTitle": "{{name}} is not running",
+      "notRunningDetail": "Connection refused on localhost. Start {{name}} first; Kettu will reconnect automatically once it is up.",
+      "genericTitle": "Connection failed",
+      "genericDetail": "The server returned HTTP {{status}}.",
+      "actionRetry": "Test again",
+      "actionOpenConsole": "Open console",
+      "actionTopUp": "Top up",
+      "actionEditAddress": "Edit address",
+      "actionProxySettings": "Proxy settings"
+    },
+    "test": {
+      "sectionTitle": "Connection test",
+      "testBtn": "Test",
+      "testingBtn": "Testing…",
+      "statusConnected": "Connected",
+      "statusFailed": "Failed",
+      "summaryIdle": "Paste an API key to test automatically, or click Test",
+      "summaryIdleLocal": "Click Test to check the local endpoint",
+      "summaryTesting": "Testing {{count}} protocol endpoints…",
+      "summaryAllConnected": "All {{count}} protocols connected",
+      "summaryConnected": "{{count}} direct",
+      "summaryDetected": "{{count}} direct detected",
+      "summaryModels": "{{count}} models found",
+      "summaryBalance": "Balance {{amount}}",
+      "summaryFailed": "Connection failed",
+      "okShort": "Connected",
+      "skipped": "Skipped",
+      "timeoutShort": "Timed out",
+      "notRunningShort": "Not running",
+      "failedShort": "Failed",
+      "untested": "Not tested",
+      "notOfferedConverted": "Not offered · converted when used",
+      "viaProtocol": "via {{protocol}}",
+      "convertedTooltipError": "Native {{endpoint}} failed ({{reason}}); converted via {{upstream}}",
+      "convertedTooltipUnsupportedStatus": "Native {{endpoint}} not offered (HTTP {{status}}); converted via {{upstream}}",
+      "convertedTooltipNoEndpoint": "No native endpoint; converted via {{upstream}} when used"
+    },
+    "models": {
+      "inMenuCount": "{{selected}} of {{total}} in menu",
+      "filterPlaceholder": "Filter {{count}} models…",
+      "tabAll": "All",
+      "tabSelected": "Selected",
+      "tabNew": "New",
+      "matchCount": "{{count}} matched",
+      "selectAllFiltered": "Select all {{count}}",
+      "clearAllFiltered": "Clear all {{count}}",
+      "selectAll": "Select all models",
+      "deselectAll": "Deselect all models",
+      "invertSelection": "Invert model selection",
+      "selectAllShort": "Select all",
+      "deselectAllShort": "Deselect all",
+      "invertShort": "Invert",
+      "toggleFamilyHint": "Click to toggle all models in {{family}}",
+      "olderFamilies": "{{families}} older families · {{models}} models",
+      "olderFamiliesShort": "{{families}} more families · {{models}} models",
+      "moreVendors": "{{vendors}} more vendors · {{models}} models",
+      "noMatches": "No models match this filter.",
+      "legendSelectedChip": "Selected",
+      "legendInMenu": "Shown in model menu",
+      "legendNew": "New on sync",
+      "legendUnknownContext": "Context length unknown",
+      "tipClickAdd": "Click to add to model menu",
+      "tipClickRemove": "Click to remove from model menu",
+      "tipRightClickEdit": "Right-click to edit or delete"
+    },
     "empty": {
       "title": "No model providers yet",
       "description": "Agents currently use their own sign-ins. Pick a preset below, or add a custom API or local proxy (such as Magpie, CLIProxy, or Ollama).",
@@ -4452,6 +4867,11 @@
     },
     "discovered": {
       "group": "Found in config files",
+      "stripLead": "Found in {{agents}} config:",
+      "stripCount": "{{names}} ({{count}}).",
+      "stripTail": "Kettu leaves those files untouched.",
+      "agentStrip": "Found {{count}} provider(s) in config files ({{names}}).",
+      "importButton": "Import…",
       "description": "Providers written into agent config files by you or another tool. Tutti leaves those files untouched; once imported, Tutti manages them alongside your other providers in the model menu.",
       "keywords": "import config settings.json config.toml env model_providers",
       "fieldInFile": "{{field}} in {{path}}",
@@ -4482,6 +4902,9 @@
       "sourceLocal": "Local proxy",
       "testConnection": "Test connection",
       "testing": "Testing…",
+      "testedJustNow": "Tested just now",
+      "testedAgo": "Tested {{ago}}",
+      "moreActions": "More actions",
       "stateConnected": "Connected · tested {{ago}} · {{ms}} ms",
       "stateConnectedNoTime": "Connected · {{ms}} ms",
       "stateConnectedSimple": "Connected",
@@ -4492,6 +4915,8 @@
       "connection": {
         "group": "Connection",
         "apiKey": "API key",
+        "route": "Route",
+        "routeCustom": "Custom",
         "apiKeyDesc": "Encrypted in this computer’s keychain and injected directly when a session uses this provider.",
         "apiKeyDescLocal": "Optional for local proxies. Fill it in if your local proxy (such as Magpie or CLIProxy) requires a token.",
         "keySet": "Set · ends in {{last4}}",
@@ -4513,13 +4938,19 @@
         "notRead": "Not read yet",
         "recharge": "Recharge balance",
         "bonus": "Bonus balance",
-        "total": "Available balance"
+        "total": "Available balance",
+        "unlimited": "Unlimited",
+        "notConfigured": "Balance query not configured",
+        "configure": "Configure",
+        "noBalanceApi": "{{name}} does not provide a balance API.",
+        "openDashboard": "Open {{name}}"
       },
       "models": {
         "group": "Models",
         "description": "Only enabled models appear in the model menu.",
         "sync": "Sync models",
         "add": "Add model",
+        "addId": "Add model ID",
         "empty": "No models yet. Sync from /v1/models or add one manually.",
         "contextKnown": "Context {{size}}",
         "contextUnknown": "Context length unknown",
@@ -4542,6 +4973,7 @@
         "label": "Remove this provider",
         "description": "Agents connected to it stop using it immediately; conversations and usage history stay.",
         "button": "Remove",
+        "namedButton": "Remove {{name}}",
         "confirmTitle": "Remove “{{name}}”?",
         "confirmAction": "Remove"
       }
@@ -4559,6 +4991,55 @@
       "apply": "Apply"
     },
     "add": {
+      "title": "Add provider",
+      "catalogDesc": "Official providers, coding plans, cloud platforms, and local servers.",
+      "changeProvider": "Change",
+      "paste": "Paste",
+      "keyPlaceholderNamed": "Paste {{name}} API key",
+      "createAtConsole": "Create a key in {{console}}",
+      "keychainNote": "Stored encrypted in this computer’s keychain",
+      "localKeyOptionalHint": "Optional — fill in only if your local proxy or server requires a token",
+      "routeLabel": "Route",
+      "addressLabel": "Address",
+      "addressPlaceholder": "http://127.0.0.1:8317 or https://api.example.com/v1",
+      "addressAutoDetectHint": "Enter one base address. Testing probes Anthropic, OpenAI Chat, and OpenAI Responses automatically.",
+      "localPresetAddressHint": "Changing the host or port updates the protocol endpoints below; adjust individual protocols in Advanced.",
+      "customNamePlaceholder": "Magpie / Company gateway",
+      "advancedToggle": "Advanced",
+      "advancedHintPreset": "Override endpoints, auth mode, headers, or balance query",
+      "advancedHintCustom": "Override per-protocol addresses, auth mode, headers, or balance query",
+      "balanceLabel": "Balance query",
+      "balanceReaderNone": "Off",
+      "balanceReaderAuto": "Auto-detect (Sub2API / New-API)",
+      "balanceReaderPreset": "Preset default",
+      "balanceReaderCustom": "Custom JSON",
+      "balanceCurrencyAuto": "Auto",
+      "balanceUrlLabel": "Balance URL",
+      "balanceUrlPlaceholder": "https://api.example.com/v1/usage",
+      "balanceUrlAutoHint": "Leave blank to derive from the provider address",
+      "balancePathLabel": "Balance field path",
+      "balancePathPlaceholder": "data.balance",
+      "balanceScaleLabel": "Divisor (optional)",
+      "optionalEndpointPlaceholder": "Optional — leave blank to auto-detect",
+      "nextFromAgent": "Adding enables {{provider}} in {{agent}} right away.",
+      "nextFromSettings": "After adding, turn it on inside any agent’s settings page to show its models in the menu.",
+      "submitNamed": "Add {{name}}",
+      "importLink": {
+        "placeholder": "Paste a kettu://provider/import?... link",
+        "action": "Import",
+        "bannerTitle": "Prefilled from an external link",
+        "bannerDesc": "Verify the target host below before clicking Test or Add.",
+        "bannerDescNoHost": "Verify the endpoint address below before clicking Test or Add.",
+        "bannerTargetHost": "Target host",
+        "bannerKeyPrefilled": "API key prefilled (masked)",
+        "bannerDuplicateHint": "A similar provider already exists. Saving creates a separate entry without overwriting it.",
+        "bannerUnknownPresetFallback": "Preset “{{preset}}” is not in this catalog; using the custom address from the link instead.",
+        "errorInvalid": "This import link is invalid. Check that the full link was copied.",
+        "errorEndpoint": "The link contains an invalid endpoint URL (only http and https without credentials are allowed).",
+        "errorMissingTarget": "The import link is missing a preset ID or endpoint address.",
+        "errorTooLong": "The import link is too long to parse.",
+        "errorUnknownPreset": "Preset “{{preset}}” was not found. Update Kettu or add it with a custom address."
+      },
       "stepOf": "Step {{step}} of {{total}}",
       "pickTitle": "Add provider",
       "pickDesc": "Pick a preset with endpoints and recommended models ready, or choose Custom to enter your own.",
@@ -4572,7 +5053,7 @@
       "canCheckBalance": "Balance supported",
       "billedByPlan": "Included in plan",
       "customTitle": "Custom",
-      "customDesc": "Local proxy, self-hosted service or company gateway",
+      "customDesc": "Local proxy (Magpie / CLIProxy / Ollama), self-hosted service or company gateway",
       "presetTitle": "Add {{name}}",
       "presetDesc": "API keys stay encrypted in this computer’s keychain and are passed directly to compatible agents when selected.",
       "apiKeyLabel": "API key",
@@ -4584,9 +5065,8 @@
       "customStepTitle": "Add custom provider",
       "customStepDesc": "Enter your gateway URL. Tutti adapts requests for supported agents.",
       "nameLabel": "Name",
-      "namePlaceholder": "Magpie / Company proxy",
+      "namePlaceholder": "Magpie / Company gateway",
       "endpointsLabel": "Service URL",
-      "invalidUrl": "Enter a valid HTTP or HTTPS URL. Use one address per API.",
       "protocolLabel": "Protocol",
       "endpointPlaceholder": "https://api.example.com/v1",
       "removeEndpoint": "Remove",
@@ -4625,7 +5105,8 @@
       "nextStepHint": "After adding, enable {{name}} on an agent’s page: Settings › Agents › an agent › Model providers.",
       "back": "Back",
       "next": "Next",
-      "finish": "Done"
+      "finish": "Done",
+      "invalidUrl": "Enter a valid HTTP or HTTPS URL. Use one address per API."
     },
     "dialogs": {
       "updateKeyTitle": "API key for {{name}}",
@@ -4633,7 +5114,9 @@
       "clearKey": "Clear key",
       "save": "Save",
       "editEndpointsTitle": "Edit connection for {{name}}",
-      "editEndpointsDesc": "Update service URLs, authentication and extra request headers.",
+      "editEndpointsDesc": "Update per-protocol base URLs, authentication, extra headers and balance query.",
+      "baseAddressLabel": "Base address",
+      "baseAddressHint": "Changing the host or port updates all protocol endpoints below.",
       "modelMetaAddTitle": "Add model",
       "modelMetaEditTitle": "Edit {{id}}",
       "modelMetaDesc": "Set context length and optional pricing per million tokens for usage estimates.",
@@ -4642,6 +5125,9 @@
       "contextLengthLabel": "Context length",
       "contextCustomPlaceholder": "e.g. 128000",
       "reasoningLabel": "Reasoning model",
+      "reasoningLevelsLabel": "Reasoning effort levels",
+      "reasoningLevelsHint": "Leave empty to use the harness defaults",
+      "deleteModel": "Delete model",
       "inputPriceLabel": "Input price / 1M tokens",
       "outputPriceLabel": "Output price / 1M tokens",
       "pricePlaceholder": "Optional",
@@ -4659,7 +5145,11 @@
       "providerAdded": "Provider added.",
       "providerRemoved": "Provider removed.",
       "modelsSynced": "Model list updated."
-    }
+    },
+    "selectedCount": "{{count}} / {{total}} selected",
+    "selectAll": "Select all",
+    "selectNone": "Deselect all",
+    "invert": "Invert"
   },
   "sync": {
     "keywords": "cloud sync e2ee encryption recovery key master gate approval conflict snapshot rollback settings themes skills mcp workflows commands roles plugins bot routines ssh providers vault",
@@ -4876,7 +5366,7 @@
         "description": "These {{count}} item(s) run external commands, native binaries or automated workflows on this computer. Tutti never activates them automatically—check the ones you trust.",
         "empty": "No executable configs are waiting for local approval.",
         "kindMcp": "Local MCP command",
-        "kindPlugin": "Tier 3 native plugin",
+        "kindPlugin": "Plugin",
         "kindWorkflow": "New / updated workflow",
         "source": "From {{device}}",
         "sourceWithAge": "From {{device}} · {{age}}",
@@ -5083,5 +5573,39 @@
       "name": "Screen Recording",
       "description": "Computer use: see app windows."
     }
+  },
+  "permissions": {
+    "groups": {
+      "agents": "Agents"
+    }
+  },
+  "storage": {
+    "groups": {
+      "sessions": "Sessions",
+      "space": "Storage space"
+    }
+  },
+  "bots": {
+    "groups": {
+      "work": "Work sessions"
+    }
+  },
+  "accountScope": {
+    "memorySummary": "The memory switch follows your account. Choose a computer for its projects. Only global entries can sync across computers.",
+    "copy": "Copy configuration from {{name}}",
+    "copied": "Configuration copied. Set credentials on this computer separately.",
+    "copyFailed": "Could not copy. Check the connection and configuration.",
+    "providers": "Manage providers across your computers. Keys and local addresses stay on the computer where you configured them.",
+    "ssh-servers": "Manage SSH servers across your computers. Credentials, host trust and audit records stay on each computer.",
+    "archived": "Browse archives across your computers. Sessions and projects are restored on their original computer.",
+    "artifacts": "Document preferences follow your account. Files and access permissions stay on each computer.",
+    "sharing": "Manage shares by computer. Publishing credentials and revocation stay with the original computer.",
+    "terminal": "Font and clipboard preferences follow your account. Each computer has its own shell.",
+    "usage": "Usage includes all accessible computers by default. Display preferences follow your account. Import or clear logs separately on each computer.",
+    "online": "Online",
+    "empty": "No computers available.",
+    "pending": "Some changes have not synced. Check your connection.",
+    "memory": "Sync global memory across computers",
+    "memoryDetail": "Merge global entries and sync changes and deletions across online computers on this account. Project and bot memories stay local. Turning this off keeps existing copies."
   }
 }

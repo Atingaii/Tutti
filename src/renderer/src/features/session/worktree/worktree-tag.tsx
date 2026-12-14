@@ -39,30 +39,6 @@ export function WorktreeTrayTag({
   )
 }
 
-/** The same on the session's top bar, as a chip beside its pull request. */
-export function WorktreeBarChip({ worktree }: { worktree: SessionWorktree }) {
-  const { t } = useTranslation('session')
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span
-            role="img"
-            aria-label={t('worktree.inWorktree', { branch: worktree.branch })}
-            className="ks-chip ks-worktree-chip app-region-no-drag"
-          />
-        }
-      >
-        <Glyph icon={WORKTREE_ICON} size={13} className="shrink-0" />
-        <span className="ks-chip__text">{worktree.branch}</span>
-      </TooltipTrigger>
-      <TooltipContent>
-        <WorktreeHint worktree={worktree} />
-      </TooltipContent>
-    </Tooltip>
-  )
-}
-
 /** On a sidebar row: the mark alone, the branch and folder on hover. */
 export function WorktreeRowMark({
   worktree,
@@ -128,7 +104,7 @@ export function AgentWorktreeLine({
         <TooltipTrigger render={<span className="min-w-0 truncate" />}>
           {worktree.branch ? (
             <Trans
-              t={t}
+              ns="session"
               i18nKey="worktree.agentWorktree"
               components={{
                 branch: <b className="font-mono text-code font-normal">{worktree.branch}</b>,

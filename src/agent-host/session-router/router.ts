@@ -73,6 +73,8 @@ class Child {
   readonly startedAt: number
   /** Non-null when this child serves a scoped control slot (e.g. per-store `session/list`). */
   readonly scopedControlKey: string | null
+  /** Set when child stderr indicates an empty/poisoned startup model table (e.g. agy offline start). */
+  poisonedModelTable = false
 
   constructor(proc: ChildProcess, startedAt = Date.now(), scopedControlKey: string | null = null) {
     this.proc = proc
@@ -178,15 +180,14 @@ function readLines(
 
   const drain = (text: string): void => {
     if (text === '' || closed) return
-    let scan = buffer.length
     buffer += text
     let start = 0
     for (;;) {
       if (closed) return
-      const nl = buffer.indexOf('\n', scan)
+      const nl = buffer.indexOf('\n', start)
       if (nl === -1) break
       emitLine(buffer.slice(start, nl))
-      start = scan = nl + 1
+      start = nl + 1
     }
     if (start > 0) buffer = buffer.slice(start)
   }
@@ -199,9 +200,19 @@ function readLines(
 
   const finish = (): void => {
     if (closed) return
-    drain(decoder.end())
-    if (closed) return
     closed = true
+    const tail = decoder.end()
+    if (tail) {
+      buffer += tail
+      let start = 0
+      for (;;) {
+        const nl = buffer.indexOf('\n', start)
+        if (nl === -1) break
+        emitLine(buffer.slice(start, nl))
+        start = nl + 1
+      }
+      if (start > 0) buffer = buffer.slice(start)
+    }
     if (buffer.length > 0) {
       const remaining = buffer
       buffer = ''
@@ -518,7 +529,7 @@ export class SessionRouter {
     const parsed = parseJson(line)
     if (!parsed.ok) {
       writeProcessStderr(
-        `session-router: failed to parse host JSON-RPC line (length=${line.length})\n`,
+        `session-router: failed to parse host JSON-RPC line (length=${line.length}): ${parsed.error}\n`,
       )
       return
     }
@@ -714,6 +725,10 @@ export class SessionRouter {
     if (!child || child.ending || child.gone) return
     if (slot.active > 0 || slot.starting !== null) return
     if (child.outgoing.size > 0 || child.pendingHostRequests > 0) return
+    if (child.poisonedModelTable) {
+      this.retireScopedControl(slot)
+      return
+    }
     slot.idleTimer = setTimeout(() => {
       slot.idleTimer = null
       this.retireScopedControl(slot)
@@ -794,6 +809,10 @@ export class SessionRouter {
     if (!control || control.ending || control.gone) return
     if (this.controlActive > 0 || this.controlStarting !== null) return
     if (control.outgoing.size > 0 || control.pendingHostRequests > 0) return
+    if (control.poisonedModelTable) {
+      this.retireControl()
+      return
+    }
     this.controlIdleTimer = setTimeout(() => {
       this.controlIdleTimer = null
       this.retireControl()
@@ -1228,7 +1247,16 @@ export class SessionRouter {
     }
     if (proc.stderr) {
       child.stderrDone = new Promise<void>((resolve) => {
-        readLines(proc.stderr!, (line) => writeProcessStderr(`${line}\n`), resolve)
+        readLines(
+          proc.stderr!,
+          (line) => {
+            if (/FetchAvailableModels\s+failed|failed\s+to\s+get\s+model\s+config/i.test(line)) {
+              child.poisonedModelTable = true
+            }
+            writeProcessStderr(`${line}\n`)
+          },
+          resolve,
+        )
         proc.stderr?.on('error', () => resolve())
       })
     }
@@ -1256,7 +1284,7 @@ export class SessionRouter {
     const parsed = parseJson(line)
     if (!parsed.ok) {
       writeProcessStderr(
-        `session-router: failed to parse child JSON-RPC line (length=${line.length})\n`,
+        `session-router: failed to parse child JSON-RPC line (length=${line.length}): ${parsed.error}\n`,
       )
       return
     }
@@ -1535,12 +1563,11 @@ function killPosixTree(rootPid: number): void {
   }
 }
 
-function parseJson(line: string): { ok: true; value: unknown } | { ok: false } {
+function parseJson(line: string): { ok: true; value: unknown } | { ok: false; error: string } {
   try {
     return { ok: true, value: JSON.parse(line) as unknown }
-  } catch {
-    // Parse errors can include excerpts of confidential messages.
-    return { ok: false }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) }
   }
 }
 

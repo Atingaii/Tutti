@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { ProviderProtocol } from '@shared/providers'
@@ -16,6 +18,9 @@ interface Route {
   fetch: typeof fetch
 }
 
+interface DirectRoute extends Omit<Route, 'from' | 'to'> {
+  model: string
+}
 const limit = 32 * 1024 * 1024
 const token = () => randomBytes(32).toString('hex')
 
@@ -66,11 +71,32 @@ function fail(res: ServerResponse, status: number): void {
 // Each random capability identifies one fixed upstream. No proxy URL, upstream key or
 // forwarded headers ever come from a client request.
 export class ProviderBridge {
+  private readonly directRoutes = new Map<string, DirectRoute>()
   private readonly routes = new Map<string, Route & { signatures: Map<string, string> }>()
   private readonly server = createServer((req, res) => {
     void this.handle(req, res).catch(() => fail(res, 502))
   })
   private listening?: Promise<void>
+
+  // ACP clients only receive a short-lived local capability. Bind both model and destination here.
+  async direct(route: DirectRoute) {
+    this.listening ??= this.listen().catch((error) => {
+      this.listening = undefined
+      throw error
+    })
+    await this.listening
+    const addr = this.server.address()
+    if (!addr || typeof addr === 'string') throw new Error('No local provider endpoint')
+    const apiKey = token()
+    this.directRoutes.set(apiKey, route)
+    return {
+      apiKey,
+      baseUrl: 'http://127.0.0.1:' + addr.port + '/v1',
+      release: () => {
+        this.directRoutes.delete(apiKey)
+      },
+    }
+  }
 
   async route(route: Route): Promise<{ baseUrl: string; apiKey: string }> {
     this.listening ??= this.listen().catch((error) => {
@@ -113,6 +139,13 @@ export class ProviderBridge {
     this.server.unref()
   }
   revoke(providerId?: string, agentId?: string): void {
+    for (const [key, route] of this.directRoutes) {
+      if (
+        (!providerId || route.providerId === providerId) &&
+        (!agentId || route.agentId === agentId)
+      )
+        this.directRoutes.delete(key)
+    }
     for (const [key, route] of this.routes) {
       if (
         (!providerId || route.providerId === providerId) &&
@@ -123,6 +156,7 @@ export class ProviderBridge {
   }
   dispose(): void {
     this.routes.clear()
+    this.directRoutes.clear()
     this.server.close()
     this.server.closeAllConnections()
   }
@@ -135,6 +169,56 @@ export class ProviderBridge {
         ? this.routes.get(google)
         : null
     const addr = this.server.address()
+    const direct = auth?.startsWith('Bearer ') ? this.directRoutes.get(auth.slice(7)) : undefined
+    if (
+      direct &&
+      google === undefined &&
+      req.headers.origin === undefined &&
+      addr &&
+      typeof addr !== 'string' &&
+      req.headers.host === '127.0.0.1:' + addr.port
+    ) {
+      if (req.method !== 'POST' || req.url !== '/v1/chat/completions') return fail(res, 404)
+      const abort = new AbortController()
+      res.once('close', () => abort.abort())
+      const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(15 * 60 * 1000)])
+      const chunks: Buffer[] = []
+      let size = 0
+      for await (const chunk of req as AsyncIterable<Buffer>) {
+        size += chunk.length
+        if (size > limit) return fail(res, 413)
+        chunks.push(chunk)
+      }
+      let input
+      try {
+        input = row(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      } catch {
+        return fail(res, 400)
+      }
+      if (!Array.isArray(input.messages)) return fail(res, 400)
+      if (this.directRoutes.get(auth!.slice(7)) !== direct) return fail(res, 403)
+      input.model = direct.model
+      const response = await direct.fetch(direct.url, {
+        method: 'POST',
+        redirect: 'error',
+        headers: { ...direct.headers, 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+        signal,
+      })
+      if (!response.ok || !response.body) {
+        await response.body?.cancel()
+        return fail(res, response.status >= 400 ? response.status : 502)
+      }
+      res.setHeader(
+        'content-type',
+        response.headers.get('content-type')?.includes('text/event-stream')
+          ? 'text/event-stream'
+          : 'application/json',
+      )
+      res.setHeader('cache-control', 'no-store')
+      await pipeline(Readable.fromWeb(response.body), res, { signal })
+      return
+    }
     if (
       !route ||
       (google !== undefined && (route.from !== 'gemini' || auth !== undefined)) ||

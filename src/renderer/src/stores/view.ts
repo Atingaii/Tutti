@@ -52,7 +52,7 @@ import { readJson, writeRaw } from '@renderer/lib/storage'
 import { resetArtifactsListState, useArtifactsStore } from '@renderer/stores/artifacts'
 import { detachPendingPane, reconcilePendingPanes } from '@renderer/stores/pending-sessions'
 import { useSettingsStore } from '@renderer/stores/settings-store'
-import type { SettingsSection } from '@shared/settings-catalog'
+import { type SettingsPart, type SettingsSection } from '@shared/settings-catalog'
 
 /** Pre-filled New Bot draft opened from "Edit first" on a create_bot proposal card. */
 export interface BotPrefillDraft {
@@ -150,11 +150,11 @@ export type RoutinesSectionView = Extract<PageView, { kind: 'routines' | 'routin
 
 /** The Marketplace directory's tabs. */
 export type MarketplaceTab =
-  'all' | 'plugins' | 'skills' | 'mcp' | 'workflow' | 'installed' | 'published'
+  'all' | 'plugins' | 'skills' | 'mcp' | 'workflow' | 'themes' | 'installed' | 'published'
 
 /** Installed 空间下的二级子页签。 */
 export type MarketplaceInstalledTab =
-  'overview' | 'plugins' | 'mcp' | 'skills' | 'workflows' | 'commands' | 'builtin'
+  'overview' | 'plugins' | 'mcp' | 'skills' | 'workflows' | 'themes' | 'commands' | 'builtin'
 
 // An artifact in the viewer, which Back leaves for what the main area showed before; `history`
 // opens it with its version history.
@@ -321,7 +321,7 @@ const REMEMBERED_PANELS = 200
 /** Which list fills the sidebar body under the top menu. */
 export type SidebarView = 'projects' | 'activity'
 
-export type { SettingsSection }
+export type { SettingsPart, SettingsSection }
 
 /** Where the terminal docks relative to the session main area. */
 export type TerminalPlacement = 'side' | 'bottom'
@@ -1509,28 +1509,6 @@ export function shownLayoutSessions(state: ViewStore): string[] {
   )
 }
 
-export const EMPTY_OPEN_SESSIONS: string[] = []
-
-/** Session IDs currently shown in visible split panes beside `main`. */
-export function openSplitSessionIds(
-  state: Pick<ViewStore, 'main' | 'layout' | 'visiblePanes'>,
-): string[] {
-  if (!sessionsShown(state.main) || state.visiblePanes.length <= 1) return EMPTY_OPEN_SESSIONS
-  const primary = state.main.kind === 'session' ? state.main.sessionId : null
-  const ids: string[] = []
-  for (const pane of allPanes(state.layout)) {
-    if (
-      state.visiblePanes.includes(pane.id) &&
-      pane.view.kind === 'session' &&
-      pane.view.sessionId &&
-      pane.view.sessionId !== primary
-    ) {
-      ids.push(pane.view.sessionId)
-    }
-  }
-  return ids.length === 0 ? EMPTY_OPEN_SESSIONS : ids
-}
-
 /** The Bot whose workbench is currently shown in front, or null when viewing another page. */
 export function shownBotId(state: Pick<ViewStore, 'main' | 'settings'>): string | null {
   if (state.settings.open) return null
@@ -2187,30 +2165,6 @@ export function toggleBotsGroup(hostId: string | null): void {
   })
 }
 
-/** Generates the `collapsedProjects` persistence key for a host's nested Projects subsection. */
-export function projectsGroupKey(hostId: string | null): string {
-  return `projects:${hostId ?? THIS_COMPUTER}`
-}
-
-/** Whether a host's nested Projects subsection is currently expanded (expanded by default). */
-export function isProjectsGroupOpen(
-  collapsedProjects: Readonly<Record<string, true>>,
-  hostId: string | null,
-): boolean {
-  return !collapsedProjects[projectsGroupKey(hostId)]
-}
-
-/** Toggles a host's nested Projects subsection and persists it in `collapsedProjects`. */
-export function toggleProjectsGroup(hostId: string | null): void {
-  const key = projectsGroupKey(hostId)
-  useViewStore.setState((s) => {
-    const collapsedProjects = { ...s.collapsedProjects }
-    if (collapsedProjects[key]) delete collapsedProjects[key]
-    else collapsedProjects[key] = true
-    return { collapsedProjects }
-  })
-}
-
 /** 切换侧边栏某个 Bot 卡片下的多对话子列表展开/收起状态。 */
 export function toggleBotExpanded(botId: string): void {
   useViewStore.setState((s) => {
@@ -2836,13 +2790,21 @@ export function chooseNewSessionHost(hostId: string | null, projectPath: string 
   chooseNewSession({ hostId, noProject: false, projectPath })
 }
 
-/** Without a section, shows the one shown last; with one, switches to it even when already open. */
-export function openSettings(section: SettingsSection | null = null): void {
+/**
+ * Without a section, shows the one shown last; with one, switches to it even when already open. A
+ * part gathered into another section opens there, at its own page when it has one.
+ */
+// Tutti keeps separate sections for hosts and devices. Preserve those destinations.
+function settingsPlace(section: SettingsPart, item: string | null) {
+  return { section, item }
+}
+export function openSettings(section: SettingsPart | null = null): void {
   // A phone shows one screen at a time, so Settings opens at its list of sections there.
   const list = isPhoneWindow()
+  const place = section ? settingsPlace(section, null) : null
   useViewStore.setState((s) => ({
-    settings: section
-      ? { open: true, section, item: null }
+    settings: place
+      ? { open: true, ...place }
       : list
         ? { open: true, section: null, item: null }
         : { ...s.settings, open: true },
@@ -2850,13 +2812,13 @@ export function openSettings(section: SettingsSection | null = null): void {
 }
 
 /** Opens a section at one of its items' own pages, or at the list with null. */
-export function openSettingsItem(section: SettingsSection, item: string | null): void {
-  useViewStore.setState({ settings: { open: true, section, item } })
+export function openSettingsItem(section: SettingsPart, item: string | null): void {
+  useViewStore.setState({ settings: { open: true, ...settingsPlace(section, item) } })
 }
 
 /** Opens a section, or one of its items' pages, at a row, which flashes as a search result does. */
-export function openSettingsRow(section: SettingsSection, item: string | null, row: string): void {
-  useViewStore.setState({ settings: { open: true, section, item, row } })
+export function openSettingsRow(section: SettingsPart, item: string | null, row: string): void {
+  useViewStore.setState({ settings: { open: true, ...settingsPlace(section, item), row } })
 }
 
 /** Opens Agents at one agent's page, or at the list with null. */
@@ -2869,7 +2831,7 @@ export function openHarnessSettings(harness: HarnessId | null): void {
   openSettingsItem('harnesses', harness)
 }
 
-/** 打开 设置 › 模型服务商 列表页或指定服务商详情页。 */
+/** Opens Model providers at its list, or at one provider's page. */
 export function openProviderSettings(providerId: string | null): void {
   openSettingsItem('providers', providerId)
 }

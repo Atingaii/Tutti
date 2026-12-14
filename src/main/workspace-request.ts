@@ -76,6 +76,7 @@ export async function workspaceRequest(
   input: unknown,
   cookies: Cookies,
   cloudEnabled: boolean,
+  version?: string,
 ): Promise<WorkspaceResponse> {
   const { path, method, sessionId, body } = validateWorkspaceRequest(input, cloudEnabled)
   const [cookie] = await cookies.get({ url: TUTTI_ORIGIN, name: COOKIE })
@@ -86,6 +87,15 @@ export async function workspaceRequest(
     signal: AbortSignal.timeout(12000),
     headers: {
       Accept: 'application/json',
+      ...(version && {
+        'X-Tutti-Client':
+          process.platform === 'darwin'
+            ? 'mac'
+            : process.platform === 'win32'
+              ? 'windows'
+              : 'linux',
+        'X-Tutti-Version': version,
+      }),
       Origin: TUTTI_ORIGIN,
       ...(cookie ? { Cookie: COOKIE + '=' + cookie.value } : {}),
       ...(sessionId ? { 'X-Tutti-Session': sessionId } : {}),
@@ -94,7 +104,7 @@ export async function workspaceRequest(
     body: body ? JSON.stringify(body) : undefined,
   })
   const text = await result.text()
-  if (path === '/login' && result.ok) {
+  if ((path === '/login' || path === '/password') && result.ok) {
     const header = result.headers.getSetCookie().find((s) => s.startsWith(COOKIE + '='))
     const value = header?.slice(COOKIE.length + 1).split(';')[0]
     const ttl = Number(header?.match(/;\s*Max-Age=(\d+)/i)?.[1])

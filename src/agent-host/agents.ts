@@ -1,3 +1,4 @@
+import { isCustomAcpHarness } from '@shared/agent-providers'
 // Agent supervision: detection, lazy start, one process per agent, idle stop, crash counting,
 // sign-in state and the AgentStatus every port sees. A harness's detection, installs and updates
 // are shared by its agents: its default agent and those added with folders of their own.
@@ -28,6 +29,7 @@ import type {
   InstallOffer,
   InstalledCli,
   LimitsErrorAction,
+  LimitsReason,
   McpStatus,
   ModelProvider,
   PlanLimit,
@@ -84,6 +86,9 @@ import {
   antigravitySignInMethod,
 } from './vendor-usage/antigravity'
 import { agyVersionSupportsFork, agyVersionSupportsForkAtMessage } from './acp/agy-fork'
+import { cursorModelsConfigOption, parseCursorModelList } from './acp/cursor-config'
+import { fingerprintHermesConfig, readHermesConfigOption } from './acp/hermes-config'
+import { isAgyPoisonedModelError } from './acp/agy-model'
 import {
   GEMINI_UNVERIFIED_OAUTH_INITIALIZE_MS,
   geminiOAuthAuthError,
@@ -119,6 +124,7 @@ import type { AgentProcess, NodeRuntime } from '@shared/host-control'
 import type { Platform } from '@shared/platform'
 import {
   agentColor,
+  piPermissionModesEnabled,
   resolveEffectiveAgentProxy,
   type AddedAgent,
   type EffectiveAgentProxy,
@@ -252,6 +258,7 @@ import {
   installedFolder,
   installMethodOf,
   installPlans,
+  selfUpdatePlan,
   shellShimTarget,
   standaloneEntry,
   uninstallPlan,
@@ -394,6 +401,7 @@ import type {
   RememberedInit,
 } from './storage'
 import { readUvxVersion, uvxFetchArgs, writeUvxVersion } from './uvx-install'
+import { neutralCodexCwd } from './codex/neutral-cwd'
 import { compareVersions, normalizeVersion, versionAtLeast } from './versions'
 
 /** The process a process driver speaks over. */
@@ -417,11 +425,11 @@ export interface AgentLauncher {
  */
 export function processLauncher(platform: Platform, timings?: StopTimings): AgentLauncher {
   return {
-    launch: (_def, spec, env, output) =>
+    launch: (def, spec, env, output) =>
       spawnAgent(spec, {
         platform,
         env,
-        cwd: os.homedir(),
+        cwd: def.protocol === 'codex-app-server' ? neutralCodexCwd() : os.homedir(),
         onStderr: output.stderr,
         onEvent: output.event,
         ...(timings ? { timings } : {}),
@@ -518,6 +526,7 @@ export interface AgentSessionHooks {
     config: ConfigOption[],
     folder: string,
     modelLevels?: Record<string, ConfigOption | null>,
+    modelSpeeds?: Record<string, ConfigOption | null>,
   ): void
   /** Drops un-adopted prepared draft sessions for `agentId` before restarting an idle runtime. */
   dropPrepared?(agentId: AgentId): Promise<void>
@@ -603,6 +612,25 @@ export interface AgentManagerDeps extends DriverOverrides {
   /** The environment the agent's own process starts with, from the one it would have. */
   launchEnv?(agentId: AgentId, env: Env): Env
   envKeyIsSet?(agentId: AgentId, variable: string): boolean
+}
+
+/** Read-only cached usage/quota snapshot of one configured agent slot (never triggers network I/O). */
+export interface CachedAgentUsageSnapshot {
+  agentId: AgentId
+  harnessId: HarnessId
+  agentName: string
+  harnessName: string
+  registered: boolean
+  disabled: boolean
+  hasLimits: boolean
+  limitsUnsupported: boolean
+  limitsReason: LimitsReason | null
+  signIn: AgentStatus['signIn']
+  account: AgentAccount | null
+  /** Raw account identity (e.g. email) used internally only to derive opaque hashes; never exposed. */
+  accountIdentity: string | null
+  limits: PlanLimit[]
+  limitsReadAt: number | null
 }
 
 /** An install that was stopped on purpose, which leaves the agent as it was rather than failed. */
@@ -824,6 +852,10 @@ class Slot {
   proxyRestartPending = false
   /** Pending idle restart flush triggered once sessions become idle after a proxy change. */
   proxyIdleFlush: Promise<void> | null = null
+  /** Deferred recycle queued when an unhealthy subprocess (e.g. empty-model agy) could not stop yet. */
+  unhealthyRestartPending = false
+  /** Pending idle recycle flush for an unhealthy subprocess. */
+  unhealthyIdleFlush: Promise<void> | null = null
   /** 已反映在缓存模型列表中的 Codex 配置与 model_catalog_json 指纹。 */
   codexOptionsFingerprint: string | null = null
   /** 当前运行中的 Codex app-server 启动前捕获的配置与 model_catalog_json 指纹。 */
@@ -856,6 +888,8 @@ class Slot {
   claudeProbedFingerprint: string | null = null
   /** 忙碌会话全部空闲后触发的 Claude Code 延迟刷新任务。 */
   claudeIdleFlush: Promise<void> | null = null
+  /** Last observed Hermes `config.yaml` mtime/size fingerprint reflected in cached options. */
+  hermesConfigFingerprint: string | null = null
   /** Its sessions opening now, each settled once its start has. */
   openings = new Set<Promise<void>>()
   /** The removal of the hidden session that read the options, once its `session/new` answered. */
@@ -1306,6 +1340,48 @@ async function shimTarget(file: string, platform: Platform): Promise<string | nu
   return platform === 'win32' ? cmdShimTarget(text, file) : shellShimTarget(text, file)
 }
 
+/**
+ * Whether `file` sits directly inside a legacy local npm wrapper folder (such as Claude Code's
+ * `~/.claude/local/claude` alongside `package.json` or `node_modules/@anthropic-ai/claude-code`),
+ * so version checks follow the npm channel instead of the standalone native binary channel.
+ */
+async function isLocalNpmWrapper(
+  file: string,
+  npmPackage: string,
+  platform: Platform,
+): Promise<boolean> {
+  const p = platform === 'win32' ? path.win32 : path.posix
+  const dir = p.dirname(file)
+  const pkgJsonPath = p.join(dir, 'node_modules', ...npmPackage.split('/'), 'package.json')
+  const pkgStat = await stat(pkgJsonPath).catch(() => null)
+  if (pkgStat?.isFile()) return true
+  const parentPkg = await readFile(p.join(dir, 'package.json'), 'utf8').catch(() => null)
+  if (!parentPkg) return false
+  try {
+    const parsed = JSON.parse(parentPkg) as {
+      dependencies?: Record<string, unknown>
+      optionalDependencies?: Record<string, unknown>
+      devDependencies?: Record<string, unknown>
+    }
+    return Boolean(
+      parsed.dependencies?.[npmPackage] ??
+      parsed.optionalDependencies?.[npmPackage] ??
+      parsed.devDependencies?.[npmPackage],
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Whether `file` resides inside Claude Code's legacy `~/.claude/local` wrapper directory. */
+function isLegacyClaudeLocalPath(file: string, home: string, platform: Platform): boolean {
+  const p = platform === 'win32' ? path.win32 : path.posix
+  const base = p.join(home, '.claude', 'local')
+  const normFile = platform === 'win32' ? file.toLowerCase().replaceAll('\\', '/') : file
+  const normBase = platform === 'win32' ? base.toLowerCase().replaceAll('\\', '/') : base
+  return normFile.startsWith(normBase.endsWith('/') ? normBase : `${normBase}/`)
+}
+
 /** An archive the registry gives no SHA-256 for, which only the user's click installs. */
 function unhashed(target: TargetRelease): boolean {
   return target.kind === 'archive' && !target.entry.sha256
@@ -1693,7 +1769,12 @@ export class AgentManager {
       if (fromShim) return fromShim
     }
     const real = await realpath(found).catch(() => found)
-    return routeOf(real) ?? none
+    const direct = routeOf(real)
+    if (direct) return direct
+    if (installs.npm && (await isLocalNpmWrapper(real, installs.npm, platform))) {
+      return { method: 'npm', global: null }
+    }
+    return none
   }
 
   /**
@@ -2329,6 +2410,7 @@ export class AgentManager {
         : null
       slot.runtime = runtime
       slot.proxyRestartPending = false
+      slot.unhealthyRestartPending = false
       if (openCodeStartSnapshot) {
         slot.openCodeRuntimeFingerprint = openCodeStartSnapshot.fingerprint
         slot.openCodeRuntimeProjectFingerprints.clear()
@@ -2415,7 +2497,16 @@ export class AgentManager {
     // stored threads remain readable without throwing Unknown agent.
     const slot = this.slots.get(agentId) ?? this.slots.get(harnessOf(agentId))
     if (!slot) return [...config]
-    return this.driver(slot).restoreConfig?.(config, legacy, agentId) ?? [...config]
+    const restored = this.driver(slot).restoreConfig?.(config, legacy, agentId) ?? [...config]
+    if (slot.def.id === 'pi' && !piPermissionModesEnabled(this.deps.settings())) {
+      const origin =
+        typeof legacy === 'object' && legacy !== null && 'origin' in legacy
+          ? (legacy as { origin?: unknown }).origin
+          : undefined
+      const enforced = origin === 'routine' || origin === 'task' || origin === 'bot_work'
+      if (!enforced) return restored.filter((option) => option.category !== 'mode')
+    }
+    return restored
   }
 
   private driver(slot: Slot): AgentDriver {
@@ -2531,6 +2622,7 @@ export class AgentManager {
         clineHostPath: this.deps.clineHostPath ?? null,
         ...(this.deps.claudeSettingsDir ? { claudeSettingsDir: this.deps.claudeSettingsDir } : {}),
         ...(folderConfigOff ? { folderConfigOff } : {}),
+        piPermissionModes: () => piPermissionModesEnabled(this.deps.settings()),
       })
     } catch (error) {
       slot.launched = null
@@ -2612,6 +2704,7 @@ export class AgentManager {
     this.clearCodexRuntimeState(slot)
     this.clearClaudeRuntimeState(slot)
     slot.proxyRestartPending = false
+    slot.unhealthyRestartPending = false
     if (!slot.starting) slot.optionsRefreshPending = false
     this.emitProcesses()
     if (slot.intentionalStop || slot.starting) {
@@ -3563,6 +3656,22 @@ export class AgentManager {
         : null
     if (h.cliMethod === 'script' && httpSource) return httpSource
     const npmPackage = h.cliGlobal ? this.programPackage(h) : (installs?.npm ?? null)
+    // Package-manager installs (including legacy local npm wrappers like ~/.claude/local) must
+    // follow npm rather than falling back to a standalone native binary release endpoint.
+    if (
+      h.cliMethod === 'npm' ||
+      h.cliMethod === 'pnpm' ||
+      h.cliMethod === 'bun' ||
+      h.cliMethod === 'yarn'
+    ) {
+      return npmPackage
+        ? {
+            kind: 'npm',
+            package: npmPackage,
+            ...(installs?.npm === npmPackage && installs.npmTag ? { tag: installs.npmTag } : {}),
+          }
+        : null
+    }
     const hasNpm = !!this.deps.env.nodeProbe().npmPath
     if (npmPackage && (h.cliGlobal || hasNpm || !httpSource)) {
       return {
@@ -4462,8 +4571,20 @@ export class AgentManager {
     const installs = { ...h.def.installs }
     installs.npm ??= this.programPackage(h) ?? undefined
     const platform = this.deps.platform
+    let method = h.cliMethod
+    if (
+      method === 'npm' &&
+      !h.cliGlobal?.dir &&
+      h.def.id === 'claude-code' &&
+      platform !== 'win32' &&
+      isLegacyClaudeLocalPath(mine.path, os.homedir(), platform)
+    ) {
+      return selfUpdatePlan(installs, mine.path, platform, false)
+    }
     const manifestSpec = installs.manifestUpdate
-    if (manifestSpec && (h.cliMethod === null || h.cliMethod === 'script')) {
+    if (manifestSpec && (method === null || method === 'script')) {
+      const selfPlan = selfUpdatePlan(installs, mine.path, platform, method === null)
+      if (selfPlan) return selfPlan
       const manifestUrl = manifestSpec.urls(platform, process.arch)[0]
       if (manifestUrl) {
         return {
@@ -4473,7 +4594,6 @@ export class AgentManager {
         }
       }
     }
-    let method = h.cliMethod
     if (!method) {
       const home = os.homedir()
       const command = programOf(h.def)?.command
@@ -5146,6 +5266,10 @@ export class AgentManager {
       this.scheduleClaudePendingFlush(slot)
       return
     }
+    if (live === 0 && slot.unhealthyRestartPending && !this.stopped) {
+      this.scheduleUnhealthyPendingFlush(slot)
+      return
+    }
     if (live > 0 || !slot.runtime) {
       if (slot.idleTimer) {
         clearTimeout(slot.idleTimer)
@@ -5185,6 +5309,51 @@ export class AgentManager {
     ) {
       this.scheduleClaudePendingFlush(slot)
     }
+    if (!this.stopped && this.hooks.liveSessions(agentId) === 0 && slot.unhealthyRestartPending) {
+      this.scheduleUnhealthyPendingFlush(slot)
+    }
+  }
+
+  /**
+   * Immediately recycles an unhealthy agent runtime when no sessions remain attached, or queues
+   * an immediate recycle once the runtime becomes idle (instead of keeping it alive for `idleMs`).
+   */
+  async recycleUnhealthy(agentId: AgentId, reason = 'unhealthy subprocess'): Promise<void> {
+    const slot = this.slots.get(agentId)
+    if (!slot || !slot.runtime || this.stopped) return
+    const live = this.hooks.liveSessions(agentId)
+    const busy = (this.hooks.busySessions ?? this.hooks.liveSessions)(agentId)
+    if (live === 0 && busy === 0) {
+      slot.unhealthyRestartPending = false
+      this.deps.diagnostics.event(agentId, 'unhealthy recycle', reason)
+      await this.stopProcess(slot)
+      return
+    }
+    if (!slot.runtime.init.capabilities.closeSession) {
+      slot.unhealthyRestartPending = true
+    }
+  }
+
+  private scheduleUnhealthyPendingFlush(slot: Slot): void {
+    if (slot.unhealthyIdleFlush || this.stopped) return
+    if (slot.idleTimer) {
+      clearTimeout(slot.idleTimer)
+      slot.idleTimer = null
+    }
+    slot.unhealthyIdleFlush = (async () => {
+      try {
+        if (this.stopped || !slot.unhealthyRestartPending) return
+        if (this.hooks.liveSessions(slot.id) > 0) return
+        if ((this.hooks.busySessions ?? this.hooks.liveSessions)(slot.id) > 0) return
+        slot.unhealthyRestartPending = false
+        if (slot.runtime) {
+          this.deps.diagnostics.event(slot.id, 'unhealthy recycle', 'idle after poisoned state')
+          await this.stopProcess(slot)
+        }
+      } finally {
+        slot.unhealthyIdleFlush = null
+      }
+    })()
   }
 
   async stop(agentId: AgentId): Promise<void> {
@@ -5207,6 +5376,7 @@ export class AgentManager {
     }
     slot.idleTimer = slot.progressTimer = null
     slot.proxyRestartPending = false
+    slot.unhealthyRestartPending = false
     if (slot.starting && !(this.stopped && slot.launched)) await slot.starting.catch(() => {})
     // The hidden session that read the options goes before the agent does. Only its removal is
     // waited for, not a `session/new` still unanswered, whose late answer is removed anyway.
@@ -5251,6 +5421,7 @@ export class AgentManager {
     this.clearCodexRuntimeState(slot)
     this.clearClaudeRuntimeState(slot)
     slot.proxyRestartPending = false
+    slot.unhealthyRestartPending = false
     slot.optionsRefreshPending = false
     this.givenUp.set(launched, slot)
     this.emitProcesses()
@@ -6501,16 +6672,122 @@ export class AgentManager {
   }
 
   /** Runs the user's Cursor CLI with `args` in place of `acp`, with the agent's environment. */
-  private async runCursorCli(slot: Slot, args: string[]): Promise<ProgramRun> {
+  private async runCursorCli(slot: Slot, args: string[], timeoutMs = 20_000): Promise<ProgramRun> {
     const command = this.display(slot)
-    return runProgram({
+    const run = this.deps.runProgram ?? runProgram
+    return run({
       program: command.command,
       args: [...command.args.filter((arg) => arg !== 'acp'), ...args],
       cwd: os.homedir(),
       env: { ...this.deps.env.agentEnv(slot.id), ...command.env },
       platform: this.deps.platform,
-      timeoutMs: 20_000,
+      timeoutMs,
     })
+  }
+
+  /**
+   * Populates Cursor's cached models via `cursor-agent --list-models` without creating an ACP
+   * session (Cursor ACP does not support deleting probe sessions). Preserves existing ACP options
+   * when already known and surfaces auth-required / timeout / failure states cleanly.
+   */
+  private async readCursorCliModels(
+    slot: Slot,
+    log: (message: string) => void,
+    { strict }: { strict: boolean },
+  ): Promise<ConfigOption[] | null> {
+    const agentId = slot.id
+    const timeoutMs = this.timings.optionsMs
+    const noOptionsError = () =>
+      new HostError(
+        'agent_unavailable',
+        t('agent.noOptions', {
+          agent: slot.name,
+          seconds: String(timeoutMs / 1000),
+        }),
+      )
+    let run: ProgramRun
+    try {
+      run = await this.runCursorCli(slot, ['--list-models'], timeoutMs)
+    } catch (error) {
+      log(`could not list models via CLI: ${agentError(error).message}`)
+      if (strict) throw agentError(error)
+      return null
+    }
+    const stderr = run.output.toString()
+    const authNeeded =
+      /authentication required|not logged in|please log in|login required|sign in/i.test(
+        `${run.stdout}\n${stderr}`,
+      )
+    if (run.timedOut) {
+      log(`timed out listing models via CLI after ${timeoutMs}ms`)
+      if (strict) throw noOptionsError()
+      return null
+    }
+    if (run.code !== 0) {
+      if (authNeeded) {
+        this.authRequired(agentId)
+        return null
+      }
+      log(`--list-models exited with code ${run.code ?? 'null'}`)
+      if (strict) throw noOptionsError()
+      return null
+    }
+    const option = cursorModelsConfigOption(parseCursorModelList(run.stdout))
+    if (!option) {
+      if (authNeeded) {
+        this.authRequired(agentId)
+        return null
+      }
+      log('--list-models returned no recognizable models')
+      if (strict) throw noOptionsError()
+      return null
+    }
+    const config = [option]
+    this.hooks.optionsSeen(agentId, config, this.deps.reportsDir)
+    this.signedIn(agentId)
+    return config
+  }
+
+  private hermesConfigOptions(slot: Slot) {
+    const env = this.openCodeEnv(slot)
+    return {
+      env,
+      home: this.openCodeHome(env),
+      platform: this.deps.platform,
+      chosen: this.chosenFolder(slot),
+    }
+  }
+
+  private async hasStaleHermesConfig(slot: Slot): Promise<boolean> {
+    if (!this.hooks.optionsKnown(slot.id)) return false
+    const last =
+      slot.hermesConfigFingerprint ?? this.hooks.optionsMeta?.(slot.id)?.configFingerprint ?? null
+    if (last === null) return false
+    const current = await fingerprintHermesConfig(this.hermesConfigOptions(slot))
+    return current !== last
+  }
+
+  /**
+   * Populates Hermes Agent's cached `model` option directly from `config.yaml` without spawning
+   * an unprompted ACP session. Degrades cleanly when `config.yaml` is missing, unreadable, or
+   * malformed.
+   */
+  private async readHermesConfigModels(
+    slot: Slot,
+    log: (message: string) => void,
+  ): Promise<ConfigOption[] | null> {
+    const read = await readHermesConfigOption(this.hermesConfigOptions(slot))
+    if (!read.option) {
+      if (read.path) {
+        log(`no recognizable models found in ${read.path}`)
+      }
+      return null
+    }
+    const config = [read.option]
+    this.hooks.optionsSeen(slot.id, config, this.deps.reportsDir)
+    slot.hermesConfigFingerprint = read.fingerprint
+    this.hooks.optionsFingerprintSeen?.(slot.id, read.fingerprint)
+    return config
   }
 
   /** Cursor's sign-in, account and plan from its CLI's `about`; null when that cannot be read. */
@@ -7567,7 +7844,7 @@ export class AgentManager {
           const setup = await runtime.connection.newSession(dir, { hidden: 'limits' })
           // Only while none are known: the empty folder's defaults never replace a session's.
           if (!this.hooks.optionsKnown(slot.id)) {
-            this.hooks.optionsSeen(slot.id, setup.config, dir, setup.modelLevels)
+            this.hooks.optionsSeen(slot.id, setup.config, dir, setup.modelLevels, setup.modelSpeeds)
           }
           return setup.sessionId
         },
@@ -7709,6 +7986,23 @@ export class AgentManager {
           }
         }
       }
+      if (slot.def.id === 'cursor') {
+        if (this.hooks.optionsKnown(agentId)) return null
+        if (slot.h.detection === null) await this.detectAll()
+        const hasSpec = slot.h.detection?.state === 'available' && Boolean(slot.h.detection.spec)
+        if (!hasSpec && !slot.runtime) {
+          if (!shouldStart) return null
+          await this.ensureReady(agentId)
+          if (this.hooks.optionsKnown(agentId) || (slot.signIn as string) === 'required')
+            return null
+        }
+        return await this.readCursorCliModels(slot, log, { strict: false })
+      }
+      if (slot.def.id === 'hermes') {
+        const stale = await this.hasStaleHermesConfig(slot)
+        if (!start && this.hooks.optionsKnown(agentId) && !stale) return null
+        return await this.readHermesConfigModels(slot, log)
+      }
       const runtime = shouldStart ? await this.ensureReady(agentId) : this.runtime(agentId)
       if (!runtime?.connection.unpromptedSessions) return null
       const config = await this.readInHiddenSession(slot, runtime, log, folder)
@@ -7763,6 +8057,34 @@ export class AgentManager {
   private async runReadFirstOptions(slot: Slot): Promise<void> {
     const agentId = slot.id
     const wasKnown = this.hooks.optionsKnown(agentId)
+    if (slot.def.id === 'cursor') {
+      if (slot.h.detection === null) await this.detectAll()
+      await this.afterOpenings(slot)
+      await slot.limitsRun?.catch(() => {})
+      await slot.optionsRun?.catch(() => {})
+      if (this.hooks.optionsKnown(agentId) || slot.signIn === 'required') return
+      const hasSpec = slot.h.detection?.state === 'available' && Boolean(slot.h.detection.spec)
+      if (!hasSpec && !slot.runtime) {
+        await this.ensureReady(agentId)
+        if (this.hooks.optionsKnown(agentId) || (slot.signIn as string) === 'required') return
+      }
+      const log = (message: string): void =>
+        this.deps.diagnostics.log('warn', `${slot.name}: ${message}`)
+      await this.readCursorCliModels(slot, log, { strict: true })
+      return
+    }
+    if (slot.def.id === 'hermes') {
+      await this.afterOpenings(slot)
+      await slot.limitsRun?.catch(() => {})
+      await slot.optionsRun?.catch(() => {})
+      if (slot.signIn === 'required') return
+      const stale = await this.hasStaleHermesConfig(slot)
+      if (this.hooks.optionsKnown(agentId) && !stale) return
+      const log = (message: string): void =>
+        this.deps.diagnostics.log('warn', `${slot.name}: ${message}`)
+      await this.readHermesConfigModels(slot, log)
+      return
+    }
     let openCodeCheck: OpenCodeConfigCheck | null = null
     let codexCheck: CodexConfigCheck | null = null
     let claudeCheck: ClaudeConfigCheck | null = null
@@ -7864,7 +8186,7 @@ export class AgentManager {
     }
     try {
       if (setup.config.length > 0) {
-        this.hooks.optionsSeen(agentId, setup.config, dir, setup.modelLevels)
+        this.hooks.optionsSeen(agentId, setup.config, dir, setup.modelLevels, setup.modelSpeeds)
       }
       this.signedIn(agentId)
     } finally {
@@ -7887,7 +8209,10 @@ export class AgentManager {
     const slot = this.slots.get(agentId)
     if (
       !slot ||
-      (slot.def.id !== 'opencode' && slot.def.id !== 'codex' && slot.def.id !== 'claude-code')
+      (slot.def.id !== 'opencode' &&
+        slot.def.id !== 'codex' &&
+        slot.def.id !== 'claude-code' &&
+        slot.def.id !== 'hermes')
     ) {
       return false
     }
@@ -7900,6 +8225,9 @@ export class AgentManager {
       return false
     }
     if (slot.state === 'failed') return false
+    if (slot.def.id === 'hermes') {
+      return await this.hasStaleHermesConfig(slot)
+    }
     if (slot.def.id === 'claude-code') {
       if (!slot.runtime) {
         if (slot.h.detection === null) await this.detectAll()
@@ -7958,7 +8286,12 @@ export class AgentManager {
   async refreshStaleConfigOptions(): Promise<void> {
     if (this.stopped) return
     for (const slot of this.slots.values()) {
-      if (slot.def.id !== 'opencode' && slot.def.id !== 'codex' && slot.def.id !== 'claude-code') {
+      if (
+        slot.def.id !== 'opencode' &&
+        slot.def.id !== 'codex' &&
+        slot.def.id !== 'claude-code' &&
+        slot.def.id !== 'hermes'
+      ) {
         continue
       }
       if (!this.has(slot.id)) continue
@@ -8012,8 +8345,17 @@ export class AgentManager {
     const slot = this.slots.get(agentId)
     if (
       !slot ||
-      (slot.def.id !== 'opencode' && slot.def.id !== 'codex' && slot.def.id !== 'claude-code')
+      (slot.def.id !== 'opencode' &&
+        slot.def.id !== 'codex' &&
+        slot.def.id !== 'claude-code' &&
+        slot.def.id !== 'hermes')
     ) {
+      return
+    }
+    if (slot.def.id === 'hermes') {
+      const fingerprint = await fingerprintHermesConfig(this.hermesConfigOptions(slot))
+      slot.hermesConfigFingerprint = fingerprint
+      this.hooks.optionsFingerprintSeen?.(slot.id, fingerprint)
       return
     }
     if (slot.def.id === 'claude-code') {
@@ -9946,6 +10288,21 @@ export class AgentManager {
     if (slot.keySignInPending) slot.answeredSignIn = null
     if (slot.def.id === 'antigravity') this.decideSignIn(slot)
     await this.credentialsChanged(slot)
+    if (slot.def.id === 'opencode' && slot.runtime) {
+      const activeCount = (this.hooks.activeSessions ?? this.hooks.liveSessions)(slot.id)
+      if (activeCount === 0) {
+        if (this.hooks.liveSessions(slot.id) > 0 && this.hooks.dropPrepared) {
+          await this.hooks.dropPrepared(slot.id)
+        }
+        if (this.hooks.liveSessions(slot.id) === 0) {
+          await this.stopProcess(slot)
+        } else {
+          slot.openCodeRestartPending = true
+        }
+      } else {
+        slot.openCodeRestartPending = true
+      }
+    }
     if (slot.def.id === 'glm') await this.readGlmSignIn(slot, { wasRequired })
     if (slot.def.id === 'claude-code') await this.syncClaudeConfiguredAccount(slot)
   }
@@ -10090,6 +10447,7 @@ export class AgentManager {
   async defaultMode(agentId: AgentId, cwd: string | null): Promise<string | null> {
     const harness = harnessOf(agentId)
     if (!isRanked(harness)) return null
+    if (harness === 'pi' && !piPermissionModesEnabled(this.deps.settings())) return null
     if (harness !== 'claude-code') return harnessDefaultMode(harness)
     const slot = this.slots.get(agentId)
     if (!slot) return harnessDefaultMode(harness)
@@ -10609,6 +10967,25 @@ export class AgentManager {
       init?.version ??
       installed?.version ??
       null
+    const protocolVersion =
+      resolvedVersion ??
+      (launch.kind === 'package'
+        ? ((adapter?.current ?? adapter?.fallback)?.version ??
+          (detection?.state === 'available' ? (detection.spec?.version ?? null) : null))
+        : null)
+    const activeProtocol = protocolFor(
+      slot.def,
+      this.deps,
+      slot.protocol ??
+        preferredProtocol(slot.def, protocolVersion, this.programRule(h), slot.preferredFailed),
+    )
+    const reportedProtocol =
+      slot.protocol !== null ||
+      this.deps.protocols?.[slot.def.id] !== undefined ||
+      !slot.def.preferred ||
+      protocolVersion !== null
+        ? activeProtocol
+        : null
     const agyOwnHome = slot.def.id === 'antigravity' ? this.ownHome(slot) : null
     const isolation: AgyIsolationInfo | undefined =
       slot.def.id === 'antigravity'
@@ -10667,6 +11044,7 @@ export class AgentManager {
       id: slot.id,
       name: slot.name,
       harnessId: slot.def.id,
+      ...(isCustomAcpHarness(slot.def.id) && { customAcpProvider: true }),
       harnessName: slot.def.name,
       isDefault: !slot.added,
       registered: this.has(agentId),
@@ -10752,6 +11130,7 @@ export class AgentManager {
       progress:
         slot.state === 'starting' || slot.state === 'installing' ? slot.progress.lastLines(5) : [],
       launchCommand: formatCommand(display, platform),
+      protocol: reportedProtocol,
       binaryOverride: harnessSettings?.binaryPath ?? null,
       binaryCommand: launch.kind === 'binary' ? launch.command : null,
       program,
@@ -10811,14 +11190,8 @@ export class AgentManager {
         ...(() => {
           if (capabilities?.listAllSessions === true) return { listAllSessions: true }
           if (capabilities?.listAllSessions === false || !capabilities?.listSessions) return {}
-          // 兼容升级前尚未写入 `listAllSessions` 的历史缓存：仅对 Codex 与 ACP 协议推导开启，
-          // 显式降级为 `false` 或非 ACP 优选协议（如 opencode-server）时不推导。
-          const activeProtocol = protocolFor(
-            slot.def,
-            this.deps,
-            slot.protocol ??
-              preferredProtocol(slot.def, resolvedVersion, this.rule(h), slot.preferredFailed),
-          )
+          // Fallback for cached sessions written before `listAllSessions` was persisted: infer only
+          // for Codex and ACP protocols, never for explicit `false` or non-ACP preferred protocols.
           return activeProtocol === 'codex-app-server' ||
             activeProtocol === 'acp' ||
             activeProtocol === 'acp-folders'
@@ -10856,6 +11229,63 @@ export class AgentManager {
 
   statuses(): AgentStatus[] {
     return [...this.slots.keys()].map((agentId) => this.status(agentId))
+  }
+
+  /**
+   * Pure read-only snapshot of cached per-account subscription quota state across configured
+   * agent slots (in-memory and disk-restored cache only; never spawns processes or makes network
+   * requests).
+   */
+  cachedUsageLimits(agentId?: AgentId): CachedAgentUsageSnapshot[] {
+    const build = (slot: Slot): CachedAgentUsageSnapshot => {
+      const consoleSignIn =
+        slot.def.id === 'antigravity' &&
+        slot.signInMethod !== null &&
+        !ANTIGRAVITY_PLAN_SIGN_INS.includes(slot.signInMethod)
+      const limitsReason = consoleSignIn ? 'console-managed' : (slot.def.limitsReason ?? null)
+      return {
+        agentId: slot.id,
+        harnessId: slot.def.id,
+        agentName: slot.name,
+        harnessName: slot.def.name,
+        registered: this.has(slot.id),
+        disabled: this.isDisabled(slot.id),
+        hasLimits: this.hasLimits(slot.id) && !consoleSignIn,
+        limitsUnsupported: slot.limitsUnsupported,
+        limitsReason,
+        signIn: slot.signIn,
+        account: slot.account ? { ...slot.account } : null,
+        accountIdentity: slot.account?.email ?? slot.agyEmail ?? null,
+        limits: [...slot.limits.values()].map((limit) => ({
+          ...limit,
+          ...(limit.amount ? { amount: { ...limit.amount } } : {}),
+          ...(limit.models ? { models: [...limit.models] } : {}),
+        })),
+        limitsReadAt: slot.limitsReadAt > 0 ? slot.limitsReadAt : null,
+      }
+    }
+
+    if (agentId !== undefined) {
+      const slot = this.slots.get(agentId)
+      if (!slot) return []
+      if (!this.has(slot.id) && slot.limits.size === 0) return []
+      return [build(slot)]
+    }
+
+    const snapshots: CachedAgentUsageSnapshot[] = []
+    for (const slot of this.slots.values()) {
+      const registered = this.has(slot.id)
+      const hasCached = slot.limits.size > 0
+      const hasSignedInAccount =
+        slot.signIn === 'signed-in' || (slot.account !== null && slot.account.kind !== 'none')
+      if (
+        hasCached ||
+        (registered && !this.isDisabled(slot.id) && this.hasLimits(slot.id) && hasSignedInAccount)
+      ) {
+        snapshots.push(build(slot))
+      }
+    }
+    return snapshots
   }
 
   /**
@@ -10957,6 +11387,20 @@ export class AgentManager {
   private onStderr(slot: Slot, text: string): void {
     this.deps.diagnostics.stderr(slot.id, text)
     slot.runStderr.push(text)
+    if (
+      harnessOf(slot.id) === 'antigravity' &&
+      slot.runtime &&
+      !this.stopped &&
+      isAgyPoisonedModelError(text)
+    ) {
+      this.deps.diagnostics.event(slot.id, 'agy model table error', text.trim().slice(0, 200))
+      if (!slot.runtime.init.capabilities.closeSession || this.hooks.liveSessions(slot.id) === 0) {
+        slot.unhealthyRestartPending = true
+        if (this.hooks.liveSessions(slot.id) === 0) {
+          this.scheduleUnhealthyPendingFlush(slot)
+        }
+      }
+    }
     if (slot.state === 'starting') {
       if (slot.def.id === 'gemini' && slot.onStartAuthPrompt && isGeminiOAuthPromptStderr(text)) {
         const trigger = slot.onStartAuthPrompt

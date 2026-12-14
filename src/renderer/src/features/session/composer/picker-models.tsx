@@ -2,6 +2,7 @@ import type { TFunction } from 'i18next'
 import type { AgentId } from '@shared/thread'
 import type { PickerModel } from '@renderer/components/affect/model-picker'
 import {
+  MAIN_MODELS,
   defaultUses,
   moreInOrder,
   splitQualifier,
@@ -21,7 +22,9 @@ export function pickerModels(
   lists: ModelLists,
   agentId: AgentId,
   t: TFunction<'composer'>,
+  limit: number = MAIN_MODELS,
 ): { models: PickerModel[]; more: PickerModel[]; byValue: Map<string, ModelRead> } {
+  const cap = Math.max(1, limit)
   const row = (read: ModelRead): PickerModel => {
     const uses = read.isDefault ? defaultUses(read, lists.all) : null
     // A row's name keeps the model alone, so a long one is not cut; its qualifier leads the line under it.
@@ -50,14 +53,14 @@ export function pickerModels(
       ...(rating ?? {}),
     }
   }
-  const { models: shown } = visibleMainModels(lists)
+  const { models: shown, extra } = visibleMainModels(lists, cap)
   const left = lists.all.filter((read) => !shown.includes(read))
   return {
-    models: shown.map(row),
+    models: shown.map((read) =>
+      read === extra ? { ...row(read), tag: t('controls.currentTag'), separated: true } : row(read),
+    ),
     more: moreInOrder(left).map((read): PickerModel => ({
-      id: read.value,
-      name: read.name,
-      icon: <ModelMark read={read} agentId={agentId} />,
+      ...row(read),
       ...(lists.several && read.provider ? { group: read.provider } : {}),
     })),
     byValue: new Map(lists.all.map((read) => [read.value, read])),

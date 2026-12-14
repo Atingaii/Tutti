@@ -30,6 +30,7 @@ const { auth, errors, account } = (language === 'zh-CN' ? zh : en).workspace
 type FormAction = AuthAction | 'reset'
 
 type AuthProblem =
+  | 'invalidInvite'
   | 'invalidUsername'
   | 'usernameTaken'
   | 'mismatch'
@@ -46,6 +47,7 @@ type AuthProblem =
 
 function authProblem(action: FormAction, error: unknown): AuthProblem {
   if (!(error instanceof WorkspaceError)) return 'request'
+  if (error.code === 'invalid_invite') return 'invalidInvite'
   if (error.status === 429) return 'rateLimited'
   if (error.code === 'username_taken') return 'usernameTaken'
   if (error.code === 'invalid_username') return 'invalidUsername'
@@ -185,7 +187,23 @@ function WorkspaceSignIn() {
   const login = action === 'login'
   const [token, setToken] = useState('')
   const [check, setCheck] = useState(0)
-  const [challenge, setChallenge] = useState<{ email: string; id: string } | null>(null)
+  const [invite, setInvite] = useState('')
+  const [registration, setRegistration] = useState('open')
+  const [challenge, setChallenge] = useState<{ email: string; id: string } | null>(() =>
+    resetting && /^#reset=[a-zA-Z0-9_-]{43}$/.test(location.hash)
+      ? { id: location.hash.slice(7), email: '' }
+      : null,
+  )
+  useEffect(() => {
+    if (location.hash.startsWith('#reset=')) history.replaceState(null, '', location.pathname)
+    if (action !== 'register' || window.tutti?.workspaceRequest) return
+    const ctrl = new AbortController()
+    void fetch('/api/workspace/registration', { signal: ctrl.signal, cache: 'no-store' })
+      .then((r) => r.json())
+      .then((data: { registration: string }) => setRegistration(data.registration))
+      .catch(() => {})
+    return () => ctrl.abort()
+  }, [action])
   const [retryAt, setRetryAt] = useState(0)
   const [remaining, setRemaining] = useState(0)
   const requesting = !login && !challenge
@@ -235,13 +253,20 @@ function WorkspaceSignIn() {
       const password = String(data.get('password') ?? '')
       if (login) {
         await signIn('login', { identifier: String(data.get('identifier') ?? '').trim(), password })
-        location.replace(workspaceHome())
+        location.replace(
+          new URLSearchParams(location.search).get('next') === 'admin' ? '/admin' : workspaceHome(),
+        )
         return
       }
       if (!challenge) {
         const email = String(data.get('email') ?? '').trim()
         const id = await requestEmailCode(
-          { purpose: action, email, turnstile: phone ? null : token },
+          {
+            purpose: action,
+            email,
+            invite: invite.trim() || undefined,
+            turnstile: phone ? null : token,
+          },
           language,
         )
         setRetryAt(Date.now() + 60000)
@@ -251,7 +276,7 @@ function WorkspaceSignIn() {
         return
       }
       const credentials = {
-        email: challenge.email,
+        email: challenge.email || identifier.trim(),
         password,
         challengeId: challenge.id,
         code: String(data.get('code') ?? '').trim(),
@@ -268,8 +293,14 @@ function WorkspaceSignIn() {
         setPending(false)
         return
       }
-      await signIn('register', { ...credentials, username: chosen || undefined })
-      location.replace(workspaceHome())
+      await signIn('register', {
+        ...credentials,
+        invite: invite.trim() || undefined,
+        username: chosen || undefined,
+      })
+      location.replace(
+        new URLSearchParams(location.search).get('next') === 'admin' ? '/admin' : workspaceHome(),
+      )
     } catch (error) {
       if (requesting) {
         setCheck((value) => value + 1)
@@ -298,13 +329,16 @@ function WorkspaceSignIn() {
       : login
         ? auth.welcome
         : auth.create
-  const caption = challenge
-    ? (resetting ? auth.resetSent : auth.sent).replace('{{email}}', () => challenge.email)
-    : resetting
+  const caption =
+    challenge && !challenge.email
       ? auth.resetHint
-      : login
-        ? auth.loginHint
-        : auth.registerHint
+      : challenge
+        ? (resetting ? auth.resetSent : auth.sent).replace('{{email}}', () => challenge.email)
+        : resetting
+          ? auth.resetHint
+          : login
+            ? auth.loginHint
+            : auth.registerHint
   return (
     <>
       <h1>{title}</h1>
@@ -314,7 +348,7 @@ function WorkspaceSignIn() {
         <p className="account-caption wrap-anywhere">{caption}</p>
       )}
       <form onSubmit={(event) => void submit(event)}>
-        <div hidden={!!challenge}>
+        <div hidden={!!challenge?.email}>
           <label htmlFor="workspace-email">{login ? auth.identifier : auth.email}</label>
           <div className="account-field">
             <HugeiconsIcon
@@ -334,10 +368,24 @@ function WorkspaceSignIn() {
               spellCheck={false}
               placeholder={login ? auth.identifierHint : 'name@example.com'}
               required
-              disabled={pending || !!challenge}
+              disabled={pending || !!challenge?.email}
             />
           </div>
         </div>
+        {action === 'register' && registration === 'invite' && (
+          <>
+            <label htmlFor="workspace-invite">{auth.invite}</label>
+            <Input
+              id="workspace-invite"
+              required
+              autoComplete="off"
+              value={invite}
+              onChange={(e) => setInvite(e.target.value)}
+              disabled={pending || !!challenge}
+            />
+          </>
+        )}
+        {action === 'register' && registration === 'closed' && <p role="alert">{auth.closed}</p>}
         {action === 'register' && (
           <div>
             <label htmlFor="workspace-username">{auth.optionalUsername}</label>
@@ -469,7 +517,9 @@ function WorkspaceSignIn() {
         <Button
           type="submit"
           className="account-submit"
-          disabled={pending || (showCheck && !token)}
+          disabled={
+            pending || (action === 'register' && registration === 'closed') || (showCheck && !token)
+          }
         >
           {pending
             ? auth.pending

@@ -11,7 +11,7 @@ import type { EntryProps } from './basic'
 import './bot-cards.css'
 
 export const BotEventEntry = memo(function BotEventEntry({ sessionId, entryId }: EntryProps) {
-  const { t } = useTranslation('bots')
+  useTranslation('bots')
   const entry = useEntry(sessionId, entryId, 'bot_event')
   const animation = useEntryAnimation(sessionId, entryId)
   if (!entry) return null
@@ -20,7 +20,7 @@ export const BotEventEntry = memo(function BotEventEntry({ sessionId, entryId }:
       <Icon icon={entry.event === 'resumed' ? PlayIcon : PauseIcon} size={14} />
       <span className="min-w-0 truncate">
         <Trans
-          t={t}
+          ns="bots"
           i18nKey={entry.event === 'resumed' ? 'event.resumed' : 'event.paused'}
           values={{ name: entry.botName, time: clockTime(entry.at) }}
           components={{ b: <b /> }}

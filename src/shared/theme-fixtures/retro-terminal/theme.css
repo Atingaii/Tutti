@@ -1,0 +1,11 @@
+[data-tutti-slot='composer'] {
+  border-color: var(--border-strong);
+}
+
+[data-tutti-slot='code-block'] {
+  border: 1px solid var(--border-default);
+}
+
+[data-tutti-region='sidebar'] {
+  border-right: 1px solid var(--border-default);
+}

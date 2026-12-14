@@ -96,7 +96,7 @@ export function isGuideGroupEnabled(group: TuttiBuiltinGroup, flags: GuideFlags)
     case 'devices':
       return flags.devices !== false
     case 'marketplace':
-      return flags.market
+      return Boolean(flags.market || flags.extensions)
     case 'workflows':
       return flags.workflows !== false
     case 'memory':
@@ -259,6 +259,9 @@ function baseGuidePrompt(flags: GuideFlags, skills: boolean, listing: ToolListin
   if (topicVisible('mcp')) {
     uses.push(['add, check or turn on or off an MCP server', ['mcp']])
   }
+  if (flags.extensions && topicVisible('marketplace')) {
+    uses.push(['search, install or toggle Marketplace extensions', ['marketplace']])
+  }
   if (topicVisible('bots')) {
     uses.push(['work with or manage Tutti Bots across computers', ['bots']])
   }
@@ -326,6 +329,8 @@ export interface InstructionsFor {
   skills?: boolean
   /** Its list holds some tools behind the gateway. */
   tiered?: boolean
+  /** Role-specific explanation when session dispatch tools are intentionally omitted. */
+  sessionScopeNote?: string | null
 }
 
 /**
@@ -337,9 +342,9 @@ export interface InstructionsFor {
 export function serviceInstructions(
   flags: GuideFlags,
   plan = true,
-  { skills = false, tiered = false }: InstructionsFor = {},
+  { skills = false, tiered = false, sessionScopeNote = null }: InstructionsFor = {},
 ): string {
-  return guideCopy(baseInstructions(flags, plan, skills, tiered))
+  return guideCopy(baseInstructions(flags, plan, skills, tiered, sessionScopeNote))
 }
 
 function baseInstructions(
@@ -347,6 +352,7 @@ function baseInstructions(
   plan: boolean,
   skills: boolean,
   tiered: boolean,
+  sessionScopeNote: string | null,
 ): string {
   const computerOn = isGuideGroupEnabled('computer', flags)
   const artifactsOn = isGuideGroupEnabled('artifacts', flags)
@@ -363,9 +369,8 @@ function baseInstructions(
         'one. '
       : ' Never ask for a password or code in the thread, and never type one. ')
   const artifacts =
-    'Artifacts: show the user what they should look at or use, such as a report, a comparison of ' +
-    'options, a design draft, a prototype, a document or a slide deck, with create_artifact ' +
-    "rather than a long reply, without being asked; never for the project's own files."
+    'Artifacts: show reports, option comparisons, design drafts, prototypes, documents or slide ' +
+    'decks with create_artifact rather than a long reply, without being asked; never for project files.'
   const problems =
     `Problems: ${REPORT_TOOL} drafts a report for the Tutti team, only for problems with Tutti ` +
     "itself, never for bugs in the user's project, your model provider's limits or your own " +
@@ -385,6 +390,7 @@ function baseInstructions(
       fileAccess,
       ...(artifactsOn ? [artifacts] : []),
       ...(onDemandParts ? [`Use the tools for ${onDemandParts} only when the user asks.`] : []),
+      ...(sessionScopeNote ? [sessionScopeNote] : []),
       ...reach,
       ...(reportsOn ? [problems] : []),
     ].join('\n')
@@ -400,17 +406,16 @@ function baseInstructions(
       : []),
     ...(isGuideGroupEnabled('genui', flags)
       ? [
-          'In-session GenUI: render_ui renders or updates an interactive configurator, live calculator, ' +
-            'filterable table, chart, or multi-field form directly inside the thread, either passive or ' +
-            'blocking until the user submits. Topic genui.',
+          'In-session GenUI: render_ui renders interactive configurators, calculators, tables, charts or ' +
+            'forms inline in the thread (passive or blocking until submit). Topic genui.',
         ]
       : []),
     ...(isGuideGroupEnabled('sessions', flags)
       ? [
-          'Sessions: start_session delegates to another Tutti session (another agent from ' +
-            'list_agents when it fits); Tutti reports when a turn ends, never poll; stop_session ' +
-            'halts one and its subagents. request_decision asks the user to pick between 2-4 ' +
-            'visual previews (text choices stay questions; finished work uses artifacts). Topic sessions.',
+          sessionScopeNote ??
+            'Sessions: start_session delegates to another session; Tutti reports when a turn ends, ' +
+              'never poll; stop_session halts one. request_decision compares 2-4 visual previews; ' +
+              'post_inbox sends non-blocking inbox updates. Topic sessions.',
         ]
       : []),
     ...(isGuideGroupEnabled('workflows', flags)
@@ -432,9 +437,8 @@ function baseInstructions(
       : []),
     ...(isGuideGroupEnabled('browser', flags)
       ? [
-          "Browser: the browser_* tools open and check, in Tutti's browser the user watches, the web " +
-            'app you work on, a local dev server or a page the user asked for; after you change a page, ' +
-            'check it without being asked. Topic browser.',
+          "Browser: browser_* opens and checks web apps, local dev servers or requested pages in Tutti's " +
+            'visible browser; after changing a page, check it unasked. Topic browser.',
         ]
       : []),
     ...(isGuideGroupEnabled('devices', flags)
@@ -451,8 +455,9 @@ function baseInstructions(
       : []),
     ...(computerOn
       ? [
-          "Computer use: the computer_* tools operate the user's desktop apps, only when the " +
-            'user asks. Topic computer.',
+          'Computer use: computer_* (built-in MCP, incl. Codex) operates desktop apps only when asked; ' +
+            'Tutti, System Settings, password managers, terminals and browsers are denylisted (use ' +
+            'settings/browser tools). Topic computer.',
         ]
       : []),
     ...(isGuideGroupEnabled('memory', flags)
@@ -463,38 +468,41 @@ function baseInstructions(
       : []),
     ...(isGuideGroupEnabled('marketplace', flags)
       ? [
-          "Marketplace: the marketplace_* tools publish the user's own skills, workflows " +
-            'and MCP servers to the Tutti Marketplace, only when the user asks; each ' +
-            "publish waits for the user's answer in a card. Topic marketplace.",
+          flags.extensions && flags.market
+            ? 'Marketplace: search_marketplace and list_extensions browse/list plugins, skills and themes; ' +
+              'install_extension and switch_extension act only when asked (sensitive plugins/external sources ' +
+              'always ask); marketplace_* publishes only when asked. Topic marketplace.'
+            : flags.extensions
+              ? 'Marketplace: search_marketplace and list_extensions browse/list plugins, skills and themes; ' +
+                'install_extension and switch_extension act only when asked (sensitive plugins/external sources ' +
+                'always ask). Topic marketplace.'
+              : "Marketplace: marketplace_* publishes the user's skills, workflows and MCP servers to the Tutti " +
+                'Marketplace only when asked, always waiting for a card. Topic marketplace.',
         ]
       : []),
     ...(isGuideGroupEnabled('settings', flags)
       ? [
-          'Settings: find_settings, open_settings and change_settings find, show and change ' +
-            "Tutti's own settings, only when the user asks; a change waits for the user's card unless " +
-            'this session is in Full access. Topic settings.',
+          "Settings: find_settings, open_settings and change_settings inspect or change Tutti's settings " +
+            'only when asked (sensitive rows or Strict permissions ask in a card). Topic settings.',
         ]
       : []),
     ...(isGuideGroupEnabled('routines', flags)
       ? [
-          "Routines: list_routines lists Tutti's Routines, prompts that run on a schedule; " +
-            'create_routine, update_routine, delete_routine and run_routine act on them only when the ' +
-            "user asks, each waiting for the user's card in every mode. Topic routines.",
+          'Routines: list_routines lists scheduled Routines; create_routine, update_routine, ' +
+            'delete_routine and run_routine act only when asked (delete or Strict permissions asks). Topic routines.',
         ]
       : []),
     ...(isGuideGroupEnabled('mcp', flags)
       ? [
-          "MCP servers: list_mcp_servers, read_mcp_server and check_mcp_server read Tutti's MCP " +
-            'library; add_mcp_server and switch_mcp_servers change it only when the user asks, each ' +
-            "waiting for the user's card in every mode. Topic mcp.",
+          "MCP servers: list_mcp_servers, read_mcp_server and check_mcp_server read Tutti's MCP library; " +
+            'add_mcp_server always asks and switch_mcp_servers acts only when asked. Topic mcp.',
         ]
       : []),
     ...(isGuideGroupEnabled('bots', flags)
       ? [
           'Bots: list_bots, read_bot_work, request_bot_target_access and handoff_to_bot coordinate ' +
-            'long-lived cross-computer Bots, whose main conversation hands work out with the session ' +
-            'tools; create_bot, update_bot and delete_bot act only when the ' +
-            "user asks and ALWAYS wait for the user's confirmation card in every mode. Topic bots.",
+            'cross-computer Bots; create_bot, update_bot and delete_bot act only when asked ' +
+            '(delete or Strict permissions asks in a card). Topic bots.',
         ]
       : []),
     ...reach,
@@ -523,7 +531,7 @@ const GUIDE_TOPIC_DESC: ReadonlyArray<readonly [GuideTopic, string]> = [
   ['devices', 'devices'],
   ['terminals', 'terminals'],
   ['computer', 'computer (the user’s desktop apps)'],
-  ['marketplace', 'marketplace (publishing)'],
+  ['marketplace', 'marketplace (extensions and publishing)'],
   ['settings', "settings (Tutti's settings)"],
   ['routines', 'routines (scheduled prompts)'],
   ['mcp', 'mcp (MCP servers)'],

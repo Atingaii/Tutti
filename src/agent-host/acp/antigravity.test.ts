@@ -6296,6 +6296,233 @@ describe('Antigravity /swarm 集成（状态同步、死文案剥离与 Worker �
     }
   })
 
+  it('converges running swarm workers on disk killed: true and mid-session server restart notices (#5490)', async () => {
+    const fakeHome = await mkdtemp(path.join(os.tmpdir(), 'kettu-agy-swarm-kill-restart-'))
+    let swarmDir = ''
+    let activeClient: AgentContext | null = null
+    let activeSessionId = ''
+    const storeRows: Array<{
+      id: string
+      parentId: string
+      status: string
+      killed: boolean
+      agent: string
+      title: string
+    }> = []
+    try {
+      const { connection } = connect(
+        '1.5.30',
+        async (client, sessionId) => {
+          activeClient = client
+          activeSessionId = sessionId
+          swarmDir = agySwarmDir(sessionId, fakeHome, DEFAULT_AGY_APP_DATA_DIR)!
+          await mkdir(swarmDir, { recursive: true })
+          await writeFile(
+            path.join(swarmDir, 'swarm.json'),
+            JSON.stringify({
+              version: 1,
+              backend: 'local',
+              swarm_id: sessionId,
+              created_at: '2026-12-13T04:00:00Z',
+            }),
+          )
+          await writeFile(
+            path.join(swarmDir, 'members.json'),
+            JSON.stringify({
+              title: 'Kill & Restart Test',
+              members: {
+                coordinator: {
+                  conversation_id: sessionId,
+                  role: 'coordinator',
+                  phase: 'RUNNING',
+                  model: 'gemini-4-neon',
+                  workspace_mode: 'inherit',
+                  killed: false,
+                },
+                'audit-core': {
+                  conversation_id: 'worker-share-core',
+                  role: 'worker',
+                  phase: 'RUNNING',
+                  model: 'gemini-4-neon',
+                  workspace_mode: 'share',
+                  killed: false,
+                },
+                'audit-ui': {
+                  conversation_id: 'worker-share-ui',
+                  role: 'worker',
+                  phase: 'RUNNING',
+                  model: 'gemini-4-neon',
+                  workspace_mode: 'share',
+                  killed: false,
+                },
+              },
+            }),
+          )
+          storeRows.push(
+            {
+              id: 'worker-share-core',
+              parentId: sessionId,
+              status: 'CASCADE_RUN_STATUS_RUNNING',
+              killed: false,
+              agent: 'audit-core',
+              title: 'Audit core',
+            },
+            {
+              id: 'worker-share-ui',
+              parentId: sessionId,
+              status: 'CASCADE_RUN_STATUS_RUNNING',
+              killed: false,
+              agent: 'audit-ui',
+              title: 'Audit UI',
+            },
+          )
+          await client.notify(
+            methods.client.session.update,
+            update(sessionId, {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'tc-swarm-add-core',
+              name: 'swarm',
+              title: 'Run swarm',
+              kind: 'other',
+              rawInput: { action: 'add', name: 'audit-core', workspace: 'share' },
+              status: 'completed',
+            }),
+          )
+          await client.notify(
+            methods.client.session.update,
+            update(sessionId, {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'tc-swarm-add-ui',
+              name: 'swarm',
+              title: 'Run swarm',
+              kind: 'other',
+              rawInput: { action: 'add', name: 'audit-ui', workspace: 'share' },
+              status: 'completed',
+            }),
+          )
+        },
+        [],
+        true,
+        'end_turn',
+        {
+          home: fakeHome,
+          agySwarmDebounceMs: 20,
+          agySwarmPollMs: 50,
+          agyStore: async (parents) => storeRows.filter((row) => parents.includes(row.parentId)),
+        },
+      )
+
+      await connection.initialize('1.0.0')
+      const { sessionId } = await connection.newSession('/tmp/agy-probe')
+      const thread = threadTarget()
+      const subagentEffects: Array<Extract<MapperEffect, { kind: 'subagent' }>> = []
+      const origApply = thread.target.apply
+      thread.target.apply = (output) => {
+        for (const effect of output.effects) {
+          if (effect.kind === 'subagent') subagentEffects.push(effect)
+        }
+        origApply(output)
+      }
+      connection.register(sessionId, thread.target)
+
+      await connection.prompt(sessionId, [{ type: 'text', text: '/swarm start workers' }])
+
+      await vi.waitFor(
+        () => {
+          expect(
+            subagentEffects.some(
+              (e) => e.sessionId === 'worker-share-core' && e.state?.kind === 'running',
+            ),
+          ).toBe(true)
+          expect(
+            subagentEffects.some(
+              (e) => e.sessionId === 'worker-share-ui' && e.state?.kind === 'running',
+            ),
+          ).toBe(true)
+        },
+        { timeout: 2_000 },
+      )
+
+      // 1. Disk members.json marks audit-core killed while SQLite still holds CASCADE_RUN_STATUS_RUNNING.
+      await writeFile(
+        path.join(swarmDir, 'members.json'),
+        JSON.stringify({
+          title: 'Kill & Restart Test',
+          members: {
+            coordinator: {
+              conversation_id: activeSessionId,
+              role: 'coordinator',
+              phase: 'RUNNING',
+              model: 'gemini-4-neon',
+              workspace_mode: 'inherit',
+              killed: false,
+            },
+            'audit-core': {
+              conversation_id: 'worker-share-core',
+              role: 'worker',
+              phase: 'KILLED',
+              model: 'gemini-4-neon',
+              workspace_mode: 'share',
+              killed: true,
+            },
+            'audit-ui': {
+              conversation_id: 'worker-share-ui',
+              role: 'worker',
+              phase: 'RUNNING',
+              model: 'gemini-4-neon',
+              workspace_mode: 'share',
+              killed: false,
+            },
+          },
+        }),
+      )
+
+      await vi.waitFor(
+        () => {
+          expect(
+            subagentEffects.some(
+              (e) =>
+                e.sessionId === 'worker-share-core' &&
+                e.state?.kind === 'idle' &&
+                e.state.stopReason === 'cancelled' &&
+                e.swarmMember?.killed === true,
+            ),
+          ).toBe(true)
+        },
+        { timeout: 2_000 },
+      )
+
+      // 2. Unexpected mid-session server restart notice stops the remaining running worker even
+      //    though SQLite still reports CASCADE_RUN_STATUS_RUNNING.
+      await activeClient!.notify(
+        methods.client.session.update,
+        update(activeSessionId, {
+          sessionUpdate: 'notice',
+          severity: 'info',
+          title: 'All your subagents and background tasks have been stopped due to server restart.',
+        }),
+      )
+
+      await vi.waitFor(
+        () => {
+          expect(
+            subagentEffects.some(
+              (e) =>
+                e.sessionId === 'worker-share-ui' &&
+                e.state?.kind === 'idle' &&
+                e.state.stopReason === 'cancelled',
+            ),
+          ).toBe(true)
+        },
+        { timeout: 2_000 },
+      )
+
+      connection.close()
+    } finally {
+      await rm(fakeHome, { recursive: true, force: true })
+    }
+  })
+
   it('探测 ACP v1 fork 能力、兼容多账号实例，并对旧版与 -32601 提供优雅降级提示 (#4296)', async () => {
     // 1. 旧版 agy 1.5.22 不声明 sessionCapabilities.fork，initialize 准确关闭 forkSession 与 forkAtMessage。
     const legacyApp = agent({ name: 'agy-1.5.22' }).onRequest(methods.agent.initialize, () => ({
@@ -6656,6 +6883,122 @@ describe("agy's binary media reads", () => {
     // 4. 有效模型会话可正常发起 prompt。
     await connection.prompt(openedFallback.sessionId, [{ type: 'text', text: 'hello' }])
     expect(promptCalls).toEqual([openedFallback.sessionId])
+
+    connection.close()
+  })
+
+  it('marks agy sessions poisoned on empty model table, Unknown model ID, or unknown model key (#5190)', async () => {
+    let nextSessionId = 0
+    let sessionModelOptions: Array<{
+      id: string
+      name: string
+      category: 'model' | 'mode'
+      type: 'select'
+      currentValue: string
+      options: Array<{ value: string; name: string }>
+    }> = []
+    let failSetModelWithUnknownId = false
+    let failPromptWithUnknownKey = false
+
+    const fakeAgy = agent({ name: 'agy' })
+      .onRequest(methods.agent.initialize, () => ({
+        protocolVersion: 1,
+        agentInfo: { name: 'agy', version: '1.5.28' },
+        agentCapabilities: { loadSession: true, sessionCapabilities: { close: {} } },
+      }))
+      .onRequest(methods.agent.session.new, () => {
+        nextSessionId += 1
+        return {
+          sessionId: `agy-poison-${nextSessionId}`,
+          configOptions: [...sessionModelOptions],
+        }
+      })
+      .onRequest(methods.agent.session.setConfigOption, (ctx) => {
+        const { configId, value } = ctx.params
+        if (configId === 'model' && failSetModelWithUnknownId) {
+          throw RequestError.invalidParams('Unknown model ID')
+        }
+        sessionModelOptions = sessionModelOptions.map((option) =>
+          option.id === configId ? { ...option, currentValue: String(value) } : option,
+        )
+        return { configOptions: [...sessionModelOptions] }
+      })
+      .onRequest(methods.agent.session.prompt, () => {
+        if (failPromptWithUnknownKey) {
+          throw RequestError.internalError(
+            'unknown model key MODEL_PLACEHOLDER_M532: model not found',
+          )
+        }
+        return { stopReason: 'end_turn' as const }
+      })
+      .onRequest(methods.agent.session.close, () => ({}))
+
+    const connection = AcpConnection.connect(inProcessTransport(fakeAgy), {
+      agentId: 'antigravity',
+      name: 'Google Antigravity',
+      log: () => {},
+      traffic: () => {},
+      ignored: () => {},
+      account: () => {},
+    })
+    await connection.initialize('1.0.0')
+
+    // 1. Empty startup model table marks the session poisoned immediately.
+    sessionModelOptions = []
+    const emptySession = await connection.newSession('/repo')
+    expect(connection.isAgySessionPoisoned(emptySession.sessionId)).toBe(true)
+
+    // 1b. Mode-only session/new (missing model option) also marks a visible session poisoned (#5510),
+    //     while hidden probe sessions remain unpoisoned.
+    sessionModelOptions = [
+      {
+        id: 'mode',
+        name: 'Mode',
+        category: 'mode',
+        type: 'select',
+        currentValue: 'default',
+        options: [{ value: 'default', name: 'Default' }],
+      },
+    ]
+    const modeOnlySession = await connection.newSession('/repo')
+    expect(connection.isAgySessionPoisoned(modeOnlySession.sessionId)).toBe(true)
+    const hiddenModeOnly = await connection.newSession('/repo', { hidden: 'options' })
+    expect(connection.isAgySessionPoisoned(hiddenModeOnly.sessionId)).toBe(false)
+
+    // 2. Healthy session starts clean, turns poisoned when setConfigOption throws Unknown model ID,
+    //    and clears once a valid model update succeeds.
+    sessionModelOptions = [
+      {
+        id: 'model',
+        name: 'Model',
+        category: 'model',
+        type: 'select',
+        currentValue: 'gemini-4-neon',
+        options: [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }],
+      },
+    ]
+    const healthySession = await connection.newSession('/repo')
+    expect(connection.isAgySessionPoisoned(healthySession.sessionId)).toBe(false)
+
+    failSetModelWithUnknownId = true
+    await expect(
+      connection.setConfigOption(healthySession.sessionId, 'model', 'gemini-4-neon'),
+    ).rejects.toThrow(/Unknown model ID/i)
+    expect(connection.isAgySessionPoisoned(healthySession.sessionId)).toBe(true)
+
+    failSetModelWithUnknownId = false
+    await connection.setConfigOption(healthySession.sessionId, 'model', 'gemini-4-neon')
+    expect(connection.isAgySessionPoisoned(healthySession.sessionId)).toBe(false)
+
+    // 3. Prompt failing with unknown model key marks the session poisoned, cleared on closeSession.
+    failPromptWithUnknownKey = true
+    await expect(
+      connection.prompt(healthySession.sessionId, [{ type: 'text', text: 'go' }]),
+    ).rejects.toThrow(/unknown model key/i)
+    expect(connection.isAgySessionPoisoned(healthySession.sessionId)).toBe(true)
+
+    await connection.closeSession(healthySession.sessionId)
+    expect(connection.isAgySessionPoisoned(healthySession.sessionId)).toBe(false)
 
     connection.close()
   })

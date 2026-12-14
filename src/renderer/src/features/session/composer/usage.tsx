@@ -1,18 +1,15 @@
 import {
-  type CSSProperties,
   type KeyboardEvent,
   useCallback,
   useEffect,
   useId,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from 'react'
 import {
   ArrowDown01Icon,
   ArrowRight01Icon,
-  Database02Icon,
   MoreHorizontalIcon,
   RefreshIcon,
   Timer02Icon,
@@ -34,7 +31,6 @@ import type { LastRequest } from '@shared/model-requests'
 import {
   authoritativeExpiry,
   cacheHitOf,
-  knownExpiry,
   turnCacheHitOf,
   type CacheExpiry,
   type CacheHit,
@@ -62,6 +58,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@renderer/components/ui
 import { toast } from '@renderer/components/ui/toast'
 import { Skeleton } from '@renderer/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
+import { WaveFill } from '@renderer/components/wave-fill'
 import { useCacheLeft, useCachePhase } from '@renderer/features/prompt-cache/cache-phase'
 import { joinPlanTier } from '@renderer/features/account/model'
 import {
@@ -73,7 +70,12 @@ import {
   shownUsage,
 } from '@renderer/features/session/composer/context-bar'
 import { PANEL } from '@renderer/features/session/entries/helpers'
-import { planResetShort, usageTone, type UsageTone } from '@renderer/features/sidebar/plan-usage'
+import {
+  planReset,
+  planResetShort,
+  usageTone,
+  type UsageTone,
+} from '@renderer/features/sidebar/plan-usage'
 import { useLimitView } from '@renderer/hooks/use-limit-view'
 import { useTokenUnit } from '@renderer/hooks/use-token-unit'
 import {
@@ -82,6 +84,7 @@ import {
   exactCount,
   fullTime,
   limitLabel,
+  limitLength,
   limitShort,
   money,
   planAmount,
@@ -89,11 +92,11 @@ import {
   windowLabel,
 } from '@renderer/lib/format'
 import { errorMessage, host, sessionHost } from '@renderer/lib/host'
-import { limitLevel, limitPercent, shownPercent, type LimitView } from '@renderer/lib/plan-limit'
+import { limitPercent, shownPercent, type LimitView } from '@renderer/lib/plan-limit'
 import { menuCollisionPadding } from '@renderer/lib/platform'
 import { useNow } from '@renderer/lib/use-now'
 import { cn } from '@renderer/lib/utils'
-import { useSettingsStore } from '@renderer/stores/settings'
+import { prefersReducedMotion, useSettingsStore } from '@renderer/stores/settings'
 import { useThreadsStore } from '@renderer/stores/threads'
 import { loadContext, refreshLimits, useUsageStore } from '@renderer/stores/usage'
 import {
@@ -191,10 +194,9 @@ export function Ring({
 }
 
 /**
- * The prompt cache on the composer's tray: shows cumulative turn cache hit rate (falling back to
- * the latest request) alongside an authoritative TTL countdown when the agent reports one. Estimated
- * provider retention minimums stay inside the popover instead of putting a misleading stopwatch on
- * the tray. Clicking opens its dedicated prompt cache popover.
+ * The prompt cache on the composer's tray: a timer and the countdown, only when the agent reports
+ * the cache's lifetime, since an estimated one would put a misleading clock on the tray. Its hit
+ * rate is in the popover.
  */
 export function CacheButton({
   cache,
@@ -214,134 +216,48 @@ export function CacheButton({
   used: number
 }) {
   const { t } = useTranslation('composer')
-  const timed = knownExpiry(cache)
-  const authoritative = authoritativeExpiry(cache)
-  const trayTimed = authoritative ?? (!lastRequest && !turnCache ? timed : null)
-  const phase = useCachePhase(trayTimed)
-  // 底栏通过 cacheCountdown 全程展示到秒，必须按秒订阅以保持显示精度与刷新节拍一致；
-  // CacheButton 为独立叶子组件，不会触发父级 Composer 重渲染，且共享秒钟在页面隐藏时自动停表、到期后自动退订。
-  const time = useCacheLeft(trayTimed?.expiresAt ?? null, cacheCountdown, true)
+  const timed = authoritativeExpiry(cache)
+  const phase = useCachePhase(timed)
+  // Counts down to the second; this leaf re-renders alone, and the shared clock stops when hidden.
+  const time = useCacheLeft(timed?.expiresAt ?? null, cacheCountdown, true)
+  if (!timed || !phase) return null
   const turnHit = turnCacheHitOf(turnCache)
   const lastHit = cacheHitOf(lastRequest)
   const hit = turnHit ?? lastHit
-  const isTurnAggregate = turnHit !== null && turnHit.requests > 1
-  const singleStepHit = isTurnAggregate ? lastHit : null
-
-  if (trayTimed && phase) {
-    const expired = phase === 'expired'
-    const warn = phase === 'ending' && !running
-    const ttlState = expired ? 'expired' : warn ? 'warn' : 'ok'
-    const countdownText = trayTimed.estimate ? t('usage.cache.aboutShort', { time }) : (time ?? '')
-    const accessibleStatus = expired
-      ? t(trayTimed.estimate ? 'usage.cache.likelyExpired' : 'usage.cache.expired')
-      : trayTimed.estimate
-        ? t('usage.cache.about', { time })
-        : (time ?? '')
-
-    if (hit) {
-      const percent = Math.round(hit.share * 100)
-      const ttlLabel = expired ? t('usage.cache.expiredShort') : countdownText
-      return (
-        <Popover>
-          <PopoverTrigger
-            render={
-              <button
-                type="button"
-                aria-label={t('usage.cache.hitTtlButton', {
-                  percent,
-                  status: accessibleStatus,
-                })}
-                data-combined=""
-                data-phase={phase}
-                data-tone={warn ? 'warn' : undefined}
-                data-expired={expired ? '' : undefined}
-                className="ui-as-tray-link tutti-tray-link--meter tutti-tray-link--cache"
-              />
-            }
-          >
-            <Glyph icon={Database02Icon} size={13} className="tutti-tray-cache__db" />
-            <span className="tabular tutti-tray-cache__hit">{`${percent}%`}</span>
-            <span aria-hidden className="tutti-tray-cache__sep">
-              ·
-            </span>
-            <span className="tutti-tray-cache__ttl" data-state={ttlState}>
-              {!expired && (
-                <Glyph icon={Timer02Icon} size={12} className="tutti-tray-cache__icon" />
-              )}
-              <span className="tabular tutti-tray-cache__label">{ttlLabel}</span>
-            </span>
-          </PopoverTrigger>
-          <PopoverContent side="top" align="end" sideOffset={8} className="tutti-pop w-70">
-            <CachePart
-              cache={trayTimed}
-              phase={phase}
-              used={used}
-              hit={hit}
-              lastHit={singleStepHit}
-              turnRequests={turnHit?.requests ?? 1}
-            />
-          </PopoverContent>
-        </Popover>
-      )
-    }
-
-    const ttlLabel = expired
-      ? t(trayTimed.estimate ? 'usage.cache.likelyExpired' : 'usage.cache.expired')
-      : countdownText
-    return (
-      <Popover>
-        <PopoverTrigger
-          render={
-            <button
-              type="button"
-              aria-label={t('usage.cache.button', { time: accessibleStatus })}
-              data-phase={phase}
-              data-tone={warn ? 'warn' : undefined}
-              data-expired={expired ? '' : undefined}
-              className="ui-as-tray-link tutti-tray-link--meter tutti-tray-link--cache"
-            />
-          }
-        >
-          <span className="tutti-tray-cache__ttl" data-state={ttlState}>
-            <Glyph icon={Timer02Icon} size={13} className="tutti-tray-cache__icon" />
-            <span className="tabular tutti-tray-cache__label">{ttlLabel}</span>
-          </span>
-        </PopoverTrigger>
-        <PopoverContent side="top" align="end" sideOffset={8} className="tutti-pop w-70">
-          <CachePart
-            cache={trayTimed}
-            phase={phase}
-            used={used}
-            hit={null}
-            lastHit={null}
-            turnRequests={1}
-          />
-        </PopoverContent>
-      </Popover>
-    )
-  }
-  if (!hit) return null
-  const percent = Math.round(hit.share * 100)
+  const singleStepHit = turnHit !== null && turnHit.requests > 1 ? lastHit : null
+  const expired = phase === 'expired'
+  const warn = phase === 'ending' && !running
+  const label = expired ? t('usage.cache.expired') : (time ?? '')
   return (
     <Popover>
       <PopoverTrigger
         render={
           <button
             type="button"
-            aria-label={t('usage.cache.hitButton', { percent })}
+            aria-label={t('usage.cache.button', { time: label })}
+            data-phase={phase}
+            data-tone={warn ? 'warn' : undefined}
+            data-expired={expired ? '' : undefined}
             className="ui-as-tray-link tutti-tray-link--meter tutti-tray-link--cache"
           />
         }
       >
-        <Glyph icon={Database02Icon} size={13} className="tutti-tray-cache__db" />
-        <span className="tabular tutti-tray-cache__hit tutti-tray-cache__label">{`${percent}%`}</span>
+        <span
+          className="tutti-tray-cache__ttl"
+          data-state={expired ? 'expired' : warn ? 'warn' : 'ok'}
+        >
+          <Glyph icon={Timer02Icon} size={13} className="tutti-tray-cache__icon" />
+          <span className="tabular tutti-tray-cache__label">{label}</span>
+        </span>
       </PopoverTrigger>
       <PopoverContent side="top" align="end" sideOffset={8} className="tutti-pop w-70">
-        <CacheHitPart
+        <CachePart
+          cache={timed}
+          phase={phase}
+          used={used}
           hit={hit}
           lastHit={singleStepHit}
           turnRequests={turnHit?.requests ?? 1}
-          estimate={timed}
         />
       </PopoverContent>
     </Popover>
@@ -441,7 +357,7 @@ function CachePart({
           t(cache.estimate ? 'usage.cache.likelyExpired' : 'usage.cache.expired')
         ) : (
           <Trans
-            t={t}
+            ns="composer"
             i18nKey={cache.estimate ? 'usage.cache.leftLineAbout' : 'usage.cache.leftLine'}
             values={{ time: cacheCountdown(left), tokens: read }}
             components={{ time: <b /> }}
@@ -469,66 +385,6 @@ function CachePart({
                 : 'usage.cache.lastsMinutesShort',
             { count },
           )}
-        </span>
-      </span>
-    </div>
-  )
-}
-
-/** Real cache hit rate and token breakdown when no authoritative countdown is shown on the tray. */
-function CacheHitPart({
-  hit,
-  lastHit,
-  turnRequests,
-  estimate,
-}: {
-  hit: CacheHit
-  lastHit: CacheHit | null
-  turnRequests: number
-  /** Documented provider minimum retention, shown inside the popover without a tray stopwatch. */
-  estimate: KnownExpiry | null
-}) {
-  const { t } = useTranslation('composer')
-  const tokenUnit = useTokenUnit()
-  const percent = Math.round(hit.share * 100)
-  const estimateHours = estimate ? estimate.ttl % HOUR === 0 : false
-  const estimateCount = estimate
-    ? estimateHours
-      ? estimate.ttl / HOUR
-      : Math.round(estimate.ttl / MINUTE)
-    : 0
-  return (
-    <div className="tutti-cache">
-      <CacheArc share={hit.share} />
-      <b>{t('usage.cache.title')}</b>
-      <span className="tutti-cache__line tabular">
-        <Trans
-          t={t}
-          i18nKey={turnRequests > 1 ? 'usage.cache.turnHitLine' : 'usage.cache.hitLine'}
-          values={{
-            percent,
-            cached: tokens(hit.cacheRead, tokenUnit),
-            total: tokens(hit.totalInput, tokenUnit),
-            count: turnRequests,
-          }}
-          components={{ hit: <b /> }}
-        />
-      </span>
-      <CacheHitRows hit={hit} lastHit={lastHit} turnRequests={turnRequests} />
-      <span className="tutti-cache__note">
-        {t(estimate ? 'usage.cache.estimateNote' : 'usage.cache.dynamicNote')}
-      </span>
-      <span className="tutti-cache__foot tabular">
-        <span>{t('usage.cache.lastRequest', { time: clockTime(hit.at) })}</span>
-        <span>
-          {estimate
-            ? t(
-                estimateHours
-                  ? 'usage.cache.estimateLastsHours'
-                  : 'usage.cache.estimateLastsMinutes',
-                { count: estimateCount },
-              )
-            : t('usage.cache.dynamicLifetime')}
         </span>
       </span>
     </div>
@@ -603,13 +459,13 @@ export function ContextButton({
   const activeLimit = subscribed ? activeModelLimit(holding, now) : null
   const showContext = indicators.includes('context')
   const showQuota = indicators.includes('quota')
-  const showReset = indicators.includes('reset')
   const hasQuota = showQuota && activeLimit !== null && activeLimit.usedPercent !== null
-  const resetText =
-    showReset && activeLimit?.resetsAt && activeLimit.resetsAt > now
-      ? planResetShort(activeLimit.resetsAt, now)
+  const quotaReset =
+    hasQuota && activeLimit?.resetsAt && activeLimit.resetsAt > now
+      ? planReset(activeLimit.resetsAt, now)
       : null
-  const hasReset = resetText !== null
+  // The reset time matters on the tray only once the limit is used up.
+  const resetText = activeLimit?.state === 'reached' ? quotaReset : null
   const hasContext = showContext && usage !== null
   const cached = useUsageStore((s) => s.context[sessionId])
   const sidePanelAvailable = useViewStore(
@@ -628,16 +484,30 @@ export function ContextButton({
   useEffect(() => {
     if (readNow && key) loadContext(sessionId, key)
   }, [readNow, sessionId, key])
-  if (!hasContext && !hasQuota && !hasReset) return null
+  if (!hasContext && !hasQuota) return null
   const share = !pending && shown && shown.size > 0 ? shown.used / shown.size : 0
   const tone = pending ? 'low' : contextTone(share)
   const percent = Math.round(share * 100)
   const quotaPercent = hasQuota && activeLimit ? limitPercent(activeLimit, limitView) : null
   const quotaLevel = activeLimit ? METER[usageTone(activeLimit)] : 'ok'
-  const contextTokensText =
-    !pending && shown && shown.size > 0
-      ? `${tokens(shown.used, tokenUnit)}/${tokens(shown.size, tokenUnit)}`
-      : null
+  const quotaAlert = quotaLevel === 'high' || quotaLevel === 'full'
+  const quotaTitle =
+    hasQuota && activeLimit?.resetsAt && activeLimit.resetsAt > now
+      ? quotaReset
+        ? `${quotaReset} (${fullTime(activeLimit.resetsAt)})`
+        : t('usage.limits.resets', { time: fullTime(activeLimit.resetsAt) })
+      : undefined
+  const contextTitle = !hasContext
+    ? undefined
+    : !pending && read?.error
+      ? t('usage.breakdown.refreshFailed')
+      : !pending && shown && shown.size > 0
+        ? t('usage.context.summary', {
+            percent,
+            used: tokens(shown.used, tokenUnit),
+            size: tokens(shown.size, tokenUnit),
+          })
+        : undefined
   const ariaParts: string[] = []
   if (hasQuota && activeLimit && quotaPercent !== null) {
     ariaParts.push(
@@ -646,7 +516,7 @@ export function ContextButton({
       }),
     )
   }
-  if (hasReset && activeLimit?.resetsAt) {
+  if (resetText && activeLimit?.resetsAt) {
     ariaParts.push(t('usage.limits.resets', { time: fullTime(activeLimit.resetsAt) }))
   }
   if (hasContext) {
@@ -688,55 +558,36 @@ export function ContextButton({
             />
           }
         >
-          {(hasQuota || hasReset) && activeLimit && (
+          {hasQuota && activeLimit && quotaPercent !== null && (
             <span
               className="tutti-tray-quota"
               data-level={quotaLevel}
-              data-alert={limitLevel(activeLimit) !== 'ok' ? '' : undefined}
+              data-alert={quotaAlert ? '' : undefined}
+              title={quotaTitle}
             >
-              {hasQuota && quotaPercent !== null && (
-                <>
-                  <span className="tutti-tray-quota__bar" aria-hidden>
-                    <span
-                      className="tutti-tray-quota__fill"
-                      style={{
-                        transform: `scaleX(${Math.min(1, Math.max(0, quotaPercent / 100))})`,
-                      }}
-                    />
-                  </span>
-                  <span className="tabular tutti-tray-quota__percent">{quotaPercent}%</span>
-                </>
-              )}
-              {hasReset && resetText && (
-                <span className="tabular tutti-tray-quota__reset">
-                  <Glyph icon={Timer02Icon} size={11} />
-                  {resetText}
-                </span>
-              )}
+              <span className="tutti-tray-quota__bar" aria-hidden>
+                <span
+                  className="tutti-tray-quota__fill"
+                  style={{
+                    transform: `scaleX(${Math.min(1, Math.max(0, quotaPercent / 100))})`,
+                  }}
+                />
+              </span>
+              <span className="tutti-tray-quota__window">{limitLength(activeLimit)}</span>
+              <span className="tabular tutti-tray-quota__percent">{quotaPercent}%</span>
+              {resetText && <span className="tabular tutti-tray-quota__reset">{resetText}</span>}
             </span>
           )}
-          {(hasQuota || hasReset) && hasContext && (
-            <span className="tutti-tray-usage__sep" aria-hidden />
-          )}
           {hasContext && (
-            <span className="tutti-tray-context">
+            <span
+              className="tutti-tray-context"
+              data-level={pending ? 'ok' : METER[tone]}
+              title={contextTitle}
+            >
               <MeterRing share={share} level={METER[tone]} />
-              {pending ? (
-                <span className="tabular tutti-tray-meter__percent">—</span>
-              ) : (
-                <>
-                  {contextTokensText && (
-                    <span className="tabular tutti-tray-meter__tokens">
-                      {read?.error && '≈'}
-                      {contextTokensText}
-                    </span>
-                  )}
-                  <span className="tabular tutti-tray-meter__percent">
-                    {read?.error && '≈'}
-                    {`${percent}%`}
-                  </span>
-                </>
-              )}
+              <span className="tabular tutti-tray-meter__percent">
+                {pending ? '—' : `${read?.error ? '≈' : ''}${percent}%`}
+              </span>
             </span>
           )}
         </PopoverTrigger>
@@ -1147,23 +998,24 @@ function closedReport(
   return { ...stored, loading: read.loading, error: read.error }
 }
 
-/** The tray's ring: a pie on a disc tinted in the level's color, 14 px. */
+/** The tray's ring: a thin ink ring that takes the warning or danger color when tight, 14 px. */
 function MeterRing({ share, level }: { share: number; level: string }) {
-  const r = 5.5
+  const r = 5.75
   const c = 2 * Math.PI * r
   const used = Math.min(1, Math.max(0, share))
   return (
     <svg className="tutti-meter-ring" data-level={level} viewBox="0 0 14 14" aria-hidden>
-      <circle cx="7" cy="7" r="6.5" className="tutti-meter-ring__disc" />
-      <circle
-        cx="7"
-        cy="7"
-        r={r / 2}
-        className="tutti-meter-ring__pie"
-        strokeWidth={r}
-        strokeDasharray={`${used * (c / 2)} ${c}`}
-        transform="rotate(-90 7 7)"
-      />
+      <circle cx="7" cy="7" r={r} className="tutti-meter-ring__track" />
+      {used > 0 && (
+        <circle
+          cx="7"
+          cy="7"
+          r={r}
+          className="tutti-meter-ring__arc"
+          strokeDasharray={`${used * c} ${c}`}
+          transform="rotate(-90 7 7)"
+        />
+      )}
     </svg>
   )
 }
@@ -1718,39 +1570,16 @@ function itemLabel(item: PlanLimitItem): string {
   return limitLabel(item.limit)
 }
 
-/** Taller than any plan limit card can be, px: a card with its meta row wrapped is about 66. */
-const WAVE_CARD_ROWS = 80
-/** Extra SVG bleed on the left so shifting past 100% never exposes a gap at the left edge. */
-const WAVE_PAD_LEFT = 16
-/** Extra SVG room on the right for the front crest and the trailing back wave. */
-const WAVE_PAD_RIGHT = 10
-/** Wave amplitude and back-wave lead in SVG units. */
-const WAVE_AMP = 2.8
-const WAVE_BACK_LEAD = 3.6
 /** Duration of the level transition, ms, shared by the wave and percentage readout. */
 const WAVE_TRANSITION_MS = 320
-/** Settle delay after the transition ends before pausing hidden edge waves. */
-const WAVE_SETTLE_MS = 360
 
 const PLAN_VIEWS: readonly LimitView[] = ['left', 'used']
 
 const useIsomorphicLayoutEffect = typeof document !== 'undefined' ? useLayoutEffect : useEffect
 
-/** Whether reduced motion is active via app setting, document attribute, or OS preference. */
+/** Whether reduced motion is active via app setting, OS preference, or active theme. */
 function isReducedMotion(): boolean {
-  const setting = useSettingsStore.getState().settings?.appearance?.reduceMotion
-  if (setting === 'always') return true
-  if (
-    typeof document !== 'undefined' &&
-    document.documentElement?.getAttribute?.('data-reduce-motion') === 'always'
-  ) {
-    return true
-  }
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  )
+  return prefersReducedMotion()
 }
 
 function easeOutQuint(t: number): number {
@@ -1759,178 +1588,6 @@ function easeOutQuint(t: number): number {
 
 function formatLimitPercent(value: number | null): string {
   return value === null ? '\u2014' : `${value}%`
-}
-
-/**
- * A wave layer repeats its edge every `length` px and slides by exactly that far per loop, so
- * the flow never jumps. The layer is taller than the card by one length to stay covered.
- */
-interface PlanWave {
-  length: number
-  seconds: number
-  rows: number
-}
-
-const planWave = (length: number, seconds: number): PlanWave => ({
-  length,
-  seconds,
-  rows: WAVE_CARD_ROWS + length,
-})
-
-/** The front edge flows up and the back one down, a little longer and slower. */
-const FRONT_WAVE = planWave(40, 5.4)
-const BACK_WAVE = planWave(58, 7.2)
-
-/** A cosine edge, one point per pixel row, as the points of an SVG path. */
-function waveEdge(x: number, amp: number, wave: PlanWave, phase: number): string {
-  const points: string[] = []
-  for (let y = 0; y <= wave.rows; y++) {
-    const edge = x + amp * Math.cos((2 * Math.PI * y) / wave.length + phase)
-    points.push(`${edge.toFixed(2)} ${y}`)
-  }
-  return points.join(' L ')
-}
-
-/** A fixed phase per card, spread by a multiplicative hash, so cards never move in step. */
-function wavePhase(seed: string): number {
-  let hash = 0
-  for (const char of seed) hash = Math.imul(hash ^ char.charCodeAt(0), 2654435761)
-  return ((hash >>> 0) / 2 ** 32) * 2 * Math.PI
-}
-
-function waveLayerStyle({ length, seconds, rows }: PlanWave, width: number): CSSProperties {
-  const svgWidth = WAVE_PAD_LEFT + width + WAVE_PAD_RIGHT
-  return {
-    left: `${(-WAVE_PAD_LEFT / width) * 100}%`,
-    width: `${(svgWidth / width) * 100}%`,
-    height: rows,
-    '--wave-length': `${length}px`,
-    '--wave-seconds': `${seconds}s`,
-  } as CSSProperties
-}
-
-/**
- * Horizontal translateX percentage for the wave level layer so the front crest aligns with
- * `percent`, slides past the left edge at 0%, and clears the right edge cleanly at >= 99%.
- */
-function waveShiftPercent(percent: number, width: number): number {
-  if (percent <= 0) {
-    return -100 - ((WAVE_PAD_RIGHT + 2) / width) * 100
-  }
-  if (percent >= 99) {
-    return ((WAVE_AMP + 2) / width) * 100
-  }
-  // A very low non-zero value keeps at least 12px of water so a warning never vanishes.
-  const x = Math.max(12, Math.min(width - 4, (percent / 100) * width))
-  return (x / width) * 100 - 100
-}
-
-type WaveState = 'empty' | 'partial' | 'full'
-
-/**
- * The water of a plan limit card. The outer level wrapper shifts horizontally via compositor
- * transform/opacity across 0%, partial, and 100% states, while each inner wrapper span carries
- * the looping vertical flow so the static SVG never triggers main-thread repainting.
- */
-function PlanWaveFill({ percent, wide }: { percent: number; wide: boolean }) {
-  const uid = useId()
-  const clamped = Math.min(100, Math.max(0, percent))
-  const state: WaveState = clamped <= 0 ? 'empty' : clamped >= 99 ? 'full' : 'partial'
-  const [settledPercent, setSettledPercent] = useState(clamped)
-  const settled = (state === 'empty' || state === 'full') && settledPercent === clamped
-
-  useEffect(() => {
-    if (state === 'partial' || settledPercent === clamped) return
-    const delay = isReducedMotion() ? 0 : WAVE_SETTLE_MS
-    const timer = setTimeout(() => setSettledPercent(clamped), delay)
-    return () => clearTimeout(timer)
-  }, [clamped, settledPercent, state])
-
-  const width = wide ? 280 : 150
-  const svgWidth = WAVE_PAD_LEFT + width + WAVE_PAD_RIGHT
-  const frontX = WAVE_PAD_LEFT + width
-  const backX = frontX + WAVE_BACK_LEAD
-
-  const { frontEdge, backEdge } = useMemo(() => {
-    const phase = wavePhase(uid)
-    return {
-      frontEdge: waveEdge(frontX, WAVE_AMP, FRONT_WAVE, phase),
-      backEdge: waveEdge(backX, WAVE_AMP * 0.8, BACK_WAVE, phase * 1.7 + 1),
-    }
-  }, [backX, frontX, uid])
-
-  const shift = waveShiftPercent(clamped, width)
-  const frontGradId = `${uid}-f`
-  const backGradId = `${uid}-b`
-
-  return (
-    <span
-      className="tutti-limit__wave"
-      data-state={state}
-      data-settled={settled ? '' : undefined}
-      aria-hidden
-    >
-      <span
-        className="tutti-limit__wave-level"
-        style={{ transform: `translate3d(${shift.toFixed(3)}%, 0, 0)` }}
-      >
-        <span className="tutti-limit__wave-back" style={waveLayerStyle(BACK_WAVE, width)}>
-          <svg viewBox={`0 0 ${svgWidth} ${BACK_WAVE.rows}`} preserveAspectRatio="none">
-            <defs>
-              <linearGradient
-                id={backGradId}
-                gradientUnits="userSpaceOnUse"
-                x1={frontX - 48}
-                y1="0"
-                x2={backX + WAVE_AMP}
-                y2="0"
-              >
-                <stop offset="0%" style={{ stopColor: 'var(--wave-alt)', stopOpacity: 0 }} />
-                <stop offset="72%" style={{ stopColor: 'var(--wave-alt)', stopOpacity: 0.03 }} />
-                <stop
-                  offset="100%"
-                  style={{ stopColor: 'var(--wave-alt)', stopOpacity: 'var(--plan-wave-back)' }}
-                />
-              </linearGradient>
-            </defs>
-            <path
-              d={`M -4 0 L ${backEdge} L -4 ${BACK_WAVE.rows} Z`}
-              fill={`url(#${backGradId})`}
-            />
-          </svg>
-        </span>
-        <span className="tutti-limit__wave-front" style={waveLayerStyle(FRONT_WAVE, width)}>
-          <svg viewBox={`0 0 ${svgWidth} ${FRONT_WAVE.rows}`} preserveAspectRatio="none">
-            <defs>
-              <linearGradient
-                id={frontGradId}
-                gradientUnits="userSpaceOnUse"
-                x1={WAVE_PAD_LEFT}
-                y1="0"
-                x2={frontX}
-                y2="0"
-              >
-                <stop
-                  offset="0%"
-                  style={{ stopColor: 'var(--wave-color)', stopOpacity: 'var(--plan-wave-a)' }}
-                />
-                <stop
-                  offset="100%"
-                  style={{ stopColor: 'var(--wave-color)', stopOpacity: 'var(--wave-fill-b)' }}
-                />
-              </linearGradient>
-            </defs>
-            <path
-              d={`M -4 0 L ${frontEdge} L -4 ${FRONT_WAVE.rows} Z`}
-              fill={`url(#${frontGradId})`}
-            />
-            <path d={`M ${frontEdge}`} className="tutti-limit__wave-edge" />
-          </svg>
-        </span>
-      </span>
-      <span className="tutti-limit__wave-glint" />
-    </span>
-  )
 }
 
 /**
@@ -2122,7 +1779,7 @@ function PlanLimitGroups({
                     data-zero={fill === 0 ? '' : undefined}
                     data-full={fill >= 99 ? '' : undefined}
                   >
-                    <PlanWaveFill percent={fill} wide={isFullWidth} />
+                    <WaveFill percent={fill} width={isFullWidth ? 280 : 150} />
                     <div className="tutti-limit__row">
                       <span className="tutti-limit__label" title={limitLabel(limit)}>
                         {itemLabel(item)}
@@ -2456,10 +2113,12 @@ function EstimateList({
 /** Plan and limit breakdown for sidebar account hover cards, sharing the wave-fill card layout. */
 export function PlanPart({
   limits,
+  holding,
   account,
   showHeader = true,
 }: {
   limits: PlanLimit[]
+  holding?: PlanLimit[]
   account: AgentAccount | null
   /** Pass false when the hover card already shows the plan tier in its top row. */
   showHeader?: boolean
@@ -2467,7 +2126,7 @@ export function PlanPart({
   const { t } = useTranslation('composer')
   const plan = account?.label ? joinPlanTier(account.label, account.tier) : null
   if (!showHeader) {
-    return <PlanLimitGroups limits={limits} />
+    return <PlanLimitGroups limits={limits} holding={holding} />
   }
   return (
     <div className="flex flex-col gap-2 text-hint">
@@ -2478,7 +2137,7 @@ export function PlanPart({
         </span>
         {plan && <span className="tutti-ctx__tier">{plan}</span>}
       </div>
-      <PlanLimitGroups limits={limits} />
+      <PlanLimitGroups limits={limits} holding={holding} />
     </div>
   )
 }

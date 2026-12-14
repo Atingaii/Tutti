@@ -5,6 +5,7 @@ import type { Platform } from '@shared/platform'
 import type { DiscoveredHost, DiscoveredHosts } from '@shared/remote/discovery'
 import {
   hostDisplayName,
+  hostOriginalName,
   isHostOnline,
   normalizeHostDisplayName,
   resolveHostDisplayLabel,
@@ -115,10 +116,11 @@ export const dismissSshUpdate = (id: string): void => setSshUpdate(id, null)
 
 function toOtherHost(host: HostStatus): OtherHost {
   const displayName = hostDisplayName(host)
+  const original = hostOriginalName(host)
   return {
     id: host.id,
     name: displayName,
-    ...(host.displayName && host.displayName !== host.name ? { hostName: host.name } : {}),
+    ...(original ? { hostName: original } : {}),
     platform: host.platform,
     version: host.version,
     connection: host.connection,
@@ -129,19 +131,22 @@ function toOtherHost(host: HostStatus): OtherHost {
 
 /**
  * Effective label for this computer in sidebar headers and host selectors:
- * uses the explicit custom local name (`remote.name`) when set, otherwise falls back to
- * the localized default label (such as "This computer" / "This Mac").
+ * uses the explicit custom local name (`remote.name`) when set, otherwise the system name when
+ * `bySystemName` (`appearance.thisComputerName`), else the localized default label (such as
+ * "This computer").
  */
 export function localHostLabel(
   customName: string | null | undefined,
   self: Pick<HostsStatus['self'], 'name' | 'systemName'> | null | undefined,
   fallback: string,
+  bySystemName = false,
 ): string {
   const trimmed = customName?.trim()
   if (trimmed) return trimmed
   const selfName = self?.name?.trim()
   const systemName = self?.systemName?.trim()
   if (selfName && systemName && selfName !== systemName) return selfName
+  if (bySystemName && systemName) return systemName
   return fallback
 }
 
@@ -162,9 +167,12 @@ export function nextLocalHostName(
 /** Reactive label for this computer across sidebar headers and host selectors. */
 export function useLocalHostLabel(fallback: string): string {
   const customName = useSettingsStore((s) => s.settings.remote.name)
+  const bySystemName = useSettingsStore(
+    (s) => s.settings.appearance.thisComputerName === 'systemName',
+  )
   const self = useHostsStore((s) => s.status?.self ?? null)
   if (isWorkspace && self?.name) return self.name
-  return localHostLabel(customName, self, fallback)
+  return localHostLabel(customName, self, fallback, bySystemName)
 }
 
 const sortedStatusHostsCache = new WeakMap<readonly HostStatus[], OtherHost[]>()
@@ -395,14 +403,17 @@ export function initHosts(): void {
       KEPT_KEY,
       status.hosts
         .filter((host) => !isAccountHost(host.id))
-        .map((host) => ({
-          id: host.id,
-          name: hostDisplayName(host),
-          ...(host.displayName && host.displayName !== host.name ? { hostName: host.name } : {}),
-          platform: host.platform,
-          version: host.version,
-          lastOnlineAt: host.lastOnlineAt,
-        })),
+        .map((host) => {
+          const original = hostOriginalName(host)
+          return {
+            id: host.id,
+            name: hostDisplayName(host),
+            ...(original ? { hostName: original } : {}),
+            platform: host.platform,
+            version: host.version,
+            lastOnlineAt: host.lastOnlineAt,
+          }
+        }),
     )
   })
 }

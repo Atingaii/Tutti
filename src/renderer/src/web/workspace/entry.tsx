@@ -45,7 +45,43 @@ async function enter(): Promise<void> {
       const route = ['/register', '/forgot-password'].includes(location.pathname)
         ? location.pathname
         : '/login'
-      history.replaceState(null, '', expired ? '/login?notice=session-ended' : route)
+      if (location.pathname !== '/forgot-password')
+        history.replaceState(
+          null,
+          '',
+          expired
+            ? '/login?notice=session-ended'
+            : location.pathname === '/admin' ||
+                new URLSearchParams(location.search).get('next') === 'admin'
+              ? '/login?next=admin'
+              : route,
+        )
+      const module = await loadAccount()
+      if (!module) throw new Error('Account page unavailable')
+      module.showAccount(root, 'login')
+      return
+    }
+    if (snapshot && location.pathname === '/market') {
+      const { showMarket } = await import('./management-page')
+      clearTimeout(delayed)
+      showMarket(root, snapshot)
+      return
+    }
+    if (snapshot && location.pathname === '/admin') {
+      if (!snapshot.admin) {
+        location.replace('/?manage')
+        return
+      }
+      const { showAdmin } = await import('./management-page')
+      clearTimeout(delayed)
+      showAdmin(root, snapshot)
+      return
+    }
+    if (
+      snapshot &&
+      location.pathname === '/forgot-password' &&
+      location.hash.startsWith('#reset=')
+    ) {
       const module = await loadAccount()
       if (!module) throw new Error('Account page unavailable')
       module.showAccount(root, 'login')

@@ -1,3 +1,4 @@
+import type { ThreadEntry } from '@shared/thread'
 import { memo, useEffect, useMemo, useState } from 'react'
 import {
   ArrowDown01Icon,
@@ -15,13 +16,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import type { ProjectRepository } from '@shared/agent-host'
-import { isBotWorkSession } from '@shared/bots'
-import {
-  isDiffContentItem,
-  toolContentItems,
-  type ThreadEntry,
-  type ToolEntry,
-} from '@shared/thread'
+import { isDiffContentItem, toolContentItems, type ToolEntry } from '@shared/thread'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { Button } from '@renderer/components/ui/button'
 import {
@@ -55,7 +50,7 @@ import { relativePath } from '@renderer/lib/format'
 import { errorMessage } from '@renderer/lib/host'
 import { fileManagerName } from '@renderer/lib/platform'
 import { cn } from '@renderer/lib/utils'
-import { useBotsStore } from '@renderer/stores/bots'
+import { useBotsStore, useBotWorkReadOnly } from '@renderer/stores/bots'
 import { openDiff, openFile } from '@renderer/stores/files'
 import { useGitStore } from '@renderer/stores/git'
 import { findProjectForRepoPath, repoPathBasename } from '@renderer/stores/project-repos'
@@ -169,7 +164,7 @@ function ChangesCardBody({
   const [undoOpen, setUndoOpen] = useState(false)
   const [undoneLocally, setUndoneLocally] = useState(false)
   const summary = useSessionsStore((s) => s.byId[sessionId])
-  const botWork = isBotWorkSession(summary)
+  const botWork = useBotWorkReadOnly(summary)
   const sidePanelAvailable = useViewStore(
     (s) => s.main.kind !== 'bot' && !isBotBoardPanel(s, sessionId),
   )

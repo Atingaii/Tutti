@@ -23,7 +23,7 @@ import {
   type WorktreeRepositoryRecord,
 } from '@shared/git'
 import { parseBotDelivery, type BotDelivery } from '@shared/bot-delivery'
-import { isBotRequestSourceKind, type BotSessionRef } from '@shared/bots'
+import { isBotRequestSourceKind, isBotWorkVisibility, type BotSessionRef } from '@shared/bots'
 import type { RemoteStarterRef } from '@shared/host-dispatch'
 import {
   isTaskPermissionPolicy,
@@ -1394,6 +1394,7 @@ function botRefOf(value: unknown): { bot?: BotSessionRef } {
       ...(isString(value.botName) ? { botName: value.botName } : {}),
       ...(isString(value.botHandle) ? { botHandle: value.botHandle } : {}),
       ...(isBotRequestSourceKind(value.sourceKind) ? { sourceKind: value.sourceKind } : {}),
+      ...(isBotWorkVisibility(value.visibility) ? { visibility: value.visibility } : {}),
     },
   }
 }
@@ -2473,7 +2474,6 @@ function parseAgentProvidersConfig(value: unknown): AgentProvidersConfig | null 
   const seen = new Set<string>()
   for (const item of value.bindings) {
     if (!isRecord(item) || !isString(item.providerId) || item.providerId === '') continue
-    if (!isString(item.mainModel)) continue
     if (seen.has(item.providerId)) continue
     seen.add(item.providerId)
     let terminal: AgentProviderTerminalConfig | undefined
@@ -2488,7 +2488,7 @@ function parseAgentProvidersConfig(value: unknown): AgentProvidersConfig | null 
     }
     bindings.push({
       providerId: item.providerId,
-      mainModel: item.mainModel,
+      ...(isString(item.mainModel) && item.mainModel !== '' ? { mainModel: item.mainModel } : {}),
       ...(isString(item.fastModel) && item.fastModel !== '' ? { fastModel: item.fastModel } : {}),
       ...(isString(item.subagentModel) && item.subagentModel !== ''
         ? { subagentModel: item.subagentModel }
@@ -2499,6 +2499,7 @@ function parseAgentProvidersConfig(value: unknown): AgentProvidersConfig | null 
         ? { contextWindow: item.contextWindow }
         : {}),
       ...(terminal ? { terminal } : {}),
+      ...(typeof item.convert === 'boolean' ? { convert: item.convert } : {}),
     })
   }
   let defaultSelection: AgentDefaultProviderChoice | null | undefined

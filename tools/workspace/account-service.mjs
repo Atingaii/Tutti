@@ -20,6 +20,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { management, officialCatalog } from './management.mjs'
 import { mailbox, challengeFrame, submitMail, verifyChallenge } from './registration.mjs'
 
 const MINUTE = 60_000
@@ -407,6 +408,7 @@ export function createAccountService({
   release = async () => null,
   releaseKey = async () => null,
   onUpdateStatus,
+  bootstrapAdmin,
   now = Date.now,
   bodyTimeoutMs = 5000,
 } = {}) {
@@ -593,7 +595,7 @@ export function createAccountService({
       AND generation = ? AND refresh_hash IS NOT NULL
     `),
     hasRoom: stmt(`
-      SELECT COUNT(*) < 100 OR EXISTS (
+      SELECT COUNT(*) < ? OR EXISTS (
         SELECT 1 FROM machines WHERE relay_id = ? AND account_id = ? AND refresh_hash IS NOT NULL
       ) AS allowed FROM machines WHERE account_id = ? AND refresh_hash IS NOT NULL
     `),
@@ -634,7 +636,7 @@ export function createAccountService({
   function browser(request) {
     const hash = cookieHash(request)
     const row = hash && sessions.byToken.get(hash, now())
-    if (!row) fail(401, 'unauthorized')
+    if (!row || members.disabled(row.accountId)) fail(401, 'unauthorized')
     for (const name of ['x-tutti-session', 'x-kettu-session']) {
       if (request.headersDistinct[name] && header(request, name) !== row.id)
         fail(401, 'unauthorized')
@@ -650,6 +652,7 @@ export function createAccountService({
     if (
       !claims ||
       !claims.generation ||
+      members.disabled(claims.accountId) ||
       !machines.active.get(claims.familyId, claims.accountId, claims.generation)
     ) {
       fail(401, 'invalid_token')
@@ -750,12 +753,13 @@ export function createAccountService({
     limitMobileTotal('mobile', time)
   }
 
-  async function sendCode({ ip, body, request, response, hostname }, purpose) {
+  async function sendCode({ ip, body, request, response, hostname }, purpose, initiatedBy = null) {
     if (!registration) fail(503, 'registration_unavailable')
     const session = purpose === 'verify' ? browser(request) : null
     const email = mailbox(session ? session.account.email : body.email)
     if (!email) fail(400, 'invalid_email')
-    if (!session) {
+    if (purpose === 'signup') members.signup(body.invite)
+    if (!session && !initiatedBy) {
       if (body.mobileTicket !== undefined) {
         consumeMobileTicket(request, body.mobileTicket, email, purpose, hostname, ip)
       } else await requireChallenge(ip, body.turnstile, purpose, hostname)
@@ -785,7 +789,7 @@ export function createAccountService({
     })
     // Return before queue submission. Unknown and unverified addresses have the
     // same response and cooldown, including when the local mail queue is down.
-    if (purpose === 'reset') {
+    if (purpose === 'reset' && !initiatedBy) {
       send(response, 200, { challengeId })
       if (!verified) return
     }
@@ -793,12 +797,13 @@ export function createAccountService({
       await registration.send({
         email,
         code,
+        ...(initiatedBy && { resetChallenge: challengeId }),
         purpose,
         origin,
         language: body.language === 'zh-CN' ? 'zh-CN' : 'en',
       })
     } catch {
-      if (purpose === 'reset') {
+      if (purpose === 'reset' && !initiatedBy) {
         console.error('Password reset mail could not be queued')
         return
       }
@@ -901,6 +906,7 @@ export function createAccountService({
     const created = transaction(() => {
       const time = now()
       if (registering) {
+        members.signup(body.invite, true)
         consumeCode(codes.signup, email, body.challengeId, time)
         if (!accounts.insert.run(account.id, email, salt, hash).changes) return false
         // A name conflict rolls back the account and the code consumption together.
@@ -914,6 +920,7 @@ export function createAccountService({
       ) {
         fail(401, 'invalid_credentials')
       }
+      members.login(account, registering)
       const oldHash = cookieHash(request)
       const previous = oldHash && sessions.byToken.get(oldHash, time)
       if (previous) sessions.remove.run(previous.id)
@@ -931,6 +938,7 @@ export function createAccountService({
   // Update requests only ask an enrolled daemon to run its own signed updater. No URLs,
   // arguments or install commands are accepted from browsers or passed to the daemon.
   const reports = new Map()
+  const members = management({ db, now, transaction, fail, reports, bootstrapAdmin })
   const updateWindow = 15 * MINUTE
   const limitUpdates = rateLimit(3, MINUTE)
   const currentRelease = async () => {
@@ -1010,6 +1018,7 @@ export function createAccountService({
         header(request, 'x-tutti-wait') ?? '',
       )
     const waiting = match && Number(match[1]) === target ? match[2] : undefined
+    if (!migration) members.seen(familyId, revision)
     const report = { seen: now(), generation, revision, migration, job, target, waiting }
     reports.set(familyId, report)
     // A service restart can lose the in-memory job while the installer is still running.
@@ -1034,6 +1043,7 @@ export function createAccountService({
     const updates = Object.fromEntries(rows.map(({ id }) => [id, updateInfo(id, target)]))
     return {
       ...session,
+      ...members.info(session.account.id),
       preferences: readPreferences(session.account.id),
       ...(sidebarLayout && {
         sidebarLayout: {
@@ -1076,6 +1086,25 @@ export function createAccountService({
     mark: stmt('INSERT OR IGNORE INTO retired_memories VALUES (?, ?)'),
   }
   const browserWrites = {
+    async 'POST /api/workspace/manage'(context) {
+      const { request, body } = context
+      const { account, sessionId } = browser(request)
+      if (header(request, 'x-tutti-session') !== sessionId) fail(401, 'unauthorized')
+      if (body.action === 'official') return officialCatalog()
+      if (body.action === 'reset') {
+        if (members.role(account.id) !== 'admin') fail(403, 'forbidden')
+        const target = typeof body.id === 'string' && accounts.byId.get(body.id)
+        if (!target || !mailboxes.verified.get(target.email)) fail(400, 'unverified')
+        await sendCode(
+          { ...context, body: { email: target.email, language: body.language } },
+          'reset',
+          account.id,
+        )
+        members.audit(account.id, 'reset', target.id)
+        return {}
+      }
+      return members.run(account.id, body)
+    },
     'POST /api/workspace/memory-index'({ request, body }) {
       const { account, sessionId } = browser(request)
       if (header(request, 'x-tutti-session') !== sessionId) fail(401, 'unauthorized')
@@ -1262,9 +1291,7 @@ export function createAccountService({
     },
     [REVOKE_MACHINE]({ request, id }) {
       return transaction(() => {
-        if (!machines.revokeOwned.run(id, browser(request).account.id).changes) {
-          fail(404, 'not_found')
-        }
+        members.device(browser(request).account.id, id, false)
         return {}
       })
     },
@@ -1275,6 +1302,9 @@ export function createAccountService({
   }
 
   const routes = {
+    'GET /api/workspace/registration'() {
+      return { registration: members.policy().registration }
+    },
     'GET /api/workspace/signup-check'({ response }) {
       if (!registration) fail(503, 'registration_unavailable')
       challengeFrame(response, registration.sitekey, 'signup')
@@ -1288,6 +1318,11 @@ export function createAccountService({
       const target = await currentRelease()
       return transaction(() => {
         const session = browser(request)
+        members.activity(
+          session.account.id,
+          header(request, 'x-tutti-client'),
+          header(request, 'x-tutti-version'),
+        )
         return directory(session, target)
       }, 'BEGIN')
     },
@@ -1298,10 +1333,18 @@ export function createAccountService({
         const enrollment = enrollments.redeem.get(tokenHash, time, time)
         if (!enrollment) fail(401, 'invalid_enrollment')
         const { accountId } = enrollment
+        if (members.disabled(accountId)) fail(401, 'invalid_enrollment')
+        if (
+          stmt(
+            'SELECT 1 FROM workspace_released WHERE relay_id=? OR host_key=? OR device_key=?',
+          ).get(relayId, hostKey, deviceKey)
+        )
+          fail(409, 'fresh_identity_required')
         if (machines.duplicateKey.get(relayId, hostKey, deviceKey)) {
           fail(409, 'machine_binding_conflict')
         }
-        if (!machines.hasRoom.get(relayId, accountId, accountId).allowed) fail(409, 'device_limit')
+        if (!machines.hasRoom.get(members.limit(accountId), relayId, accountId, accountId).allowed)
+          fail(409, 'device_limit')
         const refreshToken = randomToken('kwr_')
         const generation = randomUUID()
         const machine = machines.bind.get(
@@ -1316,6 +1359,7 @@ export function createAccountService({
           generation,
         )
         if (!machine) fail(409, 'machine_binding_conflict')
+        members.audit(accountId, 'enroll', machine.id)
         return {
           familyId: machine.id,
           account: profile(accounts.byId.get(accountId)),
@@ -1329,7 +1373,7 @@ export function createAccountService({
       if (body.grant_type !== 'refresh_token') fail(400, 'unsupported_grant_type')
       const hash = tokenDigest(body.refresh_token, 'kwr_')
       const machine = hash && machines.byRefresh.get(hash)
-      if (!machine) fail(400, 'invalid_grant')
+      if (!machine || members.disabled(machine.accountId)) fail(400, 'invalid_grant')
       // A lost refresh response can be retried with the same credential until re-enrollment.
       return daemonTokens(machine, body.refresh_token)
     },
@@ -1379,7 +1423,7 @@ export function createAccountService({
       const active = generation
         ? machines.active.get(familyId, accountId, generation)
         : sessions.active.get(familyId, accountId, now())
-      if (!active) fail(401, 'invalid_token')
+      if (!active || members.disabled(accountId)) fail(401, 'invalid_token')
       // Relay v0.1.6 adds five minutes to this value when it computes the grant deadline.
       return { accountId, familyId, expiresAt: expiresAt - RELAY_GRACE }
     },

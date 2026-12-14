@@ -242,7 +242,6 @@ export interface ModelLists {
   /** Every model the agent lists, but one shown as another, in the agent's order. */
   all: ModelRead[]
   /** All pinned favorites, or at most `MAIN_MODELS` automatic choices. */
-  hasFavorites: boolean
   main: ModelRead[]
   /** The chosen model's row. */
   chosen: ModelRead | null
@@ -254,6 +253,8 @@ export interface ModelLists {
   several: boolean
   /** The model the agent's Default stands for, whose row carries the Default tag. */
   defaultValue: string | null
+  /** Whether the main list comes from the user's explicit favorite models. */
+  hasFavorites: boolean
 }
 
 /**
@@ -266,14 +267,16 @@ export function modelLists(
   choices: Choices,
   current: string | undefined,
   kept: KeptModels = {},
+  limit: number = MAIN_MODELS,
 ): ModelLists {
+  const cap = Math.max(1, limit)
   const all = choices.filter((c) => !c.shownAs).map((c, i) => readModel(c, i))
   markOlder(all)
   const byValue = new Map(all.map((r) => [r.value, r]))
   const several = new Set(all.filter((r) => !r.isDefault).map((r) => r.provider)).size > 1
   const picked: ModelRead[] = []
   const take = (read: ModelRead | undefined) => {
-    if (read && picked.length < MAIN_MODELS && !picked.includes(read)) picked.push(read)
+    if (read && picked.length < cap && !picked.includes(read)) picked.push(read)
   }
   const favorites = (kept.pinned ?? []).flatMap((v) => byValue.get(v) ?? [])
   picked.push(...new Set(favorites))
@@ -297,12 +300,12 @@ export function modelLists(
   return {
     all,
     main,
-    hasFavorites: favorites.length > 0,
     chosen,
     extra: chosen && !main.includes(chosen) ? chosen : null,
     more: all.filter((r) => !main.includes(r)),
     several,
     defaultValue: shownAs && byValue.has(shownAs) ? shownAs : null,
+    hasFavorites: favorites.length > 0,
   }
 }
 
@@ -404,4 +407,29 @@ export function defaultUses(read: ModelRead, all: readonly ModelRead[]): string 
   const id = read.choice.modelId
   if (!id) return null
   return all.find((r) => !r.isDefault && (r.choice.modelId ?? r.value) === id)?.name ?? id
+}
+
+/**
+ * Display name for a Model API provider model: prefers a provider/user-supplied display name
+ * distinct from its id, then the harness's official catalog name for the same model id when
+ * available, and otherwise keeps the raw model id as-is without inventing one.
+ */
+export function resolveProviderModelName(
+  modelId: string,
+  modelName: string | undefined,
+  officialModels: readonly ModelRead[] | undefined,
+): string {
+  const trimmedName = modelName?.trim()
+  if (trimmedName && trimmedName !== modelId) return trimmedName
+  if (officialModels && officialModels.length > 0) {
+    const key = modelId.trim().toLowerCase()
+    const match = officialModels.find(
+      (read) =>
+        !read.isDefault &&
+        (read.value.toLowerCase() === key ||
+          (read.choice.modelId && read.choice.modelId.toLowerCase() === key)),
+    )
+    if (match) return match.name
+  }
+  return modelId
 }

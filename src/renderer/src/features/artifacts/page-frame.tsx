@@ -127,7 +127,7 @@ export function PageFrame({
         <div role="status" className="k-av-blocked">
           <span className="k-av-blocked__text">
             <Trans
-              t={t}
+              ns="artifacts"
               i18nKey="viewer.blocked"
               values={{ host: blockedHost }}
               components={{ host: <HostName title={blockedHost} /> }}

@@ -71,7 +71,7 @@ const PASTED_FOR = 6000
 const NO_KEYS: ReadonlySet<string> = new Set()
 
 const POPUP =
-  'origin-(--transform-origin) rounded-xl bg-popover text-popover-foreground shadow-menu outline-none animation-duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none'
+  'origin-(--transform-origin) rounded-xl bg-popover text-popover-foreground shadow-menu outline-none [animation-duration:calc(100ms*var(--motion-scale))] data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none'
 
 interface ProjectMentionSets {
   files: ReadonlySet<string>
@@ -437,7 +437,11 @@ export function usePromptChips({
   // 右侧面板打开时将悬停预览和粘贴气泡约束在左侧会话列内，避免越界覆盖浏览器原生视图触发冻结。
   const contextBoundary = useOverlayBoundary()
   const hoverBoundary = resolveHoverCollisionBoundary(null, contextBoundary, hover?.element)
-  const pastedBoundary = resolveHoverCollisionBoundary(null, contextBoundary, anchor.current)
+  const pastedBoundary = resolveHoverCollisionBoundary(
+    null,
+    contextBoundary,
+    pasted ? anchor.current : null,
+  )
   const collisionPadding = hoverCollisionPadding()
 
   const scrollableFileHover =

@@ -414,12 +414,9 @@ export function HarnessListItem({ status }: { status: AgentStatus }) {
   )
 }
 
-/** The Installed group's own actions: update all outdated harnesses, check for updates, and timestamp. */
-export function HarnessGroupActions() {
-  const { hostId, useAgentsStore } = useHostScope()
-  const { t } = useTranslation('settings')
-  const check = useAgentsStore((s) => s.updateCheck)
-  const harnesses = useAgentsStore(useShallow((s) => harnessStatuses(s.order, s.byId)))
+/** The harnesses with an update on offer that none is already running or waiting for. */
+function useUpdatableTargets(harnesses: AgentStatus[]) {
+  const { hostId } = useHostScope()
   const activeKeys = useUpdatesStore(
     useShallow((s) => [
       ...s.fleetHarnessInstalling,
@@ -427,6 +424,23 @@ export function HarnessGroupActions() {
       ...s.fleetHarnessWaiting,
     ]),
   )
+  return harnesses
+    .filter(
+      (h) =>
+        updateOffer(h) !== null &&
+        h.task?.state !== 'running' &&
+        !activeKeys.includes(fleetHarnessKey(hostId, h.id)),
+    )
+    .map((h) => ({ hostId, agentId: h.id }))
+}
+
+/** The Installed group's own actions: update all outdated harnesses, check for updates, and timestamp. */
+export function HarnessGroupActions() {
+  const { useAgentsStore } = useHostScope()
+  const { t } = useTranslation('settings')
+  const check = useAgentsStore((s) => s.updateCheck)
+  const harnesses = useAgentsStore(useShallow((s) => harnessStatuses(s.order, s.byId)))
+  const updatableTargets = useUpdatableTargets(harnesses)
   const refresh = useRefresh({ busy: check.running })
   const now = useNow()
   const checkable = harnesses.some(
@@ -439,14 +453,6 @@ export function HarnessGroupActions() {
   const manual = isWorkspace
     ? harnesses.filter((h) => h.cli?.newerVersion && !h.cli.update && !h.update).length
     : 0
-  const updatableTargets = harnesses
-    .filter(
-      (h) =>
-        updateOffer(h) !== null &&
-        h.task?.state !== 'running' &&
-        !activeKeys.includes(fleetHarnessKey(hostId, h.id)),
-    )
-    .map((h) => ({ hostId, agentId: h.id }))
   const meta: ReactNode =
     refresh.phase === 'turning' ? null : check.error ? (
       <span className="k-error" title={check.error}>
@@ -516,19 +522,48 @@ function HarnessPageHeader({ status }: { status: AgentStatus | null }) {
   )
 }
 
+/** Describes the vendor and transport Tutti uses for this harness. */
+function harnessConnection(t: SettingsT, status: AgentStatus, vendor: string): string {
+  const pkgName = status.package?.name.split('/').at(-1)
+  const adapter = pkgName && pkgName !== status.harnessId ? pkgName : undefined
+  switch (status.protocol) {
+    case 'claude-sdk':
+    case 'codex-app-server':
+    case 'dsh-sdk':
+    case 'zcode-cli':
+      return t('agents.ownInterface', { vendor })
+    case 'pi-rpc':
+      return t('agents.rpcMode', { vendor })
+    case 'opencode-server':
+      return t('agents.ownServer', { vendor })
+    case 'cline-sdk':
+      return t('agents.ownSdk', { vendor })
+    case 'acp':
+    case 'acp-folders':
+      return adapter ? t('agents.via', { vendor, adapter }) : t('agents.direct', { vendor })
+    default:
+      // Older hosts omit `protocol`, and uninstalled preferred-protocol harnesses report `null`.
+      if (status.harnessId === 'opencode') return t('agents.ownServerWithAcpFallback', { vendor })
+      if (status.harnessId === 'cline') return t('agents.ownSdkWithAcpFallback', { vendor })
+      if (status.harnessId === 'pi') return t('agents.rpcMode', { vendor })
+      if (
+        status.package?.isSdk ||
+        status.harnessId === 'codex' ||
+        status.harnessId === 'deepseek' ||
+        status.harnessId === 'zcode'
+      ) {
+        return t('agents.ownInterface', { vendor })
+      }
+      return adapter ? t('agents.via', { vendor, adapter }) : t('agents.direct', { vendor })
+  }
+}
+
 /** The line under a harness's title: who makes it and how Tutti drives it. */
 function HarnessPageLine({ status }: { status: AgentStatus }) {
   const { t } = useTranslation('settings')
   const vendor = VENDORS[status.harnessId]
-  const adapter = status.package?.name.split('/').at(-1)
-  const connection = vendor
-    ? status.package?.isSdk || status.harnessId === 'codex' || status.harnessId === 'deepseek'
-      ? t('agents.ownInterface', { vendor })
-      : adapter
-        ? t('agents.via', { vendor, adapter })
-        : t('agents.direct', { vendor })
-    : null
-  return connection && <span className="k-name">{connection}</span>
+  if (!vendor) return null
+  return <span className="k-name">{harnessConnection(t, status, vendor)}</span>
 }
 
 function HarnessPageBody({ status }: { status: AgentStatus }) {
@@ -656,6 +691,16 @@ function HarnessPageBody({ status }: { status: AgentStatus }) {
  * and configuration stay; offers to remove the program too when its install route can.
  */
 function UninstallGroup({ status }: { status: AgentStatus }) {
+  return (
+    <section className="k-group">
+      <RowGroup>
+        <UninstallRow status={status} />
+      </RowGroup>
+    </section>
+  )
+}
+
+function UninstallRow({ status }: { status: AgentStatus }) {
   const { api, request, useAgentsStore, useSettingsStore } = useHostScope()
   const { t } = useTranslation(['settings', 'common'])
   const [open, setOpen] = useState(false)
@@ -689,27 +734,25 @@ function UninstallGroup({ status }: { status: AgentStatus }) {
     }
   }
   return (
-    <section className="k-group">
-      <RowGroup>
-        <RowFrame
-          text={
-            <RowText
-              name={t('harnesses.uninstall.name', { name: status.harnessName })}
-              description={t('harnesses.uninstall.description')}
-            />
-          }
+    <>
+      <RowFrame
+        text={
+          <RowText
+            name={t('harnesses.uninstall.name', { name: status.harnessName })}
+            description={t('harnesses.uninstall.description')}
+          />
+        }
+      >
+        <DangerButton
+          onClick={() => {
+            setError(null)
+            setRemoveProgram(false)
+            setOpen(true)
+          }}
         >
-          <DangerButton
-            onClick={() => {
-              setError(null)
-              setRemoveProgram(false)
-              setOpen(true)
-            }}
-          >
-            {t('harnesses.uninstall.button')}
-          </DangerButton>
-        </RowFrame>
-      </RowGroup>
+          {t('harnesses.uninstall.button')}
+        </DangerButton>
+      </RowFrame>
       <AlertDialog open={open} onOpenChange={setOpen}>
         <AlertDialogContent className="sm:max-w-120">
           <AlertDialogHeader>
@@ -750,12 +793,26 @@ function UninstallGroup({ status }: { status: AgentStatus }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </section>
+    </>
   )
 }
 
 /** The harness's version, whether a newer one exists, and the check for it. */
 function VersionGroup({ status }: { status: AgentStatus }) {
+  const { t } = useTranslation('settings')
+  return (
+    <section className="k-group" aria-label={t('agents.versionGroup')}>
+      <GroupLabel group={{ id: 'version', label: t('agents.versionGroup') }} />
+      <RowGroup>
+        <VersionRow status={status} />
+        {status.automatic && !status.package?.isSdk && <AutomaticUpdatesRow status={status} />}
+      </RowGroup>
+    </section>
+  )
+}
+
+/** The harness's version and updates, with its check. */
+function VersionRow({ status }: { status: AgentStatus }) {
   const { useAgentsStore } = useHostScope()
   const { t } = useTranslation('settings')
   const check = useAgentsStore((s) => s.updateCheck)
@@ -812,40 +869,32 @@ function VersionGroup({ status }: { status: AgentStatus }) {
     </>
   )
   return (
-    <section className="k-group" aria-label={t('agents.versionGroup')}>
-      <GroupLabel group={{ id: 'version', label: t('agents.versionGroup') }} />
-      <RowGroup>
-        <RowFrame
-          text={
-            <RowText
-              name={
-                version ? (
-                  <span className="k-mono" data-selectable="">
-                    {version}
-                  </span>
-                ) : (
-                  <span className="k-muted">{t('agents.notReported')}</span>
-                )
-              }
-              description={line}
-            />
+    <RowFrame
+      text={
+        <RowText
+          name={
+            version ? (
+              <span className="k-mono" data-selectable="">
+                {version}
+              </span>
+            ) : (
+              <span className="k-muted">{t('agents.notReported')}</span>
+            )
           }
+          description={line}
+        />
+      }
+    >
+      {checks && (
+        <SetButton
+          loading={refresh.phase === 'turning'}
+          disabled={updating}
+          onClick={() => void refresh.run(() => checkForUpdates(useAgentsStore)).catch(() => {})}
         >
-          {checks && (
-            <SetButton
-              loading={refresh.phase === 'turning'}
-              disabled={updating}
-              onClick={() =>
-                void refresh.run(() => checkForUpdates(useAgentsStore)).catch(() => {})
-              }
-            >
-              {t('agents.update.check')}
-            </SetButton>
-          )}
-        </RowFrame>
-        {status.automatic && !status.package?.isSdk && <AutomaticUpdatesRow status={status} />}
-      </RowGroup>
-    </section>
+          {t('agents.update.check')}
+        </SetButton>
+      )}
+    </RowFrame>
   )
 }
 

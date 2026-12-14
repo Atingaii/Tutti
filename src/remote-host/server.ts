@@ -68,6 +68,7 @@ import {
   BACKGROUND_PACE_MS,
   BACKGROUND_RESUME_MS,
   BROWSER_FEATURE,
+  DEVICE_LIST_WATCH_FEATURE,
   IMAGE_REFS_FEATURE,
   isClientId,
   LOAD_FEATURE,
@@ -763,6 +764,8 @@ class DeviceConnection {
   readsRegions = false
   /** 客户端是否在 hello 中声明支持超过 64 KiB 的大响应走字节流分块传输。 */
   responseStream = false
+  /** Whether the device's hello advertised explicit device list watch polling. */
+  deviceListWatch = false
   /** The removed device whose key the handshake named, told why at its hello. */
   private removed: RemovedDevice | null = null
   private state: ConnectionState = 'handshake'
@@ -1059,6 +1062,7 @@ class DeviceConnection {
     clearTimeout(this.timer)
     this.readsRegions = hello.features?.includes(REGIONS_CHANNEL_FEATURE) === true
     this.responseStream = hello.features?.includes(RESPONSE_STREAM_FEATURE) === true
+    this.deviceListWatch = hello.features?.includes(DEVICE_LIST_WATCH_FEATURE) === true
     const version = negotiate(hello.protocol)
     if (typeof version !== 'number') return this.failPairing(version)
     const joining = this.pairing !== null || this.discovery !== null
@@ -1373,6 +1377,14 @@ class DeviceSession {
   private readingPaused = false
   /** The sessions the device last said it shows in front, and the pace it last asked for. */
   private shown = new Set<string>()
+  /** The last explicit focus flag reported with `sessions.show`, if any. */
+  private shownFocused: boolean | undefined = undefined
+  /** Whether a non-empty `sessions.show` list is currently active on the agent host port. */
+  private hostShown = false
+  /** The Bot workbench view the device last reported in front. */
+  private shownBot: { botId: string; chatSessionId?: string | null } | null = null
+  /** Whether a non-null `bots.show` selection is currently active on the agent host port. */
+  private hostShownBot = false
   private paceMs = 0
   /** Whether the last welcome named the regions, and whether the device reads them. */
   private regionsOffered = false
@@ -1483,7 +1495,11 @@ class DeviceSession {
     this.terminal = this.deviceTerminal(this.device)
     const { server } = this
     this.devices = new DeviceDevices({
-      device: { id: this.device.id, name: this.device.name },
+      device: {
+        id: this.device.id,
+        name: this.device.name,
+        ...(connection.deviceListWatch ? { deviceListWatch: true as const } : {}),
+      },
       open: (portDevice) => server.options.openDevicePort?.(portDevice) ?? Promise.resolve(null),
       send: (value) => this.send(value),
       log: server.options.log,
@@ -1504,12 +1520,14 @@ class DeviceSession {
    */
   resume(connection: DeviceConnection, received: number, keep = false): boolean {
     if (!this.live || !this.resumable || !this.outbox.canResume(received)) return false
+    const wasForeground = this.foreground
     if (this.awayTimer) clearTimeout(this.awayTimer)
     this.awayTimer = null
     const previous = this.connection
     this.connection = connection
     this.state = 'open'
     if (this.standby === connection) this.standby = null
+    if (!wasForeground && this.foreground) this.syncHostShown()
     // After the switch, so its end is not taken for this session's. The device stopped using the
     // previous one, even when it is this one, so what it had half sent there it sends again.
     if (previous) {
@@ -1641,6 +1659,7 @@ class DeviceSession {
     if (!this.resumable) return this.end()
     this.state = 'away'
     if (wasForeground && !this.foreground) {
+      this.syncHostShown()
       this.server.options.notifications?.()?.deviceChanged()
     }
     // Their bytes on the way are lost; the device sends them again in uploads of their own.
@@ -1808,6 +1827,7 @@ class DeviceSession {
         STRUCTURED_DIFF_FEATURE,
         SESSION_LIST_DELTA_FEATURE,
         ARCHIVED_SESSIONS_LAZY_FEATURE,
+        DEVICE_LIST_WATCH_FEATURE,
         SESSION_SCOPE_FEATURE,
         RESPONSE_STREAM_FEATURE,
         DATA_LANE_FEATURE,
@@ -1868,6 +1888,9 @@ class DeviceSession {
         const wasForeground = this.foreground
         if (typeof ms === 'number' && Number.isFinite(ms)) this.paceMs = ms
         const paced = this.outbox.pace(ms)
+        if (wasForeground !== this.foreground) {
+          this.syncHostShown()
+        }
         if (wasForeground && !this.foreground) {
           this.server.options.notifications?.()?.deviceChanged()
         }
@@ -2051,19 +2074,75 @@ class DeviceSession {
     this.forward(request)
   }
 
+  /**
+   * Keeps the agent host's front-shown state aligned with whether this device is actually
+   * connected and in the foreground, without forgetting `this.shown` for Live Activity.
+   */
+  private syncHostShown(): void {
+    this.devices?.setForeground(this.foreground)
+    if (!this.port) return
+    if (this.foreground) {
+      if (!this.hostShown && this.shown.size > 0) {
+        this.hostShown = true
+        void this.ask('sessions.show', {
+          sessionIds: [...this.shown],
+          ...(this.shownFocused !== undefined ? { focused: this.shownFocused } : {}),
+        }).catch(() => {})
+      }
+      if (!this.hostShownBot && this.shownBot !== null) {
+        this.hostShownBot = true
+        void this.ask('bots.show', this.shownBot).catch(() => {})
+      }
+      return
+    }
+    if (this.hostShown) {
+      this.hostShown = false
+      void this.ask('sessions.show', { sessionIds: [] }).catch(() => {})
+    }
+    if (this.hostShownBot) {
+      this.hostShownBot = false
+      void this.ask('bots.show', { botId: null }).catch(() => {})
+    }
+  }
+
   private forward(request: object): void {
     const { id, method, params } = request as Record<string, unknown>
     this.titles.request(id, method)
+    let outgoing: object = request
     if (method === 'sessions.show') {
       const ids = (params as { sessionIds?: unknown } | null)?.sessionIds
+      const focused = (params as { focused?: unknown } | null)?.focused
       const list = Array.isArray(ids)
         ? [...new Set(ids.filter((value): value is string => typeof value === 'string'))]
         : []
       // The agent host refuses a list that is not one, and the device then shows nothing.
       this.shown = new Set(list)
+      this.shownFocused = typeof focused === 'boolean' ? focused : undefined
       this.server.setFocusedSessions(this.device.id, list)
       if (!this.foreground) {
+        this.hostShown = false
+        if (list.length > 0) outgoing = { ...request, params: { sessionIds: [] } }
         this.server.options.notifications?.()?.deviceChanged()
+      } else {
+        this.hostShown = list.length > 0
+      }
+    } else if (method === 'bots.show') {
+      const botParams = params as { botId?: unknown; chatSessionId?: unknown } | null
+      const botId =
+        typeof botParams?.botId === 'string' && botParams.botId.length > 0 ? botParams.botId : null
+      const chatSessionId =
+        typeof botParams?.chatSessionId === 'string'
+          ? botParams.chatSessionId
+          : botParams?.chatSessionId === null
+            ? null
+            : undefined
+      this.shownBot =
+        botId !== null ? { botId, ...(chatSessionId !== undefined ? { chatSessionId } : {}) } : null
+      if (!this.foreground) {
+        this.hostShownBot = false
+        if (this.shownBot !== null) outgoing = { ...request, params: { botId: null } }
+      } else {
+        this.hostShownBot = this.shownBot !== null
       }
     }
     if (typeof id === 'number' && Object.hasOwn(NOTED, method as string)) {
@@ -2072,7 +2151,7 @@ class DeviceSession {
       const title = this.titles.get(sessionId) ?? null
       if (this.noted.size < MAX_NOTED) this.noted.set(id, { kind, sessionId, title })
     }
-    this.port?.send(request)
+    this.port?.send(outgoing)
   }
 
   /**

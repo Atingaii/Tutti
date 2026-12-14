@@ -44,6 +44,7 @@ function mergeModelsCheck(
   now: number,
   t: SettingsT,
 ): AgentHealthItem {
+  if (base && base.level !== 'ok') return base
   const modelOption = options?.config.find(
     (item) => item.category === 'model' && item.type === 'select',
   )
@@ -65,7 +66,7 @@ function mergeModelsCheck(
     }
     return {
       id: 'models',
-      level: 'ok',
+      level: options?.provisional ? 'warn' : 'ok',
       summary: shownModel
         ? t('agents.health.modelsAvailableWithDefault', { count, model: shownModel })
         : t('agents.health.modelsAvailable', { count }),
@@ -208,5 +209,11 @@ export function formatHealthReport(
     }),
     ...(health.recentError ? [`Last error: ${health.recentError}`] : []),
   ]
-  return lines.join('\n')
+  return lines
+    .join('\n')
+    .replace(/[\w.+-]+@[\w.-]+\.[a-z]+/gi, '[email]')
+    .replace(/(?:[a-z]:[\\/]users[\\/]|\/(?:Users|home)\/)[^\\/\s]+/gi, '~')
+    .replace(/(https?:\/\/)(?:[^/\s]*@)?([^/?#\s]+)[^\s]*/gi, '$1$2')
+    .replace(/\b(?:bearer|basic)\s+\S+|\b(?:sk-|gh[pousr]_)[\w-]+/gi, '[redacted]')
+    .replace(/((?:api[_-]?key|password|secret|token)\s*[:=]\s*)\S+/gi, '$1[redacted]')
 }

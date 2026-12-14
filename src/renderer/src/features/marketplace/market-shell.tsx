@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next'
 import { reviewVersions } from '@shared/market-publish'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { identityOf } from '@renderer/features/account/model'
+import { workspaceMarket } from '@renderer/lib/product'
 import { useAccountStore } from '@renderer/stores/account'
 import { useHostScope } from '@renderer/stores/host-scope'
 import { useSettingsStore } from '@renderer/stores/settings'
@@ -36,6 +37,7 @@ export function AccountChip({ active, onPrefetch }: { active: boolean; onPrefetc
   const published = publishedStore((s) => s.published)
 
   useEffect(() => {
+    if (workspaceMarket) return
     const state = publishedStore.getState()
     if (state.account === undefined) void state.loadAccount()
     else if (state.account && !state.published && !state.loading) void state.load()
@@ -55,7 +57,7 @@ export function AccountChip({ active, onPrefetch }: { active: boolean; onPrefetc
     return listings.some((listing) => reviewVersions(listing).some((v) => v.status === 'refused'))
   })()
 
-  if (!signedIn) {
+  if (workspaceMarket || !signedIn) {
     return (
       <button
         type="button"
@@ -68,7 +70,9 @@ export function AccountChip({ active, onPrefetch }: { active: boolean; onPrefetc
         <span className="mx-av" data-tone="plain" aria-hidden="true">
           <Icon icon={UserCircleIcon} size={14} />
         </span>
-        <span className="mx-me__label">{t('redesign.account.signIn')}</span>
+        <span className="mx-me__label">
+          {workspaceMarket ? t('redesign.account.you') : t('redesign.account.signIn')}
+        </span>
       </button>
     )
   }

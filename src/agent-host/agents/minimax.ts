@@ -2,6 +2,7 @@ import type { AgentDefinition } from '../catalog'
 
 export const MINIMAX: AgentDefinition = {
   id: 'minimax',
+  protocol: 'acp-folders',
   name: 'MiniMax Code',
   registryId: 'minimax-code',
   // Every version needs better-sqlite3's binding, built only by its install script, so Tutti runs

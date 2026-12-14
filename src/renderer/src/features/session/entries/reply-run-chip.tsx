@@ -25,7 +25,7 @@ export function ReplyRunChip({ terminalId, command }: { terminalId: string; comm
       <HugeiconsIcon icon={PlayIcon} strokeWidth={1.9} aria-hidden className="ks-run-chip__icon" />
       <span className="ks-run-chip__text">
         <Trans
-          t={t}
+          ns="session"
           i18nKey="command.chip"
           values={{ command: lines[0] }}
           components={{ code: <code /> }}

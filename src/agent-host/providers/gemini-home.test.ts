@@ -31,7 +31,6 @@ describe('geminiProviderHome', () => {
     await writeFile(path.join(own, 'settings.json'), settings)
     await writeFile(path.join(own, 'oauth_creds.json'), '{"refresh_token":"secret"}')
     await writeFile(path.join(own, 'google_accounts.json'), '{"active":"a@example.com"}')
-    await writeFile(path.join(own, 'gemini-credentials.json'), 'private')
     await writeFile(path.join(own, 'GEMINI.md'), 'memory')
 
     const home = await geminiProviderHome(kettu, user)
@@ -49,7 +48,6 @@ describe('geminiProviderHome', () => {
     expect(await readlink(path.join(copy, 'GEMINI.md'))).toBe(path.join(own, 'GEMINI.md'))
     expect(await readlink(path.join(copy, 'tmp'))).toBe(path.join(own, 'tmp'))
     // The sign-in files are left out, so clearing them there never reaches the user's.
-    await expect(lstat(path.join(copy, 'gemini-credentials.json'))).rejects.toThrow()
     await expect(lstat(path.join(copy, 'oauth_creds.json'))).rejects.toThrow()
     await expect(lstat(path.join(copy, 'google_accounts.json'))).rejects.toThrow()
   })

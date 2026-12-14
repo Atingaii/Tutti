@@ -71,6 +71,9 @@ export interface WorkspaceMachine {
 }
 
 export interface WorkspaceSnapshot extends WorkspaceIdentity {
+  admin?: boolean
+  announcement?: string
+  maintenance?: boolean
   sidebarLayout?: AccountSidebar
   preferenceGeneration?: number
   preferences?: AccountPreferences
@@ -96,7 +99,14 @@ interface ExpiringToken {
 
 export type Credentials =
   | { identifier: string; password: string }
-  | { email: string; username?: string; password: string; challengeId: string; code: string }
+  | {
+      email: string
+      invite?: string
+      username?: string
+      password: string
+      challengeId: string
+      code: string
+    }
 export type AuthAction = 'login' | 'register'
 
 export function validUsername(value: string): boolean {
@@ -130,7 +140,11 @@ async function request(
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     headers:
       method === 'GET'
-        ? { Accept: 'application/json' }
+        ? {
+            Accept: 'application/json',
+            'X-Tutti-Client': 'web',
+            'X-Tutti-Version': __KETTU_VERSION__,
+          }
         : {
             Accept: 'application/json',
             'Content-Type': 'application/json',
@@ -206,6 +220,9 @@ export async function readWorkspace(): Promise<WorkspaceSnapshot | null> {
   if (!Array.isArray(value.machines)) throw new Error('Invalid workspace computer list')
   return {
     ...parseIdentity(value),
+    admin: value.admin === true,
+    announcement: typeof value.announcement === 'string' ? value.announcement : undefined,
+    maintenance: value.maintenance === true,
     preferenceGeneration: epoch,
     sidebarLayout: isAccountSidebar(value.sidebarLayout) ? value.sidebarLayout : undefined,
     preferences: isAccountPreferences(value.preferences) ? value.preferences : undefined,
@@ -220,7 +237,7 @@ export async function readWorkspace(): Promise<WorkspaceSnapshot | null> {
 
 export async function requestEmailCode(
   proof:
-    | { purpose: 'register' | 'reset'; email: string; turnstile: string | null }
+    | { purpose: 'register' | 'reset'; email: string; turnstile: string | null; invite?: string }
     | { purpose: 'verify'; sessionId: string },
   language: string,
 ): Promise<string> {
@@ -240,7 +257,13 @@ export async function requestEmailCode(
       : await workspaceWrite(
           proof.purpose === 'reset' ? '/reset-code' : '/registration-code',
           'POST',
-          { email: proof.email, turnstile: proof.turnstile ?? undefined, mobileTicket, language },
+          {
+            email: proof.email,
+            invite: proof.invite,
+            turnstile: proof.turnstile ?? undefined,
+            mobileTicket,
+            language,
+          },
         )
   const { challengeId } = record(await response.json())
   if (typeof challengeId !== 'string' || !BASE64URL_KEY.test(challengeId))

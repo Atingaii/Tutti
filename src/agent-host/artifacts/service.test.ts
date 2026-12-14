@@ -105,6 +105,7 @@ describe('the servers a session attaches with', () => {
       'start_session',
       'read_session_history',
       'send_message',
+      'set_session_visibility',
       'stop_session',
       'list_workflows',
       'suggest_workflow',
@@ -118,6 +119,10 @@ describe('the servers a session attaches with', () => {
       'marketplace_publish',
       'marketplace_unlist',
       'marketplace_delete',
+      'search_marketplace',
+      'list_extensions',
+      'install_extension',
+      'switch_extension',
       'find_settings',
       'open_settings',
       'change_settings',
@@ -142,6 +147,7 @@ describe('the servers a session attaches with', () => {
       'answer_work_request',
       'escalate_work_request',
       'handoff_to_bot',
+      'open_bot_chat',
       'create_bot',
       'update_bot',
       'delete_bot',
@@ -149,6 +155,8 @@ describe('the servers a session attaches with', () => {
       'render_ui',
       // Decision cards always wait for the user's explicit choice in Tutti.
       'request_decision',
+      // Non-blocking inbox messages never pause the turn or execute side effects.
+      'post_inbox',
       // File access requests wait for the user's explicit choice in Tutti.
       'request_file_access',
       // Managed SSH tools gate access and commands through Tutti's own approval cards.
@@ -303,6 +311,7 @@ async function everythingOn(sessions: object = {}): Promise<ArtifactService> {
     computer: { call: () => Promise.reject(new Error('not in this test')) },
     workflow: { library: { suggest: true }, isStep: () => false },
     genui: {},
+    inbox: {},
     fileAccess: {},
     skills: { of: () => [] },
   } as unknown as ArtifactServiceDeps
@@ -569,6 +578,49 @@ describe('the Marketplace tools', () => {
       'marketplace_unlist',
       'marketplace_delete',
     ])
+  })
+
+  it('lists Marketplace extension tools in the marketplace group even while signed out and keeps them lazy-loaded', () => {
+    const signedIn = { current: false }
+    const market = {
+      get on() {
+        return signedIn.current
+      },
+    } as unknown as MarketTools
+    const extensions = {
+      call: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+    }
+    const deps = {
+      log: () => {},
+      plan: {},
+      sessions: {},
+      market,
+      extensions,
+    } as unknown as ArtifactServiceDeps
+    const service = new ArtifactService(deps)
+    const extSummaries = service
+      .toolSummaries()
+      .filter((tool) =>
+        ['search_marketplace', 'list_extensions', 'install_extension', 'switch_extension'].includes(
+          tool.name,
+        ),
+      )
+    expect(extSummaries.map((t) => t.name)).toEqual([
+      'search_marketplace',
+      'list_extensions',
+      'install_extension',
+      'switch_extension',
+    ])
+    for (const summary of extSummaries) {
+      expect(summary.group).toBe('marketplace')
+      expect(summary.tiered).toBe(true)
+      expect(summary.core).toBeUndefined()
+      expect(summary.alwaysLoad).toBeUndefined()
+    }
+    expect(extSummaries.find((t) => t.name === 'search_marketplace')?.asks).toBe(false)
+    expect(extSummaries.find((t) => t.name === 'list_extensions')?.asks).toBe(false)
+    expect(extSummaries.find((t) => t.name === 'install_extension')?.asks).toBe(true)
+    expect(extSummaries.find((t) => t.name === 'switch_extension')?.asks).toBe(true)
   })
 })
 
@@ -1019,6 +1071,36 @@ describe("a plugin's tools", () => {
         body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} }),
       })
       expect(afterRevoke.status).toBe(401)
+
+      // Async DELETE cleanup with the recently revoked token succeeds idempotently with 204 (#5536),
+      // while GET/POST with the revoked token and DELETE with an unknown bearer token return 401.
+      const getAfterRevoke = await fetch(s2Server.url, {
+        method: 'GET',
+        headers: {
+          ...headersOf(s2Server),
+          Accept: 'text/event-stream',
+          'Mcp-Session-Id': s2McpId!,
+        },
+      })
+      expect(getAfterRevoke.status).toBe(401)
+
+      const deleteAfterRevoke = await fetch(s2Server.url, {
+        method: 'DELETE',
+        headers: {
+          ...headersOf(s2Server),
+          'Mcp-Session-Id': s2McpId!,
+        },
+      })
+      expect(deleteAfterRevoke.status).toBe(204)
+
+      const deleteUnknown = await fetch(s2Server.url, {
+        method: 'DELETE',
+        headers: {
+          Authorization: 'Bearer unknown-token-000000',
+          'Mcp-Session-Id': s2McpId!,
+        },
+      })
+      expect(deleteUnknown.status).toBe(401)
     } finally {
       await client.close()
     }
@@ -1362,6 +1444,7 @@ describe('MCP tool exposure by session role', () => {
     expect(userTop.listed).not.toContain('report_delivery')
     expect(userTop.listed).not.toContain('answer_work_request')
     expect(userTop.listed).not.toContain('escalate_work_request')
+    expect(userTop.listed).not.toContain('open_bot_chat')
     const denied = await userTop.call('read_bot_work')
     expect(denied.result.isError).toBe(true)
     expect(denied.result.structuredContent).toMatchObject({ code: 'not_allowed' })
@@ -1379,6 +1462,7 @@ describe('MCP tool exposure by session role', () => {
     expect(botMain.listed).toContain('request_bot_target_access')
     expect(botMain.listed).toContain('handoff_to_bot')
     expect(botMain.listed).toContain('create_bot')
+    expect(botMain.listed).toContain('open_bot_chat')
     expect(botMain.listed).not.toContain('report_delivery')
 
     // Derived child session (leaf): self-management session tools only, no Bot tools.
@@ -1398,6 +1482,160 @@ describe('MCP tool exposure by session role', () => {
     expect(child.listed).not.toContain('escalate_work_request')
     expect(child.listed).not.toContain('handoff_to_bot')
     expect(child.listed).not.toContain('create_bot')
+    expect(child.listed).not.toContain('open_bot_chat')
+  })
+
+  it('lists start_session, list_targets, and list_agents for top-level Codex scratch sessions and explains omissions for derived/routine roles', async () => {
+    const infoById: Record<
+      string,
+      {
+        origin: 'user' | 'routine'
+        startedBy: string | null
+        scratch?: boolean
+        routineAllowSubsessions?: boolean
+      }
+    > = {
+      'codex-scratch': { origin: 'user', startedBy: null, scratch: true },
+      'codex-derived': { origin: 'user', startedBy: 'parent-1', scratch: true },
+      'codex-routine': { origin: 'routine', startedBy: null, routineAllowSubsessions: false },
+    }
+    const deps = {
+      log: () => {},
+      appVersion: '0.1.65',
+      store: { list: async () => [], get: async () => null },
+      templates: { list: () => [] },
+      sessionTitle: () => 'Session',
+      runningTurn: () => false,
+      sessionOf: () => null,
+      subagentCall: () => false,
+      plan: { set: async () => {} },
+      report: { add: async () => ({ id: 'r1' }) },
+      sessions: {
+        info: (id: string) => {
+          const role = infoById[id]
+          if (!role) return null
+          return {
+            id,
+            title: id,
+            agentId: 'codex',
+            projectPath: '/scratch/session',
+            scratch: role.scratch,
+            status: 'ready',
+            updatedAt: 1,
+            createdAt: 1,
+            parentId: null,
+            startedBy: role.startedBy,
+            archived: false,
+            origin: role.origin,
+            ...(role.routineAllowSubsessions !== undefined
+              ? { routineAllowSubsessions: role.routineAllowSubsessions }
+              : {}),
+          }
+        },
+      },
+      router: {
+        tools: async () => [],
+        call: async () => ({ content: [] }),
+        forget: () => {},
+        handle: async () => {},
+        upgrade: () => {},
+        upgradeEmpty: () => {},
+      },
+      libraryServer: () => ({ id: 'srv-1', name: 'extra' }),
+    } as unknown as ArtifactServiceDeps
+
+    const service = new ArtifactService(deps)
+    services.push(service)
+    await service.start()
+
+    const inspectSession = async (sessionId: string, listing: 'all' | 'core' = 'all') => {
+      const [server] = service.servers(sessionId, '/scratch/session', listing, false, true, true)
+      if (!server || server.type !== 'http') throw new Error('Expected HTTP server')
+      if (listing === 'core') {
+        service.routerAccess(sessionId, '/scratch/session', null)?.gate(['srv-1'])
+      }
+      const post = async (method: string, params: Record<string, unknown> = {}) => {
+        const res = await fetch(server.url, {
+          method: 'POST',
+          headers: {
+            ...Object.fromEntries(server.headers.map((h) => [h.name, h.value])),
+            'Content-Type': 'application/json',
+            Accept: 'application/json, text/event-stream',
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        })
+        return (await res.json()) as {
+          result: { instructions?: string; tools?: Tool[] } & CallToolResult
+        }
+      }
+      const init = await post('initialize', {
+        protocolVersion: '2025-03-26',
+        capabilities: {},
+        clientInfo: { name: 'codex', version: '0.166.0' },
+      })
+      const listed = (await post('tools/list')).result.tools?.map((tool) => tool.name) ?? []
+      return {
+        instructions: init.result.instructions ?? '',
+        listed,
+        call: (name: string, args: Record<string, unknown>) =>
+          post('tools/call', { name, arguments: args }),
+      }
+    }
+
+    // 1. Top-level Codex scratch session exposes all dispatch and inspection session tools.
+    const top = await inspectSession('codex-scratch', 'all')
+    expect(top.listed).toEqual(
+      expect.arrayContaining([
+        'start_session',
+        'list_targets',
+        'list_agents',
+        'get_session',
+        'read_session_history',
+        'list_sessions',
+      ]),
+    )
+    expect(top.instructions).not.toContain('Session scope:')
+
+    // 2. Derived leaf session omits dispatch tools but explains why in MCP instructions & guide.
+    const derived = await inspectSession('codex-derived', 'all')
+    expect(derived.listed).toEqual(
+      expect.arrayContaining(['get_session', 'read_session_history', 'list_sessions']),
+    )
+    expect(derived.listed).not.toContain('start_session')
+    expect(derived.listed).not.toContain('list_targets')
+    expect(derived.listed).not.toContain('list_agents')
+    expect(derived.instructions).toContain('Session scope:')
+    expect(derived.instructions).toContain('start_session')
+    expect(derived.instructions).toContain('list_targets')
+    const derivedGuide = await derived.call('read_kettu_guide', { topic: 'sessions' })
+    const derivedGuideText =
+      derivedGuide.result.content[0]?.type === 'text' ? derivedGuide.result.content[0].text : ''
+    expect(derivedGuideText).toContain('Session scope:')
+    expect(derivedGuideText).toContain('max nesting depth is 1')
+
+    // 3. Routine without allowSubsessions exposes list_targets/list_agents and explains start_session omission.
+    const routine = await inspectSession('codex-routine', 'all')
+    expect(routine.listed).toContain('list_targets')
+    expect(routine.listed).toContain('list_agents')
+    expect(routine.listed).not.toContain('start_session')
+    expect(routine.instructions).toContain('Allow sub-sessions')
+    const routineGuide = await routine.call('read_kettu_guide', { topic: 'sessions' })
+    const routineGuideText =
+      routineGuide.result.content[0]?.type === 'text' ? routineGuide.result.content[0].text : ''
+    expect(routineGuideText).toContain('Allow sub-sessions')
+
+    // 4. Gateway find_tools explains why omitted session tools were not found instead of a bare miss.
+    const derivedCore = await inspectSession('codex-derived', 'core')
+    const findStart = await derivedCore.call('find_tools', { query: 'start_session' })
+    const findStartText =
+      findStart.result.content[0]?.type === 'text' ? findStart.result.content[0].text : ''
+    expect(findStartText).toContain('Session scope:')
+    expect(findStartText).toContain('start_session')
+    const findTargets = await derivedCore.call('find_tools', { query: 'list_targets' })
+    const findTargetsText =
+      findTargets.result.content[0]?.type === 'text' ? findTargets.result.content[0].text : ''
+    expect(findTargetsText).toContain('Session scope:')
+    expect(findTargetsText).toContain('list_targets')
   })
 })
 
@@ -2054,6 +2292,7 @@ describe('内置 MCP 能力组与单工具裁剪及运行时保护 (#4472)', () 
     expect(summaries.find((t) => t.name === 'read_kettu_guide')?.locked).toBe(true)
     const createSummary = summaries.find((t) => t.name === 'create_artifact')
     const createTool = tools.find((t) => t.name === 'create_artifact')!
+    // toolSummaries.bytes 仅统计实际声明给模型的字段（declared），不含 outputSchema 等本地校验元数据。
     expect(createSummary?.bytes).toBe(
       Buffer.byteLength(JSON.stringify(declared(createTool)), 'utf8'),
     )

@@ -64,6 +64,7 @@
     "effortHint": "Higher thinks longer, uses more of your plan · {{shortcut}}",
     "effortUnsupported": "Not supported by this model",
     "effortUnsupportedHint": "This model does not support adjustable effort levels.",
+    "customizeEffortAppearance": "Appearance settings…",
     "modelSettings": "Model settings",
     "speed": "Speed",
     "quality": "Quality",
@@ -87,6 +88,36 @@
     "stopTitle": "Stop background work and switch to {{agent}}?",
     "stopBody": "These run in {{current}} and stop when the session switches:",
     "stopConfirm": "Stop and switch"
+  },
+  "agentPicker": {
+    "label": "Agent and model: {{agent}}, {{model}}",
+    "labelAgentOnly": "Agent: {{agent}}",
+    "labelEmpty": "Choose an agent and model",
+    "agents": "Agents",
+    "manage": "Manage agents…",
+    "switchAfterTurn": "Can switch after this turn",
+    "switchNewSession": "Pick a model to start with {{agent}}",
+    "switchSession": "Pick a model — {{agent}} takes over from the next message",
+    "stayOnSession": "Pick a model to stay on {{agent}}",
+    "switchBot": "Pick a model to switch {{name}} to {{agent}}",
+    "rolesCaption": "Pick a role to set up this session",
+    "roleActiveTooltip": "Active: {{role}}",
+    "signedOutTitle": "{{agent}} isn’t signed in",
+    "signedOutDesc": "Sign in to list its models here.",
+    "signedOutTierDesc": "Sign in with your {{tier}} account to list its models here.",
+    "signedOutRemoteDesc": "Sign in on that computer to list its models here.",
+    "signInCaption": "Sign in to use {{agent}}",
+    "noProviderTitle": "{{agent}} has no model provider",
+    "noProviderDesc": "Add a model provider to list its models here.",
+    "addProviderCaption": "Add a model provider to use {{agent}}",
+    "updateTitle": "{{agent}} needs an update",
+    "blockedTitle": "{{agent}} can’t run yet",
+    "failedTitle": "{{agent}} failed to start",
+    "openSettings": "Open settings",
+    "useAgent": "Use {{agent}}",
+    "reading": "Reading {{agent}}’s models…",
+    "readFailed": "Couldn’t read {{agent}}’s models",
+    "retry": "Retry"
   },
   "heldOutside": {
     "strip": "This session is open in a terminal. Exit it there with /exit, and its conversation shows up here."
@@ -185,13 +216,10 @@
     "cache": {
       "title": "Prompt cache",
       "expired": "Expired",
-      "expiredShort": "Expired",
       "likelyExpired": "Probably expired",
       "notice": "Prompt cache expired",
       "noticeLikely": "Prompt cache probably expired",
       "dontShowAgain": "Don’t show again",
-      "about": "about {{time}}",
-      "aboutShort": "~{{time}}",
       "costExpired": "The next message reads about {{tokens}} tokens again at full price.",
       "ifExpired": "If it has expired, the next message reads about {{tokens}} tokens again at full price.",
       "button": "Prompt cache: {{time}}",
@@ -210,18 +238,10 @@
       "leftLine": "<time>{{time}}</time> left · {{tokens}} tokens cached",
       "leftLineAbout": "About <time>{{time}}</time> left · {{tokens}} tokens cached",
       "hitShort": "<word>Cache </word>{{percent}}%",
-      "hitButton": "Prompt cache: {{percent}}% hit",
-      "hitTtlButton": "Prompt cache: {{percent}}% hit, {{status}}",
-      "hitLine": "<hit>{{percent}}%</hit> hit · {{cached}} of {{total}} input tokens",
-      "turnHitLine": "<hit>{{percent}}%</hit> this turn · {{cached}} of {{total}} input tokens",
       "lastHit": "Last hit",
       "turnHit": "This turn",
       "lastStepHit": "Last request",
       "uncachedInput": "Uncached input",
-      "dynamicNote": "This model’s cache lifetime is managed dynamically by the server, with no fixed countdown.",
-      "estimateNote": "Retention is the provider’s documented minimum, so no live countdown is shown on the bar.",
-      "lastRequest": "Last request {{time}}",
-      "dynamicLifetime": "Dynamic lifetime",
       "dropNotice": {
         "title": "Prompt cache hit dropped",
         "change": "{{before}}% → {{after}}% ({{cached}} of {{total}} input tokens cached).",
@@ -231,7 +251,18 @@
           "compacted": "Context compacted",
           "expired": "Cache expired mid-turn"
         }
-      }
+      },
+      "expiredShort": "Expired",
+      "about": "about {{time}}",
+      "aboutShort": "~{{time}}",
+      "hitButton": "Prompt cache: {{percent}}% hit",
+      "hitTtlButton": "Prompt cache: {{percent}}% hit, {{status}}",
+      "hitLine": "<hit>{{percent}}%</hit> hit · {{cached}} of {{total}} input tokens",
+      "turnHitLine": "<hit>{{percent}}%</hit> this turn · {{cached}} of {{total}} input tokens",
+      "dynamicNote": "This model’s cache lifetime is managed dynamically by the server, with no fixed countdown.",
+      "estimateNote": "Retention is the provider’s documented minimum, so no live countdown is shown on the bar.",
+      "lastRequest": "Last request {{time}}",
+      "dynamicLifetime": "Dynamic lifetime"
     },
     "speed": {
       "title": "Output speed",
@@ -730,18 +761,26 @@
     "officialGroupWithPlan": "Official · {{plan}}",
     "localGroupName": "{{name}} · Local proxy",
     "notRunning": "Not running",
+    "balanceShort": "Balance {{amount}}",
+    "balanceUnlimited": "Unlimited",
+    "authErrorShort": "Invalid key",
+    "authErrorCaption": "{{name}}’s API key was rejected. Update the key in Model providers.",
+    "downCaptionLocal": "{{name}} is not running on {{host}}. Start it first, or pick another model.",
     "reasoningTag": "Reasoning",
     "routerModelDesc": "Router group · picked by {{name}}",
     "routerModelCaption": "{{name}} · {{model}} · picks the model each turn",
+    "modelPriceCaption": "{{input}} in · {{output}} out / 1M",
+    "nextTurnCaption": "{{info}} · takes effect next turn, prompt cache rebuilds",
+    "handoffToOfficialCaption": "Back to {{plan}} · hands off like switching agents, prompt cache rebuilds",
+    "handoffToProviderCaption": "{{info}} · hands off like switching agents, prompt cache rebuilds",
     "handoffInlineNote": "Hands off like switching agents: keeps conversation, rebuilds prompt cache",
     "handoffCaption": "Hands off like switching agents",
-    "menuAction": "Manage model providers…",
     "switchNotice": {
       "title": "Next turn switches to {{target}}",
-      "sameProtocol": "Same-protocol switch takes effect on the next turn; prompt cache rebuilds from scratch.",
+      "sameProtocol": "Takes effect on the next turn; prompt cache rebuilds from scratch.",
       "thinkingFormat": "{{target}} cannot read reasoning blocks left by {{current}}. The next turn hands off like switching agents: the conversation stays, and prompt cache rebuilds from scratch.",
-      "protocol": "Different wire protocol. The next turn hands off like switching agents: the conversation stays, and prompt cache rebuilds from scratch.",
-      "officialBoundary": "Crossing between official login and a model provider hands off like switching agents: the conversation stays, and prompt cache rebuilds from scratch."
+      "protocol": "Takes effect on the next turn; prompt cache rebuilds from scratch.",
+      "officialBoundary": "Switching back to official login hands off like switching agents: the conversation stays, and prompt cache rebuilds from scratch."
     },
     "downNotice": {
       "localTitle": "{{provider}} isn’t running",
@@ -755,7 +794,8 @@
       "protocolBody": "{{target}} uses a different API protocol and requires handing off to a new native session. Wait for the current turn to finish, or start a new session.",
       "thinkingFormatTitle": "Can’t switch to this provider mid-turn",
       "thinkingFormatBody": "{{target}} cannot read reasoning blocks from the current session and requires handing off to a new native session. Wait for the current turn to finish, or start a new session."
-    }
+    },
+    "menuAction": "Manage model providers…"
   },
   "cancelRestore": {
     "stashed": "Draft kept · interrupted prompt stashed",
@@ -763,5 +803,14 @@
     "restore": "Restore",
     "attachmentsSkipped_one": "{{count}} attachment couldn’t be restored",
     "attachmentsSkipped_other": "{{count}} attachments couldn’t be restored"
+  },
+  "geminiTrust": {
+    "title": "Folder isn’t trusted by Gemini CLI",
+    "body": "“{{folder}}” isn’t in Gemini CLI’s trusted folders list, so switching to {{mode}} is blocked. Trusting it adds this folder to Gemini CLI’s trustedFolders.json and reconnects.",
+    "action": "Trust folder & switch",
+    "busy": "Trusting & reconnecting…",
+    "trustedSwitched": "Folder trusted and switched to {{mode}}",
+    "trustedPending": "Folder trusted · reconnects after the current turn finishes",
+    "trusted": "Folder trusted in Gemini CLI"
   }
 }

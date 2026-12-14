@@ -31,8 +31,9 @@ import {
 } from '@hugeicons/core-free-icons'
 import { Trans, useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
-import { isBotWorkSession } from '@shared/bots'
+import { useSessionBotWorkReadOnly } from '@renderer/stores/bots'
 import type { SurfaceControl } from '@shared/control'
+import { countSwarmActivity } from '@shared/swarm'
 import { terminalTabTooltip } from '@shared/terminal-tab-tooltip'
 import type { AgentId } from '@shared/thread'
 import { SESSION_DEVICE_LIMIT, type DeviceInfo } from '@shared/device-host'
@@ -81,6 +82,7 @@ import { DeviceRow } from '@renderer/features/devices/device-row'
 import { useSessionView } from '@renderer/features/session/use-thread'
 import { markSwarmAutoOpenDismissed } from '@renderer/features/swarm/swarm-store'
 import { useSwarmContext } from '@renderer/features/swarm/use-swarm'
+import { useSwarmApprovals } from '@renderer/features/swarm/use-swarm-approvals'
 import { runSessionMenuAccelerator } from '@renderer/features/sidebar/session-menu-model'
 import { requestCloseAllTerminals } from '@renderer/features/terminal/close-all-terminals-model'
 import { TerminalFolderSubmenu } from '@renderer/features/terminal/terminal-folder-menu'
@@ -405,10 +407,15 @@ function useSingleItems(
   const boardNews = useBoardNews(sessionId)
   const chatNews = useSideChatNews(sessionId)
   const swarm = useSwarmContext(sessionId)
-  const swarmActiveCount = swarm.snapshot
-    ? swarm.snapshot.members.filter((member) => member.state === 'working').length
-    : (swarm.badge?.activeCount ?? 0)
-  const swarmNeeds = swarm.badge?.waitingApprovalCount ?? 0
+  const { approvals: swarmApprovals } = useSwarmApprovals(
+    swarm.coordinatorSessionId,
+    swarm.snapshot,
+  )
+  const { workingCount: swarmActiveCount, needsYouCount: swarmNeeds } = countSwarmActivity(
+    swarm.snapshot,
+    swarmApprovals,
+    swarm.badge,
+  )
   const computer = useSessionView(sessionId ?? '')?.computer?.control
   const summary = useSessionsStore((s) => (sessionId ? s.byId[sessionId] : undefined))
   const sessionAgent = summary?.agentId ?? null
@@ -784,9 +791,7 @@ export function SurfaceTabs({
   const { t } = useTranslation(['shell', 'terminal', 'browser', 'devices', 'common'])
   const sessionId = panelSession(panel)
   const browserSessionId = panelBrowserSession(panel)
-  const readOnly = useSessionsStore((s) =>
-    isBotWorkSession(sessionId ? s.byId[sessionId] : undefined),
-  )
+  const readOnly = useSessionBotWorkReadOnly(sessionId)
   const narrow = useNarrowWindow()
   const phone = usePhoneWindow()
   const corneredArea = useCornered()
@@ -1033,6 +1038,7 @@ export function SurfaceTabs({
               sheetRef.current = element?.closest<HTMLElement>('.kp-pane') ?? null
             }}
             role="tablist"
+            data-kettu-slot="tabs"
             aria-label={t('shell:surfaces.tabs')}
             className="kp-stabs"
             data-tight={tight || undefined}
@@ -1241,6 +1247,7 @@ function SurfaceTab({
     >
       <ContextMenuTrigger
         ref={ref}
+        data-kettu-slot="tab"
         className="kp-stab"
         data-kind={item.kind}
         data-selected={item.selected || undefined}
@@ -1285,6 +1292,8 @@ function SurfaceTab({
             <span
               role="img"
               aria-label={item.dot.label}
+              data-kettu-slot="status-dot"
+              data-status={item.dot.tone === 'live' ? 'live' : 'active'}
               className="kp-stab__dot"
               data-tone={item.dot.tone}
             />
@@ -1695,7 +1704,7 @@ function EndTerminal({
           <AlertDialogPrimitive.Title>{t('closeDialog.title')}</AlertDialogPrimitive.Title>
           <AlertDialogPrimitive.Description>
             <Trans
-              t={t}
+              ns="terminal"
               i18nKey="closeDialog.body"
               components={{
                 title: <span className="kp-mono text-primary">{closing?.terminal?.title}</span>,

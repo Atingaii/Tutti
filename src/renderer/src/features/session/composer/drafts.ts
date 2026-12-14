@@ -1,3 +1,4 @@
+import { useWorkspaceStore } from '@renderer/stores/workspace'
 import { useSyncExternalStore } from 'react'
 import {
   isSessionMentionRef,
@@ -43,6 +44,18 @@ export interface NewSessionDraftTarget {
  * target is selected yet.
  */
 export function newSessionDraftId(target?: NewSessionDraftTarget): string {
+  const primary = useWorkspaceStore.getState().historyScope?.primary
+  if (primary) {
+    const host = target?.hostId ?? primary
+    const key = target?.parentId
+      ? ['sub', target.parentId]
+      : target?.noProject
+        ? ['scratch']
+        : target?.projectPath
+          ? ['project', target.projectPath]
+          : ['new']
+    return NEW_SESSION_DRAFT_PREFIX + JSON.stringify([primary, host, ...key])
+  }
   if (!target) return NEW_SESSION_DRAFT
   if (target.parentId) return `${NEW_SESSION_DRAFT_PREFIX}sub:${target.parentId}`
   if (target.noProject) return `${NEW_SESSION_DRAFT_PREFIX}scratch:${target.hostId ?? 'local'}`

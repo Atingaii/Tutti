@@ -286,6 +286,7 @@ async function connect(
     version?: string | null
     script?: (pi: FakePi, index: number) => void
     env?: Record<string, string>
+    piPermissionModes?: boolean | (() => boolean)
   } = {},
 ): Promise<Setup> {
   const root = await tempDir()
@@ -334,6 +335,14 @@ async function connect(
     },
     cliVersion: options.version === undefined ? '1.5.2' : options.version,
     kettuDir: path.join(root, 'extensions'),
+    ...(options.piPermissionModes !== undefined
+      ? {
+          piPermissionModes:
+            typeof options.piPermissionModes === 'function'
+              ? options.piPermissionModes
+              : () => options.piPermissionModes === true,
+        }
+      : {}),
   })
   connections.push(connection)
   await connection.initialize()
@@ -423,22 +432,15 @@ describe('starting a session', () => {
     expect(options.env.KETTU_MODEL_SCOPE).toBe('1')
   })
 
-  it('offers the permission mode, model and thinking level under the ids stored sessions hold', async () => {
-    const { connection, cwd } = await connect()
-    const { config } = await connection.newSession(cwd)
-    expect(config).toMatchObject([
-      {
-        id: 'mode',
-        category: 'mode',
-        value: 'auto',
-        choices: [
-          { value: 'default' },
-          { value: 'accept-edits' },
-          { value: 'auto' },
-          { value: 'plan' },
-          { value: 'full-access' },
-        ],
-      },
+  it('stays native with no permission mode or tool gate by default until opted in', async () => {
+    let enabled = false
+    const { connection, spawned, cwd } = await connect({
+      piPermissionModes: () => enabled,
+    })
+
+    // Default (off): pure native Pi - no mode option and no permission gate env vars.
+    const native = await connection.newSession(cwd)
+    expect(native.config).toMatchObject([
       {
         id: 'model',
         category: 'model',
@@ -455,6 +457,57 @@ describe('starting a session', () => {
         choices: [{ value: 'low' }, { value: 'high' }, { value: 'max' }],
       },
     ])
+    expect(spawned[0]!.options.env[PERMISSION_GATE_VARIABLE]).toBeUndefined()
+    expect(spawned[0]!.options.env[PERMISSION_NONCE_VARIABLE]).toBeUndefined()
+    await expect(connection.setMode(native.sessionId, 'auto')).rejects.toThrow(
+      /turned off|Settings/i,
+    )
+
+    // Hidden options probe also omits mode while the toggle is off.
+    const hiddenOff = await connection.newSession(cwd, { hidden: 'options' })
+    expect(hiddenOff.config.some((o) => o.category === 'mode')).toBe(false)
+
+    // Opt in: interactive sessions now inject Tutti's permission modes and tool gate.
+    enabled = true
+    const managed = await connection.newSession(cwd)
+    expect(managed.config).toMatchObject([
+      {
+        id: 'mode',
+        category: 'mode',
+        value: 'auto',
+        choices: [
+          { value: 'default' },
+          { value: 'accept-edits' },
+          { value: 'auto' },
+          { value: 'plan' },
+          { value: 'full-access' },
+        ],
+      },
+      {
+        id: 'model',
+        category: 'model',
+        value: 'example/small-model',
+      },
+      {
+        id: 'thought_level',
+        category: 'thought_level',
+        value: 'high',
+      },
+    ])
+    expect(spawned[2]!.options.env[PERMISSION_GATE_VARIABLE]).toBe('1')
+    expect(spawned[2]!.options.env[PERMISSION_NONCE_VARIABLE]).toMatch(/^[0-9a-f]{64}$/)
+
+    // Hidden options probe now reports all five Tutti permission modes.
+    const hiddenOn = await connection.newSession(cwd, { hidden: 'options' })
+    expect(hiddenOn.config.find((o) => o.id === 'mode')?.value).toBe('auto')
+
+    // Turning the toggle back off makes a reopened session return to native Pi without mode.
+    await connection.setMode(managed.sessionId, 'plan')
+    await connection.closeSession(managed.sessionId)
+    enabled = false
+    const reopened = await connection.resumeSession(managed.sessionId, cwd)
+    expect(reopened.config.some((o) => o.category === 'mode')).toBe(false)
+    expect(spawned.at(-1)!.options.env[PERMISSION_GATE_VARIABLE]).toBeUndefined()
   })
 
   it('reports the providers its models come from, with how many each lists', async () => {
@@ -880,7 +933,7 @@ describe('sessions pi keeps', () => {
       nextCursor: null,
     })
     const opened = await connection.resumeSession('pi-session-7', cwd)
-    expect(opened.config).toHaveLength(3)
+    expect(opened.config).toHaveLength(2)
     await connection.deleteSession('pi-session-7')
     await expect(stat(file)).rejects.toThrow()
     expect((await connection.listSessions(cwd, null)).sessions).toEqual([])
@@ -2215,12 +2268,16 @@ describe('Pi enforced permission gate for Routines and workflow steps', () => {
     await connection.closeSession(opened.sessionId)
   })
 
-  it('uses --no-approve on Pi >= 1.8.0 for enforced sessions and keeps user extensions in ordinary sessions', async () => {
-    const { connection, spawned, cwd } = await connect({ version: '1.8.0' })
+  it('uses --no-approve on Pi >= 1.8.0 for enforced sessions and keeps ordinary sessions native unless opted in', async () => {
+    let enabled = false
+    const { connection, spawned, cwd } = await connect({
+      version: '1.8.0',
+      piPermissionModes: () => enabled,
+    })
     await connection.newSession(cwd, { projectTrusted: true })
     expect(spawned[0]!.options.args).not.toContain('--no-extensions')
     expect(spawned[0]!.options.args).not.toContain('--no-approve')
-    expect(spawned[0]!.options.env[PERMISSION_GATE_VARIABLE]).toBe('1')
+    expect(spawned[0]!.options.env[PERMISSION_GATE_VARIABLE]).toBeUndefined()
     expect(spawned[0]!.options.env[PROJECT_TRUST_VARIABLE]).toBe('yes')
 
     await connection.newSession(cwd, { enforcePermissions: true })
@@ -2228,10 +2285,20 @@ describe('Pi enforced permission gate for Routines and workflow steps', () => {
     expect(spawned[1]!.options.args).toContain('--no-approve')
     expect(spawned[1]!.options.env[PERMISSION_GATE_VARIABLE]).toBe('1')
     expect(spawned[1]!.options.env[PROJECT_TRUST_VARIABLE]).toBe('no')
+
+    enabled = true
+    await connection.newSession(cwd, { projectTrusted: true })
+    expect(spawned[2]!.options.args).not.toContain('--no-extensions')
+    expect(spawned[2]!.options.args).not.toContain('--no-approve')
+    expect(spawned[2]!.options.env[PERMISSION_GATE_VARIABLE]).toBe('1')
+    expect(spawned[2]!.options.env[PROJECT_TRUST_VARIABLE]).toBe('yes')
   })
 
   it('switches Pi permission modes live without restarting, applies session grants, and labels third-party extension dialogs', async () => {
-    const { connection, spawned, cwd } = await connect({ version: '1.8.0' })
+    const { connection, spawned, cwd } = await connect({
+      version: '1.8.0',
+      piPermissionModes: true,
+    })
     await writeFile(path.join(cwd, 'app.ts'), 'export const x = 1\n')
     const opened = await connection.newSession(cwd)
     const pi = spawned[0]!
@@ -2349,7 +2416,10 @@ describe('Pi enforced permission gate for Routines and workflow steps', () => {
   })
 
   it('runs Pi Plan mode end-to-end: answers plan check, hard-denies mutations, presents Plan approval card, and hot-switches on approval', async () => {
-    const { connection, spawned, cwd } = await connect({ version: '1.8.0' })
+    const { connection, spawned, cwd } = await connect({
+      version: '1.8.0',
+      piPermissionModes: true,
+    })
     await writeFile(path.join(cwd, 'notes.md'), 'hello\n')
     const opened = await connection.newSession(cwd)
     const pi = spawned[0]!
@@ -2583,6 +2653,7 @@ describe('Pi enforced permission gate for Routines and workflow steps', () => {
     const { connection, spawned, cwd } = await connect({
       version: '1.8.0',
       env: { HOME: virtualHome, PI_CODING_AGENT_DIR: virtualAgentDir },
+      piPermissionModes: true,
     })
 
     // Also attach a real filesystem skill root containing a symlink escaping outside os.tmpdir().
@@ -2700,6 +2771,92 @@ describe('Pi enforced permission gate for Routines and workflow steps', () => {
         confirmed: false,
       }),
     )
+    await connection.closeSession(opened.sessionId)
+  })
+
+  it('selects the requested model on multi-model Tutti providers and hides kettu_* from native provider/model lists', async () => {
+    const piModels = [
+      ...MODELS,
+      {
+        provider: 'kettu_deepseek',
+        id: 'deepseek-chat',
+        name: 'DeepSeek Chat',
+        contextWindow: 128_000,
+      },
+      {
+        provider: 'kettu_deepseek',
+        id: 'deepseek-reasoner',
+        name: 'DeepSeek Reasoner',
+        contextWindow: 128_000,
+      },
+    ]
+    const { connection, cwd, spawned, providers } = await connect({
+      script: (pi) => {
+        pi.models = piModels
+        pi.handlers.set_model = (command) => {
+          const found = piModels.find(
+            (m) => m.provider === command.provider && m.id === command.modelId,
+          )
+          if (!found) throw new Error(`Model not found: ${String(command.modelId)}`)
+          pi.state = { ...pi.state, model: found }
+          return found
+        }
+      },
+    })
+    const opened = await connection.newSession(cwd, {
+      providerLaunch: {
+        env: {},
+        piProvider: {
+          providerKey: 'kettu_deepseek',
+          name: 'DeepSeek',
+          baseUrl: 'https://api.deepseek.com/anthropic',
+          apiKey: 'sk-ds-test',
+          api: 'anthropic-messages',
+          model: 'deepseek-reasoner',
+          models: [
+            {
+              id: 'deepseek-chat',
+              name: 'DeepSeek Chat',
+              reasoning: false,
+              input: ['text', 'image'],
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+              contextWindow: 128_000,
+              maxTokens: 32_000,
+            },
+            {
+              id: 'deepseek-reasoner',
+              name: 'DeepSeek Reasoner',
+              reasoning: true,
+              input: ['text', 'image'],
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+              contextWindow: 128_000,
+              maxTokens: 32_000,
+            },
+          ],
+        },
+      },
+    })
+
+    // 1) Pi must switch to the explicitly selected 2nd model (`deepseek-reasoner`), not `models[0]`.
+    expect(spawned[0]!.sent('set_model')).toEqual([
+      expect.objectContaining({
+        type: 'set_model',
+        provider: 'kettu_deepseek',
+        modelId: 'deepseek-reasoner',
+      }),
+    ])
+
+    // 2) Tutti-managed `kettu_*` providers must not pollute Pi's native `modelProviders` report.
+    expect(providers.at(-1)).toEqual([{ id: 'example', models: 2 }])
+
+    // 3) Native configOptions must keep the active `kettu_*` value without duplicating `kettu_*` choices.
+    const modelOpt = opened.config.find((opt) => opt.id === 'model')
+    expect(modelOpt?.value).toBe('kettu_deepseek/deepseek-reasoner')
+    expect(modelOpt?.choices?.map((c) => c.value)).toEqual([
+      'example/small-model',
+      'example/big/model',
+    ])
+
     await connection.closeSession(opened.sessionId)
   })
 })

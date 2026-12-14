@@ -1,7 +1,7 @@
 // 侧边栏 Bots 分区：单机视图中独立置于项目列表上方，多机视图中置于每台电脑项目上方。
 // 每条 Bot 为与会话行一致的平铺两行结构，右键与 `...` 菜单完全对齐 ProjectMenuItems 视觉规范。
 
-import { memo, useMemo, useState, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useMemo, useState, type ReactNode } from 'react'
 import {
   Add01Icon,
   Archive01Icon,
@@ -41,7 +41,6 @@ import {
 } from '@renderer/components/ui/dropdown-menu'
 import { toast } from '@renderer/components/ui/toast'
 import { BotAvatar, type BotAvatarSize } from '@renderer/features/bots/bot-avatar'
-import { DeleteBotDialog } from '@renderer/features/bots/delete-bot-dialog'
 import { useBotChannels } from '@renderer/features/bots/bot-page-model'
 import { ChannelMark } from '@renderer/features/bots/channel-mark'
 import { TurnDots } from '@renderer/features/session/turn-dots'
@@ -57,6 +56,7 @@ import { openBotColumn } from '@renderer/stores/bot-panel'
 import { botsOn, requestsOfBot, useBotsStore } from '@renderer/stores/bots'
 import { useOtherHost, useResolvedHostLabel } from '@renderer/stores/hosts'
 import {
+  activeBotSessionsByBotId,
   botWorkTrees,
   sessionTitle,
   useSessionsStore,
@@ -80,11 +80,14 @@ import {
 import {
   countBotRunningSessions,
   countHostRunningBots,
-  resolveHostBotsSection,
   shouldShowBotsSectionRunningBadge,
 } from './bot-group-model'
 import { BotMenuItems, BotSizeMenuItems, BotSubChatDialogs, BotSubChatMenuItems } from './bot-menu'
 import { startNewBotChat } from './bot-menu-model'
+
+const DeleteBotDialog = lazy(() =>
+  import('@renderer/features/bots/delete-bot-dialog').then((m) => ({ default: m.DeleteBotDialog })),
+)
 import {
   botIdleSummary,
   botLastActivityAt,
@@ -171,6 +174,7 @@ function useHostBotsRunningCount(hostId: string | null, away: boolean): number {
         sessionsById: s.byId,
         requestsById,
         away,
+        activeBotSessionsByBot: activeBotSessionsByBotId(s.byId),
       }).runningSessions,
   )
   return Math.max(sessionRunning, pendingCount)
@@ -335,155 +339,12 @@ export function BotsGroup({
   )
 }
 
-/**
- * Multi-host "All computers" nested Bots subsection under each computer heading:
- * matches the symmetric Projects subsection with plain counts (no parentheses), direct
- * per-host creation, hover density menu, and a single-line quiet empty state when empty.
- */
+/** A host's Bots under its heading in the all-hosts view, with no heading of their own. */
 export function HostBots({ hostId, away }: { hostId: string | null; away: boolean }) {
-  const { t } = useTranslation('bots')
   const loaded = useBotsStore((s) => s.loaded)
   const botCount = useBotsStore((s) => botsOn(s.byId, s.homes, hostId).length)
-  const runningCount = useHostBotsRunningCount(hostId, away)
-  const density = useViewStore((s) => s.botDensity)
-  const open = useViewStore((s) => isBotsGroupOpen(s.collapsedProjects, hostId))
-  const [sizeOpen, setSizeOpen] = useState(false)
-  const [sizeMounted, setSizeMounted] = useState(false)
-  const [ctxOpen, setCtxOpen] = useState(false)
-  const [ctxMounted, setCtxMounted] = useState(false)
-
-  if (!loaded) return null
-
-  const section = resolveHostBotsSection({
-    hostId,
-    botCount,
-    open,
-    runningCount,
-    title: t('sidebar.section'),
-  })
-  const runningLabel = section.showRunningBadge
-    ? t('sidebar.runningCount', { count: runningCount })
-    : ''
-  const sizeMenuItems =
-    sizeMounted || ctxMounted ? <BotSizeMenuItems value={density} onChange={setBotDensity} /> : null
-
-  const headerLeft = section.collapsible ? (
-    <button
-      type="button"
-      data-sidebar-row=""
-      data-bots-group-toggle={section.foldKey}
-      tabIndex={-1}
-      aria-expanded={section.open}
-      onClick={() => toggleBotsGroup(hostId)}
-      onKeyDown={(event) => {
-        if (event.key === 'ArrowRight' && !section.open) toggleBotsGroup(hostId)
-        else if (event.key === 'ArrowLeft' && section.open) toggleBotsGroup(hostId)
-      }}
-      className="tutti-host-sub__btn tutti-side-label"
-    >
-      <span className="tutti-host-sub__title">{section.title}</span>
-      <span className="tutti-host-sub__count tabular-nums">{section.count}</span>
-      <span className="tutti-side-label__arrow" aria-hidden>
-        <Glyph icon={ArrowRight01Icon} size={11} />
-      </span>
-      {section.showRunningBadge && (
-        <SidebarRunningPill
-          count={runningCount}
-          label={runningLabel}
-          tone="subtle"
-          className="tutti-bot-section-running"
-        />
-      )}
-    </button>
-  ) : (
-    <div className="tutti-host-sub__btn tutti-host-sub__btn--static">
-      <span className="tutti-host-sub__title">{section.title}</span>
-      <span className="tutti-host-sub__empty">{t('sidebar.emptyInline')}</span>
-    </div>
-  )
-
-  return (
-    <div className="tutti-host-sub kettu-host-bots" role="group" aria-label={section.title}>
-      <div
-        className="tutti-host-sub__head kettu-host-bots__head"
-        data-menu={sizeOpen || ctxOpen || undefined}
-      >
-        {section.collapsible ? (
-          <ContextMenu
-            onOpenChange={(next) => {
-              setCtxOpen(next)
-              if (next) setCtxMounted(true)
-            }}
-            onOpenChangeComplete={(next) => {
-              if (!next) setCtxMounted(false)
-            }}
-          >
-            <ContextMenuTrigger render={headerLeft} />
-            {ctxMounted && <ContextMenuContent>{sizeMenuItems}</ContextMenuContent>}
-          </ContextMenu>
-        ) : (
-          headerLeft
-        )}
-        <span className="tutti-host-sub__tools">
-          {section.collapsible && (
-            <DropdownMenu
-              open={sizeOpen}
-              onOpenChange={(next) => {
-                setSizeOpen(next)
-                if (next) setSizeMounted(true)
-              }}
-              onOpenChangeComplete={(next) => {
-                if (!next) setSizeMounted(false)
-              }}
-            >
-              <DropdownMenuTrigger
-                render={
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    aria-label={t('sidebar.menu.rowSize')}
-                    title={t('sidebar.menu.rowSize')}
-                    className="ui-as-chat-row__tool tutti-bot-size-tool"
-                  />
-                }
-              >
-                <Glyph icon={UnfoldMoreIcon} size={13} />
-              </DropdownMenuTrigger>
-              {sizeMounted && (
-                <DropdownMenuContent align="end">{sizeMenuItems}</DropdownMenuContent>
-              )}
-            </DropdownMenu>
-          )}
-          {!away &&
-            (section.empty ? (
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={t('sidebar.add')}
-                title={t('sidebar.add')}
-                onClick={() => openBotEditor(null, { hostId })}
-                className="tutti-host-sub__new"
-              >
-                <Glyph icon={Add01Icon} size={11.5} />
-                <span>{t('sidebar.newShort')}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={t('sidebar.add')}
-                title={t('sidebar.add')}
-                onClick={() => openBotEditor(null, { hostId })}
-                className="ui-as-chat-row__tool tutti-host-sub__add"
-              >
-                <Glyph icon={Add01Icon} size={13.5} />
-              </button>
-            ))}
-        </span>
-      </div>
-      {section.showList && <BotList hostId={hostId} away={away} />}
-    </div>
-  )
+  if (!loaded || botCount === 0) return null
+  return <BotList hostId={hostId} away={away} />
 }
 
 /** 单台电脑下的 Bot 列表，支持拖拽排序。 */
@@ -896,18 +757,20 @@ const BotRow = memo(function BotRow({
       )}
 
       {deleteOpen && (
-        <DeleteBotDialog
-          bot={bot}
-          open={deleteOpen}
-          onOpenChange={setDeleteOpen}
-          onDeleted={() => {
-            const main = useViewStore.getState().main
-            if ((main.kind === 'bot' || main.kind === 'bot-edit') && main.botId === bot.id) {
-              closeBotManage()
-              openNewSession(null, null)
-            }
-          }}
-        />
+        <Suspense fallback={null}>
+          <DeleteBotDialog
+            bot={bot}
+            open={deleteOpen}
+            onOpenChange={setDeleteOpen}
+            onDeleted={() => {
+              const main = useViewStore.getState().main
+              if ((main.kind === 'bot' || main.kind === 'bot-edit') && main.botId === bot.id) {
+                closeBotManage()
+                openNewSession(null, null)
+              }
+            }}
+          />
+        </Suspense>
       )}
     </div>
   )

@@ -14,15 +14,11 @@ import {
   ArrowTurnBackwardIcon,
   ArrowUp01Icon,
   ComputerIcon,
-  ComputerTerminal01Icon,
   Cursor02Icon,
   DashboardSquare01Icon,
   Globe02Icon,
-  Key01Icon,
   KeyboardIcon,
   Layers01Icon,
-  LockPasswordIcon,
-  SmartPhone01Icon,
   StopCircleIcon,
 } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -35,18 +31,13 @@ import type { AgentId, ComputerUseView } from '@shared/thread'
 import { useControlAgent } from '@renderer/components/control/use-control-agent'
 import { Spinner } from '@renderer/components/ui/spinner'
 import { usePane } from '@renderer/features/split/pane-context'
-import { SWARM_ICON } from '@renderer/features/swarm/swarm-icon'
-import { useSwarmContext } from '@renderer/features/swarm/use-swarm'
-import '@renderer/features/swarm/swarm.css'
 import { errorMessage, host } from '@renderer/lib/host'
 import { isWeb, platform } from '@renderer/lib/platform'
-import { useFormattedShortcut } from '@renderer/lib/shortcuts'
 import { useSeconds } from '@renderer/lib/use-now'
 import { cn } from '@renderer/lib/utils'
 import { openBotBrowser } from '@renderer/stores/bot-panel'
 import { useBrowserStore } from '@renderer/stores/browser'
 import { controlDevice, useDevicesStore } from '@renderer/stores/devices'
-import { useProjectsStore } from '@renderer/stores/projects'
 import { useSessionsStore } from '@renderer/stores/sessions'
 import { useSettingsStore } from '@renderer/stores/settings'
 import {
@@ -57,14 +48,7 @@ import {
   useTerminalsStore,
 } from '@renderer/stores/terminals'
 import { useThreadsStore } from '@renderer/stores/threads'
-import {
-  focusPane,
-  isBotBoardPanel,
-  shownPanel,
-  toggleBoard,
-  toggleSidePane,
-  useViewStore,
-} from '@renderer/stores/view'
+import { focusPane, isBotBoardPanel, toggleBoard, useViewStore } from '@renderer/stores/view'
 import { useAppIcon } from './app-icon'
 import {
   buildDockEntries,
@@ -79,7 +63,6 @@ import {
   type DockGroupItem,
   type DockGroupKind,
   type DockPopoverMode,
-  type DockSwarmInput,
   type ScheduleHint,
 } from './live-dock-model'
 import { TurnDots } from './turn-dots'
@@ -204,10 +187,10 @@ function AskText({
   agentName: string
   fallback: string
 }) {
-  const { t } = useTranslation('control')
+  useTranslation('control')
   return (
     <Trans
-      t={t}
+      ns="control"
       i18nKey={ask.target ? `label.asks.${ask.step}` : `label.asksHere.${ask.step}`}
       values={{ agent: agentName, target: ask.target ?? fallback }}
       components={{ b: <b dir="auto" /> }}
@@ -233,7 +216,6 @@ interface DockHandlers {
   onTerminalHandBack: (id: string) => void
   onTerminalPassword: (id: string) => void
   onOpenBoard?: () => void
-  onOpenSwarm: () => void
 }
 
 function GroupSubList({ entry, handlers }: { entry: DockGroupEntry; handlers: DockHandlers }) {
@@ -264,7 +246,7 @@ function GroupSubList({ entry, handlers }: { entry: DockGroupEntry; handlers: Do
           </span>
           <button
             type="button"
-            className="ks-tray-btn ks-tray-btn--quiet"
+            className="ks-tray-btn ks-tray-btn--agent"
             onClick={() => takeOver(item)}
           >
             <HugeiconsIcon icon={Cursor02Icon} strokeWidth={1.9} className="size-3.5" aria-hidden />
@@ -300,7 +282,6 @@ function DockEntryRow({
   const { t: tSession } = useTranslation('session')
   const { t: tTerminal } = useTranslation('terminal')
   const { t: tBots } = useTranslation('bots')
-  const swarmShortcut = useFormattedShortcut('toggleSwarm')
   const textId = useId()
   const agentName = handlers.agent?.name ?? tControl('agent')
   const b = <b dir="auto" />
@@ -334,11 +315,10 @@ function DockEntryRow({
     const isTerminals = entry.groupKind === 'terminals'
     const count = entry.items.length
     const titleKey = isTerminals ? 'dock.groupTerminals' : 'dock.groupDevices'
-    const icon = isTerminals ? ComputerTerminal01Icon : SmartPhone01Icon
     const inner = (
       <>
         <span className="ks-row__mark" aria-hidden>
-          <HugeiconsIcon icon={icon} strokeWidth={1.9} className="size-3.75" />
+          <TurnDots phase="working" className="ks-row__dots" />
         </span>
         {error ? (
           <span role="alert" className="ks-row__text ks-row__error" title={error}>
@@ -346,7 +326,7 @@ function DockEntryRow({
           </span>
         ) : (
           <span className="ks-row__text" title={preview}>
-            <Trans t={tControl} i18nKey={titleKey} values={{ count }} components={{ b }} />
+            <Trans ns="control" i18nKey={titleKey} values={{ count }} components={{ b }} />
             <i aria-hidden>·</i>
             <span className={cn('ks-row__sub', isTerminals && 'font-mono')}>{preview}</span>
           </span>
@@ -400,11 +380,11 @@ function DockEntryRow({
 
   switch (entry.kind) {
     case 'computer-waiting':
-      mark = <HugeiconsIcon icon={DashboardSquare01Icon} strokeWidth={1.9} className="size-3.75" />
+      mark = <TurnDots phase="edit" className="ks-row__dots" />
       title = entry.app
       text = (
         <Trans
-          t={tSession}
+          ns="session"
           i18nKey="computerBar.waiting"
           values={{ app: entry.app }}
           components={{ app: b }}
@@ -413,11 +393,11 @@ function DockEntryRow({
       break
 
     case 'terminal-password':
-      mark = <HugeiconsIcon icon={LockPasswordIcon} strokeWidth={1.9} className="size-3.5" />
+      mark = <TurnDots phase="edit" className="ks-row__dots" />
       title = entry.name
       text = (
         <Trans
-          t={tTerminal}
+          ns="terminal"
           i18nKey="password.label"
           values={{ agent: agentName, terminal: entry.name }}
           components={{ b }}
@@ -426,7 +406,7 @@ function DockEntryRow({
       actions = (
         <button
           type="button"
-          className="ks-tray-btn ks-tray-btn--amber"
+          className="ks-tray-btn ks-tray-btn--asks"
           aria-describedby={textId}
           onClick={() => handlers.onTerminalPassword(entry.id)}
         >
@@ -437,7 +417,7 @@ function DockEntryRow({
       break
 
     case 'browser-asks':
-      mark = <HugeiconsIcon icon={Key01Icon} strokeWidth={1.9} className="size-3.5" />
+      mark = <TurnDots phase="edit" className="ks-row__dots" />
       title = entry.ask.target ?? tControl('target.browser')
       text = <AskText ask={entry.ask} agentName={agentName} fallback={tControl('target.browser')} />
       actions = (
@@ -460,7 +440,7 @@ function DockEntryRow({
           )}
           <button
             type="button"
-            className="ks-tray-btn ks-tray-btn--amber"
+            className="ks-tray-btn ks-tray-btn--asks"
             aria-describedby={textId}
             onClick={handlers.onBrowserDone}
           >
@@ -471,13 +451,13 @@ function DockEntryRow({
       break
 
     case 'device-asks':
-      mark = <HugeiconsIcon icon={Key01Icon} strokeWidth={1.9} className="size-3.5" />
+      mark = <TurnDots phase="edit" className="ks-row__dots" />
       title = entry.ask.target ?? entry.name
       text = <AskText ask={entry.ask} agentName={agentName} fallback={entry.name} />
       actions = (
         <button
           type="button"
-          className="ks-tray-btn ks-tray-btn--amber"
+          className="ks-tray-btn ks-tray-btn--asks"
           aria-describedby={textId}
           onClick={() => handlers.onDeviceHandBack(entry.id)}
         >
@@ -487,13 +467,13 @@ function DockEntryRow({
       break
 
     case 'terminal-asks':
-      mark = <HugeiconsIcon icon={Key01Icon} strokeWidth={1.9} className="size-3.5" />
+      mark = <TurnDots phase="edit" className="ks-row__dots" />
       title = entry.ask.target ?? entry.name
       text = <AskText ask={entry.ask} agentName={agentName} fallback={entry.name} />
       actions = (
         <button
           type="button"
-          className="ks-tray-btn ks-tray-btn--amber"
+          className="ks-tray-btn ks-tray-btn--asks"
           aria-describedby={textId}
           onClick={() => handlers.onTerminalHandBack(entry.id)}
         >
@@ -514,7 +494,7 @@ function DockEntryRow({
       title = target
       text = (
         <Trans
-          t={tControl}
+          ns="control"
           i18nKey={entry.looking ? 'label.computer.looking' : 'label.computer.agent'}
           values={{ agent: agentName, target }}
           components={{ b }}
@@ -557,7 +537,7 @@ function DockEntryRow({
       title = held
       text = (
         <Trans
-          t={tControl}
+          ns="control"
           i18nKey="label.computer.you"
           values={{ agent: agentName, held }}
           components={{ b, i: <i aria-hidden /> }}
@@ -588,7 +568,7 @@ function DockEntryRow({
       title = held
       text = (
         <Trans
-          t={tControl}
+          ns="control"
           i18nKey="label.you"
           values={{ agent: agentName, held }}
           components={{ b, i: <i aria-hidden /> }}
@@ -618,7 +598,7 @@ function DockEntryRow({
       title = entry.name
       text = (
         <Trans
-          t={tControl}
+          ns="control"
           i18nKey="label.you"
           values={{ agent: agentName, held: entry.name }}
           components={{ b, i: <i aria-hidden /> }}
@@ -647,7 +627,7 @@ function DockEntryRow({
       title = entry.name
       text = (
         <Trans
-          t={tControl}
+          ns="control"
           i18nKey="label.you"
           values={{ agent: agentName, held: entry.name }}
           components={{ b, i: <i aria-hidden /> }}
@@ -673,11 +653,11 @@ function DockEntryRow({
 
     case 'browser-agent': {
       const target = tControl('target.browser')
-      mark = <HugeiconsIcon icon={Globe02Icon} strokeWidth={1.9} className="size-3.5" />
+      mark = <TurnDots phase="working" className="ks-row__dots" />
       title = target
       text = (
         <Trans
-          t={tControl}
+          ns="control"
           i18nKey="label.agent"
           values={{ agent: agentName, target }}
           components={{ b }}
@@ -686,7 +666,7 @@ function DockEntryRow({
       actions = (
         <button
           type="button"
-          className="ks-tray-btn ks-tray-btn--quiet"
+          className="ks-tray-btn ks-tray-btn--agent"
           aria-describedby={textId}
           onClick={handlers.onBrowserTakeOver}
         >
@@ -698,11 +678,11 @@ function DockEntryRow({
     }
 
     case 'device-agent':
-      mark = <HugeiconsIcon icon={SmartPhone01Icon} strokeWidth={1.9} className="size-3.5" />
+      mark = <TurnDots phase="working" className="ks-row__dots" />
       title = entry.name
       text = (
         <Trans
-          t={tControl}
+          ns="control"
           i18nKey="label.agent"
           values={{ agent: agentName, target: entry.name }}
           components={{ b }}
@@ -711,7 +691,7 @@ function DockEntryRow({
       actions = (
         <button
           type="button"
-          className="ks-tray-btn ks-tray-btn--quiet"
+          className="ks-tray-btn ks-tray-btn--agent"
           aria-describedby={textId}
           onClick={() => handlers.onDeviceTakeOver(entry.id)}
         >
@@ -722,11 +702,11 @@ function DockEntryRow({
       break
 
     case 'terminal-agent':
-      mark = <HugeiconsIcon icon={ComputerTerminal01Icon} strokeWidth={1.9} className="size-3.5" />
+      mark = <TurnDots phase="working" className="ks-row__dots" />
       title = entry.name
       text = (
         <Trans
-          t={tControl}
+          ns="control"
           i18nKey="label.agent"
           values={{ agent: agentName, target: entry.name }}
           components={{ b }}
@@ -735,7 +715,7 @@ function DockEntryRow({
       actions = (
         <button
           type="button"
-          className="ks-tray-btn ks-tray-btn--quiet"
+          className="ks-tray-btn ks-tray-btn--agent"
           aria-describedby={textId}
           onClick={() => handlers.onTerminalTakeOver(entry.id)}
         >
@@ -744,57 +724,14 @@ function DockEntryRow({
         </button>
       )
       break
-
-    case 'swarm': {
-      const info = entry.swarm
-      const statusText =
-        info.waitingApprovalCount > 0
-          ? tSession('swarm.dock.waitingApproval', { count: info.waitingApprovalCount })
-          : info.activeCount > 0
-            ? tSession('swarm.dock.active', { active: info.activeCount, total: info.totalCount })
-            : tSession('swarm.dock.idle', { total: info.totalCount })
-      const preview = info.latestPost
-        ? `#${info.latestPost.seq} @${info.latestPost.agent}: ${info.latestPost.preview}`
-        : tSession('swarm.dock.postCount', { count: info.postCount })
-      mark = <HugeiconsIcon icon={SWARM_ICON} strokeWidth={1.9} className="size-3.5" />
-      title = `${info.title} · ${statusText} · ${preview}`
-      text = (
-        <>
-          <b dir="auto">{tSession('swarm.dock.title', { title: info.title })}</b>
-          <i aria-hidden>·</i>
-          <span className="ks-row__sub">{statusText}</span>
-          <i aria-hidden>·</i>
-          <span className="ks-row__sub" dir="auto">
-            {preview}
-          </span>
-        </>
-      )
-      actions = (
-        <>
-          <kbd className="ksw-dock-kbd">{swarmShortcut}</kbd>
-          <button
-            type="button"
-            className="ks-tray-btn ks-tray-btn--quiet"
-            aria-describedby={textId}
-            onClick={handlers.onOpenSwarm}
-          >
-            {tSession('swarm.dock.open')}
-            <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} className="size-3" aria-hidden />
-          </button>
-        </>
-      )
-      break
-    }
   }
 
-  const you = entry.kind.endsWith('-you')
   return (
     <div
       className="ks-row"
       data-entry-key={entry.key}
       data-priority={entry.priority}
       data-tone={entry.tone}
-      data-you={you ? '' : undefined}
       data-item={item ? '' : undefined}
     >
       <span className="ks-row__mark" aria-hidden>
@@ -867,15 +804,10 @@ export const SessionLiveDock = memo(function SessionLiveDock({
   const computerIcon = useAppIcon(computerView?.appPath ?? null)
   const waitingApp = useWaitingApp(sessionId, !!computerView)
   const stopShortcut = useSettingsStore((s) => s.settings.computerUse.stopShortcut)
-  const projects = useProjectsStore((s) => s.projects)
-  const swarm = useSwarmContext(sessionId)
   const sidePanelAvailable = useViewStore(
     (s) => s.main.kind !== 'bot' && !isBotBoardPanel(s, sessionId),
   )
   const browserOpen = useViewStore((s) => s.sidePane[sessionId] === 'browser')
-  const swarmPaneOpen = useViewStore(
-    (s) => shownPanel(s, projects) === sessionId && s.sidePane[sessionId] === 'swarm',
-  )
 
   const browser = useBrowserStore((s) =>
     showSurfaces ? activeBrowserControl(s.bySession[sessionId]) : null,
@@ -943,39 +875,6 @@ export const SessionLiveDock = memo(function SessionLiveDock({
     [rawTerminals],
   )
 
-  const dockSwarm = useMemo<DockSwarmInput | null>(() => {
-    if (!sidePanelAvailable || !swarm.hasSwarm || swarmPaneOpen) return null
-    const snapshot = swarm.snapshot
-    const badge = swarm.badge
-    const latest = snapshot?.posts.at(-1)
-    const firstLine = latest
-      ? (latest.text
-          .split(/\r?\n/)
-          .find((line) => line.trim().length > 0)
-          ?.trim() ?? '')
-      : ''
-    const activeCount = snapshot
-      ? snapshot.members.filter((m) => m.state === 'working').length
-      : (badge?.activeCount ?? 0)
-    const totalCount = snapshot
-      ? snapshot.members.filter((m) => m.state !== 'killed').length
-      : (badge?.totalCount ?? 0)
-    return {
-      title: snapshot?.title || badge?.title || tSession('swarm.untitled'),
-      activeCount,
-      totalCount,
-      postCount: snapshot?.posts.length ?? badge?.postCount ?? 0,
-      waitingApprovalCount: badge?.waitingApprovalCount ?? 0,
-      latestPost: latest
-        ? {
-            seq: latest.seq,
-            agent: latest.agent,
-            preview: firstLine.length > 72 ? `${firstLine.slice(0, 71)}…` : firstLine,
-          }
-        : null,
-    }
-  }, [sidePanelAvailable, swarm.hasSwarm, swarm.snapshot, swarm.badge, swarmPaneOpen, tSession])
-
   const entries = useMemo(
     () =>
       buildDockEntries({
@@ -987,9 +886,8 @@ export const SessionLiveDock = memo(function SessionLiveDock({
         terminals,
         background,
         hasAgent: agent !== null,
-        swarm: dockSwarm,
       }),
-    [computerView, waitingApp, stopping, browser, devices, terminals, background, agent, dockSwarm],
+    [computerView, waitingApp, stopping, browser, devices, terminals, background, agent],
   )
 
   const primary = entries[0] ?? null
@@ -1018,12 +916,6 @@ export const SessionLiveDock = memo(function SessionLiveDock({
     // Bot 主对话禁用悬浮看板，点击后台运行提示时直接在右侧边面板打开可关闭的看板标签。
     if (isBotMain) toggleBoard(sessionId, true, { allowFloating: false })
     else toggleBoard(sessionId, true)
-  }, [close, pane, sessionId])
-
-  const openSwarm = useCallback(() => {
-    close()
-    if (pane && !pane.focused) focusPane(pane.paneId)
-    toggleSidePane(sessionId, 'swarm', true)
   }, [close, pane, sessionId])
 
   const stopTitle =
@@ -1097,7 +989,6 @@ export const SessionLiveDock = memo(function SessionLiveDock({
         revealTerminal(id)
       },
       ...(sidePanelAvailable ? { onOpenBoard: openBoard } : {}),
-      onOpenSwarm: openSwarm,
     }),
     [
       agent,
@@ -1109,7 +1000,6 @@ export const SessionLiveDock = memo(function SessionLiveDock({
       onComputerStop,
       onError,
       openBoard,
-      openSwarm,
       scheduleHint,
       sessionId,
       sidePanelAvailable,

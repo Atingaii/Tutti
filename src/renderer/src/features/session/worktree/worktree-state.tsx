@@ -236,7 +236,7 @@ function MissingRow({ branch, missing }: { branch: string; missing: boolean }) {
       title={title}
       note={
         <Trans
-          t={t}
+          ns="session"
           i18nKey="worktree.recreate"
           components={{ branch: <span className="ks-row__mono ks-row__branch">{branch}</span> }}
         />

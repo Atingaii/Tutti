@@ -7,13 +7,17 @@ import {
   checkHarnessProviderCompatibility,
   HARNESS_SUPPORTED_PROTOCOLS,
   supportsModelProviders,
+  supportsTerminalProviderConfig,
 } from '@shared/agent-providers'
+import type { HarnessId } from '@shared/thread'
 import type { ModelProvider } from '@shared/providers'
+import { compactWindows, contextWindow } from '../claude/compact-window'
 import { configBackupsLedgerFile, SealedConfigBackups } from '../config-backup'
 import {
   buildOfficialClaudeIsolationEnv,
   buildSessionProviderLaunch,
   clearTerminalProviderConfig,
+  inspectClaudeNativeEndpoint,
   mergeOpenCodeConfigContent,
   scanDiscoveredProvidersWithSecrets,
   terminalConfigPath,
@@ -101,6 +105,31 @@ describe('静态模型服务商 adapters（直连、本机反代、终端直写�
       ANTHROPIC_CUSTOM_HEADERS: 'X-Tenant: acme',
       ANTHROPIC_MODEL: 'deepseek-chat',
       CLAUDE_CODE_MAX_CONTEXT_TOKENS: '128000',
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: '128000',
+    })
+    // Passing CLAUDE_CODE_AUTO_COMPACT_WINDOW ensures Claude Code and Tutti's context meter
+    // cap unknown third-party models instead of assuming a 1M window.
+    const windows = compactWindows({ env: bearerSpec.claudeFlagEnv }, bearerSpec.env)
+    expect(windows.env).toBe(128_000)
+    expect(contextWindow(windows, 'deepseek-chat', 1_000_000)).toBe(128_000)
+
+    // Binding contextWindow override takes precedence over model metadata.
+    const overrideSpec = buildSessionProviderLaunch({
+      harnessId: 'claude-code',
+      provider: makeProvider(),
+      binding: {
+        providerId: 'deepseek',
+        mainModel: 'deepseek-chat',
+        contextWindow: 64_000,
+      },
+      protocol: 'anthropic',
+      model: 'deepseek-chat',
+      baseUrl: 'https://api.deepseek.com/anthropic',
+      apiKey: 'sk-ds-bearer-secret',
+    })
+    expect(overrideSpec.claudeFlagEnv).toMatchObject({
+      CLAUDE_CODE_MAX_CONTEXT_TOKENS: '64000',
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: '64000',
     })
 
     const xApiKeySpec = buildSessionProviderLaunch({
@@ -120,6 +149,7 @@ describe('静态模型服务商 adapters（直连、本机反代、终端直写�
       ANTHROPIC_BASE_URL: 'https://api.anthropic.com',
       ANTHROPIC_API_KEY: 'sk-ant-real-key',
       ANTHROPIC_AUTH_TOKEN: '',
+      ANTHROPIC_CUSTOM_HEADERS: '',
     })
 
     // 本机反代（如 Magpie）携带短令牌时必须完整保留，绝不清空。
@@ -302,7 +332,7 @@ describe('静态模型服务商 adapters（直连、本机反代、终端直写�
         authKind: 'bearer',
         headers: { 'X-Client': 'kettu' },
       }),
-      binding: { providerId: 'magpie', mainModel: 'claude-sonnet-4-5' },
+      binding: { providerId: 'magpie', mainModel: 'claude-sonnet-4-5', contextWindow: 128_000 },
       protocol: 'anthropic',
       baseUrl: 'http://127.0.0.1:3425',
       token: 'magpie-secret-token',
@@ -317,6 +347,8 @@ describe('静态模型服务商 adapters（直连、本机反代、终端直写�
       ANTHROPIC_AUTH_TOKEN: 'magpie-secret-token',
       ANTHROPIC_CUSTOM_HEADERS: 'X-Client: kettu',
       ANTHROPIC_MODEL: 'claude-sonnet-4-5',
+      CLAUDE_CODE_MAX_CONTEXT_TOKENS: '128000',
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: '128000',
     })
     expect(written.env.ANTHROPIC_API_KEY).toBeUndefined()
 
@@ -363,6 +395,7 @@ describe('静态模型服务商 adapters（直连、本机反代、终端直写�
             ANTHROPIC_BASE_URL: 'http://127.0.0.1:3425',
             ANTHROPIC_AUTH_TOKEN: 'magpie',
             ANTHROPIC_CUSTOM_HEADERS: 'X-A: 1',
+            CLAUDE_CODE_AUTO_COMPACT_WINDOW: '128000',
           },
         },
         {},
@@ -372,7 +405,71 @@ describe('静态模型服务商 adapters（直连、本机反代、终端直写�
       ANTHROPIC_BASE_URL: '',
       ANTHROPIC_AUTH_TOKEN: '',
       ANTHROPIC_CUSTOM_HEADERS: '',
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: '',
     })
+
+    // 原生使用 apiKeyHelper + 非官方 ANTHROPIC_BASE_URL 时，严禁清空 BASE_URL 而保留 apiKeyHelper（会致 401）
+    expect(
+      buildOfficialClaudeIsolationEnv(
+        {
+          apiKeyHelper: '/usr/local/bin/company-key-helper',
+          env: {
+            ANTHROPIC_BASE_URL: 'https://gateway.company.example/anthropic',
+            ANTHROPIC_MODEL: 'custom-sonnet',
+            ANTHROPIC_DEFAULT_HAIKU_MODEL: 'custom-haiku',
+            ANTHROPIC_DEFAULT_SONNET_MODEL: 'custom-sonnet',
+            ANTHROPIC_DEFAULT_OPUS_MODEL: 'custom-opus',
+            CLAUDE_CODE_SUBAGENT_MODEL: 'custom-subagent',
+          },
+        },
+        {},
+        'darwin',
+      ),
+    ).toEqual({})
+  })
+
+  it('inspectClaudeNativeEndpoint 合并 settings.json 与 settings.local.json 识别非官方端点与 apiKeyHelper', async () => {
+    const root = await makeTempDir()
+    const claudeDir = path.join(root, '.claude')
+    await mkdir(claudeDir, { recursive: true })
+    await writeFile(
+      path.join(claudeDir, 'settings.json'),
+      JSON.stringify({
+        apiKeyHelper: '/usr/local/bin/get-key.sh',
+        env: {
+          ANTHROPIC_BASE_URL: 'https://gateway.company.example/anthropic',
+        },
+      }),
+    )
+
+    expect(
+      inspectClaudeNativeEndpoint({
+        agentId: 'claude-code',
+        harnessId: 'claude-code',
+        env: {},
+        platform: 'darwin',
+        home: root,
+      }),
+    ).toEqual({ customBaseUrl: true, hasApiKeyHelper: true })
+
+    // settings.local.json 覆写回官方域名后不再视为自定义端点
+    await writeFile(
+      path.join(claudeDir, 'settings.local.json'),
+      JSON.stringify({
+        env: {
+          ANTHROPIC_BASE_URL: 'https://api.anthropic.com',
+        },
+      }),
+    )
+    expect(
+      inspectClaudeNativeEndpoint({
+        agentId: 'claude-code',
+        harnessId: 'claude-code',
+        env: {},
+        platform: 'darwin',
+        home: root,
+      }),
+    ).toEqual({ customBaseUrl: false, hasApiKeyHelper: true })
   })
 
   it('DeepSeek 正式注册原生三协议支持并按 chat > responses > anthropic 优先级匹配', () => {
@@ -578,7 +675,7 @@ describe('静态模型服务商 adapters（直连、本机反代、终端直写�
     const direct = buildSessionProviderLaunch({
       harnessId: 'gemini',
       provider: google,
-      binding: { providerId: 'gemini', mainModel: 'gemini-3-pro-preview' },
+      binding: { providerId: 'gemini' },
       protocol: 'gemini',
       model: 'gemini-3-pro-preview',
       baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
@@ -597,7 +694,7 @@ describe('静态模型服务商 adapters（直连、本机反代、终端直写�
     const bridged = buildSessionProviderLaunch({
       harnessId: 'gemini',
       provider: makeProvider({ authKind: 'bearer', headers: {} }),
-      binding: { providerId: 'deepseek', mainModel: 'deepseek-chat' },
+      binding: { providerId: 'deepseek' },
       protocol: 'gemini',
       model: 'deepseek-chat',
       baseUrl: 'http://127.0.0.1:41234/v1beta',
@@ -620,11 +717,11 @@ describe('静态模型服务商 adapters（直连、本机反代、终端直写�
         authKind: 'none',
         endpoints: { gemini: 'http://127.0.0.1:8317' },
       }),
-      binding: { providerId: 'local', mainModel: 'gemini-2.5-flash' },
+      binding: { providerId: 'local' },
       protocol: 'gemini',
       model: 'gemini-2.5-flash',
       baseUrl: 'http://127.0.0.1:8317',
-      apiKey: 'stale-key-for-disabled-auth',
+      apiKey: null,
     })
     expect(keyless.env).toMatchObject({
       GOOGLE_GEMINI_BASE_URL: 'http://127.0.0.1:8317',
@@ -653,4 +750,130 @@ describe('静态模型服务商 adapters（直连、本机反代、终端直写�
       }),
     ).rejects.toThrow(/Terminal configuration is not supported for gemini/)
   })
+
+  it('matches supportsTerminalProviderConfig with terminalConfigPath for every provider harness', async () => {
+    const root = await makeTempDir()
+    const harnesses = Object.keys(HARNESS_SUPPORTED_PROTOCOLS) as HarnessId[]
+    for (const harnessId of harnesses) {
+      const pathForHarness = terminalConfigPath({
+        agentId: harnessId,
+        harnessId,
+        env: {},
+        platform: 'darwin',
+        home: root,
+      })
+      expect(supportsTerminalProviderConfig(harnessId)).toBe(pathForHarness !== null)
+    }
+    expect(supportsTerminalProviderConfig('deepseek')).toBe(false)
+    expect(supportsTerminalProviderConfig('gemini')).toBe(false)
+    expect(supportsTerminalProviderConfig('claude-code')).toBe(true)
+    expect(supportsTerminalProviderConfig('codex')).toBe(true)
+    expect(supportsTerminalProviderConfig('opencode')).toBe(true)
+    expect(supportsTerminalProviderConfig('pi')).toBe(true)
+  })
+
+  it('sets PiRegisteredProviderPayload.model to the selected model on multi-model providers', () => {
+    const provider = makeProvider({
+      id: 'deepseek',
+      name: 'DeepSeek',
+      models: [
+        {
+          id: 'deepseek-chat',
+          name: 'DeepSeek Chat',
+          contextWindow: 128_000,
+          price: null,
+          enabled: true,
+          source: 'preset',
+        },
+        {
+          id: 'deepseek-reasoner',
+          name: 'DeepSeek Reasoner',
+          contextWindow: 128_000,
+          price: null,
+          enabled: true,
+          source: 'preset',
+          reasoning: true,
+        },
+      ],
+    })
+    const spec = buildSessionProviderLaunch({
+      harnessId: 'pi',
+      provider,
+      binding: { providerId: 'deepseek', mainModel: 'deepseek-chat' },
+      protocol: 'anthropic',
+      model: 'deepseek-reasoner',
+      baseUrl: 'https://api.deepseek.com/anthropic',
+      apiKey: 'sk-ds-pi',
+    })
+    expect(spec.piProvider?.model).toBe('deepseek-reasoner')
+    expect(spec.piProvider?.models.map((m) => m.id)).toEqual(['deepseek-chat', 'deepseek-reasoner'])
+  })
+})
+
+describe('managed ACP providers', () => {
+  it.each(['qwen', 'kimi', 'minimax', 'codebuddy', 'glm'] as const)(
+    'keeps %s credentials in the host and scoped to one connection',
+    async (harness) => {
+      const { prepareAcpProvider, acpLaunchArgs } = await import('./acp-provider')
+      const { ProviderBridge } = await import('./bridge')
+      const root = await makeTempDir()
+      const provider = makeProvider({ id: 'custom', endpoints: { chat: 'https://example.test' } })
+      const bridge = new ProviderBridge()
+      try {
+        const launch = await prepareAcpProvider({
+          root,
+          session: 'one',
+          agentId: harness,
+          harness,
+          provider,
+          apiKey: 'sensitive-value',
+          model: 'sample-model',
+          bridge,
+          endpoint: 'https://example.test',
+          fetch: async (url, init) => {
+            expect(url).toBe('https://example.test/v1/chat/completions')
+            expect(new Headers(init?.headers).get('authorization')).toBe('Bearer sensitive-value')
+            expect(JSON.parse(String(init?.body)).model).toBe('sample-model')
+            return Response.json({ ok: true })
+          },
+        })
+        expect(supportsModelProviders(harness, false)).toBe(false)
+        expect(supportsModelProviders(harness)).toBe(true)
+        expect(supportsTerminalProviderConfig(harness)).toBe(false)
+        expect(JSON.stringify(launch)).not.toContain('sensitive-value')
+        expect(launch.acpModel).toBeTruthy()
+        const { env } = launch
+        const local = env.OPENAI_BASE_URL ?? env.ACP_GLM_BASE_URL
+        if (local) {
+          const res = await fetch(local + '/chat/completions', {
+            method: 'POST',
+            headers: { authorization: 'Bearer ' + launch.bridgeLease!.token },
+            body: JSON.stringify({ messages: [] }),
+          })
+          expect(res.status).toBe(200)
+        }
+        for (const [key, file] of [
+          ['CODEBUDDY_CONFIG_DIR', 'models.json'],
+          ['KIMI_CODE_HOME', 'config.toml'],
+          ['MINIMAX_DATA_DIR', 'config.yaml'],
+        ] as const) {
+          if (!env[key]) continue
+          const content = await readFile(path.join(env[key], file), 'utf8')
+          expect(content).toContain('sample-model')
+          expect(content).not.toContain('sensitive-value')
+        }
+        if (harness === 'kimi' || harness === 'minimax') {
+          expect(acpLaunchArgs(harness, ['entry.js', 'acp'], launch.args)).toEqual([
+            'entry.js',
+            '--model',
+            launch.acpModel,
+            'acp',
+          ])
+        }
+        launch.bridgeLease!.release()
+      } finally {
+        bridge.dispose()
+      }
+    },
+  )
 })

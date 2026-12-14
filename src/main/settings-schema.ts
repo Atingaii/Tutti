@@ -6,7 +6,12 @@ import {
 import type { McpConfigSource } from '@shared/mcp-discovery'
 // Pure validation and merging of settings.json and of the renderer's patches.
 
-import { isStartMode, START_MODE_CHARS, takesStartMode } from '@shared/agents'
+import {
+  isStartMode,
+  START_MODE_CHARS,
+  takesOptionalPermissionModes,
+  takesStartMode,
+} from '@shared/agents'
 import {
   DEFAULT_EXTERNAL_MCP_SETTINGS,
   EXTERNAL_MCP_PORT_MAX,
@@ -35,7 +40,8 @@ import {
   CONFIG_VARIABLES,
   CONVERSATION_WIDTHS,
   DEFAULT_SETTINGS,
-  EFFORT_CONTROLS,
+  EFFORT_STYLES,
+  ISLAND_STYLES,
   INBOX_MIN_FREE_BYTES_MAX,
   INBOX_MIN_FREE_BYTES_MIN,
   AGENT_COLORS,
@@ -70,6 +76,7 @@ import {
   ONBOARDING_STEPS,
   RUNNING_SENDS,
   SIDEBAR_PAGES,
+  THIS_COMPUTER_NAMES,
   THOUGHT_EXPAND_MODES,
   TOKEN_UNITS,
   USAGE_INDICATORS,
@@ -143,7 +150,7 @@ import {
   STARTED_LIMIT_MAX,
   STARTED_LIMIT_MIN,
 } from '@shared/started-sessions'
-import { THEME_ID } from '@shared/themes'
+import { THEME_ID, THEME_MIX_PARTS } from '@shared/themes'
 import {
   canRunWorkflowSteps,
   CUSTOM_MODEL_TIERS,
@@ -331,6 +338,27 @@ const isHostName: Check = (value, path) =>
 
 const isThemeId: Check = (value, path) =>
   typeof value === 'string' && THEME_ID.test(value) ? null : `"${path}" must be a theme id`
+
+const THEME_MIX_FLAGS: ReadonlySet<string> = new Set(['appIcon', 'trayIcon'])
+
+const isThemeMix: Check = (value, path) => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return `"${path}" must be an object`
+  }
+  for (const [part, choice] of Object.entries(value)) {
+    if (THEME_MIX_FLAGS.has(part)) {
+      if (typeof choice !== 'boolean') return `"${path}.${part}" must be a boolean`
+      continue
+    }
+    if (!(THEME_MIX_PARTS as readonly string[]).includes(part)) {
+      return `"${path}" names an unknown mix part "${part}"`
+    }
+    if (choice === 'theme' || choice === 'builtin') continue
+    const problem = isThemeId(choice, `${path}.${part}`)
+    if (problem) return problem
+  }
+  return null
+}
 
 const isAppIconChoice: Check = (value, path) =>
   normalizeAppIcon(value) !== null
@@ -626,10 +654,12 @@ const SECTION_FIELDS = {
     promptSuggestions: isBoolean,
     continueAfterLimit: isBoolean,
     workspaceProjectConfig: isBoolean,
+    autoResumeAfterUpdate: isBoolean,
     autoSwitchAccountOnLimit: isBoolean,
     autoArchiveFinishedSessions: isBoolean,
     autoArchiveFinishedBotWork: isBoolean,
     agentPasswords: isBoolean,
+    strictPermissions: isBoolean,
     documentProjectFiles: isBoolean,
     lightModel: isLightModel,
     localizeUpstreamTitles: isBoolean,
@@ -664,9 +694,13 @@ const SECTION_FIELDS = {
   appearance: {
     theme: oneOf('system', 'light', 'dark'),
     colorTheme: isThemeId,
+    themeMix: isThemeMix,
     appIcon: isAppIconChoice,
     trayIconStyle: isTrayIconStyleChoice,
     trayIconColor: isTrayIconColorChoice,
+    effortStyle: oneOf(...EFFORT_STYLES),
+    effortGlow: isBoolean,
+    effortTriggerBars: isBoolean,
     textSize: oneOf('small', 'default', 'large'),
     codeSize: oneOf(...CODE_SIZES),
     conversationWidth: oneOf(...CONVERSATION_WIDTHS),
@@ -678,6 +712,7 @@ const SECTION_FIELDS = {
     sidebarHover: isBoolean,
     sidebarAutoFollow: isBoolean,
     closeSidePanelWithLastTab: isBoolean,
+    thisComputerName: oneOf(...THIS_COMPUTER_NAMES),
     sidebarOrder: isSidebarOrder,
     sidebarHidden: isSidebarPages,
     toolbarLeft: isToolbarItems,
@@ -685,7 +720,6 @@ const SECTION_FIELDS = {
     toolbarHidden: isToolbarHidden,
     trayWidgets: isTrayWidgets,
     fonts: isUserFonts,
-    effortControl: oneOf(...EFFORT_CONTROLS),
   },
   notifications: {
     permission: isBoolean,
@@ -699,6 +733,7 @@ const SECTION_FIELDS = {
     sounds: isNotificationSoundMap,
     badge: isBoolean,
     island: isBoolean,
+    islandStyle: oneOf(...ISLAND_STYLES),
   },
   git: {
     backgroundFetch: isBoolean,
@@ -781,11 +816,13 @@ function checkProxy(
 ): string | null {
   const { rejectSocksCredentials = true } = options
   if (!isRecord(value)) return `"${path}" must be an object`
-  if (value.mode === 'environment') {
+  if (value.mode === 'environment' || value.mode === 'off') {
     const extra = Object.keys(value).find((key) => key !== 'mode')
     return extra ? `Unknown setting "${path}.${extra}"` : null
   }
-  if (value.mode !== 'custom') return `"${path}.mode" must be one of "environment", "custom"`
+  if (value.mode !== 'custom') {
+    return `"${path}.mode" must be one of "environment", "custom", "off"`
+  }
   const extra = Object.keys(value).find(
     (key) => !['mode', 'url', 'noProxy', 'applyToBrowser'].includes(key),
   )
@@ -872,6 +909,7 @@ const AGENT_KEYS: readonly string[] = [
   'enabled',
   'uninstalled',
   'autoUpdate',
+  'permissionModes',
 ]
 
 /** A list of agents, as the MCP switches and the turned-off agents are: each an id, once. */
@@ -1883,6 +1921,7 @@ function checkRemote(value: unknown, problems: string[]): void {
 
 function normalizeProxy(proxy: ProxySettings): ProxySettings {
   if (proxy.mode === 'environment') return { mode: 'environment' }
+  if (proxy.mode === 'off') return { mode: 'off' }
   return {
     mode: 'custom',
     url: proxy.url.trim(),
@@ -1961,7 +2000,7 @@ export function validateSettingsPatch(raw: unknown): SettingsPatch {
           Object.keys(entry).some((key) => !AGENT_KEYS.includes(key))
         ) {
           problems.push(
-            `"agents.${harnessId}" accepts only "binaryPath", "configDir", "hidden", "enabled", "uninstalled" and "autoUpdate"`,
+            `"agents.${harnessId}" accepts only "binaryPath", "configDir", "hidden", "enabled", "uninstalled", "autoUpdate" and "permissionModes"`,
           )
         } else {
           if ('binaryPath' in entry && entry.binaryPath !== null) {
@@ -1972,7 +2011,11 @@ export function validateSettingsPatch(raw: unknown): SettingsPatch {
           if ('configDir' in entry && entry.configDir !== null) {
             problems.push(`"agents.${harnessId}.configDir" can only be cleared with null`)
           }
-          for (const key of ['hidden', 'enabled', 'uninstalled', 'autoUpdate']) {
+          if ('permissionModes' in entry && !takesOptionalPermissionModes(harnessId)) {
+            problems.push(`"agents.${harnessId}" has no optional permission modes`)
+          }
+          for (const key of ['hidden', 'enabled', 'uninstalled', 'autoUpdate', 'permissionModes']) {
+            if (key === 'permissionModes' && !takesOptionalPermissionModes(harnessId)) continue
             const problem =
               key in entry ? isBoolean(entry[key], `agents.${harnessId}.${key}`) : null
             if (problem) problems.push(problem)
@@ -2247,6 +2290,8 @@ export function mergeSettings(
       if (change?.hidden === false) delete entry.hidden
       if (change?.autoUpdate === false) entry.autoUpdate = false
       if (change?.autoUpdate === true) delete entry.autoUpdate
+      if (change?.permissionModes === true) entry.permissionModes = true
+      if (change?.permissionModes === false) delete entry.permissionModes
       if (Object.keys(entry).length > 0) next.agents[harnessId] = entry
       else delete next.agents[harnessId]
     }
@@ -2704,6 +2749,13 @@ export function parseSettingsFile(raw: unknown): LoadedSettings {
           if (problem) problems.push(problem)
           else if (entry.autoUpdate === false) stored.autoUpdate = false
         }
+        if (entry.permissionModes !== undefined) {
+          const problem = !takesOptionalPermissionModes(harnessId)
+            ? `"agents.${harnessId}" has no optional permission modes`
+            : isBoolean(entry.permissionModes, `agents.${harnessId}.permissionModes`)
+          if (problem) problems.push(problem)
+          else if (entry.permissionModes === true) stored.permissionModes = true
+        }
         if (Object.keys(stored).length > 0) settings.agents[harnessId] = stored
       }
     }
@@ -3103,6 +3155,10 @@ export function hostSettings(settings: SettingsFile, systemLocale: Locale): Host
     addedAgents: structuredClone(settings.addedAgents),
     disabledAgents: [...settings.disabledAgents],
     proxy: structuredClone(settings.proxy),
+    ownRelayUrl:
+      settings.remote.ownRelayEnabled && settings.remote.ownRelay
+        ? settings.remote.ownRelay.url
+        : null,
     agentProxies: structuredClone(settings.agentProxies),
     git: { ...settings.git },
     mcp: structuredClone(settings.mcp),
@@ -3119,10 +3175,12 @@ export function hostSettings(settings: SettingsFile, systemLocale: Locale): Host
     sessionTitles: settings.general.sessionTitles,
     promptSuggestions: settings.general.promptSuggestions,
     continueAfterLimit: settings.general.continueAfterLimit,
+    autoResumeAfterUpdate: settings.general.autoResumeAfterUpdate,
     autoSwitchAccountOnLimit: settings.general.autoSwitchAccountOnLimit,
     autoArchiveFinishedSessions: settings.general.autoArchiveFinishedSessions,
     autoArchiveFinishedBotWork: settings.general.autoArchiveFinishedBotWork,
     agentPasswords: settings.general.agentPasswords,
+    strictPermissions: settings.general.strictPermissions,
     documentProjectFiles: settings.general.documentProjectFiles,
     lightModel: structuredClone(settings.general.lightModel),
     localizeUpstreamTitles: settings.general.localizeUpstreamTitles,

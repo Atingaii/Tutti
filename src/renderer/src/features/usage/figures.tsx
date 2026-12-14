@@ -136,7 +136,7 @@ export function FigureCards({
           t(sameTime ? 'figures.noneYesterday' : 'figures.noneBefore', { count: days })
         ) : (
           <Trans
-            t={t}
+            ns="usage"
             i18nKey={sameTime ? 'figures.vsYesterday' : 'figures.vsBefore'}
             values={{ change: changePercent(shift), count: days }}
             components={{ b: <b /> }}
@@ -176,7 +176,7 @@ export function FigureCards({
             t('figures.none')
           ) : (
             <Trans
-              t={t}
+              ns="usage"
               i18nKey={`figures.tokensPer.${per}`}
               values={{
                 value: formatCount(average),
@@ -218,7 +218,7 @@ export function FigureCards({
             t('figures.none')
           ) : (
             <Trans
-              t={t}
+              ns="usage"
               i18nKey={`figures.requestsPer.${requestKind}.${per}`}
               values={{
                 value: formatCount(requestAverage),
@@ -247,7 +247,7 @@ export function FigureCards({
             <>
               {requests > 0 && (
                 <Trans
-                  t={t}
+                  ns="usage"
                   i18nKey={`figures.costPer.${requestKind}`}
                   values={{ value: usd(cost / requests) }}
                   components={{ b: <b /> }}
@@ -279,7 +279,7 @@ export function FigureCards({
         first={
           cache.share === null ? null : facts.parts.cacheSaved > 0 ? (
             <Trans
-              t={t}
+              ns="usage"
               i18nKey="figures.saved"
               values={{ cost: usd(facts.parts.cacheSaved) }}
               components={{ ok: <span className="k-u-fig__saved" /> }}
@@ -293,7 +293,7 @@ export function FigureCards({
             t('figures.none')
           ) : (
             <Trans
-              t={t}
+              ns="usage"
               i18nKey="figures.cacheParts"
               values={{
                 read: formatCount(facts.parts.cacheRead),

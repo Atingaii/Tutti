@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense } from 'react'
+import { lazy, memo, Suspense, type ReactNode } from 'react'
 import { useThreadsStore } from '@renderer/stores/threads'
 import {
   AgentEntry,
@@ -10,14 +10,15 @@ import {
   TurnEndEntry,
   UserEntry,
 } from './basic'
-import { SessionStartedEntry } from './session-started-entry'
+import { ArtifactEntry } from './artifact-entry'
+import { FileAccessEntry } from './file-access-entry'
+import { MemoryEntry } from './memory-entry'
 import { SubagentCard } from './subagent-card'
+import { TakeoverEntry } from './takeover-entry'
 import { ToolCard } from './tool-card'
+import { SessionStartedEntry } from './session-started-entry'
 
-// Specialized card entries are loaded on demand so typical coding sessions keep the initial bundle lean.
-const ArtifactEntry = lazy(() =>
-  import('./artifact-entry').then((m) => ({ default: m.ArtifactEntry })),
-)
+// Rare and cross-feature entry cards load on demand when a thread contains that entry kind.
 const BrowserOriginEntry = lazy(() =>
   import('./browser-origin-entry').then((m) => ({ default: m.BrowserOriginEntry })),
 )
@@ -44,6 +45,9 @@ const RoutineChangeEntry = lazy(() =>
 )
 const McpChangeEntry = lazy(() =>
   import('./mcp-change-entry').then((m) => ({ default: m.McpChangeEntry })),
+)
+const ExtensionChangeEntry = lazy(() =>
+  import('./extension-change-entry').then((m) => ({ default: m.ExtensionChangeEntry })),
 )
 const BotChangeEntry = lazy(() =>
   import('./bot-change-entry').then((m) => ({ default: m.BotChangeEntry })),
@@ -81,7 +85,6 @@ const BotChannelReplyEntry = lazy(() =>
 const SettingsChangeEntry = lazy(() =>
   import('./settings-change-entry').then((m) => ({ default: m.SettingsChangeEntry })),
 )
-const MemoryEntry = lazy(() => import('./memory-entry').then((m) => ({ default: m.MemoryEntry })))
 const ComputerAppEntry = lazy(() =>
   import('./computer-app-entry').then((m) => ({ default: m.ComputerAppEntry })),
 )
@@ -97,9 +100,6 @@ const ProjectMcpEntry = lazy(() =>
 const ComputerSetupEntry = lazy(() =>
   import('./computer-setup-entry').then((m) => ({ default: m.ComputerSetupEntry })),
 )
-const FileAccessEntry = lazy(() =>
-  import('./file-access-entry').then((m) => ({ default: m.FileAccessEntry })),
-)
 const RemoteDelegationEntry = lazy(() =>
   import('./remote-delegation-entry').then((m) => ({ default: m.RemoteDelegationEntry })),
 )
@@ -111,9 +111,6 @@ const SshAlertEntry = lazy(() =>
 )
 const SshExecEntry = lazy(() =>
   import('./ssh-exec-entry').then((m) => ({ default: m.SshExecEntry })),
-)
-const TakeoverEntry = lazy(() =>
-  import('./takeover-entry').then((m) => ({ default: m.TakeoverEntry })),
 )
 const TaskDeliveryEntry = lazy(() =>
   import('./task-delivery-entry').then((m) => ({ default: m.TaskDeliveryEntry })),
@@ -167,103 +164,124 @@ export const Entry = memo(function Entry({
       return <TurnEndEntry {...props} />
     case 'git':
       return <GitEventEntry {...props} />
-    default:
-      return (
-        <Suspense fallback={null}>
-          <LazyEntry kind={kind} sessionId={sessionId} entryId={entryId} agentName={agentName} />
-        </Suspense>
-      )
-  }
-})
-
-function LazyEntry({
-  kind,
-  sessionId,
-  entryId,
-  agentName,
-}: {
-  kind: string | undefined
-  sessionId: string
-  entryId: string
-  agentName: string
-}) {
-  const props = { sessionId, entryId }
-  switch (kind) {
     case 'takeover':
       return <TakeoverEntry {...props} />
     case 'artifact':
       return <ArtifactEntry {...props} />
-    case 'browser_origin':
-      return <BrowserOriginEntry {...props} agentName={agentName} />
-    case 'device_access':
-      return <DeviceAccessEntry {...props} agentName={agentName} />
-    case 'surface_access':
-      return <SurfaceAccessEntry {...props} agentName={agentName} />
-    case 'computer_app':
-      return <ComputerAppEntry {...props} agentName={agentName} />
-    case 'computer_setup':
-      return <ComputerSetupEntry {...props} agentName={agentName} />
     case 'file_access':
       return <FileAccessEntry {...props} agentName={agentName} />
-    case 'project_mcp':
-      return <ProjectMcpEntry {...props} agentName={agentName} />
-    case 'project_hooks':
-      return <ProjectHooksEntry {...props} agentName={agentName} />
-    case 'problem_report':
-      return <ProblemReportEntry {...props} agentName={agentName} />
     case 'memory':
       return <MemoryEntry {...props} agentName={agentName} />
+    default:
+      break
+  }
+
+  let lazyEntry: ReactNode
+  switch (kind) {
+    case 'browser_origin':
+      lazyEntry = <BrowserOriginEntry {...props} agentName={agentName} />
+      break
+    case 'device_access':
+      lazyEntry = <DeviceAccessEntry {...props} agentName={agentName} />
+      break
+    case 'surface_access':
+      lazyEntry = <SurfaceAccessEntry {...props} agentName={agentName} />
+      break
+    case 'computer_app':
+      lazyEntry = <ComputerAppEntry {...props} agentName={agentName} />
+      break
+    case 'computer_setup':
+      lazyEntry = <ComputerSetupEntry {...props} agentName={agentName} />
+      break
+    case 'project_mcp':
+      lazyEntry = <ProjectMcpEntry {...props} agentName={agentName} />
+      break
+    case 'project_hooks':
+      lazyEntry = <ProjectHooksEntry {...props} agentName={agentName} />
+      break
+    case 'problem_report':
+      lazyEntry = <ProblemReportEntry {...props} agentName={agentName} />
+      break
     case 'market_publish':
-      return <MarketPublishEntry {...props} agentName={agentName} />
+      lazyEntry = <MarketPublishEntry {...props} agentName={agentName} />
+      break
     case 'settings_change':
-      return <SettingsChangeEntry {...props} agentName={agentName} />
+      lazyEntry = <SettingsChangeEntry {...props} agentName={agentName} />
+      break
     case 'routine_change':
-      return <RoutineChangeEntry {...props} agentName={agentName} />
+      lazyEntry = <RoutineChangeEntry {...props} agentName={agentName} />
+      break
     case 'mcp_change':
-      return <McpChangeEntry {...props} agentName={agentName} />
+      lazyEntry = <McpChangeEntry {...props} agentName={agentName} />
+      break
+    case 'extension_change':
+      lazyEntry = <ExtensionChangeEntry {...props} agentName={agentName} />
+      break
     case 'bot_change':
-      return <BotChangeEntry {...props} agentName={agentName} />
+      lazyEntry = <BotChangeEntry {...props} agentName={agentName} />
+      break
     case 'bot_target_access':
-      return <BotTargetAccessEntry {...props} />
+      lazyEntry = <BotTargetAccessEntry {...props} />
+      break
     case 'bot_ssh_access':
-      return <BotSshAccessEntry {...props} />
+      lazyEntry = <BotSshAccessEntry {...props} />
+      break
     case 'bot_event':
-      return <BotEventEntry {...props} />
+      lazyEntry = <BotEventEntry {...props} />
+      break
     case 'bot_dispatch':
-      return <BotDispatchEntry {...props} />
+      lazyEntry = <BotDispatchEntry {...props} />
+      break
     case 'bot_receipt':
-      return <BotReceiptEntry {...props} />
+      lazyEntry = <BotReceiptEntry {...props} />
+      break
     case 'bot_notice':
-      return <BotNoticeEntry {...props} />
+      lazyEntry = <BotNoticeEntry {...props} />
+      break
     case 'bot_delivery':
-      return <BotDeliveryEntry {...props} />
+      lazyEntry = <BotDeliveryEntry {...props} />
+      break
     case 'bot_handoff':
-      return <BotHandoffEntry {...props} />
+      lazyEntry = <BotHandoffEntry {...props} />
+      break
     case 'bot_work_request':
-      return <BotWorkRequestEntry {...props} />
+      lazyEntry = <BotWorkRequestEntry {...props} />
+      break
     case 'bot_channel_reply':
-      return <BotChannelReplyEntry {...props} />
+      lazyEntry = <BotChannelReplyEntry {...props} />
+      break
     case 'control_ask':
-      return <ControlAskEntry {...props} agentName={agentName} />
+      lazyEntry = <ControlAskEntry {...props} agentName={agentName} />
+      break
     case 'control_note':
-      return <ControlNoteEntry {...props} />
+      lazyEntry = <ControlNoteEntry {...props} />
+      break
     case 'task_delivery':
-      return <TaskDeliveryEntry {...props} />
+      lazyEntry = <TaskDeliveryEntry {...props} />
+      break
     case 'plugin_denial':
-      return <PluginDenialEntry {...props} />
+      lazyEntry = <PluginDenialEntry {...props} />
+      break
     case 'remote_delegation':
-      return <RemoteDelegationEntry {...props} />
+      lazyEntry = <RemoteDelegationEntry {...props} />
+      break
     case 'ssh_access':
-      return <SshAccessEntry {...props} agentName={agentName} />
+      lazyEntry = <SshAccessEntry {...props} agentName={agentName} />
+      break
     case 'ssh_exec':
-      return <SshExecEntry {...props} agentName={agentName} />
+      lazyEntry = <SshExecEntry {...props} agentName={agentName} />
+      break
     case 'ssh_alert':
-      return <SshAlertEntry {...props} />
+      lazyEntry = <SshAlertEntry {...props} />
+      break
     case 'genui':
-      return <GenUiEntry {...props} />
+      lazyEntry = <GenUiEntry {...props} />
+      break
     case 'decision':
-      return <DecisionThreadCard {...props} agentName={agentName} />
+      lazyEntry = <DecisionThreadCard {...props} agentName={agentName} />
+      break
     default:
       return null
   }
-}
+  return <Suspense fallback={null}>{lazyEntry}</Suspense>
+})

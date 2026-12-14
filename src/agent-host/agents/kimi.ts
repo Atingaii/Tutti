@@ -2,6 +2,7 @@ import type { AgentDefinition } from '../catalog'
 
 export const KIMI: AgentDefinition = {
   id: 'kimi',
+  protocol: 'acp-folders',
   name: 'Kimi Code',
   registryId: 'kimi-code',
   launch: {

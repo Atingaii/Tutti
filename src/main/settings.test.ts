@@ -28,6 +28,7 @@ import {
   TOKEN_UNITS,
 } from '@shared/settings'
 import { asksAlways, CATALOG, coerce, lockedNow, mergePatches } from '@shared/settings-catalog'
+import { readThemeMix } from '@shared/theme-mix'
 import enSettingsLocale from '@shared/locales/en/settings.json'
 import zhSettingsLocale from '@shared/locales/zh-CN/settings.json'
 import { extractPortableSettings } from './sync/provider'
@@ -507,6 +508,67 @@ describe('upstream English title localization setting (#3630)', () => {
   })
 })
 
+describe('autoArchiveFinishedSessions setting', () => {
+  it('defaults to true, persists false, and falls back to true for older hosts', async () => {
+    expect(DEFAULT_SETTINGS.general.autoArchiveFinishedSessions).toBe(true)
+    expect((await SettingsStore.load(dir)).get().general.autoArchiveFinishedSessions).toBe(true)
+
+    await save({ version: 1, general: { autoArchiveFinishedSessions: false } })
+    expect((await SettingsStore.load(dir)).get().general.autoArchiveFinishedSessions).toBe(false)
+
+    const patch = validateSettingsPatch({ general: { autoArchiveFinishedSessions: false } })
+    const next = mergeSettings(DEFAULT_SETTINGS, patch)
+    expect(next.general.autoArchiveFinishedSessions).toBe(false)
+    expect(hostSettings(next, 'zh-CN').autoArchiveFinishedSessions).toBe(false)
+
+    const part = hostSettingsPart(next)
+    expect(part.general.autoArchiveFinishedSessions).toBe(false)
+    expect(withHostSettings(DEFAULT_SETTINGS, part).general.autoArchiveFinishedSessions).toBe(false)
+
+    const olderPart = hostSettingsPart(DEFAULT_SETTINGS)
+    delete olderPart.general.autoArchiveFinishedSessions
+    expect(withHostSettings(next, olderPart).general.autoArchiveFinishedSessions).toBe(true)
+  })
+})
+
+describe('autoResumeAfterUpdate setting (#3710)', () => {
+  it('defaults to true, validates/persists false, exposes host settings and catalog entry', async () => {
+    expect(DEFAULT_SETTINGS.general.autoResumeAfterUpdate).toBe(true)
+    expect((await SettingsStore.load(dir)).get().general.autoResumeAfterUpdate).toBe(true)
+
+    await save({ version: 1, general: { autoResumeAfterUpdate: false } })
+    expect((await SettingsStore.load(dir)).get().general.autoResumeAfterUpdate).toBe(false)
+
+    const patch = validateSettingsPatch({ general: { autoResumeAfterUpdate: false } })
+    expect(patch).toEqual({ general: { autoResumeAfterUpdate: false } })
+    const next = mergeSettings(DEFAULT_SETTINGS, patch)
+    expect(next.general.autoResumeAfterUpdate).toBe(false)
+    expect(hostSettings(next, 'zh-CN').autoResumeAfterUpdate).toBe(false)
+    expect(splitSettingsPatch(patch)).toEqual({ host: patch, client: null })
+
+    const part = hostSettingsPart(next)
+    expect(part.general.autoResumeAfterUpdate).toBe(false)
+    expect(withHostSettings(DEFAULT_SETTINGS, part).general.autoResumeAfterUpdate).toBe(false)
+
+    const olderPart = hostSettingsPart(DEFAULT_SETTINGS)
+    delete olderPart.general.autoResumeAfterUpdate
+    expect(withHostSettings(next, olderPart).general.autoResumeAfterUpdate).toBe(true)
+
+    const entry = CATALOG['general.auto-resume-after-update']
+    expect(entry.section).toBe('general')
+    expect(entry.part).toBe('host')
+    expect(entry.kind).toBe('switch')
+    expect(entry.get?.(DEFAULT_SETTINGS, null)).toBe(true)
+    expect(entry.patch?.(false, DEFAULT_SETTINGS, null)).toEqual({
+      general: { autoResumeAfterUpdate: false },
+    })
+
+    for (const bad of ['false', 0, null, []]) {
+      expect(() => validateSettingsPatch({ general: { autoResumeAfterUpdate: bad } })).toThrow()
+    }
+  })
+})
+
 describe('custom session title naming constraints setting (#3815)', () => {
   const sample = '始终使用简体中文，12 字以内，保留英文技术词'
 
@@ -568,7 +630,7 @@ describe('custom scratch session root setting (#4565)', () => {
     expect(DEFAULT_SETTINGS.general.scratchRoot).toBeNull()
     expect((await SettingsStore.load(dir)).get().general.scratchRoot).toBeNull()
     expect(CATALOG['advanced.scratch-root']?.kind).toBe('path')
-    expect(CATALOG['advanced.scratch-root']?.section).toBe('advanced')
+    expect(CATALOG['advanced.scratch-root']?.section).toBe('storage')
 
     await save({ version: 1, general: { scratchRoot: validRoot } })
     expect((await SettingsStore.load(dir)).get().general.scratchRoot).toBe(validRoot)
@@ -822,6 +884,24 @@ describe('workflow default step agent (#3466)', () => {
   })
 })
 
+describe('strict permissions', () => {
+  it('defaults to false, stays host-scoped, and requires confirmation to change via agent settings', () => {
+    expect(DEFAULT_SETTINGS.general.strictPermissions).toBe(false)
+    expect(hostSettings(DEFAULT_SETTINGS, 'en').strictPermissions).toBe(false)
+    expect(splitSettingsPatch({ general: { strictPermissions: true } })).toEqual({
+      host: { general: { strictPermissions: true } },
+      client: null,
+    })
+    const updated = mergeSettings(DEFAULT_SETTINGS, { general: { strictPermissions: true } })
+    expect(hostSettingsPart(updated).general.strictPermissions).toBe(true)
+    expect(hostSettings(updated, 'en').strictPermissions).toBe(true)
+    const entry = CATALOG['general.strict-permissions']
+    expect(entry.section).toBe('permissions')
+    expect(entry.row).toBe('strict-permissions')
+    expect(entry.access).toBe('ask')
+  })
+})
+
 describe('letting agents type passwords', () => {
   it('is off until the user turns it on', () => {
     expect(DEFAULT_SETTINGS.general.agentPasswords).toBe(false)
@@ -864,10 +944,10 @@ describe('continuing after a plan limit resets', () => {
 })
 
 describe('auto-switching to a same-model backup account on plan limit', () => {
-  it('defaults to false, splits to host, and registers under Conversation settings', () => {
+  it('defaults to false, splits to host, and registers under Agents settings', () => {
     expect(DEFAULT_SETTINGS.general.autoSwitchAccountOnLimit).toBe(false)
     expect(hostSettings(DEFAULT_SETTINGS, 'en').autoSwitchAccountOnLimit).toBe(false)
-    expect(CATALOG['conversation.auto-switch-account-on-limit']?.section).toBe('conversation')
+    expect(CATALOG['conversation.auto-switch-account-on-limit']?.section).toBe('agents')
     expect(CATALOG['conversation.auto-switch-account-on-limit']?.part).toBe('host')
     expect(splitSettingsPatch({ general: { autoSwitchAccountOnLimit: true } })).toEqual({
       host: { general: { autoSwitchAccountOnLimit: true } },
@@ -2185,6 +2265,38 @@ describe('closing the side panel with its last tab', () => {
       expect(() =>
         validateSettingsPatch({ appearance: { closeSidePanelWithLastTab: bad } }),
       ).toThrow()
+    }
+  })
+})
+
+describe('what this computer is called', () => {
+  it('defaults to thisComputer and keeps a stored choice on load', async () => {
+    expect((await SettingsStore.load(dir)).get().appearance.thisComputerName).toBe('thisComputer')
+    await save({ version: 1, appearance: { thisComputerName: 'systemName' } })
+    expect((await SettingsStore.load(dir)).get().appearance.thisComputerName).toBe('systemName')
+    for (const bad of ['hostname', true, null, {}]) {
+      await save({ version: 1, appearance: { thisComputerName: bad } })
+      expect((await SettingsStore.load(dir)).get().appearance.thisComputerName).toBe('thisComputer')
+    }
+  })
+
+  it('validates, merges, persists and keeps the setting on the client', async () => {
+    const patch = validateSettingsPatch({ appearance: { thisComputerName: 'systemName' } })
+    expect(patch).toEqual({ appearance: { thisComputerName: 'systemName' } })
+    const next = mergeSettings(DEFAULT_SETTINGS, patch)
+    expect(next.appearance.thisComputerName).toBe('systemName')
+    expect(splitSettingsPatch(patch)).toEqual({ host: null, client: patch })
+    expect(
+      withHostSettings(next, hostSettingsPart(DEFAULT_SETTINGS)).appearance.thisComputerName,
+    ).toBe('systemName')
+
+    const store = await SettingsStore.load(dir)
+    store.update(patch)
+    await store.flush()
+    expect((await SettingsStore.load(dir)).get().appearance.thisComputerName).toBe('systemName')
+
+    for (const bad of ['hostname', 1, null, []]) {
+      expect(() => validateSettingsPatch({ appearance: { thisComputerName: bad } })).toThrow()
     }
   })
 })
@@ -3808,45 +3920,6 @@ describe('notification sound settings validation, merging, and legacy persistenc
   })
 })
 
-describe('appearance.effortControl host sync', () => {
-  it('defaults to segments, routes effortControl to host, and preserves other client appearance keys', async () => {
-    expect((await SettingsStore.load(dir)).get().appearance.effortControl).toBe('segments')
-
-    const mixedPatch = validateSettingsPatch({
-      appearance: { effortControl: 'dial', theme: 'dark', textSize: 'large' },
-    })
-    expect(splitSettingsPatch(mixedPatch)).toEqual({
-      host: { appearance: { effortControl: 'dial' } },
-      client: { appearance: { theme: 'dark', textSize: 'large' } },
-    })
-
-    const hostFile = mergeSettings(DEFAULT_SETTINGS, { appearance: { effortControl: 'dial' } })
-    expect(hostSettingsPart(hostFile).appearance).toEqual({ effortControl: 'dial' })
-
-    const clientFile = mergeSettings(DEFAULT_SETTINGS, {
-      appearance: { theme: 'dark', textSize: 'large', effortControl: 'segments' },
-    })
-    const synced = withHostSettings(clientFile, hostSettingsPart(hostFile))
-    expect(synced.appearance.effortControl).toBe('dial')
-    expect(synced.appearance.theme).toBe('dark')
-    expect(synced.appearance.textSize).toBe('large')
-
-    // 旧版主机未下发 appearance.effortControl 时，回退为默认分段样式且不覆盖客户端本地外观设置
-    const olderPart = hostSettingsPart(DEFAULT_SETTINGS)
-    delete olderPart.appearance
-    const clientWithStaleDial = mergeSettings(DEFAULT_SETTINGS, {
-      appearance: { theme: 'dark', effortControl: 'dial' },
-    })
-    const fallback = withHostSettings(clientWithStaleDial, olderPart)
-    expect(fallback.appearance.effortControl).toBe('segments')
-    expect(fallback.appearance.theme).toBe('dark')
-
-    for (const bad of ['slider', '', 1, null, {}]) {
-      expect(() => validateSettingsPatch({ appearance: { effortControl: bad } })).toThrow()
-    }
-  })
-})
-
 describe('appearance.trayWidgets setting', () => {
   it('defaults to the standard widget layout, persists valid layouts, and sanitizes invalid entries', async () => {
     const fresh = (await SettingsStore.load(dir)).get().appearance.trayWidgets
@@ -4021,7 +4094,7 @@ describe('Tutti 内置 MCP 能力组与单工具裁剪配置校验与合并', ()
     expect(cleared.mcp.kettu.external).toBeDefined()
   })
 
-  it('leaves built-in MCP and prompt suggestions enabled by default', () => {
+  it('内置 MCP 默认保持全部开启且 promptSuggestions 默认保持开启', () => {
     expect(DEFAULT_SETTINGS.mcp.kettu.disabledGroups).toBeUndefined()
     expect(DEFAULT_SETTINGS.general.promptSuggestions).toBe(true)
   })
@@ -4141,8 +4214,12 @@ describe('Tutti 内置 MCP 能力组与单工具裁剪配置校验与合并', ()
       expect(coerce(entry, catalogCtx, null, 'unlimited')).toEqual({ value: null })
       expect(coerce(entry, catalogCtx, null, 5)).toEqual({ value: 5 })
       expect(asksAlways(entry, null, 5)).toBe(false)
-      expect(asksAlways(entry, 5, null)).toBe(true)
-      expect(asksAlways(entry, 5, 10)).toBe(true)
+      expect(asksAlways(entry, 5, null)).toBe(false)
+      expect(asksAlways(entry, 5, 10)).toBe(false)
+      const raiseEntry = { ...entry, access: 'raise' as const }
+      expect(asksAlways(raiseEntry, null, 5)).toBe(false)
+      expect(asksAlways(raiseEntry, 5, null)).toBe(true)
+      expect(asksAlways(raiseEntry, 5, 10)).toBe(true)
     }
   })
 })
@@ -4877,7 +4954,7 @@ describe('agentProxies per-agent proxy settings (#3108)', () => {
     expect(entry.get?.(withCreds, 'claude-code')).toBe('follow')
     expect(lockedNow('agents.proxy', withCreds, 'codex')).toBe(true)
     expect(lockedNow('agents.proxy', withCreds, 'deepseek')).toBe(false)
-    expect(asksAlways(entry, 'follow', 'direct')).toBe(true)
+    expect(asksAlways(entry, 'follow', 'direct')).toBe(false)
     expect(coerce(entry, ctx, 'deepseek', 'http://alice:secret@127.0.0.1:7890')).toHaveProperty(
       'error',
     )
@@ -4899,5 +4976,173 @@ describe('agentProxies per-agent proxy settings (#3108)', () => {
       expect(locale.agents.proxy.addFollowCustomHint).toContain('{{url}}')
       expect(locale.agentSettings.warning.agentProxy.trim().length).toBeGreaterThan(0)
     }
+  })
+})
+
+describe('model menu count removed (#5311)', () => {
+  let dir: string
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'kettu-model-menu-settings-'))
+  })
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  it('loads a settings file that still has a model menu count and drops it', async () => {
+    await writeFile(
+      join(dir, 'settings.json'),
+      JSON.stringify({
+        version: 1,
+        appearance: { theme: 'dark' },
+        modelMenu: { visibleCount: 6, perAgent: { codex: 5 } },
+      }),
+    )
+    const loaded = (await SettingsStore.load(dir)).get()
+    expect(loaded.appearance.theme).toBe('dark')
+    expect('modelMenu' in loaded).toBe(false)
+    expect(() => validateSettingsPatch({ modelMenu: { visibleCount: 6 } })).toThrow()
+  })
+
+  it('persists and validates appearance.themeMix choices', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kettu-settings-mix-'))
+    const store = await SettingsStore.load(dir)
+    expect(store.get().appearance.themeMix).toEqual({})
+
+    store.update({
+      appearance: {
+        themeMix: { backgrounds: 'aurora', fileIcons: 'builtin', code: 'theme', appIcon: true },
+      },
+    })
+    expect(store.get().appearance.themeMix).toEqual({
+      backgrounds: 'aurora',
+      fileIcons: 'builtin',
+      code: 'theme',
+      appIcon: true,
+    })
+    expect(readThemeMix(store.get().appearance)).toEqual({
+      backgrounds: 'aurora',
+      fileIcons: 'builtin',
+      sounds: 'theme',
+      code: 'theme',
+      appIcon: true,
+      trayIcon: false,
+    })
+
+    // Updating themeMix replaces the whole map so clearing a part removes its key.
+    store.update({ appearance: { themeMix: { sounds: 'p0123456789ab--chime' } } })
+    expect(store.get().appearance.themeMix).toEqual({ sounds: 'p0123456789ab--chime' })
+
+    await store.flush()
+    const reloaded = (await SettingsStore.load(dir)).get()
+    expect(reloaded.appearance.themeMix).toEqual({ sounds: 'p0123456789ab--chime' })
+
+    expect(() =>
+      validateSettingsPatch({ appearance: { themeMix: { invalid: 'aurora' } } }),
+    ).toThrow()
+    expect(() =>
+      validateSettingsPatch({ appearance: { themeMix: { backgrounds: '../escape' } } }),
+    ).toThrow()
+    expect(() => validateSettingsPatch({ appearance: { themeMix: { appIcon: 'yes' } } })).toThrow()
+  })
+})
+
+describe('agents.pi.permissionModes setting', () => {
+  it('defaults to off, validates boolean patches only for Pi, persists, and syncs to hosts', async () => {
+    const store = await SettingsStore.load(dir)
+    expect(store.get().agents.pi?.permissionModes).toBeUndefined()
+
+    expect(validateSettingsPatch({ agents: { pi: { permissionModes: true } } })).toEqual({
+      agents: { pi: { permissionModes: true } },
+    })
+    expect(validateSettingsPatch({ agents: { pi: { permissionModes: false } } })).toEqual({
+      agents: { pi: { permissionModes: false } },
+    })
+    expect(() => validateSettingsPatch({ agents: { pi: { permissionModes: 'yes' } } })).toThrow()
+    expect(() => validateSettingsPatch({ agents: { codex: { permissionModes: true } } })).toThrow()
+
+    store.update({ agents: { pi: { permissionModes: true } } })
+    await store.flush()
+    expect(store.get().agents.pi?.permissionModes).toBe(true)
+    expect((await SettingsStore.load(dir)).get().agents.pi?.permissionModes).toBe(true)
+    expect(hostSettings(store.get(), 'en').agents.pi?.permissionModes).toBe(true)
+    expect(hostSettingsPart(store.get()).agents.pi?.permissionModes).toBe(true)
+
+    store.update({ agents: { pi: { permissionModes: false } } })
+    await store.flush()
+    expect(store.get().agents.pi).toBeUndefined()
+    expect((await SettingsStore.load(dir)).get().agents.pi).toBeUndefined()
+
+    await save({
+      version: 1,
+      agents: { pi: { permissionModes: true }, codex: { permissionModes: true } },
+    })
+    const loaded = await SettingsStore.load(dir)
+    expect(loaded.get().agents.pi?.permissionModes).toBe(true)
+    expect(loaded.get().agents.codex?.permissionModes).toBeUndefined()
+  })
+})
+
+describe('notifications.islandStyle setting', () => {
+  it('defaults to auto, validates auto/notch/pill, and persists across reloads', async () => {
+    const store = await SettingsStore.load(dir)
+    expect(store.get().notifications.islandStyle).toBe('auto')
+
+    expect(validateSettingsPatch({ notifications: { islandStyle: 'pill' } })).toEqual({
+      notifications: { islandStyle: 'pill' },
+    })
+    expect(validateSettingsPatch({ notifications: { islandStyle: 'notch' } })).toEqual({
+      notifications: { islandStyle: 'notch' },
+    })
+    expect(() => validateSettingsPatch({ notifications: { islandStyle: 'circle' } })).toThrow()
+
+    store.update({ notifications: { islandStyle: 'pill' } })
+    await store.flush()
+    expect(store.get().notifications.islandStyle).toBe('pill')
+    expect((await SettingsStore.load(dir)).get().notifications.islandStyle).toBe('pill')
+  })
+})
+
+describe('appearance effort picker settings', () => {
+  it('defaults to morph with glow off and trigger bars on, validates styles, and persists', async () => {
+    const store = await SettingsStore.load(dir)
+    expect(store.get().appearance.effortStyle).toBe('morph')
+    expect(store.get().appearance.effortGlow).toBe(false)
+    expect(store.get().appearance.effortTriggerBars).toBe(true)
+
+    for (const effortStyle of ['morph', 'vernier', 'spectrum', 'harmonic', 'classic'] as const) {
+      expect(validateSettingsPatch({ appearance: { effortStyle } })).toEqual({
+        appearance: { effortStyle },
+      })
+    }
+    expect(
+      validateSettingsPatch({
+        appearance: { effortGlow: true, effortTriggerBars: false },
+      }),
+    ).toEqual({
+      appearance: { effortGlow: true, effortTriggerBars: false },
+    })
+
+    expect(() => validateSettingsPatch({ appearance: { effortStyle: 'dial' as never } })).toThrow()
+    expect(() => validateSettingsPatch({ appearance: { effortGlow: 'yes' as never } })).toThrow()
+    expect(() => validateSettingsPatch({ appearance: { effortTriggerBars: 1 as never } })).toThrow()
+
+    store.update({
+      appearance: {
+        effortStyle: 'vernier',
+        effortGlow: true,
+        effortTriggerBars: false,
+      },
+    })
+    await store.flush()
+    expect(store.get().appearance.effortStyle).toBe('vernier')
+    expect(store.get().appearance.effortGlow).toBe(true)
+    expect(store.get().appearance.effortTriggerBars).toBe(false)
+
+    const reloaded = (await SettingsStore.load(dir)).get().appearance
+    expect(reloaded.effortStyle).toBe('vernier')
+    expect(reloaded.effortGlow).toBe(true)
+    expect(reloaded.effortTriggerBars).toBe(false)
   })
 })

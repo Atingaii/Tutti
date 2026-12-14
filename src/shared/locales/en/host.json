@@ -177,6 +177,12 @@
         "noChange": "This MCP server change is no longer on record",
         "noUndo": "This change cannot be undone"
       },
+      "extensionChange": {
+        "gone": "This extension card is no longer waiting for an answer",
+        "answered": "This extension card was already answered",
+        "noChange": "This extension change is no longer on record",
+        "noUndo": "This change cannot be undone"
+      },
       "bot": {
         "gone": "This Bot confirmation card is no longer waiting for an answer",
         "answered": "This Bot confirmation card was already answered"
@@ -245,6 +251,21 @@
       "compacting": "Context window reached its limit. Compacting context before continuing…"
     },
     "turnFailed": "The turn failed",
+    "protocolConversionFailed": "Protocol conversion failed",
+    "protocolBridgeDownloadFailed": "Couldn't download the protocol converter",
+    "protocolBridgeUpstreamFailed": "Provider returned an error",
+    "protocolBridgeReason": {
+      "network": "Kettu couldn't reach the download server. Check your network or proxy, then retry.",
+      "integrity": "The downloaded file didn't match its signed checksum, so it wasn't installed.",
+      "untrusted": "The download's signature couldn't be verified, so it wasn't installed.",
+      "not_found": "This version of Kettu has no protocol converter for this computer.",
+      "invalid": "The protocol converter doesn't run on this computer.",
+      "io": "Kettu couldn't save the protocol converter. Check free disk space, then retry.",
+      "unknown": "Something went wrong while downloading. Retry in a moment."
+    },
+    "protocolConversionDetailWithStatus": "HTTP {{status}} · {{detail}}",
+    "protocolConversionFallback": "Could not convert the request or response for this provider.",
+    "protocolBridgeUpstreamFallback": "The provider rejected the request.",
     "limitAutoSwitched": {
       "title": "Switched to {{to}} automatically",
       "description": "{{from}} reached its {{limit}} limit; automatically handed off to {{to}} on the same model ({{model}}).",
@@ -258,8 +279,8 @@
     "notArchivedByAgent": {
       "title": "{{agent}} did not archive this session",
       "description": "It asked to once its turn ended, but the turn left work running: {{work}}.",
-      "inViewDescription": "It asked to once its turn ended, but the session is currently open in view.",
-      "disabledDescription": "It asked to once its turn ended, but automatic archiving of finished sessions is turned off in Settings."
+      "disabledDescription": "It asked to once its turn ended, but allowing agents to archive sessions is turned off in Settings.",
+      "inViewDescription": "It asked to once its turn ended, but the session is currently open in view."
     },
     "scheduledJobs_one": "{{count}} scheduled job",
     "scheduledJobs_other": "{{count}} scheduled jobs",
@@ -346,6 +367,10 @@
       "agentSignIn": "{{agent}} requires you to sign in before this session can continue.",
       "heldOutside": "This session is open in an external terminal. Close it there, then continue manually.",
       "failed": "Automatic resume failed: {{reason}}"
+    },
+    "continueColdCachePaused": {
+      "title": "Automatic continue paused (prompt cache expired)",
+      "description": "This session's prompt cache expired while waiting for the limit reset and its context is large ({{tokens}} tokens). Automatic continue was paused to avoid a costly cold-cache rewrite. You can continue manually, compact the session, or start a fresh session."
     }
   },
   "attention": {
@@ -405,6 +430,8 @@
     "mcpAdd": "Wants to add the MCP server {{name}}",
     "mcpOn": "Wants to turn on the MCP server {{name}}",
     "mcpOff": "Wants to turn off the MCP server {{name}}",
+    "extensionInstall": "Wants to install {{name}}",
+    "extensionSwitch": "Wants to update {{name}}",
     "botCreate": "Wants to create the Bot {{name}}",
     "botUpdate": "Wants to update the Bot {{name}}",
     "botDelete": "Wants to delete the Bot {{name}}",
@@ -531,18 +558,8 @@
     "busyTask": "{{agent}} is already being installed or updated",
     "alreadyInstalled": "{{agent}} is already installed",
     "updateFailed": "{{agent}} could not be updated. {{message}}",
-    "sdkUpdateFailed": "Could not update {{agent}}’s SDK ({{package}}). {{message}}",
-    "sdkUpdateFailedFallback": "Could not update {{agent}}’s SDK ({{package}}); still running {{fallback}}. {{message}}",
-    "cliUpdatedSdkFailed": "Updated {{agent}} CLI to {{cliVersion}}, but could not update its SDK ({{package}}). {{message}}",
-    "cliUpdatedSdkFailedFallback": "Updated {{agent}} CLI to {{cliVersion}}, but could not update its SDK ({{package}}); still running SDK {{fallback}}. {{message}}",
-    "sdkVerifyRolledBack": "{{package}} {{version}} failed verification ({{reason}}) and was rolled back to {{fallback}}.",
-    "sdkVerifyFailed": "{{package}} {{version}} failed verification ({{reason}}).",
     "update": {
       "none": "{{agent}} has no update to install",
-      "notApplied": "Expected {{target}}, but {{path}} reports {{version}}. Check the installer output and the selected executable.",
-      "notAppliedHint": "Expected {{target}}, but {{path}} reports {{version}}. Check whether another {{command}} earlier on PATH or an override ({{source}}) is selected.",
-      "cliFailed": "Could not update {{agent}} CLI. {{message}}",
-      "cliRestored": "Could not update {{agent}} CLI; restored the previous executable. {{message}}",
       "noNpm": "Updates are checked with npm, and npm was not found on PATH.",
       "checkFailed": "Could not check for updates. {{reason}}",
       "offline": "The npm registry could not be reached.",
@@ -551,7 +568,11 @@
       "registryOffline": "The ACP Registry could not be reached.",
       "registryTimeout": "The ACP Registry did not answer within {{seconds}} s.",
       "registryUnreadable": "The ACP Registry's listing could not be read.",
-      "stopped": "The check was stopped."
+      "stopped": "The check was stopped.",
+      "notApplied": "Expected {{target}}, but {{path}} reports {{version}}. Check the installer output and the selected executable.",
+      "notAppliedHint": "Expected {{target}}, but {{path}} reports {{version}}. Check whether another {{command}} earlier on PATH or an override ({{source}}) is selected.",
+      "cliFailed": "Could not update {{agent}} CLI. {{message}}",
+      "cliRestored": "Could not update {{agent}} CLI; restored the previous executable. {{message}}"
     },
     "binaryInstall": {
       "noMethod": "No way to install {{agent}} was found: Homebrew, curl and bash, and npm are all missing from PATH.",
@@ -625,6 +646,12 @@
     },
     "sessionFolderMissing": "The session's folder {{folder}} does not exist",
     "noSessionFlag": "The agent has no session flag to start with",
+    "sdkUpdateFailed": "Could not update {{agent}}’s SDK ({{package}}). {{message}}",
+    "sdkUpdateFailedFallback": "Could not update {{agent}}’s SDK ({{package}}); still running {{fallback}}. {{message}}",
+    "cliUpdatedSdkFailed": "Updated {{agent}} CLI to {{cliVersion}}, but could not update its SDK ({{package}}). {{message}}",
+    "cliUpdatedSdkFailedFallback": "Updated {{agent}} CLI to {{cliVersion}}, but could not update its SDK ({{package}}); still running SDK {{fallback}}. {{message}}",
+    "sdkVerifyRolledBack": "{{package}} {{version}} failed verification ({{reason}}) and was rolled back to {{fallback}}.",
+    "sdkVerifyFailed": "{{package}} {{version}} failed verification ({{reason}}).",
     "health": {
       "cli": {
         "ok": "{{command}} {{version}}",
@@ -1484,7 +1511,8 @@
     "loginFailed": "ZCode sign-in failed.",
     "loginCancelled": "ZCode sign-in was cancelled.",
     "loginTimedOut": "ZCode authorization timed out. Please retry sign-in.",
-    "secureStorageUnavailable": "ZCode could not access system credential storage (CREDENTIAL_SECURE_STORAGE_UNAVAILABLE). Unlock your OS keychain and retry, configure ZCODE_CREDENTIAL_SECRET_FILE, or add an isolated ZCode agent in Tutti."
+    "secureStorageUnavailable": "ZCode could not access system credential storage (CREDENTIAL_SECURE_STORAGE_UNAVAILABLE). Unlock your OS keychain and retry, configure ZCODE_CREDENTIAL_SECRET_FILE, or add an isolated ZCode agent in Tutti.",
+    "modelNotSelected": "ZCode has no default model selected. Sign in to ZCode again or choose a default model in ZCode, then retry."
   },
   "opencode": {
     "option": {
@@ -1674,7 +1702,8 @@
       "missing": "Changelog not found: pi's package could not be located."
     },
     "permissions": {
-      "requiresExtension": "Pi {{version}} or later is required so Tutti can enforce tool permissions."
+      "requiresExtension": "Pi {{version}} or later is required so Tutti can enforce tool permissions.",
+      "disabled": "Kettu-managed permission modes are turned off for Pi. Turn them on in Settings › Agents › Pi to switch modes."
     },
     "noAnswer": "pi did not answer {{command}} within {{seconds}} s",
     "refused": "pi refused it"
@@ -2131,6 +2160,7 @@
     "link": "The skill holds a link, which Tutti does not copy: {{path}}",
     "tooManyFiles": "The skill holds more than {{count}} files",
     "tooLarge": "The skill is larger than {{mb}} MB",
+    "tooLargeDetail": "The skill is {{size}}, exceeding the {{mb}} MB limit (largest: {{files}})",
     "github": {
       "timeout": "GitHub did not answer within {{seconds}} s",
       "unreachable": "Could not reach GitHub: {{reason}}",

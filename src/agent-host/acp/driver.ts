@@ -1,3 +1,4 @@
+import { acpLaunchArgs } from '../providers/acp-provider'
 // ACP over the stdio of the agent's process: the driver of every agent that speaks ACP.
 // Negotiates ACP v2 automatically and falls back to ACP v1 for v1-only agents.
 
@@ -62,17 +63,10 @@ export const ACP_FOLDERS_DRIVER: HostedDriver = {
   connect: (context) => {
     const off = context.folderConfigOff ?? {}
     const platform: Platform = context.platform ?? (process.platform as Platform)
-    const configured = context.spec.env
-      ? mergeEnv(context.env, context.spec.env, platform)
-      : context.env
-    const start = (
-      launchEnv: Env,
-      cwd?: string,
-      signal?: AbortSignal,
-      extraArgs?: readonly string[],
-    ) => {
+    const start = (env: Env, cwd?: string, signal?: AbortSignal, extraArgs?: readonly string[]) => {
       const startedAt = Date.now()
-      const args = extraArgs?.length ? [...context.spec.args, ...extraArgs] : context.spec.args
+      const args = acpLaunchArgs(context.def.id, context.spec.args, extraArgs)
+      const launchEnv = context.spec.env ? mergeEnv(env, context.spec.env, platform) : env
       const child = context.spawn({
         command: context.spec.command,
         args,
@@ -90,9 +84,9 @@ export const ACP_FOLDERS_DRIVER: HostedDriver = {
       )
     }
     return new FolderConnections({
-      make: (held) => start(held ? mergeEnv(configured, off, platform) : configured),
+      make: (held) => start(held ? mergeEnv(context.env, off, platform) : context.env),
       makeForProvider: (held, providerEnv, cwd, signal, providerArgs) => {
-        const base = held ? mergeEnv(configured, off, platform) : configured
+        const base = held ? mergeEnv(context.env, off, platform) : context.env
         return start(mergeEnv(base, providerEnv, platform), cwd, signal, providerArgs)
       },
     })

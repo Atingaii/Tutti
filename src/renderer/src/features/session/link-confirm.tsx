@@ -110,7 +110,7 @@ export function LinkConfirm({
           ? t('link.alwaysSiteSession', { site })
           : t('link.alwaysSite', { site, browser: browserName })
   return (
-    <AlertDialog open={open} onOpenChange={(next) => !next && onClose()}>
+    <AlertDialog surface="permission" open={open} onOpenChange={(next) => !next && onClose()}>
       <AlertDialogContent
         initialFocus={userinfo ? cancel : confirm}
         className="gap-0 p-0 data-[size=default]:sm:max-w-105"
@@ -178,7 +178,7 @@ export function LinkConfirm({
               <AgentMark agent={summary.agentId} hostId={hostOfSession(summary)} />
               <span className="min-w-0 truncate">
                 <Trans
-                  t={t}
+                  ns="session"
                   i18nKey="link.writtenBy"
                   values={{ agent, title: sessionTitle(summary) }}
                   components={{ title: <span className="text-secondary" /> }}

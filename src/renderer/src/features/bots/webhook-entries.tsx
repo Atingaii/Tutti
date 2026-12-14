@@ -29,6 +29,7 @@ import {
   type BotWebhookDelivery,
 } from '@shared/bots'
 import { Icon, Popover } from '@renderer/components/affect/app-shell'
+import { eventOriginTarget } from '@renderer/lib/affect-popover'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -181,7 +182,7 @@ function useEscBack(onBack: () => void) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
-      const el = event.target as HTMLElement | null
+      const el = eventOriginTarget(event) as HTMLElement | null
       if (el && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {
         return
       }
@@ -965,7 +966,12 @@ export function WebhookSecretDialog({
         ? t('manage.webhookSigningNone')
         : t('manage.webhookSigning')
   return (
-    <Dialog open={made !== null} onOpenChange={(open) => !open && onClose()}>
+    <Dialog
+      protected
+      surface="secret-entry"
+      open={made !== null}
+      onOpenChange={(open) => !open && onClose()}
+    >
       {made && (
         <SettingsDialogContent>
           <SettingsDialogHeader

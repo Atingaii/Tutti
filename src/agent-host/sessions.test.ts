@@ -44,7 +44,7 @@ import { folderServers, folderSettings } from './project-settings'
 import { Projects } from './projects'
 import { ScratchFolders } from './scratch'
 import { HostError } from './errors'
-import { SessionTools } from './session-tools'
+import { SessionTools, type SessionToolsDeps } from './session-tools'
 import { SYNTHETIC_MODE_ID } from './session-updates'
 import {
   entryHolds,
@@ -120,6 +120,11 @@ function manager(
     memory?: SessionManagerDeps['memory']
     botMainContext?: SessionManagerDeps['botMainContext']
     botMentionTargets?: SessionManagerDeps['botMentionTargets']
+    botWorkSuperseded?: SessionManagerDeps['botWorkSuperseded']
+    botWorkReportsTo?: SessionManagerDeps['botWorkReportsTo']
+    botPaused?: SessionManagerDeps['botPaused']
+    updateAutoResumeConcurrency?: SessionManagerDeps['updateAutoResumeConcurrency']
+    commands?: SessionManagerDeps['commands']
     botChatAutoTitleEligible?: SessionManagerDeps['botChatAutoTitleEligible']
     onBotChatTitleChanged?: SessionManagerDeps['onBotChatTitleChanged']
     mcp?: SessionManagerDeps['mcp']
@@ -129,7 +134,10 @@ function manager(
     projectMcp?: SessionManagerDeps['projectMcp']
     projectHooks?: SessionManagerDeps['projectHooks']
     folderDeclared?: SessionManagerDeps['folderDeclared']
+    trustGeminiFolder?: SessionManagerDeps['trustGeminiFolder']
     onProjectConfigConsentsChanged?: SessionManagerDeps['onProjectConfigConsentsChanged']
+    portDevice?: SessionManagerDeps['portDevice']
+    hasLocalPort?: SessionManagerDeps['hasLocalPort']
     diagnostics?: Diagnostics
     events?: Partial<SessionEvents>
     scratch?: ScratchFolders
@@ -168,6 +176,8 @@ function manager(
     runningSessions: extra.runningSessions,
     returned: returnedFile(dir, log),
     portOpen: () => false,
+    ...(extra.portDevice ? { portDevice: extra.portDevice } : {}),
+    ...(extra.hasLocalPort ? { hasLocalPort: extra.hasLocalPort } : {}),
     threads: (extra.threads ?? null) as ThreadStore | null,
     reportsDir: path.join(dir, 'reports'),
     diagnostics: extra.diagnostics ?? new Diagnostics(),
@@ -188,6 +198,13 @@ function manager(
     ...(extra.memory ? { memory: extra.memory } : {}),
     ...(extra.botMainContext ? { botMainContext: extra.botMainContext } : {}),
     ...(extra.botMentionTargets ? { botMentionTargets: extra.botMentionTargets } : {}),
+    ...(extra.botWorkSuperseded ? { botWorkSuperseded: extra.botWorkSuperseded } : {}),
+    ...(extra.botWorkReportsTo ? { botWorkReportsTo: extra.botWorkReportsTo } : {}),
+    ...(extra.botPaused ? { botPaused: extra.botPaused } : {}),
+    ...(extra.updateAutoResumeConcurrency !== undefined
+      ? { updateAutoResumeConcurrency: extra.updateAutoResumeConcurrency }
+      : {}),
+    ...(extra.commands ? { commands: extra.commands } : {}),
     ...(extra.botChatAutoTitleEligible
       ? { botChatAutoTitleEligible: extra.botChatAutoTitleEligible }
       : {}),
@@ -199,6 +216,7 @@ function manager(
     ...(extra.projectMcp ? { projectMcp: extra.projectMcp } : {}),
     ...(extra.projectHooks ? { projectHooks: extra.projectHooks } : {}),
     ...(extra.folderDeclared ? { folderDeclared: extra.folderDeclared } : {}),
+    ...(extra.trustGeminiFolder ? { trustGeminiFolder: extra.trustGeminiFolder } : {}),
     ...(extra.onProjectConfigConsentsChanged
       ? { onProjectConfigConsentsChanged: extra.onProjectConfigConsentsChanged }
       : {}),
@@ -2883,6 +2901,83 @@ describe('agent-given session titles', () => {
     sessions.rename(startedId, null)
     expect(sessions.summary(startedId).title).toBe('Agent renamed')
     await sessions.flush()
+  })
+
+  it('updates customTitle and persists sessions.json when rename_session targets the caller own live session (with or without id)', async () => {
+    let releaseWriteTitle!: (title: string) => void
+    const agent = titleAgent({
+      ownTitles: null,
+      holdWrite: () => new Promise<string>((resolve) => (releaseWriteTitle = resolve)),
+    })
+    const { sessions } = manager({}, { agents: agent.agents, settings: titleSettings })
+    await sessions.load()
+
+    const created = await sessions.create({
+      agentId: 'claude-code',
+      projectPath: '/repo',
+      prompt: [{ type: 'text', text: 'Investigate session rename persistence on live session' }],
+    })
+    await vi.waitFor(() => expect(agent.collect).toHaveBeenCalledTimes(1))
+
+    // Simulate a session that already has customTitle set (e.g. from fork, takeover, or prior rename).
+    sessions.rename(created.id, 'Pre-existing Custom Title')
+    await sessions.flush()
+    expect(sessions.sessionInfo(created.id)?.title).toBe('Pre-existing Custom Title')
+
+    const tools = new SessionTools({
+      info: (id: string) => sessions.sessionInfo(id),
+      list: (projectPath: string) => sessions.toolSessions(projectPath),
+      listAll: () => sessions.allToolSessions(),
+      rename: (id: string, title: string, options?: { ownSession?: boolean }) =>
+        sessions.renameByAgent(id, title, options),
+    } as unknown as SessionToolsDeps)
+
+    const caller = { sessionId: created.id, project: '/repo' }
+
+    // 1. Omitting `id` immediately updates customTitle, returns the new title, and writes sessions.json.
+    const omittedRes = await tools.call(caller, 'rename_session', { title: '中文新标题 01' })
+    expect(omittedRes.isError).toBeUndefined()
+    expect(omittedRes.structuredContent).toMatchObject({
+      id: created.id,
+      title: '中文新标题 01',
+      is_you: true,
+    })
+    expect(sessions.summary(created.id).title).toBe('中文新标题 01')
+    await sessions.flush()
+    expect((await index())?.sessions.find((r) => r.id === created.id)?.customTitle).toBe(
+      '中文新标题 01',
+    )
+
+    // 2. Passing explicit own `id` with an English title also updates customTitle and persists to sessions.json.
+    const explicitRes = await tools.call(caller, 'rename_session', {
+      id: created.id,
+      title: 'Updated Own Session Title',
+    })
+    expect(explicitRes.isError).toBeUndefined()
+    expect(explicitRes.structuredContent).toMatchObject({
+      id: created.id,
+      title: 'Updated Own Session Title',
+      is_you: true,
+    })
+    await sessions.flush()
+    expect((await index())?.sessions.find((r) => r.id === created.id)?.customTitle).toBe(
+      'Updated Own Session Title',
+    )
+
+    // 3. In-flight auto-titling and late harness title patches cannot clobber the updated customTitle.
+    releaseWriteTitle('Late Auto Generated Title')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const target = agent.targets.get('acp-1')!
+    target.apply({
+      patches: [{ op: 'session.update', changes: { title: 'Late Harness Title' } }],
+      effects: [{ kind: 'title', title: 'Late Harness Title' }],
+    })
+    expect(sessions.summary(created.id).title).toBe('Updated Own Session Title')
+    expect(sessions.sessionInfo(created.id)?.title).toBe('Updated Own Session Title')
+    await sessions.flush()
+    expect((await index())?.sessions.find((r) => r.id === created.id)?.customTitle).toBe(
+      'Updated Own Session Title',
+    )
   })
 
   it('skips Tutti auto-titling and listed-title reads when start_session gives a title', async () => {
@@ -8480,6 +8575,7 @@ describe('SessionManager mid-turn full-access upgrade (#3095)', () => {
       server.notify('turn/started', { threadId: childAThread, turn: codexTurn('turn-a') })
       server.notify('turn/started', { threadId: childBThread, turn: codexTurn('turn-b') })
 
+      // 3. 子会话 A 在只读回合里同时发出一条待审普通命令和一条用户提问。
       const pendingCmd = server.request('item/commandExecution/requestApproval', {
         threadId: childAThread,
         turnId: 'turn-a',
@@ -8736,6 +8832,7 @@ describe('SessionManager mid-turn full-access upgrade (#3095)', () => {
     )
     await sessions.load()
 
+    // 1. 创建主会话、启动活跃回合并在连接上挂载一个原生子代理（origin: 'subagent'）。
     const parent = await sessions.create({
       agentId: 'claude-code',
       projectPath: repo,
@@ -8762,6 +8859,7 @@ describe('SessionManager mid-turn full-access upgrade (#3095)', () => {
     expect(sub).toBeDefined()
     expect(subTarget).toBeDefined()
 
+    // 2. 主会话同时挂起普通安全卡、risky 非高危卡（安全命令）、destructive 高危卡；
     //    原生子代理同时挂起普通安全卡、destructive 高危卡。
     let rootDestructiveSettled = false
     let subDestructiveSettled = false
@@ -20181,6 +20279,252 @@ describe('OpenCode 项目级 skill 授权与实例切换', () => {
       sessions.shutdown()
     }
   })
+
+  it('trusts a Gemini CLI folder, reattaches as trusted, and retries switching permission mode', async () => {
+    const repo = path.join(dir, 'dmp')
+    await mkdir(repo, { recursive: true })
+    let trusted = false
+    const trustCalls: string[] = []
+    const seenProjectTrusted: boolean[] = []
+    let modeValue = 'default'
+    let currentTrusted = false
+
+    const modeOption = () => ({
+      id: 'mode',
+      name: 'Mode',
+      category: 'mode' as const,
+      type: 'select' as const,
+      value: modeValue,
+      choices: [
+        { value: 'default', name: 'Default' },
+        { value: 'autoEdit', name: 'Auto Edit' },
+        { value: 'yolo', name: 'YOLO' },
+      ],
+    })
+
+    const connection = {
+      closed: new Promise<void>(() => {}),
+      isClosed: false,
+      hiddenSessions: false,
+      unpromptedSessions: false,
+      close: () => {},
+      initialize: async () => ({ capabilities: { loadSession: true } }),
+      authenticate: async () => {},
+      logout: async () => {},
+      register: () => {},
+      unregister: () => {},
+      rootOf: (id: string) => id,
+      reopen: () => {},
+      listSessions: async () => ({ sessions: [], nextCursor: null }),
+      newSession: async (_cwd: string, options?: { projectTrusted?: boolean }) => {
+        currentTrusted = options?.projectTrusted === true
+        seenProjectTrusted.push(currentTrusted)
+        return {
+          sessionId: `gem-${seenProjectTrusted.length}`,
+          config: [modeOption()],
+          commands: [],
+        }
+      },
+      loadSession: async (_sid: string, _cwd: string, options?: { projectTrusted?: boolean }) => {
+        currentTrusted = options?.projectTrusted === true
+        seenProjectTrusted.push(currentTrusted)
+        return { config: [modeOption()], commands: [] }
+      },
+      resumeSession: async () => ({ config: [modeOption()], commands: [] }),
+      forkSession: async () => ({ sessionId: 'gem-fork', config: [modeOption()], commands: [] }),
+      closeSession: async () => {},
+      deleteSession: async () => {},
+      removeHidden: async () => {},
+      prompt: async () => ({ stopReason: 'end_turn' as const }),
+      cancel: async () => {},
+      setMode: async () => {},
+      setConfigOption: async (_sid: string, optionId: string, value: string | boolean) => {
+        if (optionId === 'mode' && value !== 'default' && !currentTrusted) {
+          throw new Error('Cannot enable privileged approval modes in an untrusted folder.')
+        }
+        modeValue = String(value)
+        return [modeOption()]
+      },
+    }
+    const runtime = {
+      agentId: 'gemini' as const,
+      connection,
+      init: {
+        capabilities: {
+          loadSession: true,
+          prompt: { image: false, audio: false, embeddedContext: false },
+        },
+      },
+      kettu: false,
+    }
+    const agents = {
+      name: () => 'Gemini CLI',
+      ensureReady: async () => runtime,
+      runtime: () => runtime,
+      signedIn: () => {},
+      sessionActivityChanged: () => {},
+    }
+
+    const projectMcp = new ProjectMcpAnswers(projectMcpFile(dir, log))
+    const { sessions } = manager(
+      {},
+      {
+        agents,
+        projectMcp,
+        folderDeclared: async () => ({
+          servers: [],
+          settings: null,
+          harnessServers: [],
+          harnessDigests: [],
+          turnsOff: true,
+          ownTrust: trusted,
+        }),
+        trustGeminiFolder: async (_agentId, cwd) => {
+          trusted = true
+          trustCalls.push(cwd)
+          return cwd
+        },
+      },
+    )
+
+    try {
+      await sessions.load()
+      const created = await sessions.create({ agentId: 'gemini', projectPath: repo })
+      await sessions.open(created.id)
+      expect(seenProjectTrusted).toEqual([false])
+
+      await expect(sessions.setConfigOption(created.id, 'mode', 'yolo')).rejects.toThrow(
+        'Cannot enable privileged approval modes in an untrusted folder.',
+      )
+
+      const result = await sessions.trustGeminiFolder(created.id, {
+        optionId: 'mode',
+        value: 'yolo',
+      })
+      expect(result).toEqual({ folder: repo, reloaded: true, modeApplied: true })
+      expect(trustCalls).toEqual([repo])
+      expect(seenProjectTrusted).toEqual([false, true])
+      expect(modeValue).toBe('yolo')
+      const snap = await sessions.snapshot(created.id)
+      expect(snap.session.config.find((item) => item.id === 'mode')?.value).toBe('yolo')
+    } finally {
+      sessions.shutdown()
+    }
+  })
+
+  it('queues Gemini folder reload when trusting mid-turn and rejects non-Gemini sessions', async () => {
+    const repo = path.join(dir, 'dmp-busy')
+    await mkdir(repo, { recursive: true })
+    let releasePrompt!: () => void
+    let markStarted!: () => void
+    const startedPromise = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
+    let trusted = false
+
+    const connection = {
+      closed: new Promise<void>(() => {}),
+      isClosed: false,
+      hiddenSessions: false,
+      unpromptedSessions: false,
+      close: () => {},
+      initialize: async () => ({ capabilities: { loadSession: true } }),
+      authenticate: async () => {},
+      logout: async () => {},
+      register: () => {},
+      unregister: () => {},
+      rootOf: (id: string) => id,
+      reopen: () => {},
+      listSessions: async () => ({ sessions: [], nextCursor: null }),
+      newSession: async () => ({ sessionId: 'gem-busy', config: [], commands: [] }),
+      loadSession: async () => ({ config: [], commands: [] }),
+      resumeSession: async () => ({ config: [], commands: [] }),
+      forkSession: async () => ({ sessionId: 'gem-fork', config: [], commands: [] }),
+      closeSession: async () => {},
+      deleteSession: async () => {},
+      removeHidden: async () => {},
+      prompt: async () => {
+        markStarted()
+        await new Promise<void>((resolve) => {
+          releasePrompt = resolve
+        })
+        return { stopReason: 'end_turn' as const, tokens: null, models: [] }
+      },
+      cancel: async () => {},
+      setMode: async () => {},
+      setConfigOption: async () => [],
+    }
+    const runtime = {
+      agentId: 'gemini' as const,
+      connection,
+      init: {
+        capabilities: {
+          loadSession: true,
+          prompt: { image: false, audio: false, embeddedContext: false },
+        },
+      },
+      kettu: false,
+    }
+    const agents = {
+      name: () => 'Gemini CLI',
+      ensureReady: async () => runtime,
+      runtime: (id: string) => (id === 'gemini' ? runtime : null),
+      status: () => ({ capabilities: runtime.init.capabilities, limits: [] }),
+      signedIn: () => {},
+      sessionActivityChanged: () => {},
+    }
+
+    const projectMcp = new ProjectMcpAnswers(projectMcpFile(dir, log))
+    const { sessions } = manager(
+      {},
+      {
+        agents,
+        projectMcp,
+        folderDeclared: async () => ({
+          servers: [],
+          settings: null,
+          harnessServers: [],
+          harnessDigests: [],
+          turnsOff: true,
+          ownTrust: trusted,
+        }),
+        trustGeminiFolder: async (_agentId, cwd) => {
+          trusted = true
+          return cwd
+        },
+      },
+    )
+
+    try {
+      await sessions.load()
+      const geminiSession = await sessions.create({ agentId: 'gemini', projectPath: repo })
+      await sessions.open(geminiSession.id)
+      const turn = sessions.prompt(geminiSession.id, [{ type: 'text', text: '111' }])
+      await startedPromise
+
+      const res = await sessions.trustGeminiFolder(geminiSession.id, {
+        optionId: 'mode',
+        value: 'yolo',
+      })
+      expect(res).toEqual({
+        folder: repo,
+        reloaded: false,
+        pending: true,
+        modeApplied: false,
+      })
+      expect(trusted).toBe(true)
+
+      releasePrompt()
+      await turn
+
+      const claudeSession = await sessions.create({ agentId: 'claude-code', projectPath: repo })
+      await expect(sessions.trustGeminiFolder(claudeSession.id)).rejects.toThrow(
+        'Folder trust is only supported for Gemini CLI.',
+      )
+    } finally {
+      sessions.shutdown()
+    }
+  })
 })
 
 describe('bot_target_access 卡片在关闭、超时与重启加载后的终态收敛 (#4275)', () => {
@@ -21165,6 +21509,84 @@ describe('Antigravity duplicated/forked session approval & config mutations (#42
       const planSnap = await fx.sessions.snapshot(duplicated.id)
       expect(planSnap.session.config.find((o) => o.id === 'mode')?.value).toBe('plan')
       expect(planSnap.session.config.find((o) => o.id === 'model')?.value).toBe('gemini-default')
+    } finally {
+      await fx.cleanup()
+    }
+  })
+
+  it('clears startedBy/remoteStartedBy when forking a derived session or detaching a Bot work session so full session tools and own rename work', async () => {
+    const fx = await setupAgyForkFixture()
+    try {
+      const parent = await fx.sessions.create({
+        agentId: 'antigravity',
+        projectPath: fx.repo,
+        prompt: [{ type: 'text', text: 'parent turn' }],
+      })
+      await vi.waitFor(async () => {
+        expect((await fx.sessions.snapshot(parent.id)).session.status).toBe('ready')
+      })
+
+      const derived = await fx.sessions.create({
+        agentId: 'antigravity',
+        projectPath: fx.repo,
+        parentId: parent.id,
+        startedBy: parent.id,
+        title: 'Derived Worker',
+        prompt: [{ type: 'text', text: 'child turn' }],
+      })
+      await vi.waitFor(async () => {
+        expect((await fx.sessions.snapshot(derived.id)).session.status).toBe('ready')
+      })
+      expect(fx.sessions.sessionInfo(derived.id)?.startedBy).toBe(parent.id)
+
+      // Forking a derived session produces a top-level user session with startedBy cleared.
+      const forked = await fx.sessions.fork(derived.id)
+      const forkedInfo = fx.sessions.sessionInfo(forked.id)
+      expect(forkedInfo?.origin).toBe('user')
+      expect(forkedInfo?.startedBy).toBeNull()
+
+      // Fork sets customTitle from source, yet rename_session on the forked own session still updates it.
+      const tools = new SessionTools({
+        info: (id: string) => fx.sessions.sessionInfo(id),
+        list: (projectPath: string) => fx.sessions.toolSessions(projectPath),
+        listAll: () => fx.sessions.allToolSessions(),
+        rename: (id: string, title: string, options?: { ownSession?: boolean }) =>
+          fx.sessions.renameByAgent(id, title, options),
+      } as unknown as SessionToolsDeps)
+      const renamed = await tools.call(
+        { sessionId: forked.id, project: fx.repo },
+        'rename_session',
+        { title: 'Forked Custom Renamed' },
+      )
+      expect(renamed.isError).toBeUndefined()
+      expect(renamed.structuredContent).toMatchObject({
+        id: forked.id,
+        title: 'Forked Custom Renamed',
+        is_you: true,
+      })
+
+      // Detaching a Bot work session clears startedBy so promoted user sessions are not restricted.
+      const botWork = await fx.sessions.create({
+        agentId: 'antigravity',
+        projectPath: fx.repo,
+        startedBy: parent.id,
+        bot: {
+          botId: 'bot-1',
+          botName: 'Helper',
+          botHandle: 'helper',
+          role: 'work',
+          sourceKind: 'main',
+          requestId: 'req-1',
+        },
+        prompt: [{ type: 'text', text: 'bot work turn' }],
+      })
+      await vi.waitFor(async () => {
+        expect((await fx.sessions.snapshot(botWork.id)).session.status).toBe('ready')
+      })
+      expect(fx.sessions.sessionInfo(botWork.id)?.startedBy).toBe(parent.id)
+      expect(fx.sessions.detachSession(botWork.id)).toBe(true)
+      expect(fx.sessions.sessionInfo(botWork.id)?.origin).toBe('user')
+      expect(fx.sessions.sessionInfo(botWork.id)?.startedBy).toBeNull()
     } finally {
       await fx.cleanup()
     }
@@ -23473,7 +23895,39 @@ describe('Swarm 摘要聚合与 Worker 直连私信安全放行', () => {
       text: '优先排查 token 刷新',
     })
 
-    // 5. Worker 被标记 killed 后，再次私信必须立即拒绝。
+    // 4b. Queued direct messages while the worker is running drain automatically once it becomes idle.
+    coordTarget.apply({
+      patches: [],
+      effects: [
+        {
+          kind: 'subagent',
+          sessionId: 'agy-worker-a',
+          state: { kind: 'running' },
+        },
+      ],
+    })
+    const queued = await sessions.queue(activeWorker.id, [
+      { type: 'text', text: 'queued follow-up' },
+    ])
+    expect(queued.itemId).toBeTruthy()
+    expect(promptedCalls).toHaveLength(1)
+    coordTarget.apply({
+      patches: [],
+      effects: [
+        {
+          kind: 'subagent',
+          sessionId: 'agy-worker-a',
+          state: { kind: 'idle', stopReason: 'end_turn', error: null, tokens: null },
+        },
+      ],
+    })
+    await vi.waitFor(() => expect(promptedCalls).toHaveLength(2))
+    expect(promptedCalls[1]).toEqual({
+      sessionId: 'agy-worker-a',
+      text: 'queued follow-up',
+    })
+
+    // 5. Worker 被标记 killed 后，再次私信与恢复队列必须立即拒绝。
     coordTarget.apply({
       patches: [],
       effects: [
@@ -23495,6 +23949,7 @@ describe('Swarm 摘要聚合与 Worker 直连私信安全放行', () => {
     await expect(
       sessions.prompt(activeWorker.id, [{ type: 'text', text: 'killed 后再发' }]),
     ).rejects.toThrow(HostError)
+    await expect(sessions.resumeQueue(activeWorker.id)).rejects.toThrow(HostError)
   })
 })
 

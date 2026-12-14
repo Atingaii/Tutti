@@ -1,0 +1,391 @@
+import { createHash, randomUUID, randomBytes } from 'node:crypto'
+
+const hash = (text) => createHash('sha256').update(text).digest()
+const kinds = ['skill', 'mcp', 'workflow', 'agent-plugin', 'theme', 'agent']
+const policyDefaults = { registration: 'open', limit: 100, announcement: '', maintenance: false }
+
+// Access decisions use the current database row, never a role asserted by the caller.
+export function management({ db, now, fail, bootstrapAdmin, transaction, reports }) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS workspace_members (
+      account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+      role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('admin','user')),
+      disabled INTEGER NOT NULL DEFAULT 0,
+      device_limit INTEGER,
+      created INTEGER, last_login INTEGER
+    ) STRICT;
+    INSERT OR IGNORE INTO workspace_members(account_id) SELECT id FROM accounts;
+    CREATE TABLE IF NOT EXISTS workspace_policy (id INTEGER PRIMARY KEY, value TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS workspace_invites (digest BLOB PRIMARY KEY, expires INTEGER NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS workspace_audit (
+      seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL,
+      action TEXT NOT NULL, target TEXT, detail TEXT
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS workspace_activity (
+      account_id TEXT NOT NULL, client TEXT NOT NULL, version TEXT NOT NULL, seen INTEGER NOT NULL,
+      PRIMARY KEY(account_id,client)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS workspace_devices (
+      id TEXT PRIMARY KEY, seen INTEGER NOT NULL, revision INTEGER
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS workspace_listings (
+      id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES accounts(id),
+      name TEXT NOT NULL, description TEXT NOT NULL, kind TEXT NOT NULL,
+      url TEXT NOT NULL, version TEXT NOT NULL, state TEXT NOT NULL,
+      featured INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL,
+      UNIQUE(owner, url, version)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS workspace_released (
+      relay_id TEXT PRIMARY KEY, host_key TEXT NOT NULL, device_key TEXT NOT NULL, at INTEGER NOT NULL
+    ) STRICT;
+  `)
+  const stmt = (sql) => db.prepare(sql)
+  const lookup = stmt('SELECT * FROM workspace_members WHERE account_id=?')
+  const change = stmt(
+    'INSERT INTO workspace_audit(at,actor,action,target,detail) VALUES (?,?,?,?,?)',
+  )
+  const policy = () => ({
+    ...policyDefaults,
+    ...JSON.parse(stmt('SELECT value FROM workspace_policy WHERE id=1').get()?.value ?? '{}'),
+  })
+  const role = (id) => lookup.get(id)?.role ?? 'user'
+  const disabled = (id) => !!lookup.get(id)?.disabled
+  const audit = (actor, action, target = null, detail = null) =>
+    change.run(now(), actor, action, target, detail)
+  const limit = (id) => lookup.get(id)?.device_limit ?? policy().limit
+  function validateLimit(value) {
+    if (!Number.isInteger(value) || value < 1 || value > 100) fail(400, 'invalid_limit')
+    return value
+  }
+  function text(value, max) {
+    if (
+      typeof value !== 'string' ||
+      value.trim().length > max ||
+      !value.trim() ||
+      !value.isWellFormed() ||
+      /\p{Cc}/u.test(value.trim())
+    )
+      fail(400, 'invalid_text')
+    return value.trim()
+  }
+  function signup(invite, consume = false) {
+    const rule = policy().registration
+    if (rule === 'closed') fail(403, 'registration_closed')
+    if (rule === 'invite') {
+      if (typeof invite !== 'string' || !/^tut_[\w-]{32}$/.test(invite)) fail(403, 'invalid_invite')
+      const key = hash(invite)
+      if (!stmt('SELECT 1 FROM workspace_invites WHERE digest=? AND expires>?').get(key, now()))
+        fail(403, 'invalid_invite')
+      if (consume) stmt('DELETE FROM workspace_invites WHERE digest=?').run(key)
+    }
+  }
+  function login(account, created) {
+    if (created) {
+      stmt('INSERT INTO workspace_members(account_id,role,created) VALUES (?,?,?)').run(
+        account.id,
+        bootstrapAdmin && account.email === bootstrapAdmin ? 'admin' : 'user',
+        now(),
+      )
+      audit(account.id, 'register')
+    }
+    if (disabled(account.id)) fail(401, 'invalid_credentials')
+    stmt('UPDATE workspace_members SET last_login=? WHERE account_id=?').run(now(), account.id)
+    audit(account.id, 'login')
+  }
+  function seen(id, revision) {
+    stmt(`INSERT INTO workspace_devices VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET
+        seen=excluded.seen, revision=excluded.revision WHERE excluded.seen-seen>=60000 OR revision IS NOT excluded.revision`).run(
+      id,
+      now(),
+      revision,
+    )
+  }
+  function activity(id, client, version) {
+    if (
+      !['web', 'mac', 'windows', 'linux', 'android'].includes(client) ||
+      !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(version ?? '')
+    )
+      return
+    stmt(`INSERT INTO workspace_activity VALUES(?,?,?,?) ON CONFLICT(account_id,client)
+          DO UPDATE SET version=excluded.version,seen=excluded.seen WHERE excluded.seen-seen>=60000 OR version!=excluded.version`).run(
+      id,
+      client,
+      version,
+      now(),
+    )
+  }
+  function info(id) {
+    const { announcement, maintenance } = policy()
+    return {
+      ...(role(id) === 'admin' && { admin: true }),
+      ...(announcement && { announcement }),
+      ...(maintenance && { maintenance: true }),
+    }
+  }
+  function overview() {
+    const users =
+      stmt(`SELECT a.id,a.email,n.username,m.role,m.disabled,m.device_limit AS deviceLimit,m.created,
+      m.last_login AS lastLogin, v.account_id IS NOT NULL AS verified,
+      (SELECT count(*) FROM machines d WHERE d.account_id=a.id AND d.refresh_hash IS NOT NULL) AS devices
+      FROM accounts a JOIN workspace_members m ON m.account_id=a.id LEFT JOIN account_usernames n ON n.account_id=a.id
+      LEFT JOIN recovery_mailboxes v ON v.account_id=a.id ORDER BY m.created DESC,a.email`).all()
+    const devices =
+      stmt(`SELECT d.id,d.name,d.account_id AS owner,d.refresh_hash IS NULL AS revoked,
+       w.revision,w.seen FROM machines d LEFT JOIN workspace_devices w ON d.id=w.id ORDER BY w.seen DESC`)
+        .all()
+        .map((d) => {
+          const r = reports.get(d.id)
+          return {
+            ...d,
+            online: !d.revoked && !!r && now() - r.seen < 20000,
+            seen: r?.seen ?? d.seen,
+            revision: r?.revision ?? d.revision,
+            waiting: r?.waiting ?? null,
+          }
+        })
+    const events = stmt(
+      'SELECT at, actor, action, target, detail FROM workspace_audit ORDER BY seq DESC LIMIT 200',
+    ).all()
+    const versions = stmt(
+      'SELECT client,version,count(*) AS count FROM workspace_activity WHERE seen>? GROUP BY client,version',
+    ).all(now() - 30 * 86400000)
+    const listings = stmt('SELECT * FROM workspace_listings ORDER BY updated DESC').all()
+    const invites = stmt('SELECT count(*) AS count FROM workspace_invites WHERE expires>?').get(
+      now(),
+    ).count
+    return { users, devices, versions, events, listings, invites, policy: policy(), now: now() }
+  }
+  function device(actor, id, unbind, admin = false) {
+    const row = stmt('SELECT account_id AS owner FROM machines WHERE id=?').get(id)
+    if (!row || (!admin && row.owner !== actor)) fail(404, 'not_found')
+    if (unbind) {
+      // A fresh owner must generate new keys in a clean data directory.
+      stmt(
+        'INSERT INTO workspace_released SELECT relay_id,host_key,device_key,? FROM machines WHERE id=?',
+      ).run(now(), id)
+      stmt('DELETE FROM machines WHERE id=?').run(id)
+      stmt('DELETE FROM workspace_devices WHERE id=?').run(id)
+    } else stmt('UPDATE machines SET refresh_hash=NULL WHERE id=?').run(id)
+    reports.delete(id)
+    audit(actor, unbind ? 'unbind' : 'revoke', id, row.owner)
+  }
+  function manage(actor, body) {
+    const { action, id } = body
+    if (action === 'catalog') {
+      const rows =
+        stmt(`SELECT id,owner,name,kind,description,url,version,state,featured FROM workspace_listings
+        WHERE state='published' OR owner=? ORDER BY featured DESC,updated DESC`).all(actor)
+      return {
+        items: rows.map(({ owner, ...item }) => ({
+          ...item,
+          mine: owner === actor,
+          official: false,
+        })),
+      }
+    }
+    if (action === 'submit') {
+      const name = text(body.name, 72),
+        description = text(body.description, 480),
+        version = text(body.version, 32)
+      const url = URL.parse(text(body.url, 260))
+      if (
+        !kinds.includes(body.kind) ||
+        !/^\d+\.\d+\.\d+$/.test(version) ||
+        url?.origin !== 'https://github.com' ||
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash ||
+        !/^\/[\w.-]+\/[\w.-]+\/?$/.test(url.pathname)
+      )
+        fail(400, 'invalid_submission')
+      if (
+        stmt('SELECT count(*) AS n FROM workspace_listings WHERE owner=? AND updated>?').get(
+          actor,
+          now() - 86400000,
+        ).n >= 12
+      )
+        fail(429, 'rate_limited')
+      const key = randomUUID()
+      if (
+        !stmt(`INSERT OR IGNORE INTO workspace_listings VALUES(?,?,?,?,?,?,?,'pending',0,?)`).run(
+          key,
+          actor,
+          name,
+          description,
+          body.kind,
+          url.href.replace(/\/$/, ''),
+          version,
+          now(),
+        ).changes
+      )
+        fail(409, 'duplicate')
+      audit(actor, 'submit', key)
+      return { id: key }
+    }
+    if (action === 'unbindOwn') {
+      if (body.confirm !== id || typeof id !== 'string') fail(400, 'confirmation_required')
+      device(actor, id, true)
+      return {}
+    }
+    if (action === 'revoked')
+      return {
+        devices: stmt(
+          'SELECT id,name FROM machines WHERE account_id=? AND refresh_hash IS NULL',
+        ).all(actor),
+      }
+    if (role(actor) !== 'admin') fail(403, 'forbidden')
+    if (action === 'overview') return overview()
+    if (action === 'policy') {
+      const { registration, maintenance, announcement } = body
+      if (
+        !['open', 'closed', 'invite'].includes(registration) ||
+        typeof maintenance !== 'boolean' ||
+        typeof announcement !== 'string' ||
+        announcement.length > 500
+      )
+        fail(400, 'invalid_policy')
+      const value = {
+        registration,
+        maintenance,
+        announcement: announcement.trim(),
+        limit: validateLimit(body.limit),
+      }
+      stmt('INSERT OR REPLACE INTO workspace_policy VALUES(1,?)').run(JSON.stringify(value))
+      audit(actor, action, null, registration)
+      return {}
+    }
+    if (action === 'invite') {
+      const invite = 'tut_' + randomBytes(24).toString('base64url')
+      stmt('DELETE FROM workspace_invites WHERE expires<=?').run(now())
+      stmt('INSERT INTO workspace_invites VALUES(?,?)').run(hash(invite), now() + 86400000)
+      audit(actor, action)
+      return { invite }
+    }
+    if (typeof id !== 'string' || id.length !== 36) fail(400, 'invalid_id')
+    if (action === 'revoke' || action === 'unbind') {
+      if (body.confirm !== id) fail(400, 'confirmation_required')
+      device(actor, id, action === 'unbind', true)
+      return {}
+    }
+    if (action === 'review') {
+      const { state } = body
+      if (!['published', 'rejected', 'hidden'].includes(state)) fail(400, 'invalid_state')
+      const row = stmt('SELECT * FROM workspace_listings WHERE id=?').get(id)
+      if (!row) fail(404, 'not_found')
+      const kind = body.kind ?? row.kind
+      if (!kinds.includes(kind)) fail(400, 'invalid_kind')
+      if (state === 'published')
+        stmt(
+          "UPDATE workspace_listings SET state='hidden',featured=0 WHERE owner=? AND url=? AND state='published'",
+        ).run(row.owner, row.url)
+      stmt('UPDATE workspace_listings SET state=?,kind=?,featured=?,updated=? WHERE id=?').run(
+        state,
+        kind,
+        Number(state === 'published' && body.featured === true),
+        now(),
+        id,
+      )
+      audit(actor, action, id, state)
+      return {}
+    }
+    const u = lookup.get(id)
+    if (!u) fail(404, 'not_found')
+    if (action === 'role' || action === 'disable') {
+      if (id === actor) fail(409, 'self_change')
+      if (action === 'role') {
+        if (!['user', 'admin'].includes(body.role) || u.disabled) fail(400, 'invalid_role')
+        stmt('UPDATE workspace_members SET role=? WHERE account_id=?').run(body.role, id)
+        audit(actor, action, id, body.role)
+      } else {
+        if (typeof body.disabled !== 'boolean') fail(400, 'invalid_status')
+        stmt('UPDATE workspace_members SET disabled=? WHERE account_id=?').run(
+          Number(body.disabled),
+          id,
+        )
+        if (body.disabled) {
+          stmt('DELETE FROM sessions WHERE account_id=?').run(id)
+          stmt('DELETE FROM enrollments WHERE account_id=?').run(id)
+          stmt('UPDATE machines SET refresh_hash=NULL WHERE account_id=?').run(id)
+        }
+        audit(actor, body.disabled ? 'disable' : 'enable', id)
+      }
+    } else if (action === 'limit') {
+      stmt('UPDATE workspace_members SET device_limit=? WHERE account_id=?').run(
+        body.limit === null ? null : validateLimit(body.limit),
+        id,
+      )
+      audit(actor, action, id, String(body.limit ?? 'default'))
+    } else fail(400, 'invalid_action')
+    return {}
+  }
+  return {
+    role,
+    disabled,
+    login,
+    limit,
+    audit,
+    info,
+    signup,
+    policy,
+    activity,
+    seen,
+    device,
+    run: (actor, body) => transaction(() => manage(actor, body)),
+  }
+}
+
+// Only public metadata crosses this boundary. Installation still uses the host's consent flow.
+export function officialItems(items) {
+  if (!Array.isArray(items)) throw new Error('Invalid directory')
+  return items
+    .filter(
+      (i) =>
+        i?.official === true &&
+        i.visibility === 'public' &&
+        kinds.includes(i.kind) &&
+        typeof i.id === 'string' &&
+        /^[a-z0-9_-]{1,80}$/i.test(i.id) &&
+        typeof i.name === 'string' &&
+        typeof i.description === 'string',
+    )
+    .map((i) => ({
+      id: i.id,
+      name: i.name.slice(0, 100),
+      description: i.description.slice(0, 480),
+      kind: i.kind,
+      version: typeof i.version === 'string' ? i.version.slice(0, 32) : '',
+    }))
+}
+
+let cache = [],
+  nextRead = 0,
+  reading
+export async function officialCatalog() {
+  if (Date.now() >= nextRead) {
+    reading ??= (async () => {
+      const response = await fetch('https://www.kettu.sh/api/v1/marketplace/directory', {
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      })
+      if (!response.ok) throw new Error('Directory unavailable')
+      const chunks = []
+      let bytes = 0
+      for await (const chunk of response.body) {
+        bytes += chunk.length
+        if (bytes > 2097152) throw new Error('Invalid directory size')
+        chunks.push(chunk)
+      }
+      cache = officialItems(JSON.parse(Buffer.concat(chunks).toString('utf8')).items)
+      nextRead = Date.now() + 600000
+    })()
+      .catch(() => {
+        nextRead = Date.now() + 60000
+      })
+      .finally(() => {
+        reading = null
+      })
+    await reading
+  }
+  return { items: cache }
+}

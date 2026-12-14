@@ -3004,7 +3004,7 @@ describe("the thread database's token counts", () => {
       kind: 'agent',
       id: 'reply-big',
       markdown:
-        'Summary sentence with https://github.com/KettuAI/Kettu/pull/5432 and C:\\shots\\ktgz.png.\n'.repeat(
+        'Summary sentence with https://github.com/KettuAI/Tutti/pull/5432 and C:\\shots\\ktgz.png.\n'.repeat(
           400,
         ),
       attachments: [],
@@ -3056,10 +3056,10 @@ describe("the thread database's token counts", () => {
     ])
     expect(db.latestTurnReply('s-gz')?.reply).toContain('Summary sentence with')
     expect(db.outputs('s-gz')?.outputs.references).toEqual([
-      'https://github.com/KettuAI/Kettu/pull/5432',
+      'https://github.com/KettuAI/Tutti/pull/5432',
     ])
     expect(db.outputs('s-gz')?.outputs.reply?.startsWith('Streaming draft sentence.')).toBe(true)
-    expect(db.mentions('s-gz', 'github.com/KettuAI/Kettu/pull/5432')).toBe(true)
+    expect(db.mentions('s-gz', 'github.com/KettuAI/Tutti/pull/5432')).toBe(true)
     expect(db.mentions('s-gz', 'C:\\shots\\ktgz.png')).toBe(true)
 
     const digested = db.page('s-gz', null, null, 'refs', true)
@@ -3144,7 +3144,7 @@ describe("the thread database's token counts", () => {
     const replyMentioningBlob: ThreadEntry = {
       kind: 'agent',
       id: 'reply-literal-blob',
-      markdown: `${codeMentioningBlob}Referenced https://github.com/KettuAI/Kettu/issues/5432 and /tmp/shot.png`,
+      markdown: `${codeMentioningBlob}Referenced https://github.com/KettuAI/Tutti/issues/5432 and /tmp/shot.png`,
       attachments: [],
       streaming: false,
     }
@@ -3184,7 +3184,7 @@ describe("the thread database's token counts", () => {
 
     // Outputs must decode KTGZ replies, collect GitHub references, and skip whitespace-only KTGZ replies.
     const outputs = db.outputs('s-blob-check')
-    expect(outputs?.outputs.references).toEqual(['https://github.com/KettuAI/Kettu/issues/5432'])
+    expect(outputs?.outputs.references).toEqual(['https://github.com/KettuAI/Tutti/issues/5432'])
     expect(outputs?.outputs.reply?.startsWith('const sample = { "blob":')).toBe(true)
 
     // Mentions must match compressed agent markdown and compressed tool location/diff paths (fast & escaped).

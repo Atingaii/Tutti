@@ -1,7 +1,13 @@
 import { productName } from './product'
 import i18next from 'i18next'
 import { initReactI18next } from 'react-i18next'
-import { i18nOptions, resolveLocale, type LanguageSetting, type Locale } from '@shared/locale'
+import {
+  addLocaleFormats,
+  i18nOptions,
+  resolveLocale,
+  type LanguageSetting,
+  type Locale,
+} from '@shared/locale'
 import { initialLocale, initialResources, loadLocale } from '@renderer/lib/locale-resources'
 
 // Tests run without the preload.
@@ -13,6 +19,7 @@ void i18next.use(initReactI18next).init({
   interpolation: { ...options.interpolation, defaultVariables: { productName } },
 })
 
+addLocaleFormats(i18next)
 export const i18n = i18next
 
 /** The language the interface shows now. */

@@ -50,7 +50,7 @@ export const ControlAskEntry = memo(function ControlAskEntry({
       action={t(`card.what.${step}`)}
       title={(agent, what) => (
         <Trans
-          t={t}
+          ns="control"
           i18nKey="card.title"
           values={{ agent, what }}
           components={{ b: <b dir="auto" /> }}

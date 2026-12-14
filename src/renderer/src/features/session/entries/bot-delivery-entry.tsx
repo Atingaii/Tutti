@@ -159,7 +159,7 @@ function DeliveryCard({ entry, className }: { entry: Delivery; className?: strin
             <Glyph icon={File02Icon} size={13} />
             <span className="min-w-0" dir="auto">
               <Trans
-                t={t}
+                ns="bots"
                 i18nKey="delivery.rule"
                 values={{ rule: delivery.rule }}
                 components={{ b: <b /> }}

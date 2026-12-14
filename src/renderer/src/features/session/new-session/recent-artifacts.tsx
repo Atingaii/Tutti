@@ -39,38 +39,40 @@ export function RecentArtifacts({ hidden }: { hidden: boolean }) {
       className="tutti-pickup"
       data-hidden={hidden || undefined}
     >
-      <div className="tutti-pickup__head">
-        <h2 id="new-session-artifacts" className="tutti-pickup__label">
-          {t('newSession.artifacts.title')}
-        </h2>
-        <button
-          type="button"
-          onClick={() => openArtifacts({ reset: true })}
-          className="tutti-pickup__all"
-        >
-          {t('newSession.artifacts.viewAll')}
-        </button>
+      <div className="tutti-pickup__body">
+        <div className="tutti-pickup__head">
+          <h2 id="new-session-artifacts" className="tutti-pickup__label">
+            {t('newSession.artifacts.title')}
+          </h2>
+          <button
+            type="button"
+            onClick={() => openArtifacts({ reset: true })}
+            className="tutti-pickup__all"
+          >
+            {t('newSession.artifacts.viewAll')}
+          </button>
+        </div>
+        {latest.map((artifact) => (
+          <button
+            key={artifact.id}
+            type="button"
+            onClick={() => openArtifact(artifact.id)}
+            className="tutti-pickup__row"
+          >
+            <Glyph icon={KIND_ICON[artifactKind(artifact)]} className="shrink-0" />
+            <span className="tutti-pickup__title">{artifact.title}</span>
+            <span className="tutti-pickup__status">
+              {mediumAgo(recency(artifact, openedAt), now)}
+            </span>
+            <span className="tutti-pickup__project">
+              {artifact.scratch
+                ? t('newSession.noProject')
+                : (findProjectForPath(projects, artifact.project)?.name ??
+                  basename(artifact.project))}
+            </span>
+          </button>
+        ))}
       </div>
-      {latest.map((artifact) => (
-        <button
-          key={artifact.id}
-          type="button"
-          onClick={() => openArtifact(artifact.id)}
-          className="tutti-pickup__row"
-        >
-          <Glyph icon={KIND_ICON[artifactKind(artifact)]} className="shrink-0" />
-          <span className="tutti-pickup__title">{artifact.title}</span>
-          <span className="tutti-pickup__status">
-            {mediumAgo(recency(artifact, openedAt), now)}
-          </span>
-          <span className="tutti-pickup__project">
-            {artifact.scratch
-              ? t('newSession.noProject')
-              : (findProjectForPath(projects, artifact.project)?.name ??
-                basename(artifact.project))}
-          </span>
-        </button>
-      ))}
     </section>
   )
 }

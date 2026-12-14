@@ -108,27 +108,28 @@ export function useAllProjectMemories(
     key,
     projects === null
       ? null
-      : async (active) => {
-          const items: ProjectMemoryItem[] = []
-          let next = 0
-          // Limit concurrent reads on relay connections and stop when the search changes.
-          await Promise.all(
-            Array.from({ length: Math.min(projects.length, 4) }, async () => {
-              while (active()) {
-                const project = projects[next++]
-                if (!project) return
-                try {
-                  const entries = await request('memory.list', {
-                    scope: { layer: 'project', project: project.path },
-                  })
-                  for (const entry of entries) items.push({ project, entry })
-                } catch (error) {
-                  next = projects.length
-                  throw error
-                }
-              }
+      : async () => {
+          if (projects.length === 0) return []
+          const settled = await Promise.allSettled(
+            projects.map(async (project) => {
+              const entries = await request('memory.list', {
+                scope: { layer: 'project', project: project.path },
+              })
+              return entries.map((entry): ProjectMemoryItem => ({ project, entry }))
             }),
           )
+          const items: ProjectMemoryItem[] = []
+          let firstError: unknown = null
+          let succeeded = 0
+          for (const result of settled) {
+            if (result.status === 'fulfilled') {
+              succeeded += 1
+              items.push(...result.value)
+            } else if (firstError === null) {
+              firstError = result.reason
+            }
+          }
+          if (succeeded === 0 && firstError !== null) throw firstError
           return items.sort(
             (a, b) =>
               b.entry.updatedAt - a.entry.updatedAt ||

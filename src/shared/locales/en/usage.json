@@ -293,7 +293,8 @@
       "model": "Model",
       "project": "Project",
       "agent": "Agent",
-      "type": "Type"
+      "type": "Type",
+      "bot": "Bot"
     },
     "others": {
       "model_one": "{{count}} other model",
@@ -301,7 +302,9 @@
       "project_one": "{{count}} other project",
       "project_other": "{{count}} other projects",
       "agent_one": "{{count}} other agent",
-      "agent_other": "{{count}} other agents"
+      "agent_other": "{{count}} other agents",
+      "bot_one": "{{count}} other Bot",
+      "bot_other": "{{count}} other Bots"
     },
     "unknownModel": "Unknown model",
     "noProject": "No project",
@@ -314,7 +317,9 @@
       "project_one": "in {{count}} project",
       "project_other": "in {{count}} projects",
       "agent_one": "from {{count}} agent",
-      "agent_other": "from {{count}} agents"
+      "agent_other": "from {{count}} agents",
+      "bot_one": "from {{count}} Bot",
+      "bot_other": "from {{count}} Bots"
     },
     "fromCache": "<b>{{share}}</b> from the cache",
     "tokens": "<b>{{tokens}}</b> tokens",
@@ -503,5 +508,17 @@
     "logs": "{{agents}} from their own logs",
     "kettu": "{{agents}} from Tutti’s record",
     "zone": "Times in {{zone}}"
+  },
+  "bot": {
+    "main": "Main chat",
+    "work": "Dispatched task",
+    "title": "Usage for {{name}}",
+    "hint": "Includes linked main chats and dispatched tasks only",
+    "empty": "No linked Bot usage for these filters",
+    "open": "View session usage for {{name}}",
+    "details": "Details",
+    "estimate": "Estimated cost",
+    "hit": "Cache hit rate",
+    "unpriced": "Estimates exclude models without pricing."
   }
 }

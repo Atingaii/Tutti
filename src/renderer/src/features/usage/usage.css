@@ -1198,6 +1198,12 @@
 .k-u-trend {
   min-height: 316px;
 }
+.k-u-bd > .k-u-card__head {
+  height: auto;
+  min-height: 40px;
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
+}
 .k-u-trend > .k-u-card__head {
   flex-wrap: wrap;
   height: auto;

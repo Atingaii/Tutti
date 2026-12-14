@@ -3,13 +3,18 @@ import { ArrowDown01Icon, ArrowUpRight01Icon, Cancel01Icon } from '@hugeicons/co
 import { useTranslation } from 'react-i18next'
 import { Trans } from '@renderer/lib/trans'
 import type { AgentId } from '@shared/thread'
-import type { UsageScope } from '@shared/usage'
+import { partsTotal, type UsageScope } from '@shared/usage'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { SegmentedControl } from '@renderer/components/affect/segmented-control'
+import { Skeleton } from '@renderer/components/ui/skeleton'
+import { Button } from '@renderer/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { useTokenUnit } from '@renderer/hooks/use-token-unit'
 import { basename, exactCount, percent, tokens, usd } from '@renderer/lib/format'
-import type { UsagePage as PageData } from '@renderer/stores/usage'
+import type {
+  UsagePage as PageData,
+  UsageBreakdownGrouping as Grouping,
+} from '@renderer/stores/usage'
 import { ChartTip, TipRow } from './chart'
 import { COMPOSITION, PART_COLOR } from './plot'
 import {
@@ -28,8 +33,8 @@ import {
 } from './model'
 import { useAgentColor, usageAgentName } from './series'
 import { shareWhole } from './text'
-
-type Grouping = 'model' | 'project' | 'agent' | 'type'
+import { botRows, useBotUsage, type BotUsage } from './bot-usage'
+import { RequestDetails } from './request-details'
 
 /** Folded "other" slice color, kept neutral so it stays distinct from the top series hues. */
 const REST = 'var(--share-rest)'
@@ -66,7 +71,7 @@ interface Line {
  * Model, project and agent rows support hover drill-down hints and click-to-filter across the page.
  */
 export function BreakdownCard({
-  summary,
+  page,
   facts,
   agent,
   metric,
@@ -85,7 +90,7 @@ export function BreakdownCard({
   onDrillAgent,
   className,
 }: {
-  summary: PageData['summary']
+  page: PageData
   /** The range's figures in tokens, for the kinds of token and the cost. */
   facts: Figures
   agent: AgentFilter
@@ -106,13 +111,19 @@ export function BreakdownCard({
   className?: string
 }) {
   const { t } = useTranslation('usage')
+  const { summary } = page
   const tokenUnit = useTokenUnit()
   const color = useAgentColor()
   const groupings: Grouping[] =
-    agent === 'all' ? ['model', 'project', 'agent', 'type'] : ['model', 'project', 'type']
+    agent === 'all'
+      ? ['model', 'project', 'agent', 'type', 'bot']
+      : ['model', 'project', 'type', 'bot']
   const [innerGrouping, setInnerGrouping] = useState<Grouping>(defaultGrouping)
   const chosen = controlledGrouping ?? innerGrouping
   const grouping = groupings.includes(chosen) ? chosen : 'model'
+  const { report, retry } = useBotUsage(grouping === 'bot' ? page : null, agent)
+  const bots = report && report !== 'error' ? report : null
+  const [opened, setOpened] = useState<{ bot: BotUsage; page: PageData } | null>(null)
   const [innerExpanded, setInnerExpanded] = useState(defaultExpanded)
   const expanded = controlledExpanded ?? innerExpanded
   const setGrouping = (next: Grouping) => {
@@ -151,11 +162,15 @@ export function BreakdownCard({
       return { donutLines: kinds, allLines: kinds, canExpand: false, all: kinds.length }
     }
     const rowsOf = (m: Metric) =>
-      grouping === 'model'
-        ? modelRows(summary, agent, m, scope)
-        : grouping === 'project'
-          ? projectRows(summary, agent, basename, m, scope)
-          : agentRows(summary, agent, m, scope)
+      grouping === 'bot'
+        ? bots
+          ? botRows(bots, m, scope)
+          : []
+        : grouping === 'model'
+          ? modelRows(summary, agent, m, scope)
+          : grouping === 'project'
+            ? projectRows(summary, agent, basename, m, scope)
+            : agentRows(summary, agent, m, scope)
     const rows = rowsOf(metric)
     // The third column: the cost beside any other metric, the tokens beside the cost.
     const sides = new Map(
@@ -165,11 +180,13 @@ export function BreakdownCard({
       ]),
     )
     const nameOf = (row: BreakdownRow) =>
-      grouping === 'agent'
-        ? usageAgentName(row.key as AgentId)
-        : grouping === 'project'
-          ? (row.name ?? t('breakdown.noProject'))
-          : (row.name ?? t('breakdown.unknownModel'))
+      grouping === 'bot'
+        ? row.name!
+        : grouping === 'agent'
+          ? usageAgentName(row.key as AgentId)
+          : grouping === 'project'
+            ? (row.name ?? t('breakdown.noProject'))
+            : (row.name ?? t('breakdown.unknownModel'))
     const folded = foldRows(rows)
     const hasRest = folded.rest !== null
     const toLine = (row: BreakdownRow, i: number, inRest: boolean): Line => ({
@@ -205,7 +222,7 @@ export function BreakdownCard({
       })
     }
     return { donutLines: top, allLines: full, canExpand: hasRest, all: rows.length }
-  }, [grouping, summary, agent, metric, scope, facts.parts, color, t])
+  }, [bots, grouping, summary, agent, metric, scope, facts.parts, color, t])
 
   const showAll = expanded && canExpand
   const visibleLines = useMemo(
@@ -219,7 +236,8 @@ export function BreakdownCard({
   )
   const noSplit = grouping === 'type' && counted
   const cache = fromCache(facts.parts)
-  const tokensTotal = facts.tokens
+  const tokensTotal = bots ? partsTotal(bots.parts) : facts.tokens
+  const cost = bots ? bots.parts.cost : facts.parts.cost
 
   const donutActive = hover?.donutKey ?? null
   // 表格内悬停由纯 CSS tbody:hover 控制暗淡，仅在鼠标悬停环形图时才向行传递高亮分片键。
@@ -265,14 +283,18 @@ export function BreakdownCard({
 
   const handleDrill = useCallback(
     (key: string, selected: boolean) => {
-      if (grouping === 'model') onDrillModel?.(selected ? null : key)
+      if (grouping === 'bot') {
+        const bot = bots?.bots.get(key)
+        if (bot) setOpened({ bot, page })
+      } else if (grouping === 'model') onDrillModel?.(selected ? null : key)
       else if (grouping === 'project') onDrillProject?.(selected ? null : key)
       else if (grouping === 'agent') onDrillAgent?.(selected ? 'all' : (key as AgentId))
     },
-    [grouping, onDrillModel, onDrillProject, onDrillAgent],
+    [bots, page, grouping, onDrillModel, onDrillProject, onDrillAgent],
   )
 
   const canDrill =
+    grouping === 'bot' ||
     (grouping === 'model' && Boolean(onDrillModel)) ||
     (grouping === 'project' && Boolean(onDrillProject)) ||
     (grouping === 'agent' && Boolean(onDrillAgent))
@@ -300,7 +322,30 @@ export function BreakdownCard({
           options={groupings.map((id) => ({ value: id, label: t(`breakdown.groups.${id}`) }))}
         />
       </header>
-      {noSplit ? (
+      {opened && (
+        <RequestDetails
+          page={opened.page}
+          agent={agent}
+          bot={opened.bot}
+          close={() => setOpened(null)}
+        />
+      )}
+      {grouping === 'bot' && !report ? (
+        <div className="grid gap-3 p-4" aria-busy="true">
+          <Skeleton className="size-20 rounded-full" />
+          <Skeleton className="h-5" />
+          <Skeleton className="h-5" />
+        </div>
+      ) : grouping === 'bot' && report === 'error' ? (
+        <div role="status" className="k-u-bd__none flex-col gap-2">
+          <span>{t('detail.failed')}</span>
+          <Button variant="outline" size="sm" onClick={retry}>
+            {t('detail.retry')}
+          </Button>
+        </div>
+      ) : bots && !all ? (
+        <p className="k-u-bd__none">{t('bot.empty')}</p>
+      ) : noSplit ? (
         <p className="k-u-bd__none">{t(`cache.noSplit.${kind as 'requests' | 'turns'}`)}</p>
       ) : total <= 0 ? (
         <p className="k-u-bd__none">
@@ -344,11 +389,11 @@ export function BreakdownCard({
                     values={{ tokens: formatCount(tokensTotal) }}
                     components={{ b: <b /> }}
                   />
-                ) : facts.parts.cost !== null ? (
+                ) : cost !== null ? (
                   <Trans
                     ns="usage"
                     i18nKey="breakdown.atPrices"
-                    values={{ cost: usd(facts.parts.cost) }}
+                    values={{ cost: usd(cost) }}
                     components={{ b: <b /> }}
                   />
                 ) : (
@@ -507,11 +552,14 @@ const BreakdownTableRow = memo(function BreakdownTableRow({
             type="button"
             className="k-u-bd__row-btn"
             title={line.title}
-            aria-pressed={selected}
+            aria-pressed={grouping === 'bot' ? undefined : selected}
+            aria-haspopup={grouping === 'bot' ? 'dialog' : undefined}
             aria-label={
-              selected
-                ? t('breakdown.drillClearAction', { name: line.label })
-                : t('breakdown.drillAction', { name: line.label })
+              grouping === 'bot'
+                ? t('bot.open', { name: line.label })
+                : selected
+                  ? t('breakdown.drillClearAction', { name: line.label })
+                  : t('breakdown.drillAction', { name: line.label })
             }
             onClick={(event) => {
               event.stopPropagation()
@@ -531,7 +579,7 @@ const BreakdownTableRow = memo(function BreakdownTableRow({
                 </>
               ) : (
                 <>
-                  <span>{t('breakdown.drillDown')}</span>
+                  <span>{t(grouping === 'bot' ? 'bot.details' : 'breakdown.drillDown')}</span>
                   <Icon icon={ArrowUpRight01Icon} size={11} />
                 </>
               )}

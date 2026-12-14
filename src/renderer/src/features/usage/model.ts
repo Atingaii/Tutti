@@ -57,7 +57,7 @@ export const BREAKDOWN_ROWS = 5
 const HOUR_MS = 3_600_000
 const QUARTER_MS = 900_000
 
-const ZERO: TokenParts = {
+export const ZERO: TokenParts = {
   input: 0,
   output: 0,
   reasoning: 0,
@@ -258,7 +258,7 @@ export function dayTotals(
   return days
 }
 
-function addInto(sum: TokenParts, add: TokenParts): void {
+export function addInto(sum: TokenParts, add: TokenParts): void {
   sum.input += add.input
   sum.output += add.output
   sum.reasoning += add.reasoning

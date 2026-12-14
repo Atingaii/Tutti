@@ -275,12 +275,14 @@
       "model": "模型",
       "project": "项目",
       "agent": "智能体",
-      "type": "类型"
+      "type": "类型",
+      "bot": "Bot"
     },
     "others": {
       "model_other": "其他 {{count}} 个模型",
       "project_other": "其他 {{count}} 个项目",
-      "agent_other": "其他 {{count}} 个智能体"
+      "agent_other": "其他 {{count}} 个智能体",
+      "bot_other": "其他 {{count}} 个 Bot"
     },
     "unknownModel": "未知模型",
     "noProject": "无项目",
@@ -289,7 +291,8 @@
     "across": {
       "model_other": "{{count}} 个模型",
       "project_other": "{{count}} 个项目",
-      "agent_other": "{{count}} 个智能体"
+      "agent_other": "{{count}} 个智能体",
+      "bot_other": "{{count}} 个 Bot"
     },
     "fromCache": "<b>{{share}}</b> 来自缓存",
     "tokens": "<b>{{tokens}}</b> token",
@@ -473,5 +476,17 @@
     "logs": "{{agents}} 按自己的日志统计",
     "kettu": "{{agents}} 按 Tutti 的记录统计",
     "zone": "时间按 {{zone}}"
+  },
+  "bot": {
+    "main": "主对话",
+    "work": "派发任务",
+    "title": "{{name}} · 用量",
+    "hint": "仅统计可关联的主对话和派发任务",
+    "empty": "当前筛选下没有可关联的 Bot 用量",
+    "open": "查看 {{name}} 的会话用量",
+    "details": "明细",
+    "estimate": "估算费用",
+    "hit": "缓存命中率",
+    "unpriced": "估算费用不含缺少价格的模型。"
   }
 }

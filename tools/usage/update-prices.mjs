@@ -6,7 +6,7 @@ import { dirname, resolve } from 'node:path'
 
 export const SOURCE =
   'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json'
-export const TARGET = resolve(import.meta.dirname, '../../src/agent-host/usage/prices.json')
+export const TARGET = resolve(import.meta.dirname, '../../src/shared/usage-prices.json')
 
 const EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'none'])
 

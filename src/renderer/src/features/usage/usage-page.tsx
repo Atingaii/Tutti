@@ -1229,7 +1229,7 @@ function Body({
       />
       <BreakdownCard
         className="k-u-span-4"
-        summary={summary}
+        page={page}
         facts={facts}
         agent={agent}
         metric={metric}

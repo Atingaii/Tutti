@@ -93,7 +93,7 @@ export interface UsagePage {
 export const CLOCK_DAYS = 30
 
 /** 分解卡片的分组维度。 */
-export type UsageBreakdownGrouping = 'model' | 'project' | 'agent' | 'type'
+export type UsageBreakdownGrouping = 'model' | 'project' | 'agent' | 'type' | 'bot'
 
 /** 趋势图图例中被用户手动隐藏的 Agent 集合（按绘制序列标识对齐）。 */
 export interface UsageTrendLegendState {
@@ -373,6 +373,11 @@ interface PageParts {
   hours: Map<string | null, UsageSummary>
   /** Yesterday up to the same time, by host, when today is set against it. */
   sameTime: Map<string | null, UsageSummary>
+}
+
+/** Limit session lookups to models actually used on this host, even on the combined page. */
+export function usageModelsOn(page: UsagePage, hostId: string | null) {
+  return parts?.page === page ? (parts.summaries.get(hostId)?.models ?? []) : page.summary.models
 }
 
 let pageOpen = false

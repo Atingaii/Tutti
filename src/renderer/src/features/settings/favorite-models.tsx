@@ -156,7 +156,16 @@ export function FavoriteModelsGroup({ status }: { status: AgentStatus }) {
     }
 
     return items
-  }, [lists, providerConfig.bindings, providers, status.account, status.harnessId, status.id, t])
+  }, [
+    lists,
+    providerConfig.bindings,
+    providers,
+    status.account,
+    status.customAcpProvider,
+    status.harnessId,
+    status.id,
+    t,
+  ])
 
   if (!settable || allItems.length === 0) return null
 

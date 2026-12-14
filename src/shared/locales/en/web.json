@@ -241,7 +241,19 @@
       "install": "Install",
       "all": "All",
       "marketHint": "Connect a computer and open Marketplace in the workspace sidebar to review and install items.",
-      "manage": "Manage"
+      "manage": "Manage",
+      "marketTitle": "Marketplace",
+      "you": "You",
+      "clear": "Clear search",
+      "more": "Show more",
+      "accept": "Confirm",
+      "copy": "Copy",
+      "copied": "Copied",
+      "copyFailed": "Could not copy. Select the code to copy it manually.",
+      "recommended": "Recommended",
+      "repoOpen": "View repository",
+      "noPublic": "No public items yet",
+      "connectedHint": "Open the workspace on a connected computer to install items."
     }
   },
   "pair": {

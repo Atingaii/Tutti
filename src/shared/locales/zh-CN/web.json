@@ -233,7 +233,7 @@
       "cancel": "取消",
       "submitOk": "已提交，审核通过后将公开展示。",
       "reviewHint": "仅提交你有权发布的公开 GitHub 仓库。",
-      "official": "上游官方出品",
+      "official": "官方出品",
       "retry": "重试",
       "discover": "发现",
       "view": "查看详情",
@@ -241,7 +241,19 @@
       "install": "安装",
       "all": "全部",
       "marketHint": "连接电脑后，可从工作台侧栏的「市场」查看详情并安装。",
-      "manage": "管理"
+      "manage": "管理",
+      "marketTitle": "市场",
+      "you": "你",
+      "clear": "清空搜索",
+      "more": "显示更多",
+      "accept": "确认",
+      "copy": "复制",
+      "copied": "已复制",
+      "copyFailed": "复制失败，请选中邀请码手动复制。",
+      "recommended": "推荐",
+      "repoOpen": "打开仓库",
+      "noPublic": "还没有公开内容",
+      "connectedHint": "进入已连接电脑的工作台后，即可在市场安装。"
     }
   },
   "pair": {

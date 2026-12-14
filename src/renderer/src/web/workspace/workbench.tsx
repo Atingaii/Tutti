@@ -435,7 +435,7 @@ export function WorkspaceWorkbench({
       </header>
       {!window.tutti?.workspaceRequest && <ReleasedDevices snapshot={snapshot} />}
       <div className="flex flex-wrap gap-2">
-        {!window.tutti?.workspaceRequest && (
+        {snapshot.admin && !window.tutti?.workspaceRequest && (
           <a className={buttonVariants({ variant: 'outline' })} href="/market">
             {t('workspace.console.market')}
           </a>

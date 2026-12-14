@@ -197,7 +197,7 @@ export default function MarketplacePage({
           }}
         >
           <div aria-hidden className="k-mkt-drag app-region-drag" />
-          {item ? (
+          {item && (marketplaceBrowsing || !item.startsWith('community:')) ? (
             <Suspense fallback={null}>
               <ListingPage
                 key={`${scope.hostId}|${item}`}

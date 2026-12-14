@@ -427,7 +427,7 @@ Revoking access leaves the identity reserved. Unbinding retires its keys permane
 Use a separate Linux user with a fresh data directory to transfer a computer to a
 different person. Never give another account a copy of an existing user's agent data.
 
-At `/market`, authenticated members can submit public GitHub repositories. An
+At `/market`, only administrators can browse listings or submit public GitHub repositories. An
 administrator reviews each version before publishing. The separate upstream
 catalog uses only public, official metadata fetched without user credentials.
 The connected workspace uses the selected computer's installation and consent flows.

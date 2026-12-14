@@ -2274,7 +2274,7 @@ export function openMarketplace(options?: {
   restoreScroll?: boolean
 }): void {
   // Installed items have their own settings pages even when the catalog is hidden.
-  if (!marketplaceBrowsing && !options?.item) return
+  if (!marketplaceBrowsing && (!options?.item || options.item.startsWith('community:'))) return
   const hasExplicitTarget =
     options !== undefined &&
     (options.item !== undefined ||
@@ -2350,6 +2350,7 @@ export function openMarketplace(options?: {
 
 /** Shows another tab of the Marketplace's directory in place, as the same step of the history. */
 export function setMarketplaceTab(tab: MarketplaceTab, subtab?: MarketplaceInstalledTab): void {
+  if (!marketplaceBrowsing) return
   useViewStore.setState((s) => {
     if (s.main.kind !== 'marketplace' || s.main.item) return s
     const next = marketplaceView(

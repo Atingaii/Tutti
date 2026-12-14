@@ -1090,7 +1090,10 @@ export function createAccountService({
       const { request, body } = context
       const { account, sessionId } = browser(request)
       if (header(request, 'x-tutti-session') !== sessionId) fail(401, 'unauthorized')
-      if (body.action === 'official') return officialCatalog()
+      if (body.action === 'official') {
+        if (members.role(account.id) !== 'admin') fail(403, 'forbidden')
+        return officialCatalog()
+      }
       if (body.action === 'reset') {
         if (members.role(account.id) !== 'admin') fail(403, 'forbidden')
         const target = typeof body.id === 'string' && accounts.byId.get(body.id)

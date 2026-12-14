@@ -171,6 +171,18 @@ export function management({ db, now, fail, bootstrapAdmin, transaction, reports
   }
   function manage(actor, body) {
     const { action, id } = body
+    if (action === 'unbindOwn') {
+      if (body.confirm !== id || typeof id !== 'string') fail(400, 'confirmation_required')
+      device(actor, id, true)
+      return {}
+    }
+    if (action === 'revoked')
+      return {
+        devices: stmt(
+          'SELECT id,name FROM machines WHERE account_id=? AND refresh_hash IS NULL',
+        ).all(actor),
+      }
+    if (role(actor) !== 'admin') fail(403, 'forbidden')
     if (action === 'catalog') {
       const rows =
         stmt(`SELECT id,owner,name,kind,description,url,version,state,featured FROM workspace_listings
@@ -223,18 +235,6 @@ export function management({ db, now, fail, bootstrapAdmin, transaction, reports
       audit(actor, 'submit', key)
       return { id: key }
     }
-    if (action === 'unbindOwn') {
-      if (body.confirm !== id || typeof id !== 'string') fail(400, 'confirmation_required')
-      device(actor, id, true)
-      return {}
-    }
-    if (action === 'revoked')
-      return {
-        devices: stmt(
-          'SELECT id,name FROM machines WHERE account_id=? AND refresh_hash IS NULL',
-        ).all(actor),
-      }
-    if (role(actor) !== 'admin') fail(403, 'forbidden')
     if (action === 'overview') return overview()
     if (action === 'policy') {
       const { registration, maintenance, announcement } = body

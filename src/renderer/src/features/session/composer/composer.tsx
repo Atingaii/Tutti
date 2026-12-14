@@ -2171,7 +2171,7 @@ export function Composer({
               </p>
             )}
             <span className="tutti-tray__group tutti-tray__group--end">
-              <SpeedButton speed={session.speed} running={activeRunning} />
+              <SpeedButton speed={session.speed} />
               <CacheButton
                 cache={timed}
                 lastRequest={session.lastRequest}

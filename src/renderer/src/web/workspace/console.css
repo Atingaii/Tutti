@@ -1,0 +1,103 @@
+/* The standalone routes load before the connected host's UI styles. */
+.workspace-console {
+  font-family: var(--font-sans);
+}
+.workspace-console .mx {
+  --ink: var(--shell-ink);
+  --text: var(--shell-text);
+  --muted: var(--shell-muted);
+  --faint: var(--shell-faint);
+  --card: var(--shell-card);
+  --card-shadow: var(--shell-card-shadow);
+  --card-shadow-hover: var(--shell-card-shadow-hover);
+  --focus: var(--focus-ring-color);
+  --chip: var(--shell-chip);
+  --font: var(--font-sans);
+}
+.console-nav,
+.console-link {
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  border-radius: var(--radius-tile);
+}
+.console-nav {
+  display: flex;
+  padding: var(--space-2) var(--space-3);
+  color: var(--shell-text);
+}
+.console-nav:hover {
+  background: var(--bg-hover);
+}
+.console-link:hover {
+  color: var(--text-primary);
+}
+.console-nav[aria-current='page'] {
+  background: var(--bg-selected);
+  color: var(--shell-ink);
+  font-weight: var(--weight-medium);
+}
+.console-avatar {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: var(--control-height-lg);
+  aspect-ratio: 1;
+  background: var(--bg-subtle);
+  color: var(--shell-text);
+  border-radius: var(--radius-pill);
+  font-weight: var(--weight-medium);
+}
+.console-list {
+  box-shadow: var(--shell-card-shadow);
+  border-radius: var(--radius-xl);
+  background: var(--bg-surface);
+}
+.console-list > * + * {
+  border-top: 1px solid var(--border-subtle);
+}
+.console-list > :first-child {
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
+}
+.console-list > :last-child {
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
+}
+.console-list summary {
+  list-style: none;
+}
+.console-list summary::-webkit-details-marker {
+  display: none;
+}
+.workspace-console :is(button, a, summary, select):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.workspace-console button:not(:disabled),
+.workspace-console summary {
+  cursor: pointer;
+}
+.workspace-console button:disabled {
+  cursor: default;
+}
+
+@media (width < 48rem) {
+  .workspace-console nav .console-nav {
+    padding-inline: var(--space-1);
+    justify-content: center;
+    white-space: normal;
+    gap: var(--space-1);
+  }
+  .workspace-console nav .console-nav svg {
+    flex: none;
+  }
+  .workspace-console .mx-chips {
+    gap: var(--space-1);
+  }
+  .workspace-console .mx-chip {
+    padding-inline: var(--space-2);
+  }
+}

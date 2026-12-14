@@ -1495,7 +1495,7 @@ test('workspace administration is server-authorized, scoped and revokes disabled
   assert.equal((await app.call(API, { cookie: member.cookie })).status, 401)
 })
 
-test('market submissions are private until reviewed and cannot claim official origin', async (t) => {
+test('only administrators can use the market and submissions cannot claim official origin', async (t) => {
   const app = await start(t, { bootstrapAdmin: 'owner@example.test' })
   const owner = await app.register('owner@example.test'),
     user = await app.register('member@example.test')
@@ -1514,18 +1514,30 @@ test('market submissions are private until reviewed and cannot claim official or
     version: '1.0.0',
     official: true,
   }
-  assert.equal((await run(user, { ...post, url: 'javascript:void(0)' })).status, 400)
-  const entry = await run(user, post)
+  for (const body of [post, { action: 'catalog' }, { action: 'official' }]) {
+    assert.equal((await run(user, body)).status, 403)
+  }
+  assert.equal((await run(owner, { ...post, url: 'javascript:void(0)' })).status, 400)
+  const entry = await run(owner, post)
   assert.equal(entry.status, 200)
   const id = entry.body.id
   assert.equal((await run(user, { action: 'review', id, state: 'published' })).status, 403)
-  assert.equal((await run(owner, { action: 'catalog' })).body.items.length, 0)
+  assert.equal(
+    (await run(owner, { action: 'role', id: user.account.id, role: 'admin' })).status,
+    200,
+  )
+  assert.equal((await run(user, { action: 'catalog' })).body.items.length, 0)
   assert.equal((await run(owner, { action: 'review', id, state: 'published' })).status, 200)
-  const catalog = (await run(user, { action: 'catalog' })).body
+  const catalog = (await run(owner, { action: 'catalog' })).body
   assert.equal(catalog.items.length, 1)
   assert.equal(catalog.items[0].official, false)
   assert.equal((await run(owner, { action: 'review', id, state: 'hidden' })).status, 200)
-  assert.equal((await run(owner, { action: 'catalog' })).body.items.length, 0)
+  assert.equal((await run(user, { action: 'catalog' })).body.items.length, 0)
+  assert.equal(
+    (await run(owner, { action: 'role', id: user.account.id, role: 'user' })).status,
+    200,
+  )
+  assert.equal((await run(user, { action: 'catalog' })).status, 403)
 })
 
 test('a released computer cannot carry its prior keys over to another account', async (t) => {

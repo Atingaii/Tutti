@@ -1,8 +1,9 @@
 // The single Marketplace card (D2): tile, name with one trust signal (verified badge OR community
 // installs, never both), publisher · kind, description, and one action (Install or ✓ Installed).
 
+import { CatalogCard } from './catalog-card'
 import { productName } from '@renderer/lib/product'
-import { useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { CheckmarkBadge01Icon, Tick02Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import {
@@ -74,64 +75,11 @@ export function CardInstalled() {
   )
 }
 
-/** Shared 3-column card shell. */
 export function MarketCardFrame({
-  tile,
-  name,
   verified,
-  publisher,
-  kindLabel,
-  communityInstalls,
-  description,
-  action,
-  onOpen,
-}: {
-  tile: ReactNode
-  name: string
-  verified: boolean
-  publisher: string | null
-  /** Omitted inside a kind-filtered list per design. */
-  kindLabel: string | null
-  /** Only passed for unverified community items (D2: never alongside verified badge). */
-  communityInstalls?: string | null
-  description: string | null
-  action: ReactNode
-  onOpen: () => void
-}) {
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.target !== event.currentTarget) return
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault()
-      onOpen()
-    }
-  }
-
-  return (
-    <article className="mx-card" tabIndex={0} role="link" onClick={onOpen} onKeyDown={onKeyDown}>
-      <div className="mx-card__top">
-        {tile}
-        <div className="mx-id">
-          <span className="mx-id__name">
-            <span title={name}>{name}</span>
-            {verified && <VerifiedBadge />}
-          </span>
-          <span className="mx-id__by">
-            {publisher && <span title={publisher}>{publisher}</span>}
-            {kindLabel && <span>{kindLabel}</span>}
-            {!verified && communityInstalls && <span>{communityInstalls}</span>}
-          </span>
-        </div>
-        <div
-          className="mx-card__act"
-          onClick={(event) => event.stopPropagation()}
-          onKeyDown={(event) => event.stopPropagation()}
-        >
-          {action}
-        </div>
-      </div>
-      {description && <p className="mx-card__desc">{description}</p>}
-    </article>
-  )
+  ...props
+}: Omit<ComponentProps<typeof CatalogCard>, 'verified'> & { verified: boolean }) {
+  return <CatalogCard {...props} verified={verified && <VerifiedBadge />} />
 }
 
 export function MarketCardSkeleton({ variant = 'compact' }: { variant?: ThemeCardVariant }) {

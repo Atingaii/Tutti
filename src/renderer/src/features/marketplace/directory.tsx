@@ -75,7 +75,6 @@ import { QuietNote, SkeletonSection } from './rows'
 import { addWorkflowFromFile, retryWorkflows, useWorkflows } from './workflow-actions'
 import { AddWorkflowDialog } from './workflows'
 
-import { openMarketplace as openListing } from '@renderer/stores/view'
 import { workspaceMarket } from '@renderer/lib/product'
 const WorkspaceDirectory = lazy(() => import('@renderer/web/workspace/market'))
 const loadInstalledView = () => import('./installed')
@@ -165,9 +164,26 @@ function useDiscoverSources(): DiscoverSources {
 
   return useMemo(
     () => ({
-      catalog,
+      catalog:
+        workspaceMarket && catalog
+          ? {
+              ...catalog,
+              sections: catalog.sections.map((section) => ({
+                ...section,
+                items: section.items.filter((item) => item.official),
+              })),
+            }
+          : catalog,
       catalogPending,
-      skills,
+      skills:
+        workspaceMarket && skills
+          ? {
+              ...skills,
+              catalog: skills.catalog.filter(
+                (skill) => skill.official || skill.trust === 'official',
+              ),
+            }
+          : skills,
       skillsPending,
       workflows,
       workflowsPending,
@@ -329,7 +345,9 @@ export function Directory({
     setExpanded(id ? { scopeKey: expandScopeKey, id } : null)
 
   const registry =
-    space === 'discover' && filter.length >= SEARCH_MIN ? filter.slice(0, SEARCH_MAX) : null
+    !workspaceMarket && space === 'discover' && filter.length >= SEARCH_MIN
+      ? filter.slice(0, SEARCH_MAX)
+      : null
 
   useEffect(() => {
     const store = useMarketplaceStore.getState()
@@ -351,8 +369,7 @@ export function Directory({
   useEffect(() => {
     const store = useMarketplaceStore.getState()
     if (!filter) store.clearCommunitySearch()
-    if (!workspaceMarket && communityKey !== null)
-      store.ensureCommunity(communityScopeFor(tab, filter))
+    if (communityKey !== null) store.ensureCommunity(communityScopeFor(tab, filter))
     // communityKey tracks tab and filter together.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [communityKey, useMarketplaceStore])
@@ -487,18 +504,9 @@ export function Directory({
         />
 
         <div ref={stageRef} className="mx-space-panel">
-          {workspaceMarket && space !== 'installed' ? (
+          {workspaceMarket && space === 'you' ? (
             <Suspense fallback={<SkeletonSection />}>
-              <WorkspaceDirectory
-                open={(id) => openListing({ item: 'community:' + id, tab })}
-                key={space}
-                mine={space === 'you'}
-                query={filter}
-                install={(kind, url) => {
-                  setRepo(url)
-                  setDialog(kind)
-                }}
-              />
+              <WorkspaceDirectory mine query={filter} />
             </Suspense>
           ) : space === 'you' ? (
             <div key="you">
@@ -521,6 +529,10 @@ export function Directory({
           ) : (
             <DiscoverBody
               kind={discoverKind}
+              onInstallRepo={(kind, url) => {
+                setRepo(url)
+                setDialog(kind)
+              }}
               query={filter}
               registry={registry}
               expandedSectionId={expandedSectionId}
@@ -626,6 +638,7 @@ export function Directory({
 }
 
 function DiscoverBody({
+  onInstallRepo,
   kind,
   query,
   registry,
@@ -633,6 +646,7 @@ function DiscoverBody({
   onExpandSection,
   manualAddItems,
 }: {
+  onInstallRepo: (kind: 'skill' | 'plugin', url: string) => void
   kind: DiscoverKind
   query: string
   registry: string | null
@@ -693,6 +707,12 @@ function DiscoverBody({
           )
         })}
       </div>
+
+      {workspaceMarket && !expandedSection && (
+        <Suspense fallback={null}>
+          <WorkspaceDirectory mine={false} kind={kind} query={query} install={onInstallRepo} />
+        </Suspense>
+      )}
 
       <DiscoverNotes kind={kind} registry={registry} query={query} src={src} />
 

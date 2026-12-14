@@ -1,10 +1,23 @@
 import { useState, useEffect, type ReactNode } from 'react'
-import { Button, buttonVariants } from '@renderer/components/ui/button'
+import { Button } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'
 import { Skeleton } from '@renderer/components/ui/skeleton'
-import { productIcon } from '@renderer/lib/product'
+import { AlertDialog } from '@base-ui/react/alert-dialog'
+import {
+  ArrowDown01Icon,
+  ComputerIcon,
+  RefreshIcon,
+  Shield01Icon,
+  Copy01Icon,
+  CheckmarkCircle02Icon,
+  SearchRemoveIcon,
+  LinkSquare01Icon,
+  InformationCircleIcon,
+} from '@hugeicons/core-free-icons'
+import { Switch } from '@renderer/components/ui/switch'
+import { ConsolePage, Glyph, SearchBox } from './console-controls'
 import { WorkspaceError, type WorkspaceSnapshot } from './api'
-import { WORKSPACE_CHANNEL } from './access'
+
 import { copy as c, manage, language, type Listing, kinds } from './management'
 
 interface Member {
@@ -48,9 +61,17 @@ const tabs = ['users', 'devices', 'review', 'policy', 'version', 'audit'] as con
 const formatter = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' })
 const date = (time: number | null) => (time ? formatter.format(time) : c.unknown)
 const label = (value: string) => (Object.hasOwn(c, value) ? c[value as keyof typeof c] : value)
-const row =
-  'flex flex-wrap items-center justify-between gap-3 border-b border-border py-4 last:border-b-0'
-const muted = 'text-sm text-muted-foreground'
+const row = 'flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-4'
+const filters = {
+  users: ['all', 'admins', 'disabled'],
+  devices: ['all', 'connected', 'offline', 'revoked'],
+  review: ['all', 'pending', 'published', 'hidden', 'rejected'],
+} as const
+type Filter = (typeof filters)[keyof typeof filters][number]
+const roleOf = (u: Member) => (u.disabled ? 'disabled' : u.role === 'admin' ? 'admins' : 'user')
+const stateOf = (m: Device) => (m.revoked ? 'revoked' : m.online ? 'connected' : 'offline')
+
+const muted = 'text-small text-secondary leading-relaxed'
 const button =
   'rounded-lg border border-border bg-background px-3 py-2 text-sm hover:bg-muted disabled:opacity-50'
 export function Admin({ snapshot }: { snapshot: WorkspaceSnapshot }) {
@@ -62,11 +83,15 @@ export function Admin({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   const [invite, setInvite] = useState('')
   const [revision, refresh] = useState(0)
   const sid = snapshot.sessionId
-  useEffect(() => {
-    const channel = new BroadcastChannel(WORKSPACE_CHANNEL)
-    channel.onmessage = () => location.reload()
-    return () => channel.close()
-  }, [])
+  const [filter, setFilter] = useState<Filter>('all')
+  const [confirmation, confirm] = useState<{
+    body: Record<string, unknown>
+    description: string
+  } | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [shown, setShown] = useState(30)
+  const [expanded, setExpanded] = useState<string | null>(null)
   useEffect(() => {
     let current = true
     void manage<Overview>(sid, { action: 'overview' })
@@ -78,7 +103,10 @@ export function Admin({ snapshot }: { snapshot: WorkspaceSnapshot }) {
         if (error instanceof WorkspaceError && [401, 403].includes(error.status)) {
           setData(null)
           location.replace('/?manage')
-        } else setMessage(c.error)
+        } else {
+          setFailed(true)
+          setMessage(c.error)
+        }
       })
       .finally(() => {
         if (current) setBusy(false)
@@ -87,8 +115,15 @@ export function Admin({ snapshot }: { snapshot: WorkspaceSnapshot }) {
       current = false
     }
   }, [sid, revision])
-  async function update(body: object, description?: string) {
-    if (busy || (description && !window.confirm(c.confirm + '\n' + description))) return
+  async function update(body: Record<string, unknown>, description?: string) {
+    if (busy) return
+    if (description) {
+      confirm({ body, description })
+      return
+    }
+    confirm(null)
+    setFailed(false)
+    setCopied(false)
     setBusy(true)
     setMessage('')
     setInvite('')
@@ -102,6 +137,7 @@ export function Admin({ snapshot }: { snapshot: WorkspaceSnapshot }) {
         setData(null)
         location.replace('/?manage')
       }
+      setFailed(true)
       setMessage(c.error)
       setBusy(false)
     }
@@ -110,7 +146,7 @@ export function Admin({ snapshot }: { snapshot: WorkspaceSnapshot }) {
     words.join(' ').toLowerCase().includes(query.trim().toLowerCase())
   const names = new Map(data?.users.map((u) => [u.id, u.email]))
   const name = (id: string) => names.get(id) ?? id
-  function action(title: string, body: object, target: string) {
+  function action(title: string, body: Record<string, unknown>, target: string) {
     return (
       <Button
         variant="outline"
@@ -122,45 +158,112 @@ export function Admin({ snapshot }: { snapshot: WorkspaceSnapshot }) {
       </Button>
     )
   }
-  function list(children: ReactNode[]) {
-    return children.length ? (
-      children
-    ) : (
-      <div className="py-14 text-center text-muted-foreground">{c.empty}</div>
+  function list<T>(items: T[], content: (item: T, i: number) => ReactNode) {
+    if (!items.length)
+      return (
+        <div className="grid justify-items-center gap-3 py-16 text-secondary">
+          <Glyph icon={SearchRemoveIcon} size={25} />
+          {c.empty}
+        </div>
+      )
+    return (
+      <div className="console-list">
+        {items.slice(0, shown).map(content)}
+        {shown < items.length && (
+          <div className="flex justify-center py-3">
+            <Button variant="ghost" size="sm" onClick={() => setShown(shown + 30)}>
+              {c.more} · {items.length - shown}
+            </Button>
+          </div>
+        )}
+      </div>
     )
   }
   function render(d: Overview) {
     switch (page) {
       case 'users':
         return list(
-          d.users
-            .filter((u) => matches(u.email, u.username))
-            .map((u) => (
-              <article key={u.id} className={row}>
-                <div className="min-w-0 flex-1 basis-72 wrap-anywhere">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <strong>{u.email}</strong>
-                    <span className="rounded-md bg-muted px-2 py-1 text-xs">
-                      {u.disabled ? c.disabled : u.role === 'admin' ? c.role : c.user}
+          d.users.filter(
+            (u) =>
+              (filter === 'all' || roleOf(u) === filter) &&
+              matches(u.email, u.username, ...(ownerDevices.get(u.id) ?? [])),
+          ),
+          (u) => (
+            <article key={u.id}>
+              <button
+                type="button"
+                className="flex w-full items-center gap-3 rounded-[inherit] px-4 py-4 text-left hover:bg-hover sm:gap-4 sm:px-5"
+                aria-expanded={expanded === u.id}
+                title={u.email}
+                aria-label={c.manage + ' · ' + u.email}
+                onClick={() => setExpanded(expanded === u.id ? null : u.id)}
+              >
+                <span
+                  className={
+                    'console-avatar ' +
+                    (u.disabled ? 'opacity-50' : u.role === 'admin' ? 'bg-info-tint text-info' : '')
+                  }
+                >
+                  {u.role === 'admin' ? (
+                    <Glyph icon={Shield01Icon} />
+                  ) : (
+                    (u.username || u.email).slice(0, 1).toUpperCase()
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2">
+                    <span className="truncate font-medium">{u.username || u.email}</span>
+                    {u.id === snapshot.account.id && (
+                      <span className="shrink-0 text-small text-secondary">{c.you}</span>
+                    )}
+                  </span>
+                  <span className="mt-1 block truncate text-small text-secondary">
+                    {u.username ? u.email : u.verified ? c.verified : c.unverified}
+                  </span>
+                </span>
+                <span
+                  className="hidden w-24 items-center gap-2 text-secondary tabular-nums sm:flex"
+                  title={c.deviceLimit}
+                >
+                  <Glyph icon={ComputerIcon} size={15} />
+                  {u.devices} / {u.deviceLimit ?? d.policy.limit}
+                </span>
+                <span className="hidden w-40 text-small text-secondary xl:block" title={c.last}>
+                  {date(u.lastLogin)}
+                </span>
+                <span
+                  className={
+                    'rounded-md px-2 py-1 text-small ' +
+                    (u.disabled
+                      ? 'bg-danger-tint text-danger'
+                      : u.role === 'admin'
+                        ? 'bg-info-tint text-info'
+                        : 'bg-subtle text-secondary')
+                  }
+                >
+                  {u.disabled ? c.disabled : u.role === 'admin' ? c.role : c.user}
+                </span>
+                <span
+                  className={expanded === u.id ? 'rotate-180 text-secondary' : 'text-secondary'}
+                >
+                  <Glyph icon={ArrowDown01Icon} size={15} />
+                </span>
+              </button>
+              {expanded === u.id && (
+                <div className="space-y-4 px-4 pb-5 sm:px-5 sm:pl-18">
+                  <div className="flex flex-wrap gap-x-6 gap-y-1 text-small text-secondary">
+                    <span>{u.verified ? c.verified : c.unverified}</span>
+                    <span>
+                      {c.created} · {date(u.created)}
+                    </span>
+                    <span>
+                      {c.last} · {date(u.lastLogin)}
+                    </span>
+                    <span>
+                      {c.devices} · {u.devices} / {u.deviceLimit ?? d.policy.limit}
                     </span>
                   </div>
-                  <p className={muted}>
-                    {u.username && u.username + ' · '}
-                    {u.verified ? c.verified : c.unverified} · {c.devices} {u.devices}/
-                    {u.deviceLimit ?? d.policy.limit}
-                  </p>
-                  <p className={muted}>
-                    {c.last} {date(u.lastLogin)} · {c.created} {date(u.created)}
-                  </p>
-                </div>
-                <details className="max-w-full">
-                  <summary
-                    aria-label={c.manage + ' · ' + u.email}
-                    className="cursor-pointer rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted"
-                  >
-                    {c.manage}
-                  </summary>
-                  <div className="mt-2 flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {u.id !== snapshot.account.id && (
                       <>
                         {!u.disabled &&
@@ -184,6 +287,7 @@ export function Admin({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                       !u.disabled &&
                       action(c.reset, { action: 'reset', id: u.id, language }, u.email)}
                     <form
+                      key={u.deviceLimit ?? 'default'}
                       className="flex items-center gap-2"
                       onSubmit={(event) => {
                         event.preventDefault()
@@ -209,50 +313,80 @@ export function Admin({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                       </Button>
                     </form>
                   </div>
-                </details>
-              </article>
-            )),
+                </div>
+              )}
+            </article>
+          ),
         )
       case 'devices':
         return list(
-          d.devices
-            .filter((m) => matches(m.name, name(m.owner)))
-            .map((m) => (
-              <article key={m.id} className={row}>
-                <div className="min-w-0 wrap-anywhere">
-                  <strong>{m.name}</strong> ·{' '}
-                  {m.revoked ? c.revoked : m.online ? c.connected : c.offline}
-                  <p className={muted}>
-                    {name(m.owner)} · {m.id.slice(0, 8)} · {c.seen} {date(m.seen)}
-                  </p>
-                  {m.revision && (
-                    <p className={muted}>
-                      r{m.revision} {m.waiting}
-                    </p>
-                  )}
+          d.devices.filter(
+            (m) =>
+              (filter === 'all' || filter === stateOf(m)) && matches(m.name, name(m.owner), m.id),
+          ),
+          (m) => (
+            <article key={m.id} className={row}>
+              <span className="console-avatar">
+                <Glyph icon={ComputerIcon} />
+              </span>
+              <div className="min-w-0 flex-1 basis-52 wrap-anywhere">
+                <div className="mb-1 flex flex-wrap items-center gap-2">
+                  <strong className="font-medium">{m.name}</strong>
+                  <span className="flex items-center gap-1.5 text-small text-secondary">
+                    <span
+                      className={
+                        'size-1.5 rounded-full ' +
+                        (m.online && !m.revoked ? 'bg-success' : 'bg-(--text-disabled)')
+                      }
+                    />
+                    {c[stateOf(m)]}
+                  </span>
                 </div>
-                {action(
-                  m.revoked ? c.unbind : c.revoke,
-                  { action: m.revoked ? 'unbind' : 'revoke', id: m.id, confirm: m.id },
-                  m.name + ' · ' + name(m.owner),
-                )}
-              </article>
-            )),
+                <p className={muted}>
+                  {name(m.owner)} · {m.id.slice(0, 8)}
+                </p>
+                <p className={muted}>
+                  {c.seen} · {date(m.seen)}{' '}
+                  {m.revision && (
+                    <>
+                      {' '}
+                      · r{m.revision} {m.waiting}
+                    </>
+                  )}
+                </p>
+              </div>
+              {action(
+                m.revoked ? c.unbind : c.revoke,
+                { action: m.revoked ? 'unbind' : 'revoke', id: m.id, confirm: m.id },
+                m.name + ' · ' + name(m.owner),
+              )}
+            </article>
+          ),
         )
       case 'review':
         return list(
-          d.listings.map((l) => (
+          d.listings.filter(
+            (l) =>
+              (filter === 'all' || filter === l.state) && matches(l.name, l.url, name(l.owner)),
+          ),
+          (l) => (
             <article key={l.id} className={row}>
-              <div className="min-w-0 basis-full wrap-anywhere">
-                <a
-                  href={l.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-semibold underline"
-                >
-                  {l.name}
-                </a>{' '}
-                · {l.version} · {c[l.state]} {!!l.featured && '★'}
+              <div className="min-w-0 w-full space-y-1 wrap-anywhere">
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    className="inline-flex items-center gap-1.5 font-medium hover:underline"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    href={l.url}
+                  >
+                    {l.name}
+                    <Glyph icon={LinkSquare01Icon} size={14} />
+                  </a>
+                  <span className="rounded-md bg-subtle px-2 py-1 text-small text-secondary">
+                    {c[l.state]}
+                  </span>
+                  <span className="text-secondary">{l.version}</span>
+                </div>
                 <p>{l.description}</p>
                 <p className={muted}>
                   {name(l.owner)} · {l.url}
@@ -282,9 +416,8 @@ export function Admin({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                     </option>
                   ))}
                 </select>
-                <label>
-                  <input type="checkbox" name="featured" defaultChecked={!!l.featured} />{' '}
-                  {c.feature}
+                <label className="flex items-center gap-2">
+                  <Switch name="featured" defaultChecked={!!l.featured} /> {c.feature}
                 </label>
                 <Button size="sm" disabled={busy}>
                   {l.state === 'published' ? c.save : c.approve}
@@ -300,14 +433,14 @@ export function Admin({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                 l.name,
               )}
             </article>
-          )),
+          ),
         )
       case 'policy':
         return (
-          <div className="max-w-xl space-y-6 pt-4">
+          <div className="console-list max-w-3xl">
             <form
               key={JSON.stringify(d.policy)}
-              className="space-y-4"
+              className="space-y-5 p-5"
               onSubmit={(e) => {
                 e.preventDefault()
                 const f = new FormData(e.currentTarget)
@@ -353,145 +486,202 @@ export function Admin({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                   name="announcement"
                 />
               </label>
-              <label className="block">
-                <input type="checkbox" name="maintenance" defaultChecked={d.policy.maintenance} />{' '}
-                {c.maintenance}
+              <label className="flex items-center justify-between">
+                <Switch name="maintenance" defaultChecked={d.policy.maintenance} /> {c.maintenance}
               </label>
               <Button disabled={busy}>{c.save}</Button>
             </form>
-            <p>
-              {c.valid} · {d.invites}
-            </p>
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => void update({ action: 'invite' })}
-            >
-              {c.invite}
-            </Button>
-            {invite && (
-              <div className="wrap-anywhere">
-                <code className="select-all">{invite}</code>
-                <p className={muted}>{c.inviteHint}</p>
-              </div>
-            )}
+            <div className="flex flex-wrap items-center justify-between gap-4 p-5">
+              <p>
+                {c.valid} · {d.invites}
+              </p>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => void update({ action: 'invite' })}
+              >
+                {c.invite}
+              </Button>
+              {invite && (
+                <div className="w-full space-y-2 wrap-anywhere">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <code className="select-all">{invite}</code>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        void navigator.clipboard
+                          .writeText(invite)
+                          .then(() => setCopied(true))
+                          .catch(() => {
+                            setFailed(true)
+                            setMessage(c.copyFailed)
+                          })
+                      }
+                    >
+                      <Glyph icon={Copy01Icon} />
+                      {copied ? c.copied : c.copy}
+                    </Button>
+                  </div>
+                  <p className={muted}>{c.inviteHint}</p>
+                </div>
+              )}
+            </div>
           </div>
         )
       case 'version':
         return (
           <>
             <p className={muted}>{c.activity}</p>
-            {list(
-              d.versions.map((v) => (
-                <div className={row} key={v.client + v.version}>
-                  <b>
-                    {v.client} · {v.version}
-                  </b>
-                  {v.count}
-                </div>
-              )),
-            )}
+            {list(d.versions, (v) => (
+              <div className={row} key={v.client + v.version}>
+                <b>
+                  {v.client} · {v.version}
+                </b>
+                {v.count}
+              </div>
+            ))}
           </>
         )
       case 'audit':
-        return list(
-          d.events.map((e, i) => (
-            <div key={i} className={row}>
-              <span className="wrap-anywhere">
-                <b>{label(e.action)}</b> · {name(e.actor)} {e.target && ' → ' + name(e.target)}{' '}
-                {e.detail && label(name(e.detail))}
-              </span>
-              <span className={muted}>{date(e.at)}</span>
-            </div>
-          )),
-        )
+        return list(d.events, (e, i) => (
+          <div key={i} className={row}>
+            <span className="wrap-anywhere">
+              <b>{label(e.action)}</b> · {name(e.actor)} {e.target && ' → ' + name(e.target)}{' '}
+              {e.detail && label(name(e.detail))}
+            </span>
+            <span className={muted}>{date(e.at)}</span>
+          </div>
+        ))
     }
   }
+
+  const ownerDevices = new Map<string, string[]>()
+  for (const device of data?.devices ?? []) {
+    const names = ownerDevices.get(device.owner) ?? []
+    names.push(device.name)
+    ownerDevices.set(device.owner, names)
+  }
+  const pageFilters =
+    page === 'users' || page === 'devices' || page === 'review' ? filters[page] : null
+  const total = (f: Filter) => {
+    if (!data) return 0
+    if (page === 'users') return data.users.filter((u) => f === 'all' || roleOf(u) === f).length
+    if (page === 'devices')
+      return data.devices.filter((m) => f === 'all' || stateOf(m) === f).length
+    return data.listings.filter((l) => f === 'all' || l.state === f).length
+  }
+  function select(next: typeof page) {
+    setPage(next)
+    setFilter('all')
+    setQuery('')
+    setMessage('')
+    setInvite('')
+    setShown(30)
+    setExpanded(null)
+  }
   return (
-    <main className="min-h-dvh bg-sidebar text-foreground">
-      <div className="mx-auto max-w-6xl px-4 pb-12 sm:px-8">
-        <header className="flex flex-wrap items-center justify-between gap-3 py-6">
-          <h1 className="flex items-center gap-3 font-heading text-xl font-bold">
-            <img src={productIcon} alt="" className="size-8" />
-            Tutti · {c.admin}
-          </h1>
-          <a href="/?manage" className={buttonVariants({ variant: 'outline' })}>
-            {c.back}
-          </a>
-        </header>
-        {!data && busy ? (
-          <Skeleton className="h-64 w-full" />
-        ) : (
-          data && (
-            <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {[
-                [c.total, data.users.length],
-                [c.admins, data.users.filter((u) => u.role === 'admin').length],
-                [c.online, data.devices.filter((m) => m.online).length],
-                [c.pending, data.listings.filter((l) => l.state === 'pending').length],
-              ].map(([title, count]) => (
-                <div className="rounded-xl border border-border bg-background p-4" key={title}>
-                  <div className={muted}>{title}</div>
-                  <strong className="text-2xl tabular-nums">{count}</strong>
-                </div>
+    <ConsolePage
+      email={snapshot.account.email}
+      items={tabs}
+      page={page}
+      select={select}
+      counts={
+        data
+          ? {
+              users: data.users.length,
+              devices: data.devices.length,
+              review: data.listings.filter((l) => l.state === 'pending').length,
+            }
+          : {}
+      }
+      tools={
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          onClick={() => {
+            setMessage('')
+            setBusy(true)
+            refresh((i) => i + 1)
+          }}
+        >
+          <Glyph icon={RefreshIcon} size={15} />
+          {c.refresh}
+        </Button>
+      }
+    >
+      <section aria-busy={busy} className="space-y-4">
+        {pageFilters && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-subtle p-1">
+              {pageFilters.map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  aria-pressed={f === filter}
+                  className="flex items-center gap-2 rounded-lg px-3 py-1.5 whitespace-nowrap text-secondary hover:text-primary aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-primary aria-pressed:shadow-sm"
+                  onClick={() => {
+                    setFilter(f)
+                    setShown(30)
+                    setExpanded(null)
+                  }}
+                >
+                  {c[f]}
+                  {data && (
+                    <span className="text-small text-tertiary tabular-nums">{total(f)}</span>
+                  )}
+                </button>
               ))}
             </div>
-          )
-        )}
-        <nav className="mb-3 flex flex-wrap gap-2">
-          {tabs.map((tab) => (
-            <Button
-              key={tab}
-              size="sm"
-              variant={tab === page ? 'default' : 'ghost'}
-              aria-pressed={tab === page}
-              onClick={() => {
-                setPage(tab)
-                setQuery('')
-                setMessage('')
-                setInvite('')
+            <SearchBox
+              value={query}
+              label={page === 'review' ? c.find : c.search}
+              change={(v) => {
+                setQuery(v)
+                setShown(30)
+                setExpanded(null)
               }}
-            >
-              {c[tab]}
-            </Button>
-          ))}
-        </nav>
-        <section
-          aria-busy={busy}
-          className="rounded-xl border border-border bg-background px-4 sm:px-6"
-        >
-          <div className={row}>
-            <h2 className="font-semibold">{c[page]}</h2>
-            <div className="flex max-w-full items-center gap-2">
-              {(page === 'users' || page === 'devices') && (
-                <Input
-                  className="min-w-0 sm:w-80"
-                  type="search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={c.search}
-                  aria-label={c.search}
-                />
-              )}
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() => {
-                  setMessage('')
-                  setBusy(true)
-                  refresh((i) => i + 1)
-                }}
-              >
-                {c.refresh}
-              </Button>
-            </div>
+            />
           </div>
-          <p role="status" className="text-sm">
+        )}
+        {message && (
+          <p
+            role={failed ? 'alert' : 'status'}
+            className={
+              'flex items-center gap-2 text-small ' + (failed ? 'text-danger' : 'text-success')
+            }
+          >
+            <Glyph icon={failed ? InformationCircleIcon : CheckmarkCircle02Icon} />
             {message}
           </p>
-          {data && <div className="pb-4">{render(data)}</div>}
-        </section>
-      </div>
-    </main>
+        )}
+        {!data && busy ? <Skeleton className="h-64 w-full" /> : data && render(data)}
+      </section>
+      <AlertDialog.Root
+        open={confirmation !== null}
+        onOpenChange={(open) => {
+          if (!open) confirm(null)
+        }}
+      >
+        <AlertDialog.Portal>
+          <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-(--scrim)" />
+          <AlertDialog.Popup className="fixed top-1/2 left-1/2 z-50 w-[min(25rem,90vw)] -translate-1/2 rounded-2xl border border-border bg-background p-5 text-ui text-primary shadow-lg">
+            <AlertDialog.Title className="text-base font-semibold">{c.confirm}</AlertDialog.Title>
+            <AlertDialog.Description className="my-4 wrap-anywhere text-secondary">
+              {confirmation?.description}
+            </AlertDialog.Description>
+            <div className="flex justify-end gap-2">
+              <AlertDialog.Close render={<Button variant="outline" />}>
+                {c.cancel}
+              </AlertDialog.Close>
+              <Button onClick={() => confirmation && void update(confirmation.body)}>
+                {c.accept}
+              </Button>
+            </div>
+          </AlertDialog.Popup>
+        </AlertDialog.Portal>
+      </AlertDialog.Root>
+    </ConsolePage>
   )
 }

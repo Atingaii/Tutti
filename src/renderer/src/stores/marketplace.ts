@@ -630,7 +630,7 @@ export function createMarketplaceStore(
         put({
           signedIn: page.signedIn,
           items: page.items.filter((item) => item.official && item.visibility === 'public'),
-          yours: page.yours,
+          yours: [],
           next: page.next,
           loading: false,
           error: page.error,

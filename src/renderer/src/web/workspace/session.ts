@@ -65,6 +65,8 @@ export class WorkspaceSession {
     ) {
       throw new WorkspaceError(401)
     }
+    // Rebuild the cached navigation and command list after a live role change.
+    if (snapshot.admin !== this.identity.admin && !window.tutti?.workspaceRequest) location.reload()
     return snapshot
   }
 

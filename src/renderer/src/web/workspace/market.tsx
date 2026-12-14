@@ -1,9 +1,25 @@
+import { Dialog } from '@base-ui/react/dialog'
 import { useEffect, useState, type FormEvent } from 'react'
+import {
+  AiBrain01Icon,
+  BookOpen01Icon,
+  CheckmarkBadge01Icon,
+  Flowchart01Icon,
+  PaintBoardIcon,
+  PlugSocketIcon,
+  PuzzleIcon,
+  ArrowRight01Icon,
+  Add01Icon,
+  LinkSquare01Icon,
+  Cancel01Icon,
+} from '@hugeicons/core-free-icons'
 import { useProfile } from '@renderer/stores/account-preferences'
-import { Button, buttonVariants } from '@renderer/components/ui/button'
+import { Button } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'
 import { Skeleton } from '@renderer/components/ui/skeleton'
-import { productIcon } from '@renderer/lib/product'
+import { CatalogCard } from '@renderer/features/marketplace/catalog-card'
+import type { DiscoverKind } from '@renderer/features/marketplace/discover-model'
+import { ConsolePage, Glyph, SearchBox } from './console-controls'
 import { WorkspaceError, type WorkspaceSnapshot } from './api'
 import { copy as c, manage, kinds, type Listing } from './management'
 
@@ -11,50 +27,211 @@ interface CatalogRow extends Listing {
   mine: boolean
 }
 type Official = Pick<Listing, 'id' | 'name' | 'description' | 'kind' | 'version'>
+type Item = Official | CatalogRow
 type Install = (kind: 'skill' | 'plugin', url: string) => void
 interface Props {
   mine: boolean
   query: string
   install?: Install
-  open?: (id: string) => void
+  kind?: DiscoverKind
   session?: string
 }
-const cards = 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3'
-const card =
-  'flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-background p-4 text-left wrap-anywhere'
-const title = 'mb-3 text-lg font-semibold'
-const muted = 'text-sm text-muted-foreground'
-export default function Market({ mine, query, install, open, session }: Props) {
+const filters = {
+  skills: 'skill',
+  plugins: 'agent-plugin',
+  mcp: 'mcp',
+  themes: 'theme',
+  workflow: 'workflow',
+} as const
+const glyphs = {
+  workflow: Flowchart01Icon,
+  skill: BookOpen01Icon,
+  theme: PaintBoardIcon,
+  'agent-plugin': PuzzleIcon,
+  agent: AiBrain01Icon,
+  mcp: PlugSocketIcon,
+}
+const colors = {
+  workflow: 'bg-info-tint text-info',
+  skill: 'bg-success-tint text-success',
+  theme: 'bg-danger-tint text-danger',
+  'agent-plugin': 'bg-subtle text-primary',
+  agent: 'bg-info-tint text-info',
+  mcp: 'bg-success-tint text-success',
+}
+const muted = 'text-small text-secondary'
+function ListingGroup({
+  items,
+  title,
+  install,
+  mine,
+}: {
+  items: Item[]
+  title: string
+  install?: Install
+  mine: boolean
+}) {
+  const [selected, select] = useState<string | null>(null)
+  const active = items.find((i) => i.id === selected)
+  return (
+    <section className="mx-sec">
+      <div className="mx-sec__head">
+        <h2>
+          {title}
+          <small>{items.length}</small>
+        </h2>
+      </div>
+      <Dialog.Root
+        open={!!active}
+        onOpenChange={(open) => {
+          if (!open) select(null)
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Backdrop className="fixed inset-0 z-40 bg-(--scrim)" />
+          <Dialog.Popup className="fixed top-1/2 left-1/2 z-50 max-h-[85dvh] w-[min(28rem,90vw)] -translate-1/2 space-y-4 overflow-y-auto rounded-2xl border border-border bg-background p-5 text-ui wrap-anywhere text-primary shadow-lg">
+            {active && (
+              <>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <Dialog.Title className="text-base font-semibold">{active.name}</Dialog.Title>
+                    <div className={muted}>
+                      {c[active.kind]} · {active.version}
+                    </div>
+                  </div>
+                  <Dialog.Close
+                    aria-label={c.cancel}
+                    render={<Button size="icon-xs" variant="ghost" />}
+                  >
+                    <Glyph icon={Cancel01Icon} />
+                  </Dialog.Close>
+                </div>
+                <Dialog.Description className="leading-relaxed">
+                  {active.description}
+                </Dialog.Description>
+                {'url' in active ? (
+                  <a
+                    href={active.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-info hover:underline"
+                  >
+                    {c.repoOpen}
+                    <Glyph icon={LinkSquare01Icon} size={14} />
+                  </a>
+                ) : (
+                  <p className={muted}>{c.connectedHint}</p>
+                )}
+              </>
+            )}
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>
+      <div className="mx-grid">
+        {items.map((item) => {
+          const own = 'url' in item
+          const toggle = () => select(selected === item.id ? null : item.id)
+          const canInstall =
+            install &&
+            own &&
+            item.state === 'published' &&
+            (item.kind === 'skill' || item.kind === 'agent-plugin')
+          return (
+            <CatalogCard
+              key={item.id}
+              name={item.name}
+              tile={
+                <span
+                  className={
+                    'grid size-10 shrink-0 place-items-center rounded-xl ' + colors[item.kind]
+                  }
+                >
+                  <Glyph icon={glyphs[item.kind]} size={21} />
+                </span>
+              }
+              verified={
+                !own && (
+                  <span className="mx-ok" title={c.official} aria-label={c.official}>
+                    <Glyph icon={CheckmarkBadge01Icon} size={14} />
+                  </span>
+                )
+              }
+              publisher={
+                own ? (mine ? c[item.state] : item.featured ? c.recommended : 'Tutti') : 'Kettu'
+              }
+              kindLabel={c[item.kind]}
+              description={item.description}
+              onOpen={toggle}
+              action={
+                canInstall ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => install(item.kind === 'skill' ? 'skill' : 'plugin', item.url)}
+                  >
+                    {c.install}
+                  </Button>
+                ) : (
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={c.view + ' · ' + item.name}
+                    aria-expanded={selected === item.id}
+                    onClick={toggle}
+                  >
+                    <Glyph icon={ArrowRight01Icon} size={15} />
+                  </Button>
+                )
+              }
+            />
+          )
+        })}
+      </div>
+    </section>
+  )
+}
+
+export default function Market({ mine, query, install, session, kind = 'all' }: Props) {
   const sid = useProfile((s) => session ?? s.profile?.session)
   const [refresh, reload] = useState(0)
   const [items, setItems] = useState<CatalogRow[] | null>(null)
   const [official, setOfficial] = useState<Official[] | null>(null)
-  const [filter, setFilter] = useState('')
-  const [error, setError] = useState('')
+  const [failed, setFailed] = useState(false)
+  const [upstreamFailed, setUpstreamFailed] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  const [posting, setPosting] = useState(false)
+  const [choice, setChoice] = useState<Listing['kind'] | ''>('')
   useEffect(() => {
     if (!sid) return
     let current = true
+    const failure = (error: unknown) => {
+      if (!current) return
+      if (error instanceof WorkspaceError && [401, 403].includes(error.status))
+        location.replace('/?manage')
+    }
     void manage<{ items: CatalogRow[] }>(sid, { action: 'catalog' })
       .then((data) => {
         if (current) setItems(data.items)
       })
-      .catch(() => {
-        if (current) setError(c.error)
+      .catch((err: unknown) => {
+        failure(err)
+        if (current) setFailed(true)
       })
-    if (!mine)
+    // Connected views use the host directory, including its localized titles and install status.
+    if (session && !mine)
       void manage<{ items: Official[] }>(sid, { action: 'official' })
         .then((data) => {
           if (current) setOfficial(data.items)
         })
-        .catch(() => {
-          if (current) setOfficial([])
+        .catch((err: unknown) => {
+          failure(err)
+          if (current) setUpstreamFailed(true)
         })
     return () => {
       current = false
     }
-  }, [sid, mine, refresh])
+  }, [sid, mine, refresh, session])
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (!sid || busy) return
@@ -64,6 +241,7 @@ export default function Market({ mine, query, install, open, session }: Props) {
     try {
       await manage(sid, { ...Object.fromEntries(new FormData(form)), action: 'submit' })
       form.reset()
+      setPosting(false)
       setMessage(c.submitOk)
       reload((n) => n + 1)
     } catch (error) {
@@ -74,224 +252,196 @@ export default function Market({ mine, query, install, open, session }: Props) {
       setBusy(false)
     }
   }
-  const match = (item: Official) =>
-    (!filter || filter === item.kind) &&
-    [item.name, item.description, c[item.kind]]
-      .join(' ')
-      .toLowerCase()
-      .includes(query.trim().toLowerCase())
+
+  const filter = session ? choice : kind === 'all' ? '' : filters[kind]
+  const match = (i: Item) =>
+    (!filter || filter === i.kind) &&
+    [i.name, i.description, c[i.kind]].join(' ').toLowerCase().includes(query.trim().toLowerCase())
   const visible = items?.filter((i) => (mine ? i.mine : i.state === 'published') && match(i))
   const upstream = official?.filter(match)
   const retry = (
-    <Button
-      variant="outline"
-      onClick={() => {
-        setError('')
-        reload((n) => n + 1)
-      }}
-    >
-      {c.retry}
-    </Button>
+    <div role="alert" className="flex items-center gap-2 py-4 text-secondary">
+      {c.error}
+      <Button
+        variant="outline"
+        onClick={() => {
+          setFailed(false)
+          setUpstreamFailed(false)
+          reload((i) => i + 1)
+        }}
+      >
+        {c.retry}
+      </Button>
+    </div>
+  )
+  const loading = (
+    <div className="mx-grid mt-5">
+      {[0, 1, 2].map((n) => (
+        <Skeleton key={n} className="h-28 rounded-xl" />
+      ))}
+    </div>
   )
   return (
-    <div className="space-y-6 pb-10 text-foreground">
+    <>
       {mine ? (
-        <form
-          className="max-w-2xl space-y-3 rounded-xl border border-border bg-background p-5"
-          onSubmit={(e) => void submit(e)}
-        >
-          <h2 className={title}>{c.new}</h2>
-          <p className={muted}>{c.reviewHint}</p>
-          <div className="flex gap-2">
-            <Input
-              required
-              name="name"
-              placeholder={c.details}
-              aria-label={c.details}
-              maxLength={72}
-            />
-            <select
-              name="kind"
-              aria-label={c.market}
-              className="rounded-lg border border-border bg-background px-2"
-            >
-              {kinds.map((k) => (
-                <option key={k} value={k}>
-                  {c[k]}
-                </option>
-              ))}
-            </select>
-          </div>
-          <Input
-            name="description"
-            placeholder={c.intro}
-            aria-label={c.intro}
-            required
-            maxLength={480}
-          />
-          <Input
-            name="url"
-            type="url"
-            placeholder="https://github.com/owner/repo"
-            aria-label={c.repo}
-            pattern="https://github[.]com/[a-zA-Z0-9._\-]+/[a-zA-Z0-9._\-]+/?"
-            required
-            maxLength={260}
-          />
-          <div className="flex justify-between gap-3">
-            <Input
-              className="max-w-44"
-              name="version"
-              required
-              pattern="[0-9]+[.][0-9]+[.][0-9]+"
-              placeholder="1.0.0"
-              maxLength={32}
-              aria-label={c.release}
-            />
-            <Button type="submit" disabled={busy || !sid}>
-              {c.submit}
-            </Button>
-          </div>
-          <p role="status">{message}</p>
-        </form>
-      ) : (
-        <div className="flex flex-wrap gap-1">
-          {['', ...kinds].map((k) => (
+        <div className="mb-6">
+          <div className="flex items-center justify-between gap-4">
+            <p className={muted}>{c.reviewHint}</p>
             <Button
-              key={k}
               size="sm"
-              variant={k === filter ? 'secondary' : 'ghost'}
-              aria-pressed={k === filter}
-              onClick={() => setFilter(k)}
+              variant="outline"
+              aria-expanded={posting}
+              onClick={() => {
+                setPosting(!posting)
+                setMessage('')
+              }}
             >
-              {k ? c[k as Listing['kind']] : c.all}
+              <Glyph icon={posting ? Cancel01Icon : Add01Icon} />
+              {posting ? c.cancel : c.submit}
             </Button>
-          ))}
+          </div>
+          {posting && (
+            <div className="mt-4 rounded-xl border border-border">
+              <form className="space-y-3 p-5 text-primary" onSubmit={(e) => void submit(e)}>
+                <p className={muted}>{c.reviewHint}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Input
+                    required
+                    className="min-w-0 flex-1 basis-44"
+                    name="name"
+                    placeholder={c.details}
+                    aria-label={c.details}
+                    maxLength={72}
+                  />
+                  <select
+                    name="kind"
+                    aria-label={c.market}
+                    className="rounded-lg border border-border bg-background px-2"
+                  >
+                    {kinds.map((k) => (
+                      <option key={k} value={k}>
+                        {c[k]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <Input
+                  name="description"
+                  placeholder={c.intro}
+                  aria-label={c.intro}
+                  required
+                  maxLength={480}
+                />
+                <Input
+                  name="url"
+                  type="url"
+                  placeholder="https://github.com/owner/repo"
+                  aria-label={c.repo}
+                  pattern="https://github[.]com/[a-zA-Z0-9._\-]+/[a-zA-Z0-9._\-]+/?"
+                  required
+                  maxLength={260}
+                />
+                <div className="flex flex-wrap justify-between gap-3">
+                  <Input
+                    className="max-w-44"
+                    aria-label={c.release}
+                    name="version"
+                    required
+                    pattern="[0-9]+[.][0-9]+[.][0-9]+"
+                    placeholder="1.0.0"
+                    maxLength={32}
+                  />
+                  <Button type="submit" disabled={busy || !sid}>
+                    {c.submit}
+                  </Button>
+                </div>
+              </form>
+            </div>
+          )}
+          {message && (
+            <div className="mt-2 text-small" role="status">
+              {message}
+            </div>
+          )}
         </div>
+      ) : (
+        session && (
+          <div className="mx-chips" role="group" aria-label={c.marketTitle}>
+            {(['', ...kinds] as const).map((k) => (
+              <button
+                className="mx-chip"
+                key={k}
+                aria-pressed={choice === k}
+                onClick={() => setChoice(k)}
+              >
+                {k ? c[k] : c.all}
+              </button>
+            ))}
+          </div>
+        )
       )}
-      {mine || visible?.length || error || !visible ? (
-        <section>
-          <h2 className={title}>{mine ? c.mine : c.market}</h2>
-          {error ? (
-            <p role="alert">
-              {error} {retry}
-            </p>
-          ) : !visible ? (
-            <Skeleton className="h-24" />
-          ) : visible.length === 0 ? (
-            <p className={muted}>{c.empty}</p>
-          ) : (
-            <div className={cards}>
-              {visible.map((i) => (
-                <article className={card} key={i.id}>
-                  <strong>
-                    {i.featured ? '★ ' : ''}
-                    {i.name}
-                  </strong>
-                  <p className={muted}>
-                    {c[i.kind]} · {i.version} {mine && ' · ' + c[i.state]}
-                  </p>
-                  <p className="grow text-sm">{i.description}</p>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <a
-                      href={i.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-sm underline"
-                    >
-                      {c.source}
-                    </a>
-                    {install &&
-                      i.state === 'published' &&
-                      (i.kind === 'skill' || i.kind === 'agent-plugin') && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => install(i.kind === 'skill' ? 'skill' : 'plugin', i.url)}
-                        >
-                          {c.install}
-                        </Button>
-                      )}
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
+      {failed ? (
+        retry
+      ) : !visible ? (
+        mine || session ? (
+          loading
+        ) : null
+      ) : visible.length ? (
+        <ListingGroup
+          key={filter}
+          title={mine ? c.mine : c.market}
+          items={visible}
+          install={install}
+          mine={mine}
+        />
       ) : null}
-      {!mine && (
-        <section>
-          <h2 className={title}>{c.official}</h2>
-          {!upstream ? (
-            <Skeleton className="h-36" />
-          ) : official?.length === 0 ? (
-            <p role="alert">
-              {c.error} {retry}
-            </p>
-          ) : !upstream.length ? (
-            <p className={muted}>{c.empty}</p>
-          ) : (
-            <div className={cards}>
-              {upstream.map((i) => (
-                <article className={card} key={i.id}>
-                  <strong>{i.name}</strong>
-                  <p className={muted}>
-                    {c[i.kind]} · {i.version}
-                  </p>
-                  <p className="grow text-sm">{i.description}</p>
-                  {open && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="self-start"
-                      onClick={() => open(i.id)}
-                    >
-                      {c.view}
-                    </Button>
-                  )}
-                </article>
+      {session &&
+        !mine &&
+        (upstreamFailed
+          ? retry
+          : !upstream
+            ? loading
+            : upstream.length > 0 && (
+                <ListingGroup
+                  key={'official' + filter}
+                  title={c.official}
+                  items={upstream}
+                  mine={false}
+                />
               ))}
-            </div>
-          )}
-        </section>
-      )}
-    </div>
+      {(mine || session) &&
+        !failed &&
+        !upstreamFailed &&
+        visible?.length === 0 &&
+        (mine || upstream?.length === 0) && (
+          <div className="py-12 text-center text-secondary">
+            {query || filter || mine ? c.empty : c.noPublic}
+          </div>
+        )}
+    </>
   )
 }
 export function Portal({ snapshot }: { snapshot: WorkspaceSnapshot }) {
-  const [mine, setMine] = useState(false)
+  const [page, setPage] = useState<'discover' | 'mine'>('discover')
   const [query, setQuery] = useState('')
   return (
-    <main className="min-h-dvh bg-sidebar text-foreground">
-      <div className="mx-auto max-w-6xl px-4 sm:px-8">
-        <header className="flex flex-wrap items-center justify-between gap-4 py-6">
-          <h1 className="flex items-center gap-3 text-xl font-semibold">
-            <img src={productIcon} alt="" className="size-8" />
-            {c.market}
-          </h1>
-          <a href="/?manage" className={buttonVariants({ variant: 'outline' })}>
-            {c.back}
-          </a>
-        </header>
-        <div className="mb-5 flex flex-wrap gap-3">
-          <Button variant={!mine ? 'default' : 'outline'} onClick={() => setMine(false)}>
-            {c.discover}
-          </Button>
-          <Button variant={mine ? 'default' : 'outline'} onClick={() => setMine(true)}>
-            {c.mine}
-          </Button>
-          <Input
-            className="min-w-0 sm:ml-auto sm:w-72"
-            type="search"
-            aria-label={c.find}
-            placeholder={c.find}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
+    <ConsolePage
+      market
+      items={['discover', 'mine']}
+      page={page}
+      select={(tab) => {
+        setPage(tab)
+        setQuery('')
+      }}
+      email={snapshot.account.email}
+    >
+      <div className="mx">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <p className={muted}>{page === 'mine' ? c.mine : c.marketHint}</p>
+          <SearchBox value={query} label={c.find} change={setQuery} />
         </div>
-        {!mine && <p className="mb-4 text-sm text-muted-foreground">{c.marketHint}</p>}
-        <Market key={String(mine)} session={snapshot.sessionId} query={query} mine={mine} />
+        <Market key={page} session={snapshot.sessionId} query={query} mine={page === 'mine'} />
       </div>
-    </main>
+    </ConsolePage>
   )
 }

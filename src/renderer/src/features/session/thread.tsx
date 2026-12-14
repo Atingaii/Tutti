@@ -217,7 +217,15 @@ function sameThreadItem(a: ThreadItemProps, b: ThreadItemProps): boolean {
 }
 
 const gapKey = 'tutti:history-gap'
-function HistoryBoundary({ sessionId }: { sessionId: string }) {
+function HistoryBoundary({
+  sessionId,
+  paused,
+  viewport,
+}: {
+  sessionId: string
+  paused: boolean
+  viewport: RefObject<HTMLDivElement | null>
+}) {
   const { t } = useTranslation('session')
   const ref = useRef<HTMLButtonElement>(null)
   const [loading, setLoading] = useState(false)
@@ -231,13 +239,25 @@ function HistoryBoundary({ sessionId }: { sessionId: string }) {
   }, [sessionId])
   useEffect(() => {
     const button = ref.current
-    if (!button || failed || loading) return
-    const observer = new IntersectionObserver((entries) => {
-      if (entries[0]?.isIntersecting) more()
-    })
+    const root = viewport.current
+    if (!button || failed || loading || paused || !root) return
+    // Only page forward as the reader reaches the bottom of the historical
+    // window. Crossing this marker on the way to the live tail must not
+    // insert a page above the destination and displace the selected message.
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (
+          entry?.isIntersecting &&
+          entry.rootBounds &&
+          entry.boundingClientRect.top > entry.rootBounds.top + entry.rootBounds.height / 2
+        )
+          more()
+      },
+      { root },
+    )
     observer.observe(button)
     return () => observer.disconnect()
-  }, [more, failed, loading])
+  }, [more, failed, loading, paused, viewport])
   return (
     <MessageScrollerItem messageId={gapKey}>
       <button
@@ -467,6 +487,7 @@ function hasPendingReveal(sessionId: string): boolean {
 
 /** What a jump in the outline needs of the thread. */
 export interface ThreadJumps {
+  anchor(cleanup?: () => void): void
   location(): { entryId: string; pos: number | null; offset: number } | null
   /** Resolves with the rendered top-level item key once `key` (or the run/group holding it) is rendered. */
   reveal(key: string): Promise<string | void>
@@ -792,6 +813,13 @@ export const Thread = memo(function Thread({
   }, [gap, gapOpen, gapStart, gapEnd, returnTo, followBottom])
   // 不再在后台无条件连续展开整个离屏 gap：仅当用户滚动接近 gap 时按需展开，
   // 避免切回长会话或大纲跳转后在视口外一口气挂载数百条消息导致 CPU 暴涨。
+  const anchorGuard = useRef<(() => void) | undefined>(undefined)
+  useLayoutEffect(
+    () => () => {
+      anchorGuard.current?.()
+    },
+    [sessionId],
+  )
   const jumps = useMemo<ThreadJumps>(
     () => ({
       location: () => {
@@ -820,6 +848,10 @@ export const Thread = memo(function Thread({
           revealing.current = { key, resolve }
           setRevealTick((tick) => tick + 1)
         }),
+      anchor(cleanup) {
+        anchorGuard.current?.()
+        anchorGuard.current = cleanup
+      },
       hold: setHeld,
     }),
     [sessionId],
@@ -865,6 +897,7 @@ export const Thread = memo(function Thread({
     setReturnTo(null)
   }, [])
   const resumeFollowBottom = useCallback(() => {
+    anchorGuard.current?.()
     detachedRef.current = false
     userScrolledRef.current = false
     returnToRef.current = null
@@ -1300,7 +1333,14 @@ export const Thread = memo(function Thread({
               {items.slice(shownFrom).map((item, shownIndex) => {
                 const index = shownFrom + shownIndex
                 if (item.type === 'entry' && item.id === gapKey)
-                  return <HistoryBoundary key={gapKey} sessionId={sessionId} />
+                  return (
+                    <HistoryBoundary
+                      key={gapKey}
+                      sessionId={sessionId}
+                      paused={held || returnPending}
+                      viewport={viewport}
+                    />
+                  )
                 const estimate = estimateOf(item, byId)
                 const spacingClass = index > 0 ? spacing(item, items[index - 1]!) : ''
                 const gapPlaceholder =

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { useMessageScroller } from '@renderer/components/ui/message-scroller'
 import { prefersReducedMotion } from '@renderer/stores/settings'
 import { beginSeek, seekHistory, useThreadsStore } from '@renderer/stores/threads'
+import { attachReturnAnchor } from '../reading-position'
 import type { ThreadJumps } from '../thread'
 
 // A jump shows its spinner only when it waits this long for its pages.
@@ -118,7 +119,9 @@ export function useJumpToMessage(
       const timer = setTimeout(() => {
         if (current()) setWaiting(target.entryId)
       }, SPINNER_AFTER_MS)
-      let resolvedKey: string
+      jumps.anchor()
+      jumps.hold(true)
+      let resolvedKey: string | undefined
       try {
         const hasEntry = (): boolean =>
           useThreadsStore.getState().replicas[sessionId]?.state?.byId[target.entryId] !== undefined
@@ -131,19 +134,36 @@ export function useJumpToMessage(
       } finally {
         clearTimeout(timer)
         if (jumping.current === id) setWaiting(null)
+        if (current() && !resolvedKey) jumps.hold(false)
       }
       if (!current()) return false
       options.onRevealed?.()
-      jumps.hold(true)
       try {
-        const arrived = await settle(view, column, resolvedKey, options.instant ?? false, current)
+        const crossesGap = !!useThreadsStore.getState().replicas[sessionId]?.gap
+        const arrived = await settle(
+          view,
+          column,
+          resolvedKey,
+          crossesGap || !!options.instant,
+          current,
+        )
         const targetElement = column.querySelector(`[data-message-id="${CSS.escape(resolvedKey)}"]`)
         if (!arrived || !targetElement) return false
-        if (options.offset !== undefined)
-          view.scrollTop +=
-            targetElement.getBoundingClientRect().top -
-            view.getBoundingClientRect().top -
-            options.offset
+        if (crossesGap || options.offset !== undefined) {
+          const offset =
+            options.offset ?? (Number.parseFloat(getComputedStyle(column).paddingTop) || 0)
+          jumps.anchor(
+            attachReturnAnchor({
+              viewport: view,
+              content: column,
+              itemKey: resolvedKey,
+              offset,
+              onPositioned: () => {},
+              onFallbackEnd: () => {},
+              onDone: () => {},
+            }),
+          )
+        }
         return true
       } finally {
         if (current()) jumps.hold(false)

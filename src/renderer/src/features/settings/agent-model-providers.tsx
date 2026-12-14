@@ -465,22 +465,35 @@ export function AgentModelProvidersSection({ status }: { status: AgentStatus }) 
               checked={!config.officialDisabled}
               disabled={busyId !== null}
               onChange={(enabled) => {
-                const binding =
-                  config.bindings.find(
-                    (b) =>
-                      b.providerId ===
-                      (config.defaultSelection?.kind === 'provider'
-                        ? config.defaultSelection.providerId
-                        : null),
-                  ) ?? config.bindings[0]
-                if (!binding) return
-                const provider = providers.find((p) => p.id === binding.providerId)
-                const available = provider?.models.filter((m) => m.enabled && !m.missingUpstream)
-                const model =
-                  available?.find((m) => m.id === binding.mainModel)?.id ??
-                  available?.[0]?.id ??
-                  (!provider?.models.length ? binding.mainModel : null)
-                if (!enabled && (!provider || !model)) {
+                const active =
+                  config.defaultSelection?.kind === 'provider' ? config.defaultSelection : null
+                const candidates = config.bindings.flatMap((binding) => {
+                  const provider = providers.find((p) => p.id === binding.providerId)
+                  if (
+                    !provider ||
+                    resolveProviderRoute(status.harnessId, provider, binding).kind === 'unavailable'
+                  )
+                    return []
+                  const available = provider.models.filter(
+                    (m) =>
+                      m.enabled &&
+                      !m.missingUpstream &&
+                      resolveProviderRoute(status.harnessId, provider, binding, m).kind !==
+                        'unavailable',
+                  )
+                  const preferred = active?.providerId === binding.providerId ? active.model : null
+                  const model =
+                    available.find((m) => m.id === preferred)?.id ??
+                    available.find((m) => m.id === binding.mainModel)?.id ??
+                    available[0]?.id ??
+                    (!provider.models.length ? binding.mainModel : null)
+                  return model
+                    ? [{ kind: 'provider' as const, providerId: binding.providerId, model }]
+                    : []
+                })
+                const selected =
+                  candidates.find((c) => c.providerId === active?.providerId) ?? candidates[0]
+                if (!enabled && !selected) {
                   setError(t('modelSources.required'))
                   return
                 }
@@ -489,13 +502,7 @@ export function AgentModelProvidersSection({ status }: { status: AgentStatus }) 
                 void request('agentProviders.setDefault', {
                   agentId: status.id,
                   officialDisabled: !enabled,
-                  choice: enabled
-                    ? (config.defaultSelection ?? null)
-                    : {
-                        kind: 'provider',
-                        providerId: binding.providerId,
-                        ...(model ? { model } : {}),
-                      },
+                  choice: enabled ? (config.defaultSelection ?? null) : (selected ?? null),
                 })
                   .then((next) => {
                     setAgentProviderConfig(hostId, status.id, next)

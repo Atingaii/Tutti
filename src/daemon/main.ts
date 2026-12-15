@@ -1136,7 +1136,7 @@ async function run(
       // Loading and enabling the unit may take seconds. Check again immediately
       // before restart, while installService can still restore the previous unit.
       const guard =
-        process.env.TUTTI_WORKSPACE_GUARD === '1'
+        process.env.TUTTI_WORKSPACE_GUARD === '1' || process.env.TUTTI_WORKSPACE_GUARD === 'forced'
           ? async () => {
               const revision = process.env.TUTTI_WORKSPACE_RESUME_REVISION
               const ready =
@@ -1148,6 +1148,7 @@ async function run(
                   running.pid,
                   revision ? Number(revision) : null,
                   process.env.TUTTI_WORKSPACE_CHECKED,
+                  process.env.TUTTI_WORKSPACE_GUARD === 'forced',
                 ).catch(() => false))
               if (!ready) throw new Failure('Workspace restart deferred', 75)
             }

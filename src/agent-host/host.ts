@@ -4531,19 +4531,6 @@ export class AgentHost {
     host.sendServicePorts()
     await host.writeConnect()
     options.send({ type: 'host:ready' })
-    if (
-      process.env.TUTTI_WORKSPACE === '1' &&
-      pendingUpdateResume?.workspaceRevision &&
-      interruptedIds.length
-    ) {
-      const revision = pendingUpdateResume.workspaceRevision
-      // Never block host:ready or relay connection on the installer, which waits for both.
-      host.updateResumePromise = waitForWorkspaceUpdate(options.userDataPath, pendingUpdateResume)
-        .then(async (online) => {
-          if (online) await host.sessions.resumeWorkspaceUpdate(revision)
-        })
-        .catch(() => writeLog('warn', 'host', 'Workspace update recovery needs manual attention'))
-    }
     // Re-sync Bot channel plugins now that pluginScripts.sync() has registered every script.
     void host.bots.syncChannels()
     host.tasks.startRemote()
@@ -4564,7 +4551,25 @@ export class AgentHost {
       host.agents.startOpenCodeConfigWatch()
       host.firstStart()
     })
-    if (pendingUpdateResume && interruptedIds.length > 0) {
+    if (pendingUpdateResume?.workspaceRevision !== undefined) {
+      if (process.env.TUTTI_WORKSPACE === '1' && interruptedIds.length) {
+        const revision = pendingUpdateResume.workspaceRevision
+        // Keep the desktop queue behind the signed workspace commit barrier too.
+        host.updateResumePromise = Promise.all([
+          waitForWorkspaceUpdate(options.userDataPath, pendingUpdateResume),
+          worktreesChecked,
+          agentsDetected,
+        ])
+          .then(async ([online]) => {
+            if (online && !host.stopping) await host.sessions.resumeWorkspaceUpdate(revision)
+          })
+          .catch(() => writeLog('warn', 'host', 'Workspace update recovery needs manual attention'))
+      }
+    } else if (
+      pendingUpdateResume &&
+      interruptedIds.length > 0 &&
+      process.env.TUTTI_WORKSPACE !== '1'
+    ) {
       host.scheduleUpdateAutoResume(interruptedIds, worktreesChecked, agentsDetected)
     }
     return host
@@ -9377,8 +9382,15 @@ export class AgentHost {
       'sessions.attachEarly': ({ sessionId }) => sessions.attachEarly(sessionId),
       'sessions.cancel': ({ sessionId }) => sessions.cancel(sessionId),
       'sessions.runningWork': ({ sessionIds }) => ({ sessions: sessions.runningWork(sessionIds) }),
-      'sessions.usages': ({ sessionIds }) =>
-        sessions.usages(sessionIds).then((list) => ({ sessions: list })),
+      'sessions.usages': ({ sessionIds, since, splitAt }) =>
+        sessions
+          .usages(
+            sessionIds,
+            since === undefined
+              ? undefined
+              : { since, ...(splitAt === undefined ? {} : { splitAt }) },
+          )
+          .then((list) => ({ sessions: list, ...(since === undefined ? {} : { since }) })),
       'sessions.idleRelease': () => this.idleRelease.readState(),
       'host.load.watch': (_, { portId }) => this.load.watch(portId),
       'host.load.unwatch': (_, { portId }) => this.load.unwatch(portId),

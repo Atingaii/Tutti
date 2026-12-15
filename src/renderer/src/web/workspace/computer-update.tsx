@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import type { UpdateImpact } from './session'
+import { useState, useRef } from 'react'
 import { ComputerIcon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
@@ -34,7 +35,9 @@ export function ComputerUpdateControl({
   online,
   compact,
   computerName,
+  impact,
 }: {
+  impact?: () => Promise<UpdateImpact>
   computerName?: string
   info?: ComputerUpdate
   request: (target?: number) => Promise<void>
@@ -45,6 +48,22 @@ export function ComputerUpdateControl({
   const [progress, setProgress] = useState<'sending' | 'error' | null>(null)
   const [confirmation, confirm] = useState<number | null>(null)
   const [queued, markQueued] = useState<number | null>(null)
+  const [work, setWork] = useState<UpdateImpact | 'loading' | 'failed'>('loading')
+  const requestId = useRef(0)
+  const showImpact = (open: boolean) => {
+    const id = ++requestId.current
+    confirm(open && info ? info.target : null)
+    if (!open || !impact) return
+    setWork('loading')
+    void impact().then(
+      (result) => {
+        if (requestId.current === id) setWork(result)
+      },
+      () => {
+        if (requestId.current === id) setWork('failed')
+      },
+    )
+  }
   if (!info) return null
   const { state, target, migration, revision } = info
   const waiting = progress === 'sending' || state === 'pending'
@@ -162,10 +181,7 @@ export function ComputerUpdateControl({
         (queued === target ? (
           <span>{t('force.queued')}</span>
         ) : (
-          <Popover
-            open={confirmation === target}
-            onOpenChange={(open) => confirm(open ? target : null)}
-          >
+          <Popover open={confirmation === target} onOpenChange={showImpact}>
             <PopoverTrigger
               render={<Button size="xs" variant="ghost" disabled={progress === 'sending'} />}
             >
@@ -174,6 +190,50 @@ export function ComputerUpdateControl({
             <PopoverContent side="top" className="max-w-[min(21rem,90vw)] space-y-2">
               <PopoverTitle>{t('force.title', { name: computerName })}</PopoverTitle>
               <PopoverDescription>{t('force.safe')}</PopoverDescription>
+              <div role="status" className="space-y-1 text-small">
+                {work === 'loading' ? (
+                  <span className="flex items-center gap-2">
+                    <Spinner className="size-3" />
+                    {t('force.checking')}
+                  </span>
+                ) : work === 'failed' ? (
+                  <span className="text-destructive">{t('force.unknown')}</span>
+                ) : (
+                  <>
+                    <p>
+                      {t('force.impact', {
+                        count: work.sessions.length,
+                        terminals: work.terminals,
+                      })}
+                    </p>
+                    <p className="text-muted-foreground">
+                      {t('force.summary', {
+                        auto: work.eligible,
+                        manual: work.sessions.length - work.eligible,
+                      })}
+                    </p>
+                    {work.sessions.length > 0 && (
+                      <ul className="max-h-36 overflow-y-auto">
+                        {work.sessions.map((item) => (
+                          <li key={item.id} className="flex justify-between gap-2 py-0.5">
+                            <span title={item.title} className="truncate">
+                              {item.title}
+                            </span>
+                            <span className="shrink-0 text-muted-foreground">
+                              {t(item.eligible ? 'force.resume' : 'force.review')}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
+                )}
+                {work !== 'loading' && (
+                  <Button size="xs" variant="ghost" onClick={() => showImpact(true)}>
+                    {t('force.refresh')}
+                  </Button>
+                )}
+              </div>
               <p className="text-sm text-muted-foreground">
                 {t('force.warning', { revision: target })}
               </p>
@@ -184,7 +244,12 @@ export function ComputerUpdateControl({
                 <Button
                   size="sm"
                   variant="destructive"
-                  disabled={!online || confirmation !== target}
+                  disabled={
+                    !online ||
+                    confirmation !== target ||
+                    progress === 'sending' ||
+                    (impact && work === 'loading')
+                  }
                   onClick={() => {
                     confirm(null)
                     void run(true)

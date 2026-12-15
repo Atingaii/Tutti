@@ -52,6 +52,7 @@ function host(
   modes: TtyModes | null = { echo: true, icanon: true },
   commandLine: (pty: PtyProcess) => Promise<string[] | null> = async () => null,
   projectPaths: string[] = ['/work/app'],
+  failRestart = false,
 ) {
   const ptys: FakePty[] = []
   const infos: TerminalInfo[] = []
@@ -69,6 +70,7 @@ function host(
     projects,
     findOnPath: async () => null,
     loadPty: async () => (_file, _args, options) => {
+      if (failRestart && ptys.length) throw new Error('shell failed')
       cwds.push(options.cwd)
       const pty = new FakePty()
       ptys.push(pty)
@@ -232,6 +234,26 @@ describe('terminals an agent starts', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     expect(await stopping).toEqual({ result: { kind: 'held' } })
     expect(ptys[0]!.written).toEqual(['pnpm dev\r'])
+  })
+
+  it('drops a pending restart if the terminal closes, and coalesces double restart', async () => {
+    const { manager, ptys } = host()
+    const { id } = await manager.create('window', { projectPath: '/work/app', cols: 80, rows: 24 })
+    await Promise.all([manager.restart(id), manager.restart(id)])
+    expect(ptys).toHaveLength(2)
+    const starting = manager.restart(id)
+    manager.kill(id)
+    await expect(starting).rejects.toThrow()
+    expect(ptys).toHaveLength(2)
+    expect(await manager.list()).toEqual([])
+  })
+
+  it('retains an exited state when spawning the replacement shell fails', async () => {
+    const { manager, ptys } = host(undefined, undefined, undefined, true)
+    const { id } = await manager.create('window', { projectPath: '/work/app', cols: 80, rows: 24 })
+    ptys[0]!.emitExit(7)
+    await expect(manager.restart(id)).rejects.toThrow()
+    expect(await manager.list()).toMatchObject([{ id, exitCode: 7, busy: false }])
   })
 
   it('lets the user type once the turn ends, and a restart makes it theirs', async () => {

@@ -1,8 +1,10 @@
 // Claude Code's settings file in an agent's folder: read as a JSON object and written back whole,
 // so what a caller does not touch stays as the user left it.
 
+import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { mutateFile } from './file-mutations'
 import { t } from './i18n'
 import { notifyStorageWrite } from './storage'
 
@@ -42,15 +44,17 @@ export async function writeSettings(
 
 /** Writes beside the file and renames it over, so a crash never leaves half a settings file. */
 export async function writeTextAtomic(file: string, text: string): Promise<void> {
-  const temp = `${file}.kettu-${process.pid}.tmp`
-  try {
-    await mkdir(path.dirname(file), { recursive: true })
-    await writeFile(temp, text, { mode: 0o600 })
-    await rename(temp, file)
-    notifyStorageWrite(file, true)
-  } catch (error) {
-    await rm(temp, { force: true }).catch(() => {})
-    notifyStorageWrite(file, false, error)
-    throw error
-  }
+  return mutateFile(path.resolve(file), process.platform, async () => {
+    const temp = `${file}.kettu-${randomUUID()}.tmp`
+    try {
+      await mkdir(path.dirname(file), { recursive: true })
+      await writeFile(temp, text, { mode: 0o600, flag: 'wx' })
+      await rename(temp, file)
+      notifyStorageWrite(file, true)
+    } catch (error) {
+      await rm(temp, { force: true }).catch(() => {})
+      notifyStorageWrite(file, false, error)
+      throw error
+    }
+  })
 }

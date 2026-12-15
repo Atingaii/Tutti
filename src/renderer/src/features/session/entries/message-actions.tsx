@@ -1,6 +1,11 @@
+import { showUsageSince } from '../message-usage'
 import { useBookmarkAction } from '../outline/bookmarks'
 import { memo, useRef, useState } from 'react'
-import { ArrowTurnDownIcon, PencilEdit02Icon } from '@hugeicons/core-free-icons'
+import {
+  ChartLineData01Icon,
+  ArrowTurnDownIcon,
+  PencilEdit02Icon,
+} from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
@@ -132,6 +137,17 @@ export function UserActions({
         className={editable ? 'ks-user__actions--edit' : undefined}
         leadingActions={[
           bookmark,
+          ...(at && !entryId.startsWith('sending-')
+            ? [
+                {
+                  key: 'usage',
+                  tip: t('usageSince.action'),
+                  label: t('usageSince.action'),
+                  icon: <Glyph icon={ChartLineData01Icon} />,
+                  onClick: () => showUsageSince(sessionId, at),
+                },
+              ]
+            : []),
           ...(editable
             ? [
                 {

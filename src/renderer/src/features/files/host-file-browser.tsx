@@ -1,7 +1,7 @@
 // Full-filesystem browser modal for any paired remote host (or the local host), powered by `fs.*` RPCs
 // and built-in streaming download / archive / upload transfers.
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowReloadHorizontalIcon,
   ArrowUp01Icon,
@@ -39,18 +39,19 @@ function isEntryDir(entry: HostFsEntry): boolean {
   return entry.kind === 'dir' || (entry.kind === 'symlink' && entry.targetKind === 'dir')
 }
 
-export function HostFileBrowserDialog({
-  open,
-  onOpenChange,
-  hostId,
-  hostName,
-}: {
+interface HostFileBrowserProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** `null` for the local host (or Web's connected host). */
   hostId: string | null
   hostName: string
-}) {
+}
+
+export function HostFileBrowserDialog(props: HostFileBrowserProps) {
+  // A late read from a previous host or dialog must not populate this one.
+  return <Browser key={JSON.stringify([props.hostId, props.open])} {...props} />
+}
+
+function Browser({ open, onOpenChange, hostId, hostName }: HostFileBrowserProps) {
   const { t } = useTranslation('files')
   const webHostId = useWebHostStore((s) => s.host?.id ?? 'web')
   const transferHostId = hostId ?? (isWeb ? webHostId : null)
@@ -81,8 +82,20 @@ export function HostFileBrowserDialog({
   const [renamingPath, setRenamingPath] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
 
+  const previewRequest = useRef(0)
+  const directoryRequest = useRef(0)
+  const invalidate = useCallback(() => {
+    previewRequest.current++
+    setSelected(null)
+    setPreview(null)
+    setDraftText(null)
+    setSaving(false)
+    setPreviewLoading(false)
+    setPreviewError(null)
+  }, [])
   const loadDir = useCallback(
     async (targetPath: string, includeHidden: boolean) => {
+      const request = ++directoryRequest.current
       setLoading(true)
       setError(null)
       try {
@@ -91,15 +104,16 @@ export function HostFileBrowserDialog({
           includeHidden,
           limit: 2000,
         })
+        if (request !== directoryRequest.current) return
         setCurrentPath(res.path)
         setPathDraft(res.path)
         setParentPath(res.parent)
         setEntries(res.entries)
         setTruncated(res.truncated)
       } catch (err) {
-        setError(errorMessage(err))
+        if (request === directoryRequest.current) setError(errorMessage(err))
       } finally {
-        setLoading(false)
+        if (request === directoryRequest.current) setLoading(false)
       }
     },
     [hostId],
@@ -137,6 +151,8 @@ export function HostFileBrowserDialog({
 
   const openFilePreview = useCallback(
     async (entry: HostFsEntry) => {
+      const request = ++previewRequest.current
+      setSaving(false)
       setSelected(entry)
       setPreview(null)
       setDraftText(null)
@@ -144,12 +160,13 @@ export function HostFileBrowserDialog({
       setPreviewLoading(true)
       try {
         const content = await hostAt(hostId, 'fs.read', { path: entry.path })
+        if (request !== previewRequest.current) return
         setPreview(content)
         if (content.kind === 'text') setDraftText(content.text)
       } catch (err) {
-        setPreviewError(errorMessage(err))
+        if (request === previewRequest.current) setPreviewError(errorMessage(err))
       } finally {
-        setPreviewLoading(false)
+        if (request === previewRequest.current) setPreviewLoading(false)
       }
     },
     [hostId],
@@ -157,6 +174,7 @@ export function HostFileBrowserDialog({
 
   const handleSaveText = async () => {
     if (!selected || preview?.kind !== 'text' || draftText === null) return
+    const request = previewRequest.current
     setSaving(true)
     try {
       const written = await hostAt(hostId, 'fs.write', {
@@ -164,12 +182,14 @@ export function HostFileBrowserDialog({
         text: draftText,
         version: preview.version,
       })
+      if (request !== previewRequest.current) return
       setPreview({ ...preview, text: draftText, version: written.version })
       toast(t('hostBrowser.saved'))
     } catch (err) {
-      toast(t('preview.saveFailed', { message: errorMessage(err) }))
+      if (request === previewRequest.current)
+        toast(t('preview.saveFailed', { message: errorMessage(err) }))
     } finally {
-      setSaving(false)
+      if (request === previewRequest.current) setSaving(false)
     }
   }
 
@@ -187,6 +207,7 @@ export function HostFileBrowserDialog({
   }
 
   const handleRenameSubmit = async (entry: HostFsEntry) => {
+    const request = previewRequest.current
     const nextName = renameDraft.trim()
     setRenamingPath(null)
     if (!nextName || nextName === entry.name || !currentPath) return
@@ -195,10 +216,8 @@ export function HostFileBrowserDialog({
         from: entry.path,
         to: joinHostPath(currentPath, nextName, sep),
       })
-      if (selected?.path === entry.path) {
-        setSelected(null)
-        setPreview(null)
-      }
+      if (request !== previewRequest.current) return
+      if (selected?.path === entry.path) invalidate()
       await loadDir(currentPath, showHidden)
     } catch (err) {
       toast(errorMessage(err))
@@ -206,13 +225,12 @@ export function HostFileBrowserDialog({
   }
 
   const handleDelete = async (entry: HostFsEntry) => {
+    const request = previewRequest.current
     if (!window.confirm(t('hostBrowser.confirmDelete', { name: entry.name }))) return
     try {
       await hostAt(hostId, 'fs.delete', { paths: [entry.path] })
-      if (selected?.path === entry.path) {
-        setSelected(null)
-        setPreview(null)
-      }
+      if (request !== previewRequest.current) return
+      if (selected?.path === entry.path) invalidate()
       await loadDir(currentPath, showHidden)
     } catch (err) {
       toast(errorMessage(err))

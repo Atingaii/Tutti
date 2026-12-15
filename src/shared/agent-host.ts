@@ -1497,6 +1497,7 @@ export interface SessionSummary {
   prs?: SessionPullRequest[] // opened in it, then its branch's; absent from older hosts
   dismissedReferences?: string[] // GitHub PR/issue/stack URLs manually detached from this session
   cache: PromptCache | null // the main thread's prompt cache as its last turn or request left it
+  effort?: string
   model: string | null // the model option then, for an estimate of the cache's lifetime
   /** 会话选用的第三方模型服务商；为 null 或缺省表示走默认透传或官方登录。 */
   provider?: SessionProviderView | null
@@ -1649,6 +1650,8 @@ export interface RunningWork extends BackgroundWork {
 
 /** Live or stored usage of one session, for rolling up a session family. */
 export interface SessionUsageItem {
+  segments?: import('./usage').UsageSegment[]
+  source?: import('./usage').UsageSource
   sessionId: string
   usage: SessionUsage | null
 }
@@ -1881,6 +1884,8 @@ export interface AgentDiagnostics {
 export interface RoutineList {
   routines: RoutineView[]
   problem: RoutinesProblem | null
+  /** The host's IANA time zone, used when previewing legacy schedules that store none. */
+  timeZone?: string
 }
 
 export interface DiagnosticsBundle {
@@ -3062,7 +3067,10 @@ export interface HostContract {
   // What ending these sessions and their sub-sessions would stop, for the ones with any.
   'sessions.runningWork': { params: { sessionIds: string[] }; result: { sessions: RunningWork[] } }
   // Live or stored usage for these sessions, for rolling up a session family's tokens and cost.
-  'sessions.usages': { params: { sessionIds: string[] }; result: { sessions: SessionUsageItem[] } }
+  'sessions.usages': {
+    params: { sessionIds: string[]; since?: number; splitAt?: number }
+    result: { sessions: SessionUsageItem[]; since?: number }
+  }
   // The memory state, the rule idle Claude Code sessions follow and any version in fallback.
   'sessions.idleRelease': { params: void; result: IdleReleaseState }
   // The host's load now, then `host.load` every LOAD_READ_MS to this port until the watch's lease

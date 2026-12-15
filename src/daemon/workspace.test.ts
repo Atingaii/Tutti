@@ -2,9 +2,10 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test } from 'vitest'
-import { UPDATE_RESUME_FILE } from '@shared/update-resume'
+import { forcedRestartSessions, UPDATE_RESUME_FILE } from '@shared/update-resume'
 import { consumeUpdateResume, waitForWorkspaceUpdate } from '../agent-host/update-resume'
-import { workspaceRestartSessions } from './workspace-idle'
+import { serveControl, type ControlHandlers } from './control'
+import { prepareWorkspaceRestart, workspaceRestartSessions } from './workspace-idle'
 import { idleOpenCodeResponse, openCodeServicePid } from './workspace-opencode'
 import { readWorkspaceBinding, startupWorkspaceBinding } from './workspace'
 
@@ -206,4 +207,105 @@ test('update plans reject ambiguous turns and can stop a verified idle service b
   expect(
     openCodeServicePid({ ...active, sessions: [{ ...turn, canResumeAfterUpdate: false }] }, true),
   ).toBeNull()
+})
+
+test('a confirmed forced update only hands off unambiguous older foreground turns', () => {
+  const turn = {
+    sessionId: 'ok',
+    agentId: 'codex' as const,
+    title: null,
+    turnStartedAt: 1000,
+    background: null,
+    canResumeAfterUpdate: true,
+  }
+  const work = {
+    incomplete: false,
+    systemdCgroupKill: true,
+    terminals: [{ id: 'pty', title: 'shell', projectPath: '/dir' }],
+    sessions: [
+      turn,
+      { ...turn, sessionId: 'young', turnStartedAt: 1001 },
+      ...(['queue', 'tool', 'approval'] as const).map((updateBlock) => ({
+        ...turn,
+        sessionId: updateBlock,
+        updateBlock,
+      })),
+      { ...turn, sessionId: 'unknown', canResumeAfterUpdate: undefined },
+      {
+        ...turn,
+        sessionId: 'background',
+        background: { commands: [], tasks: [], subagents: [], scheduled: 1, unnamed: false },
+      },
+    ],
+  }
+  expect(workspaceRestartSessions(work, true)).toBeNull()
+  expect(forcedRestartSessions(work, 31000)).toEqual([
+    { sessionId: 'ok', startedAt: 1000, waitingForUser: false },
+  ])
+  expect(forcedRestartSessions({ ...work, incomplete: true }, 31000)).toBeNull()
+  expect(forcedRestartSessions({ ...work, incomplete: undefined }, 31000)).toBeNull()
+  expect(forcedRestartSessions({ ...work, sessions: [turn, turn] }, 31000)).toBeNull()
+  expect(forcedRestartSessions({ ...work, sessions: [work.sessions[1]!] }, 31000)).toEqual([])
+})
+
+test('a forced update rechecks the exact foreground turn before committing a one-shot manifest', async () => {
+  const base = await mkdtemp(path.join(os.tmpdir(), 'tutti-plan-'))
+  const data = path.join(base, 'data')
+  const socket = path.join(base, 'control.sock')
+  const startedAt = Date.now() - 100000
+  const turn = {
+    sessionId: 'eligible',
+    turnStartedAt: startedAt,
+    agentId: 'codex',
+    title: 'private title',
+    background: null,
+    canResumeAfterUpdate: true,
+  }
+  let checks = 0
+  let changes = false
+  const server = await serveControl(
+    socket,
+    {
+      status: async () => ({
+        service: true,
+        stopping: false,
+        pid: 43,
+        hosts: {
+          agent: { state: 'ready' },
+          remote: { state: 'ready' },
+          terminal: { state: 'ready' },
+        },
+        relay: { state: 'on', relays: [{ connection: { state: 'connected' } }] },
+      }),
+      'busy.get': async () => ({
+        sessions: [
+          { ...turn, turnStartedAt: changes && ++checks === 2 ? startedAt + 1 : startedAt },
+          { ...turn, sessionId: 'tool', canResumeAfterUpdate: false, updateBlock: 'tool' },
+        ],
+        terminals: [{ id: 'pty', title: 'private command', projectPath: '/private' }],
+        incomplete: false,
+        systemdCgroupKill: true,
+      }),
+    } as unknown as ControlHandlers,
+    () => {},
+  )
+  try {
+    await mkdir(data)
+    await writeFile(path.join(base, 'update-trust'), 'test-key\n104\n')
+    expect(await prepareWorkspaceRestart(socket, data, 43, 105)).toBe(false)
+    expect(await prepareWorkspaceRestart(socket, data, 43, 104, undefined, true)).toBe(false)
+    expect(await prepareWorkspaceRestart(socket, data, 44, 105, undefined, true)).toBe(false)
+    changes = true
+    expect(await prepareWorkspaceRestart(socket, data, 43, 105, undefined, true)).toBe(false)
+    expect(await consumeUpdateResume(data)).toBeNull()
+    changes = false
+    expect(await prepareWorkspaceRestart(socket, data, 43, 105, undefined, true)).toBe(true)
+    const plan = await consumeUpdateResume(data)
+    expect(plan?.sessions).toEqual([{ sessionId: 'eligible', startedAt, waitingForUser: false }])
+    expect(plan?.workspaceRevision).toBe(105)
+    expect(await consumeUpdateResume(data)).toBeNull()
+  } finally {
+    await server.close()
+    await rm(base, { recursive: true, force: true })
+  }
 })

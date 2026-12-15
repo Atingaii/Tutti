@@ -1,6 +1,7 @@
 import { prefersReducedMotion } from '@renderer/stores/settings'
 import {
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -14,7 +15,8 @@ import {
 } from 'react'
 import { useBookmarks } from './bookmarks'
 import { toast } from '@renderer/components/ui/toast'
-import { Copy01Icon } from '@hugeicons/core-free-icons'
+import { showUsageSince } from '../message-usage'
+import { ChartLineData01Icon, Copy01Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { onAppEvent } from '@renderer/app/events'
 import {
@@ -249,6 +251,7 @@ export const MessageOutline = memo(function MessageOutline({
     return { counts, current: at >= 0 && counts[at] ? at : -1 }
   }, [matches, finds, rows, cardAt])
 
+  const [usageAt, setUsageAt] = useState<number | null>(null)
   const [promptMenuOpen, setPromptMenuOpen] = useState(false)
   const [promptMenu, setPromptMenu] = useState<PromptMenuState | null>(null)
   const [trackedSessionId, setTrackedSessionId] = useState(sessionId)
@@ -270,6 +273,25 @@ export const MessageOutline = memo(function MessageOutline({
   const listOpenRef = useRef(false)
   const [place, setPlace] = useState<ListPlace | null>(null)
   const list = useRef<HTMLDivElement | null>(null)
+  // The portal can mount after the rail layout effect has already run.
+  const mountList = useCallback(
+    (node: HTMLDivElement | null) => {
+      list.current = node
+      if (!node || onlySaved) return
+      const align = () => {
+        const state = followRef.current
+        if (list.current === node && state)
+          applyFollow(node, state.baseTop, state.currentTop, state.currentScroll)
+      }
+      align()
+      const frame = requestAnimationFrame(align)
+      return () => {
+        cancelAnimationFrame(frame)
+        if (list.current === node) list.current = null
+      }
+    },
+    [onlySaved],
+  )
   const followRef = useRef<FollowState | null>(null)
   const onRail = useRef(false)
   const listTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -384,6 +406,7 @@ export const MessageOutline = memo(function MessageOutline({
     menuOpen.current = true
     const seq = ++menuSeq.current
     const anchor = pointAnchor(event.clientX, event.clientY)
+    setUsageAt(row.at)
     const loaded = loadedPromptText(sessionId, row.entryId)
     if (loaded !== null) {
       menuFetch.current = null
@@ -885,7 +908,7 @@ export const MessageOutline = memo(function MessageOutline({
           }}
         >
           <HoverCardContent
-            ref={list}
+            ref={mountList}
             anchor={place?.anchor}
             side="right"
             align="start"
@@ -1032,6 +1055,17 @@ export const MessageOutline = memo(function MessageOutline({
             <MenuGlyph icon={Copy01Icon} />
             {t('thread.outline.copyPrompt')}
           </DropdownMenuItem>
+          {usageAt !== null && (
+            <DropdownMenuItem
+              onClick={(event) => {
+                event.stopPropagation()
+                showUsageSince(sessionId, usageAt)
+              }}
+            >
+              <MenuGlyph icon={ChartLineData01Icon} />
+              {t('usageSince.action')}
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </>

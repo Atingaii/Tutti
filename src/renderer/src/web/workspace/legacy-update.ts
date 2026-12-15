@@ -84,12 +84,12 @@ async function runUpdater(link: HostLink, command: string) {
 }
 
 /** The account screen can be open before the main workspace has been mounted. */
-export async function withUpdateLink(
+export async function withUpdateLink<T>(
   session: WorkspaceSession,
   client: Hello['client'],
   machine: WorkspaceMachine,
   account: string,
-  run: (link: HostLink) => Promise<void>,
+  run: (link: HostLink) => Promise<T>,
 ) {
   if (session.updateLink) {
     const existing = session.updateLink(machine)
@@ -117,7 +117,7 @@ export async function withUpdateLink(
       })
       link.start()
     })
-    await run(link)
+    return await run(link)
   } finally {
     window.clearTimeout(timer)
     abort.abort()

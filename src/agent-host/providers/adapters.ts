@@ -438,7 +438,15 @@ export function buildOpenCodeProviderEntry(params: {
   }
 
   const headers: Record<string, string> = { ...customHeaders }
-  const options: Record<string, unknown> = { baseURL: baseUrl }
+  // The Anthropic SDK appends /messages, while probes accept an unversioned origin.
+  let baseURL = baseUrl
+  if (params.protocol === 'anthropic' && params.provider.kind === 'custom') {
+    const url = new URL(baseUrl)
+    const root = url.pathname.replace(/\/messages$/i, '').replace(/\/+$/, '')
+    url.pathname = /\/v\d+(?:beta\d*)?$/i.test(root) ? root : root + '/v1'
+    baseURL = url.href
+  }
+  const options: Record<string, unknown> = { baseURL }
   if (token && params.provider.authKind !== 'none') {
     options.apiKey = token
     // `@ai-sdk/anthropic` 默认仅发 `x-api-key`，对要求 Bearer 鉴权的兼容端点补充 Authorization 头。

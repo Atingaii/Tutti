@@ -13,6 +13,7 @@ interface UpdateNotice {
 interface ComputerList {
   currentId: string | null
   updates: Record<string, ComputerUpdate | undefined>
+  impact(id: string): Promise<import('@renderer/web/workspace/session').UpdateImpact>
   update(id: string, confirmed?: number): Promise<void>
   current: string
   others: { id: string; name: string; status: 'online' | 'offline' | 'unknown'; href: string }[]

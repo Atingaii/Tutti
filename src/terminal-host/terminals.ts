@@ -226,6 +226,7 @@ function programTitle(title: string): string {
 
 /** Owns every pty: spawning, output batching, flow control, replay, titles and exit. */
 export class TerminalManager {
+  private readonly restarts = new Map<string, Promise<TerminalInfo>>()
   private readonly terminals = new Map<string, Terminal>()
   private shellPath: string | null = null
   /** 按当前 shellPath 缓存已解析的 Shell 规格，避免重复扫 PATH 与 Windows 别名探测。 */
@@ -1180,10 +1181,26 @@ export class TerminalManager {
   }
 
   async restart(id: string): Promise<TerminalInfo> {
+    const previous = this.restarts.get(id)
+    if (previous) return previous
     const terminal = this.get(id)
+    const job = this.restartShell(terminal).finally(() => this.restarts.delete(id))
+    this.restarts.set(id, job)
+    return job
+  }
+
+  private async restartShell(terminal: Terminal): Promise<TerminalInfo> {
+    const { id, exitCode } = terminal.info
+    const generation = terminal.generation
+    const shell = await this.resolveShellSpec()
+    await this.loadPty()
+    if (this.get(id) !== terminal || terminal.generation !== generation) {
+      throw new TerminalError('not_found', t('terminal.terminalGone', { id }))
+    }
     this.stopWindowsBusyWatch(terminal)
     this.stopPty(terminal)
-    terminal.shell = await this.resolveShellSpec()
+    terminal.command = null
+    terminal.shell = shell
     // The name the user or the agent gave the tab stays; the new shell has run nothing yet.
     Object.assign(terminal.info, {
       shell: terminal.shell.name,
@@ -1212,7 +1229,14 @@ export class TerminalManager {
     terminal.dsr.reset()
     terminal.flow = new FlowControl()
     terminal.devices = new DeviceFlow()
-    await this.spawn(terminal)
+    try {
+      await this.spawn(terminal, terminal.generation)
+    } catch (error) {
+      if (this.terminals.get(id) === terminal) this.exited(terminal, exitCode ?? 1, undefined)
+      throw error
+    }
+    if (this.get(id) !== terminal)
+      throw new TerminalError('not_found', t('terminal.terminalGone', { id }))
     this.options.sink.info(this.view(terminal))
     return this.view(terminal)
   }
@@ -1295,8 +1319,15 @@ export class TerminalManager {
     return this.spawnPty
   }
 
-  private async spawn(terminal: Terminal): Promise<void> {
+  private async spawn(terminal: Terminal, expectedGeneration?: number): Promise<void> {
     const spawnPty = await this.loadPty()
+    if (
+      expectedGeneration !== undefined &&
+      (expectedGeneration !== terminal.generation ||
+        this.terminals.get(terminal.info.id) !== terminal)
+    ) {
+      throw new TerminalError('not_found', t('terminal.terminalGone', { id: terminal.info.id }))
+    }
     const generation = ++terminal.generation
     let pty: PtyProcess
     try {

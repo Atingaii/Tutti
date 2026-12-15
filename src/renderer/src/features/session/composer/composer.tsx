@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, memo, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Cancel01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { AnimatePresence } from 'motion/react'
@@ -190,7 +190,7 @@ function attachWhileTyping(sessionId: string): void {
  * and the branch, then the prompt cache and the context. With `mustSwitch`, its agent can no
  * longer go on, so a message goes only once another agent is picked.
  */
-export function Composer({
+export const Composer = memo(function Composer({
   session,
   agentName: ownName,
   mustSwitch = false,
@@ -2241,4 +2241,4 @@ export function Composer({
       )}
     </div>
   )
-}
+})

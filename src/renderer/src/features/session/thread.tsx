@@ -46,6 +46,7 @@ import { FindInSession } from './find/find-in-session'
 import { positionHint } from './outline/bookmarks'
 import { JumpToLatest } from './jump-to-latest'
 import { LimitReachedNotice } from './limit-reached-notice'
+import { MessageUsage } from './message-usage-view'
 import { MessageOutline } from './outline/message-outline'
 import { RevealTarget } from './outline/reveal-target'
 import { hoverReply } from './reply-hover'
@@ -1398,6 +1399,7 @@ export const Thread = memo(function Thread({
         />
         <JumpToLatest sessionId={sessionId} working={working} onJump={resumeFollowBottom} />
         <OlderLoading sessionId={sessionId} />
+        <MessageUsage sessionId={sessionId} />
         <MessageOutline
           sessionId={sessionId}
           working={working}

@@ -11,6 +11,8 @@ import type {
   DayUsage,
   HourUsage,
   TokenParts,
+  UsageSegment,
+  UsageWindow,
   UsageSource,
   UsageSummary,
   UsageSummaryFilter,
@@ -578,11 +580,17 @@ export interface UsageReclaimResult {
 export type SourceMap = Partial<Record<AgentId, UsageSource>>
 
 export interface SessionUsageTarget {
+  window?: UsageWindow
   id: string
   agentId: AgentId
   acpSessionId: string | null
 }
-export type SessionTotals = Record<string, Pick<SessionUsage, 'cost' | 'tokens' | 'accountedBy'>>
+export type SessionTotals = Record<
+  string,
+  Pick<SessionUsage, 'cost' | 'tokens' | 'accountedBy' | 'recordedModel'> & {
+    segments?: UsageSegment[]
+  }
+>
 
 export type DbSummary = Omit<UsageSummary, 'sources' | 'first' | 'agents' | 'projects'> & {
   projects: Omit<UsageSummary['projects'][number], 'scratch'>[]
@@ -716,8 +724,18 @@ function prepareAll(db: DatabaseSync) {
       SELECT *,source='log' AND input+cache_read+cache_write > ${LONG_INPUT} AS is_long
       FROM usage WHERE ${where}
     ), ${PRICED_ROWS}
-    SELECT ${REQUEST_SUMS}, MAX(b.reported=0 AND p.model IS NOT NULL) AS estimated
+    SELECT ${REQUEST_SUMS}, MAX(b.reported=0 AND p.model IS NOT NULL) AS estimated,
+      CASE WHEN min(b.model)=max(b.model) THEN min(b.model) END AS recorded_model
     ${REQUEST_FROM} HAVING COUNT(*)>0`)
+  const segmentSum = (where: string) =>
+    sql(`
+    WITH matched AS (
+      SELECT *,source='log' AND input+cache_read+cache_write > ${LONG_INPUT} AS is_long
+      FROM usage WHERE ${where} AND at >= ?
+    ), ${PRICED_ROWS}
+    SELECT b.model,b.at >= ? AS dispatched, ${REQUEST_SUMS},
+      MAX(b.reported=0 AND p.model IS NOT NULL) AS estimated
+    ${REQUEST_FROM} GROUP BY dispatched,b.model ORDER BY dispatched,b.model`)
   // Pin the small side of the join to an indexed temporary table. Otherwise SQLite
   // can rescan an agent's entire history once per delegated session.
   db.exec(`CREATE TEMP TABLE bot_owners (
@@ -839,6 +857,11 @@ function prepareAll(db: DatabaseSync) {
       SELECT agent_id, source, SUM(rows) AS rows, MIN(quarter) AS first, MAX(quarter) AS last
       FROM buckets GROUP BY agent_id, source`),
     // The unary plus keeps recorded-turn reads on the primary key range index.
+    hasSessionLog: sql(
+      "SELECT 1 FROM usage WHERE source='log' AND agent_id=? AND session_id=? LIMIT 1",
+    ),
+    sessionLogSegments: segmentSum("source='log' AND agent_id=? AND session_id=?"),
+    sessionRecordedSegments: segmentSum("key>=? AND key<? AND +source='kettu'"),
     sessionLogTotal: sessionSum("source='log' AND agent_id=? AND session_id=?"),
     sessionRecordedTotal: sessionSum("key>=? AND key<? AND +source='kettu'"),
     sessionKettuRows: sql(`
@@ -1483,7 +1506,36 @@ export class UsageDb {
   sessionTotals(targets: readonly SessionUsageTarget[], sources: SourceMap): SessionTotals {
     return this.guard((sql) => {
       const out: SessionTotals = Object.create(null)
-      for (const { id, agentId, acpSessionId } of targets) {
+      for (const { id, agentId, acpSessionId, window } of targets) {
+        if (window) {
+          // Choose the source across the whole session first. An empty interval must not
+          // fall back to a completed turn spanning the boundary.
+          const isLog =
+            acpSessionId &&
+            sources[agentId] === 'log' &&
+            sql.hasSessionLog.get(agentId, acpSessionId)
+          const split = window.splitAt ?? Number.MAX_SAFE_INTEGER
+          const rows = isLog
+            ? sql.sessionLogSegments.all(agentId, acpSessionId, window.since, split)
+            : sql.sessionRecordedSegments.all(
+                'ob:' + id + ':',
+                'ob:' + id + ';',
+                window.since,
+                split,
+              )
+          out[id] = {
+            tokens: null,
+            cost: null,
+            accountedBy: isLog ? 'log' : 'kettu',
+            segments: rows.map((row) => ({
+              ...parts(row),
+              model: String(row.model ?? ''),
+              afterDispatch: !!row.dispatched,
+              estimated: !!row.estimated,
+            })),
+          }
+          continue
+        }
         const log =
           acpSessionId && sources[agentId] === 'log'
             ? sql.sessionLogTotal.get(agentId, acpSessionId)
@@ -1494,6 +1546,9 @@ export class UsageDb {
         const { input, output, reasoning, cacheRead, cacheWrite } = value
         out[id] = {
           accountedBy: log ? 'log' : 'kettu',
+          ...(typeof row.recorded_model === 'string' && row.recorded_model
+            ? { recordedModel: row.recorded_model }
+            : {}),
           tokens: {
             total: partsTotal(value),
             input,

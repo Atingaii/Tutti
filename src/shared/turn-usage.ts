@@ -217,7 +217,7 @@ export function estimateSessionCostFromTurns(
 export function resolveSessionUsageCost(
   usage: SessionUsage | null,
   estimatedCost: SessionUsageCost | null,
-  totals?: Pick<SessionUsage, 'tokens' | 'cost' | 'accountedBy'>,
+  totals?: Pick<SessionUsage, 'tokens' | 'cost' | 'accountedBy' | 'recordedModel'>,
 ): SessionUsage | null {
   const raw = usage?.reportedCost ?? usage?.cost
   const reported =

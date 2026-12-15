@@ -273,10 +273,19 @@ A child process, a busy session, an unknown response or a changed identity defer
 update. After a graceful `opencode service stop`, all restart checks run again. A manual
 server, a foreground CLI and unrelated processes continue to block the restart.
 
+A confirmed forced update on the same enrolled origin can proceed with a busy
+terminal or a nonrecoverable session. The Web confirmation reads the target's
+busy report over its existing encrypted link. The installer samples the eligible
+subset again inside the install lock and rejects a changed handoff. An incomplete
+report never grants automatic continuation. The automatic updater still requires
+all active work to pass its checks.
+
 The installer saves only session identifiers, turn start times and release metadata. The
 new service matches this one-shot record against the final graceful shutdown snapshot.
-After a successful relay connection commits the target revision, each matching session
-gets one continuation prompt. This may consume tokens. The original prompt and shell
+After the relay connects, the installer commits the target revision. Once agent
+and worktree checks finish, matching sessions enter the existing resume queue
+with two concurrent slots by default. Each eligible session gets at most one
+continuation prompt. This may consume tokens. The original prompt and shell
 commands are never replayed by the installer. An agent may need to inspect previous work.
 On failed startup the installer attempts to restore the previous version. Unconfirmed or
 interrupted recovery stays manual.

@@ -229,6 +229,26 @@ describe('静态模型服务商 adapters（直连、本机反代、终端直写�
     expect(entry.http_headers).toEqual({ 'x-api-key': 'secret-x-key' })
   })
 
+  it('uses the versioned Anthropic Messages base for custom OpenCode gateways only once', () => {
+    for (const [baseUrl, expected] of [
+      ['https://proxy.test', 'https://proxy.test/v1'],
+      ['https://proxy.test/api/v1/', 'https://proxy.test/api/v1'],
+      ['https://proxy.test/prefix', 'https://proxy.test/prefix/v1'],
+      ['https://proxy.test/api/v1/messages', 'https://proxy.test/api/v1'],
+    ] as const) {
+      const launch = buildSessionProviderLaunch({
+        harnessId: 'opencode',
+        provider: makeProvider({ kind: 'custom', presetId: null }),
+        binding: { providerId: 'deepseek', mainModel: 'demo' },
+        protocol: 'anthropic',
+        model: 'demo',
+        baseUrl,
+        apiKey: null,
+      })
+      expect(launch.opencodeProviderEntry?.config).toMatchObject({ options: { baseURL: expected } })
+    }
+  })
+
   it('OpenCode 对 Anthropic+Bearer 补充 Authorization 头并与 OPENCODE_CONFIG_CONTENT 无损合并', () => {
     const spec = buildSessionProviderLaunch({
       harnessId: 'opencode',

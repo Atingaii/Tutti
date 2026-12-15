@@ -254,6 +254,14 @@ export function useWebFamilyUsage(family: SessionFamily) {
     })
     // Never fill missing rows from thread snapshots. They count completed
     // turns and can be far behind the request ledger during a long turn.
-    return { usageById: mergeFamilyUsageSources(family.members, {}, rows, true), stale }
+    const readAt = Math.min(...snapshots.map((snapshot) => snapshot?.readAt ?? 0))
+    return {
+      usageById: mergeFamilyUsageSources(family.members, {}, rows, true),
+      stale,
+      readAt: Number.isFinite(readAt) ? readAt : 0,
+      reload: async () => {
+        await Promise.all(batches.map((batch) => refresh(batch, true)))
+      },
+    }
   }, [family.members, batches, snapshots])
 }

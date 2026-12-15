@@ -13,6 +13,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  memo,
   useMemo,
   useRef,
   useState,
@@ -373,7 +374,7 @@ function overlayConfig(
   return base.map((opt) => (opt.id in overrides ? { ...opt, value: overrides[opt.id]! } : opt))
 }
 
-export function AgentModelPicker({
+export const AgentModelPicker = memo(function AgentModelPicker({
   hostId,
   agentId,
   agents,
@@ -2099,7 +2100,7 @@ export function AgentModelPicker({
       </div>
     </AgentMarkHost.Provider>
   )
-}
+})
 
 /** Where a model row comes from, as the card head tells it: plan and account, or provider and balance. */
 interface RowSource {

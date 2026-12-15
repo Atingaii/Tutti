@@ -2,6 +2,7 @@ import { readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import {
+  forcedRestartSessions,
   UPDATE_RESUME_FILE,
   UPDATE_RESUME_MAX_SESSIONS,
   type UpdateResumeFile,
@@ -99,8 +100,18 @@ export async function prepareWorkspaceRestart(
   pid: number,
   target: number | null,
   expected?: string,
+  forced = false,
 ): Promise<boolean> {
-  const plan = await workspaceRestartPlan(socket, target !== null)
+  if (forced && (!target || expected)) return false
+  const now = Date.now()
+  const readPlan = async () => {
+    if (!forced) return workspaceRestartPlan(socket, target !== null)
+    const sample = await workspaceRestartSample(socket)
+    if (!sample) return null
+    const sessions = forcedRestartSessions(sample.work, now)
+    return sessions && { pid: sample.pid, sessions }
+  }
+  const plan = await readPlan()
   if (!plan || plan.pid !== pid) return false
   if (expected && expected !== restartFingerprint(plan)) return false
   if (!plan.sessions.length) return true
@@ -119,7 +130,7 @@ export async function prepareWorkspaceRestart(
   const file = path.join(data, UPDATE_RESUME_FILE)
   await writeFileAtomic(file, JSON.stringify(payload), 0o600)
   // Storage may have stalled. A tool, cancellation or new turn invalidates the handoff.
-  const final = await workspaceRestartPlan(socket, true).catch(() => null)
+  const final = await readPlan().catch(() => null)
   if (final && restartFingerprint(final) === restartFingerprint(plan)) return true
   await rm(file, { force: true })
   return false

@@ -246,6 +246,7 @@ export function WorkspaceWorkbench({
         currentId: active,
         updates: Object.fromEntries(computers.map(({ machine }) => [machine.id, machine.update])),
         update: updateComputer,
+        impact: (id) => session.updateImpact(id),
         current: computers.find(({ machine }) => machine.id === active)?.label ?? '',
         others: computers
           .filter(({ machine }) => machine.id !== active)
@@ -258,7 +259,7 @@ export function WorkspaceWorkbench({
         add: enroll,
       },
     })
-  }, [active, computersOpen, computers, enroll, updateComputer])
+  }, [active, computersOpen, computers, enroll, updateComputer, session])
 
   useEffect(() => {
     let mounted = true
@@ -616,6 +617,7 @@ export function WorkspaceWorkbench({
                       {(active || desktop) && <ConnectionDetail id={machine.id} />}
                       <ComputerUpdateControl
                         info={machine.update}
+                        impact={() => session.updateImpact(machine.id)}
                         request={(target) => updateComputer(machine.id, target)}
                         computerName={machine.name}
                         online={status === 'online'}

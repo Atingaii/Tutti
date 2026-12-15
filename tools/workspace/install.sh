@@ -258,10 +258,22 @@ if "$migrate" || [ "$base" = "$legacy" ] || [ "$previous" != "$package" ] ||
   fi
   if "$upgrade" && [ -x "$previous/bin/kettu" ]; then rollback=true; fi
   guard=0
-  if "$automatic" || "$bootstrap"; then guard=1; fi
+  if "$automatic" || "$bootstrap"; then
+    guard=1
+  elif "$upgrade" && ! "$migrate" && [ "$base" = "$target" ] &&
+       [ -n "$update_key" ] && [ -f "$base/update-trust" ] &&
+       [ "$(head -n 1 "$base/update-trust")" = "$update_key" ] &&
+       [ "$revision" -gt "$(tail -n 1 "$base/update-trust")" ] &&
+       [ -n "$previous" ] && [ ! -e "$base/.restore-legacy-link" ]; then
+    # The enrolled updater uses --upgrade for an explicitly confirmed busy restart.
+    # Re-evaluate each turn inside the install lock, just before the service stops.
+    guard=forced
+    unset TUTTI_WORKSPACE_CHECKED
+    export TUTTI_WORKSPACE_RESUME_REVISION="$revision"
+  fi
   TUTTI_WORKSPACE_GUARD=$guard "$package/bin/kettu" service install || {
     status=$?
-    if [ "$guard" = 1 ] && [ "$status" -eq 75 ]; then
+    if [ "$guard" != 0 ] && [ "$status" -eq 75 ]; then
       # No restart was attempted. A rollback would kill the newly arrived work.
       rollback=false
       if "$migrate"; then rm -f "$base/data/remote/workspace.json.trial"; fi

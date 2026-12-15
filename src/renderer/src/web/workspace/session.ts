@@ -1,3 +1,4 @@
+import { forcedRestartSessions } from '@shared/update-resume'
 import type { HostLink } from '@shared/remote/link'
 import type { Hello } from '@shared/remote/protocol'
 import { generateKeyPair, type KeyPair } from '@shared/remote/noise'
@@ -177,6 +178,22 @@ export class WorkspaceSession {
     })
   }
 
+  async updateImpact(id: string) {
+    const machine = (await this.snapshot()).machines.find((m) => m.id === id)
+    if (!machine) throw new WorkspaceError(409)
+    const { withUpdateLink } = await import('./legacy-update')
+    return withUpdateLink(this, this.client, machine, this.identity.account.id, async (link) => {
+      if (link.state.kind !== 'connected' || !link.state.welcome.terminal)
+        throw new WorkspaceError(403)
+      const work = (await link.request(
+        'updates.runningWork',
+        undefined,
+        AbortSignal.timeout(7000),
+      )) as import('@shared/ipc').RunningWork & { incomplete?: boolean }
+      return summarizeUpdateImpact(work)
+    })
+  }
+
   async updateComputer(id: string, confirmed?: number): Promise<void> {
     const machine = (await this.snapshot()).machines.find((item) => item.id === id)
     if (!machine?.update || machine.update.state === 'current') throw new WorkspaceError(409)
@@ -339,3 +356,21 @@ export function watchWorkspace(refresh: () => Promise<void>, interval = REFRESH_
     window.removeEventListener('pageshow', visible)
   }
 }
+
+export function summarizeUpdateImpact(
+  work: import('@shared/ipc').RunningWork & { incomplete?: boolean },
+) {
+  const safe = forcedRestartSessions(work, Date.now())
+  if (!safe || !Array.isArray(work.terminals)) throw new WorkspaceError(409)
+  const ids = new Set(safe.map((item) => item.sessionId))
+  return {
+    sessions: work.sessions.map((item) => ({
+      id: item.sessionId,
+      title: item.title || item.agentId,
+      eligible: ids.has(item.sessionId),
+    })),
+    eligible: ids.size,
+    terminals: work.terminals.length,
+  }
+}
+export type UpdateImpact = ReturnType<typeof summarizeUpdateImpact>

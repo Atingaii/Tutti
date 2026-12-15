@@ -131,6 +131,7 @@ describe('request pricing in usage buckets', () => {
       expect(item.cost?.amount).toBeCloseTo(db.totals(0, 900000, sources)[0]!.cost!, 10)
       expect(item.tokens?.total).toBe(301750 * 3)
       expect(item.accountedBy).toBe('log')
+      expect(item.recordedModel).toBe('gpt-6.2-sol')
       expect(item.cost?.source).toBe('estimated')
       const local = db.sessionTotals([target], { opencode: 'kettu' }).s1!
       expect(local.tokens?.total).toBe(50)
@@ -146,6 +147,7 @@ describe('request pricing in usage buckets', () => {
       expect(query().cost?.amount).toBeCloseTo(2.25)
       db.write([{ ...row, key: 'unpriced', model: 'unlisted-model' }])
       expect(query().cost?.partial).toBe(true)
+      expect(query().recordedModel).toBeUndefined()
       db.write([{ ...row, key: 'free', sessionId: 'free', cost: 0 }])
       expect(
         db.sessionTotals([{ ...target, id: 's2', acpSessionId: 'free' }], sources).s2?.cost,
@@ -153,6 +155,31 @@ describe('request pricing in usage buckets', () => {
       expect(db.sessionTotals([{ ...target, id: 's2', acpSessionId: 'absent' }], sources)).toEqual(
         {},
       )
+      db.write([
+        { ...row, key: 'late', at: 2000, cost: 0.5 },
+        { ...row, key: 'later', at: 3000, cost: 0.75, model: 'other' },
+        { ...row, key: 'ob:s1:new:0:m', source: 'kettu', at: 4000, cost: 99 },
+      ])
+      const since = (since: number) =>
+        db.sessionTotals([{ ...target, window: { since, splitAt: 3000 } }], sources).s1?.segments
+      expect(since(2000)).toMatchObject([
+        {
+          model: row.model,
+          afterDispatch: false,
+          requests: 1,
+          input: 1000,
+          output: 500,
+          cacheRead: 300000,
+          reasoning: 50,
+          cost: 0.5,
+        },
+        { model: 'other', afterDispatch: true, requests: 1, cost: 0.75 },
+      ])
+      expect(since(3001)).toEqual([])
+      expect(
+        db.sessionTotals([{ ...target, window: { since: 3001 } }], { opencode: 'kettu' }).s1
+          ?.segments,
+      ).toMatchObject([{ cost: 99 }])
     } finally {
       db.close()
     }

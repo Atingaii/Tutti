@@ -1,4 +1,6 @@
 import { useEffect, useEffectEvent, useId, useMemo, useState } from 'react'
+import { optionsOn, useAgentOptionsStore } from '@renderer/stores/agent-options'
+import { providerName } from '@renderer/stores/providers'
 import { GlideList } from '@renderer/components/glide-list'
 import {
   Alert02Icon,
@@ -7,6 +9,7 @@ import {
   ArrowRight01Icon,
   Cancel01Icon,
   InformationCircleIcon,
+  RefreshIcon,
   Search01Icon,
   Tick02Icon,
 } from '@hugeicons/core-free-icons'
@@ -311,10 +314,18 @@ function FamilyPopover({
   initialFinishedExpanded = false,
   initialFilterQuery = '',
   usageById,
+  readAt,
+  reload,
   stale,
-}: FamilyPopoverProps & { usageById: Record<string, MemberUsageState>; stale: boolean }) {
+}: FamilyPopoverProps & {
+  usageById: Record<string, MemberUsageState>
+  stale: boolean
+  readAt?: number
+  reload?: () => Promise<void>
+}) {
   const { t } = useTranslation('session')
   const tokenUnit = useTokenUnit()
+  const [refreshing, setRefreshing] = useState(false)
   const finishedPanelId = useId()
   const [finishedExpanded, setFinishedExpanded] = useState(initialFinishedExpanded)
   const [filterQuery, setFilterQuery] = useState(initialFilterQuery)
@@ -428,6 +439,27 @@ function FamilyPopover({
             )}
           </div>
         </div>
+        {reload && (!!readAt || rollup.errorCount > 0) && (
+          <div className="flex items-center justify-between gap-2 text-caption text-muted-foreground">
+            {readAt ? (
+              <span title={new Date(readAt).toLocaleString()}>
+                {t('usageSince.updated', { time: new Date(readAt).toLocaleTimeString() })}
+              </span>
+            ) : null}
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={refreshing}
+              onClick={() => {
+                setRefreshing(true)
+                void reload().finally(() => setRefreshing(false))
+              }}
+            >
+              {refreshing ? <Spinner className="size-3" /> : <Icon icon={RefreshIcon} size={12} />}
+              {t('usageSince.refresh')}
+            </Button>
+          </div>
+        )}
         {notice && (
           <div className="ks-family__notice" role="status" data-testid="family-usage-notice">
             <span className="mt-0.5 grid shrink-0">
@@ -717,9 +749,21 @@ function FamilyMemberRow({
     summary.updatedAt > 0
       ? shortAgo(summary.updatedAt)
       : null
-  const subtitle = isSubagent
-    ? t('subagent.fallbackTitle')
-    : agentName(summary.agentId, hostOfSession(summary))
+  const model = useAgentOptionsStore((s) => {
+    if (summary.provider?.model) return summary.provider.model
+    if (!summary.model) return usageState.usage?.recordedModel ?? null
+    const agent = optionsOn(s, memberHostId)[summary.agentId]
+    return (
+      agent?.config
+        .find((o) => o.category === 'model')
+        ?.choices?.find((c) => c.value === summary.model)?.name ?? summary.model
+    )
+  })
+  const vendor = summary.provider && providerName(summary.provider.providerId, memberHostId)
+  const subtitle = [agentName(summary.agentId, memberHostId), model, summary.effort]
+    .filter(Boolean)
+    .join(' · ')
+  const fullSubtitle = [subtitle, vendor].filter(Boolean).join(' · ')
   const indent = inFinishedSection ? 0 : Math.min(depth, MAX_INDENT_DEPTH)
 
   const tokOk = usageState.loadState === 'ready' && hasKnownTokens(usageState.usage)
@@ -763,8 +807,8 @@ function FamilyMemberRow({
               </span>
             )}
           </span>
-          <span className="ks-family__row-meta">
-            {!inFinishedSection && (
+          <span className="ks-family__row-meta" title={fullSubtitle}>
+            {(!inFinishedSection || model) && (
               <>
                 <span className="truncate">{subtitle}</span>
                 <span aria-hidden>&middot;</span>
@@ -772,6 +816,7 @@ function FamilyMemberRow({
             )}
             <span
               className={cn(
+                'shrink-0 whitespace-nowrap',
                 status === 'waiting' && 'text-attention',
                 (status === 'error' || status === 'auth') && 'text-danger',
               )}

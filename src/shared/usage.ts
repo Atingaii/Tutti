@@ -42,6 +42,17 @@ export interface TokenParts extends UsageFigures {
   cacheWrite: number
 }
 
+/** Ledger rows since the selected user message. A missing split means no later dispatch. */
+export interface UsageSegment extends TokenParts {
+  model: string
+  afterDispatch: boolean
+  estimated: boolean
+}
+export interface UsageWindow {
+  since: number
+  splitAt?: number
+}
+
 export interface DayUsage extends TokenParts {
   /** Index into the request's days. */
   day: number

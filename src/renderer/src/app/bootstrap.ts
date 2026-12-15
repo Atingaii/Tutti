@@ -60,6 +60,7 @@ import {
   preparedRemoved,
   receivePrepared,
 } from '@renderer/features/session/new-session/prepared'
+import { familyUsageChanged } from '@renderer/stores/family-usage'
 import { clearSessionOutputsCache } from '@renderer/features/sidebar/use-outputs'
 import {
   hostAgentChanged,
@@ -419,7 +420,10 @@ export function onHostEvent(event: HostEvent, hostId: string | null = null): voi
   if (event.type === 'memory.changed') memoryChanged(hostId)
   if (event.type === 'plugins.changed') refreshHostPlugins(hostId)
   // The rest is each host's own: another host's goes to its Settings, if they have shown it.
-  if (hostId !== null && event.type === 'usage.changed') usageChanged(hostId)
+  if (event.type === 'usage.changed') {
+    familyUsageChanged(hostId)
+    if (hostId !== null) usageChanged(hostId)
+  }
   // Only this window's own host is asked to star, as the prompts show its record.
   if (event.type === 'star.changed') {
     if (hostId === null) receiveGitHubStar(event.state)

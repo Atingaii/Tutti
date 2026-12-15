@@ -25,6 +25,8 @@ import { Spinner } from '@renderer/components/ui/spinner'
 import { Glyph } from '@renderer/features/shell/glyph'
 import { useTokenUnit } from '@renderer/hooks/use-token-unit'
 import { exactCount, money, shortAgo, tokens } from '@renderer/lib/format'
+import { isWorkspace } from '@renderer/lib/platform'
+import { useFamilyPrefetch, useWebFamilyUsage } from '@renderer/stores/family-usage'
 import { cn } from '@renderer/lib/utils'
 import { agentName } from '@renderer/stores/agents'
 import { hostOfSession, sessionTitle } from '@renderer/stores/sessions'
@@ -97,6 +99,7 @@ export function SessionFamilyMenu({
   const { t } = useTranslation('session')
   const [open, setOpen] = useState(false)
 
+  const prefetch = useFamilyPrefetch(family)
   const parent = family.parent
   const parentHostId = parent ? hostOfSession(parent) : null
   const parentDot = useAgentDot(parent?.origin === 'subagent' ? parent.agentId : null, parentHostId)
@@ -121,6 +124,7 @@ export function SessionFamilyMenu({
         size="compact"
         aria-label={triggerLabel}
         title={triggerLabel}
+        {...prefetch}
         data-testid="session-family-trigger"
         className="ks-crumb ks-family-trigger h-6.5 min-w-24 shrink-1000 justify-start gap-1.5 pr-1.5 pl-1.5 font-normal"
       >
@@ -152,6 +156,7 @@ export function SessionFamilyMenu({
         type="button"
         aria-label={triggerLabel}
         title={triggerLabel}
+        {...prefetch}
         data-testid="session-family-trigger"
         className={cn(
           'ks-chip ks-family-chip',
@@ -209,55 +214,30 @@ export function SessionFamilyMenu({
   )
 }
 
-/** Mounted only while the popover is open so usage queries stay lazy and zero-cost at rest. */
-export function SessionFamilyPopoverContent({
-  family,
-  onClose,
-  initialFinishedExpanded = false,
-  initialFilterQuery = '',
-}: {
+interface FamilyPopoverProps {
   family: SessionFamily
   onClose: () => void
   initialFinishedExpanded?: boolean
   initialFilterQuery?: string
-}) {
-  const { t } = useTranslation('session')
-  const tokenUnit = useTokenUnit()
-  const finishedPanelId = useId()
-  const [finishedExpanded, setFinishedExpanded] = useState(initialFinishedExpanded)
-  const [filterQuery, setFilterQuery] = useState(initialFilterQuery)
-  const [visibleFinished, setVisibleFinished] = useState(FINISHED_PAGE_SIZE)
+}
 
+export function SessionFamilyPopoverContent(props: FamilyPopoverProps) {
+  return isWorkspace ? <WebFamilyPopover {...props} /> : <LiveFamilyPopover {...props} />
+}
+
+function WebFamilyPopover(props: FamilyPopoverProps) {
+  const usage = useWebFamilyUsage(props.family)
+  return <FamilyPopover {...props} {...usage} />
+}
+
+function LiveFamilyPopover(props: FamilyPopoverProps) {
+  const { family } = props
   const memberIds = useMemo(() => family.members.map((m) => m.summary.id), [family.members])
   const fetchKey = useMemo(
     () =>
       JSON.stringify(family.members.map((m) => [hostOfSession(m.summary), m.summary.id, m.status])),
     [family.members],
   )
-
-  const partition = useMemo(() => partitionFamilyMembers(family.members), [family.members])
-  const showFinishedFilter = partition.finishedSubagents.length > FINISHED_FILTER_THRESHOLD
-  const filteredFinished = useMemo(
-    () =>
-      showFinishedFilter
-        ? filterFinishedSubagents(partition.finishedSubagents, filterQuery, sessionTitle)
-        : partition.finishedSubagents,
-    [showFinishedFilter, partition.finishedSubagents, filterQuery],
-  )
-  const { visible: visibleFinishedMembers, remainingCount } = useMemo(
-    () => paginateFinishedSubagents(filteredFinished, visibleFinished),
-    [filteredFinished, visibleFinished],
-  )
-
-  const toggleFinished = () => {
-    setFinishedExpanded((prev) => {
-      if (prev) {
-        setFilterQuery('')
-        setVisibleFinished(FINISHED_PAGE_SIZE)
-      }
-      return !prev
-    })
-  }
 
   // Live usages already loaded in the renderer (including the active session's streaming turns).
   const liveUsageById = useThreadsStore(
@@ -322,11 +302,54 @@ export function SessionFamilyPopoverContent({
     () => mergeFamilyUsageSources(family.members, liveUsageById, fetched.byId, loading),
     [family.members, liveUsageById, fetched.byId, loading],
   )
+  return <FamilyPopover {...props} usageById={usageById} stale={false} />
+}
+
+function FamilyPopover({
+  family,
+  onClose,
+  initialFinishedExpanded = false,
+  initialFilterQuery = '',
+  usageById,
+  stale,
+}: FamilyPopoverProps & { usageById: Record<string, MemberUsageState>; stale: boolean }) {
+  const { t } = useTranslation('session')
+  const tokenUnit = useTokenUnit()
+  const finishedPanelId = useId()
+  const [finishedExpanded, setFinishedExpanded] = useState(initialFinishedExpanded)
+  const [filterQuery, setFilterQuery] = useState(initialFilterQuery)
+  const [visibleFinished, setVisibleFinished] = useState(FINISHED_PAGE_SIZE)
+
+  const partition = useMemo(() => partitionFamilyMembers(family.members), [family.members])
+  const showFinishedFilter = partition.finishedSubagents.length > FINISHED_FILTER_THRESHOLD
+  const filteredFinished = useMemo(
+    () =>
+      showFinishedFilter
+        ? filterFinishedSubagents(partition.finishedSubagents, filterQuery, sessionTitle)
+        : partition.finishedSubagents,
+    [showFinishedFilter, partition.finishedSubagents, filterQuery],
+  )
+  const { visible: visibleFinishedMembers, remainingCount } = useMemo(
+    () => paginateFinishedSubagents(filteredFinished, visibleFinished),
+    [filteredFinished, visibleFinished],
+  )
+
+  const toggleFinished = () => {
+    setFinishedExpanded((prev) => {
+      if (prev) {
+        setFilterQuery('')
+        setVisibleFinished(FINISHED_PAGE_SIZE)
+      }
+      return !prev
+    })
+  }
+
   const rollup = useMemo(
     () => rollupFamilyUsage(family.members, usageById),
     [family.members, usageById],
   )
-  const notice = familyRollupNotice(t, rollup)
+  const notice = stale ? t('sessionFamily.usage.refreshFailed') : familyRollupNotice(t, rollup)
+  const partial = isWorkspace && rollup.loadingCount > 0
   const costSubtitle = familyCostRollupSubtitle(t, rollup.cost)
   const estimatedNotes = familyEstimatedCostNotes(t, rollup.cost)
 
@@ -346,7 +369,7 @@ export function SessionFamilyPopoverContent({
               <span className="ks-family__metric-label">
                 {t('sessionFamily.usage.totalTokens')}
               </span>
-              {rollup.tokens.partial && (
+              {(rollup.tokens.partial || (partial && rollup.tokens.knownCount > 0)) && (
                 <span className="ks-family__tag">{t('sessionFamily.usage.partial')}</span>
               )}
             </div>
@@ -379,7 +402,7 @@ export function SessionFamilyPopoverContent({
           <div className="ks-family__metric">
             <div className="ks-family__metric-head">
               <span className="ks-family__metric-label">{t('sessionFamily.usage.totalCost')}</span>
-              {rollup.cost.partial ? (
+              {rollup.cost.partial || (partial && rollup.cost.knownCount > 0) ? (
                 <span className="ks-family__tag">{t('sessionFamily.usage.partial')}</span>
               ) : rollup.cost.estimatedCount > 0 ? (
                 <span className="ks-family__tag">{t('sessionFamily.usage.estimatedTag')}</span>
@@ -408,7 +431,10 @@ export function SessionFamilyPopoverContent({
         {notice && (
           <div className="ks-family__notice" role="status" data-testid="family-usage-notice">
             <span className="mt-0.5 grid shrink-0">
-              <Icon icon={rollup.errorCount > 0 ? Alert02Icon : InformationCircleIcon} size={13} />
+              <Icon
+                icon={stale || rollup.errorCount > 0 ? Alert02Icon : InformationCircleIcon}
+                size={13}
+              />
             </span>
             <span>{notice}</span>
           </div>

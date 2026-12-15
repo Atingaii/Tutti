@@ -782,6 +782,7 @@
       "loadingRow": "正在加载用量数据…",
       "rowTokensDetail": "{{total}} tokens（输入 {{input}} · 输出 {{output}}）",
       "loading_other": "正在加载 {{count}} 个会话的用量…",
+      "refreshFailed": "用量刷新失败，暂时显示上次的数据。",
       "loadFailed": "无法加载同组用量数据。",
       "allUnavailable": "同组会话暂无已上报的用量数据。",
       "missingBoth_other": "不含 {{count}} 个缺失用量数据的会话。",

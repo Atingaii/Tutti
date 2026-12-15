@@ -25,6 +25,7 @@ import { cn } from '@renderer/lib/utils'
 import { BranchNavigatorPopoverContent } from './branch-navigator'
 import { sessionLinkProps, useLinkSessionId } from './open-link'
 import { PlanChipPopoverContent, PlanRing } from './plan-chip'
+import { useFamilyPrefetch } from '@renderer/stores/family-usage'
 import { SessionFamilyPopoverContent } from './session-family-menu'
 import { summarizeFamilyTrigger, type SessionFamily } from './session-family-model'
 import type {
@@ -77,6 +78,7 @@ export function SessionHeaderOverflow({
   const { t: tg } = useTranslation('git')
   const [open, setOpen] = useState(false)
   const [subView, setSubView] = useState<OverflowSubView | null>(null)
+  const familyPrefetch = useFamilyPrefetch(family)
   const resolvedSessionId = useLinkSessionId(summary.id)
 
   if (hiddenIds.length === 0) return null
@@ -320,6 +322,7 @@ export function SessionHeaderOverflow({
                       key={id}
                       type="button"
                       className="ks-overflow-row"
+                      {...familyPrefetch}
                       data-testid="header-overflow-family"
                       onClick={() => setSubView('family')}
                     >

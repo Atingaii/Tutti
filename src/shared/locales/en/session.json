@@ -811,6 +811,7 @@
       "rowTokensDetail": "{{total}} tokens (In {{input}} · Out {{output}})",
       "loading_one": "Loading usage for {{count}} session…",
       "loading_other": "Loading usage for {{count}} sessions…",
+      "refreshFailed": "Could not refresh usage. Showing the last available figures.",
       "loadFailed": "Could not load usage data for this group.",
       "allUnavailable": "No usage data reported for sessions in this group yet.",
       "missingBoth_one": "Excludes {{count}} session with unavailable usage data.",

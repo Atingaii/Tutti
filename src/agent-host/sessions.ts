@@ -383,6 +383,7 @@ import {
   type ProjectMcpEntry,
   type QueuedPrompt,
   type SessionProviderView,
+  type SessionUsage,
   type SessionUsageCost,
   type SideChatEntry,
   type SideChatImage,
@@ -841,6 +842,7 @@ import { originOf, originText, restoredOrigins, type StoredOrigin } from './thre
 import { markPageDigested } from './threads/digest'
 import { ThreadStoreError, type ThreadStore } from './threads/store'
 import type { AntigravitySubagentUsageTarget } from './usage/antigravity-subagents'
+import type { SessionUsageTarget, SessionTotals } from './usage/db'
 import { normalizeModel, priceFor, type UsageRow } from './usage/model'
 import { buildTurnUsage, recordRows } from './usage/record'
 
@@ -1284,6 +1286,10 @@ export interface SessionManagerDeps {
     record(rows: UsageRow[]): void
     /** Reads what is new in these agents' logs, when Usage on this computer is on. */
     syncAgents(agentIds: AgentId[]): Promise<void>
+    sessionTotals?(
+      targets: readonly SessionUsageTarget[],
+      active: AgentId[],
+    ): Promise<SessionTotals>
     /** 读取传统线程缺失的每回合用量明细；传入 `turnEntryIds` 时可按主键精准点查。 */
     sessionTurnUsage?(
       sessionId: string,
@@ -12906,9 +12912,9 @@ export class SessionManager {
       if (entry.kind === 'turn_end' && entry.usage === undefined) missingIds.push(entry.id)
     }
     if (missingIds.length === 0) return entries
-    const byTurn = await reader(sessionId, missingIds).catch(
-      () => ({}) as Record<string, TurnUsage>,
-    )
+    const byTurn = await reader
+      .call(this.deps.usage, sessionId, missingIds)
+      .catch(() => ({}) as Record<string, TurnUsage>)
     if (Object.keys(byTurn).length === 0) return entries
     let changed = false
     const next = entries.map((entry) => {
@@ -12934,9 +12940,9 @@ export class SessionManager {
       }
     }
     if (missingIds.length === 0) return thread
-    const byTurn = await reader(sessionId, missingIds).catch(
-      () => ({}) as Record<string, TurnUsage>,
-    )
+    const byTurn = await reader
+      .call(this.deps.usage, sessionId, missingIds)
+      .catch(() => ({}) as Record<string, TurnUsage>)
     if (Object.keys(byTurn).length === 0) return thread
     let changed = false
     const entries = thread.entries.map((item) => {
@@ -21683,13 +21689,7 @@ export class SessionManager {
     return out
   }
 
-  /**
-   * 批量获取已知会话的实时或持久化用量（按请求顺序去重）：
-   * - 未知会话将被忽略；
-   * - 协议层已上报会话级 `cost` 时标记 `source: 'reported'` 并优先采用；
-   * - 协议层缺失 `cost` 时，按各轮 `turn_end.usage.costUsd` 累加估算费用兜底（USD），
-   *   若历史会话尚未落盘 `turn_end.usage`，则回退查询 `usage.sessionTurnUsage` 补齐。
-   */
+  /** Match the Usage page first. Fall back to saved turns when the worker has no rows. */
   async usages(sessionIds: readonly string[]): Promise<SessionUsageItem[]> {
     const unique: string[] = []
     const seen = new Set<string>()
@@ -21704,46 +21704,72 @@ export class SessionManager {
         storedIds.push(id)
       }
     }
-    const stored =
-      storedIds.length > 0 && this.deps.threads ? await this.deps.threads.usages(storedIds) : {}
-    const turnUsageReader = this.deps.usage?.sessionTurnUsage
-    return await Promise.all(
+    const targets: SessionUsageTarget[] = []
+    const active = new Set<AgentId>()
+    const keys = new Map<string, SessionUsageTarget>()
+    for (const id of unique) {
+      const live = this.live.get(id)
+      const record = live?.record ?? this.records.get(id)
+      if (!record) continue
+      const { agentId, acpSessionId } = record
+      const target: SessionUsageTarget = { id, agentId, acpSessionId }
+      if (
+        live &&
+        (isWorkingSessionStatus(live.thread.session.status) ||
+          Date.now() - live.thread.session.updatedAt < 60_000)
+      )
+        active.add(agentId)
+      // Forks can share one external transcript. Never charge the whole log to both.
+      if (acpSessionId) {
+        const key = JSON.stringify([agentId, acpSessionId])
+        const previous = keys.get(key)
+        if (previous) {
+          previous.acpSessionId = null
+          target.acpSessionId = null
+        } else keys.set(key, target)
+      }
+      targets.push(target)
+    }
+    const usageStore = this.deps.usage
+    const [stored, totals] = await Promise.all([
+      storedIds.length && this.deps.threads
+        ? this.deps.threads.usages(storedIds)
+        : ({} as Record<string, SessionUsage | null>),
+      usageStore?.sessionTotals?.(targets, [...active]) ?? ({} as SessionTotals),
+    ])
+    return Promise.all(
       unique.map(async (sessionId) => {
         const live = this.live.get(sessionId)
-        if (live) {
-          const raw = live.thread.session.usage
-          if (raw && hasValidSessionCost(raw.cost) && raw.cost.source !== 'estimated') {
-            return { sessionId, usage: resolveSessionUsageCost(raw, null) }
+        const raw = live ? live.thread.session.usage : (stored[sessionId] ?? null)
+        const ledger = Object.hasOwn(totals, sessionId) ? totals[sessionId] : undefined
+        if (ledger) return { sessionId, usage: resolveSessionUsageCost(raw, null, ledger) }
+        if (
+          raw &&
+          hasValidSessionCost(raw.cost) &&
+          (raw.cost.amount > 0 || raw.cost.currency !== 'USD' || raw.cost.source === 'estimated')
+        ) {
+          return {
+            sessionId,
+            usage: resolveSessionUsageCost(raw, raw.cost.source === 'estimated' ? raw.cost : null),
           }
+        }
+        let estimated: SessionUsageCost | null = null
+        let legacy = !live
+        if (live) {
           const samples: TurnCostSample[] = []
-          let hasLegacyTurnEnd = false
           for (const entryId of live.thread.order) {
             const entry = live.thread.byId[entryId]
             if (entry?.kind !== 'turn_end') continue
             if (entry.usage) samples.push(entry.usage)
-            else hasLegacyTurnEnd = true
+            else legacy = true
           }
-          let estimated = estimateSessionCostFromTurns(samples)
-          if (!estimated && hasLegacyTurnEnd && turnUsageReader) {
-            const byTurn = await turnUsageReader(sessionId).catch(
-              () => ({}) as Record<string, TurnUsage>,
-            )
-            estimated = estimateSessionCostFromTurns(Object.values(byTurn))
-          }
-          return { sessionId, usage: resolveSessionUsageCost(raw, estimated) }
+          estimated = estimateSessionCostFromTurns(samples)
         }
-        const storedUsage = stored[sessionId] ?? null
-        if (storedUsage && hasValidSessionCost(storedUsage.cost)) {
-          return { sessionId, usage: resolveSessionUsageCost(storedUsage, null) }
+        if (!estimated && legacy && !usageStore?.sessionTotals && usageStore?.sessionTurnUsage) {
+          const turns = await usageStore.sessionTurnUsage(sessionId).catch(() => ({}))
+          estimated = estimateSessionCostFromTurns(Object.values(turns))
         }
-        let estimated: SessionUsageCost | null = null
-        if (turnUsageReader) {
-          const byTurn = await turnUsageReader(sessionId).catch(
-            () => ({}) as Record<string, TurnUsage>,
-          )
-          estimated = estimateSessionCostFromTurns(Object.values(byTurn))
-        }
-        return { sessionId, usage: resolveSessionUsageCost(storedUsage, estimated) }
+        return { sessionId, usage: resolveSessionUsageCost(raw, estimated) }
       }),
     )
   }

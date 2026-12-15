@@ -4,8 +4,8 @@
 import { existsSync, mkdirSync, renameSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync, type SQLOutputValue, type StatementSync } from 'node:sqlite'
-import type { AgentId, TurnUsage } from '@shared/thread'
-import { SESSION_PAGE_SIZE } from '@shared/usage'
+import type { AgentId, SessionUsage, TurnUsage } from '@shared/thread'
+import { partsTotal, SESSION_PAGE_SIZE } from '@shared/usage'
 import type {
   ClockRequest,
   DayUsage,
@@ -577,6 +577,13 @@ export interface UsageReclaimResult {
 /** Which source counts for each agent; an agent left out counts nothing. */
 export type SourceMap = Partial<Record<AgentId, UsageSource>>
 
+export interface SessionUsageTarget {
+  id: string
+  agentId: AgentId
+  acpSessionId: string | null
+}
+export type SessionTotals = Record<string, Pick<SessionUsage, 'cost' | 'tokens' | 'accountedBy'>>
+
 export type DbSummary = Omit<UsageSummary, 'sources' | 'first' | 'agents' | 'projects'> & {
   projects: Omit<UsageSummary['projects'][number], 'scratch'>[]
 }
@@ -673,8 +680,14 @@ function bucketSums(long: string) {
 
 const SUMS = bucketSums('l.')
 
-// The precomputed buckets deliberately omit session identities. For a Bot query, price
-// only the matching rows, including the long-input surcharge on individual log requests.
+// Precomputed buckets omit session identities. Bot and family views use the same
+// per-request pricing, including the long-input surcharge on individual log requests.
+const PRICED_ROWS = `priced AS (
+    SELECT *,1 AS rows,turn AS turns,cost IS NOT NULL AS reported,
+      is_long * input AS long_input, is_long * (output+COALESCE(reasoning,0)) AS long_output,
+      is_long * cache_read AS long_cache_read, is_long * cache_write AS long_cache_write
+    FROM matched
+  )`
 const BOT_USAGE = `
   WITH matched AS (
     SELECT u.*,o.bot_id,o.name,o.role, CAST(u.at / ${QUARTER_MS} AS INTEGER) AS quarter,
@@ -682,14 +695,9 @@ const BOT_USAGE = `
     FROM usage u CROSS JOIN temp.bot_owners o USING(agent_id, session_id, source)
     WHERE u.at>=? AND u.at<? AND (? IS NULL OR u.model=?)
       AND (? IS NULL OR COALESCE(u.project,'') IN (SELECT value FROM json_each(?)))
-  ), priced AS (
-    SELECT *,1 AS rows,turn AS turns,cost IS NOT NULL AS reported,
-      is_long * input AS long_input, is_long * (output+COALESCE(reasoning,0)) AS long_output,
-      is_long * cache_read AS long_cache_read, is_long * cache_write AS long_cache_write
-    FROM matched
-  )`
-const BOT_SUMS = bucketSums('b.long_')
-const BOT_FROM = 'FROM priced b LEFT JOIN temp.prices AS p ON p.model=b.model'
+  ), ${PRICED_ROWS}`
+const REQUEST_SUMS = bucketSums('b.long_')
+const REQUEST_FROM = 'FROM priced b LEFT JOIN temp.prices AS p ON p.model=b.model'
 
 const FILTER_WHERE = `
   WHERE b.quarter >= ? AND b.quarter < ?
@@ -698,6 +706,18 @@ const FILTER_WHERE = `
 
 function prepareAll(db: DatabaseSync) {
   const sql = (text: string): StatementSync => db.prepare(text)
+  // One indexed lookup per member in the worker, independent of other sessions' histories.
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS usage_log_session ON usage(agent_id,session_id) WHERE source='log'",
+  )
+  const sessionSum = (where: string) =>
+    sql(`
+    WITH matched AS (
+      SELECT *,source='log' AND input+cache_read+cache_write > ${LONG_INPUT} AS is_long
+      FROM usage WHERE ${where}
+    ), ${PRICED_ROWS}
+    SELECT ${REQUEST_SUMS}, MAX(b.reported=0 AND p.model IS NOT NULL) AS estimated
+    ${REQUEST_FROM} HAVING COUNT(*)>0`)
   // Pin the small side of the join to an indexed temporary table. Otherwise SQLite
   // can rescan an agent's entire history once per delegated session.
   db.exec(`CREATE TEMP TABLE bot_owners (
@@ -782,14 +802,14 @@ function prepareAll(db: DatabaseSync) {
       ${FILTER_WHERE}
       GROUP BY b.agent_id, b.source, b.model`),
     botTotals: sql(`${BOT_USAGE}
-      SELECT b.agent_id,b.bot_id,coalesce(max(case when b.role='main' then b.name end),max(b.name)) AS name,${BOT_SUMS}
-      ${BOT_FROM} GROUP BY b.bot_id,b.agent_id`),
+      SELECT b.agent_id,b.bot_id,coalesce(max(case when b.role='main' then b.name end),max(b.name)) AS name,${REQUEST_SUMS}
+      ${REQUEST_FROM} GROUP BY b.bot_id,b.agent_id`),
     botBuckets: sql(`${BOT_USAGE}
-      SELECT b.quarter,b.agent_id,b.model,b.project,${BOT_SUMS}
-      ${BOT_FROM} GROUP BY b.quarter,b.agent_id,b.model,b.project ORDER BY b.quarter`),
+      SELECT b.quarter,b.agent_id,b.model,b.project,${REQUEST_SUMS}
+      ${REQUEST_FROM} GROUP BY b.quarter,b.agent_id,b.model,b.project ORDER BY b.quarter`),
     botDetails: sql(`${BOT_USAGE}
-      SELECT b.agent_id,b.session_id,b.source,b.role,b.project,max(b.at) AS last,${BOT_SUMS}
-      ${BOT_FROM} GROUP BY b.agent_id,b.session_id,b.source,b.role,b.project
+      SELECT b.agent_id,b.session_id,b.source,b.role,b.project,max(b.at) AS last,${REQUEST_SUMS}
+      ${REQUEST_FROM} GROUP BY b.agent_id,b.session_id,b.source,b.role,b.project
       ORDER BY last DESC,b.agent_id,b.session_id,b.project LIMIT ? OFFSET ?`),
     // Read the underlying records only on demand. The chart buckets omit session IDs.
     sessionGroups: sql(`
@@ -818,7 +838,9 @@ function prepareAll(db: DatabaseSync) {
     stats: sql(`
       SELECT agent_id, source, SUM(rows) AS rows, MIN(quarter) AS first, MAX(quarter) AS last
       FROM buckets GROUP BY agent_id, source`),
-    // 使用 `+source` 屏蔽二级索引 `usage_by_agent`，强制命中 WITHOUT ROWID 主键 `key` 范围 B-Tree 索引。
+    // The unary plus keeps recorded-turn reads on the primary key range index.
+    sessionLogTotal: sessionSum("source='log' AND agent_id=? AND session_id=?"),
+    sessionRecordedTotal: sessionSum("key>=? AND key<? AND +source='kettu'"),
     sessionKettuRows: sql(`
       SELECT key, model, input, output, reasoning, cache_read, cache_write, cache_write_1h, cost
       FROM usage
@@ -1456,6 +1478,43 @@ export class UsageDb {
         })),
       [],
     )
+  }
+
+  sessionTotals(targets: readonly SessionUsageTarget[], sources: SourceMap): SessionTotals {
+    return this.guard((sql) => {
+      const out: SessionTotals = Object.create(null)
+      for (const { id, agentId, acpSessionId } of targets) {
+        const log =
+          acpSessionId && sources[agentId] === 'log'
+            ? sql.sessionLogTotal.get(agentId, acpSessionId)
+            : undefined
+        const row = log ?? sql.sessionRecordedTotal.get('ob:' + id + ':', 'ob:' + id + ';')
+        if (!row) continue
+        const value = parts(row)
+        const { input, output, reasoning, cacheRead, cacheWrite } = value
+        out[id] = {
+          accountedBy: log ? 'log' : 'kettu',
+          tokens: {
+            total: partsTotal(value),
+            input,
+            output: output + reasoning,
+            thought: reasoning || null,
+            cacheRead,
+            cacheWrite,
+          },
+          cost:
+            value.cost === null
+              ? null
+              : {
+                  amount: value.cost,
+                  currency: 'USD',
+                  source: row.estimated || value.unpricedTokens > 0 ? 'estimated' : 'reported',
+                  ...(value.unpricedTokens > 0 ? { partial: true as const } : {}),
+                },
+        }
+      }
+      return out
+    }, {})
   }
 
   /**

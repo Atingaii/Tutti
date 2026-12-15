@@ -45,7 +45,7 @@ export interface SessionFamily {
   activity: FamilyActivity
 }
 
-export type UsageLoadState = 'ready' | 'loading' | 'error'
+export type UsageLoadState = 'ready' | 'loading' | 'pending' | 'error'
 
 export interface MemberUsageState {
   loadState: UsageLoadState
@@ -402,6 +402,7 @@ export function formatMemberUsageTooltip(
     money: (amount: number, currency: string) => string
   },
 ): string | undefined {
+  if (usageState.loadState === 'pending') return t('sessionFamily.usage.awaitingUsage')
   if (usageState.loadState === 'loading') return t('sessionFamily.usage.loadingRow')
   if (usageState.loadState === 'error') return t('sessionFamily.usage.rowLoadFailed')
   const usage = usageState.usage
@@ -433,6 +434,12 @@ export function formatMemberUsageTooltip(
     }
   } else {
     parts.push(t('sessionFamily.usage.costUnavailable'))
+  }
+  if (usage?.reportedCost) {
+    const { amount, currency } = usage.reportedCost
+    parts.push(
+      t('sessionFamily.usage.rowReportedCost', { cost: formatters.money(amount, currency) }),
+    )
   }
   return parts.join(' \u00b7 ')
 }
@@ -922,13 +929,8 @@ export function summarizeFamilyTrigger(family: SessionFamily): FamilyTriggerSumm
   }
 }
 
-/**
- * 合并渲染端已加载的实时会话用量与后端 `sessions.usages` 拉取结果：
- * - 实时会话已有协议层实报费用时优先采用实时数据，保证流式刷新实时性；
- * - 实时会话缺少费用（如 Antigravity / Codex 未上报 `session.usage.cost`）时，
- *   保留实时 tokens 与上下文统计，并用后端估算兜底费用补全 `cost`；
- * - 实时数据本身为空且后端请求尚未返回时保持 `loading`，避免首帧误闪「无数据」。
- */
+// A ledger snapshot pairs cost with its exact token set. Older hosts only supply turn
+// estimates, so keep live measurements unless an explicit zero would mask an estimate.
 export function mergeFamilyUsageSources(
   members: readonly Pick<SessionFamilyMember, 'summary'>[],
   liveById: Readonly<Record<string, SessionUsage | null>>,
@@ -943,8 +945,21 @@ export function mergeFamilyUsageSources(
       const hasFetched = Object.hasOwn(fetchedById, id)
       const fetched = hasFetched ? fetchedById[id] : undefined
       const fetchedUsage = fetched?.loadState === 'ready' ? fetched.usage : null
-      if (hasKnownCost(liveUsage)) {
-        merged[id] = { loadState: 'ready', usage: liveUsage }
+      // The usage worker chose one source for both tokens and cost. A live session can
+      // carry an explicit zero charge even when its API usage has a nonzero value.
+      if (
+        fetchedUsage?.accountedBy ||
+        (isEstimatedCost(fetchedUsage) && liveUsage?.cost?.amount === 0)
+      ) {
+        merged[id] = { loadState: 'ready', usage: fetchedUsage }
+      } else if (hasKnownCost(liveUsage)) {
+        merged[id] = {
+          loadState: 'ready',
+          usage:
+            liveUsage && !hasKnownTokens(liveUsage) && fetchedUsage?.tokens
+              ? { ...liveUsage, tokens: fetchedUsage.tokens }
+              : liveUsage,
+        }
       } else if (fetchedUsage && hasKnownCost(fetchedUsage)) {
         merged[id] = {
           loadState: 'ready',
@@ -969,6 +984,17 @@ export function mergeFamilyUsageSources(
       merged[id] = { loadState: 'loading', usage: null }
     } else {
       merged[id] = { loadState: 'ready', usage: null }
+    }
+    const selected = merged[id]
+    if (
+      selected?.loadState === 'ready' &&
+      !selected.usage?.accountedBy &&
+      !hasKnownTokens(selected.usage) &&
+      (!selected.usage?.cost || selected.usage.cost.amount === 0) &&
+      isActivelyRunning(member.summary)
+    ) {
+      // An initial zero before the first measurement is not a settled free request.
+      merged[id] = { loadState: 'pending', usage: null }
     }
   }
   return merged

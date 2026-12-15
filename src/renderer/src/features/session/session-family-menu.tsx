@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useMemo, useState } from 'react'
 import { GlideList } from '@renderer/components/glide-list'
 import {
   Alert02Icon,
@@ -230,7 +230,8 @@ export function SessionFamilyPopoverContent({
 
   const memberIds = useMemo(() => family.members.map((m) => m.summary.id), [family.members])
   const fetchKey = useMemo(
-    () => family.members.map((m) => `${m.summary.id}:${m.summary.updatedAt}`).join('|'),
+    () =>
+      JSON.stringify(family.members.map((m) => [hostOfSession(m.summary), m.summary.id, m.status])),
     [family.members],
   )
 
@@ -279,16 +280,43 @@ export function SessionFamilyPopoverContent({
 
   const loading = fetched.key !== fetchKey
 
+  const recentlyUpdated = useEffectEvent(() =>
+    family.members.some(({ summary }) => Date.now() - summary.updatedAt < 45_000),
+  )
+  const fetchMembers = useEffectEvent(() => fetchFamilyUsages(family.members))
   useEffect(() => {
     let cancelled = false
-    void fetchFamilyUsages(family.members).then((byId) => {
-      if (cancelled) return
-      setFetched({ key: fetchKey, byId })
-    })
+    let busy = false
+    // Allow the final log write to catch up once after the running -> idle transition.
+    let finalRead = !family.activity.hasActive && recentlyUpdated()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const refresh = async () => {
+      if (cancelled || busy || document.hidden) return
+      clearTimeout(timer)
+      busy = true
+      try {
+        const byId = await fetchMembers()
+        if (!cancelled) setFetched({ key: fetchKey, byId })
+      } finally {
+        busy = false
+        if (!cancelled && !document.hidden && (family.activity.hasActive || finalRead)) {
+          timer = setTimeout(refresh, family.activity.hasActive ? 12_000 : 32_000)
+          finalRead = false
+        }
+      }
+    }
+    const visible = () => {
+      if (document.hidden) clearTimeout(timer)
+      else void refresh()
+    }
+    void refresh()
+    document.addEventListener('visibilitychange', visible)
     return () => {
       cancelled = true
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', visible)
     }
-  }, [family.members, fetchKey])
+  }, [fetchKey, family.activity.hasActive])
 
   const usageById = useMemo(
     () => mergeFamilyUsageSources(family.members, liveUsageById, fetched.byId, loading),
@@ -736,6 +764,10 @@ function FamilyMemberRow({
           <span className="ks-family__usage tabular" title={usageTitle}>
             {usageState.loadState === 'loading' ? (
               <span className="ks-family__usage-missing">&hellip;</span>
+            ) : usageState.loadState === 'pending' ? (
+              <span className="ks-family__usage-missing">
+                {t('sessionFamily.usage.awaitingUsage')}
+              </span>
             ) : usageState.loadState === 'error' ? (
               <span className="ks-family__usage-missing">
                 {t('sessionFamily.usage.unavailableShort')}

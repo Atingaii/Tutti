@@ -773,6 +773,8 @@
       "noCostShort": "无费用",
       "tokensUnavailable": "缺失 Token 数据",
       "costUnavailable": "缺失费用数据",
+      "awaitingUsage": "待上报",
+      "rowReportedCost": "智能体上报费用 {{cost}}",
       "rowCostEstimated": "{{cost}}（按内置价目表估算）",
       "rowCostEstimatedPartial": "{{cost}}（按内置价目表估算，不含无定价轮次）",
       "rowUnavailable": "该会话暂无可用用量数据",

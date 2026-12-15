@@ -27,7 +27,14 @@ import {
   AntigravitySubagentUsageCollector,
   type AntigravitySubagentUsageTarget,
 } from './antigravity-subagents'
-import type { DbSummaryFilter, SourceMap, SourceStats, UsageDbStatus } from './db'
+import type {
+  DbSummaryFilter,
+  SourceMap,
+  SourceStats,
+  UsageDbStatus,
+  SessionTotals,
+  SessionUsageTarget,
+} from './db'
 import { deduplicateReaderLocations, type RealpathFn } from './locations'
 import { PRICES, type LogReader, type UsageRow } from './model'
 import type { ScanResult } from './protocol'
@@ -96,6 +103,7 @@ export class UsageManager {
   private activeReaders: LogReader[] = []
   private readonly readerById = new Map<AgentId, LogReader>()
   private readonly logs = new Map<AgentId, LogState>()
+  private lastFamilyScan = -Infinity
   private stats: SourceStats[] = []
   private unavailable = false
   private firstTimer: ReturnType<typeof setTimeout> | null = null
@@ -257,6 +265,28 @@ export class UsageManager {
         'warn',
         `Could not record Antigravity subagent usage: ${(error as Error).message}`,
       )
+      return {}
+    }
+  }
+
+  async sessionTotals(
+    targets: readonly SessionUsageTarget[],
+    active: AgentId[],
+  ): Promise<SessionTotals> {
+    const { store } = this.deps
+    if (!targets.length || !store || this.unavailable || this.stopped) return {}
+    // OpenCode records completed requests before its turn ends. Avoid a scan per poll or per window.
+    if (this.fromComputer && !this.scanning && this.now() - this.lastFamilyScan >= 30_000) {
+      const ids = active.filter((id) => harnessOf(id) === 'opencode')
+      if (ids.length) {
+        this.lastFamilyScan = this.now()
+        await this.syncAgents(ids)
+      }
+    }
+    try {
+      return await store.sessionTotals(targets, this.sources('computer'))
+    } catch (error) {
+      this.deps.log('warn', 'Could not price session usage: ' + (error as Error).message)
       return {}
     }
   }

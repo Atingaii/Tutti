@@ -6,7 +6,15 @@ import type { ClockRequest, ScanProgress, TokenParts } from '@shared/usage'
 import { isDiskFullText } from '../disk-full'
 import { t } from '../i18n'
 import { notifyStorageWrite, type LogFn } from '../storage'
-import type { DbSummary, DbSummaryFilter, SourceMap, SourceStats, UsageDbStatus } from './db'
+import type {
+  DbSummary,
+  DbSummaryFilter,
+  SourceMap,
+  SourceStats,
+  UsageDbStatus,
+  SessionTotals,
+  SessionUsageTarget,
+} from './db'
 import { applyPriceSnapshot, PRICES, type UsageRow } from './model'
 import { watchPrices } from './price-cache'
 import type { ScanRequest, UsageReply, UsageRequest } from './protocol'
@@ -202,6 +210,13 @@ export class UsageStore {
     sources: SourceMap,
   ): Promise<(TokenParts & { agentId: AgentId })[]> {
     return this.request({ op: 'totals', from, to, sources })
+  }
+
+  sessionTotals(
+    targets: readonly SessionUsageTarget[],
+    sources: SourceMap,
+  ): Promise<SessionTotals> {
+    return this.request({ op: 'sessionTotals', targets, sources })
   }
 
   sessionTurnUsage(

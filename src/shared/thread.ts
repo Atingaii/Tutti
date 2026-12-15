@@ -1043,6 +1043,9 @@ export interface SessionUsageCost {
 }
 
 export interface SessionUsage {
+  /** Only on family rollups. Keep the session charge separate from the usage ledger. */
+  reportedCost?: SessionUsageCost
+  accountedBy?: 'log' | 'kettu'
   used: number // tokens in the context window now
   size: number // the context window
   cost: SessionUsageCost | null

@@ -1699,7 +1699,12 @@ export class ThreadDb {
           continue
         }
         const usage = head.session.usage
-        if (usage && hasValidSessionCost(usage.cost) && usage.cost.source !== 'estimated') {
+        if (
+          usage &&
+          hasValidSessionCost(usage.cost) &&
+          usage.cost.source !== 'estimated' &&
+          usage.cost.amount > 0
+        ) {
           out[sessionId] = resolveSessionUsageCost(usage, null)
           continue
         }

@@ -2164,7 +2164,7 @@ describe('会话估算费用兜底与同组费用聚合（turn-usage）', () => 
     expect(estimateSessionCostFromTurns([{ costUsd: Number.NaN }, { costUsd: -1 }])).toBeNull()
   })
 
-  it('协议实报费用优先（含 $0.00 实报），缺省时以估算值兜底', () => {
+  it('preserves reported charges separately when a zero would hide a priced turn', () => {
     const estimated = { amount: 1.42, currency: 'USD', source: 'estimated' as const }
     const baseUsage: SessionUsage = {
       used: 12_000,
@@ -2185,10 +2185,20 @@ describe('会话估算费用兜底与同组费用聚合（turn-usage）', () => 
         ?.cost,
     ).toEqual({ amount: 0.42, currency: 'USD', source: 'reported' })
 
+    const free = { ...baseUsage, cost: { amount: 0, currency: 'USD' } }
+    expect(resolveSessionUsageCost(free, estimated)).toMatchObject({
+      cost: estimated,
+      reportedCost: { amount: 0, currency: 'USD', source: 'reported' },
+    })
+    expect(resolveSessionUsageCost(free, null)?.cost).toEqual({
+      amount: 0,
+      currency: 'USD',
+      source: 'reported',
+    })
     expect(
-      resolveSessionUsageCost({ ...baseUsage, cost: { amount: 0, currency: 'USD' } }, estimated)
-        ?.cost,
-    ).toEqual({ amount: 0, currency: 'USD', source: 'reported' })
+      resolveSessionUsageCost({ ...free, cost: { amount: 0, currency: 'credits' } }, estimated)
+        ?.cost?.currency,
+    ).toBe('credits')
 
     expect(resolveSessionUsageCost(baseUsage, estimated)).toEqual({
       ...baseUsage,
@@ -2202,6 +2212,16 @@ describe('会话估算费用兜底与同组费用聚合（turn-usage）', () => 
       tokens: null,
     })
 
+    const ledger = { accountedBy: 'log' as const, tokens: baseUsage.tokens, cost: estimated }
+    const charged = { ...baseUsage, cost: { amount: 0.37, currency: 'USD' } }
+    expect(resolveSessionUsageCost(charged, null, ledger)).toMatchObject({
+      cost: estimated,
+      reportedCost: { ...charged.cost, source: 'reported' },
+      tokens: ledger.tokens,
+      accountedBy: 'log',
+    })
+    expect(charged.cost).toEqual({ amount: 0.37, currency: 'USD' })
+    expect(resolveSessionUsageCost(free, null, ledger)?.cost).toEqual(estimated)
     expect(resolveSessionUsageCost(baseUsage, null)).toBe(baseUsage)
     expect(resolveSessionUsageCost(null, null)).toBeNull()
   })

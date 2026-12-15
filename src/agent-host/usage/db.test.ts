@@ -87,6 +87,77 @@ describe('priceFor variant matching', () => {
 })
 
 describe('request pricing in usage buckets', () => {
+  it('prices a family from the selected request source without overlapping turn rows', () => {
+    const db = UsageDb.open(tempFile(), () => {})
+    const target = { id: 's1', agentId: 'opencode', acpSessionId: 'remote' } as const
+    const row: UsageRow = {
+      source: 'log',
+      sessionId: 'remote',
+      agentId: 'opencode',
+      key: 'req:1',
+      input: 1000,
+      output: 500,
+      reasoning: 50,
+      cacheRead: 300000,
+      cacheWrite: 200,
+      cacheWrite1h: 20,
+      turn: 0,
+      model: 'gpt-6.2-sol',
+      project: '/repo',
+      at: 1000,
+    }
+    try {
+      db.write([
+        row,
+        { ...row, key: 'req:2', cost: 0.25 },
+        { ...row, key: 'req:3', cost: 0 },
+        { ...row, key: 'other', agentId: 'codex', cost: 50 },
+        {
+          ...row,
+          key: 'ob:s1:e:0:m',
+          source: 'kettu',
+          input: 20,
+          output: 30,
+          reasoning: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cacheWrite1h: 0,
+        },
+        { ...row, key: 'ob:s10:e:0:m', source: 'kettu', cost: 100 },
+      ])
+      const sources = { opencode: 'log' } as const
+      const query = () => db.sessionTotals([target], sources).s1!
+      const item = query()
+      expect(item.cost?.amount).toBeCloseTo(db.totals(0, 900000, sources)[0]!.cost!, 10)
+      expect(item.tokens?.total).toBe(301750 * 3)
+      expect(item.accountedBy).toBe('log')
+      expect(item.cost?.source).toBe('estimated')
+      const local = db.sessionTotals([target], { opencode: 'kettu' }).s1!
+      expect(local.tokens?.total).toBe(50)
+      expect(local.cost?.amount).toBeCloseTo(
+        db.totals(0, 900000, { opencode: 'kettu' })[0]!.cost! - 100,
+        10,
+      )
+      expect(db.sessionTotals([{ ...target, acpSessionId: 'missing' }], sources).s1).toEqual(local)
+      db.setPrices({
+        asOf: '2026-12-15',
+        models: { [row.model]: { input: 0.002, output: 0, cacheRead: 0, cacheWrite: 0 } },
+      })
+      expect(query().cost?.amount).toBeCloseTo(2.25)
+      db.write([{ ...row, key: 'unpriced', model: 'unlisted-model' }])
+      expect(query().cost?.partial).toBe(true)
+      db.write([{ ...row, key: 'free', sessionId: 'free', cost: 0 }])
+      expect(
+        db.sessionTotals([{ ...target, id: 's2', acpSessionId: 'free' }], sources).s2?.cost,
+      ).toEqual({ amount: 0, currency: 'USD', source: 'reported' })
+      expect(db.sessionTotals([{ ...target, id: 's2', acpSessionId: 'absent' }], sources)).toEqual(
+        {},
+      )
+    } finally {
+      db.close()
+    }
+  })
+
   it('reprices old and new buckets in place without overriding reported costs', () => {
     const db = UsageDb.open(tempFile(), () => {})
     const row: UsageRow = {
@@ -560,6 +631,12 @@ describe('UsageDb.sessionTurnUsage', () => {
     })
     try {
       await store.ready
+      const viaWorker = await store.sessionTotals(
+        [{ id: 's1', agentId: 'codex', acpSessionId: null }],
+        {},
+      )
+      expect(viaWorker.s1?.accountedBy).toBe('kettu')
+      expect(viaWorker.s1?.tokens?.total).toBeGreaterThan(0)
       const viaStore = await store.sessionTurnUsage('s1', ['e:4', 'e:9'])
       expect(Object.keys(viaStore).sort()).toEqual(['e:4', 'e:9'])
       expect(viaStore['e:4']!.models[0]!.input).toBe(1000)

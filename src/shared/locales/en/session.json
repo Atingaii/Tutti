@@ -801,6 +801,8 @@
       "noCostShort": "No cost",
       "tokensUnavailable": "Tokens unavailable",
       "costUnavailable": "Cost unavailable",
+      "awaitingUsage": "Awaiting usage",
+      "rowReportedCost": "Agent-reported cost: {{cost}}",
       "rowCostEstimated": "{{cost}} (estimated from built-in price list)",
       "rowCostEstimatedPartial": "{{cost}} (estimated from built-in price list; excludes unpriced turns)",
       "rowUnavailable": "Usage data unavailable for this session",

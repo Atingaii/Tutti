@@ -212,22 +212,43 @@ export function estimateSessionCostFromTurns(
   }
 }
 
-/**
- * 生成对外返回的会话用量，统一区分协议层实报与单轮估算兜底：
- * - 若协议层已上报有效非估算 `cost`，优先保留并显式标记 `source: 'reported'`；
- * - 否则在存在 `estimatedCost` 时以估算值兜底（即便原 `usage` 为 `null` 也构造含费用的兜底对象）；
- * - 若均无有效费用，则保留原有状态（不覆盖为 0）。
- */
+// A zero-dollar charge can coexist with a nonzero API estimate (e.g. a subscription).
+// Preserve the reported amount for the tooltip and never combine the two figures.
 export function resolveSessionUsageCost(
   usage: SessionUsage | null,
   estimatedCost: SessionUsageCost | null,
+  totals?: Pick<SessionUsage, 'tokens' | 'cost' | 'accountedBy'>,
 ): SessionUsage | null {
-  if (usage && hasValidSessionCost(usage.cost) && usage.cost.source !== 'estimated') {
-    const cost: SessionUsageCost =
-      usage.cost.source === 'reported'
-        ? usage.cost
-        : { amount: usage.cost.amount, currency: usage.cost.currency, source: 'reported' }
-    return cost === usage.cost ? usage : { ...usage, cost }
+  const raw = usage?.reportedCost ?? usage?.cost
+  const reported =
+    hasValidSessionCost(raw) && raw.source !== 'estimated'
+      ? { amount: raw.amount, currency: raw.currency, source: 'reported' as const }
+      : null
+  if (totals) {
+    const cost = totals.cost ?? reported
+    return {
+      ...(usage ?? { used: 0, size: 0 }),
+      ...totals,
+      cost,
+      ...(reported &&
+      cost &&
+      (cost.source === 'estimated' ||
+        reported.amount !== cost.amount ||
+        reported.currency !== cost.currency)
+        ? { reportedCost: reported }
+        : {}),
+    }
+  }
+  if (usage && reported) {
+    if (
+      estimatedCost &&
+      estimatedCost.amount > 0 &&
+      reported.amount === 0 &&
+      reported.currency.trim().toUpperCase() === 'USD'
+    ) {
+      return { ...usage, cost: estimatedCost, reportedCost: reported }
+    }
+    return usage.cost?.source === 'reported' ? usage : { ...usage, cost: reported }
   }
   if (!estimatedCost) return usage
   if (!usage) {

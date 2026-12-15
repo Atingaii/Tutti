@@ -20,7 +20,7 @@ export function cliOutdated(status: AgentStatus): string | null {
   return problem?.kind === 'too-old' ? problem.minimum : null
 }
 
-export function readiness(status: AgentStatus): AgentReadiness {
+export function readiness(status: AgentStatus, usesCustomApi = false): AgentReadiness {
   switch (status.state) {
     case 'not-installed':
     case 'node-missing':
@@ -35,7 +35,9 @@ export function readiness(status: AgentStatus): AgentReadiness {
     case 'failed':
       return { kind: 'failed', message: status.detail ?? i18n.t('agents:readiness.couldNotStart') }
     default:
-      return status.signIn === 'required' ? { kind: 'sign-in' } : { kind: 'ready' }
+      return status.signIn === 'required' && !usesCustomApi
+        ? { kind: 'sign-in' }
+        : { kind: 'ready' }
   }
 }
 

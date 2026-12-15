@@ -164,6 +164,7 @@ function fallbackChecks(
 
 /** Merges host health diagnostics with renderer-side cached model options. */
 export function resolveAgentHealth(input: {
+  sources: { custom: string | null; models: string | null; apiProblem: boolean }
   status: AgentStatus
   details: AgentDetails | undefined
   options: AgentOptions | undefined
@@ -174,13 +175,37 @@ export function resolveAgentHealth(input: {
   const { status, details, options, settings, now, t } = input
   const hostHealth: AgentHealth | undefined = details?.health
   const rawChecks = hostHealth ? [...hostHealth.checks] : fallbackChecks(status, settings, t)
+  const { custom, models, apiProblem } = input.sources
+  const authIndex = rawChecks.findIndex((item) => item.id === 'auth')
+  if (
+    (custom || apiProblem) &&
+    authIndex !== -1 &&
+    (!hostHealth ||
+      rawChecks[authIndex]?.level !== 'error' ||
+      rawChecks[authIndex]?.meta?.fix === 'sign-in') &&
+    !status.credentialExpired &&
+    !status.movedAccounts?.refused &&
+    !status.providersError
+  ) {
+    rawChecks[authIndex] = apiProblem
+      ? { id: 'auth', level: 'error', summary: t('modelSources.checkApi') }
+      : {
+          id: 'auth',
+          level: 'ok',
+          summary: t('modelSources.configured', { name: custom }),
+          detail: t('modelSources.localCheck'),
+        }
+  }
   const modelsIndex = rawChecks.findIndex((item) => item.id === 'models')
-  const mergedModels = mergeModelsCheck(
-    modelsIndex >= 0 ? rawChecks[modelsIndex] : undefined,
-    options,
-    now,
-    t,
-  )
+  const base = rawChecks[modelsIndex]
+  const mergedModels: AgentHealthItem =
+    base?.level === 'error'
+      ? base
+      : apiProblem
+        ? { id: 'models', level: 'warn', summary: t('modelSources.checkApi') }
+        : models
+          ? { id: 'models', level: 'ok', summary: models }
+          : mergeModelsCheck(base, options, now, t)
   if (modelsIndex >= 0) rawChecks[modelsIndex] = mergedModels
   else rawChecks.push(mergedModels)
   return {

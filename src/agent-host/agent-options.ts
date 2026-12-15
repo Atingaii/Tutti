@@ -22,6 +22,7 @@ import { JsonFile, type AgentProvidersFile, type LogFn } from './storage'
 export interface AgentOptionsFile {
   version: 1
   nativeModelsOnly?: true
+  glmProfileChecked?: true
   agents: Partial<Record<AgentId, AgentOptions>>
   /** Last observed external config fingerprint per agent (host-only, never broadcast). */
   configFingerprints?: Partial<Record<AgentId, string>>
@@ -364,6 +365,31 @@ function repairClaudeAliases(
   return true
 }
 
+// GLM reports the provider model verbatim, without a private namespace. A legacy
+// single-model profile that matches a binding must be read from the native CLI
+// again. Keep pins, and trust subsequent native reads even if the names match.
+function refreshLegacyGlm(entry: AgentOptions, providers: AgentProvidersFile['agents']) {
+  if (harnessOf(entry.agentId) !== 'glm') return false
+  const config = providers[entry.agentId]
+  const model = entry.config.find((o) => o.category === 'model')
+  if (!config || model?.choices?.length !== 1) return false
+  const id = model.choices[0]!.value
+  const selected = config.defaultSelection
+  if (
+    !config.bindings.some(
+      (binding) =>
+        binding.mainModel === id ||
+        (selected?.kind === 'provider' &&
+          selected.providerId === binding.providerId &&
+          selected.model === id),
+    )
+  )
+    return false
+  entry.config = entry.config.filter((o) => o !== model && o.category !== 'thought_level')
+  entry.provisional = true
+  return true
+}
+
 // A previous release could cache the private launch profile on resume. Prune only
 // generated ids, leaving the user's own accounts and encoded provider favorites intact.
 function repairProviderOptions(entry: AgentOptions) {
@@ -420,7 +446,11 @@ export class AgentOptionsStore {
     let repaired = false
     for (const [agentId, entry] of Object.entries(file.agents) as [AgentId, AgentOptions][]) {
       const repairedProfile = repairProviderOptions(entry)
-      if ((!file.nativeModelsOnly && repairClaudeAliases(entry, providers)) || repairedProfile) {
+      if (
+        (!file.glmProfileChecked && refreshLegacyGlm(entry, providers)) ||
+        (!file.nativeModelsOnly && repairClaudeAliases(entry, providers)) ||
+        repairedProfile
+      ) {
         if (file.configFingerprints) delete file.configFingerprints[agentId]
         repaired = true
       }
@@ -744,6 +774,7 @@ export class AgentOptionsStore {
     this.deps.file.save({
       version: 1,
       nativeModelsOnly: true,
+      glmProfileChecked: true,
       agents: Object.fromEntries(this.byAgent),
       ...(this.fingerprints.size > 0
         ? { configFingerprints: Object.fromEntries(this.fingerprints) }
@@ -1002,6 +1033,7 @@ export function parseAgentOptionsFile(data: Record<string, unknown>): AgentOptio
   }
   return {
     version: 1,
+    ...(data.glmProfileChecked === true ? { glmProfileChecked: true } : {}),
     ...(data.nativeModelsOnly === true ? { nativeModelsOnly: true } : {}),
     agents,
     ...(Object.keys(configFingerprints).length > 0 ? { configFingerprints } : {}),

@@ -6,6 +6,7 @@ import {
   encodeProviderModelChoice,
   isManagedProviderChoice,
   formatContextTokens,
+  nativeModelSource,
   resolveProviderRoute,
   supportsModelProviders,
 } from '@shared/agent-providers'
@@ -81,6 +82,7 @@ export function FavoriteModelsGroup({ status }: { status: AgentStatus }) {
     [choices, pinned, status.harnessId],
   )
 
+  const { official } = nativeModelSource(status, providerConfig)
   const allItems = useMemo<FavoriteModelItem[]>(() => {
     const items: FavoriteModelItem[] = []
     const officialLabel =
@@ -103,7 +105,7 @@ export function FavoriteModelsGroup({ status }: { status: AgentStatus }) {
           .filter((item): item is NonNullable<typeof item> => item !== null)
       : []
 
-    const hasOfficial = Boolean(!providerConfig.officialDisabled && lists && lists.all.length > 0)
+    const hasOfficial = Boolean(official && lists && lists.all.length > 0)
     const multiSource = (hasOfficial ? 1 : 0) + enabledProviders.length > 1
 
     if (hasOfficial && lists) {
@@ -169,26 +171,21 @@ export function FavoriteModelsGroup({ status }: { status: AgentStatus }) {
     }
 
     return items
-  }, [
-    lists,
-    providerConfig.officialDisabled,
-    providerConfig.bindings,
-    providers,
-    status.account,
-    status.customAcpProvider,
-    status.harnessId,
-    status.id,
-    t,
-  ])
+  }, [lists, official, providerConfig, providers, status, t])
 
   if (!settable || allItems.length === 0) return null
 
   const byValue = new Map(allItems.map((item) => [item.value, item]))
-  // A favorite the agent no longer offers is skipped, and dropped once the list is saved again.
+  // Editing API favorites must not remove native pins while their source is hidden.
+  const hidden = official
+    ? []
+    : (pinned ?? []).flatMap((value, index) =>
+        lists?.all.some((item) => item.value === value) ? [{ index, value }] : [],
+      )
   const favorites = (pinned ?? []).flatMap((v) => byValue.get(v) ?? []).slice(0, MAX_PINNED_MODELS)
   const favoriteSet = new Set(favorites.map((item) => item.value))
   const others = allItems.filter((item) => !favoriteSet.has(item.value))
-  const full = favorites.length >= MAX_PINNED_MODELS
+  const full = favorites.length + hidden.length >= MAX_PINNED_MODELS
   const distinctSources = new Set(allItems.map((item) => item.sourceKey)).size
   const showSourceHeaders = distinctSources > 1
 
@@ -207,6 +204,7 @@ export function FavoriteModelsGroup({ status }: { status: AgentStatus }) {
   }
 
   const save = (next: string[]) => {
+    for (const { index, value } of hidden) next.splice(index, 0, value)
     setError(null)
     setSent({ over: stored, next })
     request('agents.setPinnedModels', { agentId: status.id, models: next }).catch((e: unknown) => {

@@ -1,5 +1,9 @@
 import { boundWorkflowModels } from '@shared/bound-models'
-import { decodeProviderModelChoice } from '@shared/agent-providers'
+import {
+  decodeProviderModelChoice,
+  nativeModelSource,
+  isManagedProviderChoice,
+} from '@shared/agent-providers'
 import { useHostModelProviders } from '@renderer/stores/agent-providers'
 import { useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -78,11 +82,14 @@ export function useAutoPoolCatalog(hostId: string | null): {
       const perm = allowedMap.get(agent.id) ?? { allowed: !apiKey, byDefault: !apiKey }
       const entry = options[agent.id]
       const modelOpt = entry?.config.find((o) => o.category === 'model' && o.type === 'select')
-      const discovered: CandidateModelEntry[] = (modelOpt?.choices ?? []).map((choice) => ({
-        value: choice.value,
-        name: choice.name || choice.value,
-        custom: false,
-      }))
+      const { official } = nativeModelSource(agent, configs[agent.id])
+      const discovered: CandidateModelEntry[] = (official ? (modelOpt?.choices ?? []) : [])
+        .filter((choice) => !isManagedProviderChoice(choice, agent.harnessId))
+        .map((choice) => ({
+          value: choice.value,
+          name: choice.name || choice.value,
+          custom: false,
+        }))
       const saved = (customModels[agent.id] ?? [])
         .map((id) => id.trim())
         .filter((id) => id.length > 0 && !discovered.some((m) => m.value === id))

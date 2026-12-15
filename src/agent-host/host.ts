@@ -4083,7 +4083,7 @@ export class AgentHost {
       agents: () =>
         workflowAgents({
           providers: new Map(this.providers.list().map((p) => [p.id, p])),
-          bindings: (id) => this.agentProviders.getConfig(id).bindings,
+          providerConfig: (id) => this.agentProviders.getConfig(id),
           statuses: this.agents.statuses(),
           options: (agentId) => this.agentOptions.get(agentId),
           catalog: this.catalog,

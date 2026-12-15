@@ -11,6 +11,8 @@ import { mediumAgo } from '@renderer/lib/format'
 import { errorMessage } from '@renderer/lib/host'
 import { isWorkspace } from '@renderer/lib/platform'
 import { useNow } from '@renderer/lib/use-now'
+import { modelSources } from '@renderer/features/agents/model-sources'
+import { useAgentProviderConfig } from '@renderer/stores/agent-providers'
 import { requestFleetHarnessUpdates } from '@renderer/features/updates/harness-updates'
 import {
   optionsLoaded,
@@ -205,7 +207,9 @@ export function AgentHealthGroup({
   const [checkedFor, setCheckedFor] = useState<string | null>(null)
   const [runError, setRunError] = useState<string | null>(null)
 
+  const { providers, config } = useAgentProviderConfig(hostId, status.id)
   const health = resolveAgentHealth({
+    sources: modelSources(status, config, providers),
     status,
     details,
     options,

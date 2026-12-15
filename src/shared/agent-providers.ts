@@ -1,6 +1,7 @@
 // 按智能体与按会话选用纯静态模型服务商的共享契约与兼容规则。
 // 仅直连上游（或用户自用的本地反代如 Magpie / CLIProxy），不包含内置本地网关概念。
 
+import type { AgentStatus } from './agent-host'
 import { harnessOf } from './agents'
 import { carriedEffort } from './effort'
 import {
@@ -723,6 +724,38 @@ export interface AgentProvidersApi {
   }): Promise<AgentProviderImportResult>
   onChanged(listener: (agentId: AgentId) => void): () => void
 }
+// The native account is independent of isolated provider sessions. The latter
+// cannot authenticate the former or supply its catalog, even on a successful turn.
+export function nativeModelSource(status: AgentStatus | undefined, config?: AgentProvidersConfig) {
+  const enabled = !config?.officialDisabled
+  if (
+    !status ||
+    !config?.bindings.length ||
+    !(isCustomAcpHarness(status.harnessId) || status.harnessId === 'deepseek') ||
+    !supportsModelProviders(status.harnessId, status.customAcpProvider === true)
+  )
+    return { official: enabled, showSwitch: true, isolated: false }
+
+  const authenticated =
+    status.signIn !== 'required' &&
+    !status.credentialExpired &&
+    (status.apiKey?.set === true ||
+      (status.account != null && status.account.kind !== 'none') ||
+      (status.signIn === 'signed-in' && status.account?.kind !== 'none'))
+  // Preserve the native menu while a host with no account metadata is still
+  // discovering credentials, unless a custom default is already configured.
+  const pending =
+    status.signIn === 'unknown' &&
+    status.account == null &&
+    !status.credentialExpired &&
+    config.defaultSelection?.kind !== 'provider'
+  return {
+    official: enabled && (authenticated || pending),
+    showSwitch: authenticated,
+    isolated: true,
+  }
+}
+
 // Interactive sessions may use the only bound provider when official sign-in is unavailable.
 // A saved choice (including official) always wins. Never infer a route for background tasks.
 export function interactiveProviderChoice(

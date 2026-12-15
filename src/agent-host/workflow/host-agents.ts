@@ -5,7 +5,9 @@
 import {
   decodeProviderModelChoice,
   providerEffortOptionId,
-  type AgentProviderBinding,
+  type AgentProvidersConfig,
+  nativeModelSource,
+  isManagedProviderChoice,
 } from '@shared/agent-providers'
 import { boundWorkflowModels } from '@shared/bound-models'
 import type { ModelProvider } from '@shared/providers'
@@ -81,7 +83,7 @@ function choicesOf(option: ConfigOption | undefined): string[] | null {
 }
 
 export interface WorkflowAgentSources {
-  bindings?(id: AgentId): readonly AgentProviderBinding[]
+  providerConfig?(id: AgentId): AgentProvidersConfig
   providers?: ReadonlyMap<string, ModelProvider>
   statuses: readonly AgentStatus[]
   options(agentId: AgentId): AgentOptions | null
@@ -98,24 +100,28 @@ export function workflowAgents(sources: WorkflowAgentSources): WorkflowAgent[] {
     .filter((status) => status.registered !== false)
     .map((status) => {
       const options = sources.options(status.id)
-      const model = modelOption(options)
+      const providerConfig = sources.providerConfig?.(status.id)
+      const { official } = nativeModelSource(status, providerConfig)
+      const model = official ? modelOption(options) : undefined
       const notes = sources.catalog.find((def) => def.id === status.harnessId)?.modelNotes
       const genericEfforts = choicesOf(genericLevelOption(options))
       const tiers = sources.customModelTiers ?? {}
       const listedModels: WorkflowModel[] = model?.choices?.length
-        ? model.choices.map((choice) => {
-            const tier = tiers[`${status.id}:${choice.value}`]
-            return {
-              value: choice.value,
-              name: choice.name,
-              ...(choice.modelId ? { modelId: choice.modelId } : {}),
-              note: modelNoteOf(notes, choice),
-              efforts: modelHasNoLevels(options?.noLevels, choice.value)
-                ? []
-                : choicesOf(options?.levels[choice.value]),
-              ...(tier ? { tier } : {}),
-            }
-          })
+        ? model.choices
+            .filter((choice) => !isManagedProviderChoice(choice, status.harnessId))
+            .map((choice) => {
+              const tier = tiers[`${status.id}:${choice.value}`]
+              return {
+                value: choice.value,
+                name: choice.name,
+                ...(choice.modelId ? { modelId: choice.modelId } : {}),
+                note: modelNoteOf(notes, choice),
+                efforts: modelHasNoLevels(options?.noLevels, choice.value)
+                  ? []
+                  : choicesOf(options?.levels[choice.value]),
+                ...(tier ? { tier } : {}),
+              }
+            })
         : []
       // 合并用户为该 Agent 保存的自定义/中转模型 ID，并附带可选能力档位。
       const savedCustom = (sources.customModels?.[status.id] ?? [])
@@ -135,7 +141,7 @@ export function workflowAgents(sources: WorkflowAgentSources): WorkflowAgent[] {
       const bound = sources.providers
         ? boundWorkflowModels(
             status.harnessId,
-            sources.bindings?.(status.id) ?? [],
+            providerConfig?.bindings ?? [],
             sources.providers,
           ).map((m) => ({ ...m, note: null }))
         : []

@@ -17,6 +17,7 @@ import {
   formatContextTokens,
   formatProviderBalance,
   isProviderConversionEnabled,
+  nativeModelSource,
   resolveProviderRoute,
   supportedProtocolsForHarness,
   supportsModelProviders,
@@ -457,7 +458,7 @@ export function AgentModelProvidersSection({ status }: { status: AgentStatus }) 
           </div>
         )}
 
-        {loaded && config.bindings.length > 0 && (
+        {loaded && config.bindings.length > 0 && nativeModelSource(status, config).showSwitch && (
           <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
             <span>{t('modelSources.official')}</span>
             <SettingSwitch

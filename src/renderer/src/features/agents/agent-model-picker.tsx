@@ -131,6 +131,7 @@ import {
   type BotAgentChoice,
 } from '@renderer/lib/bot-ui-state'
 import { errorMessage } from '@renderer/lib/host'
+import { modelSources } from './model-sources'
 import { newestLimits } from '@renderer/lib/plan-readings'
 import { formatShortcut } from '@renderer/lib/platform'
 import { useNow } from '@renderer/lib/use-now'
@@ -537,11 +538,31 @@ export function AgentModelPicker({
     }
   }, [syncKey, isOpen, hostId, shownId, signInRequired])
 
-  // Refresh plan limits for all ready reporting agents when the picker opens.
+  const { providers: hostProviders, configs: providerConfigs } = useAgentProviderConfig(
+    hostId,
+    activeAgentId,
+  )
+  const sources = useMemo(
+    () =>
+      new Map(
+        agents.map(
+          (agent) =>
+            [agent.id, modelSources(agent, providerConfigs[agent.id], hostProviders)] as const,
+        ),
+      ),
+    [agents, providerConfigs, hostProviders],
+  )
+  const shownSource = shownId ? sources.get(shownId) : undefined
+  // A provider-only session does not use the harness's native plan.
   useEffect(() => {
     if (!isOpen) return
     for (const status of agents) {
-      if (status.state !== 'ready' || !status.capabilities.reports) continue
+      if (
+        status.state !== 'ready' ||
+        !status.capabilities.reports ||
+        sources.get(status.id)?.custom
+      )
+        continue
       refreshLimits(status.id, hostId).catch((error: unknown) =>
         console.warn(`Could not read the plan limits: ${errorMessage(error)}`),
       )
@@ -562,6 +583,8 @@ export function AgentModelPicker({
         agents.map((status) => [
           status.id,
           agentTag(status, {
+            customApi: Boolean(sources.get(status.id)?.custom),
+            apiProblem: sources.get(status.id)?.apiProblem === true,
             now,
             view: limitView,
             limits: newestLimits(readings, status),
@@ -569,7 +592,7 @@ export function AgentModelPicker({
           }),
         ]),
       ),
-    [agents, now, limitView, readings, startModels],
+    [agents, now, limitView, readings, startModels, sources],
   )
   const shownTag = shownId ? (tags.get(shownId) ?? null) : null
 
@@ -582,7 +605,6 @@ export function AgentModelPicker({
 
   const activeStatus = activeAgentId ? agents.find((a) => a.id === activeAgentId) : undefined
   const activeDot = useAgentDot(activeAgentId ?? 'claude-code', hostId)
-  const { providers: hostProviders } = useAgentProviderConfig(hostId, activeAgentId)
   const activeProviderRecord = activeProvider
     ? hostProviders.find((p) => p.id === activeProvider.providerId)
     : undefined
@@ -1015,7 +1037,7 @@ export function AgentModelPicker({
     const turnsApply = viewingCurrent && hasTurns
     const officialAll = [...basePicker.models, ...basePicker.more]
 
-    if (officialAll.length > 0 && (isBotMode || !shownProviderConfig.officialDisabled)) {
+    if (officialAll.length > 0 && (isBotMode || shownSource?.official !== false)) {
       const officialGroup = t('providers.officialGroup')
       const officialRow = shownStatus ? agentPickerRow(shownStatus) : null
       const officialSource: RowSource = {
@@ -1268,7 +1290,7 @@ export function AgentModelPicker({
   }, [
     useGroupedMenu,
     isBotMode,
-    shownProviderConfig.officialDisabled,
+    shownSource?.official,
     shownHarnessId,
     shownId,
     basePicker.models,
@@ -1936,6 +1958,7 @@ export function AgentModelPicker({
               hasRoles={hasRoles}
               activeRoleTitle={activeRole?.title ?? null}
               tags={tags}
+              sources={sources}
               hostId={hostId}
               onView={handleViewSlot}
               onFocusList={() => setFocusListToken((n) => n + 1)}
@@ -2242,6 +2265,7 @@ function UnifiedRail({
   hasRoles,
   activeRoleTitle,
   tags,
+  sources,
   hostId,
   onView,
   onFocusList,
@@ -2257,6 +2281,7 @@ function UnifiedRail({
   hasRoles: boolean
   activeRoleTitle: string | null
   tags: ReadonlyMap<AgentId, AgentTag | null>
+  sources: ReadonlyMap<AgentId, ReturnType<typeof modelSources>>
   hostId: string | null
   onView: (slot: RailSlot) => void
   onFocusList: () => void
@@ -2486,12 +2511,15 @@ function UnifiedRail({
     const row = agentPickerRow(status)
     const need = agentNeed(status)
     const tag = tags.get(status.id) ?? null
-    const signedOut = need === 'sign-in'
-    const l2 = signedOut
-      ? usesModelProviders(status)
-        ? tSession('newSession.picker.noProvider')
-        : tSession('newSession.picker.notSignedIn')
-      : [row.tier, row.account].filter(Boolean).join(' · ') || undefined
+    const custom = sources.get(status.id)?.custom
+    const signedOut = need === 'sign-in' && !custom && !sources.get(status.id)?.apiProblem
+    const l2 =
+      custom ??
+      (signedOut
+        ? usesModelProviders(status)
+          ? tSession('newSession.picker.noProvider')
+          : tSession('newSession.picker.notSignedIn')
+        : [row.tier, row.account].filter(Boolean).join(' · ') || undefined)
     const l3 = !signedOut && tag ? (tag.title ?? tag.text) : undefined
     return {
       key: `agent:${status.id}`,

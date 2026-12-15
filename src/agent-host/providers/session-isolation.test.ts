@@ -1167,3 +1167,60 @@ it('repairs a cached ACP alias without removing a native namesake or its provide
   expect(store.get('minimax')?.pinned).toEqual([favorite])
   await store.flush()
 })
+
+it('refreshes an ambiguous single-model GLM profile once and preserves verified native namesakes', async () => {
+  const dir = await makeTempDir('tutti-glm-options-')
+  const file = agentOptionsFile(dir, () => {})
+  const id = 'gpt-6.1-sol'
+  const model: ConfigOption = {
+    id: 'model',
+    name: 'Model',
+    category: 'model',
+    type: 'select',
+    value: id,
+    choices: [{ value: id, name: id }],
+  }
+  const pinned = [id, 'kettu-provider:zz/' + id]
+  file.save({
+    version: 1,
+    nativeModelsOnly: true,
+    agents: {
+      glm: {
+        agentId: 'glm',
+        config: [model],
+        remembered: { mode: 'ask' },
+        levels: {},
+        pinned,
+        observedAt: 1,
+      },
+    },
+    configFingerprints: { glm: 'old' },
+  })
+  await file.flush()
+  const load = async () => {
+    const store = new AgentOptionsStore({
+      file: agentOptionsFile(dir, () => {}),
+      changed: () => {},
+    })
+    await store.load({
+      glm: {
+        bindings: [{ providerId: 'zz' }],
+        defaultSelection: { kind: 'provider', providerId: 'zz', model: id },
+      },
+    })
+    return store
+  }
+  const store = await load()
+  expect(store.get('glm')).toMatchObject({
+    config: [],
+    provisional: true,
+    pinned,
+    remembered: { mode: 'ask' },
+  })
+  expect(store.configFingerprint('glm')).toBeNull()
+  store.started('glm', [model], dir)
+  await store.flush()
+  const fresh = await load()
+  expect(fresh.get('glm')?.config).toEqual([model])
+  await fresh.flush()
+})

@@ -26,11 +26,11 @@ import {
   buildProviderEffortOption,
   encodeProviderModelChoice,
   PROVIDER_EFFORT_ID,
-  interactiveProviderChoice,
   resolveProviderRoute,
   routeUpstreamProtocol,
   supportsModelProviders,
 } from '@shared/agent-providers'
+import { modelSources } from '@renderer/features/agents/model-sources'
 import {
   captureTaskPermissionFromConfig,
   CODEX_COLLABORATION_OPTION_ID,
@@ -708,7 +708,7 @@ function DraftComposer({
     if (!agentId) return null
     const harnessId = harnessOf(agentId)
     if (!supportsModelProviders(harnessId, status?.customAcpProvider === true)) return null
-    const def = interactiveProviderChoice(agentProviderConfig, status?.signIn === 'required')
+    const { choice: def } = modelSources(status, agentProviderConfig, hostProviders)
     if (!def || def.kind !== 'provider') return null
     const binding = agentProviderConfig.bindings.find((b) => b.providerId === def.providerId)
     const provider = hostProviders.find((p) => p.id === def.providerId)
@@ -734,7 +734,7 @@ function DraftComposer({
       protocol,
       model: chosenModel,
     }
-  }, [agentId, agentProviderConfig, hostProviders, status?.signIn, status?.customAcpProvider])
+  }, [agentId, agentProviderConfig, hostProviders, status])
   // 用于界面高亮展示的当前来源；提交给后端时，未手选且无默认第三方服务商须传 undefined 而非 null。
   const displayProvider = draftProvider !== undefined ? draftProvider : defaultProviderView
   const providerArg: SessionProviderView | null | undefined =

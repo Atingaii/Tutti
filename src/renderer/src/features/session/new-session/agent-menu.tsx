@@ -16,6 +16,8 @@ import { useShallow } from 'zustand/react/shallow'
 import {
   buildProviderEffortOption,
   providerEffortOptionId,
+  isManagedProviderChoice,
+  nativeModelSource,
   encodeProviderModelChoice,
 } from '@shared/agent-providers'
 import { ProviderMark } from '@renderer/components/providers/provider-mark'
@@ -285,8 +287,10 @@ export function AgentMenu({
   const agents = useMemo<MenuAgent[]>(() => {
     const byId = new Map(providers.map((p) => [p.id, p]))
     return statuses.map((status) => {
-      const model = configs.get(status.id)?.find((o) => o.category === 'model')
       const entry = entries[status.id]
+      const { official } = nativeModelSource(status, bindings[status.id])
+      const base = status.id === agentId && activeProvider ? entry?.config : configs.get(status.id)
+      const model = official ? base?.find((o) => o.category === 'model') : undefined
       const providerModels = boundModelProviders(
         status.harnessId,
         bindings[status.id]?.bindings ?? [],
@@ -306,7 +310,12 @@ export function AgentMenu({
       return {
         agentId: status.id,
         name: status.name,
-        model: isSelect(model) ? model : null,
+        model: isSelect(model)
+          ? {
+              ...model,
+              choices: model.choices.filter((c) => !isManagedProviderChoice(c, status.harnessId)),
+            }
+          : null,
         providerModels,
         kept: { pinned: entry?.pinned, recent: entry?.recent },
         choosable: canStart(status),

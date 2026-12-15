@@ -5605,6 +5605,10 @@
     "memoryDetail": "Merge global entries and sync changes and deletions across online computers on this account. Project and bot memories stay local. Turning this off keeps existing copies."
   },
   "modelSources": {
+    "checkApi": "Check Model API settings",
+    "optionalAccount": "Official account (optional)",
+    "localCheck": "Checked the local Model API configuration without sending an inference request.",
+    "configured": "{{name}} configured",
     "official": "Official models",
     "required": "Enable a model from a connected API first.",
     "upgrade": "Update this computer to change model sources.",

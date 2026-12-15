@@ -220,6 +220,7 @@ export function MovedAccountsNotice({ status }: { status: AgentStatus }) {
 }
 
 export function SignInNotice({
+  optional = false,
   status,
   busy,
   page,
@@ -233,6 +234,7 @@ export function SignInNotice({
 }: {
   status: AgentStatus
   busy: boolean
+  optional?: boolean
   /** The sign-in page this window opened, while the agent waits for it. */
   page: string | null
   /** This window is a device of the agent's host, which sees no browser the agent opens there. */
@@ -321,15 +323,17 @@ export function SignInNotice({
     modelProviders,
   })
   const showClear = recovery.canClearCredentials && Boolean(onClearCredentials)
-  return (
+  const notice = (
     <Notice
-      variant="warning"
+      variant={optional ? 'info' : 'warning'}
       title={t(
-        recovery.credentialExpired
-          ? 'session:signIn.expiredTitle'
-          : modelProviders
-            ? 'agents.addProviderTitle'
-            : 'agents.signInTitle',
+        optional
+          ? 'modelSources.optionalAccount'
+          : recovery.credentialExpired
+            ? 'session:signIn.expiredTitle'
+            : modelProviders
+              ? 'agents.addProviderTitle'
+              : 'agents.signInTitle',
         {
           name: status.name,
           agent: status.name,
@@ -420,6 +424,15 @@ export function SignInNotice({
         </>
       )}
     </Notice>
+  )
+  if (!optional || recovery.credentialExpired) return notice
+  return (
+    <details>
+      <summary className="k-link cursor-pointer">
+        {t('agents.modelProviders.officialDefault')}
+      </summary>
+      {notice}
+    </details>
   )
 }
 

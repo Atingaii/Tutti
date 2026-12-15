@@ -3,12 +3,12 @@ import { Add01Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import type { AgentStatus } from '@shared/agent-host'
 import {
-  interactiveProviderChoice,
   resolveProviderRoute,
   routeUpstreamProtocol,
   type AgentProvidersConfig,
   type AgentProviderSelectionInput,
 } from '@shared/agent-providers'
+import { modelSources } from '@renderer/features/agents/model-sources'
 import type { ModelProvider } from '@shared/providers'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { ProviderMark } from '@renderer/components/providers/provider-mark'
@@ -226,7 +226,7 @@ export function WorkspaceProviderDefault({ status, providers, config }: AgentLib
   const { request, hostId } = useHostScope()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const choice = interactiveProviderChoice(config, status.signIn === 'required')
+  const { choice, official } = modelSources(status, config, providers)
   const options = providers.flatMap((p) => {
     const binding = config.bindings.find((b) => b.providerId === p.id)
     if (!binding || resolveProviderRoute(status.harnessId, p, binding).kind === 'unavailable')
@@ -266,7 +266,12 @@ export function WorkspaceProviderDefault({ status, providers, config }: AgentLib
       <SettingSelect
         label={t('agents.modelProviders.defaultLabel')}
         value={choice?.kind === 'provider' ? choice.providerId : ''}
-        options={[{ value: '', label: t('agents.modelProviders.officialDefault') }, ...options]}
+        placeholder={t('agents.modelProviders.pickButton')}
+        options={
+          official || choice?.kind === 'official'
+            ? [{ value: '', label: t('agents.modelProviders.officialDefault') }, ...options]
+            : options
+        }
         disabled={saving}
         onChange={(v) => void change(v)}
       />

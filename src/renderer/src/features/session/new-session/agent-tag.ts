@@ -119,6 +119,8 @@ export function agentTag(
   options: {
     now: number
     view: LimitView
+    customApi: boolean
+    apiProblem: boolean
     limits: readonly PlanLimit[]
     model: ConfigOption | undefined
   },
@@ -165,6 +167,10 @@ export function agentTag(
       'danger',
       t('session:newSession.picker.failed'),
     )
+  }
+  if (need === 'sign-in' || !need) {
+    if (options.apiProblem) return tag(t('settings:modelSources.checkApi'), 'attention', null)
+    if (options.customApi) return null
   }
   if (need === 'sign-in') {
     const modelProviders = usesModelProviders(status)

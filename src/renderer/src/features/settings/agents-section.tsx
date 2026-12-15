@@ -66,6 +66,7 @@ import { Dialog, DialogClose, DialogDescription, DialogTitle } from '@renderer/c
 import { ProtectedSurface } from '@renderer/components/ui/protected-surface'
 import { RadioGroup, RadioGroupItem } from '@renderer/components/ui/radio-group'
 import { AgentStateLine } from '@renderer/features/agents/agent-state'
+import { modelSources } from '@renderer/features/agents/model-sources'
 import { programCopy } from '@renderer/features/agents/harness-problem'
 import {
   readiness,
@@ -236,13 +237,24 @@ function accountIdentity(
   return null
 }
 
+function useAgentSources(status: AgentStatus) {
+  const { hostId } = useHostScope()
+  const { providers, config } = useAgentProviderConfig(hostId, status.id)
+  const sources = modelSources(status, config, providers)
+  const onlyCustom =
+    config.bindings.length > 0 &&
+    (!sources.official || !status.account || status.account.kind === 'none')
+  const ready = readiness(status, Boolean(sources.custom) || sources.apiProblem)
+  return { ready, onlyCustom, custom: sources.custom, apiProblem: sources.apiProblem }
+}
+
 /** One agent in the list: its name, then its account and plan, and its plan usage at the end. */
 export function AgentListItem({ status }: { status: AgentStatus }) {
   const { t } = useTranslation('settings')
   const dot = useScopedDot(status)
   const hasOthers = useHasOtherAgents(status)
   const now = useNow()
-  const ready = readiness(status)
+  const { ready, custom, apiProblem } = useAgentSources(status)
   const reading = useAgentReads(status)
   const account = status.account?.kind === 'none' ? null : status.account
   const limits = currentLimits(newestLimits(usePlanReadings(), status), now)
@@ -257,9 +269,14 @@ export function AgentListItem({ status }: { status: AgentStatus }) {
   const label = account?.label.trim() ?? ''
   // The plan follows the email; without one, the plan or sign-in method is the account itself.
   const plan = !blocked && email && label ? joinPlanTier(label, account?.tier) : ''
-  const line = [identity?.text, plan].filter(Boolean).join(' · ')
+  const line =
+    !blocked && apiProblem
+      ? t('modelSources.checkApi')
+      : !blocked && custom
+        ? custom
+        : [identity?.text, plan].filter(Boolean).join(' · ')
   const secondaryNote =
-    !off && ready.kind !== 'sign-in' && !limitSummary.primaryReached
+    !off && !custom && !apiProblem && ready.kind !== 'sign-in' && !limitSummary.primaryReached
       ? exhaustedSecondaryText(limitSummary.exhaustedSecondary)
       : null
   const end: ReactNode =
@@ -267,7 +284,7 @@ export function AgentListItem({ status }: { status: AgentStatus }) {
       <Pill tone="attention">
         {t(usesModelProviders(status) ? 'agents.addProviderPill' : 'agents.signInPill')}
       </Pill>
-    ) : limitSummary.primary ? (
+    ) : custom || apiProblem ? null : limitSummary.primary ? (
       <ListMeter limits={limits} harnessId={status.harnessId} now={now} />
     ) : status.capabilities.reports ? (
       <ListMeter limits={[]} harnessId={status.harnessId} now={now} reading={reading} />
@@ -1180,7 +1197,7 @@ function AgentTitle({ status }: { status: AgentStatus }) {
 /** The line under it: the agent's state and the harness it runs on. */
 function AgentPageLine({ status }: { status: AgentStatus }) {
   const { t } = useTranslation(['settings', 'agents'])
-  const ready = readiness(status).kind === 'ready'
+  const { ready, custom, apiProblem } = useAgentSources(status)
   const version = harnessVersion(status)
   const copy = programCopy(status)
   const harness = [
@@ -1201,11 +1218,16 @@ function AgentPageLine({ status }: { status: AgentStatus }) {
       </>
     )
   }
-  return ready ? (
+  return ready.kind === 'ready' ? (
     <>
-      <span aria-hidden className="k-dot" data-tone="ok" />
+      <span aria-hidden className="k-dot" data-tone={apiProblem ? 'warn' : 'ok'} />
       <span className="k-name">
-        {t('agents:state.ready')} · {harness}
+        {apiProblem
+          ? t('modelSources.checkApi')
+          : custom
+            ? t('modelSources.configured', { name: custom })
+            : t('agents:state.ready')}{' '}
+        · {harness}
       </span>
     </>
   ) : (
@@ -1305,8 +1327,9 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
   const { hostId, request } = useHostScope()
   const { t } = useTranslation(['settings', 'common'])
   const [act, busy, error] = useAction()
-  const r = readiness(status)
-  const reading = useAgentReads(status, { force: status.signIn === 'required' })
+  const { ready: r, onlyCustom, custom, apiProblem } = useAgentSources(status)
+  const viaApi = Boolean(custom) || apiProblem
+  const reading = useAgentReads(status, { force: r.kind === 'sign-in' })
   const refreshAccount = useRefresh()
   const [accountError, setAccountError] = useState<string | null>(null)
   const [signingOut, setSigningOut] = useState(false)
@@ -1320,10 +1343,6 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
   const running = status.state === 'ready'
   const providerMode = status.providers !== undefined
   const modelProviderMode = status.modelProviders !== undefined
-  const providerConfig = useAgentProviderConfig(hostId, status.id)
-  const onlyCustom =
-    providerConfig.config.bindings.length > 0 &&
-    (providerConfig.config.officialDisabled || !status.account || status.account.kind === 'none')
   // A DeepSeek account is billed by use like an API key, with no plan limits.
   const dshAccount = status.harnessId === 'deepseek' && status.account?.kind === 'account'
   const terminalSignIn = status.authMethods.find((m) => m.type === 'terminal' && m.command)
@@ -1338,6 +1357,17 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
     (!!terminalSignIn && hostId === null) ||
     (status.canLogout && status.signIn === 'signed-in')
   const signInPage = useSignInPage(hostId, status.id)
+  // Keep sign-in methods with no equivalent account row available on demand.
+  const optionalLogin =
+    viaApi &&
+    status.signIn === 'required' &&
+    (status.credentialExpired ||
+      signInPage ||
+      status.authMethods.some(
+        (m) =>
+          m.type === 'agent' ||
+          (m.type === 'terminal' && !status.apiKey && (hostId !== null || isWeb)),
+      ))
 
   const actions = (
     <>
@@ -1381,16 +1411,17 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
           </p>
         )}
         {status.movedAccounts?.refused && <MovedAccountsNotice status={status} />}
-        {signsInWithKeyOnly(status.id) && (
+        {!viaApi && signsInWithKeyOnly(status.id) && (
           <p className="ui-sg-hint" data-wrap="">
             {t('agents.keyOnly.note', { name: status.harnessName })}
           </p>
         )}
         {!providerMode &&
-          r.kind === 'sign-in' &&
+          (r.kind === 'sign-in' || optionalLogin) &&
           (status.authMethods.length > 0 || isAntigravity || status.credentialExpired) && (
             <div>
               <SignInNotice
+                optional={viaApi}
                 status={status}
                 busy={busy}
                 page={signInPage}
@@ -1456,7 +1487,7 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
             <GroupLabel
               group={{
                 id: 'account',
-                label: t('agents.account'),
+                label: t(viaApi ? 'modelSources.optionalAccount' : 'agents.account'),
                 actions: status.capabilities.account ? (
                   <IconAction
                     label={t('agents.refreshAccount')}
@@ -1481,6 +1512,7 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
             )}
             {/* A balance read that failed before any balance was shown, as an expired sign-in. */}
             {!status.disabled &&
+              !viaApi &&
               status.balance?.state === 'error' &&
               status.balance.balances.length === 0 &&
               status.balance.error && (
@@ -1606,7 +1638,7 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
           </section>
         ) : null}
 
-        {status.balance && !status.disabled && (
+        {status.balance && !status.disabled && !viaApi && (
           <ProviderBalances
             providers={[
               {

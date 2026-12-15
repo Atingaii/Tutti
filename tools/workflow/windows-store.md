@@ -7,7 +7,9 @@ direct downloads. Microsoft's Store signature applies to packages distributed by
 
 ## Validate before enrollment
 
-Choose `validation` and the desktop version, for example `1.0.2`. Each Windows runner
+Choose `validation` and the desktop version. For a pre-1.0 client such as `0.1.110`, the
+test MSIX identity uses `1.1.110.0` while the executable keeps `0.1.110`. This mapping
+only applies to validation. Each Windows runner
 builds the native app, packs and extracts it with MakeAppx, compares the files and launches
 the extracted executable to check the renderer, sign-in page and update policy. A final
 runner bundles both architectures and compares the extracted packages with the originals.

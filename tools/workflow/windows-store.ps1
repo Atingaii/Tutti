@@ -8,14 +8,17 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Set-Location "$PSScriptRoot/../.."
 
-if ($env:VERSION -cnotmatch '^[1-9][0-9]{0,4}(\.(0|[1-9][0-9]{0,4})){2}$' -or
+$validation = $env:STORE_MODE -ceq 'validation'
+if ($env:VERSION -cnotmatch '^(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){2}$' -or
+    (!$validation -and $env:VERSION.StartsWith('0.')) -or
     ($env:VERSION.Split('.') | Where-Object { [int]$_ -gt 65535 })) {
-    throw 'Use X.Y.Z with a nonzero major version and components below 65536.'
+    throw 'Use X.Y.Z with components below 65536 and a nonzero major version for submission.'
 }
 # Partner Center reserves the fourth version component.
 $version = "$env:VERSION.0"
-$validation = $env:STORE_MODE -ceq 'validation'
 if ($validation) {
+    # Only the disposable MSIX identity needs a positive major for pre-1.0 clients.
+    $version = $version -replace '^0\.', '1.'
     $identity = 'Tutti.StoreValidation'
     $publisher = 'CN=Tutti Store Validation'
     $publisherName = 'Tutti Store Validation'

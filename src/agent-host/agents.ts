@@ -356,6 +356,7 @@ import {
   type CliVersion,
 } from './installed-cli'
 import {
+  canUpdateAgyBinary,
   installManifestBinary,
   manifestUpdateCommand,
   type InstalledManifestBinary,
@@ -445,6 +446,7 @@ export interface AgentTimings {
   initializeMs: number
   /** How long an adapter install may take, download included. */
   installMs: number
+  largeDownloadMs: number
   failureWindowMs: number
   maxFailures: number
   progressMs: number
@@ -483,6 +485,7 @@ export const AGENT_TIMINGS: AgentTimings = {
   idleMs: 5 * 60_000,
   initializeMs: 30_000,
   installMs: 15 * 60_000,
+  largeDownloadMs: 2 * 60 * 60_000,
   failureWindowMs: 5 * 60_000,
   maxFailures: 5,
   progressMs: 250,
@@ -4470,7 +4473,11 @@ export class AgentManager {
     }
     this.assertNoInstall(h)
     const { platform, diagnostics } = this.deps
-    const timeoutMs = this.timings.installMs
+    const largeDownload =
+      platform === 'linux' &&
+      (plan.manifest ||
+        (h.cliMethod === 'script' && h.def.installs?.versionedUpdate?.via === 'program'))
+    const timeoutMs = largeDownload ? this.timings.largeDownloadMs : this.timings.installMs
     const verify = async (): Promise<string> => {
       await this.refreshHarnesses([h], true)
       const program = this.userProgram(h)
@@ -4514,6 +4521,7 @@ export class AgentManager {
             name: h.def.name,
             spec,
             targetPath,
+            expectedVersion: target,
             platform,
             env: this.deps.env.agentEnv(),
             timeoutMs,
@@ -4635,8 +4643,21 @@ export class AgentManager {
     const manifestSpec = installs.manifestUpdate
     if (manifestSpec && (method === null || method === 'script')) {
       const selfPlan = selfUpdatePlan(installs, mine.path, platform, method === null)
-      if (selfPlan) return selfPlan
       const manifestUrl = manifestSpec.urls(platform, process.arch)[0]
+      // agy update has a fixed ten-minute transfer limit. Only replace the
+      // vendor's user-owned Linux binary directly, never a launcher or a shim.
+      if (
+        selfPlan &&
+        !(
+          manifestUrl &&
+          platform === 'linux' &&
+          method === 'script' &&
+          h.def.id === 'antigravity' &&
+          (await canUpdateAgyBinary(mine.path, os.homedir()))
+        )
+      ) {
+        return selfPlan
+      }
       if (manifestUrl) {
         return {
           command: manifestUpdateCommand(manifestUrl, mine.path),

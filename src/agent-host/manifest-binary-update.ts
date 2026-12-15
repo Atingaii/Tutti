@@ -4,13 +4,15 @@
 // binary when shipped as a `.tar.gz`, and atomically replaces the active target path (whether
 // user-chosen or default).
 
+import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { createWriteStream, existsSync } from 'node:fs'
-import { chmod, mkdir, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { chmod, lstat, mkdir, open, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { Readable } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { ReadableStream as WebReadableStream } from 'node:stream/web'
+import { promisify } from 'node:util'
 import type { Platform } from '@shared/platform'
 import { renameWithRetry } from './adapter-install'
 import { getEnv, type Env } from './find-command'
@@ -20,8 +22,10 @@ import { readLimited } from './registry'
 import { normalizeVersion } from './versions'
 
 const MIB = 1024 * 1024
-/** How many bytes a download grows between two progress lines. */
-const REPORT_BYTES = 4 * MIB
+const REPORT_MS = 5_000
+const IDLE_MS = 90_000
+const MAX_ATTEMPTS = 5
+const MAX_BINARY_BYTES = 512 * MIB
 /** Release manifests are tiny JSON documents; refuse anything far larger. */
 const MAX_MANIFEST_BYTES = 256 * 1024
 /** Exact lowercase/uppercase hex length of a SHA-512 digest. */
@@ -56,6 +60,8 @@ export interface ManifestBinaryInstallOptions {
   spec: ManifestBinarySpec
   /** Absolute path to the binary file to install or replace in place. */
   targetPath: string
+  /** The exact release the user agreed to update to. */
+  expectedVersion?: string
   platform: Platform
   arch?: string
   env: Env
@@ -265,6 +271,153 @@ export async function fetchManifestRelease(options: {
   throw lastError ?? new Error(t('agent.update.noVersion', { package: options.name }))
 }
 
+// A custom shell wrapper or symlink must keep its own update mechanism.
+export async function canUpdateAgyBinary(file: string, home: string): Promise<boolean> {
+  if (file !== path.join(home, '.local/bin/agy') && file !== path.join(home, '.gemini/bin/agy'))
+    return false
+  try {
+    if ((await realpath(file)) !== file) return false
+    const info = await stat(file)
+    if (!info.isFile() || info.uid !== process.getuid?.()) return false
+    const handle = await open(file, 'r')
+    try {
+      const magic = Buffer.alloc(4)
+      await handle.read(magic, 0, 4, 0)
+      return magic.readUInt32BE() === 0x7f454c46
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    return false
+  }
+}
+
+function payloadSize(response: Response, offset: number, known: number | null): number | null {
+  const invalid = () => new Error(t('agent.binaryInstall.invalidRange'))
+  const length = response.headers.get('content-length')
+  const size = length === null ? null : Number(length)
+  if (size !== null && (!Number.isSafeInteger(size) || size < 1 || size > MAX_BINARY_BYTES))
+    throw invalid()
+  if (response.status === 200) return size
+  const match = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(response.headers.get('content-range') ?? '')
+  if (!match || !offset) throw invalid()
+  const start = Number(match[1])
+  const end = Number(match[2])
+  const total = Number(match[3])
+  if (
+    start !== offset ||
+    end < start ||
+    end >= total ||
+    total > MAX_BINARY_BYTES ||
+    (known !== null && total !== known) ||
+    (size !== null && size !== end - start + 1)
+  )
+    throw invalid()
+  return total
+}
+
+// Keep the partial payload private to this update. Reuse only the bytes that
+// reached disk, and verify the entire file against the original manifest.
+async function downloadVerifiedPayload(
+  release: ManifestBinaryRelease,
+  file: string,
+  net: Fetch,
+  options: ManifestBinaryInstallOptions,
+  signal: AbortSignal,
+  timeout: AbortSignal,
+): Promise<string> {
+  const out = await open(file, 'wx', 0o600)
+  let hash = createHash('sha512')
+  let bytes = 0
+  let total: number | null = null
+  let lastBytes = 0
+  let lastTime = Date.now()
+  const report = () => {
+    const now = Date.now()
+    const size = formatSize(bytes) + (total ? ' / ' + formatSize(total) : '')
+    const rate = formatSize(((bytes - lastBytes) * 1000) / Math.max(now - lastTime, 1))
+    options.onOutput?.(t('agent.binaryInstall.transfer', { size, rate }) + '\n')
+    lastTime = now
+    lastBytes = bytes
+  }
+  try {
+    for (let attempt = 1; ; attempt++) {
+      if (attempt > 1) {
+        options.onOutput?.(
+          t('agent.binaryInstall.resume', { size: formatSize(bytes), attempt, max: MAX_ATTEMPTS }) +
+            '\n',
+        )
+        await delay(1000 * 2 ** (attempt - 2), undefined, { signal })
+      }
+      const idle = new AbortController()
+      const timer = setTimeout(() => idle.abort(), IDLE_MS)
+      const request = AbortSignal.any([signal, idle.signal])
+      let retryable = true
+      try {
+        const response = await net(release.url, {
+          headers: {
+            'accept-encoding': 'identity',
+            ...(bytes ? { range: 'bytes=' + bytes + '-' } : {}),
+          },
+          signal: request,
+          redirect: 'error',
+        })
+        if ((response.status !== 200 && response.status !== 206) || !response.body) {
+          await response.body?.cancel().catch(() => {})
+          retryable = [408, 429, 500, 502, 503, 504].includes(response.status)
+          throw new Error(
+            t('agent.binaryInstall.downloadFailed', {
+              url: downloadName(release.url),
+              status: String(response.status),
+            }),
+          )
+        }
+        retryable = false
+        total = payloadSize(response, bytes, total)
+        // A server ignoring Range sent the entire archive. Never append that response.
+        if (response.status === 200 && bytes) {
+          await out.truncate(0)
+          bytes = lastBytes = 0
+          lastTime = Date.now()
+          hash = createHash('sha512')
+        }
+        const stream = Readable.fromWeb(response.body as WebReadableStream<Uint8Array>, {
+          signal: request,
+        })
+        retryable = true
+        for await (const chunk of stream) {
+          retryable = false
+          if (bytes + chunk.length > (total ?? MAX_BINARY_BYTES))
+            throw new Error(t('agent.binaryInstall.invalidRange'))
+          const { bytesWritten } = await out.write(chunk, 0, chunk.length, bytes)
+          if (bytesWritten !== chunk.length) throw new Error(t('agent.binaryInstall.incomplete'))
+          hash.update(chunk)
+          bytes += chunk.length
+          timer.refresh()
+          if (Date.now() - lastTime >= REPORT_MS) report()
+          retryable = true
+        }
+        if (!bytes || (total !== null && bytes !== total))
+          throw new Error(t('agent.binaryInstall.incomplete'))
+        if (lastBytes !== bytes) report()
+        return hash.digest('hex')
+      } catch (error) {
+        // A socket can close after delivering the final advertised byte.
+        if (retryable && total !== null && bytes === total && !signal.aborted)
+          return hash.digest('hex')
+        if (signal.aborted || attempt === MAX_ATTEMPTS || !retryable) throw error
+      } finally {
+        clearTimeout(timer)
+        idle.abort()
+      }
+    }
+  } catch (error) {
+    throw downloadFailure(release.url, options.timeoutMs, options.signal, timeout, error)
+  } finally {
+    await out.close()
+  }
+}
+
 /** Locates the extracted binary inside `dir`, matching `entryName` at top level or one level down. */
 async function findExtractedBinary(
   dir: string,
@@ -273,12 +426,12 @@ async function findExtractedBinary(
 ): Promise<string | null> {
   const p = platformPath(platform)
   const direct = p.join(dir, entryName)
-  if ((await stat(direct).catch(() => null))?.isFile()) return direct
+  if ((await lstat(direct).catch(() => null))?.isFile()) return direct
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
     const nested = p.join(dir, entry.name, entryName)
-    if ((await stat(nested).catch(() => null))?.isFile()) return nested
+    if ((await lstat(nested).catch(() => null))?.isFile()) return nested
   }
   return null
 }
@@ -295,6 +448,10 @@ export async function installManifestBinary(
   const arch = options.arch ?? process.arch
   const urls = spec.urls(platform, arch)
   const net = options.fetch ?? proxyFetch(() => options.env, platform)
+  const dest = await realpath(options.targetPath).catch(() => options.targetPath)
+  const original = options.expectedVersion ? await stat(dest) : null
+  if (original && platform === 'linux' && dest !== options.targetPath)
+    throw new Error(t('agent.binaryInstall.offerChanged'))
   const release = await fetchManifestRelease({
     name: options.name,
     urls,
@@ -304,9 +461,10 @@ export async function installManifestBinary(
     fetch: net,
   })
   if (options.signal?.aborted) throw new Error(t('agent.installStopped'))
+  if (options.expectedVersion && options.expectedVersion !== release.version) {
+    throw new Error(t('agent.binaryInstall.offerChanged'))
+  }
 
-  // Follow symlinks when updating an existing file so the real binary is replaced cleanly.
-  const dest = await realpath(options.targetPath).catch(() => options.targetPath)
   const p = platformPath(platform)
   const dir = p.dirname(dest)
   await mkdir(dir, { recursive: true })
@@ -322,40 +480,14 @@ export async function installManifestBinary(
     options.onOutput?.(
       `${t('agent.binaryInstall.downloadStart', { name: downloadName(release.url) })}\n`,
     )
-    let response: Response
-    try {
-      response = await net(release.url, { signal, redirect: 'follow' })
-    } catch (error) {
-      throw downloadFailure(release.url, options.timeoutMs, options.signal, timeout, error)
-    }
-    if (!response.ok || !response.body) {
-      void response.body?.cancel()
-      throw new Error(
-        t('agent.binaryInstall.downloadFailed', {
-          url: release.url,
-          status: String(response.status),
-        }),
-      )
-    }
-
-    const hash = createHash('sha512')
-    let bytes = 0
-    let reported = 0
-    const source = Readable.fromWeb(response.body as WebReadableStream<Uint8Array>)
-    source.on('data', (chunk: Buffer) => {
-      hash.update(chunk)
-      bytes += chunk.length
-      if (bytes - reported < REPORT_BYTES) return
-      reported = bytes
-      options.onOutput?.(`${t('agent.binaryInstall.downloading', { size: formatSize(bytes) })}\n`)
-    })
-    try {
-      await pipeline(source, createWriteStream(downloadFile, { mode: 0o600 }))
-    } catch (error) {
-      throw downloadFailure(release.url, options.timeoutMs, options.signal, timeout, error)
-    }
-
-    const actualSha512 = hash.digest('hex')
+    const actualSha512 = await downloadVerifiedPayload(
+      release,
+      downloadFile,
+      net,
+      options,
+      signal,
+      timeout,
+    )
     if (actualSha512 !== release.sha512) {
       throw new Error(
         t('agent.binaryInstall.sha512Mismatch', {
@@ -369,9 +501,22 @@ export async function installManifestBinary(
 
     if (isTarGzUrl(release.url)) {
       options.onOutput?.(`${t('agent.binaryInstall.extracting')}\n`)
-      await mkdir(extractDir, { recursive: true })
-      const decompress = await loadDecompress()
-      await decompress(downloadFile, extractDir)
+      await mkdir(extractDir, { mode: 0o700 })
+      if (platform === 'linux' && spec === AGY_MANIFEST_UPDATE && original) {
+        // The workspace already requires tar. Extract just the verified member
+        // without buffering both the archive and the entire CLI in the host.
+        await promisify(execFile)(
+          'tar',
+          ['-xzf', downloadFile, '-C', extractDir, '--', spec.archiveEntry],
+          {
+            env: { PATH: '/usr/bin:/bin' },
+            signal,
+          },
+        )
+      } else {
+        const decompress = await loadDecompress()
+        await decompress(downloadFile, extractDir)
+      }
       const extracted = await findExtractedBinary(extractDir, spec.archiveEntry, platform)
       if (!extracted) {
         throw new Error(t('agent.binaryInstall.programMissing', { command: spec.archiveEntry }))
@@ -393,7 +538,18 @@ export async function installManifestBinary(
     }
     if (options.signal?.aborted) throw new Error(t('agent.installStopped'))
 
-    const existed = (await stat(dest).catch(() => null))?.isFile() ?? false
+    const current = await stat(dest).catch(() => null)
+    if (
+      original &&
+      (original.ino !== current?.ino ||
+        original.dev !== current.dev ||
+        original.size !== current.size ||
+        original.mtimeMs !== current.mtimeMs ||
+        (await realpath(options.targetPath)) !== dest)
+    ) {
+      throw new Error(t('agent.binaryInstall.offerChanged'))
+    }
+    const existed = current?.isFile() ?? false
     if (platform === 'win32' && existed) {
       const backup = `${dest}.old`
       await rm(backup, { force: true }).catch(() => {})

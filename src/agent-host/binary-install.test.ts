@@ -57,6 +57,15 @@ describe('update command safety', () => {
     expect(allowed(file, '/home/alice/bin/codex-unrelated')).toBe(false)
   })
 
+  it('pins the approved Linux Claude release without letting its channel choose an older one', async () => {
+    const program = '/home/alice/.local/bin/claude'
+    const ctx = { ...planContext({ platform: 'linux' }), program }
+    const plan = await updatePlan(CLAUDE_CODE.installs!, 'script', { ...ctx, version: '2.1.347' })
+    expect(plan?.run).toEqual({ program, args: ['install', '2.1.347'] })
+    expect(plan?.command).toBe('claude install 2.1.347')
+    expect((await updatePlan(CLAUDE_CODE.installs!, 'script', ctx))?.run?.args).toEqual(['update'])
+  })
+
   it('rejects non-version arguments before building a vendor or package manager command', async () => {
     const ctx = planContext({ platform: 'linux', executables: ['/usr/bin/sh', '/usr/bin/curl'] })
     for (const version of ['--force', '1.2.3; echo bad', '1.2.3\n', 'latest', '']) {

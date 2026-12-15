@@ -704,6 +704,16 @@ export async function updatePlan(
   if (ctx.version !== undefined && !isVersion(ctx.version)) return null
   switch (method) {
     case 'script': {
+      // The default update command can follow a different channel and even
+      // downgrade a native Claude installation. Pin only an approved semver.
+      const pinned = installs.versionedUpdate
+      if (platform === 'linux' && ctx.version && pinned?.via === 'program') {
+        const args = [...pinned.args, ctx.version]
+        return {
+          command: formatCommand({ command: path.posix.basename(ctx.program), args }, platform),
+          run: { program: ctx.program, args },
+        }
+      }
       const selfPlan = selfUpdatePlan(installs, ctx.program, platform)
       if (selfPlan) return selfPlan
       if (platform === 'win32') {

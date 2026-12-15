@@ -2178,24 +2178,24 @@ export function createGitService(
       })
     },
 
-    stashApply(projectPath, ref) {
+    stashApply(projectPath, ref, expectedOid) {
       return exclusive(projectFor(projectPath), projectPath, (status) => {
         const root = checkWorkingTree(status)
-        return stashApply(exec, root, ref)
+        return stashApply(exec, root, ref, expectedOid)
       })
     },
 
-    stashPop(projectPath, ref) {
+    stashPop(projectPath, ref, expectedOid) {
       return exclusive(projectFor(projectPath), projectPath, (status) => {
         const root = checkWorkingTree(status)
-        return stashPop(exec, root, ref)
+        return stashPop(exec, root, ref, expectedOid)
       })
     },
 
-    stashDrop(projectPath, ref) {
+    stashDrop(projectPath, ref, expectedOid) {
       return exclusive(projectFor(projectPath), projectPath, (status) => {
         if (!status.repo) throw new Error(t('git.notRepository'))
-        return stashDrop(exec, status.repo.root, ref)
+        return stashDrop(exec, status.repo.root, ref, expectedOid)
       })
     },
 

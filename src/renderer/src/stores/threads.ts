@@ -289,11 +289,15 @@ function fetchSnapshot(
     method === 'sessions.snapshot' && current?.state && current.state.order.length <= SLICE_SIZE * 2
       ? host(method, { sessionId, from: current.gap?.tail ?? current.older ?? 0 })
       : host(method, { sessionId })
+  let resyncNeeded = false
   const run = request
     .then((snapshot) => {
-      if (useThreadsStore.getState().replicas[sessionId]) receiveSnapshot(sessionId, snapshot)
+      if (snapshotsInFlight.get(sessionId) !== run) return
+      if (useThreadsStore.getState().replicas[sessionId])
+        resyncNeeded = receiveSnapshot(sessionId, snapshot)
     })
     .catch((error: unknown) => {
+      if (snapshotsInFlight.get(sessionId) !== run) return
       const latest = useThreadsStore.getState().replicas[sessionId]
       if (!latest) return
       setReplica(sessionId, {
@@ -304,7 +308,14 @@ function fetchSnapshot(
         error: errorMessage(error),
       })
     })
-    .finally(() => snapshotsInFlight.delete(sessionId))
+    .finally(() => {
+      if (snapshotsInFlight.get(sessionId) !== run) return
+      snapshotsInFlight.delete(sessionId)
+      // Earlier retries could join the very request whose missing patches required a new read.
+      if (resyncNeeded && useThreadsStore.getState().replicas[sessionId]?.state) {
+        void fetchSnapshot(sessionId, 'sessions.snapshot')
+      }
+    })
   snapshotsInFlight.set(sessionId, run)
   return run
 }
@@ -314,18 +325,21 @@ function firstSeq(batch: PatchBatch): number {
   return batch.from ?? batch.seq
 }
 
-function receiveSnapshot(sessionId: string, snapshot: SessionSnapshot): void {
+function receiveSnapshot(sessionId: string, snapshot: SessionSnapshot): boolean {
   let state = threadFromSnapshot(snapshot)
   let seq = snapshot.seq
   const now = performance.now()
   let activity = syncWritingActivitySnapshot(writingActivities.get(sessionId), state, now)
-  const overflowed = pendingOverflow.delete(sessionId)
+  let resyncNeeded = pendingOverflow.delete(sessionId)
   const buffered = (pending.get(sessionId) ?? []).sort((a, b) => a.seq - b.seq)
   pending.delete(sessionId)
   const partial = snapshot.older !== null
   for (const batch of buffered) {
     if (batch.seq <= seq) continue
-    if (firstSeq(batch) !== seq + 1) break
+    if (firstSeq(batch) !== seq + 1) {
+      resyncNeeded = true
+      break
+    }
     const prevState = state
     state = applyPatches(state, batch.patches, { partial })
     activity = advanceWritingActivity(activity, prevState, state, batch.patches, now)
@@ -373,13 +387,7 @@ function receiveSnapshot(sessionId: string, snapshot: SessionSnapshot): void {
     writingStalled,
   })
   scheduleWritingStallCheck(now)
-  if (overflowed) {
-    queueMicrotask(() => {
-      if (useThreadsStore.getState().replicas[sessionId]?.state) {
-        void fetchSnapshot(sessionId, 'sessions.snapshot')
-      }
-    })
-  }
+  return resyncNeeded
 }
 
 /**
@@ -925,6 +933,7 @@ export function keepWatched(sessionIds: readonly string[]): void {
 }
 
 function clearSessionBuffers(sessionId: string): void {
+  snapshotsInFlight.delete(sessionId)
   seekEpoch.delete(sessionId)
   pending.delete(sessionId)
   pendingOverflow.delete(sessionId)

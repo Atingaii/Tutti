@@ -2606,6 +2606,21 @@ export function createValidators(platform: Platform): Validators {
   const project = (params: unknown): { projectPath: string } => ({
     projectPath: absolutePath(fields(params), 'projectPath', platform),
   })
+  const stashTarget = (params: unknown) => {
+    const o = fields(params)
+    const expectedOid = o.expectedOid
+    if (
+      expectedOid !== undefined &&
+      (typeof expectedOid !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(expectedOid))
+    ) {
+      throw invalidParams('expectedOid must be a full Git object ID')
+    }
+    return {
+      ...project(params),
+      ref: stashRef(o, 'ref'),
+      ...(expectedOid === undefined ? {} : { expectedOid }),
+    }
+  }
   const watching = (params: unknown): { projectPath: string; watcher?: string } => {
     const o = fields(params)
     const watcher = optionalString(o, 'watcher', ID_CHARS)
@@ -5563,27 +5578,9 @@ export function createValidators(platform: Platform): Validators {
         ...(includeUntracked === undefined ? {} : { includeUntracked }),
       }
     },
-    'git.stashApply': (params) => {
-      const o = fields(params)
-      return {
-        projectPath: absolutePath(o, 'projectPath', platform),
-        ref: stashRef(o, 'ref'),
-      }
-    },
-    'git.stashPop': (params) => {
-      const o = fields(params)
-      return {
-        projectPath: absolutePath(o, 'projectPath', platform),
-        ref: stashRef(o, 'ref'),
-      }
-    },
-    'git.stashDrop': (params) => {
-      const o = fields(params)
-      return {
-        projectPath: absolutePath(o, 'projectPath', platform),
-        ref: stashRef(o, 'ref'),
-      }
-    },
+    'git.stashApply': stashTarget,
+    'git.stashPop': stashTarget,
+    'git.stashDrop': stashTarget,
     'git.pullRequest': (params) => {
       const o = fields(params)
       const url = string(o, 'url', URL_CHARS)

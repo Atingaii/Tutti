@@ -60,6 +60,7 @@ import {
 import { marketPublishedChanged } from './market-published'
 import { createMcpStore, useMcpStore, type McpStoreHook } from './mcp'
 import { useRemoteStore, type RemoteStore } from './remote'
+import { resetDraftAgent } from './view'
 import { useSettingsStore, type SettingsStore } from './settings'
 import { createSharing, localSharing, type Sharing } from './sharing'
 import { receiveSshForwards, receiveSshLeases, receiveSshVault } from './ssh-vault'
@@ -604,7 +605,16 @@ function createScope(hostId: string): OtherScope {
       loaded: received || settings.getState().loaded,
       readFailed: !received && settings.getState().readFailed,
     })
-  part.subscribe(() => follow(true))
+  part.subscribe((next, previous) => {
+    follow(true)
+    if (
+      previous.part &&
+      next.part &&
+      previous.part.general.defaultAgent !== next.part.general.defaultAgent
+    ) {
+      resetDraftAgent(hostId)
+    }
+  })
   useSettingsStore.subscribe((state, previous) => {
     if (state.settings !== previous.settings) follow()
   })

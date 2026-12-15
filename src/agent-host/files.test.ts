@@ -86,6 +86,24 @@ describe('FilesService file operations', () => {
     expect(await exists(path.join(outside, 'deeper'))).toBe(false)
   })
 
+  it('allows only one concurrent editor to commit against a given file version', async () => {
+    const { root, files } = await setup()
+    await writeFile(path.join(root, 'draft.txt'), 'original')
+    const initial = await files.read(root, 'draft.txt')
+    if (initial.kind !== 'text') throw new Error('expected text')
+    const edits = ['one', 'two', 'three', 'four']
+    const results = await Promise.allSettled(
+      edits.map((text) => files.write(root, 'draft.txt', text, initial.version)),
+    )
+    const winner = results.findIndex((result) => result.status === 'fulfilled')
+    expect(winner).toBeGreaterThanOrEqual(0)
+    for (const [index, result] of results.entries()) {
+      if (index !== winner)
+        expect(result).toMatchObject({ status: 'rejected', reason: { code: 'conflict' } })
+    }
+    expect(await readFile(path.join(root, 'draft.txt'), 'utf8')).toBe(edits[winner])
+  })
+
   it('renames and moves without replacing what is there', async () => {
     const { root, files } = await setup()
     await writeFile(path.join(root, 'a.ts'), 'a')

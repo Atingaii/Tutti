@@ -99,14 +99,14 @@ function charOf(entry: ThreadEntry | undefined): string {
     return 'o'
   }
   if (entry.permission) return 'w'
-  // A call of Tutti's workflow tools that ended is a card of its own, like a question.
-  if (workflowCardOf(entry)) return 'o'
-  // A write to an artifact that succeeded is its card; a failed one stays a step.
-  if (entry.status === 'completed' && isArtifactWrite(entry)) return 'x'
   // An answered request keeps its folded card, so it stands on its own as the request did; a
   // routine's own answer is the routine's, and folds as work.
   const result = entry.permissionResult
   if (result && (typeof result !== 'object' || result.by !== 'routine')) return 'r'
+  // A call of Tutti's workflow tools that ended is a card of its own, like a question.
+  if (workflowCardOf(entry)) return 'o'
+  // A write to an artifact that succeeded is its card; a failed one stays a step.
+  if (entry.status === 'completed' && isArtifactWrite(entry)) return 'x'
   if (
     entry.status === 'completed' &&
     (entry.toolKind === 'read' ||
@@ -192,10 +192,6 @@ function childIdsOf(child: TurnStepChild): readonly string[] {
   return child.type === 'run' ? child.ids : [child.id]
 }
 
-function isRealProcessChild(child: TurnStepChild): boolean {
-  return child.type === 'run' || (child.type === 'entry' && child.char === 'r')
-}
-
 function toTurnStepChild(item: Item): TurnStepChild | null {
   if (item.type === 'run') return item
   if (item.type === 'entry') {
@@ -250,7 +246,7 @@ function collapseCompletedTurns(signature: string, live: boolean, ranged: Ranged
       const children = buffer
         .map((entry) => toTurnStepChild(entry.item))
         .filter((child): child is TurnStepChild => child !== null)
-      if (children.some(isRealProcessChild)) {
+      if (children.some((child) => child.type === 'run')) {
         const ids = children.flatMap(childIdsOf)
         turnOut.push({ key: `turn_steps:${ids[0]}`, type: 'turn_steps', ids, items: children })
       } else {
@@ -264,9 +260,7 @@ function collapseCompletedTurns(signature: string, live: boolean, ranged: Ranged
       const collapsible =
         item.type === 'run' ||
         (item.type === 'entry' &&
-          (item.char === 'r' ||
-            item.char === 'p' ||
-            (item.char === 'a' && hasFinalAnswer && start < lastWork)))
+          (item.char === 'p' || (item.char === 'a' && hasFinalAnswer && start < lastWork)))
       if (collapsible) {
         buffer.push(rangedItem)
       } else {

@@ -2638,6 +2638,9 @@ describe('computer use requests', () => {
     rejects(() => posix['git.stashPush']({ projectPath: '/p', includeUntracked: 'yes' }))
 
     for (const method of ['git.stashApply', 'git.stashPop', 'git.stashDrop'] as const) {
+      const target = { projectPath: '/p', ref: 'stash@{0}', expectedOid: 'a'.repeat(40) }
+      expect(posix[method](target)).toEqual(target)
+      rejects(() => posix[method]({ ...target, expectedOid: 'HEAD' }))
       expect(posix[method]({ projectPath: '/p', ref: 'stash@{0}', extra: true })).toEqual({
         projectPath: '/p',
         ref: 'stash@{0}',

@@ -65,6 +65,33 @@ describe('HostFsService (fs.*)', () => {
     expect(withHidden.entries.map((e) => e.name)).toContain('.secret')
   })
 
+  it('refuses to replace existing files and dangling links on rename', async () => {
+    const { home, service } = await createHarness()
+    const source = path.join(home, 'source')
+    const target = path.join(home, 'target')
+    await writeFile(source, 'keep')
+    await writeFile(target, 'existing')
+    await expect(service.rename(source, target)).rejects.toMatchObject({ code: 'conflict' })
+    expect(await readFile(target, 'utf8')).toBe('existing')
+    if (process.platform !== 'win32') {
+      await rm(target)
+      await symlink('missing', target)
+      await expect(service.rename(source, target)).rejects.toMatchObject({ code: 'conflict' })
+    }
+    expect(await readFile(source, 'utf8')).toBe('keep')
+  })
+
+  it('does not recreate a deleted file on a version-checked write', async () => {
+    const { home, service } = await createHarness()
+    const file = path.join(home, 'deleted')
+    const initial = await service.write(file, 'before', null)
+    await rm(file)
+    await expect(service.write(file, 'after', initial.version)).rejects.toMatchObject({
+      code: 'conflict',
+    })
+    await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('supports stat, read, version-checked write, mkdir, rename and delete', async () => {
     const { home, service, trashed } = await createHarness()
     const subDir = path.join(home, 'work', 'nested')

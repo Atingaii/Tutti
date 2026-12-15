@@ -9,7 +9,7 @@ import type {
   EnvironmentInfo,
 } from '@shared/agent-host'
 import { compareFleetVersions } from '@shared/fleet-updates'
-import { awaitsPackage, hasProgram, isInstalled } from '@shared/harness-install-state'
+import { awaitsPackage, hasProgram, harnessReason } from '@shared/harness-install-state'
 import {
   harnessOf,
   isDefaultAgent,
@@ -638,9 +638,14 @@ export function addableHarnesses(order: AgentId[], byId: AgentsStore['byId']): A
   )
 }
 
+// A package can be available for installation without being usable on this host.
+export function isInstalled(status: AgentStatus): boolean {
+  return harnessReason(status) === null
+}
+
 /** The agents the agent menu lists: those on installed harnesses, but no hidden or turned-off agent. */
 export function menuAgents(order: AgentId[], byId: AgentsStore['byId']): AgentStatus[] {
   return usableAgents(order, byId).filter((s) => isInstalled(s) && !s.hidden && !s.disabled)
 }
 
-export { awaitsPackage, hasProgram, isInstalled }
+export { awaitsPackage, hasProgram }

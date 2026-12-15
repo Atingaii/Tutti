@@ -74,9 +74,9 @@ export type GitOperationRequest =
   | { kind: 'commit'; message: string; paths: string[] }
   | { kind: 'discard'; paths: string[] }
   | { kind: 'stashPush'; message?: string; includeUntracked?: boolean }
-  | { kind: 'stashApply'; ref: string }
-  | { kind: 'stashPop'; ref: string }
-  | { kind: 'stashDrop'; ref: string }
+  | { kind: 'stashApply'; ref: string; expectedOid: string }
+  | { kind: 'stashPop'; ref: string; expectedOid: string }
+  | { kind: 'stashDrop'; ref: string; expectedOid: string }
 
 /** A dialog the branch popover, the Git pane or the Files pane opens; it lives outside them. */
 export type GitDialog =
@@ -1596,11 +1596,23 @@ function send(projectPath: string, request: GitOperationRequest): Promise<GitOpe
           : {}),
       })
     case 'stashApply':
-      return host('git.stashApply', { projectPath, ref: request.ref })
+      return host('git.stashApply', {
+        projectPath,
+        ref: request.ref,
+        expectedOid: request.expectedOid,
+      })
     case 'stashPop':
-      return host('git.stashPop', { projectPath, ref: request.ref })
+      return host('git.stashPop', {
+        projectPath,
+        ref: request.ref,
+        expectedOid: request.expectedOid,
+      })
     case 'stashDrop':
-      return host('git.stashDrop', { projectPath, ref: request.ref })
+      return host('git.stashDrop', {
+        projectPath,
+        ref: request.ref,
+        expectedOid: request.expectedOid,
+      })
   }
 }
 

@@ -693,6 +693,31 @@ describe('SessionManager 运行中预约模型与同协议服务商切换 (#4809
     expect(h.promptCalls[1]!.modelAtCall).toBe('deepseek-v4.1-flash-1017')
   })
 
+  it('retains the held prompt after failed revival and restores it only once', async () => {
+    const h = await createHarness()
+    const sessionId = await h.startSession()
+    await h.sessions.queue(sessionId, [{ type: 'text', text: 'running' }], 'win-1')
+    await vi.waitFor(() => expect(h.promptCalls).toHaveLength(1))
+    const queued = await h.sessions.queue(sessionId, [{ type: 'text', text: 'restore' }], 'win-1')
+    const itemId = queued.itemId!
+    await h.sessions.unqueue(sessionId, itemId, true)
+    const revive = vi
+      .spyOn(h.sessions as unknown as { revive(id: string): Promise<unknown> }, 'revive')
+      .mockRejectedValueOnce(new Error('offline'))
+    try {
+      await expect(h.sessions.restoreUnqueued(sessionId, itemId)).rejects.toThrow('offline')
+    } finally {
+      revive.mockRestore()
+    }
+    const results = await Promise.all([
+      h.sessions.restoreUnqueued(sessionId, itemId),
+      h.sessions.restoreUnqueued(sessionId, itemId),
+    ])
+    expect(results.some((r) => r.restored)).toBe(true)
+    expect((await h.sessions.open(sessionId)).session.queue.map((q) => q.id)).toEqual([itemId])
+    h.finishPrompt(0, 'end_turn')
+  })
+
   it('取消排队消息（unqueue）不影响运行中的模型预约，回合结束后模型仍正常生效', async () => {
     const h = await createHarness()
     const sessionId = await h.startSession()

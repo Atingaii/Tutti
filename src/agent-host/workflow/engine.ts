@@ -2700,6 +2700,19 @@ export class TaskEngine implements TaskSessionHooks {
         round.merge.lanes = round.merge.lanes.filter((id) => id !== laneId)
         continue
       }
+      // A person has no agent to finish a conflicted merge. Keep the lane pending so
+      // retry can check ancestry after manual resolution, or merge it again after abort.
+      if (round.pickedBy.kind === 'person') {
+        round.merge.conflicts = result.conflicts
+        round.merge.error = result.error
+        this.stick(
+          round,
+          'merge_failed',
+          result.error || result.conflicts.join(', ') || t('tasks.liveMergeFailed'),
+        )
+        this.save(task)
+        return false
+      }
       // The rest merge once the step's agent committed this one.
       round.merge.conflicts = result.conflicts
       round.merge.error = result.error
@@ -5029,9 +5042,24 @@ export class TaskEngine implements TaskSessionHooks {
       round.outcome = outcome.name
       round.note = note?.trim() || null
       round.startedAt ??= round.queuedAt
-      await this.follow(task, round)
+      await this.followPerson(task, round)
       return this.view(task)
     })
+  }
+
+  private async followPerson(task: TaskRecord, round: RoundRecord): Promise<void> {
+    const outcome = outcomeOf(stepOf(task.workflow, round.stepId)!, round.outcome!)!
+    if (round.merge && (outcome.end === null || outcome.end === 'done')) {
+      const target = task.lanes.find((lane) => lane.id === round.lane)?.worktree
+      if (target && (await this.worktreeMergeState(target)).merging) {
+        this.stick(round, 'merge_failed', t('git.operationInProgress'))
+        this.save(task)
+        return
+      }
+      if (!(await this.mergeArrivals(task, round))) return
+      round.merge = null
+    }
+    await this.follow(task, round)
   }
 
   /** Lets a step that waits for the user go on, with a note for its agent. */
@@ -5085,7 +5113,10 @@ export class TaskEngine implements TaskSessionHooks {
       round.retryNote = text
       this.resumedFromStuck.delete(round.id)
       this.interruptedRemoteOnBoot.delete(round.id)
-      if (reason === 'send_back_limit') {
+      if (reason === 'merge_failed' && round.pickedBy.kind === 'person') {
+        round.state = 'person'
+        await this.followPerson(task, round)
+      } else if (reason === 'send_back_limit') {
         const step = stepOf(task.workflow, stepId)!
         const key = arrowKey(step.id, round.outcome)
         task.extra[key] = (task.extra[key] ?? 0) + 1

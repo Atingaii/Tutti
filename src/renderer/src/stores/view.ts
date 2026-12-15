@@ -944,6 +944,12 @@ useViewStore.subscribe((state, previous) => {
 })
 
 useSettingsStore.subscribe((state, previous) => {
+  if (
+    previous.loaded &&
+    state.settings.general.defaultAgent !== previous.settings.general.defaultAgent
+  ) {
+    resetDraftAgent(null)
+  }
   const prevEnabled =
     previous.settings.thread.autoHideFloatingBoard ?? DEFAULT_SETTINGS.thread.autoHideFloatingBoard
   const nextEnabled =
@@ -1674,6 +1680,24 @@ export function closeLayoutSession(sessionId: string): void {
 /** The pane's view now, for its own controls. */
 export function paneViewOf(paneId: string): PaneView | undefined {
   return findPane(useViewStore.getState().layout, paneId)?.view
+}
+
+// Invalidate only the agent choice. The normal new-session resolver handles disabled
+// defaults and "ask each time" without disturbing the draft's project or prompt.
+export function resetDraftAgent(hostId: string | null): void {
+  useViewStore.setState((state) => {
+    const pane = newSessionPane(state.layout)
+    const view = pane?.view
+    if (pane && view?.kind === 'new' && !view.parentId && newSessionViewHost(view) === hostId) {
+      return withLayout(
+        state,
+        setPaneViewInLayout(state.layout, pane.id, { ...view, agentId: null }),
+      )
+    }
+    const draft = state.newSessionDraft
+    if (!draft || newSessionViewHost(draft) !== hostId) return state
+    return { newSessionDraft: { ...draft, agentId: null } }
+  })
 }
 
 /** New session's chosen agent in a pane, which its view keeps out of focus. */

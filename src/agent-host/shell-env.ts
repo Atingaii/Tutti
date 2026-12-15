@@ -546,11 +546,23 @@ function runProbe(
 // Keep the login shell's ordering and never add a relative or empty search directory.
 async function agentEnvironment(source: Env, platform: Platform): Promise<Env> {
   const env = withoutElectronVars(source, platform)
-  if (platform !== 'darwin') return env
+  if (platform !== 'darwin' && platform !== 'linux') return env
   const home = env.HOME
   const paths = new Set((env.PATH || '/usr/bin:/bin:/usr/sbin:/sbin').split(':').filter(Boolean))
-  const extras = new Set(['/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin'])
-  if (home && path.posix.isAbsolute(home)) {
+  const extras = new Set(
+    platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin'] : [],
+  )
+  if (platform === 'linux') {
+    for (const prefix of [env.N_PREFIX, env.npm_config_prefix, env.NPM_CONFIG_PREFIX]) {
+      if (prefix) extras.add(path.posix.join(prefix, 'bin'))
+    }
+    if (home && path.posix.isAbsolute(home)) {
+      for (const folder of ['n/bin', '.local/bin', '.npm-global/bin', '.npm/bin'])
+        extras.add(path.posix.join(home, folder))
+    }
+    extras.add('/usr/local/bin')
+  }
+  if (platform === 'darwin' && home && path.posix.isAbsolute(home)) {
     for (const sub of [
       '.local/bin',
       '.nodenv/shims',
@@ -612,20 +624,22 @@ async function agentEnvironment(source: Env, platform: Platform): Promise<Env> {
     ])
     for (const dir of bins.flat()) extras.add(dir)
   }
-  for (const prefix of [env.ASDF_DATA_DIR, env.MISE_DATA_DIR, env.NODENV_ROOT, env.PROTO_HOME]) {
-    if (prefix) extras.add(path.posix.join(prefix, 'shims'))
-  }
-  if (env.PNPM_HOME) extras.add(env.PNPM_HOME)
-  for (const prefix of [
-    env.VOLTA_HOME,
-    env.BUN_INSTALL,
-    env.N_PREFIX,
-    env.PROTO_HOME,
-    env.CARGO_HOME,
-    env.npm_config_prefix,
-    env.NPM_CONFIG_PREFIX,
-  ]) {
-    if (prefix) extras.add(path.posix.join(prefix, 'bin'))
+  if (platform === 'darwin') {
+    for (const prefix of [env.ASDF_DATA_DIR, env.MISE_DATA_DIR, env.NODENV_ROOT, env.PROTO_HOME]) {
+      if (prefix) extras.add(path.posix.join(prefix, 'shims'))
+    }
+    if (env.PNPM_HOME) extras.add(env.PNPM_HOME)
+    for (const prefix of [
+      env.VOLTA_HOME,
+      env.BUN_INSTALL,
+      env.N_PREFIX,
+      env.PROTO_HOME,
+      env.CARGO_HOME,
+      env.npm_config_prefix,
+      env.NPM_CONFIG_PREFIX,
+    ]) {
+      if (prefix) extras.add(path.posix.join(prefix, 'bin'))
+    }
   }
   const dirs = await Promise.all(
     [...extras]

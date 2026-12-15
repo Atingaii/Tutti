@@ -108,6 +108,8 @@ async function restoreEntry(entry: PendingQueueUndo): Promise<boolean> {
       sessionId: entry.sessionId,
       itemId: entry.item.id,
     })
+    if (!result.restored)
+      toast(i18n.t('session:queue.undoUnavailable'), undefined, { tone: 'warning' })
     return result.restored
   } catch (error: unknown) {
     // Older remote hosts do not support in-place restore; re-queue with original attachments intact.
@@ -124,7 +126,12 @@ async function restoreEntry(entry: PendingQueueUndo): Promise<boolean> {
         return false
       }
     }
-    toast(errorMessage(error), undefined, { tone: 'warning' })
+    // Retry only at the user's request, and never displace a newer removal.
+    if (!pending && nextToken === entry.token + 1) {
+      offerUndo({ ...entry, token: nextToken++, settled: false }, errorMessage(error))
+    } else {
+      toast(errorMessage(error), undefined, { tone: 'warning' })
+    }
     return false
   }
 }
@@ -152,12 +159,16 @@ export async function removeQueuedWithUndo(
     item,
     settled: false,
   }
+  offerUndo(entry)
+}
+
+function offerUndo(entry: PendingQueueUndo, error?: string): void {
   pending = entry
   ensureListeners()
-  const attachmentCount = queuedAttachments(item).length
+  const attachmentCount = queuedAttachments(entry.item).length
   undoToast(
     {
-      title: i18n.t('session:queue.removedToast'),
+      title: error ?? i18n.t('session:queue.removedToast'),
       ...(attachmentCount > 0
         ? {
             description: i18n.t('session:queue.removedWithAttachments', {

@@ -126,17 +126,49 @@ export async function stashPush(
   return log
 }
 
-/** Applies a stash entry onto the working tree while keeping it on the stack. */
-export function stashApply(exec: Exec, cwd: string, ref: string): Promise<string> {
-  return runStashWrite(exec, cwd, ['stash', 'apply', '--', checkStashRef(ref)])
+// Older clients send only the ref. New selections include the object seen in the list.
+async function verifySelection(
+  exec: Exec,
+  cwd: string,
+  ref: string,
+  expectedOid?: string,
+): Promise<string> {
+  checkStashRef(ref)
+  if (expectedOid === undefined) return ref
+  const entry = (await readStashes(exec, cwd)).find((item) => item.ref === ref)
+  if (!entry || entry.oid !== expectedOid) throw new Error(t('git.stashChanged'))
+  return entry.oid
 }
 
-/** Applies a stash entry and removes it from the stack when it applies cleanly. */
-export function stashPop(exec: Exec, cwd: string, ref: string): Promise<string> {
-  return runStashWrite(exec, cwd, ['stash', 'pop', '--', checkStashRef(ref)])
+export async function stashApply(
+  exec: Exec,
+  cwd: string,
+  ref: string,
+  expectedOid?: string,
+): Promise<string> {
+  const object = await verifySelection(exec, cwd, ref, expectedOid)
+  return runStashWrite(exec, cwd, ['stash', 'apply', '--', object])
 }
 
-/** Permanently drops a stash entry from the stack. */
-export function stashDrop(exec: Exec, cwd: string, ref: string): Promise<string> {
-  return runStashWrite(exec, cwd, ['stash', 'drop', '--', checkStashRef(ref)])
+export async function stashPop(
+  exec: Exec,
+  cwd: string,
+  ref: string,
+  expectedOid?: string,
+): Promise<string> {
+  if (!expectedOid) return runStashWrite(exec, cwd, ['stash', 'pop', '--', checkStashRef(ref)])
+  // Apply the immutable object. Recheck the moving index after the potentially slow apply.
+  const applied = await stashApply(exec, cwd, ref, expectedOid)
+  const dropped = await stashDrop(exec, cwd, ref, expectedOid)
+  return [applied, dropped].filter(Boolean).join('\n')
+}
+
+export async function stashDrop(
+  exec: Exec,
+  cwd: string,
+  ref: string,
+  expectedOid?: string,
+): Promise<string> {
+  await verifySelection(exec, cwd, ref, expectedOid)
+  return runStashWrite(exec, cwd, ['stash', 'drop', '--', ref])
 }

@@ -4,7 +4,17 @@
 
 import { createHash } from 'node:crypto'
 import { constants as fsConstants, type Stats } from 'node:fs'
-import { access, lstat, mkdir, open, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import {
+  access,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {
@@ -21,6 +31,7 @@ import {
 import type { MediaFile, MediaGrant } from '@shared/media'
 import type { Platform } from '@shared/platform'
 import { HostError, invalidParams, notFound } from './errors'
+import { mutateFile, renameWithoutReplacing } from './file-mutations'
 import { isAbsolutePath } from './paths'
 
 const MAX_LIST_LIMIT = 5_000
@@ -353,22 +364,29 @@ export class HostFsService {
     if (bytes.length > limit) {
       throw invalidParams(`Text exceeds ${limit} byte write limit`)
     }
-    const info = await stat(target).catch(() => null)
-    if (info?.isDirectory()) {
-      throw invalidParams(`Path is a directory: ${target}`)
-    }
-    if (expectedVersion !== null && info?.isFile()) {
-      const current = info.size > limit ? null : await this.readBounded(target, info.size)
-      if (current === null || sha256Hex(current) !== expectedVersion) {
-        throw new HostError('conflict', `File changed since read: ${target}`)
-      }
-    }
-    try {
-      await writeFile(target, bytes)
-    } catch (error) {
+    const real = await realpath(target).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return target
       throw toHostError(error, target)
-    }
-    return { version: sha256Hex(bytes), size: bytes.length }
+    })
+    return mutateFile(real, this.deps.platform, async () => {
+      const info = await stat(target).catch(() => null)
+      if (info?.isDirectory()) {
+        throw invalidParams(`Path is a directory: ${target}`)
+      }
+      if (expectedVersion !== null) {
+        const current =
+          !info?.isFile() || info.size > limit ? null : await this.readBounded(target, info.size)
+        if (current === null || sha256Hex(current) !== expectedVersion) {
+          throw new HostError('conflict', `File changed since read: ${target}`)
+        }
+      }
+      try {
+        await writeFile(target, bytes)
+      } catch (error) {
+        throw toHostError(error, target)
+      }
+      return { version: sha256Hex(bytes), size: bytes.length }
+    })
   }
 
   async mkdir(rawPath: string): Promise<void> {
@@ -385,7 +403,7 @@ export class HostFsService {
     const to = this.resolveTarget(toRaw)
     if (from === to) return
     try {
-      await rename(from, to)
+      await renameWithoutReplacing(from, to, to, this.deps.platform)
     } catch (error) {
       throw toHostError(error, to)
     }

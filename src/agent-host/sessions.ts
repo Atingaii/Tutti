@@ -25661,23 +25661,22 @@ export class SessionManager {
     this.refuseIfCannotSend(sessionId, { allowRecoverGoneWorktree: true })
     const held = this.unqueuedUndo.get(sessionId)
     if (!held || held.item.id !== itemId) return { restored: false }
-    clearTimeout(held.timer)
-    this.unqueuedUndo.delete(sessionId)
+    // Revival can fail or outlive the undo window. Claim only this exact removal after
+    // revival, leaving the timer and attachment ownership untouched on transient failures.
+    const live = await this.revive(sessionId)
+    if (this.unqueuedUndo.get(sessionId) !== held) return { restored: false }
     if (held.kettuMeta?.due && !held.kettuMeta.due()) {
-      const ids = promptAttachmentIds(held.item)
-      held.kettuMeta.onDropped?.()
-      if (ids.length > 0) void this.deps.attachments?.release(ids)
+      await this.discardHeldUnqueued(sessionId, itemId)
       return { restored: false }
     }
-    const live = await this.revive(sessionId)
     const { status, queue, queuePaused } = live.thread.session
-    if (queue.some((item) => item.id === held.item.id)) return { restored: true }
-    if (!canSend(status) && status !== 'running' && status !== 'awaiting_permission') {
-      const ids = promptAttachmentIds(held.item)
-      held.kettuMeta?.onDropped?.()
-      if (ids.length > 0) void this.deps.attachments?.release(ids)
+    const present = queue.some((item) => item.id === held.item.id)
+    if (!present && !canSend(status) && status !== 'running' && status !== 'awaiting_permission') {
       throw busyError(status)
     }
+    clearTimeout(held.timer)
+    this.unqueuedUndo.delete(sessionId)
+    if (present) return { restored: true }
     const insertAt = restoreQueueIndex(queue, held)
     const nextQueue = [...queue.slice(0, insertAt), held.item, ...queue.slice(insertAt)]
     if (held.queuedBy !== undefined) live.queuedBy.set(held.item.id, held.queuedBy)

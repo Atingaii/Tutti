@@ -416,6 +416,39 @@ it.skipIf(process.platform === 'win32')(
   },
 )
 
+it.skipIf(process.platform === 'win32')(
+  'discovers active n and npm prefixes on Linux without displacing explicit commands',
+  async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'tutti-prefix-'))
+    try {
+      const n = path.join(home, 'custom n')
+      const npm = path.join(home, 'packages')
+      for (const root of [n, npm, path.join(home, 'n')])
+        await mkdir(path.join(root, 'bin'), { recursive: true })
+      const { env } = await resolveShellEnvironment({
+        platform: 'linux',
+        nodeRuntime: { command: process.execPath, env: {} },
+        baseEnv: {
+          HOME: home,
+          SHELL: path.join(home, 'missing'),
+          PATH: '/usr/bin',
+          N_PREFIX: n,
+          npm_config_prefix: npm,
+          NPM_CONFIG_PREFIX: 'relative',
+        },
+      })
+      const paths = env.PATH!.split(':')
+      expect(paths[0]).toBe('/usr/bin')
+      expect(paths).toContain(path.join(n, 'bin'))
+      expect(paths).toContain(path.join(npm, 'bin'))
+      expect(paths).toContain(path.join(home, 'n/bin'))
+      expect(paths).not.toContain('relative/bin')
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  },
+)
+
 it('discovers Windows npm shims without overriding inherited commands', async () => {
   const prefix = 'D:\\Tutti Tools'
   const { env } = await resolveShellEnvironment({

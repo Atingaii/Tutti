@@ -874,6 +874,7 @@
     "unusableTag": "Unusable tag name: {{tag}}",
     "unusableStashRef": "Unusable stash reference: {{ref}}",
     "unusableStashMessage": "Stash message is too long or contains invalid characters",
+    "stashChanged": "The stash list changed. Refresh and select the entry again.",
     "stashNothingToSave": "No local changes to stash",
     "stashNoCommits": "Make an initial commit before stashing changes",
     "discardConflicted": "Not discarding a conflicted file: {{path}}",

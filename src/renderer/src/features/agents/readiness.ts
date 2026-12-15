@@ -21,13 +21,9 @@ export function cliOutdated(status: AgentStatus): string | null {
 }
 
 export function readiness(status: AgentStatus, usesCustomApi = false): AgentReadiness {
+  const problem = harnessProblem(status)
+  if (problem) return { kind: 'missing', message: problem.text, problem }
   switch (status.state) {
-    case 'not-installed':
-    case 'node-missing':
-    case 'node-outdated': {
-      const problem = harnessProblem(status)!
-      return { kind: 'missing', message: problem.text, problem }
-    }
     case 'installing':
       return { kind: 'installing' }
     case 'starting':

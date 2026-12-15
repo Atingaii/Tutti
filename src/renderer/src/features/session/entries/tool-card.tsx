@@ -134,15 +134,28 @@ export const ToolCard = memo(function ToolCard({
   // Tutti's own workflow tools, once a call ended, as cards of their own.
   if (workflowCardOf(entry)) {
     return (
-      <Suspense fallback={null}>
-        <WorkflowToolCard
-          ref={ref}
-          sessionId={sessionId}
-          entry={entry}
-          agentName={agentName}
-          className={animation}
-        />
-      </Suspense>
+      <>
+        {result && (typeof result !== 'object' || result.by !== 'routine') && (
+          <PermissionEntry
+            ref={null}
+            sessionId={sessionId}
+            entry={entry}
+            projectPath={projectPath}
+            agentName={agentName}
+            media={media}
+            hideStepCard
+          />
+        )}
+        <Suspense fallback={null}>
+          <WorkflowToolCard
+            ref={ref}
+            sessionId={sessionId}
+            entry={entry}
+            agentName={agentName}
+            className={animation}
+          />
+        </Suspense>
+      </>
     )
   }
   if (entry.planVersion !== undefined) {

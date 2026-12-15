@@ -256,6 +256,8 @@ export interface Buffer {
   jumped: number
 }
 
+// A completed save or a newer read supersedes any in-flight response, including errors.
+const fileReads = new Map<string, symbol>()
 const buffers = new Map<string, Buffer>()
 
 const bufferKey = (projectPath: string, path: string): string => `${projectPath}\0${path}`
@@ -268,6 +270,7 @@ export function putBuffer(projectPath: string, buffer: Buffer): void {
 }
 
 function dropBuffer(projectPath: string, path: string): void {
+  fileReads.delete(bufferKey(projectPath, path))
   buffers.delete(bufferKey(projectPath, path))
 }
 
@@ -1015,6 +1018,9 @@ async function readOpenFile(projectPath: string, path: string, renew = false): P
   const { agent } = file
   const targetProject = file.root ?? projectPath
   const targetPath = file.relativePath ?? path
+  const key = bufferKey(projectPath, path)
+  const request = Symbol()
+  fileReads.set(key, request)
   const asText = !agent && readsSource(targetPath)
   try {
     const content = agent
@@ -1024,6 +1030,7 @@ async function readOpenFile(projectPath: string, path: string, renew = false): P
           path: targetPath,
           ...(asText && { asText }),
         })
+    if (fileReads.get(key) !== request) return
     update(projectPath, path, (now) => {
       // The choice of an SVG's picture or source changed meanwhile, and its own read follows.
       if (!now.agent && readsSource(targetPath) !== asText) return {}
@@ -1040,6 +1047,7 @@ async function readOpenFile(projectPath: string, path: string, renew = false): P
       return { ...shown, changedOnDisk: true, diskVersion: version, error: null }
     })
   } catch (error) {
+    if (fileReads.get(key) !== request) return
     if (!agent && isDirectoryReadError(error)) {
       // 运行期发现按文件打开的路径实际是目录：仅在标签仍打开时关闭错误标签，并转为文件树定位该目录。
       if (findFile(projectPath, path)) {
@@ -1054,6 +1062,8 @@ async function readOpenFile(projectPath: string, path: string, renew = false): P
       error: errorMessage(error),
       missing: errorCode(error) === 'not_found',
     })
+  } finally {
+    if (fileReads.get(key) === request) fileReads.delete(key)
   }
 }
 
@@ -1095,6 +1105,8 @@ export async function saveFile(projectPath: string, path: string): Promise<boole
       text,
       version: file.kept ?? buffer.version,
     })
+    if (getBuffer(projectPath, path) !== buffer) return true
+    fileReads.delete(bufferKey(projectPath, path))
     buffer.version = written.version
     buffer.base = doc
     // Saved while an SVG's picture shows: the picture is read again, at its new version.
@@ -1122,6 +1134,7 @@ export async function saveFile(projectPath: string, path: string): Promise<boole
     invalidateFilePreviewCache({ projectPath: targetProject })
     return true
   } catch (error) {
+    if (getBuffer(projectPath, path) !== buffer) return false
     if (errorCode(error) === 'conflict') {
       update(projectPath, path, { saving: false })
       await readOpenFile(projectPath, path)

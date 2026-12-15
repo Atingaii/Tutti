@@ -698,6 +698,45 @@ describe('the task engine', () => {
     expect(h.events.attention).toContain('Add an export button:needs-you')
   })
 
+  it.each([false, true])(
+    'merges a human join before completion (conflict: %s)',
+    async (conflict) => {
+      const human = PARALLEL.replace('hand_in: outcome\n    review_of: [front]', 'by: you')
+      let blocked = conflict
+      const h = await harness({
+        workflows: { human },
+        merge: (branch) =>
+          blocked && branch.endsWith('-back')
+            ? { merged: false, conflicts: ['a.txt'], error: null }
+            : { merged: true, conflicts: [], error: null },
+      })
+      const task = await h.start('human')
+      const split = h.sessionOf(task.id, 'split')
+      await h.engine.report(split, done)
+      await h.engine.pick(split, [
+        { step: 'front', agent: 'claude-code', model: 'sonnet', effort: null, reason: 'a' },
+        { step: 'back', agent: 'codex', model: 'gpt', effort: null, reason: 'b' },
+      ])
+      await h.settle()
+      for (const step of ['front', 'back']) await h.engine.report(h.sessionOf(task.id, step), done)
+      const join = h.engine.get(task.id).rounds.find((r) => r.stepId === 'join')!
+      await h.engine.answer(task.id, join.id, 'Pass', null)
+      expect(h.merges.map((m) => m.branch)).toEqual(['kettu/task-front', 'kettu/task-back'])
+      if (conflict) {
+        expect(h.engine.get(task.id).status).toBe('running')
+        expect(h.engine.get(task.id).rounds.find((r) => r.id === join.id)?.state).toBe('stuck')
+        blocked = false
+        await h.engine.retry(task.id, 'join', null)
+        expect(h.merges.map((m) => m.branch)).toEqual([
+          'kettu/task-front',
+          'kettu/task-back',
+          'kettu/task-back',
+        ])
+      }
+      expect(h.engine.get(task.id).status).toBe('done')
+    },
+  )
+
   it('starts a join only once every branch arrived, merging them in order, and the last picks', async () => {
     const h = await harness({ workflows: { parallel: PARALLEL } })
     const task = await h.start('parallel')

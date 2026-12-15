@@ -41,6 +41,7 @@ import { HostError, invalidParams, notFound } from './errors'
 import { commandFailureText, GIT_TIMEOUT_MS, type Exec, type ExecResult } from './git/exec'
 import { t } from './i18n'
 import { mapLimit } from './map-limit'
+import { mutateFile, renameWithoutReplacing } from './file-mutations'
 import { isAbsolutePath, pathKey } from './paths'
 
 export interface FilesLimits {
@@ -846,17 +847,19 @@ export class FilesService {
       throw invalidParams(t('files.textTooLarge', { bytes: limit }))
     }
     const real = await this.resolveInside(root, relative)
-    const info = await this.fileStat(real, relative)
-    if (version !== null) {
-      const current = info.size > limit ? null : await this.readFile(real, info.size)
-      if (current === null || versionOf(current) !== version) {
-        throw new HostError('conflict', t('files.changedSinceRead', { path: relative }))
+    return mutateFile(real, this.deps.platform, async () => {
+      const info = await this.fileStat(real, relative)
+      if (version !== null) {
+        const current = info.size > limit ? null : await this.readFile(real, info.size)
+        if (current === null || versionOf(current) !== version) {
+          throw new HostError('conflict', t('files.changedSinceRead', { path: relative }))
+        }
       }
-    }
-    // A rename would leave the other names of a hard-linked file with the old text.
-    if (info.nlink > 1) await this.writeInPlace(real, bytes)
-    else await this.replace(real, bytes, info.mode)
-    return { version: versionOf(bytes), size: bytes.length }
+      // A rename would leave the other names of a hard-linked file with the old text.
+      if (info.nlink > 1) await this.writeInPlace(real, bytes)
+      else await this.replace(real, bytes, info.mode)
+      return { version: versionOf(bytes), size: bytes.length }
+    })
   }
 
   /** A new empty file or folder at `relativePath`, with the folders above it made when missing. */
@@ -890,19 +893,7 @@ export class FilesService {
       throw invalidParams(t('files.moveIntoItself', { path: source }))
     }
     const destination = this.paths.join(parent, nameOf(target))
-    const there = await lstat(destination).catch((error: unknown) => {
-      if (isGone(error)) return null
-      throw error
-    })
-    // Only a change of case finds the entry itself there; another name of a hard link does not.
-    const itself =
-      there !== null &&
-      there.ino === info.ino &&
-      there.dev === info.dev &&
-      nameOf(source).toLowerCase() === nameOf(target).toLowerCase()
-    if (there && !itself)
-      throw new HostError('conflict', t('files.alreadyExists', { path: target }))
-    await rename(real, destination)
+    await renameWithoutReplacing(real, destination, target, this.deps.platform)
   }
 
   /**

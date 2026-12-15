@@ -172,6 +172,31 @@ describe('GitService stash operations against real git repositories', () => {
     }
   })
 
+  it('rejects a stale selection after another stash takes its index', async () => {
+    const fixture = await createRepoFixture()
+    cleanups.push(() => fixture.cleanup())
+    const service = createGitService({ env: ENV, log: () => {} }, { exec: fixture.exec })
+    cleanups.push(() => service.dispose())
+    const file = path.join(fixture.repo, 'README.md')
+    const original = await readFile(file, 'utf8')
+    await writeFile(file, 'selected')
+    await service.stashPush(fixture.repo)
+    const selected = (await service.stashes(fixture.repo))[0]!
+    await writeFile(file, 'newer')
+    await service.stashPush(fixture.repo)
+    for (const method of ['stashApply', 'stashPop', 'stashDrop'] as const) {
+      await expect(service[method](fixture.repo, selected.ref, selected.oid)).rejects.toThrow(
+        /stash.*changed/i,
+      )
+      expect(await readFile(file, 'utf8')).toBe(original)
+      expect(await service.stashes(fixture.repo)).toHaveLength(2)
+    }
+    const current = (await service.stashes(fixture.repo))[0]!
+    await service.stashPop(fixture.repo, current.ref, current.oid)
+    expect(await readFile(file, 'utf8')).toBe('newer')
+    expect((await service.stashes(fixture.repo))[0]?.oid).toBe(selected.oid)
+  })
+
   it('pushes, lists, applies, pops, and drops stashes safely with `--` option termination', async () => {
     const fixture = await createRepoFixture()
     cleanups.push(() => fixture.cleanup())

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tutti Browser Connector",
-  "version": "0.1.110",
+  "version": "0.1.116",
   "description": "Share tabs with the Tutti desktop app, take control and revoke access.",
   "minimum_chrome_version": "120",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0BjYhY6JT1Wgn5L81PPuMbkd7I5DmpGWm4w3Od+iNZWj3zJX/sRsMSk6Zc5YH5/ESES4+O0LV4lXc8mWLDzueJ7szplFehwxgdk+ljcM6iL+qQS+4nSAtyUrMrnUh1jTOpdUJciwdzyVX1rkvIJFdolbcVeG7C1yoA/aSPgjWBVFalmXr6FS0LCQxUwo3HIz8m7Q1edJu2/KSBDdy6QayJvL60I4HGHhZ5AbpudHkQokDfRVKAsx/MBm0yd8ouyI66g5c+9oSbN0XiQlabDvdOWRqW5Ut4ai+/LfxR8UiNvr9ta8gz6jGivWatmFwnvcp48uRgLEfrfbxEAovKF0EwIDAQAB",

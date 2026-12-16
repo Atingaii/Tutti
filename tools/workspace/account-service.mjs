@@ -20,6 +20,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { authorization, oauthEnvironment } from './identity.mjs'
 import { management, officialCatalog } from './management.mjs'
 import { mailbox, challengeFrame, submitMail, verifyChallenge } from './registration.mjs'
 
@@ -409,6 +410,7 @@ export function createAccountService({
   releaseKey = async () => null,
   onUpdateStatus,
   bootstrapAdmin,
+  oauth,
   now = Date.now,
   bodyTimeoutMs = 5000,
 } = {}) {
@@ -452,8 +454,37 @@ export function createAccountService({
   }
   const verifySecretHash = digest(verifySecret)
   const db = openStore(store)
+  const social = authorization({ oauth, origin, fail, now })
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS account_profiles (
+     account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,name TEXT,avatar TEXT
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS account_identities (
+     provider TEXT NOT NULL CHECK(provider IN ('github','google')), subject TEXT NOT NULL,
+     account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+     email TEXT, linked INTEGER NOT NULL,
+     PRIMARY KEY(provider,subject), UNIQUE(account_id,provider)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS account_needs_password(
+      account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE
+    ) STRICT
+  `)
+
   const grants = grantSigner(db, now)
   const stmt = (sql) => db.prepare(sql)
+  const publicProfile = stmt(
+    'SELECT name,avatar AS avatarUrl FROM account_profiles WHERE account_id=?',
+  )
+  const putProfile = stmt(
+    'INSERT INTO account_profiles VALUES(?,?,?) ON CONFLICT(account_id) DO UPDATE SET name=excluded.name,avatar=excluded.avatar',
+  )
+  const linked = stmt('SELECT provider,email FROM account_identities WHERE account_id=?')
+  const findIdentity = stmt(
+    'SELECT account_id AS id FROM account_identities WHERE provider=? AND subject=?',
+  )
+  const needsPassword = stmt('SELECT 1 FROM account_needs_password WHERE account_id=?')
+  const describe = (row) => ({ ...profile(row), ...publicProfile.get(row.id) })
+
   const preferences = {
     load: stmt('SELECT value FROM preferences WHERE account_id = ?'),
     save: stmt(
@@ -642,7 +673,7 @@ export function createAccountService({
         fail(401, 'unauthorized')
     }
     return {
-      account: profile({ id: row.accountId, email: row.email, username: row.username }),
+      account: describe({ id: row.accountId, email: row.email, username: row.username }),
       sessionId: row.id,
     }
   }
@@ -850,6 +881,7 @@ export function createAccountService({
       consumeCode(codes.reset, email, body.challengeId, now())
       if (!accounts.changePassword.run(salt, hash, account.id, account.password_hash).changes)
         fail(422, 'invalid_code')
+      stmt('DELETE FROM account_needs_password WHERE account_id=?').run(account.id)
       enrollments.cancel.run(account.id)
       sessions.removeAll.run(account.id)
     })
@@ -858,6 +890,15 @@ export function createAccountService({
 
   function claimUsername(accountId, username) {
     if (!accounts.claim.run(accountId, username).changes) fail(409, 'username_taken')
+  }
+
+  function insertSession(request, account, sessionId, token, deviceKey, time) {
+    const oldHash = cookieHash(request)
+    const previous = oldHash && sessions.byToken.get(oldHash, time)
+    if (previous) sessions.remove.run(previous.id)
+    if (sessions.count.get(account.id, time).count >= 20) fail(409, 'device_limit')
+    sessions.insert.run(sessionId, account.id, digest(token), time + SESSION_TTL)
+    if (deviceKey) sessions.setKey.run(deviceKey, sessionId, deviceKey)
   }
 
   async function authenticate({ request, response, body, ip }, registering) {
@@ -900,7 +941,7 @@ export function createAccountService({
       fail(401, 'invalid_credentials')
     }
     if (response.destroyed) return {}
-    const account = profile(existing ?? { id: randomUUID(), email, username })
+    const account = describe(existing ?? { id: randomUUID(), email, username })
     const sessionId = randomUUID()
     const token = randomToken()
     const created = transaction(() => {
@@ -921,12 +962,7 @@ export function createAccountService({
         fail(401, 'invalid_credentials')
       }
       members.login(account, registering)
-      const oldHash = cookieHash(request)
-      const previous = oldHash && sessions.byToken.get(oldHash, time)
-      if (previous) sessions.remove.run(previous.id)
-      if (sessions.count.get(account.id, time).count >= 20) fail(409, 'device_limit')
-      sessions.insert.run(sessionId, account.id, digest(token), time + SESSION_TTL)
-      if (deviceKey) sessions.setKey.run(deviceKey, sessionId, deviceKey)
+      insertSession(request, account, sessionId, token, deviceKey, time)
       return true
     })
     if (!created) fail(409, 'account_exists')
@@ -1044,6 +1080,10 @@ export function createAccountService({
     return {
       ...session,
       ...members.info(session.account.id),
+      ...(social.providers.length
+        ? { providers: social.providers, identities: linked.all(session.account.id) }
+        : {}),
+      ...(needsPassword.get(session.account.id) ? { needsPassword: true } : {}),
       preferences: readPreferences(session.account.id),
       ...(sidebarLayout && {
         sidebarLayout: {
@@ -1085,7 +1125,162 @@ export function createAccountService({
     drop: stmt('DELETE FROM retired_memories WHERE account_id = ? AND fingerprint = ?'),
     mark: stmt('INSERT OR IGNORE INTO retired_memories VALUES (?, ?)'),
   }
+
+  function confirmedSession(request) {
+    const session = browser(request)
+    if (header(request, 'x-tutti-session') !== session.sessionId) fail(401, 'unauthorized')
+    return session
+  }
+  async function proveAccount({ request, body, ip }) {
+    const { account, sessionId } = confirmedSession(request)
+    limitPasswordIp(ip, now())
+    limitPasswordEmail(account.email, now())
+    const existing = accounts.byEmail.get(account.email)
+    if (
+      !validPassword(body.password) ||
+      !timingSafeEqual(await hashPassword(body.password, existing.salt), existing.password_hash)
+    )
+      fail(403, 'invalid_credentials')
+    if (
+      confirmedSession(request).sessionId !== sessionId ||
+      !timingSafeEqual(existing.password_hash, accounts.byEmail.get(account.email).password_hash)
+    )
+      fail(401, 'unauthorized')
+    return { id: account.id, sessionId }
+  }
+
+  function saveProfile(id, rawName, avatar) {
+    const name = typeof rawName === 'string' ? rawName.trim() : ''
+    if (
+      (rawName !== null && typeof rawName !== 'string') ||
+      !name.isWellFormed() ||
+      name.length > 48 ||
+      /[\p{Cc}\p{Cf}]/u.test(name)
+    )
+      fail(400, 'invalid_profile')
+    if (avatar !== null) {
+      if (
+        typeof avatar !== 'string' ||
+        avatar.length > 7200 ||
+        !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(avatar)
+      )
+        fail(400, 'invalid_profile')
+      const bytes = Buffer.from(avatar.slice(23), 'base64')
+      if (
+        bytes.length < 32 ||
+        bytes.readUInt16BE(0) !== 0xffd8 ||
+        bytes.readUInt16BE(bytes.length - 2) !== 0xffd9
+      )
+        fail(400, 'invalid_profile')
+      // Only a browser-encoded square baseline JPEG is accepted.
+      let i = 2
+      while (i + 10 < bytes.length && bytes[i] === 255 && bytes[i + 1] !== 192) {
+        const length = bytes.readUInt16BE(i + 2)
+        if (length < 2 || bytes[i + 1] === 218 || bytes[i + 1] === 194) fail(400, 'invalid_profile')
+        i += 2 + length
+      }
+      if (
+        i + 10 >= bytes.length ||
+        bytes.readUInt16BE(i) !== 0xffc0 ||
+        bytes.readUInt16BE(i + 5) !== 96 ||
+        bytes.readUInt16BE(i + 7) !== 96
+      )
+        fail(400, 'invalid_profile')
+    }
+    putProfile.run(id, name || null, avatar)
+  }
+
+  const limitOAuth = rateLimit(60, 5 * MINUTE)
+  function linkIdentity(id, provider, identity) {
+    if (
+      !stmt('INSERT OR IGNORE INTO account_identities VALUES(?,?,?,?,?)').run(
+        provider,
+        identity.subject,
+        id,
+        identity.email,
+        now(),
+      ).changes
+    )
+      fail(409, 'identity_taken')
+    members.audit(id, 'link', id, provider)
+  }
+
+  async function finishOAuth({ body, ip, request, response }) {
+    limitOAuth(ip, now())
+    const { deviceKey } = body
+    if (deviceKey !== undefined && !decodeKey(deviceKey, 32)) fail(400, 'invalid_key')
+    const { identity, owner, action, provider, invite } = await social.finish(body)
+    if (response.destroyed) return {}
+    const sessionId = randomUUID(),
+      token = randomToken()
+    const account = transaction(() => {
+      const found = findIdentity.get(provider, identity.subject)
+      if (action === 'link') {
+        const active = confirmedSession(request)
+        if (owner.sessionId !== active.sessionId || owner.id !== active.account.id)
+          fail(401, 'unauthorized')
+        linkIdentity(owner.id, provider, identity)
+        return null
+      }
+      let user
+      const { email, authoritative } = identity
+      if (found) {
+        const existing = accounts.byId.get(found.id)
+        user = describe(accounts.byEmail.get(existing.email))
+      } else {
+        if (email && accounts.byEmail.get(email)) fail(409, 'link_required')
+        if (action !== 'register') fail(409, 'registration_required')
+        if (!email || !authoritative || email === bootstrapAdmin) fail(409, 'email_required')
+        members.signup(invite, true)
+        user = profile({ id: randomUUID(), email })
+        if (!accounts.insert.run(user.id, email, randomBytes(16), randomBytes(32)).changes)
+          fail(409, 'link_required')
+        stmt('INSERT INTO account_needs_password VALUES(?)').run(user.id)
+        mailboxes.enable.run(user.id, email)
+        linkIdentity(user.id, provider, identity)
+        if (
+          typeof identity.name === 'string' &&
+          identity.name.length <= 48 &&
+          !/[\p{Cc}\p{Cf}]/u.test(identity.name)
+        )
+          saveProfile(user.id, identity.name, null)
+      }
+      members.login(user, !found, provider)
+      insertSession(request, user, sessionId, token, deviceKey, now())
+      return user
+    })
+    if (!account) return { linked: true }
+    response.setHeader('Set-Cookie', sessionCookies(token, SESSION_TTL / 1000))
+    if (deviceKey) return directory({ account, sessionId }, await currentRelease())
+    return { account, sessionId }
+  }
   const browserWrites = {
+    'POST /api/workspace/profile'({ request, body }) {
+      const { account } = confirmedSession(request)
+      saveProfile(account.id, body.name, body.avatarUrl)
+      return { account: describe(account) }
+    },
+    async 'POST /api/workspace/oauth/start'(ctx) {
+      if (header(ctx.request, 'origin') !== origin) fail(403, 'invalid_origin')
+      limitOAuth(ctx.ip, now())
+      if (ctx.body.action === 'register') members.signup(ctx.body.invite)
+      const owner = ctx.body.action === 'link' ? await proveAccount(ctx) : null
+      return social.begin(ctx, owner)
+    },
+    'POST /api/workspace/oauth/finish': finishOAuth,
+    async 'POST /api/workspace/oauth/unlink'(ctx) {
+      const { id } = await proveAccount(ctx)
+      const { provider } = ctx.body
+      if (
+        !['google', 'github'].includes(provider) ||
+        !stmt('DELETE FROM account_identities WHERE account_id=? AND provider=?').run(id, provider)
+          .changes
+      )
+        fail(404, 'not_linked')
+      members.audit(id, 'unlink', id, provider)
+      return {}
+    },
+
     async 'POST /api/workspace/manage'(context) {
       const { request, body } = context
       const { account, sessionId } = browser(request)
@@ -1305,6 +1500,11 @@ export function createAccountService({
   }
 
   const routes = {
+    'GET /api/workspace/oauth/providers': () => ({
+      providers: social.providers,
+      android: social.enabled('android'),
+      desktop: social.enabled('desktop'),
+    }),
     'GET /api/workspace/registration'() {
       return { registration: members.policy().registration }
     },
@@ -1445,7 +1645,11 @@ export function createAccountService({
         const id = MACHINE_PATH.exec(route)?.[1]
         const browserWrite = browserWrites[id && UUID.test(id) ? REVOKE_MACHINE : route]
         const run = browserWrite ?? routes[route]
-        if (!run) fail(404, 'not_found')
+        const callback =
+          request.method === 'GET' &&
+          /^\/api\/workspace\/oauth\/(google|github)\/callback\?/.exec(request.url)
+        if (!run && !callback) fail(404, 'not_found')
+
         // During migration, old tabs keep their own cookies and challenge hostname.
         // The trusted proxy sets Host to the literal name of the selected TLS site.
         const host = header(request, 'host')
@@ -1477,6 +1681,15 @@ export function createAccountService({
             if (time - report.seen > updateWindow) reports.delete(id)
           nextCleanup = time + MINUTE
         }
+        if (callback) {
+          if (site !== publicOrigin) fail(403, 'invalid_origin')
+          return social.callback(
+            request,
+            response,
+            callback[1],
+            new URL(request.url, origin).searchParams,
+          )
+        }
         const format = request.url.startsWith('/api/oauth/') ? 'form' : 'json'
         const body = readOnly ? undefined : await parseBody(request, format, bodyTimeoutMs)
         const result = await run({ request, response, body, ip, id, hostname: site.hostname })
@@ -1506,6 +1719,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   const nginxSocket =
     process.env.TUTTI_WORKSPACE_NGINX_SOCKET ?? process.env.KETTU_WORKSPACE_NGINX_SOCKET
   const server = createAccountService({
+    oauth: oauthEnvironment(process.env),
     origin: process.env.TUTTI_WORKSPACE_ORIGIN ?? process.env.KETTU_WORKSPACE_ORIGIN,
     previousOrigin: process.env.TUTTI_PREVIOUS_ORIGIN,
     onUpdateStatus: ({ target, state, receipt }) =>

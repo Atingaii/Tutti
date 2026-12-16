@@ -3,6 +3,23 @@ import { validateWorkspaceRequest } from './workspace-request'
 
 describe('desktop workspace IPC', () => {
   const request = { method: 'POST', path: '/relay-token', sessionId: 'device', body: {} }
+  it('only accepts a fixed provider and never a renderer-supplied authorization URL', () => {
+    const connect = { method: 'POST', path: '/oauth/connect', body: { provider: 'github' } }
+    expect(validateWorkspaceRequest(connect)).toEqual(connect)
+    expect(() => validateWorkspaceRequest(connect, false)).toThrow(/disabled/)
+    const profile = { ...request, path: '/profile', body: { name: 'Alice', avatarUrl: null } }
+    expect(validateWorkspaceRequest(profile)).toEqual(profile)
+    expect(() => validateWorkspaceRequest(profile, false)).toThrow(/disabled/)
+    for (const body of [
+      { provider: 'unknown' },
+      { provider: 'google', url: 'https://example.org/' },
+      { provider: 'github', ticket: 'fake' },
+    ]) {
+      expect(() => validateWorkspaceRequest({ ...connect, body })).toThrow()
+    }
+    expect(() => validateWorkspaceRequest({ ...connect, path: '/oauth/finish' })).toThrow()
+    expect(() => validateWorkspaceRequest({ ...connect, sessionId: 'device' })).toThrow()
+  })
   it('only allows session revocation when Tutti cloud is off', () => {
     const logout = { ...request, path: '/logout' }
     expect(validateWorkspaceRequest(logout, false)).toEqual(logout)

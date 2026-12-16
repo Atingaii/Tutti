@@ -61,6 +61,7 @@ import { useSeconds } from '@renderer/lib/use-now'
 import { readJson } from '@renderer/lib/storage'
 import { closeSettings as closePreferences, useViewStore } from '@renderer/stores/view'
 import { receiveProfile, useProfile } from '@renderer/stores/account-preferences'
+import { ProfileControls, AccountAvatar } from './profile'
 import { useWorkspaceStore } from '@renderer/stores/workspace'
 import {
   computerLabels,
@@ -115,6 +116,12 @@ export function WorkspaceWorkbench({
   const { t } = useTranslation('web')
   const { t: common } = useTranslation('common')
   const [snapshot, setSnapshot] = useState(initial)
+  useEffect(() => {
+    useWorkspaceStore.setState({
+      displayName: snapshot.account.name ?? '',
+      avatarUrl: snapshot.account.avatarUrl,
+    })
+  }, [snapshot.account.name, snapshot.account.avatarUrl])
   const initialOnline = useRef(prepared?.online)
   const initialDevice = useRef(prepared?.device)
   const [reported, setPresence] = useState<Presence>({ kind: 'loading' })
@@ -449,19 +456,11 @@ export function WorkspaceWorkbench({
         <h2 className="text-row font-semibold">{t('workspace.account.title')}</h2>
         <div className="rounded-xl bg-card shadow-card">
           <div className="flex flex-wrap items-center gap-3 px-4 py-3.5">
-            <div
-              aria-hidden
-              className="grid size-10 shrink-0 place-items-center rounded-full bg-subtle text-ui font-semibold text-secondary"
-            >
-              {Array.from((snapshot.account.username || snapshot.account.email).trim())
-                .slice(0, 2)
-                .join('')
-                .toUpperCase()}
-            </div>
+            <AccountAvatar account={snapshot.account} />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="text-row font-semibold wrap-anywhere">
-                  {snapshot.account.username || snapshot.account.email}
+                  {snapshot.account.name || snapshot.account.username || snapshot.account.email}
                 </span>
                 {!snapshot.needsEmailVerification && (
                   <span
@@ -479,7 +478,7 @@ export function WorkspaceWorkbench({
                   </span>
                 )}
               </div>
-              {snapshot.account.username && (
+              {(snapshot.account.name || snapshot.account.username) && (
                 <p className="mt-0.5 text-meta wrap-anywhere text-muted-foreground">
                   {snapshot.account.email}
                 </p>
@@ -491,7 +490,7 @@ export function WorkspaceWorkbench({
                   {t('workspace.account.admin')}
                 </a>
               )}
-              {!snapshot.account.username && (
+              {!snapshot.needsPassword && !snapshot.account.username && (
                 <Button
                   disabled={signingOut}
                   variant="outline"
@@ -501,14 +500,16 @@ export function WorkspaceWorkbench({
                   {t('workspace.account.setUsername')}
                 </Button>
               )}
-              <Button
-                disabled={signingOut}
-                variant="outline"
-                size="sm"
-                onClick={() => setDialog({ kind: 'password' })}
-              >
-                {t('workspace.account.changePassword')}
-              </Button>
+              {!snapshot.needsPassword && (
+                <Button
+                  disabled={signingOut}
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setDialog({ kind: 'password' })}
+                >
+                  {t('workspace.account.changePassword')}
+                </Button>
+              )}
               <Button
                 disabled={signingOut}
                 variant="ghost"
@@ -529,6 +530,10 @@ export function WorkspaceWorkbench({
               </Button>
             </div>
           </div>
+          <ProfileControls
+            snapshot={snapshot}
+            change={(patch) => setSnapshot((previous) => ({ ...previous, ...patch }))}
+          />
           {snapshot.needsEmailVerification && (
             <div className="border-t border-border px-4 py-3">
               <VerifyMailbox session={session} sessionId={snapshot.sessionId} />

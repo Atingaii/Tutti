@@ -79,7 +79,7 @@ export function management({ db, now, fail, bootstrapAdmin, transaction, reports
       if (consume) stmt('DELETE FROM workspace_invites WHERE digest=?').run(key)
     }
   }
-  function login(account, created) {
+  function login(account, created, provider) {
     if (created) {
       stmt('INSERT INTO workspace_members(account_id,role,created) VALUES (?,?,?)').run(
         account.id,
@@ -90,7 +90,7 @@ export function management({ db, now, fail, bootstrapAdmin, transaction, reports
     }
     if (disabled(account.id)) fail(401, 'invalid_credentials')
     stmt('UPDATE workspace_members SET last_login=? WHERE account_id=?').run(now(), account.id)
-    audit(account.id, 'login')
+    audit(account.id, provider ? 'oauth_login' : 'login', null, provider ?? null)
   }
   function seen(id, revision) {
     stmt(`INSERT INTO workspace_devices VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET
@@ -125,10 +125,18 @@ export function management({ db, now, fail, bootstrapAdmin, transaction, reports
   function overview() {
     const users =
       stmt(`SELECT a.id,a.email,n.username,m.role,m.disabled,m.device_limit AS deviceLimit,m.created,
-      m.last_login AS lastLogin, v.account_id IS NOT NULL AS verified,
+      m.last_login AS lastLogin,p.name,p.avatar AS avatarUrl,
+      max(coalesce(m.last_login,0),coalesce((SELECT max(seen) FROM workspace_activity WHERE account_id=a.id),0)) AS lastActive,
+      (SELECT group_concat(provider) FROM account_identities WHERE account_id=a.id) AS providers, v.account_id IS NOT NULL AS verified,
       (SELECT count(*) FROM machines d WHERE d.account_id=a.id AND d.refresh_hash IS NOT NULL) AS devices
-      FROM accounts a JOIN workspace_members m ON m.account_id=a.id LEFT JOIN account_usernames n ON n.account_id=a.id
-      LEFT JOIN recovery_mailboxes v ON v.account_id=a.id ORDER BY m.created DESC,a.email`).all()
+      FROM accounts a JOIN workspace_members m ON m.account_id=a.id LEFT JOIN account_profiles p ON p.account_id=a.id LEFT JOIN account_usernames n ON n.account_id=a.id
+      LEFT JOIN recovery_mailboxes v ON v.account_id=a.id ORDER BY m.created DESC,a.email`)
+        .all()
+        .map((u) => ({
+          ...u,
+          lastActive: u.lastActive || null,
+          providers: u.providers?.split(',') ?? [],
+        }))
     const devices =
       stmt(`SELECT d.id,d.name,d.account_id AS owner,d.refresh_hash IS NULL AS revoked,
        w.revision,w.seen FROM machines d LEFT JOIN workspace_devices w ON d.id=w.id ORDER BY w.seen DESC`)

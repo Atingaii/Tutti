@@ -14,8 +14,19 @@ const BASE64URL_KEY = /^[A-Za-z0-9_-]{43}$/
 const ENROLLMENT_TOKEN = /^[A-Za-z0-9_-]{32,128}$/
 const RELAY_TOKEN = /^kr1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
 
+export type SocialProvider = 'github' | 'google'
+export function isSocial(value: unknown): value is SocialProvider {
+  return value === 'google' || value === 'github'
+}
+export function avatarSource(value: unknown) {
+  return typeof value === 'string' &&
+    value.length <= 7200 &&
+    /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
+    ? value
+    : undefined
+}
 interface WorkspaceIdentity {
-  account: { id: string; email: string; username?: string }
+  account: { id: string; email: string; username?: string; name?: string; avatarUrl?: string }
   sessionId: string
 }
 
@@ -71,6 +82,9 @@ export interface WorkspaceMachine {
 }
 
 export interface WorkspaceSnapshot extends WorkspaceIdentity {
+  providers?: SocialProvider[]
+  identities?: { provider: SocialProvider; email: string | null }[]
+  needsPassword?: boolean
   admin?: boolean
   announcement?: string
   maintenance?: boolean
@@ -179,14 +193,23 @@ function record(value: unknown): Record<string, unknown> {
 
 function parseIdentity(value: Record<string, unknown>): WorkspaceIdentity {
   const { sessionId } = value
-  const { id, email, username } = record(value.account)
+  const { id, email, username, name, avatarUrl } = record(value.account)
   if (!isAccountId(id) || !isClientId(sessionId) || typeof email !== 'string' || !email) {
     throw new Error('Invalid workspace identity')
   }
   if (username !== undefined && (typeof username !== 'string' || !validUsername(username))) {
     throw new Error('Invalid workspace username')
   }
-  return { account: { id, email, username }, sessionId }
+  return {
+    account: {
+      id,
+      email,
+      username,
+      name: typeof name === 'string' ? name : undefined,
+      avatarUrl: avatarSource(avatarUrl),
+    },
+    sessionId,
+  }
 }
 
 function isKey(value: unknown): value is string {
@@ -220,6 +243,20 @@ export async function readWorkspace(): Promise<WorkspaceSnapshot | null> {
   if (!Array.isArray(value.machines)) throw new Error('Invalid workspace computer list')
   return {
     ...parseIdentity(value),
+    providers: Array.isArray(value.providers) ? value.providers.filter(isSocial) : [],
+    identities: Array.isArray(value.identities)
+      ? value.identities.flatMap((item) =>
+          item && isSocial(item.provider)
+            ? [
+                {
+                  provider: item.provider,
+                  email: typeof item.email === 'string' ? item.email : null,
+                },
+              ]
+            : [],
+        )
+      : [],
+    needsPassword: value.needsPassword === true,
     admin: value.admin === true,
     announcement: typeof value.announcement === 'string' ? value.announcement : undefined,
     maintenance: value.maintenance === true,

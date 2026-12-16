@@ -136,6 +136,28 @@ cancels commands issued in that session. Changing the password cancels all unuse
 replaces the current cookie and signs out all other sessions. Revoke a computer separately to
 withdraw its access. The owner binding remains reserved even after revocation.
 
+## Account sign-in
+
+The service enables each provider when its server-side pair is present. Load credentials
+through the account service's protected environment file and never bundle it into the site.
+Use separate registrations for test and production. Keep callbacks on the canonical origin.
+
+| Provider | Configuration                                          | Callback path                          |
+| -------- | ------------------------------------------------------ | -------------------------------------- |
+| GitHub   | `TUTTI_GITHUB_CLIENT_ID`, `TUTTI_GITHUB_CLIENT_SECRET` | `/api/workspace/oauth/github/callback` |
+| Google   | `TUTTI_GOOGLE_CLIENT_ID`, `TUTTI_GOOGLE_CLIENT_SECRET` | `/api/workspace/oauth/google/callback` |
+
+Google desktop uses `TUTTI_GOOGLE_DESKTOP_ID` and `TUTTI_GOOGLE_DESKTOP_SECRET` with loopback
+and PKCE. Android uses `TUTTI_GOOGLE_ANDROID_ID` for the signed APK and the web client as
+the ID token audience. The mobile browser option requires the short-lived code shown after
+approval. The code only works with the initiating app's proof. Verify Google branding with
+`/workspace/about.html` and `/workspace/privacy.html`.
+
+Sign in with the existing password to link identities. An email match never joins accounts.
+Provider-only users can set a password through email recovery. Disabling sign-in or rotating
+a credential requires restarting the account service. Outstanding requests expire on restart.
+Retain the account database, sessions and signing keys across deployment.
+
 ## After deployment
 
 1. Check the active release path for each live origin, including any migration origin. Verify the
@@ -333,8 +355,9 @@ and recheck the version there.
 
 ## Verify a new account by email
 
-Ship `account-service.mjs`, `management.mjs` and `registration.mjs` together. Existing accounts still sign in with
-their password. If registration has no mail configuration, new accounts stay disabled. Never
+Ship `identity.mjs`, `account-service.mjs`, `management.mjs` and `registration.mjs` together.
+Existing accounts can still sign in with their password. Password registration requires mail
+delivery. Never
 expose the registration database, challenge responses, mail queue or service environment in the
 web root or logs.
 
@@ -423,7 +446,7 @@ then follow the [cleanup checks](#after-deployment).
 
 ## Administration and marketplace
 
-Deploy the three service modules together, including `management.mjs`. After the
+Deploy all four [account service modules](#verify-a-new-account-by-email) together. After the
 service has migrated the database, run `node tools/workspace/bootstrap-admin.mjs`
 as its system user with `TUTTI_WORKSPACE_STORE` set and the verified email on stdin.
 This only creates the first administrator. Further grants and revocations use

@@ -23,6 +23,8 @@ import {
 } from './api'
 import { signIn, workspaceDestination, workspaceHome } from './access'
 
+import { ProviderButtons } from './social'
+import { words } from './identity'
 const language = matchLocale(navigator.languages)
 const phone = /iPhone|iPod|Android.*Mobile|Windows Phone/i.test(navigator.userAgent)
 const { auth, errors, account } = (language === 'zh-CN' ? zh : en).workspace
@@ -532,6 +534,9 @@ function WorkspaceSignIn() {
           {!pending && <HugeiconsIcon icon={ArrowRight02Icon} strokeWidth={1.9} aria-hidden />}
         </Button>
       </form>
+      {!resetting && !challenge && (login || registration !== 'closed') && (
+        <ProviderButtons disabled={pending} register={!login} invite={invite} />
+      )}
       <div className="account-switch">
         {login ? auth.useRegister : resetting ? null : auth.useLogin}{' '}
         <Button
@@ -543,6 +548,14 @@ function WorkspaceSignIn() {
         </Button>
       </div>
       {login && <AndroidDownload />}
+      <div className="mt-3 flex items-center justify-center gap-4 text-xs text-muted-foreground">
+        <a className="hover:text-foreground" href="/workspace/about.html">
+          {words.about}
+        </a>
+        <a className="hover:text-foreground" href="/workspace/privacy.html">
+          {words.privacy}
+        </a>
+      </div>
     </>
   )
 }

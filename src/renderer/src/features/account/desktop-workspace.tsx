@@ -28,6 +28,7 @@ import {
 } from '@renderer/web/workspace/session'
 import { WorkspaceWorkbench } from '@renderer/web/workspace/workbench'
 
+import { ProviderButtons } from '@renderer/web/workspace/social'
 function Connected({ initial, version }: { initial: WorkspaceSnapshot; version: string }) {
   const client = useMemo(
     () => ({ kind: 'desktop', platform: window.tutti.platform, version }),
@@ -38,9 +39,17 @@ function Connected({ initial, version }: { initial: WorkspaceSnapshot; version: 
   useEffect(() => {
     useWorkspaceStore.setState({
       email: initial.account.email,
+      displayName: initial.account.name || '',
+      avatarUrl: initial.account.avatarUrl,
       desktopSignOut: () => session.signOut(),
     })
-    return () => useWorkspaceStore.setState({ email: '', desktopSignOut: null })
+    return () =>
+      useWorkspaceStore.setState({
+        email: '',
+        displayName: '',
+        avatarUrl: undefined,
+        desktopSignOut: null,
+      })
   }, [initial, session])
   const [attempt, setAttempt] = useState(0)
   const [peers, setPeers] = useState<ReturnType<typeof workspacePeers>>()
@@ -123,11 +132,13 @@ function Access({
   retry,
   retryLabel,
   login,
+  connected,
 }: {
   loading: boolean
   problem?: string
   retry?: () => void
   retryLabel?: string
+  connected?: () => Promise<void>
   login?: (event: FormEvent<HTMLFormElement>) => void
 }) {
   const { t } = useTranslation('web')
@@ -163,6 +174,7 @@ function Access({
               {loading && <Spinner />}
               {t('workspace.auth.login')}
             </Button>
+            <ProviderButtons disabled={loading} connected={connected} />
             <div className="flex justify-between text-sm text-primary">
               <a href={TUTTI_ORIGIN + '/register'} target="_blank" rel="noreferrer">
                 {t('workspace.auth.register')}
@@ -261,6 +273,11 @@ function WorkspaceAccount() {
     <Access
       loading={pending || identity === undefined}
       problem={problem}
+      connected={async () => {
+        if (!useSettingsStore.getState().settings.onboarding.done)
+          useWorkspaceStore.setState({ settingsOpen: false })
+        await load()
+      }}
       login={identity === null ? login : undefined}
     />
   )

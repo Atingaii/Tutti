@@ -41,10 +41,13 @@ export function useAccountShell(): Pick<
   // The standalone web client names its host. The workspace names the signed-in user.
   const plain = isWeb && !isHosted
   const email = useWorkspaceStore((s) => s.email)
+  const displayName = useWorkspaceStore((s) => s.displayName)
+  const avatar = useWorkspaceStore((s) => s.avatarUrl)
+
   const name = usesWorkspaceAccount
     ? hidden
       ? MASK
-      : email || t('account.signedOut')
+      : displayName || email || t('account.signedOut')
     : plain
       ? self
       : cloudOff
@@ -60,8 +63,14 @@ export function useAccountShell(): Pick<
   return {
     user: {
       name,
-      avatar: !person && identity.avatar ? identity.avatar : undefined,
-      mark: person ? (
+      avatar: usesWorkspaceAccount
+        ? hidden
+          ? undefined
+          : avatar
+        : !person && identity.avatar
+          ? identity.avatar
+          : undefined,
+      mark: (usesWorkspaceAccount ? hidden || !avatar : person) ? (
         <span className="ui-as-user__initials">
           <Icon icon={UserIcon} size={12} />
         </span>

@@ -1677,3 +1677,251 @@ test('role changes apply to an existing session and the management API rejects a
     )
   }
 })
+
+function oauthFixture() {
+  let id = 17
+  const oauth = {
+    github: { id: 'test', secret: 'local-only' },
+    google: { id: 'web', secret: 'local-only', androidId: 'android' },
+    async fetch(url, options) {
+      assert.equal(options.redirect, 'error')
+      if (url === 'https://github.com/login/oauth/access_token') {
+        assert.ok(options.body.get('code_verifier'))
+        return Response.json({ access_token: 'dummy' })
+      }
+      assert.equal(options.headers.Authorization, 'Bearer dummy')
+      if (url === 'https://api.github.com/user') return Response.json({ id, login: 'tester' })
+      assert.equal(url, 'https://api.github.com/user/emails')
+      return Response.json([{ email: 'user@example.com', primary: true, verified: true }])
+    },
+  }
+  return {
+    oauth,
+    change: () => {
+      id++
+    },
+  }
+}
+
+async function authorization(app, options = {}) {
+  const verifier = randomBytes(32).toString('base64url')
+  const challenge = createHash('sha256').update(verifier).digest('base64url')
+  const { sessionId, cookie, ...rest } = options
+  const opened = await app.browserWrite('/oauth/start', {
+    cookie,
+    headers: sessionId ? { 'x-tutti-session': sessionId } : {},
+    body: { provider: 'github', client: 'web', action: 'login', challenge, ...rest },
+  })
+  assert.equal(opened.status, 200)
+  const url = new URL(opened.body.url)
+  assert.equal(url.hostname, 'github.com')
+  assert.equal(url.searchParams.get('scope'), 'user:email')
+  assert.equal(url.searchParams.get('code_challenge'), challenge)
+  const state = url.searchParams.get('state')
+  const callback = app.url + API + '/oauth/github/callback?code=fake&state=' + state
+  const flowCookie = opened.headers.get('set-cookie')?.split(';')[0]
+  const result = await fetch(callback, {
+    redirect: 'manual',
+    headers: flowCookie ? { cookie: flowCookie } : {},
+  })
+  assert.equal(result.status, 303)
+  const ticket = result.headers.get('location').split('=').at(-1)
+  const finish = (patch = {}) =>
+    app.browserWrite('/oauth/finish', {
+      cookie,
+      headers: sessionId ? { 'x-tutti-session': sessionId } : {},
+      body: { verifier, ticket, ...patch },
+    })
+  return { callback, finish, ticket }
+}
+
+test('binds only after reauthentication and never merges by matching email', async (t) => {
+  const fixture = oauthFixture()
+  const app = await start(t, fixture)
+  const user = await app.register('user@example.com')
+  const headers = { 'x-tutti-session': user.sessionId }
+  const same = await authorization(app)
+  assert.equal((await same.finish()).status, 409)
+  const linked = await authorization(app, {
+    cookie: user.cookie,
+    sessionId: user.sessionId,
+    action: 'link',
+    password: PASSWORD,
+  })
+  assert.equal((await linked.finish()).status, 200)
+  const fresh = await authorization(app)
+  const login = await fresh.finish()
+  assert.equal(login.body.account.id, user.account.id)
+  assert.equal((await fresh.finish()).status, 400)
+  fixture.change()
+  assert.equal((await (await authorization(app)).finish()).status, 409)
+  assert.equal(
+    (
+      await app.browserWrite('/oauth/unlink', {
+        cookie: user.cookie,
+        headers,
+        body: { provider: 'github', password: 'bad' },
+      })
+    ).status,
+    403,
+  )
+  assert.equal(
+    (
+      await app.browserWrite('/oauth/unlink', {
+        cookie: user.cookie,
+        headers,
+        body: { provider: 'github', password: PASSWORD },
+      })
+    ).status,
+    200,
+  )
+})
+test('isolates app handoffs, consumes login receipts once, and rejects invalid profile images', async (t) => {
+  const app = await start(t, oauthFixture())
+  const login = await authorization(app, { action: 'register' })
+  const registered = await login.finish()
+  assert.equal(registered.status, 200)
+  const cookie = registered.headers.get('set-cookie').split(';')[0]
+  const headers = { 'x-tutti-session': registered.body.sessionId }
+  const write = (body) => app.browserWrite('/profile', { cookie, headers, body })
+  assert.equal(
+    (await write({ name: 'New name', avatarUrl: 'data:image/svg+xml;base64,AAAA' })).status,
+    400,
+  )
+  assert.equal((await write({ name: 'New name', avatarUrl: null })).status, 200)
+  assert.equal((await app.call(API, { cookie })).body.account.name, 'New name')
+  const blocked = await authorization(app, { client: 'app' })
+  assert.equal(
+    (await blocked.finish({ verifier: randomBytes(32).toString('base64url') })).status,
+    400,
+  )
+  const appLogin = await authorization(app, { client: 'app' })
+  const installed = await appLogin.finish({ deviceKey: publicX25519() })
+  assert.equal(installed.body.account.id, registered.body.account.id)
+  assert.equal((await appLogin.finish()).status, 400)
+})
+
+test('checks Google issuer, signature, audience, nonce, device client and proof before opening a session', async (t) => {
+  const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  let idToken
+  const app = await start(t, {
+    oauth: {
+      google: {
+        id: 'web',
+        secret: 'dummy',
+        desktopId: 'desktop',
+        desktopSecret: 'dummy',
+        androidId: 'android',
+      },
+      async fetch(url, options) {
+        assert.equal(options.redirect, 'error')
+        if (url === 'https://www.googleapis.com/oauth2/v3/certs')
+          return Response.json({
+            keys: [
+              { ...keys.publicKey.export({ format: 'jwk' }), kid: 'a', alg: 'RS256', use: 'sig' },
+            ],
+          })
+        assert.equal(url, 'https://oauth2.googleapis.com/token')
+        assert.ok(options.body.get('code_verifier'))
+        return Response.json({ id_token: idToken })
+      },
+    },
+  })
+  const jwt = (nonce, patch) => {
+    const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url')
+    const iat = Math.floor(Date.now() / 1000)
+    const part =
+      encode({ alg: 'RS256', kid: 'a' }) +
+      '.' +
+      encode({
+        nonce,
+        sub: '123456',
+        iss: 'https://accounts.google.com',
+        aud: 'web',
+        email: 'user@gmail.com',
+        email_verified: true,
+        iat,
+        exp: iat + 600,
+        ...patch,
+      })
+    return part + '.' + sign('sha256', Buffer.from(part), keys.privateKey).toString('base64url')
+  }
+  async function open(client, action = 'login') {
+    const verifier = randomBytes(32).toString('base64url')
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+    const start = await app.browserWrite('/oauth/start', {
+      body: { client, provider: 'google', challenge, action, port: 24530 },
+    })
+    assert.equal(start.status, 200)
+    const { state, url, nonce } = start.body
+    const finish = (body) =>
+      app.browserWrite('/oauth/finish', { body: { ticket: state, verifier, ...body } })
+    return {
+      state,
+      nonce: nonce ?? new URL(url).searchParams.get('nonce'),
+      finish,
+      cookie: start.headers.get('set-cookie')?.split(';')[0],
+    }
+  }
+  const web = await open('web', 'register')
+  const callback = app.url + API + '/oauth/google/callback?code=one&state=' + web.state
+  assert.equal((await fetch(callback, { redirect: 'manual' })).status, 403)
+  const redirected = await fetch(callback, { redirect: 'manual', headers: { cookie: web.cookie } })
+  assert.equal(redirected.status, 303)
+  assert.equal(
+    (await fetch(callback, { redirect: 'manual', headers: { cookie: web.cookie } })).status,
+    400,
+  )
+  idToken = jwt(web.nonce)
+  const user = await web.finish({ ticket: redirected.headers.get('Location').split('=').at(-1) })
+  assert.equal(user.status, 200)
+  assert.equal(JSON.stringify(user.body).includes(idToken), false)
+  for (const patch of [
+    { aud: 'other' },
+    { iss: 'foreign' },
+    { nonce: 'wrong' },
+    { exp: 0 },
+    { azp: 'unknown' },
+  ]) {
+    const pending = await open('android')
+    const rejected = await pending.finish({ idToken: jwt(pending.nonce, patch) })
+    assert.equal(rejected.status, 401)
+    assert.equal(rejected.headers.get('set-cookie'), null)
+  }
+  const bad = await open('android')
+  assert.equal((await bad.finish({ idToken: jwt(bad.nonce) + 'xxx' })).status, 401)
+  const android = await open('android')
+  const result = await android.finish({
+    idToken: jwt(android.nonce, { azp: 'android', email: 'changed@gmail.com' }),
+    deviceKey: publicX25519(),
+  })
+  assert.equal(result.body.account.id, user.body.account.id)
+  assert.equal((await android.finish({ idToken: jwt(android.nonce) })).status, 400)
+  const desktop = await open('desktop')
+  idToken = jwt(desktop.nonce, { aud: 'desktop' })
+  assert.equal((await desktop.finish({ code: 'two' })).body.account.id, user.body.account.id)
+})
+
+test('a pending social registration cannot bypass a policy change or claim a reserved admin email', async (t) => {
+  const app = await start(t, { ...oauthFixture(), bootstrapAdmin: 'owner@example.test' })
+  const admin = await app.register('owner@example.test')
+  const pending = await authorization(app, { action: 'register' })
+  const control = (body) =>
+    app.browserWrite('/manage', {
+      cookie: admin.cookie,
+      headers: { 'x-tutti-session': admin.sessionId },
+      body,
+    })
+  const policy = {
+    action: 'policy',
+    registration: 'closed',
+    limit: 5,
+    maintenance: false,
+    announcement: '',
+  }
+  assert.equal((await control(policy)).status, 200)
+  assert.equal((await pending.finish()).status, 403)
+  assert.equal((await control({ action: 'overview' })).body.users.length, 1)
+  const other = await start(t, { ...oauthFixture(), bootstrapAdmin: 'user@example.com' })
+  assert.equal((await (await authorization(other, { action: 'register' })).finish()).status, 409)
+})

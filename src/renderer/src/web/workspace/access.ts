@@ -73,8 +73,12 @@ export function loadWorkspace(): Promise<WorkspaceSnapshot | null> {
 }
 
 export function signIn(action: AuthAction, credentials: Credentials): Promise<void> {
+  return completeLogin(() => authenticate(action, credentials))
+}
+
+export function completeLogin(request: () => Promise<unknown>) {
   return locked(async () => {
-    await authenticate(action, credentials)
+    await request()
     clearBrowserState()
     changed()
     await deleteDevice().catch(() => {})

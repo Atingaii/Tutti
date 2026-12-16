@@ -51,6 +51,9 @@ export function AccountMenu({ identity, close }: { identity: Identity; close: ()
   const { t: web } = useTranslation('web')
   const desktop = !!window.tutti.workspaceRequest
   const workspaceEmail = useWorkspaceStore((s) => s.email)
+  const displayName = useWorkspaceStore((s) => s.displayName)
+  const avatar = useWorkspaceStore((s) => s.avatarUrl)
+
   const manage = () =>
     desktop && !workspaceEmail ? openWorkspaceSettings() : openSettings('hosts')
   const status = useAccountStore((s) => s.status)
@@ -170,7 +173,7 @@ export function AccountMenu({ identity, close }: { identity: Identity; close: ()
         className="tutti-account__card"
         name={
           isWorkspace || desktop
-            ? web('workspace.account.title')
+            ? (!hidden && displayName) || web('workspace.account.title')
             : cloudOff
               ? selfName
               : !identity.name
@@ -188,7 +191,13 @@ export function AccountMenu({ identity, close }: { identity: Identity; close: ()
               ? selfHosted
               : email
         }
-        avatar={<Avatar identity={identity} hidden={hidden} />}
+        avatar={
+          (desktop || isWorkspace) && avatar && !hidden ? (
+            <img src={avatar} alt="" draggable={false} />
+          ) : (
+            <Avatar identity={identity} hidden={hidden} />
+          )
+        }
         items={items}
         labels={{ menu: t('account.menuLabel') }}
         onUser={isWorkspace || desktop ? then(manage) : editProfile}

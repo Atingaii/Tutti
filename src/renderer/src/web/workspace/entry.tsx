@@ -24,6 +24,19 @@ async function enter(): Promise<void> {
     if (event.persisted) location.reload()
   })
   const root = document.getElementById('root')!
+  if (location.pathname === '/login' && /^#(?:oauth|oauth-error|tutti-code)=/.test(location.hash)) {
+    const hash = location.hash
+    history.replaceState(null, '', '/login')
+    if (/^#tutti-code=[A-F0-9]{16}$/.test(hash)) {
+      const { showReceipt } = await import('./account-page')
+      showReceipt(root, hash.slice(12))
+    } else {
+      const { completeWebSignIn } = await import('./identity')
+      await completeWebSignIn(hash)
+    }
+    return
+  }
+
   const access = isWorkspacePair ? undefined : loadWorkspace()
   // Account chunks are modulepreloaded in <head>, so evaluate them only when signed out or on error.
   let accountPromise: Promise<typeof import('./account-page') | null> | null = null
@@ -83,7 +96,7 @@ async function enter(): Promise<void> {
     if (
       snapshot &&
       location.pathname === '/forgot-password' &&
-      location.hash.startsWith('#reset=')
+      (snapshot.needsPassword || location.hash.startsWith('#reset='))
     ) {
       const module = await loadAccount()
       if (!module) throw new Error('Account page unavailable')

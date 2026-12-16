@@ -95,3 +95,65 @@ export function isAccountPreferences(value: unknown): value is AccountPreference
     })
   )
 }
+
+// Only operator-owned, single-label TLS endpoints can participate. Never relax the primary
+// origin check above: the main account credential must not travel over a regional socket.
+export const WORKSPACE_EDGE = /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,45}[a-z0-9])?\.relay\.sparkon\.cn$/
+export interface WorkspaceRoute {
+  id: string
+  url: string
+  name: string
+  priority: number
+  online: boolean
+  hosts: Record<string, number>
+}
+export interface WorkspaceGrant extends WorkspaceRoute {
+  token: string
+}
+
+export function workspaceLegs(hosts: unknown) {
+  const legs: Record<string, number> = {}
+  if (hosts && typeof hosts === 'object')
+    for (const [host, ms] of Object.entries(hosts)) {
+      if (/^[a-z2-7]{26}$/.test(host) && typeof ms === 'number' && ms >= 0 && ms <= 60000)
+        legs[host] = ms
+    }
+  return legs
+}
+
+export function workspaceRoutes(value: unknown): WorkspaceRoute[] {
+  const routes: WorkspaceRoute[] = []
+  if (!Array.isArray(value)) return routes
+  for (const row of value.slice(0, 7)) {
+    if (!row || typeof row !== 'object') continue
+    const { id, url, name, priority, hosts, online } = row
+    if (
+      typeof id !== 'string' ||
+      !/^[a-f0-9-]{36}$/.test(id) ||
+      typeof url !== 'string' ||
+      !WORKSPACE_EDGE.test(url) ||
+      typeof name !== 'string' ||
+      name.length > 48 ||
+      !Number.isInteger(priority) ||
+      priority < 0 ||
+      priority > 100 ||
+      routes.some((r) => r.id === id || r.url === url)
+    )
+      continue
+    const legs = workspaceLegs(hosts)
+    routes.push({ id, url, name, priority, hosts: legs, online: online === true })
+  }
+  return routes
+}
+
+export function workspaceGrants(value: unknown): WorkspaceGrant[] {
+  if (!Array.isArray(value)) return []
+  return workspaceRoutes(value).flatMap((route) => {
+    const token = value
+      .slice(0, 7)
+      .find((row) => row?.url === route.url && row?.id === route.id)?.token
+    return typeof token === 'string' && token.length <= 2048 && /^kr1\.[\w-]+\.[\w-]+$/.test(token)
+      ? [{ ...route, token }]
+      : []
+  })
+}

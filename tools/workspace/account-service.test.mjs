@@ -2026,3 +2026,93 @@ test('imports only a bound identity photo and protects a manual choice against l
   assert.equal((await snapshot()).avatarOrigin, 'none')
   assert.equal((await snapshot()).hasCustomAvatar, false)
 })
+
+test('relay admission is single-use, operator-only and scoped per node and tenant', async (t) => {
+  let clock = Date.now()
+  const api = await start(t, { bootstrapAdmin: 'owner@example.test', now: () => clock })
+  const admin = await api.register('owner@example.test')
+  const member = await api.register('member@example.test')
+  const manage = (user, body) =>
+    api.browserWrite('/manage', {
+      cookie: user.cookie,
+      headers: { 'x-tutti-session': user.sessionId },
+      body,
+    })
+  const add = { action: 'relayCreate', label: 'east', name: 'East', priority: 20 }
+  const connect = (token, secret) =>
+    api.call(API + '/relay-nodes/claim', {
+      method: 'POST',
+      token,
+      body: { secret, domain: 'east.relay.sparkon.cn' },
+    })
+  const secret = randomBytes(32).toString('base64url')
+  assert.equal((await manage(member, add)).status, 403)
+  for (const label of ['127.0.0.1', 'x.example.org', 'bad/path', '-bad', 'a\n', 'a;id']) {
+    assert.equal((await manage(admin, { ...add, label })).status, 400)
+  }
+  const { token, id } = (await manage(admin, add)).body
+  assert.match(token, /^[\w-]{43}$/)
+  assert.equal((await manage(admin, add)).status, 409)
+  const claim = await connect(token, secret)
+  assert.equal(claim.status, 200)
+  assert.equal(claim.body.domain, 'east.relay.sparkon.cn')
+  assert.equal((await connect(token, secret)).status, 401)
+  const beat = (token) =>
+    api.call(API + '/relay-nodes/heartbeat', {
+      method: 'POST',
+      token,
+      body: { version: '0.1.8', ready: true, connections: 2, bytes: 25, load: 0.3, memory: 512 },
+    })
+  assert.equal((await beat(token)).status, 401)
+  const grant = async (user = member) =>
+    (await api.browserWrite('/relay-token', { cookie: user.cookie, body: {} })).body
+  assert.equal((await grant()).relays, undefined)
+  assert.equal((await beat(secret)).status, 200)
+  const proof = identity('Host')((await api.enrollment(member.cookie)).token)
+  const machine = (await api.enroll(proof)).body
+  const roster = await api.call(API + '/roster', {
+    token: machine.access_token,
+    headers: { 'x-tutti-legs': JSON.stringify({ [id]: 15, main: 245 }) },
+  })
+  const relay = (await grant()).relays[0]
+  assert.equal(relay.hosts[proof.relayId], 15)
+  assert.equal((await grant()).mainLegs[proof.relayId], 245)
+  assert.deepEqual((await grant(admin)).mainLegs, {})
+  await api.call(API + '/roster', {
+    token: machine.access_token,
+    headers: { 'x-tutti-legs': '{}' },
+  })
+  assert.deepEqual((await grant()).relays[0].hosts, {})
+  assert.deepEqual((await grant(admin)).relays[0].hosts, {})
+  assert.notEqual(roster.body.relays[0].token, relay.token)
+  assert.equal((await api.verifyRelay(relay.token)).status, 401)
+  const { createPublicKey, verify } = await import('node:crypto')
+  const key = createPublicKey({
+    format: 'jwk',
+    key: { kty: 'OKP', crv: 'Ed25519', x: claim.body.publicKey },
+  })
+  const [, payload, signature] = relay.token.split('.')
+  assert.ok(
+    verify(
+      null,
+      Buffer.from('kettu-relay-token/1\n' + payload),
+      key,
+      Buffer.from(signature, 'base64url'),
+    ),
+  )
+  const panel = await manage(admin, { action: 'relayList' })
+  assert.equal(panel.body.nodes[0].connections, 2)
+  for (const v of [secret, token, relay.token, 'PRIVATE KEY'])
+    assert.ok(!JSON.stringify(panel.body).includes(v))
+  assert.equal(
+    (await manage(admin, { action: 'relayUpdate', id, enabled: false, priority: 10 })).status,
+    200,
+  )
+  assert.equal((await grant()).relays, undefined)
+  assert.equal((await api.roster(machine.access_token)).body.relays, undefined)
+  assert.equal((await manage(admin, { action: 'relayDelete', id })).status, 200)
+  assert.equal((await beat(secret)).status, 401)
+  const pending = (await manage(admin, add)).body
+  clock += 601000
+  assert.equal((await connect(pending.token, secret)).status, 401)
+})

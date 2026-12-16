@@ -1,3 +1,4 @@
+import { WorkspaceRouter } from './relay-router'
 import { forcedRestartSessions } from '@shared/update-resume'
 import type { HostLink } from '@shared/remote/link'
 import type { Hello } from '@shared/remote/protocol'
@@ -46,10 +47,15 @@ export class WorkspaceSession {
 
   updateLink?: (machine: WorkspaceMachine) => HostLink | undefined
 
+  readonly router: WorkspaceRouter
+
   constructor(
     private readonly identity: WorkspaceSnapshot,
     private readonly client: Hello['client'],
-  ) {}
+  ) {
+    this.router = new WorkspaceRouter(identity.account.id, identity.relays ?? [])
+    void this.router.measure()
+  }
 
   // One tick per signed-in workspace. Readers that are due on the same tick
   // share poll(), but slow presence checks never hold up access revocation.
@@ -109,6 +115,7 @@ export class WorkspaceSession {
     }
     // Rebuild the cached navigation and command list after a live role change.
     if (snapshot.admin !== this.identity.admin && !window.tutti?.workspaceRequest) location.reload()
+    if (this.router.update(snapshot.relays ?? [])) this.forgetRelayToken()
     return snapshot
   }
 
@@ -151,29 +158,41 @@ export class WorkspaceSession {
     }))
   }
 
+  relayPlan(host: string, token: string) {
+    const issued = this.token?.token === token ? this.token : null
+    return this.router.plan(host, issued?.relays ?? [], token, issued?.mainLegs[host])
+  }
+
   forgetRelayToken(): void {
     this.token = null
   }
 
   async onlineMachines(machines: WorkspaceMachine[]): Promise<Set<string>> {
     if (machines.length === 0) return new Set()
+    const regional = new Set(machines.filter((m) => this.router.online(m.relayId)).map((m) => m.id))
+    if (regional.size === machines.length) return regional
     const origin = location.origin
     const endpoint = workspaceRelayAddress(origin, new URL(hostsPath(), origin).href)
     let response: Response
     for (const retry of [false, true]) {
       const token = await this.relayToken()
-      response = await fetch(endpoint, {
-        credentials: 'omit',
-        redirect: 'error',
-        cache: 'no-store',
-        signal: AbortSignal.timeout(10_000),
-        headers: { Authorization: `Bearer ${token}` },
-      })
+      try {
+        response = await fetch(endpoint, {
+          credentials: 'omit',
+          redirect: 'error',
+          cache: 'no-store',
+          signal: AbortSignal.timeout(regional.size ? 1800 : 10_000),
+          headers: { Authorization: `Bearer ${token}` },
+        })
+      } catch (error) {
+        if (regional.size) return regional
+        throw error
+      }
       if (response.ok) {
         const online = parseRelayHosts(await response.json())
         if (!online) throw new Error('Invalid workspace presence')
         const owned = new Map(machines.map((machine) => [machine.id, machine]))
-        const present = new Set<string>()
+        const present = regional
         for (const host of online) {
           const machine = host.clientId ? owned.get(host.clientId) : undefined
           if (machine?.relayId === host.id && machine.hostKey === host.key) present.add(machine.id)
@@ -183,6 +202,7 @@ export class WorkspaceSession {
       if (response.status !== 401 || retry) break
       if (this.token?.token === token) this.forgetRelayToken()
     }
+    if (regional.size) return regional
     throw new Error('Workspace presence failed')
   }
 

@@ -23,6 +23,7 @@ const navIcons = {
   overview: DashboardSquare01Icon,
   users: UserGroupIcon,
   devices: ComputerIcon,
+  relays: Compass01Icon,
   review: Store01Icon,
   policy: Settings02Icon,
   version: PackageIcon,

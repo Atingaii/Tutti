@@ -53,6 +53,7 @@ import {
   type UserFilter,
   type UserSort,
 } from './admin-model'
+import { AdminRelays } from './admin-relays'
 import { AdminOverview } from './admin-overview'
 import {
   AuditSection,
@@ -70,6 +71,8 @@ function defaultFilterFor(page: AdminTab): TabFilter {
 
 function subtitleFor(page: AdminTab): string {
   switch (page) {
+    case 'relays':
+      return c.relayPanel.subtitle
     case 'overview':
       return c.overviewSubtitle
     case 'users':
@@ -318,6 +321,8 @@ export function Admin({ snapshot, onBack }: { snapshot: WorkspaceSnapshot; onBac
             onDrill={drill}
           />
         )
+      case 'relays':
+        return <AdminRelays sid={sid} revision={revision} />
       case 'users':
         return (
           <UsersSection

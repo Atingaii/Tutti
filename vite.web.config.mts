@@ -66,8 +66,8 @@ const devSourceLinks = (): Plugin => ({
   },
 })
 
-// The relay's build reaches nothing but its own origin, which the page says itself too.
-const relayPagePolicy = (): Plugin => ({
+// Only the workspace client also connects to managed relay paths.
+const relayPagePolicy = (workspace: boolean): Plugin => ({
   name: 'kettu-web-relay-csp',
   transformIndexHtml: () => [
     {
@@ -81,7 +81,9 @@ const relayPagePolicy = (): Plugin => ({
           "img-src 'self' data: blob:",
           "media-src 'self' data: blob:",
           "font-src 'self' data:",
-          "connect-src 'self'",
+          workspace
+            ? "connect-src 'self' wss://*.relay.sparkon.cn/v1/hosts/ https://*.relay.sparkon.cn/v1/ping"
+            : "connect-src 'self'",
           "frame-src 'self'",
           "worker-src 'self' blob:",
           "object-src 'none'",
@@ -274,7 +276,7 @@ export default defineConfig(({ mode }) => {
         : []),
       pdfjsData(),
       ...(virtualFrames ? [integrity()] : []),
-      ...(sameOrigin ? [relayPagePolicy()] : []),
+      ...(sameOrigin ? [relayPagePolicy(workspace)] : []),
     ],
     server: {
       // A dev server beside the app: the channel and the artifact frames go on to the host's direct

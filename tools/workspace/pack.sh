@@ -80,6 +80,7 @@ if [ -n "$key" ]; then
   install -m 644 "$work/signature" "$target/workspace/install.sh.sig"
 fi
 install -m 644 "$work/install.sh" "$target/workspace/install.sh"
+install -m 644 tools/workspace/relay-node.py "$target/workspace/relay-node.py"
 if [ -d out/web-workspace ]; then
   # Vite can preserve private build permissions on the manifest and viewer.
   # Normalize only the staged public tree, never the build or signing files.

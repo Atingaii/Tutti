@@ -20,6 +20,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { relayPool } from './relay-pool.mjs'
 import { avatars } from './avatars.mjs'
 import { authorization, oauthEnvironment } from './identity.mjs'
 import { management, officialCatalog } from './management.mjs'
@@ -976,6 +977,7 @@ export function createAccountService({
   // arguments or install commands are accepted from browsers or passed to the daemon.
   const reports = new Map()
   const members = management({ db, now, transaction, fail, reports, bootstrapAdmin })
+  const pool = relayPool({ db, now, transaction, fail, members })
   const updateWindow = 15 * MINUTE
   const limitUpdates = rateLimit(3, MINUTE)
   const currentRelease = async () => {
@@ -1093,6 +1095,7 @@ export function createAccountService({
         },
       }),
       machines: rows,
+      ...pool.routes(session.account.id, null, rows),
       ...(target && { updates }),
       ...(!mailboxes.verified.get(session.account.email) ? { needsEmailVerification: true } : {}),
     }
@@ -1309,6 +1312,16 @@ export function createAccountService({
       const { request, body } = context
       const { account, sessionId } = browser(request)
       if (header(request, 'x-tutti-session') !== sessionId) fail(401, 'unauthorized')
+      if (typeof body.action === 'string' && body.action.startsWith('relay')) {
+        if (body.action === 'relayCreate') {
+          if (members.role(account.id) !== 'admin') fail(403, 'forbidden')
+          const hash = digest(await readFile(new URL('./relay-node.py', import.meta.url))).toString(
+            'hex',
+          )
+          return { ...pool.manage(browser(request).account.id, body), hash }
+        }
+        return pool.manage(account.id, body)
+      }
       if (body.action === 'official') {
         if (members.role(account.id) !== 'admin') fail(403, 'forbidden')
         return officialCatalog()
@@ -1519,7 +1532,10 @@ export function createAccountService({
     },
     'POST /api/workspace/relay-token'({ request }) {
       const { account, sessionId } = browser(request)
-      return grants.issue('kr1', account.id, sessionId)
+      return {
+        ...grants.issue('kr1', account.id, sessionId),
+        ...pool.routes(account.id, sessionId, machines.roster.all(account.id)),
+      }
     },
   }
 
@@ -1633,13 +1649,21 @@ export function createAccountService({
       return transaction(() => {
         const claims = daemon(request)
         const { accountId } = claims
+        pool.report(claims.familyId, header(request, 'x-tutti-legs'))
         return {
+          ...pool.routes(accountId, claims.familyId),
           ...reportUpdate(request, hostname, claims, target),
           accountId,
           machines: machines.roster.all(accountId),
           browsers: sessions.roster.all(accountId, now()),
         }
       }, 'BEGIN')
+    },
+    'POST /api/workspace/relay-nodes/claim'({ request, body }) {
+      return pool.claim(bearer(request), body.secret, body.domain)
+    },
+    'POST /api/workspace/relay-nodes/heartbeat'({ request, body }) {
+      return pool.heartbeat(bearer(request), body)
     },
     'GET /internal/verify'({ request }) {
       const secret = header(request, 'x-relay-verify-secret')
@@ -1703,6 +1727,7 @@ export function createAccountService({
           enrollments.expire.run(time)
           for (const [id, report] of reports)
             if (time - report.seen > updateWindow) reports.delete(id)
+          pool.sweep()
           nextCleanup = time + MINUTE
         }
         if (callback) {

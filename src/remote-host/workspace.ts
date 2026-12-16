@@ -159,6 +159,8 @@ export function workspaceUpdater(data: string) {
 }
 
 interface WorkspaceTrustOptions {
+  primaryRtt?: () => number | null | undefined
+  edges?: import('./workspace-relays').WorkspaceRelays
   updater?: ReturnType<typeof workspaceUpdater>
   binding: WorkspaceBinding
   key: string
@@ -201,12 +203,19 @@ export class WorkspaceTrust {
   refresh(): void {
     if (this.stopped || this.request) return
     if (this.timer) clearTimeout(this.timer)
+    let retry = false
     this.request = this.read()
-      .catch(() => {})
+      .catch(() => {
+        retry = this.active
+      })
       .finally(() => {
         this.request = null
         if (!this.stopped) {
-          this.timer = setTimeout(() => this.refresh(), POLL_MS)
+          // Retry transient failures within the existing lease, without extending trust.
+          this.timer = setTimeout(
+            () => this.refresh(),
+            retry ? 1000 + Math.random() * 1000 : POLL_MS,
+          )
           this.timer.unref()
         }
       })
@@ -226,8 +235,15 @@ export class WorkspaceTrust {
     if (!credential) return this.withdraw()
     const extra = await this.options.updater?.headers()
     if (this.stopped || credential !== token()) return
+    const legs = this.options.edges?.legs()
+    const primaryRtt = this.options.primaryRtt?.()
+    if (legs && primaryRtt != null) legs.main = Math.round(primaryRtt)
     const response = await this.options.fetch(`${binding.origin}/api/workspace/roster`, {
-      headers: { ...extra, authorization: `Bearer ${credential}` },
+      headers: {
+        ...extra,
+        ...(legs ? { 'x-tutti-legs': JSON.stringify(legs) } : {}),
+        authorization: `Bearer ${credential}`,
+      },
       redirect: 'error',
       signal: AbortSignal.timeout(REQUEST_MS),
     })
@@ -237,7 +253,10 @@ export class WorkspaceTrust {
       this.options.onRevoked()
       return
     }
-    if (!response.ok) return
+    if (!response.ok) {
+      if (response.status >= 500) throw new Error('Roster unavailable')
+      return
+    }
     const responseBody: unknown = await response.json()
     const next = roster(responseBody, binding, key)
     if (this.stopped || credential !== token()) return
@@ -248,6 +267,7 @@ export class WorkspaceTrust {
     if (this.expiry) clearTimeout(this.expiry)
     this.expiry = setTimeout(() => void this.withdraw().catch(() => {}), LEASE_MS)
     this.expiry.unref()
+    this.options.edges?.update(record(responseBody)?.relays)
     await this.reconcile(next)
     if (extra?.['x-tutti-revision'] && this.active)
       this.options.updater?.check(record(responseBody)?.updateRequest)
@@ -255,6 +275,7 @@ export class WorkspaceTrust {
   }
 
   private async withdraw(): Promise<void> {
+    this.options.edges?.update([])
     const hadLease = this.until !== 0
     this.until = 0
     if (hadLease) this.options.changed()

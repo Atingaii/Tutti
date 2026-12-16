@@ -10,7 +10,7 @@ import {
   artifactCsp,
 } from '@shared/artifact-policy'
 import { connectSocketPath, RELAY_HOST_ID } from '@shared/remote/relay'
-import { TUTTI_ORIGIN, WORKSPACE_RELAY_PATH } from '@shared/remote/workspace'
+import { TUTTI_ORIGIN, WORKSPACE_RELAY_PATH, WORKSPACE_EDGE } from '@shared/remote/workspace'
 import { ARTIFACT_SCHEME, artifactHost } from './origins'
 
 export { ARTIFACT_CDNS, ARTIFACT_CSP, ARTIFACT_STRICT_CSP }
@@ -35,7 +35,8 @@ const relayOrigin = TUTTI_ORIGIN.replace(/^https:/, 'wss:')
 // Keep thumbnails on WINDOW_PROXY and narrow this exception in the window request filter.
 export const APP_WINDOW_PROXY: ProxyConfig = {
   ...WINDOW_PROXY,
-  proxyBypassRules: WINDOW_PROXY.proxyBypassRules + ',' + relayOrigin + ':443',
+  proxyBypassRules:
+    WINDOW_PROXY.proxyBypassRules + ',' + relayOrigin + ':443,wss://*.relay.sparkon.cn:443',
 }
 
 interface SocketRequest {
@@ -53,14 +54,16 @@ export function refuseWorkspaceSocket(
   if (!request.url.startsWith('wss:')) return false
   const url = URL.parse(request.url)
   if (!url) return true
-  if (url.origin !== relayOrigin) return false
+  const edge = url.hostname.endsWith('.relay.sparkon.cn')
+  if (edge && !WORKSPACE_EDGE.test(url.origin.replace(/^wss:/, 'https:'))) return true
+  if (!edge && url.origin !== relayOrigin) return false
   const id = url.pathname.split('/').at(-2)
   if (
     !cloudEnabled ||
     request.resourceType !== 'webSocket' ||
     !id ||
     !RELAY_HOST_ID.test(id) ||
-    request.url !== relayOrigin + WORKSPACE_RELAY_PATH + connectSocketPath(id)
+    request.url !== url.origin + (edge ? '' : WORKSPACE_RELAY_PATH) + connectSocketPath(id)
   )
     return true
   try {

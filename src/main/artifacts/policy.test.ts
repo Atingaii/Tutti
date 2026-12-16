@@ -111,7 +111,8 @@ describe('desktop workspace relay isolation', () => {
   it('only adds the TLS socket endpoint to the app window proxy, never previews or thumbnails', () => {
     expect(APP_WINDOW_PROXY).toEqual({
       ...WINDOW_PROXY,
-      proxyBypassRules: WINDOW_PROXY.proxyBypassRules + ',wss://tutti.sparkon.cn:443',
+      proxyBypassRules:
+        WINDOW_PROXY.proxyBypassRules + ',wss://tutti.sparkon.cn:443,wss://*.relay.sparkon.cn:443',
     })
     expect(WINDOW_PROXY.proxyBypassRules).not.toContain('tutti.sparkon.cn')
     expect(mayRequest(HOST, target)).toBe(false)
@@ -127,6 +128,19 @@ describe('desktop workspace relay isolation', () => {
       frame,
       webContents: { mainFrame: frame },
     }
+    const edge = target.replace('tutti.sparkon.cn/workspace/relay', 'east.relay.sparkon.cn')
+    expect(refuseWorkspaceSocket({ ...request, url: edge }, true, allowed)).toBe(false)
+    for (const url of [
+      edge + '?debug',
+      edge.replace('east', 'a.b'),
+      edge.replace('/connect', '/accept'),
+      edge.replace('east', 'user@east'),
+      edge.replace('.cn/', '.cn:8443/'),
+    ]) {
+      expect(refuseWorkspaceSocket({ ...request, url }, true, allowed)).toBe(true)
+    }
+    expect(refuseWorkspaceSocket({ ...request, url: edge }, false, allowed)).toBe(true)
+    expect(refuseWorkspaceSocket({ ...request, url: edge, frame: null }, true, allowed)).toBe(true)
     expect(refuseWorkspaceSocket(request, true, allowed)).toBe(false)
     expect(refuseWorkspaceSocket(request, false, allowed)).toBe(true)
     expect(refuseWorkspaceSocket(request, true, () => false)).toBe(true)

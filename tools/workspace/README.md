@@ -1,6 +1,6 @@
 # Self-host the Tutti workspace
 
-The account service owns the machine directory. Tutti Relay 0.1.6 verifies signed grants against
+The account service owns the machine directory. Tutti Relay 0.1.8 verifies signed grants against
 the account service. The workspace daemon uses the directory to authorize Noise keys. It refreshes
 that authorization while connected and withdraws it after 20 seconds without a valid directory.
 
@@ -164,6 +164,50 @@ a photo address. The account service needs outbound HTTPS to `avatars.githubuser
 and Google profile photo hosts on `googleusercontent.com`. Failed imports never block sign-in.
 Allow same-origin BroadcastChannel messages for the optional binding popup. Browsers that
 block popups can complete the flow in the current tab.
+
+## Regional relays
+
+Keep the primary origin for accounts, pairing, sync, webhooks and the default data route.
+A regional failure does not require pairing again. A failed WebSocket reconnects through the
+remaining routes. An established stream cannot move between sockets without a reconnect.
+The account service and its database remain necessary for new grants and the 20-second
+authorization lease. Regional nodes alone do not protect against an account service outage.
+
+Deploy `relay-pool.mjs` and `relay-node.py` beside `account-service.mjs`. Serve the exact same
+installer bytes at `/workspace/relay-node.py`. The operator can mirror the two unmodified
+`kettu-relay-0.1.8-linux-{amd64,arm64}.tar.gz` archives from the
+[upstream release](https://github.com/KettuAI/relay/releases/tag/v0.1.8) in `/workspace/`.
+The installer checks the pinned SHA-256 and falls back to GitHub. Keep the license, notices
+and corresponding source available alongside distributed builds. The primary's dual-origin
+source is published at `/workspace/relay-source.tar.gz`.
+
+1. Use a dedicated Linux machine with systemd, Python 3.8+, curl, sha256sum, sudo and an
+   accurate system clock. Allow inbound TCP 80 and 443 for automatic TLS. Point a DNS-only
+   record such as `east.relay.sparkon.cn` at it. Publish AAAA only if IPv6 works. Reserve
+   this zone for trusted machines. Other installations must change the zone in the installer,
+   account service, client validation, desktop policy and both content security policies together.
+2. In **Admin > Relays**, add the name and DNS label. Paste the single command into a shell
+   on that server. Keep it private. It carries a single-use ticket valid for ten minutes.
+   Installation checks the script digest, architecture, free ports and binary before claiming.
+   It refuses to replace an existing installation. Remove an expired unclaimed record and
+   create another to get a new command. Up to seven regional nodes can join the primary.
+3. Check `systemctl status tutti-relay.service tutti-relay-report.timer` and
+   `journalctl -u tutti-relay -u tutti-relay-report`. The first successful local TLS check
+   activates the route. A report normally arrives every 25 to 28 seconds. Check external
+   reachability with `curl -i https://east.relay.sparkon.cn/v1/ping` (expect HTTP 204).
+   Missing metrics can indicate a kernel without service IP accounting or missing `ss`.
+4. Updated workspace hosts join each enabled node independently on a roster refresh.
+   Existing installations stay usable on the primary until their normal update. A user
+   can set a preference for new connections in the web computer list. Keep automatic
+   selection for most users. A client races eligible paths in order, cancels losers and
+   keeps the winning connection. Host presence expires after 20 seconds. Heartbeat age
+   affects preference separately, so a missed report need not disconnect a working route.
+5. Disable a node before maintenance. Check a connection through another node, then remove
+   the enrollment if retiring it. Removal stops new grants and future reports. It does not
+   uninstall remote software. Stop it with
+   `sudo systemctl disable --now tutti-relay-report.timer tutti-relay.service` and retire
+   its DNS record. Protect the private account database backups, which hold node signing
+   keys. Each regional relay receives its own verification key and a report-only secret.
 
 ## After deployment
 

@@ -1,4 +1,9 @@
 import {
+  workspaceLegs,
+  workspaceRoutes,
+  workspaceGrants,
+  type WorkspaceRoute,
+  type WorkspaceGrant,
   isAccountPreferences,
   type AccountPreferences,
   type AccountSidebar,
@@ -82,6 +87,7 @@ export interface WorkspaceMachine {
 }
 
 export interface WorkspaceSnapshot extends WorkspaceIdentity {
+  relays?: WorkspaceRoute[]
   providers?: SocialProvider[]
   identities?: { provider: SocialProvider; email: string | null; pictureKey?: string }[]
   avatarOrigin?: SocialProvider | 'custom' | 'none'
@@ -245,6 +251,7 @@ export async function readWorkspace(): Promise<WorkspaceSnapshot | null> {
   if (!Array.isArray(value.machines)) throw new Error('Invalid workspace computer list')
   return {
     ...parseIdentity(value),
+    relays: workspaceRoutes(value.relays),
     providers: Array.isArray(value.providers) ? value.providers.filter(isSocial) : [],
     identities: Array.isArray(value.identities)
       ? value.identities.flatMap((item) =>
@@ -341,9 +348,16 @@ function parseToken(value: unknown, format: RegExp): ExpiringToken {
   return { token, expiresAt }
 }
 
-export async function issueRelayToken(sessionId: string): Promise<ExpiringToken> {
+export async function issueRelayToken(
+  sessionId: string,
+): Promise<ExpiringToken & { relays: WorkspaceGrant[]; mainLegs: Record<string, number> }> {
   const response = await workspaceWrite('/relay-token', 'POST', {}, sessionId)
-  return parseToken(await response.json(), RELAY_TOKEN)
+  const data = record(await response.json())
+  return {
+    ...parseToken(data, RELAY_TOKEN),
+    relays: workspaceGrants(data.relays),
+    mainLegs: workspaceLegs(data.mainLegs),
+  }
 }
 
 export async function issueEnrollment(

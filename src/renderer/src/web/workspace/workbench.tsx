@@ -612,6 +612,7 @@ export function WorkspaceWorkbench({
             {t('workspace.computers.add')}
           </Button>
         </div>
+        {!!snapshot.relays?.length && <RoutePicker session={session} snapshot={snapshot} />}
         {unavailable && !active && (
           <WorkspaceWarning>{t('workspace.errors.computerUnavailable')}</WorkspaceWarning>
         )}
@@ -679,6 +680,13 @@ export function WorkspaceWorkbench({
                         )}
                       </div>
                       {(active || desktop) && <ConnectionDetail id={machine.id} />}
+                      {!!snapshot.relays?.length && status === 'online' && (
+                        <ConnectedRoute
+                          session={session}
+                          snapshot={snapshot}
+                          host={machine.relayId}
+                        />
+                      )}
                       <ComputerUpdateControl
                         info={machine.update}
                         impact={() => session.updateImpact(machine.id)}
@@ -1231,5 +1239,87 @@ function CredentialsDialog({
         )}
       </DialogContent>
     </Dialog>
+  )
+}
+
+function RoutePicker({
+  session,
+  snapshot,
+}: {
+  session: WorkspaceSession
+  snapshot: WorkspaceSnapshot
+}) {
+  const { t } = useTranslation('web')
+  const { router } = session
+  const [chosen, choose] = useState(() => router.preferred)
+  const [checking, setChecking] = useState(false)
+  const options = [
+    { id: 'main', name: t('workspace.routing.primary'), url: router.primary },
+    ...(snapshot.relays ?? []),
+  ]
+  return (
+    <div className="rounded-xl border border-border p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label className="flex flex-1 items-center justify-between gap-2 text-ui font-medium">
+          {t('workspace.routing.label')}
+          <select
+            className="max-w-44 truncate rounded-lg border border-border bg-card px-2 py-1 text-small"
+            value={options.some((r) => r.id === chosen) ? chosen : ''}
+            onChange={(e) => {
+              router.select(e.target.value)
+              choose(e.target.value)
+            }}
+          >
+            <option value="">{t('workspace.routing.auto')}</option>
+            {options.map((o) => {
+              const ms = router.latency(o.url)
+              return (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                  {ms !== undefined ? ' · ' + ms + ' ms' : ''}
+                </option>
+              )
+            })}
+          </select>
+        </label>
+        {!window.tutti?.workspaceRequest && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={checking}
+            onClick={() => {
+              setChecking(true)
+              void router.measure(true).finally(() => setChecking(false))
+            }}
+          >
+            {checking ? '…' : t('workspace.routing.check')}
+          </Button>
+        )}
+      </div>
+      <p className="mt-1 text-small text-secondary">{t('workspace.routing.hint')}</p>
+    </div>
+  )
+}
+function ConnectedRoute({
+  session,
+  snapshot,
+  host,
+}: {
+  session: WorkspaceSession
+  snapshot: WorkspaceSnapshot
+  host: string
+}) {
+  const { t } = useTranslation('web')
+  const route = session.router.selected(host)
+  if (!route) return null
+  const name =
+    snapshot.relays?.find((r) => r.url === route.url)?.name ?? t('workspace.routing.primary')
+  return (
+    <span
+      className="block truncate text-small text-secondary"
+      title={t('workspace.routing.joined')}
+    >
+      {name} · {t('workspace.routing.joined')} {route.ms} {t('workspace.routing.ms')}
+    </span>
   )
 }

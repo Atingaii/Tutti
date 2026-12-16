@@ -62,18 +62,37 @@ export function workspaceDial(
       throw error
     })
     signal.throwIfAborted()
-    let socket: WebSocket | undefined
+    const host = machine.relayId
+    void session.router.measure()
+    const plan = session.relayPlan(host, token)
+    const started = new Map<string, number>()
     const joined = await dialRelay({
-      relays: [origin],
-      id: machine.relayId,
-      token,
-      openSocket: (url) => (socket = new WebSocket(workspaceRelayAddress(origin, url))),
+      relays: plan,
+      id: host,
+      token: null,
+      staggerMs: session.router.preferred ? 450 : 110,
+      attempted: (url, result) => {
+        if (result === 'unreachable') session.router.miss(host, url)
+      },
+      openSocket: (url) => {
+        const target = new URL(url)
+        const relay = target.origin.replace(/^ws/, 'http')
+        if (!plan.some((e) => e.url === relay)) throw new Error('Unlisted relay')
+        started.set(relay, performance.now())
+        return new WebSocket(relay === origin ? workspaceRelayAddress(origin, url) : url)
+      },
       timeoutMs: RELAY_TIMEOUT_MS,
-      drained: () => socket?.close(),
+      drained: (url) => {
+        if (joined.kind === 'joined' && url === joined.relay) joined.socket.close()
+      },
       signal,
     })
-    if (joined.kind === 'forbidden') session.forgetRelayToken()
-    if (signal.aborted) socket?.close()
+    if (
+      joined.kind === 'forbidden' ||
+      (joined.kind === 'refused' && joined.reason === 'unauthorized')
+    )
+      session.forgetRelayToken()
+    if (signal.aborted && joined.kind === 'joined') joined.socket.close()
     signal.throwIfAborted()
     onRelayResult?.(
       joined.kind === 'offline'
@@ -85,6 +104,16 @@ export function workspaceDial(
             : undefined,
     )
     if (joined.kind !== 'joined') throw new Error(`Could not reach the computer: ${joined.kind}`)
+    const at = performance.now()
+    session.router.win(host, joined.relay, at - (started.get(joined.relay) ?? at))
+    joined.socket.addEventListener(
+      'close',
+      () => {
+        if (!signal.aborted && performance.now() - at < 10_000)
+          session.router.miss(host, joined.relay)
+      },
+      { once: true },
+    )
     firstJoin ??= performance.now()
     return webSocketTransport(joined.socket, true)
   }
@@ -265,7 +294,7 @@ export function workspacePeers(
           deviceName: welcome.device.name,
           connection: {
             state: 'online',
-            relay: window.tutti?.workspaceRequest ? TUTTI_ORIGIN : location.origin,
+            relay: session.router.selected(machine.relayId)?.url ?? session.router.primary,
             features: welcome.features,
             ...(welcome.terminal ? { terminal: true } : {}),
           },

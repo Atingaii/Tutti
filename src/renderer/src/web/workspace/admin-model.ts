@@ -73,6 +73,7 @@ export const ADMIN_TABS = [
   'overview',
   'users',
   'devices',
+  'relays',
   'review',
   'policy',
   'version',
@@ -278,7 +279,8 @@ export function formatRelative(time: number | null | undefined, now: number): st
 }
 
 export function copyLabel(key: string): string {
-  return Object.hasOwn(c, key) ? c[key as keyof typeof c] : key
+  const label = Object.hasOwn(c, key) ? c[key as keyof typeof c] : undefined
+  return typeof label === 'string' ? label : key
 }
 
 export function registrationLabel(mode: string): string {

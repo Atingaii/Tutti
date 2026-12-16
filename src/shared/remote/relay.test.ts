@@ -242,3 +242,27 @@ describe('relayTokenFamily', () => {
     }
   })
 })
+
+it('keeps edge credentials restricted to their assigned TLS origin', async () => {
+  const { workspaceGrants, workspaceRelayAddress } = await import('./workspace')
+  const row = {
+    id: '88888888-8888-8888-8888-888888888888',
+    url: 'https://east.relay.sparkon.cn',
+    name: 'East',
+    priority: 10,
+    token: 'kr1.A.A',
+  }
+  expect(workspaceGrants([row, row])).toHaveLength(1)
+  for (const url of [
+    row.url + '@evil.example',
+    row.url + '/path',
+    row.url + '.ex',
+    row.url.replace('east', 'a.b'),
+    row.url.replace('https', 'http'),
+    'https://127.0.0.1',
+  ]) {
+    expect(workspaceGrants([{ ...row, url }])).toHaveLength(0)
+  }
+  expect(workspaceGrants([{ ...row, token: 'kwa.A.A' }])).toHaveLength(0)
+  expect(() => workspaceRelayAddress('https://tutti.sparkon.cn', row.url + '/v1')).toThrow()
+})

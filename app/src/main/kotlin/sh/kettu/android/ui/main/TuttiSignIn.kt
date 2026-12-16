@@ -1,5 +1,14 @@
 package cn.sparkon.tutti.ui.main
 
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.credentials.CredentialManager
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
+import androidx.core.net.toUri
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.PersistableBundle
@@ -49,6 +58,15 @@ private fun WorkspaceForm(content: @Composable ColumnScope.() -> Unit) {
 internal fun TuttiSignIn(app: AppModel) {
     val scope = rememberCoroutineScope()
     val api = requireNotNull(app.account.workspace)
+    val context = LocalContext.current
+    var attempt by remember { mutableStateOf<TuttiWorkspace.SignInAttempt?>(null) }
+    var receipt by remember { mutableStateOf("") }
+    suspend fun browser(provider: String) {
+        val next = api.beginSignIn(provider, false)
+        CustomTabsIntent.Builder().build().launchUrl(context, next.url.toUri())
+        receipt = ""
+        attempt = next
+    }
     var mode by remember { mutableStateOf(Mode.Login) }
     val login = mode == Mode.Login
     val reset = mode == Mode.Reset
@@ -75,6 +93,10 @@ internal fun TuttiSignIn(app: AppModel) {
             } catch (e: Exception) {
                 val failure = e as? TuttiWorkspace.Failure
                 feedback = when {
+                    failure?.reason == "link_required" -> tr("Sign in with your password and link in Tutti Web settings.", "请先用密码登录，在网页端账号设置中绑定。")
+                    failure?.reason == "registration_required" -> tr("Register or link this identity on Tutti Web first.", "请在 Tutti 网页端先注册或绑定此账号。")
+                    failure?.reason == "oauth_expired" -> tr("Invalid or expired code. Try again.", "授权码无效或已过期，请重新登录。")
+                    failure?.reason == "oauth_failed" -> tr("Sign-in failed. Try the browser.", "授权失败，请尝试浏览器登录。")
                     failure?.reason == "device_storage" || e is java.security.GeneralSecurityException ->
                         tr("Cannot access the secure storage on this phone.", "无法访问手机安全存储，请解锁设备后重试。")
                     failure?.reason in listOf("missing_session", "invalid_session", "invalid_response") ->
@@ -157,6 +179,55 @@ internal fun TuttiSignIn(app: AppModel) {
             if (pending) CircularProgressIndicator(Modifier.size(20.dp), color = LocalContentColor.current) else Text(label)
         }
         if (login) {
+            val current = attempt
+            if (current == null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(enabled = !pending, modifier = Modifier.weight(1f),
+                        onClick = { submit { browser("github") } }) { Text("GitHub") }
+                    OutlinedButton(enabled = !pending, modifier = Modifier.weight(1f), onClick = {
+                        submit {
+                            val next = api.beginSignIn("google", true)
+                            val option = GetSignInWithGoogleOption.Builder(next.clientId)
+                                .setNonce(next.nonce).build()
+                            val credential = try {
+                                CredentialManager.create(context).getCredential(context,
+                                    GetCredentialRequest.Builder().addCredentialOption(option).build()).credential
+                            } catch (_: GetCredentialCancellationException) {
+                                return@submit
+                            } catch (_: NoCredentialException) {
+                                browser("google")
+                                return@submit
+                            } catch (_: GetCredentialException) {
+                                feedback = tr("Google sign-in is unavailable. Try the browser.", "Google 登录暂不可用，请使用下方的浏览器登录。")
+                                return@submit
+                            }
+                            if (credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL &&
+                                credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_SIWG_CREDENTIAL) {
+                                feedback = tr("Unexpected sign-in method. Try the browser.", "未返回 Google 凭据，请尝试浏览器登录。")
+                                return@submit
+                            }
+                            val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
+                            app.account.completeSignIn(next, token)
+                        }
+                    }) { Text("Google") }
+                }
+                TextButton(enabled = !pending, onClick = { submit { browser("google") } }) {
+                    Text(tr("Use Google in your browser", "通过浏览器使用 Google 登录"))
+                }
+            } else {
+                OutlinedTextField(value = receipt, onValueChange = { receipt = it.trim().take(16) },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text(tr("Code from your browser", "粘贴浏览器中的授权码")) })
+                Row {
+                    TextButton(enabled = !pending, onClick = { attempt = null; receipt = "" }) {
+                        Text(tr("Cancel", "取消"))
+                    }
+                    Button(enabled = !pending && receipt.length == 16,
+                        onClick = { submit { app.account.completeSignIn(current, receipt) } }) {
+                        Text(tr("Finish sign-in", "完成登录"))
+                    }
+                }
+            }
             val update by app.updater.state.collectAsState()
             TextButton(
                 enabled = update !is AppUpdateState.Checking,

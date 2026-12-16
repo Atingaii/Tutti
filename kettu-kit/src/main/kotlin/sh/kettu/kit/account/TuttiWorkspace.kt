@@ -150,6 +150,41 @@ class TuttiWorkspace(
         throw Failure(0, "device_storage")
     }
 
+    class SignInAttempt internal constructor(
+        val url: String, val nonce: String, val clientId: String,
+        internal val state: String, internal val verifier: String,
+    )
+
+    suspend fun beginSignIn(provider: String, native: Boolean): SignInAttempt {
+        require(provider in setOf("google", "github") && (!native || provider == "google"))
+        val encoder = Base64.getUrlEncoder().withoutPadding()
+        val verifier = encoder.encodeToString(ByteArray(32).also { java.security.SecureRandom().nextBytes(it) })
+        val challenge = encoder.encodeToString(java.security.MessageDigest.getInstance("SHA-256")
+            .digest(verifier.toByteArray(Charsets.US_ASCII)))
+        val data = request("oauth/start", fields = mapOf(
+            "action" to "login", "provider" to provider, "challenge" to challenge,
+            "client" to if (native) "android" else "app",
+        ))
+        val state = data.getValue("state").jsonPrimitive.content
+        if (native) return SignInAttempt("", data.getValue("nonce").jsonPrimitive.content,
+            data.getValue("clientId").jsonPrimitive.content, state, verifier)
+        val url = data.getValue("url").jsonPrimitive.content
+        val prefix = if (provider == "github") "https://github.com/login/oauth/authorize?"
+            else "https://accounts.google.com/o/oauth2/v2/auth?"
+        require(url.startsWith(prefix) && url.contains("state=$state") && url.contains("code_challenge=$challenge"))
+        return SignInAttempt(url, "", "", state, verifier)
+    }
+
+    internal suspend fun completeSignIn(attempt: SignInAttempt, result: String): Pair<String, JsonObject> {
+        val fields = if (attempt.url.isEmpty()) mapOf("ticket" to attempt.state, "idToken" to result)
+            else mapOf("ticket" to result.trim().uppercase())
+        var session = ""
+        val response = request("oauth/finish", fields = fields + mapOf(
+            "verifier" to attempt.verifier, "deviceKey" to devicePublicKey(),
+        )) { session = it }
+        return session to response
+    }
+
     internal suspend fun login(register: Boolean, fields: Map<String, String>): Pair<String, JsonObject> {
         var session = ""
         val response = request(
@@ -183,8 +218,15 @@ class TuttiWorkspace(
     internal fun decodeDirectory(session: String, result: JsonObject): Directory {
         check(result.getValue("sessionId").jsonPrimitive.content == session.substringBefore(':'))
         val profile = result.getValue("account").jsonObject
-        val owner = AccountProfile(profile.getValue("id").jsonPrimitive.content,
-            profile.getValue("email").jsonPrimitive.content, profile["username"]?.jsonPrimitive?.contentOrNull)
+        val owner = AccountProfile(
+            id = profile.getValue("id").jsonPrimitive.content,
+            email = profile.getValue("email").jsonPrimitive.content,
+            name = profile["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: profile["username"]?.jsonPrimitive?.contentOrNull,
+            avatarUrl = profile["avatarUrl"]?.jsonPrimitive?.contentOrNull?.takeIf {
+                it.length <= 7200 && it.startsWith("data:image/jpeg;base64,")
+            },
+        )
         val ids = mutableMapOf<String, String>()
         val updates = mutableMapOf<String, Update>()
         val machines = result.getValue("machines").jsonArray.map { item ->

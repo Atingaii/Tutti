@@ -302,10 +302,18 @@ class KettuAccount(
     /** 登出当前账号：立即原子清空本地登录态并递增 generation，避免与并发刷新竞态导致登出失效；旧令牌与在途新令牌均异步吊销。 */
     private val directoryLock = Mutex()
 
-    suspend fun loginWorkspace(register: Boolean, fields: Map<String, String>) = withContext(Dispatchers.IO) {
+    suspend fun loginWorkspace(register: Boolean, fields: Map<String, String>) =
+        establishWorkspace { it.login(register, fields) }
+
+    suspend fun completeSignIn(attempt: TuttiWorkspace.SignInAttempt, result: String) =
+        establishWorkspace { it.completeSignIn(attempt, result) }
+
+    private suspend fun establishWorkspace(
+        acquire: suspend (TuttiWorkspace) -> Pair<String, kotlinx.serialization.json.JsonObject>,
+    ) = withContext(Dispatchers.IO) {
         val api = requireNotNull(workspace)
         val start = mutex.withLock { generation }
-        val (session, response) = api.login(register, fields)
+        val (session, response) = acquire(api)
         try {
             // Older services bind the device and read the computer list in separate requests.
             val directory = if ("machines" in response) api.decodeDirectory(session, response)

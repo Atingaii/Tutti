@@ -1137,7 +1137,15 @@ fun AccountAvatar(
         }
         if (!avatarUrl.isNullOrBlank()) {
             AsyncImage(
-                model = avatarUrl,
+                model = remember(avatarUrl) {
+                    if (avatarUrl.startsWith("data:image/jpeg;base64,")) {
+                        avatarUrl.takeIf { it.length <= 7200 }?.let {
+                            runCatching {
+                                android.util.Base64.decode(it.substringAfter(','), android.util.Base64.DEFAULT)
+                            }.getOrNull()
+                        }
+                    } else avatarUrl
+                },
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

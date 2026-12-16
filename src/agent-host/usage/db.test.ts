@@ -1,4 +1,4 @@
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { inUsageWorker } from '../testing/usage-worker'
 import { SCHEMA_VERSION, UsageDb } from './db'
 import { UsageManager } from './manager'
-import { priceFor, type LogReader, type UsageRow } from './model'
+import { opencodeReader } from './readers/opencode'
+import { priceFor, type FileCursor, type LogReader, type UsageRow } from './model'
 import { LOG_READERS } from './readers'
 import { keepsNewer } from './rows'
 import { startUsageService } from './service'
@@ -180,6 +181,17 @@ describe('request pricing in usage buckets', () => {
         db.sessionTotals([{ ...target, window: { since: 3001 } }], { opencode: 'kettu' }).s1
           ?.segments,
       ).toMatchObject([{ cost: 99 }])
+      expect(query().tokens?.total).toBe(301750 * 6)
+      const touched = new Set<string | null>()
+      db.write([{ ...row, key: 'late', input: 1010, at: 2000, cost: 0.5 }], null, (id) =>
+        touched.add(id),
+      )
+      expect(touched).toEqual(new Set([JSON.stringify(['opencode', 'remote'])]))
+      expect(query().tokens?.total).toBe(301750 * 6 + 10)
+      db.removeLogs('opencode')
+      expect(query().accountedBy).toBe('kettu')
+      db.clearRecord()
+      expect(query()).toBeUndefined()
     } finally {
       db.close()
     }
@@ -1982,4 +1994,70 @@ describe('usage.db incremental freelist reclamation', () => {
     expect(remainingKettu).toBe(600)
     expect(statSync(file).size).toBeLessThan(bloatedBytes * 0.6)
   })
+})
+
+it('imports only the changed tail of an OpenCode session and captures late completions', async () => {
+  const file = tempFile()
+  mkdirSync(path.dirname(file), { recursive: true })
+  const db = new DatabaseSync(file)
+  try {
+    db.exec(`CREATE TABLE session(id TEXT PRIMARY KEY, directory TEXT, time_updated INTEGER);
+      CREATE TABLE message(id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+      INSERT INTO session VALUES ('s','/project',1)`)
+    const update = (id: string, at: number, completed: boolean) =>
+      db.prepare("INSERT OR REPLACE INTO message VALUES(?,'s',?,?,?)").run(
+        id,
+        at,
+        at,
+        JSON.stringify({
+          role: 'assistant',
+          time: { created: at, completed: completed ? at : null },
+          modelID: 'm',
+          tokens: { input: 4, output: 7 },
+        }),
+      )
+    const cursors = new Map<string, FileCursor>()
+    const received: string[] = []
+    let stamp = 1700000000
+    const scan = async () => {
+      received.length = 0
+      utimesSync(file, stamp, ++stamp)
+      await opencodeReader.scan({
+        platform: 'linux',
+        home: path.dirname(file),
+        env: { OPENCODE_DB: file },
+        signal: new AbortController().signal,
+        cursor: (id) => cursors.get(id) ?? null,
+        commit(rows, cursor) {
+          cursors.set(cursor.id, cursor)
+          received.push(...rows.map((r) => r.key))
+        },
+        plan() {},
+        done() {},
+        log() {},
+      })
+      return [...received].sort()
+    }
+    update('old', 1, true)
+    update('pending', 10000, false)
+    update('current', 20000, true)
+    expect(await scan()).toEqual(['opencode:s:current', 'opencode:s:old'])
+    update('pending', 10000, true)
+    update('new', 30000, true)
+    expect(await scan()).toEqual(['opencode:s:current', 'opencode:s:new', 'opencode:s:pending'])
+    update('last', 40000, true)
+    expect(await scan()).toEqual(['opencode:s:last', 'opencode:s:new'])
+    update('same', 40000, true)
+    expect(await scan()).toContain('opencode:s:same')
+    update('backfill', 30, true)
+    expect(await scan()).toContain('opencode:s:backfill')
+    db.exec('UPDATE session SET time_updated = 99000')
+    await scan()
+    update('ahead', 45000, true)
+    expect(await scan()).toContain('opencode:s:ahead')
+    update('old', 15, true)
+    expect(await scan()).toContain('opencode:s:old')
+  } finally {
+    db.close()
+  }
 })

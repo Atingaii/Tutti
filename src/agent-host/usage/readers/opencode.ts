@@ -41,8 +41,10 @@ type Row = Record<string, SQLOutputValue>
 interface Session {
   id: string
   directory: string | null
-  /** The latest `time_updated` of the session and its messages, in ms. */
   updated: number
+  latest: number
+  stamp: number
+  count: number
 }
 
 function pathModule(platform: Platform): path.PlatformPath {
@@ -124,8 +126,8 @@ function sessionsOf(db: DatabaseSync, layout: Layout): Session[] {
   // A message can be written after its session's own time_updated.
   const rows = db
     .prepare(
-      `SELECT s.id, s.directory,
-         MAX(s.time_updated, COALESCE(MAX(m.time_updated), s.time_updated)) AS updated
+      `SELECT s.id, s.directory, COUNT(m.id) AS total, TOTAL(m.time_updated) AS stamp,
+         s.time_updated AS updated, MAX(m.time_updated) AS latest
        FROM ${layout.sessions} s
        LEFT JOIN ${layout.messages} m ON m.session_id = s.id
        GROUP BY s.id`,
@@ -135,7 +137,14 @@ function sessionsOf(db: DatabaseSync, layout: Layout): Session[] {
   for (const row of rows) {
     const id = text(row.id)
     if (id)
-      sessions.push({ id, directory: text(row.directory), updated: integer(row.updated) ?? 0 })
+      sessions.push({
+        id,
+        directory: text(row.directory),
+        updated: integer(row.updated) ?? 0,
+        latest: count(row.latest),
+        stamp: count(row.stamp),
+        count: count(row.total),
+      })
   }
   return sessions
 }
@@ -144,7 +153,7 @@ function sessionsOf(db: DatabaseSync, layout: Layout): Session[] {
 // malformed row is skipped instead of failing the query.
 function messageQuery(layout: Layout): string {
   return `
-    SELECT id, ${layout.typed ? 'type' : 'NULL'} AS type, time_created,
+    SELECT id, ${layout.typed ? 'type' : 'NULL'} AS type, time_created, time_updated,
       json_extract(data, '$.role') AS role,
       json_type(data, '$.tokens') AS tokens,
       json_extract(data, '$.tokens.input') AS input,
@@ -162,7 +171,7 @@ function messageQuery(layout: Layout): string {
       END AS model
     FROM ${layout.messages}
     WHERE session_id = ?${layout.typed ? ` AND type IN ('assistant', 'compaction')` : ''}
-      AND json_valid(data)`
+      AND (time_updated IS NULL OR time_updated >= ?) AND json_valid(data)`
 }
 
 /** A compaction ends with a status, whether it worked or not; anything else with a time. */
@@ -206,30 +215,61 @@ function readSession(
   statement: StatementSync,
   layout: Layout,
   session: Session,
-): { rows: UsageRow[]; incomplete: boolean } {
+  since: number,
+): { rows: UsageRow[]; watermark: number; pending: boolean } {
   const rows: UsageRow[] = []
-  let incomplete = false
-  for (const message of statement.all(session.id)) {
+  let watermark = session.latest
+  let pending = false
+  for (const message of statement.all(session.id, since)) {
     if (!layout.typed && message.role !== 'assistant') continue
-    if (message.tokens === null) continue
     // Its counts are still growing; the session is read again once it is done.
     if (!isComplete(message)) {
-      incomplete = true
+      pending = true
+      watermark = Math.min(watermark, integer(message.time_updated) ?? 0)
       continue
     }
+    if (message.tokens === null) continue
     const row = rowOf(session, message)
     if (row) rows.push(row)
   }
-  return { rows, incomplete }
+  return { rows, watermark, pending }
 }
 
-function readWatermark(cursor: FileCursor | null): number | null {
-  if (!cursor?.state) return null
+// The inclusive boundary also rechecks the last timestamp on ties. Keep the
+// oldest partial reply in the window until it finishes, even across restarts.
+function scanFrom(
+  cursor: FileCursor | null,
+  session: Session,
+  prefix: StatementSync,
+): number | null {
+  if (!cursor?.state || cursor.agentId !== AGENT_ID) return 0
   try {
-    const updated = (JSON.parse(cursor.state) as { updated?: unknown } | null)?.updated
-    return typeof updated === 'number' ? updated : null
+    const previous = JSON.parse(cursor.state)
+    if (
+      !Number.isSafeInteger(previous.watermark) ||
+      previous.watermark < 0 ||
+      !Number.isSafeInteger(previous.updated) ||
+      !Number.isSafeInteger(previous.count) ||
+      previous.directory !== session.directory ||
+      previous.updated > session.updated ||
+      previous.count > session.count ||
+      previous.watermark > session.latest
+    )
+      return 0
+    if (
+      previous.updated === session.updated &&
+      previous.count === session.count &&
+      previous.stamp === session.stamp &&
+      !previous.pending &&
+      previous.latest === session.latest
+    )
+      return null
+    // A late insert or a correction before the boundary needs a full pass.
+    const head = prefix.get(session.id, previous.watermark)
+    if (!head || head.n !== previous.headCount || head.stamp !== previous.headStamp) return 0
+    return previous.watermark
   } catch {
-    return null
+    return 0
   }
 }
 
@@ -247,19 +287,23 @@ const cursorOf = (id: string, state: string | null): FileCursor => ({
 function readDatabase(file: string, context: ScanContext): boolean {
   const db = new DatabaseSync(file, { readOnly: true, timeout: BUSY_TIMEOUT_MS })
   try {
+    // Keep the cursor and its prefix checks on the same read-only snapshot.
+    db.exec('BEGIN')
     const layout = layoutOf(db)
     if (!layout) return true
     const messages = db.prepare(messageQuery(layout))
+    const prefix = db.prepare(`SELECT COUNT(*) AS n, TOTAL(time_updated) AS stamp
+      FROM ${layout.messages} WHERE session_id = ? AND time_updated < ?`)
     let complete = true
     for (const session of sessionsOf(db, layout)) {
       context.signal.throwIfAborted()
       const id = `${file}#${session.id}`
       const cursor = context.cursor(id)
-      const read = readWatermark(cursor)
-      if (read !== null && session.updated <= read) continue
+      const since = scanFrom(cursor, session, prefix)
+      if (since === null) continue
       let found: ReturnType<typeof readSession>
       try {
-        found = readSession(messages, layout, session)
+        found = readSession(messages, layout, session, since)
       } catch (error) {
         if (isBusy(error)) throw error
         context.log('warn', `Session ${session.id} could not be read: ${(error as Error).message}`)
@@ -267,9 +311,17 @@ function readDatabase(file: string, context: ScanContext): boolean {
         continue
       }
       const before = cursor?.state ?? null
-      const state = found.incomplete ? before : JSON.stringify({ updated: session.updated })
+      const head = prefix.get(session.id, found.watermark)!
+      const state = JSON.stringify({
+        ...session,
+        pending: found.pending,
+        watermark: found.watermark,
+        headCount: head.n,
+        headStamp: head.stamp,
+      })
       if (found.rows.length > 0 || state !== before) context.commit(found.rows, cursorOf(id, state))
     }
+    db.exec('COMMIT')
     return complete
   } finally {
     db.close()

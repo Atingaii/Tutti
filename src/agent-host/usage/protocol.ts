@@ -52,6 +52,6 @@ export type UsageReply =
   /** The scan's progress, at most every 200 ms; null once it ends. */
   | { type: 'progress'; progress: ScanProgress | null }
   /** Rows were added or changed, at most every 200 ms. */
-  | { type: 'changed' }
+  | { type: 'changed'; identities?: string[] }
   | { type: 'result'; id: number; value: unknown }
   | { type: 'error'; id: number; message: string }

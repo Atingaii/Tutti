@@ -7,6 +7,7 @@ import { useSettingsStore } from '@renderer/stores/settings'
 import { useThreadsStore } from '@renderer/stores/threads'
 import {
   getCachedOutline,
+  hasFreshOutline,
   outlineCacheEpoch,
   patchCachedOutlineTitles,
   runOutlineFetch,
@@ -80,15 +81,19 @@ export function useOutline(sessionId: string): {
     touchCachedOutline(sessionId)
   }, [sessionId])
 
-  const refresh = useCallback(() => {
-    void runOutlineFetch(
-      sessionId,
-      () => host('sessions.outline', { sessionId }).then(({ entries }) => entries),
-      (error: unknown) => {
-        console.warn(`Could not list the outline of ${sessionId}: ${errorMessage(error)}`)
-      },
-    )
-  }, [sessionId])
+  const refresh = useCallback(
+    (force = false) => {
+      if (!force && hasFreshOutline(sessionId)) return
+      void runOutlineFetch(
+        sessionId,
+        () => host('sessions.outline', { sessionId }).then(({ entries }) => entries),
+        (error: unknown) => {
+          console.warn(`Could not list the outline of ${sessionId}: ${errorMessage(error)}`)
+        },
+      )
+    },
+    [sessionId],
+  )
 
   const known = useMemo(() => new Set(listed?.map((entry) => entry.entryId)), [listed])
   // Ignore optimistic local `sending-*` entries; the host only lists persisted entries once echoed.
@@ -100,7 +105,7 @@ export function useOutline(sessionId: string): {
     listed.some((entry) => (older === null || entry.pos >= older) && !userIdSet.has(entry.entryId))
   const needsRefresh = hasUnlisted || hasRemoved
   useEffect(() => {
-    if (needsRefresh) refresh()
+    if (needsRefresh) refresh(true)
   }, [needsRefresh, userIds, refresh])
 
   const rows = useMemo(() => {

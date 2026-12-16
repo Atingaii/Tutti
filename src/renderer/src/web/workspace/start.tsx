@@ -16,7 +16,6 @@ import {
   type WorkspaceNotice,
   computerPage,
   expiredSession,
-  watchWorkspace,
   workspaceHome,
   type WorkspaceSession,
 } from './session'
@@ -132,7 +131,7 @@ async function openMachine(
               leave('computer-unavailable')
             }
           })
-          stopWatching = watchWorkspace(async () => {
+          stopWatching = session.watch(async () => {
             try {
               const next = await session.poll()
               if (signal.aborted) return

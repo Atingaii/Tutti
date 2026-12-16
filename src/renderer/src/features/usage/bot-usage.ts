@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { partsTotal, type TokenParts } from '@shared/usage'
+import { readUsageHosts } from '@renderer/lib/usage-reads'
 import { hostAt } from '@renderer/lib/host'
 import type { UsagePage } from '@renderer/stores/usage'
 import {
@@ -18,6 +19,7 @@ export interface BotUsage {
 }
 
 export interface BotReport {
+  missing: number
   bots: Map<string, BotUsage>
   parts: TokenParts
 }
@@ -49,7 +51,7 @@ async function readBots(
   agent: AgentFilter,
   signal: AbortSignal,
 ): Promise<BotReport | 'update'> {
-  const report: BotReport = { bots: new Map(), parts: { ...ZERO } }
+  const report: BotReport = { missing: 0, bots: new Map(), parts: { ...ZERO } }
   const { bot, scope, model, project } = page.filters
   if (bot) {
     for (const row of page.summary.models) {
@@ -58,21 +60,35 @@ async function readBots(
     return report
   }
   // Only the Bot tab needs this query. The host resolves ownership and pricing locally.
-  for (const [id, agents] of Object.entries(page.used)) {
-    if (agent !== 'all' && !agents.includes(agent)) continue
-    signal.throwIfAborted()
-    const { bots } = await hostAt(id || null, 'usage.summary', {
-      dayStarts: [],
-      ...page.range,
-      scope,
-      byBot: true,
-      ...(model !== null ? { model } : {}),
-      ...(project !== null ? { project } : {}),
-    })
-    if (!bots) return 'update'
-    for (const row of bots) {
-      if (agent === 'all' || agent === row.agentId) addBot(report, row.botId, row.name, row)
+  const hosts = Object.entries(page.used).filter(
+    ([, agents]) => agent === 'all' || agents.includes(agent),
+  )
+  let unsupported = 0
+  await readUsageHosts(hosts, signal, async ([id]) => {
+    try {
+      const { bots } = await hostAt(id || null, 'usage.summary', {
+        dayStarts: [],
+        ...page.range,
+        scope,
+        byBot: true,
+        ...(model !== null ? { model } : {}),
+        ...(project !== null ? { project } : {}),
+      })
+      if (!bots) {
+        unsupported++
+        report.missing++
+        return
+      }
+      for (const row of bots) {
+        if (agent === 'all' || agent === row.agentId) addBot(report, row.botId, row.name, row)
+      }
+    } catch {
+      report.missing++
     }
+  })
+  if (hosts.length && report.missing === hosts.length) {
+    if (unsupported === hosts.length) return 'update'
+    throw new Error('Bot usage unavailable')
   }
   return report
 }

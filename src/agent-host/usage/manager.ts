@@ -67,7 +67,7 @@ export interface UsageManagerDeps {
   /** The project a session's worktree belongs to, so its usage counts there; null for others. */
   worktreeProject?(path: string): string | null
   log: LogFn
-  changed(): void
+  changed(identities?: string[]): void
   status(status: UsageStatus): void
   now?: () => number
   timings?: Partial<UsageTimings>
@@ -280,7 +280,11 @@ export class UsageManager {
       const ids = active.filter((id) => harnessOf(id) === 'opencode')
       if (ids.length) {
         this.lastFamilyScan = this.now()
-        await this.syncAgents(ids)
+        // Serve the current ledger immediately. Committed rows notify readers
+        // through the same invalidation stream as the scheduled scan.
+        const scan = this.syncAgents(ids)
+        if (targets.some((target) => target.window)) await scan
+        else void scan.catch(() => this.deps.log('warn', 'OpenCode usage refresh failed'))
       }
     }
     try {
@@ -542,8 +546,15 @@ export class UsageManager {
   }
 
   /** The store wrote rows; the page reads again, once the first days and counts are current. */
-  rowsChanged(): void {
-    void this.refreshStats().then(() => this.deps.changed())
+  rowsChanged(identities?: string[]): void {
+    const before = this.sources('computer')
+    void this.refreshStats().then(() => {
+      const next = this.sources('computer')
+      const switched = Object.keys({ ...before, ...next }).some(
+        (id) => before[id as AgentId] !== next[id as AgentId],
+      )
+      this.deps.changed(switched ? undefined : identities)
+    })
   }
 
   progressed(progress: ScanProgress | null): void {
@@ -640,7 +651,10 @@ export class UsageManager {
     }
     let dbFilter: DbSummaryFilter | undefined
     if (filter) {
-      dbFilter = { sessions: filter.sessions }
+      dbFilter = {
+        sessions: filter.sessions,
+        sessionsOnly: !!filter.sessions && !dayStarts.length && !clock,
+      }
       if (filter.botId || filter.byBot) {
         if (!filter.botSessions?.length) return empty
         dbFilter.botId = filter.botId

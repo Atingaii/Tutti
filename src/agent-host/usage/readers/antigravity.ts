@@ -1355,15 +1355,16 @@ export const antigravityReader: LogReader = {
         if (!match?.[1]) continue
         const sessionId = match[1].toLowerCase()
         const file = path.join(convDir, entry.name)
-        if (!isSqliteReadyForRead(file)) continue
-        readyDbSessions.add(sessionId)
-
         const info = await statSqliteWithWal(file)
         if (!info) continue
         const cursor = context.cursor(file)
-        // 若目录归属的 agentId 发生变化，忽略旧游标以重新归属历史行。
         const effectiveCursor = cursor && cursor.agentId === agentId ? cursor : null
-        if (unchanged(effectiveCursor, info.size, info.mtimeNs)) continue
+        if (unchanged(effectiveCursor, info.size, info.mtimeNs)) {
+          readyDbSessions.add(sessionId)
+          continue
+        }
+        if (!isSqliteReadyForRead(file)) continue
+        readyDbSessions.add(sessionId)
         pending.push({ kind: 'db', agentId, file, sessionId, stat: info, cursor: effectiveCursor })
       }
     }

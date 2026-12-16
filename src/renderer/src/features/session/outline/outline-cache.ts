@@ -8,6 +8,15 @@ export interface OutlineFetchTicket {
   epoch: number
 }
 
+const FRESH_MS = 15_000
+const fetched = new WeakMap<OutlineEntry[], number>()
+
+export function hasFreshOutline(sessionId: string): boolean {
+  const entries = cache.get(sessionId)
+  const at = entries && fetched.get(entries)
+  return at !== undefined && performance.now() - at < FRESH_MS
+}
+
 const cache = new Map<string, OutlineEntry[]>()
 const listeners = new Map<string, Set<() => void>>()
 const sessionEpochs = new Map<string, number>()
@@ -130,10 +139,26 @@ export function commitCachedOutline(
       if (merged) next = preserved
     }
   }
+  const same =
+    previous &&
+    previous.length === next.length &&
+    previous.every((row, i) => {
+      const other = next[i]!
+      return (
+        row.entryId === other.entryId &&
+        row.pos === other.pos &&
+        row.at === other.at &&
+        row.title === other.title &&
+        row.text === other.text &&
+        row.body === other.body
+      )
+    })
+  if (same) next = previous
+  fetched.set(next, performance.now())
   cache.delete(sessionId)
   cache.set(sessionId, next)
   evictOverflow()
-  notify(sessionId)
+  if (!same) notify(sessionId)
   return true
 }
 
@@ -159,6 +184,8 @@ export function patchCachedOutlineTitles(
     return { ...entry, title }
   })
   if (!changed) return false
+  const at = fetched.get(current)
+  if (at !== undefined) fetched.set(next, at)
   cache.delete(sessionId)
   cache.set(sessionId, next)
   evictOverflow()

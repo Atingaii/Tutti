@@ -529,6 +529,7 @@ import {
   type PromptBlock,
   type PromptImageBlock,
   type PromptResult,
+  type RequeuedMessage,
   type ListedSession,
   type OpenedSession,
   type SessionMemory,
@@ -2733,6 +2734,12 @@ export function promptAttachmentIds(item: Pick<QueuedPrompt, 'content'>): string
   )
 }
 
+function steerRequeueContent(content: readonly UserContent[]): readonly UserContent[] | undefined {
+  return content.some((part) => part.type !== 'text' || part.command !== undefined)
+    ? content
+    : undefined
+}
+
 /**
  * Picks where an unqueued prompt returns inside the live queue: before its former successor if
  * still queued, else right after its former predecessor, else clamped to its original index.
@@ -2763,7 +2770,10 @@ interface HeldUnqueuedPrompt {
   queuedBy?: string
   queuedLanguage?: string
   kettuMeta?: TuttiQueuedMeta
-  timer: ReturnType<typeof setTimeout>
+  expiresAt: number
+  timer: ReturnType<typeof setTimeout> | null
+  restoring?: Promise<{ restored: boolean }>
+  discarded?: boolean
 }
 
 /** The attachments that sessions' queued prompts hold, which go with the sessions. */
@@ -3834,6 +3844,64 @@ export class SessionManager {
       out.push(this.summary(id))
     }
     return out.sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  /**
+   * Computes the most recent real activity timestamp (ms) per owning project key and for scratch
+   * sessions across both active and archived sessions, ignoring `archivedAt` so archiving never
+   * drops a recently active project or bumps an inactive one.
+   */
+  projectActivitySnapshot(shownBotIds?: ReadonlySet<string>): {
+    byProject: Map<string, number>
+    noProject: number
+  } {
+    const byProject = new Map<string, number>()
+    let noProject = 0
+    const platform = this.deps.platform
+    const ids = new Set<string>([...this.records.keys(), ...this.live.keys()])
+
+    const resolveRootOrigin = (record: SessionRecord): SessionRecord => {
+      let current = record
+      const visited = new Set<string>([current.id])
+      while (current.origin === 'subagent' && current.parentId !== null) {
+        if (visited.has(current.parentId)) break
+        visited.add(current.parentId)
+        const parent = this.live.get(current.parentId)?.record ?? this.records.get(current.parentId)
+        if (!parent) break
+        current = parent
+      }
+      return current
+    }
+
+    for (const id of ids) {
+      const live = this.live.get(id)
+      if (live?.prepared) continue
+      const record = live?.record ?? this.records.get(id)
+      if (!record) continue
+      const root = record.origin === 'subagent' ? resolveRootOrigin(record) : record
+      if (root.origin === 'routine' || root.origin === 'task' || root.origin === 'bot_main') {
+        continue
+      }
+      if (root.origin === 'bot_work') {
+        const visibility = root.bot?.visibility
+        if (visibility === 'bot_private') continue
+        if (visibility !== 'project' && !(root.bot?.botId && shownBotIds?.has(root.bot.botId))) {
+          continue
+        }
+      }
+      const activityAt = Math.max(record.updatedAt || 0, record.interrupted?.at ?? 0)
+      if (!(activityAt > 0)) continue
+      if (this.isScratchRecord(root)) {
+        if (activityAt > noProject) noProject = activityAt
+        continue
+      }
+      const owner = this.owningProjectOf(root)
+      const key = pathKey(owner?.path ?? root.projectPath, platform)
+      const prev = byProject.get(key) ?? 0
+      if (activityAt > prev) byProject.set(key, activityAt)
+    }
+
+    return { byProject, noProject }
   }
 
   /** Resolves the owning project for a non-scratch session record, matching renderer ownership rules. */
@@ -7599,7 +7667,7 @@ export class SessionManager {
     const pendingIds = new Set(record.waitingDecisions)
     delete record.waitingDecisions
     if (this.deps.threads) {
-      const stored = await this.readThread(record).catch(() => null)
+      const stored = await this.readKind(record, 'decision')
       if (stored) {
         const updated: { pos: number; entry: ThreadEntry }[] = []
         for (const item of stored.entries) {
@@ -7618,7 +7686,6 @@ export class SessionManager {
           await this.deps.threads
             .write(sessionId, {
               head: stored.head,
-              session: stored.session,
               entries: updated,
             })
             .catch(() => {})
@@ -10760,7 +10827,7 @@ export class SessionManager {
       }
       return
     }
-    const stored = await this.readThread(record)
+    const stored = await this.readThread(record, true)
     if (stored) {
       const thread = threadFromSnapshot({
         session: this.closedView(record),
@@ -12850,7 +12917,9 @@ export class SessionManager {
     }
     try {
       const stored = await store.byKind(record.id, kind)
-      return stored && this.isCurrent(record, stored.head) ? stored : null
+      return stored && this.isCurrent(record, stored.head)
+        ? { ...stored, entries: sanitizePositioned(stored.entries) }
+        : null
     } catch (error) {
       this.deps.diagnostics.log(
         'warn',
@@ -13383,7 +13452,7 @@ export class SessionManager {
       if (record.archivedAt !== undefined || !record.waitingDecisions?.length) {
         return { entries: [] }
       }
-      const stored = await this.readThread(record).catch(() => null)
+      const stored = await this.readKind(record, 'decision')
       if (!stored) return { entries: [] }
       const pending = new Set(record.waitingDecisions)
       const entries = stored.entries
@@ -13811,7 +13880,7 @@ export class SessionManager {
         ),
       checkPermissionPlugin: (request, signal) => this.checkPermissionPlugin(live, request, signal),
       send: (text, options) => this.sendForUser(live, text, options),
-      requeue: (texts) => this.requeue(live, texts),
+      requeue: (items) => this.requeue(live, items),
       startMode: () => startModeIn(this.deps.settings(), record.agentId) ?? null,
       readAgentFile: (file) => this.deps.agentFile?.(record.id, file) ?? Promise.resolve(null),
       readProjectFile: (file) => this.deps.projectFile?.(record.id, file) ?? Promise.resolve(null),
@@ -21785,6 +21854,31 @@ export class SessionManager {
     return out
   }
 
+  /** Resolve internal ledger identities before notifying connected clients. */
+  usageOwners(identities: readonly string[]): string[] {
+    const sessions = new Map<string, Set<string>>()
+    const owners = new Set<string>()
+    for (const id of identities) {
+      if (!id.startsWith('[')) {
+        if (this.records.has(id) || this.live.has(id)) owners.add(id)
+        continue
+      }
+      const [agent, native] = JSON.parse(id) as [string, string]
+      const group = sessions.get(agent) ?? new Set<string>()
+      group.add(native)
+      sessions.set(agent, group)
+    }
+    if (sessions.size) {
+      const check = (record: SessionRecord) => {
+        if (record.acpSessionId && sessions.get(record.agentId)?.has(record.acpSessionId))
+          owners.add(record.id)
+      }
+      for (const record of this.records.values()) check(record)
+      for (const live of this.live.values()) check(live.record)
+    }
+    return [...owners]
+  }
+
   /** Match the Usage page first. Fall back to saved turns when the worker has no rows. */
   async usages(
     sessionIds: readonly string[],
@@ -23942,6 +24036,7 @@ export class SessionManager {
             (
               await connection.forkSession(record.acpSessionId, workDir(record), {
                 hidden: 'context',
+                ...(record.branchLeafId !== undefined ? { branchLeafId: record.branchLeafId } : {}),
               })
             ).sessionId,
           CONTEXT_REPORT,
@@ -25906,6 +26001,15 @@ export class SessionManager {
     }
   }
 
+  /** Appends the escaped, data-only quoted channel message block after the user's own blocks. */
+  private appendQuotedChannelBlock(
+    wire: PromptBlock[],
+    channel: FromChannel | undefined,
+  ): PromptBlock[] {
+    if (!channel?.quoted) return wire
+    return [...wire, { type: 'text', text: quotedDataBlock(channel.quoted) }]
+  }
+
   /**
    * Steers a new user follow-up directly into an open prompt that is idle waiting on background
    * work, falling back to the front of the queue if the turn just ended or refused steering.
@@ -25986,7 +26090,13 @@ export class SessionManager {
       if (botMentionGuidance) {
         steerWire = [{ type: 'text', text: `${botMentionGuidance}\n\n` }, ...steerWire]
       }
-      const outcome = await live.connection.steer(live.record.acpSessionId, steerWire)
+      steerWire = this.appendQuotedChannelBlock(steerWire, item.channel)
+      const requeueContent = steerRequeueContent(resolved.shown)
+      const outcome = await live.connection.steer(
+        live.record.acpSessionId,
+        steerWire,
+        requeueContent ? { requeueContent } : undefined,
+      )
       if (outcome === 'promptRequired') return queueAtFront()
       if (botContext) this.dirtyBotContextSessions.delete(live.id)
       const now = this.now()
@@ -26090,11 +26200,7 @@ export class SessionManager {
     if (holdForUndo) {
       // Replacing an earlier held removal finalizes its attachment cleanup first.
       void this.discardHeldUnqueued(sessionId)
-      const timer = setTimeout(() => {
-        void this.discardHeldUnqueued(sessionId, item.id)
-      }, HELD_UNQUEUED_TTL_MS)
-      timer.unref?.()
-      this.unqueuedUndo.set(sessionId, {
+      const held: HeldUnqueuedPrompt = {
         item,
         index,
         beforeId: queue[index + 1]?.id ?? null,
@@ -26102,11 +26208,27 @@ export class SessionManager {
         ...(queuedBy !== undefined ? { queuedBy } : {}),
         ...(queuedLanguage !== undefined ? { queuedLanguage } : {}),
         ...(meta !== undefined ? { kettuMeta: meta } : {}),
-        timer,
-      })
+        expiresAt: this.now() + HELD_UNQUEUED_TTL_MS,
+        timer: null,
+      }
+      this.unqueuedUndo.set(sessionId, held)
+      this.armHeldUnqueuedTimer(sessionId, held, HELD_UNQUEUED_TTL_MS)
       return
     }
     meta?.onDropped?.()
+  }
+
+  private armHeldUnqueuedTimer(sessionId: string, held: HeldUnqueuedPrompt, delayMs: number): void {
+    if (held.timer) clearTimeout(held.timer)
+    const timer = setTimeout(
+      () => {
+        if (held.timer === timer) held.timer = null
+        void this.discardHeldUnqueued(sessionId, held.item.id)
+      },
+      Math.max(0, delayMs),
+    )
+    timer.unref?.()
+    held.timer = timer
   }
 
   /**
@@ -26118,37 +26240,77 @@ export class SessionManager {
     await this.assertSubagentCanPrompt(sessionId)
     this.refuseIfCannotSend(sessionId, { allowRecoverGoneWorktree: true })
     const held = this.unqueuedUndo.get(sessionId)
-    if (!held || held.item.id !== itemId) return { restored: false }
-    // Revival can fail or outlive the undo window. Claim only this exact removal after
-    // revival, leaving the timer and attachment ownership untouched on transient failures.
-    const live = await this.revive(sessionId)
-    if (this.unqueuedUndo.get(sessionId) !== held) return { restored: false }
+    if (!held || held.item.id !== itemId || held.discarded) return { restored: false }
+    if (held.restoring) return held.restoring
+    if (this.now() >= held.expiresAt) {
+      await this.discardHeldUnqueued(sessionId, itemId)
+      return { restored: false }
+    }
     if (held.kettuMeta?.due && !held.kettuMeta.due()) {
       await this.discardHeldUnqueued(sessionId, itemId)
       return { restored: false }
     }
-    const { status, queue, queuePaused } = live.thread.session
-    const present = queue.some((item) => item.id === held.item.id)
-    if (!present && !canSend(status) && status !== 'running' && status !== 'awaiting_permission') {
-      throw busyError(status)
+    // Pause the expiry timer while revival runs, but keep the hold registered so a transient
+    // revival failure leaves it retryable within its remaining undo window.
+    if (held.timer) {
+      clearTimeout(held.timer)
+      held.timer = null
     }
-    clearTimeout(held.timer)
-    this.unqueuedUndo.delete(sessionId)
-    if (present) return { restored: true }
-    const insertAt = restoreQueueIndex(queue, held)
-    const nextQueue = [...queue.slice(0, insertAt), held.item, ...queue.slice(insertAt)]
-    if (held.queuedBy !== undefined) live.queuedBy.set(held.item.id, held.queuedBy)
-    if (held.queuedLanguage !== undefined)
-      live.queuedLanguages.set(held.item.id, held.queuedLanguage)
-    if (held.kettuMeta !== undefined) live.kettuQueued.set(held.item.id, held.kettuMeta)
-    const pause = queuePaused || (canSend(status) && !this.waitsForWorktree(live))
-    this.update(live, {
-      queue: nextQueue,
-      ...(pause ? { queuePaused: true } : {}),
+    const run = Promise.resolve().then(async (): Promise<{ restored: boolean }> => {
+      let consumed = false
+      try {
+        if (held.discarded || this.unqueuedUndo.get(sessionId) !== held) {
+          return { restored: false }
+        }
+        const live = await this.revive(sessionId)
+        if (held.discarded || this.unqueuedUndo.get(sessionId) !== held) {
+          return { restored: false }
+        }
+        if (held.kettuMeta?.due && !held.kettuMeta.due()) {
+          consumed = true
+          await this.discardHeldUnqueued(sessionId, itemId)
+          return { restored: false }
+        }
+        const { status, queue, queuePaused } = live.thread.session
+        if (queue.some((item) => item.id === held.item.id)) {
+          consumed = true
+          this.unqueuedUndo.delete(sessionId)
+          return { restored: true }
+        }
+        if (!canSend(status) && status !== 'running' && status !== 'awaiting_permission') {
+          throw busyError(status)
+        }
+        const insertAt = restoreQueueIndex(queue, held)
+        const nextQueue = [...queue.slice(0, insertAt), held.item, ...queue.slice(insertAt)]
+        if (held.queuedBy !== undefined) live.queuedBy.set(held.item.id, held.queuedBy)
+        if (held.queuedLanguage !== undefined) {
+          live.queuedLanguages.set(held.item.id, held.queuedLanguage)
+        }
+        if (held.kettuMeta !== undefined) live.kettuQueued.set(held.item.id, held.kettuMeta)
+        const pause = queuePaused || (canSend(status) && !this.waitsForWorktree(live))
+        this.update(live, {
+          queue: nextQueue,
+          ...(pause ? { queuePaused: true } : {}),
+        })
+        consumed = true
+        this.unqueuedUndo.delete(sessionId)
+        this.persist(live)
+        this.touch(live.id)
+        return { restored: true }
+      } finally {
+        if (held.restoring === run) held.restoring = undefined
+        if (!consumed && !held.discarded && this.unqueuedUndo.get(sessionId) === held) {
+          const remaining = held.expiresAt - this.now()
+          if (remaining > 0) {
+            this.armHeldUnqueuedTimer(sessionId, held, remaining)
+          } else {
+            void this.discardHeldUnqueued(sessionId, held.item.id)
+          }
+        }
+      }
     })
-    this.persist(live)
-    this.touch(live.id)
-    return { restored: true }
+    held.restoring = run
+    return run
   }
 
   /** Finalizes a held queued removal once its undo window closes or another action supersedes it. */
@@ -26160,7 +26322,11 @@ export class SessionManager {
     const held = this.unqueuedUndo.get(sessionId)
     if (!held) return
     if (onlyItemId !== undefined && held.item.id !== onlyItemId) return
-    clearTimeout(held.timer)
+    if (held.timer) {
+      clearTimeout(held.timer)
+      held.timer = null
+    }
+    held.discarded = true
     this.unqueuedUndo.delete(sessionId)
     const ids = promptAttachmentIds(held.item)
     held.kettuMeta?.onDropped?.()
@@ -26222,9 +26388,15 @@ export class SessionManager {
     if (botMentionGuidance) {
       steerWire = [{ type: 'text', text: `${botMentionGuidance}\n\n` }, ...steerWire]
     }
+    steerWire = this.appendQuotedChannelBlock(steerWire, item.channel)
+    const requeueContent = steerRequeueContent(resolved.shown)
     let outcome
     try {
-      outcome = await live.connection.steer(live.record.acpSessionId, steerWire)
+      outcome = await live.connection.steer(
+        live.record.acpSessionId,
+        steerWire,
+        requeueContent ? { requeueContent } : undefined,
+      )
     } catch (error) {
       throw agentError(error)
     }
@@ -26247,6 +26419,7 @@ export class SessionManager {
       ...(item.device ? { device: item.device } : {}),
       ...(item.approval ? { approval: item.approval } : {}),
       ...(item.kettu ? { kettu: item.kettu } : {}),
+      ...(item.channel ? { channel: item.channel } : {}),
     }
     this.emit(live, [{ op: 'entry.add', entry: steered }])
     this.keepOrigin(live, steered)
@@ -26278,7 +26451,8 @@ export class SessionManager {
         this.disarmSilentStall(live.turn)
       }
     } else if (!item.approval && !item.kettu && !item.from && live.turn && !live.turn.ended) {
-      // 用户主动向运行中的回合插话接管时，解除自动汇报静默探测，避免误中断用户对话。
+      if (item.channel !== undefined) live.channelTurn = true
+      // Disarm silent-stall detection when a user steers into an active turn.
       this.disarmSilentStall(live.turn)
     }
     const rest = queue.filter((i) => i.id !== itemId)
@@ -27397,6 +27571,7 @@ export class SessionManager {
     delete record.memorySentAt
     delete record.promptPrefixRef
     delete record.promptPrefixSnapshot
+    if (cut) delete record.branchLeafId
     if (record.earlier) {
       const keptIds = cut ? new Set(entries.map((entry) => entry.id)) : null
       const earlier = record.earlier
@@ -28196,8 +28371,8 @@ export class SessionManager {
         if (cancelledBeforePrompt()) return
         if (cachedPluginAttachments.length > 0) wire = [...wire, ...cachedPluginAttachments]
         // Someone else's message the owner replied to in a chat channel goes as data after theirs.
-        if (opening?.kind === 'user' && opening.channel?.quoted) {
-          wire = [...wire, { type: 'text', text: quotedDataBlock(opening.channel.quoted) }]
+        if (opening?.kind === 'user') {
+          wire = this.appendQuotedChannelBlock(wire, opening.channel)
         }
         if (cancelledBeforePrompt()) return
         const runtimeConnection = this.deps.agents.runtime(expectedAgentId)?.connection
@@ -35241,15 +35416,33 @@ export class SessionManager {
    * Messages the agent took back unsent from its own queue, as on a stop: they wait at the front
    * of the session's queue, paused, as the queue does after a stop, so none goes out unseen.
    */
-  private requeue(live: Live, texts: readonly string[]): void {
-    if (this.live.get(live.id) !== live || texts.length === 0) return
+  private requeue(live: Live, items: readonly RequeuedMessage[]): void {
+    if (this.live.get(live.id) !== live || items.length === 0) return
     const at = this.now()
-    const items: QueuedPrompt[] = texts.map((text) => ({
-      id: randomUUID(),
-      content: [{ type: 'text', text }],
-      at,
-    }))
-    this.update(live, { queue: [...items, ...live.thread.session.queue], queuePaused: true })
+    let addedBlob = false
+    const queued: QueuedPrompt[] = items.map((entry) => {
+      if (typeof entry === 'string') {
+        return { id: randomUUID(), content: [{ type: 'text', text: entry }], at }
+      }
+      if (entry.content && entry.content.length > 0) {
+        return { id: randomUUID(), content: [...entry.content], at }
+      }
+      const content: UserContent[] = []
+      if (entry.text !== '') content.push({ type: 'text', text: entry.text })
+      for (const image of entry.images ?? []) {
+        const bytes = Buffer.from(image.data, 'base64')
+        const hash = createHash('sha256').update(bytes).digest('hex')
+        if (!live.blobs.has(hash)) {
+          live.blobs.set(hash, { hash, mime: image.mimeType, data: new Uint8Array(bytes) })
+          addedBlob = true
+        }
+        content.push({ type: 'ref', ref: { kind: 'image', mimeType: image.mimeType, blob: hash } })
+      }
+      if (content.length === 0) content.push({ type: 'text', text: '' })
+      return { id: randomUUID(), content, at }
+    })
+    if (addedBlob) this.scheduleCheckpoint(live)
+    this.update(live, { queue: [...queued, ...live.thread.session.queue], queuePaused: true })
     this.persist(live)
     this.touch(live.id)
   }
@@ -36327,6 +36520,9 @@ export class SessionManager {
     delete record.pinScope
     record.archivedAt = this.now()
     if (clearedPrefixIds.length > 0) this.saveIndex(clearedPrefixIds)
+    // Broadcast updated `Project.lastActivityAt` before `session.summary` so lazy-archive clients
+    // already hold the preserved activity timestamp before evicting the archived session.
+    this.deps.projects.refreshActivity?.()
     this.saveRecord(sessionId)
     if (clearedAnyInterrupted) this.writeIndexNow()
     this.deps.events.ended(all.map((item) => item.id))
@@ -37978,8 +38174,10 @@ export class SessionManager {
     const steerWire: PromptBlock[] = botContext
       ? [{ type: 'text', text: `${botContext}\n\n` }, ...resolved.wire]
       : resolved.wire
+    const requeueContent = steerRequeueContent(resolved.shown)
     const outcome = await live.connection.steer(live.record.acpSessionId, steerWire, {
       interSession: true,
+      ...(requeueContent ? { requeueContent } : {}),
     })
     if (outcome === 'promptRequired') return 'promptRequired'
     if (botContext) this.dirtyBotContextSessions.delete(live.id)
@@ -40332,6 +40530,7 @@ export class SessionManager {
     } else {
       this.summaryRevs.delete(sessionId)
     }
+    this.deps.projects.refreshActivity?.()
     if (known) this.deps.events.removed(sessionId, portIds, rev)
   }
 

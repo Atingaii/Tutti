@@ -26,6 +26,11 @@ import {
 } from './find-command'
 import { t, translate, type HostMessage } from './i18n'
 import { runTool } from './process-tree'
+import {
+  withPosixToolchainPaths,
+  type NpmGlobalPrefixReader,
+  type PosixToolchainFs,
+} from './posix-toolchain-path'
 import { quotePosix } from './quote'
 import { withWindowsToolchainPaths, type WindowsToolchainFs } from './windows-toolchain-path'
 
@@ -365,6 +370,10 @@ export interface ResolveOptions {
   readRegistry?(env: Env, timeoutMs: number): Promise<RegistryEnvironment>
   /** Windows 工具链目录探测所用的文件系统实现，默认读取本机磁盘，供测试注入。 */
   toolchainFs?: WindowsToolchainFs
+  /** POSIX toolchain directory probe filesystem implementation (injectable for tests). */
+  posixToolchainFs?: PosixToolchainFs
+  /** Override for querying `npm prefix -g` on POSIX; pass `null` to skip spawning `npm`. */
+  readNpmGlobalPrefix?: NpmGlobalPrefixReader | null
 }
 
 /** A value of the user's or the system's environment as the registry keeps it, unexpanded. */
@@ -689,6 +698,12 @@ export async function resolveShellEnvironment(options: ResolveOptions): Promise<
     }
   }
   const shell = defaultShell(platform, baseEnv)
+  const posixToolchain = {
+    ...(options.posixToolchainFs ? { fs: options.posixToolchainFs } : {}),
+    ...(options.readNpmGlobalPrefix !== undefined
+      ? { readNpmGlobalPrefix: options.readNpmGlobalPrefix }
+      : {}),
+  }
   try {
     const budget = options.timeoutMs ?? SHELL_ENV_TIMEOUT_MS
     const retry = platform === 'darwin' && /\/(?:zsh|bash|sh|fish)$/.test(shell)
@@ -700,7 +715,7 @@ export async function resolveShellEnvironment(options: ResolveOptions): Promise<
       },
     )
     return {
-      env: await agentEnvironment(env, platform),
+      env: await withPosixToolchainPaths(await agentEnvironment(env, platform), posixToolchain),
       source: 'login-shell',
       shell,
       durationMs: Date.now() - started,
@@ -708,7 +723,7 @@ export async function resolveShellEnvironment(options: ResolveOptions): Promise<
     }
   } catch (error) {
     return {
-      env: await agentEnvironment(baseEnv, platform),
+      env: await withPosixToolchainPaths(await agentEnvironment(baseEnv, platform), posixToolchain),
       source: 'fallback',
       shell,
       durationMs: Date.now() - started,
@@ -772,6 +787,10 @@ export interface EnvironmentServiceDeps {
   baseEnv: Env
   /** Windows 首次全新安装启动时读取注册表最新 PATH，确保不遗漏刚写入系统/用户环境的 CLI。 */
   readRegistryOnStart?: boolean
+  /** POSIX toolchain directory probe filesystem implementation (injectable for tests). */
+  posixToolchainFs?: PosixToolchainFs
+  /** Override for querying `npm prefix -g` on POSIX; pass `null` to skip spawning `npm`. */
+  readNpmGlobalPrefix?: NpmGlobalPrefixReader | null
   resolve?: (options: ResolveOptions) => Promise<ShellEnvironment>
   probe?: (env: Env, platform: Platform) => Promise<NodeProbe>
 }
@@ -817,6 +836,10 @@ export class EnvironmentService {
       baseEnv: this.deps.baseEnv,
       ...(again ? { again } : {}),
       ...(!again && this.deps.readRegistryOnStart ? { readRegistryOnStart: true } : {}),
+      ...(this.deps.posixToolchainFs ? { posixToolchainFs: this.deps.posixToolchainFs } : {}),
+      ...(this.deps.readNpmGlobalPrefix !== undefined
+        ? { readNpmGlobalPrefix: this.deps.readNpmGlobalPrefix }
+        : {}),
     })
     this.node = await (this.deps.probe ?? probeNode)(this.resolved.env, this.deps.platform)
     this.resolvedAt = Date.now()

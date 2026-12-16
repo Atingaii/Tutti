@@ -79,7 +79,18 @@ export function startUsageService(
     reply({ type: 'ready', status: 'unavailable' })
   }
 
-  const changed = throttle(() => reply({ type: 'changed' }), CHANGE_MS)
+  // Keep native session identifiers inside the host. Large imports and global
+  // mutations deliberately invalidate every group instead of growing the event.
+  let identities: Set<string> | null = new Set()
+  const noteIdentity = (id: string | null) => {
+    if (id === null || (identities && identities.size >= 256)) identities = null
+    else identities?.add(id)
+  }
+  const changed = throttle(() => {
+    const keys = identities
+    identities = new Set()
+    reply({ type: 'changed', ...(keys?.size ? { identities: [...keys] } : {}) })
+  }, CHANGE_MS)
   let progress: ScanProgress | null = null
   const progressed = throttle(() => reply({ type: 'progress', progress }), NOTICE_MS)
   let scanning: AbortController | null = null
@@ -154,7 +165,7 @@ export function startUsageService(
           signal: controller.signal,
           cursor: (id) => store.cursor(id),
           commit: (rows, cursor) => {
-            if (store.write(rows, cursor) > 0) changed.call()
+            if (store.write(rows, cursor, noteIdentity) > 0) changed.call()
           },
           plan: (files, bytes) => {
             progress!.files += files
@@ -222,6 +233,7 @@ export function startUsageService(
             ? () => scan(store, request)
             : async () => {
                 store.removeLogs(request.agentId, request.includeAdded)
+                noteIdentity(null)
                 // Reset cached reader state (such as Codex deferred rollouts) before re-import.
                 const base = readers.find((reader) => reader.agentId === harnessOf(request.agentId))
                 if (request.agentId !== base?.agentId) readerCache.delete(request.agentId)
@@ -242,12 +254,13 @@ export function startUsageService(
       case 'prices':
         answer(() => {
           store.setPrices(request.prices)
+          noteIdentity(null)
           changed.call()
         })
         break
       case 'write':
         answer(() => {
-          const count = store.write(request.rows)
+          const count = store.write(request.rows, null, noteIdentity)
           if (count > 0) changed.call()
           return count
         })
@@ -282,6 +295,7 @@ export function startUsageService(
       case 'clearRecord':
         answer(() => {
           store.clearRecord()
+          noteIdentity(null)
           changed.call()
           scheduleReclaim(reclaimSliceRestMs)
           return null

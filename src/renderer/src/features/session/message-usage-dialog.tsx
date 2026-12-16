@@ -11,6 +11,7 @@ import {
 import { useIsMobile } from '@renderer/hooks/use-mobile'
 import { Button } from '@renderer/components/ui/button'
 import { Spinner } from '@renderer/components/ui/spinner'
+import { readUsageHosts } from '@renderer/lib/usage-reads'
 import { hostAt } from '@renderer/lib/host'
 import { exactCount, fullTime, money } from '@renderer/lib/format'
 import { agentName } from '@renderer/stores/agents'
@@ -32,7 +33,12 @@ interface Report {
   readAt: number
 }
 
-async function readUsage(sessionId: string, since: number): Promise<Report> {
+async function readUsage(
+  sessionId: string,
+  since: number,
+  signal: AbortSignal,
+  progress: (report: Report) => void,
+): Promise<Report> {
   const { byId } = useSessionsStore.getState()
   const current = byId[sessionId]
   if (!current) throw new Error('Session unavailable')
@@ -61,40 +67,39 @@ async function readUsage(sessionId: string, since: number): Promise<Report> {
   }
   const received = new Map<string, UsageSegment[]>()
   let recorded = false
-  await Promise.all(
-    [...batches].map(async ([host, sessionIds]) => {
-      try {
-        const response = await hostAt(host, 'sessions.usages', {
-          sessionIds,
-          since,
-          ...(splitAt !== undefined ? { splitAt } : {}),
-        })
-        // Older hosts answer with lifetime figures. Never present these as the selected interval.
-        if (response.since !== since) return
-        for (const item of response.sessions) {
-          if (!Array.isArray(item.segments) || !sessionIds.includes(item.sessionId)) continue
-          received.set(item.sessionId, item.segments)
-          if (item.source === 'kettu' && item.segments.length) recorded = true
-        }
-      } catch {
-        /* Other computers can still have useful records. */
-      }
-    }),
-  )
-  if (!received.size) throw new Error('Usage interval unavailable')
-  const lines = members.map((m) => ({
-    title: sessionTitle(m),
-    agent: agentName(m.agentId, hostOfSession(m)),
-    id: m.id,
-    rows: received.get(m.id) ?? [],
-  }))
-  return {
-    lines,
-    unavailable: members.length - received.size,
-    recorded,
-    readAt: Date.now(),
-    ...(splitAt !== undefined ? { splitAt } : {}),
+  function snapshot(): Report {
+    const lines = members.map((m) => ({
+      title: sessionTitle(m),
+      agent: agentName(m.agentId, hostOfSession(m)),
+      id: m.id,
+      rows: received.get(m.id) ?? [],
+    }))
+    return {
+      lines,
+      unavailable: members.length - received.size,
+      recorded,
+      readAt: Date.now(),
+      ...(splitAt !== undefined ? { splitAt } : {}),
+    }
   }
+  await readUsageHosts([...batches], signal, async ([host, sessionIds]) => {
+    const response = await hostAt(host, 'sessions.usages', {
+      sessionIds,
+      since,
+      ...(splitAt !== undefined ? { splitAt } : {}),
+    }).catch(() => null)
+    // Older hosts answer with lifetime figures. Never present these as the selected interval.
+    if (signal.aborted || response?.since !== since) return
+    const requested = new Set(sessionIds)
+    for (const item of response.sessions) {
+      if (!Array.isArray(item.segments) || !requested.has(item.sessionId)) continue
+      received.set(item.sessionId, item.segments)
+      if (item.source === 'kettu' && item.segments.length) recorded = true
+    }
+    if (received.size && received.size < members.length) progress(snapshot())
+  })
+  if (!received.size) throw new Error('Usage interval unavailable')
+  return snapshot()
 }
 
 function Stats({
@@ -275,20 +280,21 @@ export default function MessageUsageDialog({
   const [state, setState] = useState<'loading' | 'failed' | 'ready'>('loading')
   const [attempt, retry] = useState(0)
   useEffect(() => {
-    let active = true
-    void readUsage(sessionId, since).then(
+    const controller = new AbortController()
+    const { signal } = controller
+    void readUsage(sessionId, since, signal, setReport).then(
       (next) => {
-        if (active) {
+        if (!signal.aborted) {
           setReport(next)
           setState('ready')
         }
       },
       () => {
-        if (active) setState('failed')
+        if (!signal.aborted) setState('failed')
       },
     )
     return () => {
-      active = false
+      controller.abort()
     }
   }, [attempt, sessionId, since])
   return (
@@ -309,7 +315,8 @@ export default function MessageUsageDialog({
             {t('usageSince.unavailable')}
           </p>
         )}
-        {!!report?.unavailable && (
+        {state === 'loading' && report && <Spinner className="mx-auto size-4" />}
+        {state !== 'loading' && !!report?.unavailable && (
           <p role="status" className="text-muted-foreground">
             {t('usageSince.missing', { count: report.unavailable })}
           </p>

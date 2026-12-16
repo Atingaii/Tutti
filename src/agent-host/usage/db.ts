@@ -576,6 +576,14 @@ export interface UsageReclaimResult {
   after: number
 }
 
+function usageIdentity(
+  row: Pick<UsageRow, 'source' | 'agentId' | 'sessionId' | 'key'>,
+): string | null {
+  if (row.source === 'log')
+    return row.sessionId ? JSON.stringify([row.agentId, row.sessionId]) : null
+  return /^ob:([^:]+):/.exec(row.key)?.[1] ?? null
+}
+
 /** Which source counts for each agent; an agent left out counts nothing. */
 export type SourceMap = Partial<Record<AgentId, UsageSource>>
 
@@ -598,6 +606,7 @@ export type DbSummary = Omit<UsageSummary, 'sources' | 'first' | 'agents' | 'pro
 
 /** Optional drill-down filters applied by `UsageDb.summary`. */
 export interface DbSummaryFilter {
+  sessionsOnly?: boolean
   botId?: string
   byBot?: boolean
   /** Resolved by the host from its own session records, never from IPC. */
@@ -700,7 +709,7 @@ const BOT_USAGE = `
   WITH matched AS (
     SELECT u.*,o.bot_id,o.name,o.role, CAST(u.at / ${QUARTER_MS} AS INTEGER) AS quarter,
            u.source = 'log' AND u.input+u.cache_read+u.cache_write > ${LONG_INPUT} AS is_long
-    FROM usage u CROSS JOIN temp.bot_owners o USING(agent_id, session_id, source)
+    FROM temp.bot_owners o CROSS JOIN usage u USING(agent_id, session_id, source)
     WHERE u.at>=? AND u.at<? AND (? IS NULL OR u.model=?)
       AND (? IS NULL OR COALESCE(u.project,'') IN (SELECT value FROM json_each(?)))
   ), ${PRICED_ROWS}`
@@ -714,10 +723,13 @@ const FILTER_WHERE = `
 
 function prepareAll(db: DatabaseSync) {
   const sql = (text: string): StatementSync => db.prepare(text)
-  // One indexed lookup per member in the worker, independent of other sessions' histories.
-  db.exec(
-    "CREATE INDEX IF NOT EXISTS usage_log_session ON usage(agent_id,session_id) WHERE source='log'",
-  )
+  // The owners table is small. Look up only its sessions and the selected time range.
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS usage_agent_time ON usage(source, agent_id, at);
+    CREATE INDEX IF NOT EXISTS usage_session_time ON usage(source, agent_id, session_id, at);
+    DROP INDEX IF EXISTS usage_by_agent;
+    DROP INDEX IF EXISTS usage_log_session;
+  `)
   const sessionSum = (where: string) =>
     sql(`
     WITH matched AS (
@@ -736,8 +748,7 @@ function prepareAll(db: DatabaseSync) {
     SELECT b.model,b.at >= ? AS dispatched, ${REQUEST_SUMS},
       MAX(b.reported=0 AND p.model IS NOT NULL) AS estimated
     ${REQUEST_FROM} GROUP BY dispatched,b.model ORDER BY dispatched,b.model`)
-  // Pin the small side of the join to an indexed temporary table. Otherwise SQLite
-  // can rescan an agent's entire history once per delegated session.
+  // The primary key gives a session only one owner for this request.
   db.exec(`CREATE TEMP TABLE bot_owners (
     agent_id TEXT, session_id TEXT, source TEXT, bot_id TEXT, name TEXT, role TEXT,
     PRIMARY KEY(agent_id,session_id,source)
@@ -1025,9 +1036,21 @@ export class UsageDb {
   private db: DatabaseSync | null = null
   private sql: Statements | null = null
   private writesSinceReclaim = 0
+  // Cache priced totals, never interval slices. An imported row and a native turn
+  // use independent keys so selecting a different source cannot reuse a stale total.
+  private readonly totalsCache = new Map<string, Row | null>()
+  private cachedSum(key: string, read: () => Row | undefined): Row | null {
+    let result = this.totalsCache.get(key)
+    if (result === undefined) result = read() ?? null
+    else this.totalsCache.delete(key)
+    this.totalsCache.set(key, result)
+    if (this.totalsCache.size > 512) this.totalsCache.delete(this.totalsCache.keys().next().value!)
+    return result
+  }
   status: UsageDbStatus = 'ok'
 
   setPrices(list: PriceList): void {
+    this.totalsCache.clear()
     this.sql?.setPrices(list)
   }
 
@@ -1055,6 +1078,7 @@ export class UsageDb {
   }
 
   private connect(): void {
+    this.totalsCache.clear()
     const db = new DatabaseSync(this.file)
     try {
       const version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
@@ -1144,7 +1168,16 @@ export class UsageDb {
     transaction(db, run)
   }
 
-  private bucket(sql: Statements, row: UsageRow, sign: 1 | -1): void {
+  private bucket(
+    sql: Statements,
+    row: UsageRow,
+    sign: 1 | -1,
+    notify?: (identity: string | null) => void,
+  ): void {
+    const id = usageIdentity(row)
+    if (id) this.totalsCache.delete(id)
+    else this.totalsCache.clear()
+    notify?.(id)
     const quarter = quarterOf(row.at)
     // A key column cannot be null; '' stands for no project.
     const project = row.project ?? ''
@@ -1191,7 +1224,11 @@ export class UsageDb {
    * Stores rows, adding each new one to its bucket and moving a grown one by the difference,
    * and the cursor they were read up to, in one transaction. Returns how many rows changed.
    */
-  write(rows: readonly UsageRow[], cursor: FileCursor | null = null): number {
+  write(
+    rows: readonly UsageRow[],
+    cursor: FileCursor | null = null,
+    notify?: (identity: string | null) => void,
+  ): number {
     return this.guard((sql, db) => {
       let changed = 0
       // The price cache outlives a failed batch, so populate it outside the transaction.
@@ -1218,7 +1255,7 @@ export class UsageDb {
               row.turn,
               cost,
             )
-            this.bucket(sql, { ...row, cost }, 1)
+            this.bucket(sql, { ...row, cost }, 1, notify)
             changed++
             continue
           }
@@ -1244,8 +1281,8 @@ export class UsageDb {
             cost,
             row.key,
           )
-          this.bucket(sql, previous, -1)
-          this.bucket(sql, { ...nextRow, source: previous.source, agentId: nextAgentId }, 1)
+          this.bucket(sql, previous, -1, notify)
+          this.bucket(sql, { ...nextRow, source: previous.source, agentId: nextAgentId }, 1, notify)
           changed++
         }
         if (cursor) {
@@ -1365,6 +1402,16 @@ export class UsageDb {
               cacheRead: num(row.cache_read),
               cacheWrite: num(row.cache_write),
             })),
+          }
+        }
+        if (sessions && !dayStarts.length && !clock && filter?.sessionsOnly) {
+          return {
+            sessions,
+            days: [],
+            clock: [],
+            models: [],
+            projects: [],
+            pricesAsOf: sql.pricesAsOf(),
           }
         }
         const queryDays = (a: number, b: number) =>
@@ -1538,9 +1585,13 @@ export class UsageDb {
         }
         const log =
           acpSessionId && sources[agentId] === 'log'
-            ? sql.sessionLogTotal.get(agentId, acpSessionId)
+            ? this.cachedSum(JSON.stringify([agentId, acpSessionId]), () =>
+                sql.sessionLogTotal.get(agentId, acpSessionId),
+              )
             : undefined
-        const row = log ?? sql.sessionRecordedTotal.get('ob:' + id + ':', 'ob:' + id + ';')
+        const row =
+          log ??
+          this.cachedSum(id, () => sql.sessionRecordedTotal.get('ob:' + id + ':', 'ob:' + id + ';'))
         if (!row) continue
         const value = parts(row)
         const { input, output, reasoning, cacheRead, cacheWrite } = value
@@ -1636,6 +1687,7 @@ export class UsageDb {
 
   /** Forgets an agent's imported rows and cursors, so the next scan reads its logs afresh. */
   removeLogs(agentId: AgentId, includeAdded = !agentId.includes('~')): void {
+    this.totalsCache.clear()
     this.guard((sql, db) => {
       let deleted = 0
       this.transaction(db, () => {
@@ -1656,6 +1708,7 @@ export class UsageDb {
 
   /** Deletes Tutti's own record; the imported logs stay. */
   clearRecord(): void {
+    this.totalsCache.clear()
     this.guard((sql, db) => {
       let deleted = 0
       this.transaction(db, () => {

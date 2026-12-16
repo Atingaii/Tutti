@@ -421,7 +421,7 @@ export function onHostEvent(event: HostEvent, hostId: string | null = null): voi
   if (event.type === 'plugins.changed') refreshHostPlugins(hostId)
   // The rest is each host's own: another host's goes to its Settings, if they have shown it.
   if (event.type === 'usage.changed') {
-    familyUsageChanged(hostId)
+    familyUsageChanged(hostId, event.sessionIds)
     if (hostId !== null) usageChanged(hostId)
   }
   // Only this window's own host is asked to star, as the prompts show its record.

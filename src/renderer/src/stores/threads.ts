@@ -131,6 +131,34 @@ const pendingOverflow = new Set<string>()
 const snapshotsInFlight = new Map<string, Promise<void>>()
 const pagesInFlight = new Map<string, Promise<boolean>>()
 const entriesInFlight = new Map<string, Promise<void>>()
+// Monotonic per-session generation invalidated on eviction/forget so stale snapshots or pages
+// from an earlier lifecycle never resurrect an unwatched replica or overwrite a newer one.
+let nextReplicaGen = 0
+const replicaGens = new Map<string, number>()
+
+function ensureReplicaGen(sessionId: string): number {
+  const existing = replicaGens.get(sessionId)
+  if (existing !== undefined) return existing
+  const gen = ++nextReplicaGen
+  replicaGens.set(sessionId, gen)
+  return gen
+}
+
+function isCurrentReplicaGen(sessionId: string, gen: number): boolean {
+  return replicaGens.get(sessionId) === gen
+}
+
+function invalidateReplica(sessionId: string): void {
+  replicaGens.delete(sessionId)
+  snapshotsInFlight.delete(sessionId)
+  pagesInFlight.delete(sessionId)
+  if (entriesInFlight.size > 0) {
+    const prefix = `${sessionId}\0`
+    for (const key of entriesInFlight.keys()) {
+      if (key.startsWith(prefix)) entriesInFlight.delete(key)
+    }
+  }
+}
 // Entries added live, with when they arrived; they animate in once, on their first render.
 const fresh = new Map<string, Map<string, number>>()
 const FRESH_FOR_MS = 1000
@@ -291,6 +319,7 @@ function fetchSnapshot(
 ): Promise<void> {
   const existing = snapshotsInFlight.get(sessionId)
   if (existing) return existing
+  const gen = ensureReplicaGen(sessionId)
   const current = useThreadsStore.getState().replicas[sessionId]
   // Reconnect from a bounded tail, preserving an older prefix only across verified overlap.
   const request =
@@ -300,12 +329,14 @@ function fetchSnapshot(
   let resyncNeeded = false
   const run = request
     .then((snapshot) => {
+      if (!isCurrentReplicaGen(sessionId, gen)) return
       if (snapshotsInFlight.get(sessionId) !== run) return
       if (useThreadsStore.getState().replicas[sessionId])
         resyncNeeded = receiveSnapshot(sessionId, snapshot)
     })
     .catch((error: unknown) => {
       if (snapshotsInFlight.get(sessionId) !== run) return
+      if (!isCurrentReplicaGen(sessionId, gen)) return
       const latest = useThreadsStore.getState().replicas[sessionId]
       if (!latest) return
       setReplica(sessionId, {
@@ -565,7 +596,11 @@ function flush(mode: ThreadFlushMode = 'all'): void {
   if (next) useThreadsStore.setState({ replicas: next })
   scheduleWritingStallCheck(now)
   for (const sessionId of resynced) {
-    const hasState = () => Boolean(useThreadsStore.getState().replicas[sessionId]?.state)
+    const gen = replicaGens.get(sessionId)
+    if (gen === undefined) continue
+    const hasState = () =>
+      isCurrentReplicaGen(sessionId, gen) &&
+      Boolean(useThreadsStore.getState().replicas[sessionId]?.state)
     const inFlight = snapshotsInFlight.get(sessionId)
     if (inFlight) {
       // That snapshot may predate the dropped patches.
@@ -576,7 +611,9 @@ function flush(mode: ThreadFlushMode = 'all'): void {
       refetch.add(sessionId)
     }
   }
-  for (const sessionId of refetch) void fetchSnapshot(sessionId, 'sessions.snapshot')
+  for (const sessionId of refetch) {
+    if (replicaGens.has(sessionId)) void fetchSnapshot(sessionId, 'sessions.snapshot')
+  }
 }
 
 registerThreadFrameFlush(flush)
@@ -927,6 +964,7 @@ function requestPage(
   before: number,
   from?: number,
 ): Promise<boolean> {
+  const gen = ensureReplicaGen(sessionId)
   setReplica(sessionId, { ...replica, loadingOlder: true })
   const run = historySlice(
     sessionId,
@@ -937,10 +975,12 @@ function requestPage(
   )
     .then(({ page }) => page)
     .then((page) => {
+      if (!isCurrentReplicaGen(sessionId, gen)) return false
       receivePage(sessionId, before, page)
       return true
     })
     .catch((error: unknown) => {
+      if (!isCurrentReplicaGen(sessionId, gen)) return false
       const message = errorMessage(error)
       console.warn(`Could not load older entries of ${sessionId}: ${message}`)
       const current = useThreadsStore.getState().replicas[sessionId]
@@ -955,7 +995,9 @@ function requestPage(
       }
       return false
     })
-    .finally(() => pagesInFlight.delete(sessionId))
+    .finally(() => {
+      if (pagesInFlight.get(sessionId) === run) pagesInFlight.delete(sessionId)
+    })
   pagesInFlight.set(sessionId, run)
   return run
 }
@@ -1018,8 +1060,10 @@ export function loadFullEntry(sessionId: string, entryId: string): Promise<void>
   const key = `${sessionId}\0${entryId}`
   const existing = entriesInFlight.get(key)
   if (existing) return existing
+  const gen = ensureReplicaGen(sessionId)
   const run = host('sessions.entry', { sessionId, entryId })
     .then((full) => {
+      if (!isCurrentReplicaGen(sessionId, gen)) return
       const replica = useThreadsStore.getState().replicas[sessionId]
       const latest = replica?.state?.byId[entryId]
       if (!replica?.state || !latest || latest.kind !== 'tool' || full.kind !== 'tool') return
@@ -1038,7 +1082,9 @@ export function loadFullEntry(sessionId: string, entryId: string): Promise<void>
         },
       })
     })
-    .finally(() => entriesInFlight.delete(key))
+    .finally(() => {
+      if (entriesInFlight.get(key) === run) entriesInFlight.delete(key)
+    })
   entriesInFlight.set(key, run)
   return run
 }
@@ -1101,6 +1147,7 @@ function dropUnwatched(): void {
     if (!dropped.has(sessionId)) continue
     watched.splice(i, 1)
     watchedOnHost.delete(sessionId)
+    invalidateReplica(sessionId)
     void host('sessions.unwatch', { sessionId }).catch(() => {})
     clearSessionBuffers(sessionId)
   }
@@ -1130,12 +1177,13 @@ function ensureWatchedOnHost(sessionId: string): Promise<void> {
 /** Shows a session: watches it, loads its replica if needed, and keeps a few recent ones live. */
 export function focusSession(sessionId: string): Promise<void> {
   const at = watched.indexOf(sessionId)
+  const wasWatched = at >= 0
   if (at >= 0) watched.splice(at, 1)
   watched.push(sessionId)
   dropUnwatched()
 
   const replica = useThreadsStore.getState().replicas[sessionId]
-  if (replica?.status === 'ready') {
+  if (wasWatched && replica?.status === 'ready') {
     if (queuedLast.has(sessionId) || resync.has(sessionId)) {
       urgentSessions.add(sessionId)
       scheduleFrameFlush()
@@ -1143,10 +1191,12 @@ export function focusSession(sessionId: string): Promise<void> {
     void ensureWatchedOnHost(sessionId)
     return Promise.resolve()
   }
+  ensureReplicaGen(sessionId)
   if (!replica) setReplica(sessionId, { ...EMPTY, status: 'loading' })
   // Asked together: the host takes them in order, so it watches before it reads the snapshot.
   const watching = ensureWatchedOnHost(sessionId)
-  return Promise.all([watching, fetchSnapshot(sessionId, 'sessions.open')]).then(() => {})
+  const method = replica?.state ? 'sessions.snapshot' : 'sessions.open'
+  return Promise.all([watching, fetchSnapshot(sessionId, method)]).then(() => {})
 }
 
 /**
@@ -1156,11 +1206,15 @@ export function focusSession(sessionId: string): Promise<void> {
 export function rewatchAll(only?: (sessionId: string) => boolean): void {
   invalidateOutlines(only)
   invalidateSessionBranches(only)
-  for (const sessionId of watched) {
+  for (const sessionId of [...watched]) {
     if (only && !only(sessionId)) continue
     watchedOnHost.delete(sessionId)
+    const gen = ensureReplicaGen(sessionId)
     forgetOutline(sessionId)
-    void ensureWatchedOnHost(sessionId).then(() => fetchSnapshot(sessionId, 'sessions.snapshot'))
+    void ensureWatchedOnHost(sessionId).then(() => {
+      if (!isCurrentReplicaGen(sessionId, gen) || !watched.includes(sessionId)) return
+      return fetchSnapshot(sessionId, 'sessions.snapshot')
+    })
   }
 }
 
@@ -1168,6 +1222,7 @@ export function forgetSession(sessionId: string): void {
   const at = watched.indexOf(sessionId)
   if (at >= 0) watched.splice(at, 1)
   watchedOnHost.delete(sessionId)
+  invalidateReplica(sessionId)
   clearSessionBuffers(sessionId)
   suggestionHolds.delete(sessionId)
   forgetOutline(sessionId)

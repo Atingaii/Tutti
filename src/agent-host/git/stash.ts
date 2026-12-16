@@ -1,11 +1,13 @@
 // Git stash list parsing and safe stash write operations (push, apply, pop, drop).
 
 import {
+  isValidStashOid,
   isValidStashRef,
   MAX_STASH_ENTRIES,
   MAX_STASH_MESSAGE_LENGTH,
   type StashEntry,
 } from '@shared/git'
+import { HostError } from '../errors'
 import { t } from '../i18n'
 import { commandFailureText, failureText, GIT_TIMEOUT_MS, type Exec } from './exec'
 import { logOf } from './operations'
@@ -20,6 +22,12 @@ const WIP_ON_BRANCH_RE = /^WIP on ([^:]+):\s*(.*)$/s
 export function checkStashRef(ref: string): string {
   if (!isValidStashRef(ref)) throw new Error(t('git.unusableStashRef', { ref }))
   return ref
+}
+
+/** Validates a full stash commit OID (SHA-1 or SHA-256) and normalizes it to lowercase. */
+export function checkStashOid(oid: string): string {
+  if (!isValidStashOid(oid)) throw new Error(t('git.unusableStashRef', { ref: oid }))
+  return oid.toLowerCase()
 }
 
 /** Validates and normalizes an optional stash message; blank input falls back to git's default. */
@@ -126,49 +134,80 @@ export async function stashPush(
   return log
 }
 
-// Older clients send only the ref. New selections include the object seen in the list.
-async function verifySelection(
+/**
+ * Resolves the current `stash@{k}` ref matching `expectedOid` so shifted stash indices still target
+ * the originally selected stash entry, or fails with `conflict` when that OID is gone.
+ */
+async function resolveStashTarget(
   exec: Exec,
   cwd: string,
   ref: string,
   expectedOid?: string,
 ): Promise<string> {
-  checkStashRef(ref)
-  if (expectedOid === undefined) return ref
-  const entry = (await readStashes(exec, cwd)).find((item) => item.ref === ref)
-  if (!entry || entry.oid !== expectedOid) throw new Error(t('git.stashChanged'))
-  return entry.oid
+  const checkedRef = checkStashRef(ref)
+  if (expectedOid === undefined) return checkedRef
+  const normalizedOid = checkStashOid(expectedOid)
+
+  const result = await exec('git', ['stash', 'list', '-z', '--format=%gd%x1f%H'], {
+    cwd,
+    timeoutMs: GIT_TIMEOUT_MS,
+  })
+  if (result.failure !== null || result.code !== 0) {
+    throw new Error(commandFailureText('git stash list', result))
+  }
+
+  let matchedRef: string | null = null
+  for (const record of result.stdout.split('\0')) {
+    if (record === '') continue
+    const sep = record.indexOf('\x1f')
+    if (sep <= 0) continue
+    const entryRef = record.slice(0, sep)
+    const entryOid = record
+      .slice(sep + 1)
+      .trim()
+      .toLowerCase()
+    if (!isValidStashRef(entryRef) || entryOid !== normalizedOid) continue
+    if (entryRef === checkedRef) return checkedRef
+    matchedRef ??= entryRef
+  }
+  if (matchedRef !== null) return matchedRef
+  throw new HostError(
+    'conflict',
+    `Stash entry ${checkedRef} (${normalizedOid.slice(0, 7)}) no longer exists; refresh the stash list and try again`,
+  )
 }
 
+/** Applies a stash entry onto the working tree while keeping it on the stack. */
 export async function stashApply(
   exec: Exec,
   cwd: string,
   ref: string,
-  expectedOid?: string,
+  oid?: string,
 ): Promise<string> {
-  const object = await verifySelection(exec, cwd, ref, expectedOid)
-  return runStashWrite(exec, cwd, ['stash', 'apply', '--', object])
+  const target = await resolveStashTarget(exec, cwd, ref, oid)
+  return runStashWrite(exec, cwd, ['stash', 'apply', '--', oid ? checkStashOid(oid) : target])
 }
 
+/** Applies a stash entry and removes it from the stack when it applies cleanly. */
 export async function stashPop(
   exec: Exec,
   cwd: string,
   ref: string,
-  expectedOid?: string,
+  oid?: string,
 ): Promise<string> {
-  if (!expectedOid) return runStashWrite(exec, cwd, ['stash', 'pop', '--', checkStashRef(ref)])
-  // Apply the immutable object. Recheck the moving index after the potentially slow apply.
-  const applied = await stashApply(exec, cwd, ref, expectedOid)
-  const dropped = await stashDrop(exec, cwd, ref, expectedOid)
+  if (!oid) return runStashWrite(exec, cwd, ['stash', 'pop', '--', checkStashRef(ref)])
+  const applied = await stashApply(exec, cwd, ref, oid)
+  const dropped = await stashDrop(exec, cwd, ref, oid)
   return [applied, dropped].filter(Boolean).join('\n')
 }
 
+/** Permanently drops a stash entry from the stack. */
 export async function stashDrop(
   exec: Exec,
   cwd: string,
   ref: string,
-  expectedOid?: string,
+  oid?: string,
 ): Promise<string> {
-  await verifySelection(exec, cwd, ref, expectedOid)
-  return runStashWrite(exec, cwd, ['stash', 'drop', '--', ref])
+  const target = await resolveStashTarget(exec, cwd, ref, oid)
+  return runStashWrite(exec, cwd, ['stash', 'drop', '--', target])
 }

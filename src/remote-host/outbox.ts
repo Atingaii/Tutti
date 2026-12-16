@@ -725,7 +725,6 @@ const WHOLE_STATES: ReadonlySet<string> = new Set([
   'environment.changed',
   'git.tools',
   'star.changed',
-  'usage.changed',
   'usage.status',
   'idleRelease.changed',
   'providers.changed',
@@ -766,6 +765,11 @@ function stateKey(value: unknown): string | null {
     >
   const kind = fields.type
   switch (kind) {
+    case 'usage.changed':
+      // Different session groups can change behind the same blocked connection.
+      return Array.isArray(fields.sessionIds)
+        ? `usage.changed:${JSON.stringify(fields.sessionIds)}`
+        : kind
     case 'session.summary':
       return idKey('session', of('summary').id)
     case 'session.removed':

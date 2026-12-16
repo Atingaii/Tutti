@@ -55,7 +55,7 @@ export interface UsageStoreOptions {
   file: string
   createWorker: UsageWorkerFactory
   log: LogFn
-  onChanged(): void
+  onChanged(identities?: string[]): void
   onProgress(progress: ScanProgress | null): void
   /** How the database opened after the worker restarted, or `unavailable` once it stays stopped. */
   onStatus(status: UsageDbStatus): void
@@ -120,7 +120,7 @@ export class UsageStore {
           break
         case 'changed':
           notifyStorageWrite(options.file, true)
-          options.onChanged()
+          options.onChanged(reply.identities)
           break
         case 'result':
           this.settle(reply.id)?.resolve(reply.value)

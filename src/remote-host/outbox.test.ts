@@ -472,6 +472,34 @@ describe('Outbox 按字节流控与高优插队调度', () => {
     ])
   })
 
+  it('only supersedes queued usage invalidations with the same scope', async () => {
+    const conn = fakeConnection()
+    const outbox = new Outbox({
+      acks: true,
+      limits: { inFlight: 1 },
+      dropped: () => {},
+      overflowed: () => {},
+    })
+    outbox.attach(conn.connection, 0)
+    await outbox.push({ kind: 'json', value: { type: 'response', id: 1, result: null } })
+    const usage = (sessionIds?: string[]) => ({
+      kind: 'json' as const,
+      value: { type: 'event', event: { type: 'usage.changed', sessionIds } },
+    })
+    await outbox.push(usage())
+    await outbox.push(usage(['a']))
+    await outbox.push(usage(['b']))
+    await outbox.push(usage(['a']))
+    outbox.ack(1)
+    outbox.ack(2)
+    outbox.ack(3)
+    expect(conn.sent.slice(1).map((item) => item.message)).toEqual([
+      usage(),
+      usage(['b']),
+      usage(['a']),
+    ])
+  })
+
   it('coalesces queued providers.changed and per-agent agentProviders.changed events', async () => {
     const conn = fakeConnection(0)
     const dropped: number[] = []

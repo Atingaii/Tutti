@@ -76,13 +76,7 @@ import { ComputerUpdateControl } from './computer-update'
 import { ReleasedDevices } from './released-devices'
 import { WorkspaceWarning } from './warning'
 import { WorkspaceWelcome } from './welcome'
-import {
-  computerPage,
-  expiredSession,
-  watchWorkspace,
-  workspaceHome,
-  type WorkspaceSession,
-} from './session'
+import { computerPage, expiredSession, workspaceHome, type WorkspaceSession } from './session'
 
 const AccountLoad = lazy(async () => ({
   default: (await import('@renderer/features/settings/workspace-load')).AccountLoad,
@@ -210,9 +204,24 @@ export function WorkspaceWorkbench({
     [session],
   )
 
+  // Preserve the roster when a poll only changes preferences. Machine keys,
+  // revisions and account changes must still reach the launcher and settings.
+  const acceptSnapshot = (next: WorkspaceSnapshot) =>
+    setSnapshot((current) => {
+      if (current === next || JSON.stringify(current) === JSON.stringify(next)) return current
+      if (JSON.stringify(current.machines) === JSON.stringify(next.machines))
+        return { ...next, machines: current.machines }
+      return next
+    })
   const updatePresence = useEffectEvent((next: WorkspaceSnapshot, online: ReadonlySet<string>) => {
-    setSnapshot(next)
-    setPresence({ kind: 'known', online })
+    acceptSnapshot(next)
+    setPresence((previous) =>
+      previous.kind === 'known' &&
+      previous.online.size === online.size &&
+      [...online].every((id) => previous.online.has(id))
+        ? previous
+        : { kind: 'known', online },
+    )
     if (dialog?.kind !== 'enroll') return
     const added = next.machines.find(({ id }) => online.has(id) && !dialog.existing.has(id))
     if (!added) return
@@ -264,7 +273,7 @@ export function WorkspaceWorkbench({
   useEffect(() => {
     let mounted = true
     let first = !active && !desktop
-    const stop = watchWorkspace(
+    const stop = session.watch(
       async () => {
         const revision = listRevision.current
         const current = () => mounted && listRevision.current === revision
@@ -295,7 +304,7 @@ export function WorkspaceWorkbench({
           if (!mounted) return
           if (expiredSession(error)) session.returnToLogin()
           else if (current()) {
-            setSnapshot(next)
+            acceptSnapshot(next)
             setPresence({ kind: 'unknown' })
           }
         }

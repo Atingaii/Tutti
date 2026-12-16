@@ -145,6 +145,45 @@ interface VirtualAnchor {
   getBoundingClientRect: () => DOMRect
 }
 
+// Keep the same scroll geometry when following a dash jumps hundreds of rows.
+function OutlineWindow({
+  rows,
+  initialScroll,
+  height,
+  children,
+}: {
+  rows: OutlineRow[]
+  initialScroll: number
+  height: number
+  children: (row: OutlineRow, index: number) => ReactNode
+}) {
+  const list = useRef<HTMLDivElement>(null)
+  const [scroll, setScroll] = useState(initialScroll)
+  const overscan = 8
+  const count = Math.ceil(height / LIST_ROW) + 2 * overscan
+  const first = Math.max(0, Math.min(rows.length - count, Math.floor(scroll / LIST_ROW) - overscan))
+  const end = Math.min(rows.length, first + count)
+  useLayoutEffect(() => {
+    const view = list.current?.parentElement
+    if (!view) return
+    const read = () => setScroll(view.scrollTop)
+    view.addEventListener('scroll', read, { passive: true })
+    return () => view.removeEventListener('scroll', read)
+  }, [])
+  return (
+    <div
+      ref={list}
+      style={{
+        paddingTop: first * LIST_ROW,
+        paddingBottom: (rows.length - end) * LIST_ROW,
+        overflowAnchor: 'none',
+      }}
+    >
+      {rows.slice(first, end).map((row, i) => children(row, i + first))}
+    </div>
+  )
+}
+
 function pointAnchor(x: number, y: number): VirtualAnchor {
   const rect = {
     x,
@@ -964,18 +1003,20 @@ export const MessageOutline = memo(function MessageOutline({
                 )}
               </div>
             )}
-            {onlySaved
-              ? marks.map((row) => (
-                  <button
-                    key={row.entryId}
-                    type="button"
-                    className="flex h-8 w-full items-center rounded-lg px-2 text-sm hover:bg-muted"
-                    onClick={() => jump(row)}
-                  >
-                    <span className="w-full truncate text-left">{row.label}</span>
-                  </button>
-                ))
-              : rows.map((row, i) => (
+            {onlySaved ? (
+              marks.map((row) => (
+                <button
+                  key={row.entryId}
+                  type="button"
+                  className="flex h-8 w-full items-center rounded-lg px-2 text-sm hover:bg-muted"
+                  onClick={() => jump(row)}
+                >
+                  <span className="w-full truncate text-left">{row.label}</span>
+                </button>
+              ))
+            ) : (
+              <OutlineWindow rows={rows} initialScroll={place?.scroll ?? 0} height={maxList}>
+                {(row, i) => (
                   <button
                     key={row.entryId}
                     type="button"
@@ -996,7 +1037,9 @@ export const MessageOutline = memo(function MessageOutline({
                     </span>
                     {rowEnd(row, i)}
                   </button>
-                ))}
+                )}
+              </OutlineWindow>
+            )}
           </HoverCardContent>
         </HoverCard>
       )}

@@ -28,6 +28,7 @@ interface Batch {
 }
 
 interface Snapshot {
+  ids: string[]
   host: string | null
   rows?: Record<string, MemberUsageState>
   status: string
@@ -37,8 +38,11 @@ interface Snapshot {
 }
 
 const useSnapshots = create<ReadonlyMap<string, Snapshot>>(() => new Map())
-const pending = new Map<string, { host: string | null; job: Promise<void>; dirty: boolean }>()
-const watchers = new Set<(host: string | null) => void>()
+const pending = new Map<
+  string,
+  { host: string | null; job: Promise<void>; dirty: boolean; ids: string[] }
+>()
+const watchers = new Set<(host: string | null, affected?: ReadonlySet<string>) => void>()
 
 if (isWorkspace) {
   useWorkspaceStore.subscribe((next, previous) => {
@@ -85,20 +89,27 @@ function save(key: string, snapshot: Snapshot): void {
   useSnapshots.setState(next, true)
 }
 
-export function familyUsageChanged(host: string | null): void {
+export function familyUsageChanged(host: string | null, sessionIds?: string[]): void {
   if (!isWorkspace) return
+  const affected = Array.isArray(sessionIds) ? new Set(sessionIds) : undefined
   for (const request of pending.values()) {
-    if (request.host === host) request.dirty = true
+    if (request.host === host && (!affected || request.ids.some((id) => affected.has(id))))
+      request.dirty = true
   }
   const current = useSnapshots.getState()
   let next: Map<string, Snapshot> | undefined
   for (const [key, entry] of current) {
-    if (entry.host !== host || entry.dirty) continue
+    if (
+      entry.host !== host ||
+      entry.dirty ||
+      (affected && !entry.ids.some((id) => affected.has(id)))
+    )
+      continue
     next ??= new Map(current)
     next.set(key, { ...entry, dirty: true })
   }
   if (next) useSnapshots.setState(next, true)
-  for (const notify of watchers) notify(host)
+  for (const notify of watchers) notify(host, affected)
 }
 
 function refresh(batch: Batch, force = false): Promise<void> {
@@ -124,12 +135,21 @@ function refresh(batch: Batch, force = false): Promise<void> {
       const returned = new Map(sessions.map(({ sessionId, usage }) => [sessionId, usage]))
       const rows: Record<string, MemberUsageState> = {}
       for (const id of ids) rows[id] = { loadState: 'ready', usage: returned.get(id) ?? null }
-      save(key, { host, rows, status, readAt: Date.now(), failed: false, dirty: request.dirty })
+      save(key, {
+        host,
+        ids,
+        rows,
+        status,
+        readAt: Date.now(),
+        failed: false,
+        dirty: request.dirty,
+      })
     })
     .catch(() => {
       if (pending.get(key)?.job !== job) return
       save(key, {
         host,
+        ids,
         rows: old?.rows,
         status,
         readAt: old?.readAt ?? 0,
@@ -140,7 +160,7 @@ function refresh(batch: Batch, force = false): Promise<void> {
     .finally(() => {
       if (pending.get(key)?.job === job) pending.delete(key)
     })
-  pending.set(key, { host, job, dirty: false })
+  pending.set(key, { host, job, dirty: false, ids })
   return job
 }
 
@@ -204,7 +224,8 @@ function watchBatch(batch: Batch, recentlyUpdated: boolean): () => void {
       )
     }
   }
-  const notify = (host: string | null) => {
+  const notify = (host: string | null, affected?: ReadonlySet<string>) => {
+    if (affected && !batch.ids.some((id) => affected.has(id))) return
     if (batch.host !== host || document.hidden || changed !== undefined) return
     changed = setTimeout(() => {
       changed = undefined

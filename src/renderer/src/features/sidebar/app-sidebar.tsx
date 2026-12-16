@@ -236,16 +236,18 @@ export function SidebarList() {
   const shownBotIds = useMemo(() => parseShownProjectBotIds(shownBotKey), [shownBotKey])
   // The list has one Tab stop, chosen from the store so a hidden shown row leaves it to a header.
   const stopKey = useSessionsStore((s) =>
-    tabStopKey(
-      sidebarTabStop(
-        { main, collapsedProjects, expandedParents, hosts, away, projectSort, shownBotIds },
-        s.byId,
-        projects,
-        tasks,
-        noProjects,
-        projectGroups,
-      ),
-    ),
+    sidebarView === 'activity'
+      ? tabStopKey(null)
+      : tabStopKey(
+          sidebarTabStop(
+            { main, collapsedProjects, expandedParents, hosts, away, projectSort, shownBotIds },
+            s.byId,
+            projects,
+            tasks,
+            noProjects,
+            projectGroups,
+          ),
+        ),
   )
   const stop = useMemo(() => tabStopOf(stopKey), [stopKey])
   // One dialog each serves every project; they mount the first time a project asks for them.
@@ -539,6 +541,9 @@ function ActivityHostProjectList({
   away: boolean
 }) {
   const allProjects = useProjectsStore((s) => s.projects)
+  const noProjectLastActivityAt = useProjectsStore(
+    (s) => s.noProjects[noProjectKey(hostId)]?.lastActivityAt,
+  )
   const tasks = useTasksStore((s) => s.summaries)
   const shownBotKey = useBotsStore((s) => shownProjectBotIdsKey(s.byId))
   const shownBotIds = useMemo(() => parseShownProjectBotIds(shownBotKey), [shownBotKey])
@@ -552,6 +557,7 @@ function ActivityHostProjectList({
           allProjects,
           groups,
           noProjectPinned,
+          noProjectLastActivityAt,
           away,
           byId: s.byId,
           tasks,
@@ -1123,7 +1129,6 @@ function FoldedHostStatus({
 }) {
   const { t } = useTranslation('sidebar')
   const allProjects = useProjectsStore((s) => s.projects)
-  const byId = useSessionsStore((s) => s.byId)
   const folders = useMemo(() => projects.flatMap(projectFolders), [projects])
   const tasks = useTasksStore(
     useShallow((s) => [
@@ -1131,17 +1136,16 @@ function FoldedHostStatus({
       ...pinnedTasks(s.summaries).filter((task) => hostOfPath(task.projectPath) === hostId),
     ]),
   )
+  const nodes = useSessionsStore(
+    useShallow(({ byId }) => [
+      ...pinnedTree(byId).filter((node) => hostOfSession(node.summary) === hostId),
+      ...sessionTree(byId, null, hostId),
+      ...projects.flatMap((project) => projectSessionTree(byId, project, allProjects)),
+    ]),
+  )
   const status = useMemo(
-    () =>
-      collapsedFolderStatus(
-        [
-          ...pinnedTree(byId).filter((node) => hostOfSession(node.summary) === hostId),
-          ...sessionTree(byId, null, hostId),
-          ...projects.flatMap((project) => projectSessionTree(byId, project, allProjects)),
-        ],
-        { collapsed: true, away, tasks },
-      ),
-    [byId, hostId, projects, allProjects, away, tasks],
+    () => collapsedFolderStatus(nodes, { collapsed: true, away, tasks }),
+    [nodes, away, tasks],
   )
   if (!status) return null
   return <CollapsedFolderIndicator folder={status} label={folderStatusText(t, status.counts)} />

@@ -510,6 +510,7 @@
     "zone": "Times in {{zone}}"
   },
   "bot": {
+    "partial": "Partial totals. Computers unavailable: {{count}}.",
     "main": "Main chat",
     "work": "Dispatched task",
     "title": "Usage for {{name}}",

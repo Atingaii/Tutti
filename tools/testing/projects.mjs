@@ -9,6 +9,7 @@
 export const INTEGRATION_TESTS = [
   'src/agent-host/integration/**/*.test.ts',
   'src/agent-host/sessions.test.ts',
+  'src/agent-host/git/nested-repo-rebind.test.ts',
   'src/agent-host/git/push-tags.test.ts',
   'src/agent-host/git/stash.test.ts',
   'src/agent-host/session-router/router.test.ts',
@@ -67,6 +68,7 @@ export const ISOLATED_UNIT_TESTS = [
   'src/main/browser/external.test.ts',
   'src/main/browser/upload.test.ts',
   'src/main/computer-use.test.ts',
+  'src/main/editors.test.ts',
   'src/main/host-sessions.test.ts',
   'src/main/ipc.test.ts',
   'src/main/open-file.test.ts',

@@ -51,6 +51,47 @@ export class WorkspaceSession {
     private readonly client: Hello['client'],
   ) {}
 
+  // One tick per signed-in workspace. Readers that are due on the same tick
+  // share poll(), but slow presence checks never hold up access revocation.
+  private readonly readers = new Set<(forced: boolean) => void>()
+  private stopWatching?: () => void
+
+  watch(refresh: () => Promise<void>, interval = REFRESH_MS): () => void {
+    let next = performance.now() + interval
+    let running = false
+    let queued = false
+    const check = (forced: boolean) => {
+      if (!navigator.onLine || !this.readers.has(check)) return
+      const now = performance.now()
+      if (!forced && now + 50 < next) return
+      if (running) {
+        queued ||= forced
+        return
+      }
+      next = forced || next + interval <= now ? now + interval : next + interval
+      running = true
+      void refresh().finally(() => {
+        running = false
+        if (queued) {
+          queued = false
+          check(true)
+        }
+      })
+    }
+    this.readers.add(check)
+    this.stopWatching ??= watchWorkspace((forced) => {
+      for (const read of this.readers) read(forced)
+    })
+    check(true)
+    return () => {
+      this.readers.delete(check)
+      if (this.readers.size === 0) {
+        this.stopWatching?.()
+        this.stopWatching = undefined
+      }
+    }
+  }
+
   private polling?: Promise<WorkspaceSnapshot>
   poll(): Promise<WorkspaceSnapshot> {
     return (this.polling ??= this.snapshot().finally(() => {
@@ -311,32 +352,15 @@ export class WorkspaceSession {
 export const expiredSession = (error: unknown): boolean =>
   error instanceof WorkspaceError && error.status === 401
 
-export function watchWorkspace(refresh: () => Promise<void>, interval = REFRESH_MS): () => void {
-  let running = false
-  let queued = false
-  let stopped = false
-  const check = (): void => {
-    if (stopped || !navigator.onLine) return
-    if (running) {
-      queued = true
-      return
-    }
-    running = true
-    void refresh().finally(() => {
-      running = false
-      if (queued) {
-        queued = false
-        check()
-      }
-    })
-  }
+function watchWorkspace(tick: (forced: boolean) => void): () => void {
+  const check = () => tick(true)
   let last = Date.now()
   const timer = window.setInterval(() => {
     if (!document.hidden || Date.now() - last >= 60_000) {
       last = Date.now()
-      if (!running) check()
+      tick(false)
     }
-  }, interval)
+  }, REFRESH_MS)
   const visible = () => {
     if (!document.hidden) check()
   }
@@ -346,9 +370,7 @@ export function watchWorkspace(refresh: () => Promise<void>, interval = REFRESH_
   window.addEventListener('online', check)
   document.addEventListener('visibilitychange', visible)
   window.addEventListener('pageshow', visible)
-  check()
   return () => {
-    stopped = true
     window.clearInterval(timer)
     channel?.close()
     window.removeEventListener('online', check)

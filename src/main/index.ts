@@ -2384,8 +2384,14 @@ async function start(): Promise<void> {
     requestRestart: (confirmed, resumeAfterUpdate = true, options) =>
       quit?.request('update', confirmed, resumeAfterUpdate, options) ?? false,
     clearUpdateResume: () => clearUpdateResume(userDataPath),
-    waitableSessions: async () => (await agentHost.busy(2000)).filter(restartWaitsFor).length,
-    busyTerminals: async () => (await terminalHost.busy(2000)).length,
+    waitableSessions: async () => {
+      const result = await agentHost.queryBusy(2000)
+      return result.ok ? result.items.filter(restartWaitsFor).length : null
+    },
+    busyTerminals: async () => {
+      const result = await terminalHost.queryBusy(2000)
+      return result.ok ? result.items.length : null
+    },
     requestMove: (options) => quit?.request('move', false, false, options),
     respondUpdateConfirmation: (requestId, action, by) =>
       quit?.respondUpdate(requestId, action, by) ?? false,
@@ -2467,6 +2473,7 @@ async function start(): Promise<void> {
         siteIcons.flush(),
       ])
     },
+    onBeforeHideWindows: () => windowState.captureAll(),
     onExitCommitted: () => {
       clearThemeStabilityTimer()
       themeSafeGuard.markCleanExit()
@@ -3125,6 +3132,7 @@ async function start(): Promise<void> {
   let resumedAt = -Infinity
   powerMonitor.on('suspend', () => {
     resumedAt = -Infinity
+    account.onSuspend()
     agentHost.power('suspend')
   })
   powerMonitor.on('on-battery', () => {
@@ -3139,7 +3147,7 @@ async function start(): Promise<void> {
     if (process.platform === 'win32') agentHost.battery(false)
   })
   // Wake notifications and the clock watchdog often report the same sleep.
-  const resumeConnections = (): void => {
+  const resumeConnections = (jumpMs?: number): void => {
     const now = performance.now()
     if (now - resumedAt < 1000) return
     resumedAt = now
@@ -3148,13 +3156,14 @@ async function start(): Promise<void> {
     agentHost.power('resume')
     avatars.resetRetryState()
     accountAvatars.resetRetryState()
+    account.onResume(jumpMs)
     account.retryAvatar()
     relayToken.resume()
     remoteHost.resume()
   }
   clockJump = watchClockJump((jumpMs) => {
     log.info(`Wall clock jumped forward by ${Math.round(jumpMs / 1000)}s; resuming connections`)
-    resumeConnections()
+    resumeConnections(jumpMs)
   })
   powerMonitor.on('resume', () => {
     clockJump?.reset()

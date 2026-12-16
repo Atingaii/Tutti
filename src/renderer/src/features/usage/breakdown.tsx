@@ -324,6 +324,17 @@ export function BreakdownCard({
           options={groupings.map((id) => ({ value: id, label: t(`breakdown.groups.${id}`) }))}
         />
       </header>
+      {grouping === 'bot' && !!bots?.missing && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 px-3 text-xs text-muted-foreground"
+        >
+          {t('bot.partial', { count: bots.missing })}
+          <Button variant="ghost" size="sm" onClick={retry}>
+            {t('detail.retry')}
+          </Button>
+        </div>
+      )}
       {grouping === 'bot' && !report ? (
         <div className="grid gap-3 p-4" aria-busy="true">
           <Skeleton className="size-20 rounded-full" />

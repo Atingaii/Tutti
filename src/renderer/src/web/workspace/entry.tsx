@@ -94,13 +94,11 @@ async function enter(): Promise<void> {
     const ready = import('./locale-resources').then(({ localeReady }) => localeReady)
     if (snapshot) {
       activatePreloads('workspace-preloads')
-      const params = new URLSearchParams(location.search)
-      if (snapshot.machines.length > 0 && !params.has('manage') && !params.has('notice')) {
-        activatePreloads('workspace-app-preloads')
-      }
       // Start the authenticated device and presence checks during the renderer download.
       const [prepared, { startWorkspace }] = await Promise.all([
-        import('./prepare').then(({ prepareWorkspace }) => prepareWorkspace(snapshot, ready)),
+        import('./prepare').then(({ prepareWorkspace }) =>
+          prepareWorkspace(snapshot, ready, () => activatePreloads('workspace-app-preloads')),
+        ),
         ready.then(() => import('./start')),
       ])
       clearTimeout(delayed)

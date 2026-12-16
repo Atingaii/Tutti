@@ -150,6 +150,7 @@ import {
   githubReferenceOf,
   isProjectNewSessionWorkspace,
   isRepositoryName,
+  isValidStashOid,
   isValidStashRef,
   isValidTagName,
   MAX_PUSH_TAGS,
@@ -797,6 +798,15 @@ function stashRef(o: Fields, key: string): string {
     throw invalidParams(`${key} must be a valid stash ref such as stash@{0}`)
   }
   return value
+}
+
+function optionalStashOid(o: Fields, key: string): string | undefined {
+  if (o[key] === undefined) return undefined
+  const value = string(o, key, 64)
+  if (!isValidStashOid(value)) {
+    throw invalidParams(`${key} must be a full commit id`)
+  }
+  return value.toLowerCase()
 }
 
 function optionalTagNames(o: Fields, key: string): string[] | undefined {
@@ -2633,13 +2643,10 @@ export function createValidators(platform: Platform): Validators {
   })
   const stashTarget = (params: unknown) => {
     const o = fields(params)
-    const expectedOid = o.expectedOid
-    if (
-      expectedOid !== undefined &&
-      (typeof expectedOid !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(expectedOid))
-    ) {
-      throw invalidParams('expectedOid must be a full Git object ID')
-    }
+    const previous = optionalStashOid(o, 'expectedOid')
+    const oid = optionalStashOid(o, 'oid')
+    if (previous && oid && previous !== oid) throw invalidParams('Conflicting stash IDs')
+    const expectedOid = previous ?? oid
     return {
       ...project(params),
       ref: stashRef(o, 'ref'),

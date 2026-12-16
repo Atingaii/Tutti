@@ -37,6 +37,7 @@ import {
   hostProjectGroups,
   isProjectArchived,
   isSessionInArchivedProject,
+  noProjectKey,
   noProjectPinned,
   noProjectSessionOrder,
   noProjectSessionSort,
@@ -2066,6 +2067,8 @@ export const useSessionsStore = create<SessionsStore>()((set, get) => {
     }
     if (evictSet.size === 0) return
     for (const id of evictSet) {
+      const summary = current[id]
+      if (summary) recordEvictedArchivedActivity(summary)
       cancelPendingSummary(id)
     }
     set((state) => {
@@ -3344,6 +3347,111 @@ function hasHostHeadings(view: SidebarView): boolean {
   return (view.hosts?.length ?? 0) > 1
 }
 
+/**
+ * Fallback archived activity timestamps per project path / host scratch key for older lazy-archive
+ * hosts that do not yet emit `Project.lastActivityAt` / `NoProject.lastActivityAt`.
+ */
+const evictedArchivedProjectActivity = new Map<string, number>()
+const evictedArchivedScratchActivity = new Map<string, number>()
+
+function recordEvictedArchivedActivity(summary: SessionSummary): void {
+  const activityAt = Math.max(summary.updatedAt || 0, summary.interrupted?.at ?? 0)
+  if (!(activityAt > 0)) return
+  if (summary.origin === 'routine' || summary.origin === 'task' || summary.origin === 'bot_main') {
+    return
+  }
+  if (summary.origin === 'bot_work' && summary.bot?.visibility === 'bot_private') return
+  if (summary.scratch) {
+    const key = noProjectKey(hostOfSession(summary))
+    const prev = evictedArchivedScratchActivity.get(key) ?? 0
+    if (activityAt > prev) evictedArchivedScratchActivity.set(key, activityAt)
+    return
+  }
+  for (const target of [summary.projectPath, summary.projectOwner]) {
+    if (!target) continue
+    const prev = evictedArchivedProjectActivity.get(target) ?? 0
+    if (activityAt > prev) evictedArchivedProjectActivity.set(target, activityAt)
+  }
+}
+
+/**
+ * Latest original activity timestamp (ms) across archived sessions still in `byId`, archived tasks
+ * in `tasks`, and (for legacy hosts without `Project.lastActivityAt`) evicted archived sessions.
+ * Never reads `archivedAt`, so archiving an old item cannot bump project recency.
+ */
+function projectArchivedActivityAt(
+  byId: Record<string, SessionSummary>,
+  project: Project,
+  allProjects: readonly Project[],
+  tasks: Record<string, TaskSummary>,
+  shownBotIds?: ReadonlySet<string>,
+): number {
+  let latest = project.lastActivityAt ?? 0
+  const folders = projectFolders(project)
+  if (project.lastActivityAt === undefined) {
+    for (const folder of folders) {
+      const evicted = evictedArchivedProjectActivity.get(folder) ?? 0
+      if (evicted > latest) latest = evicted
+    }
+  }
+  const candidates = projectGroupSummaries(byId, project, null, allProjects)
+  for (const summary of candidates) {
+    let root = summary
+    const visited = new Set<string>([root.id])
+    while (root.origin === 'subagent' && root.parentId && byId[root.parentId]) {
+      if (visited.has(root.parentId)) break
+      visited.add(root.parentId)
+      root = byId[root.parentId]!
+    }
+    if (
+      summary.archivedAt == null &&
+      root.archivedAt == null &&
+      !sessionArchived(byId, summary.id)
+    ) {
+      continue
+    }
+    if (!projectListedSession(root, shownBotIds) || root.scratch) continue
+    if (
+      !projectOwnsPath(project, root.projectPath) &&
+      !(
+        root.projectOwner === project.path &&
+        (findProjectForPath(allProjects, root.projectPath)?.path ?? project.path) === project.path
+      )
+    ) {
+      continue
+    }
+    const candidate = Math.max(summary.updatedAt || 0, summary.interrupted?.at ?? 0)
+    if (candidate > latest) latest = candidate
+  }
+  for (const task of Object.values(tasks)) {
+    if (task.archivedAt == null || !folders.includes(task.projectPath)) continue
+    const candidate = task.updatedAt || 0
+    if (candidate > latest) latest = candidate
+  }
+  return latest
+}
+
+function scratchArchivedActivityAt(
+  byId: Record<string, SessionSummary>,
+  hostId: string | null,
+  noProjectLastActivityAt?: number,
+): number {
+  let latest = noProjectLastActivityAt ?? 0
+  if (noProjectLastActivityAt === undefined) {
+    const evicted = evictedArchivedScratchActivity.get(noProjectKey(hostId)) ?? 0
+    if (evicted > latest) latest = evicted
+  }
+  const index = indexOf(byId)
+  const candidates = index.scratchByHost.get(hostId) ?? EMPTY_SUMMARIES
+  for (const summary of candidates) {
+    if (summary.archivedAt == null && !sessionArchived(byId, summary.id)) continue
+    if (!listedOrigin(summary) || !summary.scratch || hostOfSession(summary) !== hostId) continue
+    const candidate = Math.max(summary.updatedAt || 0, summary.interrupted?.at ?? 0)
+    if (candidate > latest) latest = candidate
+  }
+  return latest
+}
+
 /** The list's one Tab stop: a row by its id, as `visibleOrder` names it, or a group's header. */
 export type SidebarTabStop = { kind: 'session'; id: string } | { kind: 'group'; key: string }
 
@@ -3358,6 +3466,7 @@ export function hostOrderedSidebarEntries(params: {
   allProjects: readonly Project[]
   groups: readonly ProjectGroup[]
   noProjectPinned: boolean
+  noProjectLastActivityAt?: number
   away: boolean
   byId: Record<string, SessionSummary>
   tasks: Record<string, TaskSummary>
@@ -3370,6 +3479,7 @@ export function hostOrderedSidebarEntries(params: {
     allProjects,
     groups,
     noProjectPinned: pinned,
+    noProjectLastActivityAt,
     away,
     byId,
     tasks,
@@ -3391,11 +3501,26 @@ export function hostOrderedSidebarEntries(params: {
             summarizeProjectActivity(
               projectSessionTree(byId, project, allProjects, shownBotIds),
               listedTasks(tasks, projectFolders(project)),
-              { away },
+              {
+                away,
+                baselineActivityAt: projectArchivedActivityAt(
+                  byId,
+                  project,
+                  allProjects,
+                  tasks,
+                  shownBotIds,
+                ),
+              },
             )
         : undefined,
     noProjectActivity:
-      mode === 'activity' ? () => summarizeProjectActivity(scratchTree, [], { away }) : undefined,
+      mode === 'activity'
+        ? () =>
+            summarizeProjectActivity(scratchTree, [], {
+              away,
+              baselineActivityAt: scratchArchivedActivityAt(byId, hostId, noProjectLastActivityAt),
+            })
+        : undefined,
   })
 }
 
@@ -3461,6 +3586,7 @@ export function visibleOrder(
         allProjects: projects,
         groups,
         noProjectPinned: noProjectPinned(noProjects, hostId),
+        noProjectLastActivityAt: noProjects[noProjectKey(hostId)]?.lastActivityAt,
         away: hostId !== null && (view.away?.includes(hostId) ?? false),
         byId,
         tasks,
@@ -3588,14 +3714,17 @@ export function sidebarTabStop(
   ) {
     return { kind: 'session', id: view.main.sessionId }
   }
-  const order = visibleOrder(view, byId, projects, tasks, noProjects, projectGroups)
   const front =
     view.main.kind === 'session'
       ? view.main.sessionId
       : view.main.kind === 'task'
         ? view.main.taskId
         : null
-  if (front !== null && order.includes(front)) return { kind: 'session', id: front }
+  if (
+    front !== null &&
+    visibleOrder(view, byId, projects, tasks, noProjects, projectGroups).includes(front)
+  )
+    return { kind: 'session', id: front }
   const hosts = view.hosts ?? [null]
   const visibleProjects = activeProjects(projects)
   const isArchivedPath = (path: string) => {
@@ -3630,6 +3759,7 @@ export function sidebarTabStop(
       allProjects: projects,
       groups,
       noProjectPinned: noProjectPinned(noProjects, hostId),
+      noProjectLastActivityAt: noProjects[noProjectKey(hostId)]?.lastActivityAt,
       away: hostId !== null && (view.away?.includes(hostId) ?? false),
       byId,
       tasks,

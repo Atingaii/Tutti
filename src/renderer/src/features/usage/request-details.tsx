@@ -24,6 +24,7 @@ import { useTokenUnit } from '@renderer/hooks/use-token-unit'
 import { basename, exactCount, monthDayTime, tokens, usd } from '@renderer/lib/format'
 import { hostAt, sessionHost } from '@renderer/lib/host'
 import { useResolveHostLabel } from '@renderer/stores/hosts'
+import { confirmedOwner, ownerParams } from '@renderer/stores/usage'
 import { sessionTitle, useSessionsStore } from '@renderer/stores/sessions'
 import type { UsagePage } from '@renderer/stores/usage'
 import type { AgentFilter } from './model'
@@ -81,19 +82,20 @@ function SessionRow({
       row.reasoning === null ? undefined : exactCount(row.reasoning),
     ],
   ]
-  if (row.botRole) fields.push([t('metrics.cost'), row.cost == null ? t('noPrice') : usd(row.cost)])
+  if (row.botRole || row.workflowStep)
+    fields.push([t('metrics.cost'), row.cost == null ? t('noPrice') : usd(row.cost)])
   const body = (
     <>
       <span className="flex min-w-0 items-center gap-2">
-        {row.botRole && (
-          <span className="shrink-0 rounded bg-(--bg-hover) px-1.5 py-0.5 text-xs text-(--text-secondary)">
-            {t(row.botRole === 'main' ? 'bot.main' : 'bot.work')}
+        {(row.botRole || row.workflowStep) && (
+          <span className="max-w-40 shrink-0 truncate rounded bg-(--bg-hover) px-1.5 py-0.5 text-xs text-(--text-secondary)">
+            {row.workflowStep ?? t(row.botRole === 'main' ? 'bot.main' : 'bot.work')}
           </span>
         )}
         <b className="flex-1 truncate" title={session?.title}>
           {session?.title ?? t(row.source === 'log' ? 'detail.external' : 'detail.unlinked')}
         </b>
-        {row.botRole && (
+        {(row.botRole || row.workflowStep) && (
           <span className="k-num hidden shrink-0 text-xs sm:inline" title={exactCount(total)}>
             {tokens(total, unit)} {t('metrics.tokens')}
           </span>
@@ -109,7 +111,7 @@ function SessionRow({
         {context} · {monthDayTime(row.last)}
       </span>
       <span className="k-num mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-        {row.botRole && (
+        {(row.botRole || row.workflowStep) && (
           <span className="sm:hidden" title={exactCount(total)}>
             <span className="text-(--text-tertiary)">{t('metrics.tokens')}</span>{' '}
             {tokens(total, unit)}
@@ -281,7 +283,7 @@ function ComputerRows({
       from,
       to,
       scope,
-      ...(bot ? { botId: bot.id } : {}),
+      ...ownerParams(bot),
       ...(project !== null ? { project } : {}),
       ...(model !== null ? { model } : {}),
       sessions: { offset, ...(agent === 'all' ? {} : { agentId: agent }) },
@@ -289,7 +291,9 @@ function ComputerRows({
       (result) => {
         if (current) setHealth(result.apiHealth ?? [])
         if (current)
-          setData(bot && result.botId !== bot.id ? 'update' : (result.sessions ?? 'update'))
+          setData(
+            !confirmedOwner(result, ownerParams(bot)) ? 'update' : (result.sessions ?? 'update'),
+          )
       },
       () => {
         if (current) setData('error')
@@ -410,7 +414,7 @@ export function RequestDetails({
                 ? t('detail.full') + ' · ' + selected.context
                 : rangeText(page.range.from, page.range.to) +
                   ' · ' +
-                  t(bot ? 'bot.hint' : 'detail.hint')}
+                  t(bot?.workflow ? 'workflow.hint' : bot ? 'bot.hint' : 'detail.hint')}
             </DialogDescription>
           </div>
         </div>

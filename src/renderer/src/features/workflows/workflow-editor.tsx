@@ -2,7 +2,11 @@
 // 原始 YAML 文本为唯一真实来源；表单与顶栏读取即时解析视图（避免 IME 输入跳标与吞字），
 // 仅对重型 DAG 画布做延迟渲染；顶栏基于 `@container/top-bar` 渐进降级确保全宽度零撞车。
 
-import type { StepPick } from '@shared/workflow'
+import type { StepPick, WorkflowExecution } from '@shared/workflow'
+import { useWorkspaceStore } from '@renderer/stores/workspace'
+import { hostScope, LOCAL_SCOPE } from '@renderer/stores/host-scope'
+import { changeWorkflowSettings } from '@renderer/features/settings/workflow-data'
+import { ExecutionOptions } from './execution-options'
 import { WorkflowStepInspector } from '@renderer/features/session/new-session/workflow-step-inspector'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -81,7 +85,7 @@ import { useHostDefaultAgent } from '@renderer/stores/host-scope'
 import { useLocalHostLabel, useOtherHosts } from '@renderer/stores/hosts'
 import { activeProjects, useProjectsStore } from '@renderer/stores/projects'
 import { goBack, openNewSession, openWorkflowEditor } from '@renderer/stores/view'
-import { useWorkflowsStore } from '@renderer/stores/workflows'
+import { useHostWorkflows, useWorkflowsStore } from '@renderer/stores/workflows'
 import { EditorDagCanvas } from './editor-dag-canvas'
 import { StepInspector, type InspectorTab } from './step-inspector'
 import { YamlPane, type YamlPaneFocusRequest } from './yaml-pane'
@@ -93,15 +97,40 @@ interface HistoryStack {
   future: string[]
 }
 
-export default function WorkflowEditorPage({
+interface EditorDraft {
+  text: string
+  pins: Record<string, StepPick>
+  execution?: WorkflowExecution
+  hash?: string
+}
+// Keep unsaved YAML in memory only. It can contain local paths or private prompts.
+const drafts = new Map<string, EditorDraft>()
+export default function WorkflowEditorPage(props: {
+  hostId: string | null
+  workflowId: string | null
+}) {
+  const account = useWorkspaceStore((s) => s.email)
+  const scope = useWorkspaceStore((s) => s.historyScope)
+  const draftKey = JSON.stringify([account, scope, props.hostId, props.workflowId])
+  return <Editor key={draftKey} draftKey={draftKey} {...props} />
+}
+function Editor({
+  draftKey,
   workflowId,
   hostId,
 }: {
+  draftKey: string
   workflowId: string | null
   hostId: string | null
 }) {
   const { t } = useTranslation(['tasks', 'common'])
   const narrow = useNarrowWindow()
+  const { settings } = useHostWorkflows(hostId)
+  const [cached] = useState(() => drafts.get(draftKey))
+  const [execution, setExecution] = useState<WorkflowExecution | undefined>(cached?.execution)
+  const template = workflowId ? settings?.templateExecution?.[workflowId] : undefined
+  const [confirmLeave, setConfirmLeave] = useState(false)
+  const [conflict, setConflict] = useState(false)
   const otherHosts = useOtherHosts()
   const localHostLabel = useLocalHostLabel(t('pin.thisComputer'))
   const projects = useProjectsStore((s) => s.projects)
@@ -112,7 +141,7 @@ export default function WorkflowEditorPage({
   // 宽屏在画布模式默认展开属性面板；切分屏/YAML 自动收起以消除 4 列挤压，用户可随时手动开关。
   const [inspectorOpen, setInspectorOpen] = useState(true)
   const [narrowInspectorOpen, setNarrowInspectorOpen] = useState(false)
-  const [yamlText, setYamlText] = useState<string>(() => defaultWorkflowYaml())
+  const [yamlText, setYamlText] = useState<string>(() => cached?.text ?? defaultWorkflowYaml())
   const [fallbackView, setFallbackView] = useState<WorkflowAstView | null>(
     () => inspectWorkflowYaml(defaultWorkflowYaml()).view,
   )
@@ -130,12 +159,49 @@ export default function WorkflowEditorPage({
     historyRef.current = history
   }, [history])
 
-  const [pins, setPins] = useState<Record<string, StepPick>>({})
+  const [pins, setPins] = useState<Record<string, StepPick>>(cached?.pins ?? {})
   const [dirty, setDirty] = useState(workflowId === null)
   const [saving, setSaving] = useState(false)
   const loadKey = workflowId ? `${hostId ?? ''}:${workflowId}` : null
   const [loadedKey, setLoadedKey] = useState<string | null>(null)
   const loading = loadKey !== null && loadedKey !== loadKey
+  const editVersion = useRef(0)
+  useEffect(() => {
+    editVersion.current++
+    if (
+      loading ||
+      !dirty ||
+      (!workflowId &&
+        !cached &&
+        yamlText === defaultWorkflowYaml() &&
+        !execution &&
+        !Object.keys(pins).length)
+    )
+      return
+    drafts.set(draftKey, {
+      text: yamlText,
+      pins,
+      execution,
+      hash: conflict ? cached?.hash : entry?.hash,
+    })
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [
+    draftKey,
+    loading,
+    dirty,
+    yamlText,
+    pins,
+    execution,
+    entry?.hash,
+    conflict,
+    cached,
+    workflowId,
+  ])
 
   // 顶栏点击原地编辑标题状态
   const [editingTitle, setEditingTitle] = useState(false)
@@ -172,21 +238,23 @@ export default function WorkflowEditorPage({
       .then((res) => {
         if (!active) return
         setEntry(res.entry)
-        setPins(res.entry.pins ?? {})
+        setPins(cached?.pins ?? res.entry.pins ?? {})
+        setConflict(!!cached && cached.hash !== res.entry.hash)
         setServerProblems(res.entry.problems)
-        if (res.text) {
-          setYamlText(res.text)
-          yamlRef.current = res.text
+        const text = cached?.text ?? res.text
+        if (text) {
+          setYamlText(text)
+          yamlRef.current = text
           const emptyHistory: HistoryStack = { past: [], future: [] }
           historyRef.current = emptyHistory
           setHistory(emptyHistory)
-          const parsed = inspectWorkflowYaml(res.text)
+          const parsed = inspectWorkflowYaml(text)
           if (parsed.view) {
             setFallbackView(parsed.view)
             setSelectedStepId(parsed.view.steps[0]?.id ?? '')
           }
         }
-        setDirty(false)
+        setDirty(!!cached)
       })
       .catch((error: unknown) => {
         if (active) toast(errorMessage(error), undefined, { tone: 'warning' })
@@ -197,7 +265,7 @@ export default function WorkflowEditorPage({
     return () => {
       active = false
     }
-  }, [workflowId, hostId, loadKey])
+  }, [workflowId, hostId, loadKey, cached])
 
   useEffect(() => {
     if (!editingTitle) return
@@ -478,6 +546,12 @@ export default function WorkflowEditorPage({
       return null
     }
     setSaving(true)
+    const version = editVersion.current
+    if (conflict && !asCopy) {
+      setSaving(false)
+      toast(t('execution.conflict'), undefined, { tone: 'warning' })
+      return null
+    }
     try {
       const targetId = isPlugin || asCopy ? undefined : (entry?.id ?? workflowId ?? undefined)
       const res = await hostAt(hostId, 'workflows.save', {
@@ -487,7 +561,6 @@ export default function WorkflowEditorPage({
       })
       let saved = res.entry
       if (res.problems.length === 0 && saved.workflow) {
-        setEntry(saved)
         for (const step of saved.workflow.steps) {
           if (step.by === 'you') continue
           const pin = pins[step.id] ?? null
@@ -498,16 +571,27 @@ export default function WorkflowEditorPage({
             pick: pin,
           })
         }
-        setPins(saved.pins ?? {})
+        if (execution !== undefined || (!targetId && template))
+          await changeWorkflowSettings(hostId === null ? LOCAL_SCOPE : hostScope(hostId), {
+            execution: execution ?? template,
+            executionWorkflowId: saved.id,
+          })
+      }
+      await useWorkflowsStore.getState().load(hostId)
+      if (version !== editVersion.current) {
+        if (!asCopy) setEntry(saved)
+        return null
       }
       setEntry(saved)
       setServerProblems(res.problems)
-      setDirty(false)
-      await useWorkflowsStore.getState().load(hostId)
       if (res.problems.length > 0) {
         toast(res.problems[0]!.message, undefined, { tone: 'warning' })
         return null
       }
+      setPins(saved.pins ?? {})
+      setDirty(false)
+      setConflict(false)
+      drafts.delete(draftKey)
       toast(t('editor.savedToast', { name: res.entry.name }), undefined, { tone: 'success' })
       if (!targetId || targetId !== res.entry.id) {
         openWorkflowEditor(res.entry.id, hostId)
@@ -636,7 +720,7 @@ export default function WorkflowEditorPage({
             variant="quiet"
             size="icon-sm"
             aria-label={t('common:actions.back', 'Back')}
-            onClick={() => goBack(canShow)}
+            onClick={() => (dirty ? setConfirmLeave(true) : goBack(canShow))}
             className="shrink-0"
           >
             <Glyph icon={ArrowLeft02Icon} size={15} />
@@ -883,6 +967,33 @@ export default function WorkflowEditorPage({
       </div>
 
       {/* AI 改写前未保存改动保护弹窗 */}
+      <AlertDialog open={confirmLeave} onOpenChange={setConfirmLeave}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('editor.aiUnsavedTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('execution.leave')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
+            <Button
+              variant="outline"
+              size="dialog"
+              disabled={saving}
+              onClick={() => {
+                drafts.delete(draftKey)
+                setDirty(false)
+                setConfirmLeave(false)
+                goBack(canShow)
+              }}
+            >
+              {t('execution.discard')}
+            </Button>
+            <AlertDialogAction disabled={saving} onClick={() => goBack(canShow)}>
+              {t('execution.keep')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog
         open={pendingAiInstruction !== null}
         onOpenChange={(open) => {
@@ -928,6 +1039,19 @@ export default function WorkflowEditorPage({
 
   const rightSheet = (
     <StepInspector
+      executionOptions={
+        settings?.execution ? (
+          <ExecutionOptions
+            value={execution ?? template ?? {}}
+            defaults={settings.execution}
+            disabled={saving}
+            onChange={(next) => {
+              setExecution(next)
+              setDirty(true)
+            }}
+          />
+        ) : null
+      }
       modelDefaults={
         selectedStep && selectedStep.by !== 'you' ? (
           <div className="rounded-xl bg-surface shadow-(--thread-card-shadow)">

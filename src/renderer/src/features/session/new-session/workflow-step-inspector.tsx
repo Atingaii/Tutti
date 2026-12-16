@@ -102,9 +102,11 @@ export function WorkflowStepInspector({
   workflowPin,
   draftPin,
   onPinChange,
+  forRun = false,
   compact = false,
   onClose,
 }: {
+  forRun?: boolean
   onPinChange?: (pick: StepPick | null) => void
   step: Pick<WorkflowStep, 'id' | 'host' | 'reviewOf' | 'hint'>
   stepIndex: number
@@ -178,13 +180,14 @@ export function WorkflowStepInspector({
     const resolvedHostId =
       nextHost === '' ? hostId : otherHosts.some((h) => h.id === nextHost) ? nextHost : hostId
     const entry = optionsOn(useAgentOptionsStore.getState(), resolvedHostId)[nextAgentId]
-    const hostSpec = onPinChange
-      ? null
-      : nextHost !== ''
-        ? nextHost
-        : step.host && !isLocalHostAlias(step.host)
-          ? 'local'
-          : null
+    const hostSpec =
+      onPinChange && !forRun
+        ? null
+        : nextHost !== ''
+          ? nextHost
+          : step.host && !isLocalHostAlias(step.host)
+            ? 'local'
+            : null
     const permissionSpec =
       nextPermission !== '' ? nextPermission : workflowPin?.permissionMode ? null : undefined
     const pin = pickFromOptions(entry, nextAgentId, nextValues, hostSpec, permissionSpec)
@@ -208,8 +211,8 @@ export function WorkflowStepInspector({
     setTargetHost('')
     setStepPermission('')
     updatePin(null)
-    const base = onPinChange ? sessionPick : (workflowPin ?? sessionPick)
-    setMode(!onPinChange && workflowPin ? 'pin' : 'follow')
+    const base = onPinChange && !forRun ? sessionPick : (workflowPin ?? sessionPick)
+    setMode((!onPinChange || forRun) && workflowPin ? 'pin' : 'follow')
     setAgentId(base?.agentId ?? null)
     setRoute(
       decodeProviderModelChoice(base?.model ?? '')
@@ -223,7 +226,7 @@ export function WorkflowStepInspector({
         ? valuesFromPick(optionsOn(useAgentOptionsStore.getState(), hostId)[base.agentId], base)
         : {},
     )
-    if (!onPinChange && workflowPin) {
+    if ((!onPinChange || forRun) && workflowPin) {
       setTargetHost(workflowPin.host && !isLocalHostAlias(workflowPin.host) ? workflowPin.host : '')
       setStepPermission(workflowPin.permissionMode ?? '')
     }
@@ -319,7 +322,9 @@ export function WorkflowStepInspector({
                 )}
               </div>
             ) : (
-              <span className="text-small text-secondary">{t('newSession.chooseAgentFirst')}</span>
+              <span className="text-small text-secondary">
+                {forRun ? t('tasks:execution.auto') : t('newSession.chooseAgentFirst')}
+              </span>
             )}
           </div>
         ) : (
@@ -366,7 +371,7 @@ export function WorkflowStepInspector({
         )}
 
         {/* 跨主机运行目标（多机配对时展示） */}
-        {!onPinChange && showHostPicker && (
+        {(!onPinChange || forRun) && showHostPicker && (
           <div className="flex flex-col gap-1.5">
             <span className="text-small font-medium text-tertiary">
               {t('newSession.workflow.runOnHostLabel')}
@@ -426,6 +431,7 @@ export function WorkflowStepInspector({
           </span>
           <select
             aria-label={t('newSession.workflow.stepPermissionLabel')}
+            disabled={forRun && !agentId && !sessionPick}
             value={stepPermission}
             onChange={(event) => {
               const raw = event.target.value
@@ -454,7 +460,7 @@ export function WorkflowStepInspector({
         </div>
 
         {/* 步骤提示预览（如有） */}
-        {!onPinChange && step.hint && (
+        {(!onPinChange || forRun) && step.hint && (
           <div className="rounded-xl bg-subtle/60 px-3 py-2 text-small leading-relaxed text-secondary">
             <div className="mb-0.5 font-medium text-primary">
               {t('newSession.workflow.stepHintHeading')}

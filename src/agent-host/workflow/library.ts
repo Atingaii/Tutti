@@ -25,6 +25,8 @@ import {
   type WorkflowProblem,
   type WorkflowSaveParams,
   type WorkflowSaveResult,
+  type WorkflowExecution,
+  isWorkflowExecution,
   type WorkflowSettingsChange,
   WORKFLOW_SOURCES,
   type WorkflowSource,
@@ -100,6 +102,8 @@ export interface AutoPickConfig {
 }
 
 export interface WorkflowsFile {
+  execution?: WorkflowExecution
+  templateExecution?: Record<string, WorkflowExecution>
   version: 2
   /** By workflow id; a file in the folder without a record is the user's own, unapproved. */
   entries: Record<string, LibraryRecord>
@@ -252,6 +256,17 @@ export function parseWorkflowsFile(data: Record<string, unknown>): WorkflowsFile
     entries,
     pins,
     suggest: typeof data.suggest === 'boolean' ? data.suggest : true,
+    ...(isWorkflowExecution(data.execution) ? { execution: { ...data.execution } } : {}),
+    ...(isRecord(data.templateExecution)
+      ? {
+          templateExecution: Object.fromEntries(
+            Object.entries(data.templateExecution).filter(
+              (item): item is [string, WorkflowExecution] =>
+                Object.hasOwn(entries, item[0]) && isWorkflowExecution(item[1]),
+            ),
+          ),
+        }
+      : {}),
     autoPick: { agents: autoPickAgents, pool: autoPickPool },
   }
 }
@@ -391,7 +406,24 @@ export class WorkflowLibrary {
     return this.data.autoPick.pool ? this.data.autoPick.pool.map((c) => ({ ...c })) : null
   }
 
+  executionSettings() {
+    return {
+      execution: { ...this.data.execution },
+      templateExecution: structuredClone(this.data.templateExecution ?? {}),
+    }
+  }
+
   setSettings(change: WorkflowSettingsChange) {
+    if (change.execution) {
+      const id = change.executionWorkflowId
+      if (id !== undefined) {
+        if (!Object.hasOwn(this.data.entries, id)) throw new Error('Workflow missing')
+        const byId = (this.data.templateExecution ??= {})
+        if (Object.keys(change.execution).length) byId[id] = { ...change.execution }
+        else delete byId[id]
+      } else this.data.execution = { ...change.execution }
+    }
+
     if (change.suggest !== undefined) this.data.suggest = change.suggest
     for (const [agentId, allowed] of Object.entries(change.autoPick ?? {})) {
       if (allowed === null || allowed === undefined) {
@@ -500,6 +532,7 @@ export class WorkflowLibrary {
     await rm(this.approvedFileOf(workflowId), { force: true })
     this.approvedSynced.delete(workflowId)
     delete this.data.entries[workflowId]
+    delete this.data.templateExecution?.[workflowId]
     delete this.data.pins[workflowId]
     this.save()
     this.deps.changed?.()
@@ -694,6 +727,7 @@ export class WorkflowLibrary {
       await rm(this.approvedFileOf(id), { force: true })
       this.approvedSynced.delete(id)
       delete this.data.entries[id]
+      delete this.data.templateExecution?.[id]
       delete this.data.pins[id]
       removed = true
     }
@@ -729,6 +763,7 @@ export class WorkflowLibrary {
       this.approvedSynced.delete(id)
       if (id in this.data.entries) {
         delete this.data.entries[id]
+        delete this.data.templateExecution?.[id]
         dirty = true
       }
       if (id in this.data.pins) {

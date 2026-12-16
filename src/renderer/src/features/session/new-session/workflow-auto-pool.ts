@@ -26,6 +26,7 @@ const EMPTY_CUSTOM_MODELS: Partial<Record<AgentId, string[]>> = {}
 export type PoolCandidateStatus = 'ok' | 'disabled' | 'removed' | 'not_allowed' | 'model_missing'
 
 export interface CandidateModelEntry {
+  efforts?: readonly string[]
   value: string
   name: string
   custom: boolean
@@ -88,6 +89,12 @@ export function useAutoPoolCatalog(hostId: string | null): {
         .map((choice) => ({
           value: choice.value,
           name: choice.name || choice.value,
+          efforts: entry?.noLevels?.includes(choice.value)
+            ? []
+            : (
+                entry?.levels[choice.value] ??
+                entry?.config.find((o) => o.category === 'thought_level')
+              )?.choices?.map((c) => c.value),
           custom: false,
         }))
       const saved = (customModels[agent.id] ?? [])

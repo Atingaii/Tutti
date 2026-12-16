@@ -393,9 +393,9 @@ export function evaluateAutoModelPool(
       }
     }
     usable.push({
-      candidate: { agentId: agent.id, model },
+      candidate: { ...candidate, agentId: agent.id, model },
       agent,
-      pick: { agentId: agent.id, model, effort: null },
+      pick: { agentId: agent.id, model, effort: candidate.effort ?? null },
     })
   }
   return { usable, issues }

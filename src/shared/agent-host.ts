@@ -326,6 +326,7 @@ import type {
   TaskStepModelPolicy,
   TaskSummary,
   TaskView,
+  TaskWorktreeChoice,
 } from './workflow'
 import type {
   ClockRequest,
@@ -2846,6 +2847,8 @@ export interface HostContract {
   // events follow its items. Decline is Do it here, reconsider is Use it instead.
   'workflows.answerSuggestion': {
     params: {
+      pins?: Record<string, StepPick>
+      execution?: import('./workflow').WorkflowExecution
       id: string
       answer: 'start' | 'decline' | 'another' | 'reconsider' | 'save' | 'not_save' | 'revoke'
       // Optional short reason when manually revoking a suggestion card.
@@ -2860,6 +2863,8 @@ export interface HostContract {
       // Optional global circuit breaker overrides for `start` (`null` clears workflow default).
       maxRounds?: number | null
       maxDurationMinutes?: number | null
+      // Optional workspace selection for `start`: `false` runs in the project folder, or worktree options.
+      worktree?: TaskWorktreeChoice
       // Optional BCP 47 UI language tag of the client starting the task, for auto-generated titles.
       language?: string
     }
@@ -2883,6 +2888,11 @@ export interface HostContract {
     result: TaskView
   }
   // Lets a step that waits for the user go on.
+  'tasks.restartStep': {
+    params: { taskId: string; roundId: string; note?: string; pick?: StepPick }
+    result: TaskView
+  }
+  'tasks.releaseOrigin': { params: { taskId: string }; result: TaskView }
   'tasks.retry': { params: { taskId: string; stepId: string; note?: string }; result: TaskView }
   // 清除失效或卡死的异步待答标志并唤醒当前步骤续报（兜底 KR-P4SZS2）。
   'tasks.clearAsking': { params: { taskId: string; roundId: string }; result: TaskView }
@@ -4677,6 +4687,8 @@ export const HOST_METHODS = [
   'tasks.start',
   'tasks.review',
   'tasks.answer',
+  'tasks.restartStep',
+  'tasks.releaseOrigin',
   'tasks.retry',
   'tasks.clearAsking',
   'tasks.reopenRound',

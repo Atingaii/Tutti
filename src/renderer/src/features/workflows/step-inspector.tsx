@@ -54,6 +54,7 @@ interface HostChoice {
 
 export interface StepInspectorProps {
   modelDefaults?: React.ReactNode
+  executionOptions?: React.ReactNode
   tab: InspectorTab
   onTabChange: (tab: InspectorTab) => void
   step: WorkflowAstStep | null
@@ -96,6 +97,7 @@ function stepIdErrorKey(
 
 export function StepInspector({
   modelDefaults,
+  executionOptions,
   tab,
   onTabChange,
   step,
@@ -945,6 +947,7 @@ export function StepInspector({
                 />
               </label>
 
+              {executionOptions}
               <div className="flex items-center justify-between gap-2 rounded-xl bg-surface p-3 shadow-(--thread-card-shadow)">
                 <div>
                   <div className="text-meta font-medium text-primary">

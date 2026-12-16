@@ -1,5 +1,14 @@
+import { providerEffortOptionId } from '@shared/agent-providers'
+import { providerViewOf } from '@shared/bound-models'
+import { harnessOf } from '@shared/agents'
+import { applyFastOption, explicitFastFromValues, fastValueFromConfig } from '@shared/workflow-fast'
+import { OriginWait } from '@renderer/features/workflows/execution-options'
+import { useHostModelProviders } from '@renderer/stores/agent-providers'
+import { ExecutionOptions } from '@renderer/features/workflows/execution-options'
+import { WorkflowStepInspector } from '../new-session/workflow-step-inspector'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
+  Alert02Icon,
   ArrowDown01Icon,
   ArrowRight01Icon,
   BookOpen01Icon,
@@ -9,7 +18,6 @@ import {
   DashboardSpeed01Icon,
   File01Icon,
   Folder01Icon,
-  GitBranchIcon,
   PinIcon,
   PlugSocketIcon,
   Shield01Icon,
@@ -38,18 +46,22 @@ import {
   type StartItem,
   type StartProgress,
   type StepPick,
+  type WorkflowExecution,
   type SuggestedTool,
   type TaskStepModelPolicy,
+  type TaskWorktreeChoice,
   type Workflow,
   type WorkflowDefaultStepAgent,
   type WorkflowStep,
   type WorkflowSuggestion,
 } from '@shared/workflow'
+import type { WorkspaceWhere } from '@shared/worktree-workspace'
 import type { AgentId, ConfigOption, ToolEntry } from '@shared/thread'
 import { emitAppEvent } from '@renderer/app/events'
 import { AgentMark } from '@renderer/components/agents/agent-mark'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { ApprovalCard } from '@renderer/components/affect/approval-card'
+import { SegmentedControl } from '@renderer/components/affect/segmented-control'
 import { Button } from '@renderer/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@renderer/components/ui/dialog'
 import {
@@ -72,7 +84,7 @@ import { usePane } from '@renderer/features/split/pane-context'
 import { chartShown, chartToTask, holdChart } from '@renderer/features/tasks/chart-morph'
 import { WorkflowChart } from '@renderer/features/tasks/workflow-chart'
 import { count, runningFor } from '@renderer/lib/format'
-import { errorMessage, hostAt, sessionHost } from '@renderer/lib/host'
+import { errorMessage, host, hostAt, sessionHost } from '@renderer/lib/host'
 import { cn } from '@renderer/lib/utils'
 import {
   optionsOn,
@@ -81,11 +93,19 @@ import {
   type OptionValues,
 } from '@renderer/stores/agent-options'
 import { agentName, agentsOn, usableAgents, useAgentsStore } from '@renderer/stores/agents'
+import { loadProjectRepositories } from '@renderer/stores/git'
 import { HostScopeContext, hostScope, LOCAL_SCOPE, useHostScope } from '@renderer/stores/host-scope'
 import { isAway, useOtherHost } from '@renderer/stores/hosts'
+import { needsRepositorySummaries, sameRepoPath } from '@renderer/stores/project-repos'
+import { findProjectForSession, useProjectsStore } from '@renderer/stores/projects'
 import { hostOfSession, sessionArchived, useSessionsStore } from '@renderer/stores/sessions'
 import { useSuggestion, useSuggestionsStore } from '@renderer/stores/workflow-suggestions'
 import { useHostWorkflows } from '@renderer/stores/workflows'
+import {
+  keepDefaultRepositories,
+  keepTemplate,
+  useWorktreeChoice,
+} from '@renderer/stores/worktree-choice'
 import { MODE_GLYPH, modeLook } from '../composer/modes'
 import { AgentMenu } from '../new-session/agent-menu'
 import { openTask, openWorkflowMarketplace } from '../new-session/open-task'
@@ -99,6 +119,19 @@ import {
   runsSteps,
   WORKFLOW_ICON,
 } from '../new-session/workflow-picks'
+import {
+  currentBase,
+  useWorktreeRepoCandidates,
+  useWorktreeStatus,
+} from '../new-session/worktree-base'
+import { WorktreeRepoChecklist } from '../new-session/worktree-menu'
+import {
+  defaultSelectedWorktreeRepos,
+  resolveSelectedWorktreeRepos,
+  shouldUseMultiRepoWorktree,
+  type WorktreeRepoCandidate,
+} from '../new-session/worktree-repos'
+import { WORKTREE_ICON } from '../worktree/worktree-icon'
 import { useSessionView } from '../use-thread'
 import { revealWaiting } from './helpers'
 import { canEditSuggestion, cardIdOf, suggestionFallbackName } from './workflow-tools'
@@ -273,6 +306,12 @@ function levelOption(
 /** 从静态 AgentOptions 或发起会话实时配置还原出 AgentMenu 使用的 OptionValues。 */
 function valuesFromPick(entry: AgentOptions | undefined, pick: StepPick): OptionValues {
   const values: OptionValues = {}
+  if (providerViewOf(pick.model)) {
+    const key = providerEffortOptionId(harnessOf(pick.agentId))
+    if (key && pick.effort) values[key] = pick.effort
+    return values
+  }
+  applyFastOption(values, entry?.config, pick.fast)
   const model = modelOption(entry)
   if (model && pick.model !== null) values[model.id] = pick.model
   const level = levelOption(entry, pick.model)
@@ -284,6 +323,7 @@ function valuesFromPick(entry: AgentOptions | undefined, pick: StepPick): Option
 function valuesFromConfig(config: readonly ConfigOption[] | undefined): OptionValues {
   const values: OptionValues = {}
   if (!config) return values
+  applyFastOption(values, config, fastValueFromConfig(config))
   for (const opt of config) {
     if (
       (opt.category === 'model' || opt.category === 'thought_level') &&
@@ -306,6 +346,7 @@ function optionChoiceName(
   return opt?.choices?.find((c) => c.value === value)?.name ?? null
 }
 function resolveLockedPick(params: {
+  route?: string | null
   agentId: AgentId | null
   values: OptionValues
   customModel: string
@@ -314,6 +355,12 @@ function resolveLockedPick(params: {
 }): StepPick | null {
   const { agentId, values, customModel, entry, liveConfig } = params
   if (!agentId) return null
+  if (params.route && providerViewOf(params.route)) {
+    const key = providerEffortOptionId(harnessOf(agentId))
+    const level = key ? values[key] : null
+    return { agentId, model: params.route, effort: typeof level === 'string' ? level : null }
+  }
+  const fast = explicitFastFromValues(values, entry?.config ?? liveConfig)
   const modelOpt =
     modelOption(entry) ?? liveConfig?.find((o) => o.category === 'model' && o.type === 'select')
   const trimmedCustom = customModel.trim()
@@ -341,10 +388,13 @@ function resolveLockedPick(params: {
     agentId,
     model: modelValue,
     effort: effortValue,
+    ...(fast !== undefined ? { fast } : {}),
+    ...(params.route === null && modelValue ? { official: true } : {}),
   }
 }
 
 interface StepModelSelection {
+  route?: string | null
   mode: 'auto' | 'locked'
   touched: boolean
   /** `undefined` inherits host default Auto pool; `null` lifts restriction; array overrides for this task. */
@@ -381,7 +431,8 @@ function initialStepModelSelection(
     poolOverride: undefined,
     agentId: defaultStepAgent.agentId,
     values: valuesFromPick(entry, pick),
-    customModel: listed ? '' : defaultStepAgent.model,
+    route: providerViewOf(pick.model) ? pick.model : undefined,
+    customModel: listed || providerViewOf(pick.model) ? '' : defaultStepAgent.model,
   }
 }
 
@@ -421,11 +472,80 @@ function Pending({ card, agent }: { card: WorkflowSuggestion; agent: string }) {
   const [stepModelState, setStepModelState] = useState<StepModelSelection>(() =>
     initialStepModelSelection(defaultStepAgent, scope.hostId),
   )
+  const [manualWorkspace, setManualWorkspace] = useState<WorkspaceWhere | null>(null)
+  const [pickedRepos, setPickedRepos] = useState<string[] | undefined>(undefined)
+  const save = card.purpose === 'save'
+  const project = useProjectsStore((s) =>
+    summary && !summary.scratch ? findProjectForSession(s.projects, summary) : undefined,
+  )
+  const workingPath =
+    summary && !summary.scratch ? (summary.projectPath ?? project?.path ?? null) : null
+  const ownerProjectPath = project?.path ?? workingPath ?? ''
+  const gitStatus = useWorktreeStatus(workingPath ?? '')
+  const multiRepo = !save && shouldUseMultiRepoWorktree(project)
+  const plainRoot =
+    multiRepo && !!project?.repositories?.some((repo) => repo.source === 'root' && !repo.git)
+  const repoCandidates = useWorktreeRepoCandidates(multiRepo ? project : null, workingPath)
+  const defaultRepoSetting = useWorktreeChoice((s) =>
+    ownerProjectPath ? s.defaultRepositories[ownerProjectPath] : undefined,
+  )
+  const shouldLoadProjectRepos = !save && !!project && needsRepositorySummaries(project)
+  useEffect(() => {
+    if (shouldLoadProjectRepos && project) {
+      void loadProjectRepositories(project.path).catch(() => {})
+    }
+  }, [shouldLoadProjectRepos, project])
+  useEffect(() => {
+    if (save || !multiRepo || !ownerProjectPath || away) return
+    let live = true
+    host('projects.worktreeSettings', { path: ownerProjectPath })
+      .then((settings) => {
+        if (!live) return
+        keepTemplate(ownerProjectPath, settings.branchTemplate)
+        keepDefaultRepositories(ownerProjectPath, settings.repositories)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [save, multiRepo, ownerProjectPath, away])
+  const defaultSelectedRepos = useMemo(
+    () => (multiRepo ? defaultSelectedWorktreeRepos(repoCandidates, defaultRepoSetting) : []),
+    [multiRepo, repoCandidates, defaultRepoSetting],
+  )
+  const selectedRepos = useMemo(
+    () =>
+      multiRepo
+        ? resolveSelectedWorktreeRepos(repoCandidates, pickedRepos, defaultRepoSetting)
+        : [],
+    [multiRepo, repoCandidates, pickedRepos, defaultRepoSetting],
+  )
+  const canUseWorktree =
+    !save &&
+    (multiRepo ? repoCandidates.length > 0 : Boolean(gitStatus) || card.facts.worktree === true)
+  const defaultWorkspace: WorkspaceWhere =
+    !canUseWorktree || (multiRepo && defaultSelectedRepos.length === 0) ? 'local' : 'worktree'
+  const workspaceWhere: WorkspaceWhere = canUseWorktree
+    ? (manualWorkspace ?? defaultWorkspace)
+    : 'local'
+  const noWorktreeRepos =
+    !save &&
+    canUseWorktree &&
+    multiRepo &&
+    workspaceWhere === 'worktree' &&
+    selectedRepos.length === 0
+  const toggleRepo = (repoPath: string, checked: boolean) => {
+    const next = checked
+      ? [...selectedRepos.filter((p) => !sameRepoPath(p, repoPath)), repoPath]
+      : selectedRepos.filter((p) => !sameRepoPath(p, repoPath))
+    setPickedRepos(next)
+  }
   const sourceAgentId = summary?.agentId ?? card.agentId
   const lockedPick = useMemo(
     () =>
       stepModelState.mode === 'locked'
         ? resolveLockedPick({
+            route: stepModelState.route,
             agentId: stepModelState.agentId,
             values: stepModelState.values,
             customModel: stepModelState.customModel,
@@ -436,8 +556,32 @@ function Pending({ card, agent }: { card: WorkflowSuggestion; agent: string }) {
     [stepModelState, agentOptions, sourceAgentId, config],
   )
   const answer = card.answer
-  const save = card.purpose === 'save'
   const starting = answer.kind === 'starting'
+  const flow = useHostWorkflows(scope.hostId)
+  const { providers: boundProviders } = useHostModelProviders(scope.hostId)
+  const { t: tx } = useTranslation('tasks')
+  const templateId = card.source.kind === 'library' ? card.source.workflowId : undefined
+  const saved = flow.entries.find((e) => e.id === templateId)
+  const [execution, setExecution] = useState<WorkflowExecution>({})
+  const [pins, setPins] = useState<Record<string, StepPick>>({})
+  const [index, selectIndex] = useState<number | null>(null)
+  const step = index !== null ? card.workflow.steps[index] : undefined
+  const customize = !save && !starting && !!flow.settings?.execution
+  const labelOf = (id: string) => {
+    const pick = pins[id] ?? saved?.pins[id] ?? lockedPick
+    const route = providerViewOf(pick?.model)
+    return pick
+      ? [
+          agentName(pick.agentId, scope.hostId),
+          route ? boundProviders.find((p) => p.id === route.providerId)?.name : null,
+          route?.model ?? pick.model,
+          pick.effort,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : undefined
+  }
+
   const failed = answer.kind === 'failed'
   const waiting = answer.kind === 'waiting'
   const editable = canEditSuggestion({
@@ -503,15 +647,32 @@ function Pending({ card, agent }: { card: WorkflowSuggestion; agent: string }) {
     try {
       const language = kind === 'start' ? i18n.language || undefined : undefined
       const sendBreaker = kind === 'start' && breakerState.touched
+      const worktree: TaskWorktreeChoice | undefined =
+        kind !== 'start'
+          ? undefined
+          : !canUseWorktree || workspaceWhere === 'local'
+            ? false
+            : multiRepo
+              ? { repositories: selectedRepos }
+              : gitStatus
+                ? { base: currentBase(gitStatus) ?? 'HEAD' }
+                : {}
       const view = await hostAt(scope.hostId, 'workflows.answerSuggestion', {
         id: card.id,
         answer: kind,
+        ...(kind === 'start' && customize
+          ? {
+              ...(Object.keys(pins).length ? { pins } : {}),
+              ...(Object.keys(execution).length ? { execution } : {}),
+            }
+          : {}),
         ...(stepModel?.mode === 'locked' ? { agentId: stepModel.pick.agentId } : {}),
         ...(options ? { options } : {}),
         ...(kind === 'start' ? { permissionMode } : {}),
         ...(stepModel ? { stepModel } : {}),
         ...(sendBreaker ? { maxRounds: breakerState.maxRounds } : {}),
         ...(sendBreaker ? { maxDurationMinutes: breakerState.maxDurationMinutes } : {}),
+        ...(worktree !== undefined ? { worktree } : {}),
         ...(language ? { language } : {}),
       })
       useSuggestionsStore.getState().receive(view)
@@ -531,17 +692,20 @@ function Pending({ card, agent }: { card: WorkflowSuggestion; agent: string }) {
   const addsIt = card.source.kind === 'marketplace' && card.approves
   const note = starting
     ? t('workflow.card.starting')
-    : failed
-      ? t('workflow.card.retryNote')
-      : blocked.length > 0
-        ? t('workflow.card.connectFirst', { names: listOf(blocked) })
-        : save
-          ? t('workflow.card.saveNote')
-          : card.approves
-            ? card.source.kind === 'draft'
-              ? t('workflow.card.approvesWritten')
-              : t('workflow.card.approvesVersion')
-            : null
+    : noWorktreeRepos
+      ? t('worktree.selectAtLeastOneRepo')
+      : failed
+        ? t('workflow.card.retryNote')
+        : blocked.length > 0
+          ? t('workflow.card.connectFirst', { names: listOf(blocked) })
+          : save
+            ? t('workflow.card.saveNote')
+            : card.approves
+              ? card.source.kind === 'draft'
+                ? t('workflow.card.approvesWritten')
+                : t('workflow.card.approvesVersion')
+              : null
+  const warningNote = !starting && (noWorktreeRepos || (!failed && blocked.length > 0))
 
   return (
     <div ref={root} className="min-w-0">
@@ -580,17 +744,61 @@ function Pending({ card, agent }: { card: WorkflowSuggestion; agent: string }) {
         allowAlways={false}
         shortcuts
         status="pending"
-        note={note && <span className={cn(blocked.length > 0 && 'text-warning')}>{note}</span>}
+        note={note && <span className={cn(warningNote && 'text-warning')}>{note}</span>}
         approveDisabled={
           !save &&
-          ((waiting && blocked.length > 0) || (stepModelState.mode === 'locked' && !lockedPick))
+          ((waiting && blocked.length > 0) ||
+            noWorktreeRepos ||
+            (stepModelState.mode === 'locked' && !lockedPick))
         }
         hideActions={starting}
         onApprove={() => answerWith(save ? 'save' : 'start')}
         onDeny={() => void answerWith(save ? 'not_save' : 'decline').catch(() => undefined)}
         preview={
           <div className="flex min-w-0 flex-col gap-3">
-            <Chart card={card} agent={agent} />
+            <Chart
+              card={card}
+              agent={agent}
+              onPick={customize ? selectIndex : undefined}
+              pickLabel={customize ? labelOf : undefined}
+            />
+            {customize && (
+              <>
+                <p className="text-small text-tertiary">{tx('execution.selectStep')}</p>
+                {index !== null && step && step.by === 'agent' && (
+                  <WorkflowStepInspector
+                    key={step.id}
+                    compact
+                    forRun
+                    step={step}
+                    stepTitle={localStepName(card.workflow, step.id)}
+                    stepIndex={index}
+                    hostId={scope.hostId}
+                    sessionPick={lockedPick}
+                    workflowPin={saved?.pins[step.id] ?? null}
+                    draftPin={pins[step.id] ?? null}
+                    onPinChange={(pin) =>
+                      setPins((old) => {
+                        const next = { ...old }
+                        if (pin) next[step.id] = pin
+                        else delete next[step.id]
+                        return next
+                      })
+                    }
+                    onClose={() => selectIndex(null)}
+                  />
+                )}
+                <ExecutionOptions
+                  defaults={{
+                    ...flow.settings?.execution,
+                    ...(templateId ? flow.settings?.templateExecution?.[templateId] : {}),
+                  }}
+                  value={execution}
+                  onChange={setExecution}
+                  locked={!!lockedPick}
+                />
+              </>
+            )}
             {save ? (
               <SaveFacts card={card} />
             ) : (
@@ -603,6 +811,16 @@ function Pending({ card, agent }: { card: WorkflowSuggestion; agent: string }) {
                   stepModel={stepModelState}
                   lockedPick={lockedPick}
                   onStepModelChange={setStepModelState}
+                  canUseWorktree={canUseWorktree}
+                  workspaceWhere={workspaceWhere}
+                  onWorkspaceWhereChange={setManualWorkspace}
+                  multiRepo={multiRepo}
+                  plainRoot={plainRoot}
+                  repoCandidates={repoCandidates}
+                  selectedRepos={selectedRepos}
+                  onToggleRepo={toggleRepo}
+                  onSelectAllRepos={() => setPickedRepos(repoCandidates.map((item) => item.path))}
+                  onClearRepos={() => setPickedRepos([])}
                   permissionMode={permissionMode}
                   onPermissionModeChange={setPermissionMode}
                   breaker={breakerState}
@@ -622,6 +840,22 @@ function Pending({ card, agent }: { card: WorkflowSuggestion; agent: string }) {
                   onChange={setStepModelState}
                   disabled={away}
                 />
+                {canUseWorktree ? (
+                  <WorkspacePicker
+                    where={workspaceWhere}
+                    onChangeWhere={setManualWorkspace}
+                    multiRepo={multiRepo}
+                    plainRoot={plainRoot}
+                    candidates={repoCandidates}
+                    selectedRepos={selectedRepos}
+                    onToggleRepo={toggleRepo}
+                    onSelectAllRepos={() => setPickedRepos(repoCandidates.map((item) => item.path))}
+                    onClearRepos={() => setPickedRepos([])}
+                    disabled={away}
+                  />
+                ) : (
+                  <Fact icon={Folder01Icon}>{t('workflow.card.projectFolder')}</Fact>
+                )}
                 <PermissionPicker
                   sourceAgentId={sourceAgentId}
                   sourceConfig={config}
@@ -644,6 +878,7 @@ function Pending({ card, agent }: { card: WorkflowSuggestion; agent: string }) {
               <Details
                 card={card}
                 agent={agent}
+                usesWorktree={canUseWorktree && workspaceWhere === 'worktree'}
                 onFile={() => setFile(true)}
                 onAnother={
                   save ? undefined : () => void answerWith('another').catch(() => undefined)
@@ -701,10 +936,22 @@ function Summary({ card }: { card: WorkflowSuggestion }) {
 
 // The flowchart.
 
-function Chart({ card, agent }: { card: WorkflowSuggestion; agent: string }) {
+function Chart({
+  card,
+  agent,
+  onPick,
+  pickLabel,
+}: {
+  card: WorkflowSuggestion
+  agent: string
+  onPick?: (index: number) => void
+  pickLabel?: (id: string) => string | undefined
+}) {
   const scope = useHostScope()
   return (
     <WorkflowChart
+      onPick={onPick}
+      pickLabel={pickLabel}
       workflow={card.workflow}
       agentId={card.agentId}
       agentName={agent}
@@ -740,6 +987,16 @@ function Facts({
   stepModel,
   lockedPick,
   onStepModelChange,
+  canUseWorktree,
+  workspaceWhere,
+  onWorkspaceWhereChange,
+  multiRepo,
+  plainRoot,
+  repoCandidates,
+  selectedRepos,
+  onToggleRepo,
+  onSelectAllRepos,
+  onClearRepos,
   permissionMode,
   onPermissionModeChange,
   breaker,
@@ -752,6 +1009,16 @@ function Facts({
   stepModel: StepModelSelection
   lockedPick: StepPick | null
   onStepModelChange: (next: StepModelSelection) => void
+  canUseWorktree: boolean
+  workspaceWhere: WorkspaceWhere
+  onWorkspaceWhereChange: (next: WorkspaceWhere) => void
+  multiRepo: boolean
+  plainRoot: boolean
+  repoCandidates: readonly WorktreeRepoCandidate[]
+  selectedRepos: readonly string[]
+  onToggleRepo: (repoPath: string, checked: boolean) => void
+  onSelectAllRepos: () => void
+  onClearRepos: () => void
   permissionMode: WorkflowPermissionMode | 'inherit'
   onPermissionModeChange: (next: WorkflowPermissionMode | 'inherit') => void
   breaker: { maxRounds: number | null; maxDurationMinutes: number | null; touched: boolean }
@@ -766,7 +1033,7 @@ function Facts({
   const steps = card.workflow.steps
   const agents = steps.filter((s) => s.by === 'agent').length
   const branches = steps.some((s) => s.outcomes.some((o) => o.to.length > 1))
-  const { pastMs, worktree } = card.facts
+  const { pastMs } = card.facts
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-meta text-secondary">
       <Fact icon={Clock01Icon}>
@@ -786,10 +1053,23 @@ function Facts({
       <Fact icon={DashboardSpeed01Icon}>
         {agents > 6 || branches ? t('workflow.card.usesMuchMore') : t('workflow.card.usesMore')}
       </Fact>
-      {worktree !== null && (
-        <Fact icon={worktree ? GitBranchIcon : Folder01Icon}>
-          {worktree ? t('workflow.card.worktree') : t('workflow.card.projectFolder')}
-        </Fact>
+      {canUseWorktree ? (
+        <WorkspacePicker
+          where={workspaceWhere}
+          onChangeWhere={onWorkspaceWhereChange}
+          multiRepo={multiRepo}
+          plainRoot={plainRoot}
+          candidates={repoCandidates}
+          selectedRepos={selectedRepos}
+          onToggleRepo={onToggleRepo}
+          onSelectAllRepos={onSelectAllRepos}
+          onClearRepos={onClearRepos}
+          disabled={disabled}
+        />
+      ) : (
+        card.facts.worktree !== null && (
+          <Fact icon={Folder01Icon}>{t('workflow.card.projectFolder')}</Fact>
+        )
       )}
       <PermissionPicker
         sourceAgentId={sourceAgentId}
@@ -800,6 +1080,132 @@ function Facts({
       />
       <CircuitBreakerPicker value={breaker} onChange={onBreakerChange} disabled={disabled} />
     </div>
+  )
+}
+
+/** Workspace selector on workflow suggestion cards: switch between project folder and a new worktree (with multi-repo selection). */
+function WorkspacePicker({
+  where,
+  onChangeWhere,
+  multiRepo,
+  plainRoot,
+  candidates,
+  selectedRepos,
+  onToggleRepo,
+  onSelectAllRepos,
+  onClearRepos,
+  disabled,
+}: {
+  where: WorkspaceWhere
+  onChangeWhere: (next: WorkspaceWhere) => void
+  multiRepo: boolean
+  plainRoot: boolean
+  candidates: readonly WorktreeRepoCandidate[]
+  selectedRepos: readonly string[]
+  onToggleRepo: (repoPath: string, checked: boolean) => void
+  onSelectAllRepos: () => void
+  onClearRepos: () => void
+  disabled: boolean
+}) {
+  const { t } = useTranslation('session')
+  const isWorktree = where === 'worktree'
+  const needsRepos = isWorktree && multiRepo && selectedRepos.length === 0
+  const triggerLabel = !isWorktree
+    ? t('workflow.card.projectFolder')
+    : multiRepo
+      ? selectedRepos.length > 0
+        ? t('worktree.newMultiTrigger', { count: selectedRepos.length })
+        : t('workflow.card.worktreeChooseRepos')
+      : t('workflow.card.worktree')
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label={t('workflow.card.workspacePicker.label')}
+            className={cn(
+              'inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md border bg-card px-2 py-0.5 text-meta transition-colors hover:text-primary disabled:opacity-50',
+              needsRepos
+                ? 'border-(--workflow-bad-edge) text-warning hover:text-warning'
+                : 'border-(--thread-line) text-secondary',
+            )}
+          />
+        }
+      >
+        <Glyph
+          icon={isWorktree ? WORKTREE_ICON : Folder01Icon}
+          size={13}
+          className={cn('shrink-0', needsRepos ? 'text-warning' : 'text-tertiary')}
+        />
+        <span className="min-w-0 truncate">{triggerLabel}</span>
+        <Glyph icon={ArrowDown01Icon} size={11} className="shrink-0 text-tertiary" />
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        align="start"
+        sideOffset={6}
+        className="w-80 max-w-[calc(100vw-2rem)] gap-2 p-2.5"
+      >
+        <SegmentedControl<WorkspaceWhere>
+          aria-label={t('workflow.card.workspacePicker.label')}
+          variant="tray"
+          fullWidth
+          value={where}
+          onChange={onChangeWhere}
+          options={[
+            {
+              value: 'local',
+              label: t('workflow.card.workspacePicker.local'),
+              icon: <Glyph icon={Folder01Icon} size={14} />,
+            },
+            {
+              value: 'worktree',
+              label: t('workflow.card.worktree'),
+              icon: <Glyph icon={WORKTREE_ICON} size={14} />,
+            },
+          ]}
+        />
+        {where === 'local' ? (
+          <p className="px-1 text-small leading-relaxed text-tertiary">
+            {multiRepo
+              ? t('workflow.card.workspacePicker.localMultiHint')
+              : t('workflow.card.workspacePicker.localHint')}
+          </p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {multiRepo && candidates.length > 0 ? (
+              <>
+                <WorktreeRepoChecklist
+                  candidates={candidates}
+                  selectedRepos={selectedRepos}
+                  onToggleRepo={onToggleRepo}
+                  onSelectAllRepos={onSelectAllRepos}
+                  onClearRepos={onClearRepos}
+                />
+                {selectedRepos.length === 0 && (
+                  <p className="flex items-start gap-1.5 px-1 text-meta text-warning">
+                    <Glyph icon={Alert02Icon} size={13} className="mt-px shrink-0" />
+                    <span className="min-w-0">{t('worktree.selectAtLeastOneRepo')}</span>
+                  </p>
+                )}
+                {plainRoot && (
+                  <p className="px-1 text-small text-tertiary">
+                    {t('worktree.plainFolderShareHint')}
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="px-1 text-small leading-relaxed text-tertiary">
+                {t('workflow.card.workspacePicker.worktreeHint')}
+              </p>
+            )}
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -962,6 +1368,8 @@ function StepModelPicker({
   const { hostId } = useHostScope()
   const entries = useAgentOptionsStore((s) => optionsOn(s, hostId))
   const hostWorkflows = useHostWorkflows(hostId)
+  const { providers } = useHostModelProviders(hostId)
+  const provider = providerViewOf(lockedPick?.model)
   const settingsPool = hostWorkflows.settings?.autoModelPool ?? null
   const effectivePool = value.poolOverride !== undefined ? value.poolOverride : settingsPool
 
@@ -970,8 +1378,11 @@ function StepModelPicker({
     const entry = entries[lockedPick.agentId]
     const names = pickNames(entry, lockedPick)
     const live = lockedPick.agentId === sourceAgentId ? sourceConfig : undefined
-    const modelLabel =
-      names.model ?? optionChoiceName(live, 'model', lockedPick.model) ?? lockedPick.model
+    const modelLabel = provider
+      ? [providers.find((p) => p.id === provider.providerId)?.name, provider.model]
+          .filter(Boolean)
+          .join(' · ')
+      : (names.model ?? optionChoiceName(live, 'model', lockedPick.model) ?? lockedPick.model)
     const effortLabel =
       names.effort ??
       optionChoiceName(live, 'thought_level', lockedPick.effort) ??
@@ -1013,6 +1424,7 @@ function StepModelPicker({
       poolOverride: value.poolOverride,
       agentId: seedAgentId,
       values: settled,
+
       customModel: '',
     })
   }
@@ -1125,7 +1537,8 @@ function StepModelPicker({
                 values={value.values}
                 hostId={hostId}
                 triggerClassName="w-full justify-between px-2"
-                onChoose={(id, model) => {
+                activeProvider={providerViewOf(value.route)}
+                onChoose={(id, model, external) => {
                   const entry = optionsOn(useAgentOptionsStore.getState(), hostId)[id]
                   const next = {
                     ...(picksOf(useAgentOptionsStore.getState(), hostId, id) ?? {}),
@@ -1135,13 +1548,14 @@ function StepModelPicker({
                     if (model === null) delete next[opt.id]
                     else next[opt.id] = model
                   }
-                  const settled = entry ? startValues(entry, next) : next
+                  const settled = external ? {} : entry ? startValues(entry, next) : next
                   onChange({
                     mode: 'locked',
                     touched: true,
                     poolOverride: value.poolOverride,
                     agentId: id,
                     values: settled,
+                    route: external?.value ?? null,
                     customModel: '',
                   })
                 }}
@@ -1165,6 +1579,7 @@ function StepModelPicker({
                     mode: 'locked',
                     touched: true,
                     customModel: event.target.value,
+                    route: null,
                   })
                 }
                 placeholder={t('workflow.card.modelPicker.customModelPlaceholder')}
@@ -1412,31 +1827,33 @@ function Progress({ items }: { items: StartProgress[] }) {
         <li
           key={i}
           className={cn(
-            'flex min-w-0 items-center gap-2.5',
+            'flex min-w-0 flex-col gap-1',
             stopped >= 0 && i > stopped ? 'text-tertiary' : 'text-primary',
           )}
         >
-          <span className="grid size-4 shrink-0 place-items-center">
-            {progress.state === 'done' ? (
-              <Glyph icon={CheckmarkCircle02Icon} size={15} className="text-success" />
-            ) : progress.state === 'failed' ? (
-              <Glyph icon={CancelCircleIcon} size={15} className="text-danger" />
-            ) : progress.state === 'running' ? (
-              <TurnDots phase="working" />
-            ) : (
-              <span className="size-3 rounded-full border border-(--thread-line-strong)" />
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="grid size-4 shrink-0 place-items-center">
+              {progress.state === 'done' ? (
+                <Glyph icon={CheckmarkCircle02Icon} size={15} className="text-success" />
+              ) : progress.state === 'failed' ? (
+                <Glyph icon={CancelCircleIcon} size={15} className="text-danger" />
+              ) : progress.state === 'running' ? (
+                <TurnDots phase="working" />
+              ) : (
+                <span className="size-3 rounded-full border border-(--thread-line-strong)" />
+              )}
+            </span>
+            <span className="min-w-0 truncate">{itemText(progress.item, t)}</span>
+            {progress.item.kind === 'add' && (
+              <span className="shrink-0 text-meta text-tertiary">
+                {t('workflow.card.version', { version: progress.item.version })}
+              </span>
             )}
-          </span>
-          <span className="max-w-full shrink-0 truncate">{itemText(progress.item, t)}</span>
-          {progress.item.kind === 'add' && (
-            <span className="shrink-0 text-meta text-tertiary">
-              {t('workflow.card.version', { version: progress.item.version })}
-            </span>
-          )}
+          </div>
           {progress.state === 'failed' && progress.error && (
-            <span className="min-w-0 flex-1 truncate text-meta text-danger" title={progress.error}>
+            <p className="pl-6.5 text-meta leading-relaxed break-words text-danger">
               {progress.error}
-            </span>
+            </p>
           )}
         </li>
       ))}
@@ -1449,11 +1866,13 @@ function Progress({ items }: { items: StartProgress[] }) {
 function Details({
   card,
   agent,
+  usesWorktree,
   onFile,
   onAnother,
 }: {
   card: WorkflowSuggestion
   agent: string
+  usesWorktree: boolean
   onFile: () => void
   onAnother: (() => void) | undefined
 }) {
@@ -1472,8 +1891,7 @@ function Details({
             : t('workflow.card.source.marketplace', { name, handle: source.handle })
           : t('workflow.card.source.draft', { agent })
   const tools = card.tools.map((tool) => tool.title)
-  const where =
-    card.facts.worktree === false ? t('workflow.card.may.folder') : t('workflow.card.may.worktree')
+  const where = usesWorktree ? t('workflow.card.may.worktree') : t('workflow.card.may.folder')
   return (
     <div className="flex min-w-0 flex-col gap-2 border-t border-(--thread-line) pt-3 text-meta">
       <button
@@ -1668,6 +2086,7 @@ function StartedLine({
           <Glyph icon={ArrowRight01Icon} size={13} />
         </button>
       </div>
+      <OriginWait taskId={taskId} />
     </div>
   )
 }

@@ -61,7 +61,11 @@ export interface UsageFilters {
   model: string | null
   /** Selected project path ('' for no project / scratch), or null for all projects. */
   project: string | null
-  bot: { id: string; name: string } | null
+  bot: {
+    id: string
+    name: string
+    workflow?: { taskId: string; taskName: string; stepId?: string }
+  } | null
 }
 
 /** The page's figures, with the days they were read for. */
@@ -94,7 +98,7 @@ export interface UsagePage {
 export const CLOCK_DAYS = 30
 
 /** 分解卡片的分组维度。 */
-export type UsageBreakdownGrouping = 'model' | 'project' | 'agent' | 'type' | 'bot'
+export type UsageBreakdownGrouping = 'model' | 'project' | 'agent' | 'type' | 'bot' | 'workflow'
 
 /** 趋势图图例中被用户手动隐藏的 Agent 集合（按绘制序列标识对齐）。 */
 export interface UsageTrendLegendState {
@@ -521,7 +525,7 @@ export async function loadUsagePage(): Promise<void> {
                     byHour ? clock : null,
                     filters.model,
                     filters.project,
-                    filters.bot?.id,
+                    filters.bot,
                   ),
                 ),
               ] as const,
@@ -591,11 +595,31 @@ function usedBy(summaries: ReadonlyMap<string | null, UsageSummary>): Record<str
 
 class MissingBotFilter extends Error {}
 
+export function ownerParams(owner?: UsageFilters['bot']) {
+  if (owner?.workflow)
+    return {
+      workflowTaskId: owner.workflow.taskId,
+      ...(owner.workflow.stepId ? { workflowStepId: owner.workflow.stepId } : {}),
+    }
+  return owner ? { botId: owner.id } : {}
+}
+export function confirmedOwner(
+  result: UsageSummary,
+  filter: { workflowTaskId?: string; workflowStepId?: string; botId?: string },
+) {
+  return (
+    result.botId === filter.botId &&
+    result.workflowTaskId === filter.workflowTaskId &&
+    result.workflowStepId === filter.workflowStepId
+  )
+}
 async function querySummary(hostId: string | null, params: ReturnType<typeof summaryParams>) {
   const result = await hostAt(hostId, 'usage.summary', params)
   // An older host silently drops unknown fields. Its unfiltered totals must never appear under a Bot chip.
-  if (params.botId && result.botId !== params.botId)
-    throw new MissingBotFilter(i18n.t('usage:bot.update'))
+  if (!confirmedOwner(result, params))
+    throw new MissingBotFilter(
+      i18n.t('workflowTaskId' in params ? 'usage:workflow.update' : 'usage:bot.update'),
+    )
   return result
 }
 
@@ -607,10 +631,10 @@ function summaryParams(
   clock: DayRange | null,
   model: string | null,
   project: string | null,
-  botId?: string,
+  owner?: UsageFilters['bot'],
 ) {
   return {
-    ...(botId ? { botId } : {}),
+    ...ownerParams(owner),
     dayStarts,
     from: range.from,
     to: range.to,
@@ -648,7 +672,7 @@ async function readHostPart(hostId: string | null): Promise<void> {
         clock,
         page.filters.model,
         page.filters.project,
-        page.filters.bot?.id,
+        page.filters.bot,
       ),
     )
   const sameTime = page.compare.kind === 'sameTime' ? page.compare.range : null

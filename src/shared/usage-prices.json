@@ -1,5 +1,5 @@
 {
-  "asOf": "2026-12-12",
+  "asOf": "2026-12-16",
   "models": {
     "abliterated-model": {
       "input": 0.000001,
@@ -1777,6 +1777,18 @@
       "cacheRead": 7e-9,
       "cacheWrite": 3.0002e-7
     },
+    "databricks-deepseek-v4-1-flash-1017-fast": {
+      "input": 5.9997e-7,
+      "output": 0.00000240002,
+      "cacheRead": 1.4e-8,
+      "cacheWrite": 5.9997e-7
+    },
+    "databricks-deepseek-v4-1-flash-1214": {
+      "input": 3e-7,
+      "output": 0.0000012,
+      "cacheRead": 6e-9,
+      "cacheWrite": 3e-7
+    },
     "databricks-deepseek-v4-flash-0731": {
       "input": 1.4e-7,
       "output": 2.8e-7,
@@ -2509,6 +2521,12 @@
       "cacheRead": 2e-8,
       "cacheWrite": 0
     },
+    "deepseek-v4-1-flash-1214": {
+      "input": 1.125e-7,
+      "output": 4.5e-7,
+      "cacheRead": 2.25e-9,
+      "cacheWrite": 0
+    },
     "deepseek-v4-flash": {
       "input": 3e-7,
       "output": 0.0000012,
@@ -2522,9 +2540,9 @@
       "cacheWrite": 0
     },
     "deepseek-v4-flash-0731:variant1": {
-      "input": 4.4e-7,
-      "output": 0.00000132,
-      "cacheRead": 0,
+      "input": 4.8e-7,
+      "output": 0.00000144,
+      "cacheRead": 4.8e-8,
       "cacheWrite": 0
     },
     "deepseek-v4-flash-202605": {
@@ -2570,21 +2588,21 @@
       "cacheWrite": 0
     },
     "deepseek-v4-pro:variant1": {
-      "input": 0.0000024,
-      "output": 0.0000048,
-      "cacheRead": 0,
+      "input": 0.00000255,
+      "output": 0.0000051,
+      "cacheRead": 2.4e-7,
       "cacheWrite": 0
     },
     "deepseek-v4-pro:variant2": {
-      "input": 0.00000165,
-      "output": 0.000003301,
-      "cacheRead": 1.38e-7,
+      "input": 0.0000017,
+      "output": 0.0000034,
+      "cacheRead": 1.5e-7,
       "cacheWrite": 0
     },
     "deepseek-v4-pro:variant3": {
-      "input": 0.0000024,
-      "output": 0.0000048,
-      "cacheRead": 0,
+      "input": 0.00000255,
+      "output": 0.0000051,
+      "cacheRead": 2.4e-7,
       "cacheWrite": 0
     },
     "deepseek-v4.1-flash": {
@@ -2615,6 +2633,12 @@
       "input": 2e-7,
       "output": 8e-7,
       "cacheRead": 4e-9,
+      "cacheWrite": 0
+    },
+    "deepseek-v4.1-flash-1214": {
+      "input": 3e-7,
+      "output": 0.0000012,
+      "cacheRead": 7e-9,
       "cacheWrite": 0
     },
     "deepseek-v4.1-flash-260910": {
@@ -2699,6 +2723,36 @@
       "input": 2.25e-7,
       "output": 9e-7,
       "cacheRead": 4.5e-9,
+      "cacheWrite": 0
+    },
+    "deepseek-v4p1-flash-1214": {
+      "input": 1.5e-7,
+      "output": 6e-7,
+      "cacheRead": 3e-9,
+      "cacheWrite": 0
+    },
+    "deepseek-v4p1-flash-1214-spot": {
+      "input": 7.5e-8,
+      "output": 3e-7,
+      "cacheRead": 1.5e-9,
+      "cacheWrite": 0
+    },
+    "deepseek-v4p1-flash-1214-ultrafast": {
+      "input": 3.75e-7,
+      "output": 0.0000015,
+      "cacheRead": 7.5e-9,
+      "cacheWrite": 0
+    },
+    "deepseek-v4p1-flash-1214-us": {
+      "input": 1.875e-7,
+      "output": 7.5e-7,
+      "cacheRead": 3.75e-9,
+      "cacheWrite": 0
+    },
+    "deepseek-v4p1-flash-1214-us-spot": {
+      "input": 9.375e-8,
+      "output": 3.75e-7,
+      "cacheRead": 1.875e-9,
       "cacheWrite": 0
     },
     "deepseek-v4p1-flash-spot": {
@@ -3300,14 +3354,14 @@
       "cacheWrite": 0
     },
     "fugu-ultra-v1-0": {
-      "input": 0.0000075,
-      "output": 0.000045,
-      "cacheRead": 0.0000015,
+      "input": 0.000005,
+      "output": 0.00003,
+      "cacheRead": 5e-7,
       "cacheWrite": 0,
       "above272k": {
-        "input": 0.000015,
-        "output": 0.0000675,
-        "cacheRead": 0.000003,
+        "input": 0.00001,
+        "output": 0.000045,
+        "cacheRead": 0.000001,
         "cacheWrite": 0
       }
     },
@@ -3429,6 +3483,12 @@
       "input": 0.000003,
       "output": 0.000015,
       "cacheRead": 3e-7,
+      "cacheWrite": 0
+    },
+    "fw-kimi-k3.1-pro": {
+      "input": 0.0000025,
+      "output": 0.0000125,
+      "cacheRead": 2.5e-7,
       "cacheWrite": 0
     },
     "fw-minimax-m2.5": {
@@ -4080,9 +4140,9 @@
       "cacheWrite": 0
     },
     "glm-5-1": {
-      "input": 8.25e-7,
-      "output": 0.000003301,
-      "cacheRead": 1.65e-7,
+      "input": 9.9e-7,
+      "output": 0.0000038,
+      "cacheRead": 2e-7,
       "cacheWrite": 0
     },
     "glm-5-2": {
@@ -4092,27 +4152,33 @@
       "cacheWrite": 0
     },
     "glm-5-2:variant1": {
-      "input": 0.0000011,
-      "output": 0.000003851,
-      "cacheRead": 2.75e-7,
+      "input": 0.0000012,
+      "output": 0.0000041,
+      "cacheRead": 2.9e-7,
       "cacheWrite": 0
     },
     "glm-5-2:variant2": {
-      "input": 0.0000014,
-      "output": 0.0000044,
-      "cacheRead": 0,
+      "input": 0.0000015,
+      "output": 0.0000047,
+      "cacheRead": 3.1e-7,
       "cacheWrite": 0
     },
     "glm-5-3": {
       "input": 0.0000014,
       "output": 0.0000044,
-      "cacheRead": 0,
+      "cacheRead": 2.6e-7,
       "cacheWrite": 0
     },
     "glm-5-3-flash": {
       "input": 7.5e-8,
       "output": 2.5e-7,
       "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "glm-5-4": {
+      "input": 0.0000014,
+      "output": 0.0000044,
+      "cacheRead": 3e-7,
       "cacheWrite": 0
     },
     "glm-5-code": {
@@ -6088,6 +6154,13 @@
       "cacheRead": 4.225e-8,
       "cacheWrite": 0
     },
+    "in.anthropic.claude-haiku-5-5": {
+      "input": 1.1e-7,
+      "output": 5.5e-7,
+      "cacheRead": 1.1e-8,
+      "cacheWrite": 1.375e-7,
+      "cacheWrite1h": 2.2e-7
+    },
     "in.anthropic.claude-opus-5": {
       "input": 0.0000055,
       "output": 0.0000275,
@@ -6365,27 +6438,27 @@
       "cacheWrite": 0
     },
     "kimi-k2-6": {
-      "input": 8.939e-7,
-      "output": 0.0000037131,
-      "cacheRead": 1.788e-7,
+      "input": 9.5e-7,
+      "output": 0.000004,
+      "cacheRead": 1.9e-7,
       "cacheWrite": 0
     },
     "kimi-k2-7-code": {
       "input": 9.5e-7,
       "output": 0.000004,
-      "cacheRead": 0,
+      "cacheRead": 2.2e-7,
       "cacheWrite": 0
     },
     "kimi-k2-7-code-highspeed": {
       "input": 0.0000019,
       "output": 0.000008,
-      "cacheRead": 0,
+      "cacheRead": 4.4e-7,
       "cacheWrite": 0
     },
     "kimi-k2-7-code:variant1": {
-      "input": 8.939e-7,
-      "output": 0.0000037131,
-      "cacheRead": 1.788e-7,
+      "input": 9.3e-7,
+      "output": 0.0000039,
+      "cacheRead": 1.9e-7,
       "cacheWrite": 0
     },
     "kimi-k2-instruct": {
@@ -6493,7 +6566,7 @@
     "kimi-k3-1-pro": {
       "input": 0.000002,
       "output": 0.00001,
-      "cacheRead": 0.0000018,
+      "cacheRead": 1.84e-7,
       "cacheWrite": 0
     },
     "kimi-k3-fast": {
@@ -7487,6 +7560,12 @@
       "cacheRead": 0,
       "cacheWrite": 0
     },
+    "lyria-4": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
     "lyria-realtime-exp": {
       "input": 0,
       "output": 0,
@@ -7826,19 +7905,19 @@
     "mimo-v2-6-flash": {
       "input": 1.4e-7,
       "output": 2.8e-7,
-      "cacheRead": 0,
+      "cacheRead": 3e-9,
       "cacheWrite": 0
     },
     "mimo-v2-6-pro": {
       "input": 4.35e-7,
       "output": 8.7e-7,
-      "cacheRead": 0,
+      "cacheRead": 4e-9,
       "cacheWrite": 0
     },
     "mimo-v2-6-pro-ultraspeed": {
       "input": 0.00000435,
       "output": 0.0000087,
-      "cacheRead": 0,
+      "cacheRead": 4e-8,
       "cacheWrite": 0
     },
     "mimo-v2-flash": {
@@ -8010,9 +8089,15 @@
       "cacheWrite": 0
     },
     "minimax-m4": {
-      "input": 8e-7,
-      "output": 0.0000031,
-      "cacheRead": 5e-8,
+      "input": 6e-7,
+      "output": 0.000002325,
+      "cacheRead": 3.75e-8,
+      "cacheWrite": 0
+    },
+    "minimax-m4-highspeed": {
+      "input": 0.000002,
+      "output": 0.00000775,
+      "cacheRead": 1.25e-7,
       "cacheWrite": 0
     },
     "minimax.minimax-m2": {
@@ -8448,8 +8533,8 @@
       "cacheWrite": 0
     },
     "mistral-small-4": {
-      "input": 1.5e-7,
-      "output": 6e-7,
+      "input": 1.88e-7,
+      "output": 7.5e-7,
       "cacheRead": 0,
       "cacheWrite": 0
     },
@@ -8777,6 +8862,12 @@
       "cacheRead": 0,
       "cacheWrite": 0
     },
+    "muse-ember-1-1": {
+      "input": 9e-8,
+      "output": 4.4e-7,
+      "cacheRead": 3e-9,
+      "cacheWrite": 0
+    },
     "muse-ember-1.0": {
       "input": 1e-7,
       "output": 5e-7,
@@ -9026,13 +9117,13 @@
     "nova-lite-1-0": {
       "input": 6.9e-8,
       "output": 2.8e-7,
-      "cacheRead": 3.86e-8,
+      "cacheRead": 1.8e-8,
       "cacheWrite": 0
     },
     "nova-lite-2": {
-      "input": 3.8e-7,
-      "output": 0.00000316,
-      "cacheRead": 2.128e-7,
+      "input": 3.6e-7,
+      "output": 0.000003,
+      "cacheRead": 1e-7,
       "cacheWrite": 0
     },
     "nova-lite-v1": {
@@ -9050,7 +9141,7 @@
     "nova-micro-1-0": {
       "input": 4e-8,
       "output": 1.6e-7,
-      "cacheRead": 2.24e-8,
+      "cacheRead": 1.1e-8,
       "cacheWrite": 0
     },
     "nova-micro-v1": {
@@ -9072,9 +9163,9 @@
       "cacheWrite": 0
     },
     "nova-pro-1-0": {
-      "input": 0.0000024,
-      "output": 0.0000096,
-      "cacheRead": 0,
+      "input": 9e-7,
+      "output": 0.0000036,
+      "cacheRead": 2.5e-7,
       "cacheWrite": 0
     },
     "nova-pro-v1": {
@@ -9701,6 +9792,12 @@
       "cacheRead": 2.781e-7,
       "cacheWrite": 0
     },
+    "qwen-audio-3-1-understanding": {
+      "input": 0.00000106,
+      "output": 4.8e-7,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
     "qwen-coder": {
       "input": 3e-7,
       "output": 0.0000015,
@@ -10278,14 +10375,14 @@
       "cacheWrite": 0
     },
     "qwen3-5-122b-a10b": {
-      "input": 1.15e-7,
-      "output": 9.17e-7,
+      "input": 1.7e-7,
+      "output": 0.00000135,
       "cacheRead": 0,
       "cacheWrite": 0
     },
     "qwen3-5-27b": {
-      "input": 8.6e-8,
-      "output": 6.88e-7,
+      "input": 1.3e-7,
+      "output": 0.000001,
       "cacheRead": 0,
       "cacheWrite": 0
     },
@@ -10296,8 +10393,8 @@
       "cacheWrite": 0
     },
     "qwen3-5-397b-a17b": {
-      "input": 1.72e-7,
-      "output": 0.000001032,
+      "input": 2.5e-7,
+      "output": 0.0000015,
       "cacheRead": 0,
       "cacheWrite": 0
     },
@@ -10320,20 +10417,20 @@
       "cacheWrite": 0
     },
     "qwen3-5-flash:variant1": {
-      "input": 2.9e-8,
-      "output": 2.87e-7,
+      "input": 3.3e-8,
+      "output": 3.2e-7,
       "cacheRead": 0,
       "cacheWrite": 0
     },
     "qwen3-5-omni-flash": {
-      "input": 8e-7,
-      "output": 0.0000044,
+      "input": 4e-7,
+      "output": 0.0000022,
       "cacheRead": 0,
       "cacheWrite": 0
     },
     "qwen3-5-omni-plus": {
-      "input": 0.0000028,
-      "output": 0.0000166,
+      "input": 0.0000014,
+      "output": 0.0000083,
       "cacheRead": 0,
       "cacheWrite": 0
     },
@@ -10344,14 +10441,14 @@
       "cacheWrite": 0
     },
     "qwen3-5-plus:variant1": {
-      "input": 1.15e-7,
-      "output": 6.88e-7,
+      "input": 1.3e-7,
+      "output": 7.8e-7,
       "cacheRead": 0,
       "cacheWrite": 0
     },
     "qwen3-6-27b": {
-      "input": 4.12564e-7,
-      "output": 0.000002475384,
+      "input": 5e-7,
+      "output": 0.000003,
       "cacheRead": 0,
       "cacheWrite": 0
     },
@@ -10368,8 +10465,8 @@
       "cacheWrite": 0
     },
     "qwen3-6-flash:variant1": {
-      "input": 1.65e-7,
-      "output": 9.9e-7,
+      "input": 1.85e-7,
+      "output": 0.0000011,
       "cacheRead": 0,
       "cacheWrite": 0
     },
@@ -10380,8 +10477,8 @@
       "cacheWrite": 0
     },
     "qwen3-6-plus:variant1": {
-      "input": 2.76e-7,
-      "output": 0.000001651,
+      "input": 3.1e-7,
+      "output": 0.00000185,
       "cacheRead": 0,
       "cacheWrite": 0
     },
@@ -10392,33 +10489,33 @@
       "cacheWrite": 0
     },
     "qwen3-7-flash:variant1": {
-      "input": 2.8e-8,
-      "output": 1.1e-7,
+      "input": 2.9e-8,
+      "output": 1.2e-7,
       "cacheRead": 6e-9,
       "cacheWrite": 0
     },
     "qwen3-7-max": {
       "input": 0.0000025,
       "output": 0.0000075,
-      "cacheRead": 0,
+      "cacheRead": 5.5e-7,
       "cacheWrite": 0
     },
     "qwen3-7-max:variant1": {
-      "input": 0.00000165,
-      "output": 0.000004951,
-      "cacheRead": 0,
+      "input": 0.00000185,
+      "output": 0.0000055,
+      "cacheRead": 3.8e-7,
       "cacheWrite": 0
     },
     "qwen3-7-plus": {
       "input": 4e-7,
       "output": 0.0000016,
-      "cacheRead": 0,
+      "cacheRead": 9e-8,
       "cacheWrite": 0
     },
     "qwen3-7-plus:variant1": {
-      "input": 2.76e-7,
-      "output": 0.000001101,
-      "cacheRead": 5.6e-8,
+      "input": 3.1e-7,
+      "output": 0.00000125,
+      "cacheRead": 6.5e-8,
       "cacheWrite": 0
     },
     "qwen3-8-27b": {
@@ -10428,33 +10525,33 @@
       "cacheWrite": 0
     },
     "qwen3-8-flash": {
-      "input": 1.6e-7,
+      "input": 1.5e-7,
       "output": 4.7e-7,
-      "cacheRead": 0,
+      "cacheRead": 1.6e-8,
       "cacheWrite": 0
     },
     "qwen3-8-max": {
       "input": 0.000002,
       "output": 0.000006,
-      "cacheRead": 0,
+      "cacheRead": 2.5e-7,
       "cacheWrite": 0
     },
     "qwen3-8-max-0902": {
       "input": 0.000002,
       "output": 0.000006,
-      "cacheRead": 0,
+      "cacheRead": 2.5e-7,
       "cacheWrite": 0
     },
     "qwen3-8-max:variant1": {
-      "input": 0.00000165,
-      "output": 0.000004951,
-      "cacheRead": 0,
+      "input": 0.0000018,
+      "output": 0.0000054,
+      "cacheRead": 2.3e-7,
       "cacheWrite": 0
     },
     "qwen3-8-omni-flash": {
-      "input": 3e-7,
-      "output": 9.4e-7,
-      "cacheRead": 0,
+      "input": 1.5e-7,
+      "output": 4.7e-7,
+      "cacheRead": 1.6e-8,
       "cacheWrite": 0
     },
     "qwen3-8b": {
@@ -10823,6 +10920,12 @@
       "cacheRead": 2.5e-7,
       "cacheWrite": 0
     },
+    "qwen4-35b-a3b": {
+      "input": 5.7e-8,
+      "output": 3.39e-7,
+      "cacheRead": 2.8e-9,
+      "cacheWrite": 0
+    },
     "qwen4-max": {
       "input": 0.0000015,
       "output": 0.0000045,
@@ -10904,33 +11007,33 @@
       "cacheWrite": 0
     },
     "seed-2-0-code": {
-      "input": 4e-7,
-      "output": 0.0000024,
-      "cacheRead": 0,
+      "input": 5.5e-7,
+      "output": 0.0000033,
+      "cacheRead": 1.1e-7,
       "cacheWrite": 0
     },
     "seed-2-0-lite": {
-      "input": 3.1e-7,
-      "output": 0.0000025,
-      "cacheRead": 0,
+      "input": 2.7e-7,
+      "output": 0.00000215,
+      "cacheRead": 5.4e-8,
       "cacheWrite": 0
     },
     "seed-2-0-mini": {
-      "input": 1.2e-7,
-      "output": 5e-7,
-      "cacheRead": 0,
+      "input": 1.1e-7,
+      "output": 4.4e-7,
+      "cacheRead": 2.2e-8,
       "cacheWrite": 0
     },
     "seed-2-0-pro": {
-      "input": 6.3e-7,
-      "output": 0.00000379,
-      "cacheRead": 0,
+      "input": 5.5e-7,
+      "output": 0.0000033,
+      "cacheRead": 1.1e-7,
       "cacheWrite": 0
     },
     "seed-2-1-turbo": {
-      "input": 6.3e-7,
-      "output": 0.00000313,
-      "cacheRead": 0,
+      "input": 5.5e-7,
+      "output": 0.00000275,
+      "cacheRead": 1.1e-7,
       "cacheWrite": 0
     },
     "seed-2.0-code": {
@@ -11178,6 +11281,18 @@
         "output": 0.0000599998,
         "cacheRead": 8.0003e-7,
         "cacheWrite": 0.00001999998
+      }
+    },
+    "system.ai.gpt-6-3-astra": {
+      "input": 0.000008,
+      "output": 0.00004,
+      "cacheRead": 4e-7,
+      "cacheWrite": 0.000008,
+      "above272k": {
+        "input": 0.000016,
+        "output": 0.00006,
+        "cacheRead": 8e-7,
+        "cacheWrite": 0.000016
       }
     },
     "system.ai.kimi-k3": {

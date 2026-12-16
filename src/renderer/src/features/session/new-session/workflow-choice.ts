@@ -64,6 +64,8 @@ function loadModes(chosen: Record<string, string>): Record<string, NewSessionMod
 }
 
 interface WorkflowChoiceStore {
+  execution?: import('@shared/workflow').WorkflowExecution
+
   /** 各项目上次选中的本地工作流 ID（保留持久化，跨版本兼容）。 */
   chosen: Record<string, string>
   /** 各项目当前处于 Chat 还是 Workflow 模式。 */
@@ -109,6 +111,7 @@ export const useWorkflowChoice = create<WorkflowChoiceStore>(() => ({
   stepPins: {},
   stepModelMode: 'default',
   autoPoolOverride: undefined,
+  execution: undefined,
   maxRounds: undefined,
   maxDurationMinutes: undefined,
   aiPrefs: { ...DEFAULT_AI_PREFS },
@@ -154,6 +157,7 @@ export function chooseWorkflow(projectPath: string, workflowId: string | null): 
       stepPins: {},
       stepModelMode: 'default',
       autoPoolOverride: undefined,
+      execution: undefined,
       maxRounds: undefined,
       maxDurationMinutes: undefined,
     }
@@ -179,6 +183,7 @@ export function chooseWorkflowSelection(projectPath: string, selection: Workflow
       stepPins: {},
       stepModelMode: 'default',
       autoPoolOverride: undefined,
+      execution: undefined,
       maxRounds: undefined,
       maxDurationMinutes: undefined,
     }
@@ -198,6 +203,7 @@ export function clearWorkflowSelection(projectPath: string): void {
       stepPins: {},
       stepModelMode: 'default',
       autoPoolOverride: undefined,
+      execution: undefined,
       maxRounds: undefined,
       maxDurationMinutes: undefined,
     }
@@ -259,6 +265,7 @@ export function taskStarted(): void {
     stepPins: {},
     stepModelMode: 'default',
     autoPoolOverride: undefined,
+    execution: undefined,
     maxRounds: undefined,
     maxDurationMinutes: undefined,
   })

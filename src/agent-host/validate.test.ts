@@ -2326,6 +2326,27 @@ describe('comment and direct edit requests', () => {
       botId: 'one',
     })
     expect(posix['usage.summary']({ ...base, byBot: true })).toEqual({ ...base, byBot: true })
+    for (const filter of [
+      { byWorkflow: true },
+      { workflowTaskId: 't-aaaaaaaaaaaa' },
+      { workflowTaskId: 't-aaaaaaaaaaaa', workflowStepId: 'review' },
+    ]) {
+      expect(posix['usage.summary']({ ...base, ...filter, botSessions: ['fake'] })).toEqual({
+        ...base,
+        ...filter,
+      })
+    }
+    for (const filter of [
+      { byBot: true, byWorkflow: true },
+      { botId: 'one', workflowTaskId: 't-aaaaaaaaaaaa' },
+      { workflowStepId: 'review' },
+      { byWorkflow: 'yes' },
+      { workflowTaskId: '' },
+      { workflowTaskId: 'invalid' },
+      { byWorkflow: true, sessions: { offset: 0 } },
+    ])
+      rejects(() => posix['usage.summary']({ ...base, ...filter }))
+
     for (const botId of [null, '', 123, 'x'.repeat(4096)])
       rejects(() => posix['usage.summary']({ ...base, botId }))
     rejects(() => posix['usage.summary']({ ...base, byBot: 'yes' }))
@@ -3538,8 +3559,95 @@ describe('worktree requests', () => {
         }),
       )
     }
+  })
 
-    // tasks.update and StepPick.permissionMode accept only the 4 concrete tiers (plus null on StepPick).
+  it('constrains workflow execution policies, manual retries and origin release to the host contract', () => {
+    const execution = { concurrency: 4, priority: true, onLimit: 'next', wait: 'quiet' }
+    const card = { id: 'wfs-aaaaaaaaaaaa', answer: 'start' }
+    const taskId = 't-aaaaaaaaaaaa'
+    const round = { taskId, roundId: 'r1-aaa' }
+    const pick = { agentId: 'codex', model: 'gpt', effort: 'high', fast: true }
+    expect(
+      posix['workflows.answerSuggestion']({ ...card, execution, pins: { check: pick } }),
+    ).toMatchObject({ execution, pins: { check: pick } })
+    expect(posix['tasks.restartStep']({ ...round, pick })).toMatchObject({ ...round, pick })
+    expect(posix['tasks.releaseOrigin']({ taskId })).toEqual({ taskId })
+    rejects(() => posix['tasks.releaseOrigin']({ taskId: 'invalid' }))
+    rejects(() => posix['tasks.restartStep']({ ...round, pick: { ...pick, fast: 1 } }))
+    for (const bad of [
+      { concurrency: 0 },
+      { concurrency: 13 },
+      { concurrency: 1.5 },
+      { wait: 'auto' },
+      { priority: 'off' },
+      { onLimit: 'free' },
+      { permissions: 'full' },
+    ]) {
+      rejects(() => posix['workflows.answerSuggestion']({ ...card, execution: bad }))
+      rejects(() => posix['workflows.setSettings']({ execution: bad }))
+    }
+  })
+  it('validates optional worktree choice on tasks.start and workflows.answerSuggestion (#6212)', () => {
+    expect(
+      posix['tasks.start']({
+        projectPath: '/repo',
+        workflowId: 'reviewed',
+        text: 'Ship feature',
+        pace: 'balanced',
+        agentId: 'codex',
+        worktree: false,
+      }),
+    ).toMatchObject({ worktree: false })
+
+    expect(
+      posix['tasks.start']({
+        projectPath: '/repo',
+        workflowId: 'reviewed',
+        text: 'Ship feature',
+        pace: 'balanced',
+        agentId: 'codex',
+        worktree: { repositories: ['/repo/a', '/repo/a', '/repo/b'] },
+      }),
+    ).toMatchObject({ worktree: { repositories: ['/repo/a', '/repo/b'] } })
+
+    expect(
+      posix['workflows.answerSuggestion']({
+        id: 'wfs-aaaaaaaaaaaa',
+        answer: 'start',
+        worktree: false,
+      }),
+    ).toMatchObject({ worktree: false })
+
+    expect(
+      posix['workflows.answerSuggestion']({
+        id: 'wfs-aaaaaaaaaaaa',
+        answer: 'start',
+        worktree: { base: 'dev', repositories: ['/repo/a'] },
+      }),
+    ).toMatchObject({ worktree: { base: 'dev', repositories: ['/repo/a'] } })
+
+    for (const bad of [true, 'local', { repositories: [] }, { repositories: ['relative/path'] }]) {
+      rejects(() =>
+        posix['tasks.start']({
+          projectPath: '/repo',
+          workflowId: 'reviewed',
+          text: 'Ship feature',
+          pace: 'balanced',
+          agentId: 'codex',
+          worktree: bad,
+        }),
+      )
+      rejects(() =>
+        posix['workflows.answerSuggestion']({
+          id: 'wfs-aaaaaaaaaaaa',
+          answer: 'start',
+          worktree: bad,
+        }),
+      )
+    }
+  })
+
+  it('validates permissionMode on tasks.update', () => {
     for (const permissionMode of ['ask', 'accept-edits', 'auto', 'full-access']) {
       expect(
         posix['tasks.update']({

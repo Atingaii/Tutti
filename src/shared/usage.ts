@@ -9,6 +9,9 @@ export type UsageScope = 'computer' | 'kettu'
 
 /** Optional breakdown drill-down filters applied when computing a usage summary. */
 export interface UsageSummaryFilter {
+  byWorkflow?: boolean
+  workflowTaskId?: string
+  workflowStepId?: string
   botId?: string
   /** Request just the Bot ranking for this range, on demand. */
   byBot?: boolean
@@ -98,6 +101,7 @@ export interface HourUsage extends TokenParts {
 export const SESSION_PAGE_SIZE = 20
 
 export interface SessionUsageFigures {
+  workflowStep?: string
   botRole?: 'main' | 'work'
   cost?: number | null
   agentId: AgentId
@@ -136,6 +140,9 @@ export interface UsageSummary {
   /** Echoed only when the host actually applied the filter. */
   botId?: string
   bots?: BotUsageFigures[]
+  workflowTaskId?: string
+  workflowStepId?: string
+  workflows?: (Omit<BotUsageFigures, 'botId'> & { id: string })[]
   /** Only requested while the session drill-down is open. */
   sessions?: { rows: SessionUsageFigures[]; more: boolean }
   days: DayUsage[]

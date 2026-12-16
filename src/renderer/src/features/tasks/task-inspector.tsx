@@ -18,7 +18,7 @@ import {
   WORKFLOW_PERMISSION_MODES,
   type WorkflowPermissionMode,
 } from '@shared/permission-modes'
-import type { AutoModelCandidate, TaskView } from '@shared/workflow'
+import type { AutoModelCandidate, TaskView, StepPick } from '@shared/workflow'
 import { AgentMark } from '@renderer/components/agents/agent-mark'
 import { Badge } from '@renderer/components/ui/badge'
 import { Button } from '@renderer/components/ui/button'
@@ -40,7 +40,19 @@ import { TurnDots } from '@renderer/features/session/turn-dots'
 import { Glyph } from '@renderer/features/shell/glyph'
 import { NoDrag } from '@renderer/features/shell/top-bar'
 import { runningFor } from '@renderer/lib/format'
-import { host } from '@renderer/lib/host'
+import { WorkflowStepInspector } from '@renderer/features/session/new-session/workflow-step-inspector'
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel,
+} from '@renderer/components/ui/alert-dialog'
+import { OriginWait } from '../workflows/execution-options'
+import { useHostWorkflows } from '@renderer/stores/workflows'
+import { errorMessage, host } from '@renderer/lib/host'
 import { hostOfPath } from '@renderer/lib/host-paths'
 import { useNow } from '@renderer/lib/use-now'
 import { cn } from '@renderer/lib/utils'
@@ -155,6 +167,11 @@ export function TaskInspector({
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3.5">
+        {view.status === 'running' && view.execution?.wait && view.execution.wait !== 'normal' && (
+          <div className="mb-3 rounded-xl bg-subtle p-2">
+            <OriginWait taskId={view.id} />
+          </div>
+        )}
         {tab === 'step' && (
           <StepDetailBody
             view={view}
@@ -629,6 +646,9 @@ function StepDetailBody({
 
       {/* Direct action bar */}
       <div className="flex flex-wrap items-center gap-2">
+        {round?.state === 'done' && !view.archivedAt && (
+          <RestartControl key={round.id} view={view} round={round} hostId={taskHostId} />
+        )}
         {canOpenSession && round?.sessionId && (
           <Button
             size="sm"
@@ -652,6 +672,110 @@ function StepDetailBody({
         )}
       </div>
     </div>
+  )
+}
+
+function RestartControl({
+  view,
+  round,
+  hostId,
+}: {
+  view: TaskView
+  round: TaskView['rounds'][number]
+  hostId: string | null
+}) {
+  const { t } = useTranslation(['tasks', 'common'])
+  const { settings } = useHostWorkflows(hostId)
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [note, setNote] = useState('')
+  const [pick, setPick] = useState<StepPick | null>(null)
+  const steps = view.workflow.steps
+  const index = steps.findIndex((s) => s.id === round.stepId)
+  const step = steps[index]
+  if (!step || !settings?.execution) return null
+  const affected = new Set([step.id])
+  for (const item of steps)
+    if (affected.has(item.id)) {
+      for (const outcome of item.outcomes)
+        for (const target of outcome.to)
+          if (steps.findIndex((s) => s.id === target) > steps.indexOf(item)) affected.add(target)
+    }
+  const start = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const next = await host('tasks.restartStep', {
+        taskId: view.id,
+        roundId: round.id,
+        ...(note.trim() ? { note: note.trim() } : {}),
+        ...(pick ? { pick } : {}),
+      })
+      useTasksStore.getState().receive(next, hostId)
+      setOpen(false)
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+        {t('execution.rerun')}
+      </Button>
+      <AlertDialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!busy) setOpen(next)
+        }}
+      >
+        <AlertDialogContent className="max-h-[85dvh] overflow-y-auto">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t('execution.rerun')} · {stepTitle(view.workflow, step.id)}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('execution.impact', {
+                steps: [...affected].map((id) => stepTitle(view.workflow, id)).join('、'),
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {step.by === 'agent' && (
+            <WorkflowStepInspector
+              forRun
+              step={step}
+              stepTitle={stepTitle(view.workflow, step.id)}
+              stepIndex={index}
+              hostId={hostId}
+              sessionPick={round.by}
+              workflowPin={view.pins[step.id] ?? null}
+              draftPin={pick}
+              onPinChange={setPick}
+            />
+          )}
+          <textarea
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder={t('execution.note')}
+            className="rounded-lg bg-subtle p-2 text-meta text-primary"
+            disabled={busy}
+          />
+          {error && (
+            <p role="alert" className="text-small text-danger">
+              {error}
+            </p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>{t('common:actions.cancel')}</AlertDialogCancel>
+            <Button disabled={busy} onClick={() => void start()}>
+              {t('execution.rerun')}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   )
 }
 

@@ -276,13 +276,15 @@
       "project": "项目",
       "agent": "智能体",
       "type": "类型",
-      "bot": "Bot"
+      "bot": "Bot",
+      "workflow": "工作流"
     },
     "others": {
       "model_other": "其他 {{count}} 个模型",
       "project_other": "其他 {{count}} 个项目",
       "agent_other": "其他 {{count}} 个智能体",
-      "bot_other": "其他 {{count}} 个 Bot"
+      "bot_other": "其他 {{count}} 个 Bot",
+      "workflow_other": "其他 {{count}} 个 工作流任务"
     },
     "unknownModel": "未知模型",
     "noProject": "无项目",
@@ -292,7 +294,8 @@
       "model_other": "{{count}} 个模型",
       "project_other": "{{count}} 个项目",
       "agent_other": "{{count}} 个智能体",
-      "bot_other": "{{count}} 个 Bot"
+      "bot_other": "{{count}} 个 Bot",
+      "workflow_other": "{{count}} 个 工作流任务"
     },
     "fromCache": "<b>{{share}}</b> 来自缓存",
     "tokens": "<b>{{tokens}}</b> token",
@@ -504,5 +507,12 @@
     "limited": "限流",
     "interrupted": "连接中断",
     "rate": "成功率"
+  },
+  "workflow": {
+    "step": "步骤",
+    "steps": "{{count}} 个步骤",
+    "hint": "统计工作流步骤和委派子会话，发起对话单独计量。",
+    "empty": "当前筛选范围内暂无工作流用量",
+    "update": "请更新所选电脑上的 Tutti 以查看工作流用量。"
   }
 }

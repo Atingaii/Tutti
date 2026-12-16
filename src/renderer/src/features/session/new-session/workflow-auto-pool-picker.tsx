@@ -1,6 +1,7 @@
 import { decodeProviderModelChoice } from '@shared/agent-providers'
 import { useEffect, useMemo, useState } from 'react'
 import {
+  ArrowUp01Icon,
   ArrowDown01Icon,
   Alert02Icon,
   Cancel01Icon,
@@ -58,6 +59,7 @@ export function AutoModelPoolPicker({
   compact?: boolean
 }) {
   const { t } = useTranslation(['session', 'common'])
+  const { t: tx } = useTranslation('tasks')
   const { catalog, statusOf, modelLabel } = useAutoPoolCatalog(hostId)
 
   // Ensure discovered model lists are loaded for enabled step agents when the picker is shown.
@@ -214,12 +216,22 @@ export function AutoModelPoolPicker({
           {/* Selected candidate chips (including unavailable ones so users can inspect/remove) */}
           {currentList.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
-              {currentList.map((candidate) => {
+              {currentList.map((candidate, index) => {
+                const efforts =
+                  catalog
+                    .find((a) => a.agentId === candidate.agentId)
+                    ?.models.find((m) => m.value === candidate.model)?.efforts ?? []
+                const move = (offset: number) => {
+                  const next = [...currentList]
+                  next.splice(index, 1)
+                  next.splice(index + offset, 0, candidate)
+                  onChange(next)
+                }
                 const status = statusOf(candidate)
                 const isIssue = status !== 'ok'
                 return (
                   <span
-                    key={`${candidate.agentId}:${modelLabel(candidate.agentId, candidate.model)}`}
+                    key={candidate.agentId + ':' + candidate.model}
                     className={cn(
                       'inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-small',
                       isIssue
@@ -236,6 +248,47 @@ export function AutoModelPoolPicker({
                     <span className="max-w-32 truncate font-medium">
                       {modelLabel(candidate.agentId, candidate.model)}
                     </span>
+                    {(efforts.length > 0 || candidate.effort) && (
+                      <select
+                        disabled={disabled}
+                        className="max-w-24 rounded-md bg-surface px-1 text-small text-primary"
+                        aria-label={tx('execution.effort')}
+                        value={candidate.effort ?? ''}
+                        onChange={(e) =>
+                          onChange(
+                            currentList.map((item, i) =>
+                              i === index
+                                ? {
+                                    agentId: item.agentId,
+                                    model: item.model,
+                                    ...(e.target.value ? { effort: e.target.value } : {}),
+                                  }
+                                : item,
+                            ),
+                          )
+                        }
+                      >
+                        <option value="">{tx('execution.auto')}</option>
+                        {[
+                          ...new Set([...efforts, ...(candidate.effort ? [candidate.effort] : [])]),
+                        ].map((v) => (
+                          <option key={v}>{v}</option>
+                        ))}
+                      </select>
+                    )}
+                    {currentList.length > 1 &&
+                      [-1, 1].map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          aria-label={tx(d < 0 ? 'execution.up' : 'execution.down')}
+                          disabled={disabled || index + d < 0 || index + d >= currentList.length}
+                          className="rounded-md p-0.5 hover:bg-hover disabled:opacity-40"
+                          onClick={() => move(d)}
+                        >
+                          <Glyph icon={d < 0 ? ArrowUp01Icon : ArrowDown01Icon} size={12} />
+                        </button>
+                      ))}
                     {isIssue && (
                       <span className="shrink-0 text-[10.5px] opacity-90">
                         ({issueLabel(status)})

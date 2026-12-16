@@ -294,7 +294,8 @@
       "project": "Project",
       "agent": "Agent",
       "type": "Type",
-      "bot": "Bot"
+      "bot": "Bot",
+      "workflow": "Workflow"
     },
     "others": {
       "model_one": "{{count}} other model",
@@ -304,7 +305,9 @@
       "agent_one": "{{count}} other agent",
       "agent_other": "{{count}} other agents",
       "bot_one": "{{count}} other Bot",
-      "bot_other": "{{count}} other Bots"
+      "bot_other": "{{count}} other Bots",
+      "workflow_one": "{{count}} other workflow run",
+      "workflow_other": "{{count}} other workflow runs"
     },
     "unknownModel": "Unknown model",
     "noProject": "No project",
@@ -319,7 +322,9 @@
       "agent_one": "from {{count}} agent",
       "agent_other": "from {{count}} agents",
       "bot_one": "from {{count}} Bot",
-      "bot_other": "from {{count}} Bots"
+      "bot_other": "from {{count}} Bots",
+      "workflow_one": "from {{count}} workflow run",
+      "workflow_other": "from {{count}} workflow runs"
     },
     "fromCache": "<b>{{share}}</b> from the cache",
     "tokens": "<b>{{tokens}}</b> tokens",
@@ -536,5 +541,12 @@
     "limited": "Rate limit",
     "interrupted": "Connection interrupted",
     "rate": "Success"
+  },
+  "workflow": {
+    "step": "Step",
+    "steps": "Steps · {{count}}",
+    "hint": "Step sessions and their delegates only. The original chat is measured separately.",
+    "empty": "No workflow usage for these filters",
+    "update": "Update Tutti on the selected computers to see workflow usage."
   }
 }

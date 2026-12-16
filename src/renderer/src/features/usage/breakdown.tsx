@@ -117,12 +117,18 @@ export function BreakdownCard({
   const color = useAgentColor()
   const groupings: Grouping[] =
     agent === 'all'
-      ? ['model', 'project', 'agent', 'type', 'bot']
-      : ['model', 'project', 'type', 'bot']
+      ? ['model', 'project', 'agent', 'type', 'bot', 'workflow']
+      : ['model', 'project', 'type', 'bot', 'workflow']
   const [innerGrouping, setInnerGrouping] = useState<Grouping>(defaultGrouping)
   const chosen = controlledGrouping ?? innerGrouping
   const grouping = groupings.includes(chosen) ? chosen : 'model'
-  const { report, retry } = useBotUsage(grouping === 'bot' ? page : null, agent)
+  const workflow = page.filters.bot?.workflow
+  const steps = grouping === 'workflow' && !!workflow
+  const { report, retry } = useBotUsage(
+    grouping === 'bot' || grouping === 'workflow' ? page : null,
+    agent,
+    grouping === 'workflow',
+  )
   const bots = report && typeof report !== 'string' ? report : null
   const [innerExpanded, setInnerExpanded] = useState(defaultExpanded)
   const expanded = controlledExpanded ?? innerExpanded
@@ -162,7 +168,7 @@ export function BreakdownCard({
       return { donutLines: kinds, allLines: kinds, canExpand: false, all: kinds.length }
     }
     const rowsOf = (m: Metric) =>
-      grouping === 'bot'
+      grouping === 'bot' || grouping === 'workflow'
         ? bots
           ? botRows(bots, m, scope)
           : []
@@ -180,7 +186,7 @@ export function BreakdownCard({
       ]),
     )
     const nameOf = (row: BreakdownRow) =>
-      grouping === 'bot'
+      grouping === 'bot' || grouping === 'workflow'
         ? row.name!
         : grouping === 'agent'
           ? usageAgentName(row.key as AgentId)
@@ -244,6 +250,9 @@ export function BreakdownCard({
   const fromDonutKey = hover?.at ? hover.donutKey : null
 
   const handleGroupingChange = (next: Grouping) => {
+    if (page.filters.bot && ((next === 'bot' && workflow) || (next === 'workflow' && !workflow)))
+      onDrillBot(null)
+
     setGrouping(next)
     setExpanded(false)
     setVisibleCount(EXPAND_BATCH_SIZE)
@@ -283,25 +292,37 @@ export function BreakdownCard({
 
   const handleDrill = useCallback(
     (key: string, selected: boolean) => {
-      if (grouping === 'bot') {
+      if (grouping === 'bot' || grouping === 'workflow') {
         const bot = bots?.bots.get(key)
-        if (bot) onDrillBot(selected ? null : { id: bot.id, name: bot.name })
+        if (bot && grouping === 'workflow') {
+          const taskId = workflow?.taskId ?? bot.id
+          const taskName = workflow?.taskName ?? bot.name
+          const stepId = workflow && !selected ? bot.id : undefined
+          onDrillBot({
+            id: JSON.stringify(['workflow', taskId, stepId]),
+            name: stepId ? bot.name : taskName,
+            workflow: { taskId, taskName, stepId },
+          })
+        } else if (bot) onDrillBot(selected ? null : { id: bot.id, name: bot.name })
       } else if (grouping === 'model') onDrillModel?.(selected ? null : key)
       else if (grouping === 'project') onDrillProject?.(selected ? null : key)
       else if (grouping === 'agent') onDrillAgent?.(selected ? 'all' : (key as AgentId))
     },
-    [bots, onDrillBot, grouping, onDrillModel, onDrillProject, onDrillAgent],
+    [bots, workflow, onDrillBot, grouping, onDrillModel, onDrillProject, onDrillAgent],
   )
 
   const canDrill =
     grouping === 'bot' ||
+    grouping === 'workflow' ||
     (grouping === 'model' && Boolean(onDrillModel)) ||
     (grouping === 'project' && Boolean(onDrillProject)) ||
     (grouping === 'agent' && Boolean(onDrillAgent))
 
   const selectedKey =
-    grouping === 'bot'
-      ? (page.filters.bot?.id ?? null)
+    grouping === 'bot' || grouping === 'workflow'
+      ? workflow
+        ? (workflow.stepId ?? null)
+        : (page.filters.bot?.id ?? null)
       : grouping === 'model'
         ? selectedModel
         : grouping === 'project'
@@ -318,13 +339,13 @@ export function BreakdownCard({
           aria-label={t('breakdown.groupBy')}
           variant="tray"
           size="sm"
-          className="ml-auto"
+          className="ml-auto max-w-full overflow-x-auto"
           value={grouping}
           onChange={handleGroupingChange}
           options={groupings.map((id) => ({ value: id, label: t(`breakdown.groups.${id}`) }))}
         />
       </header>
-      {grouping === 'bot' && !!bots?.missing && (
+      {(grouping === 'bot' || grouping === 'workflow') && !!bots?.missing && (
         <div
           role="status"
           className="flex items-center justify-between gap-2 px-3 text-xs text-muted-foreground"
@@ -335,21 +356,31 @@ export function BreakdownCard({
           </Button>
         </div>
       )}
-      {grouping === 'bot' && !report ? (
+      {(grouping === 'bot' || grouping === 'workflow') && !report ? (
         <div className="grid gap-3 p-4" aria-busy="true">
           <Skeleton className="size-20 rounded-full" />
           <Skeleton className="h-5" />
           <Skeleton className="h-5" />
         </div>
-      ) : grouping === 'bot' && typeof report === 'string' ? (
+      ) : (grouping === 'bot' || grouping === 'workflow') && typeof report === 'string' ? (
         <div role="status" className="k-u-bd__none flex-col gap-2">
-          <span>{t(report === 'update' ? 'bot.update' : 'detail.failed')}</span>
+          <span>
+            {t(
+              report === 'update'
+                ? grouping === 'workflow'
+                  ? 'workflow.update'
+                  : 'bot.update'
+                : 'detail.failed',
+            )}
+          </span>
           <Button variant="outline" size="sm" onClick={retry}>
             {t('detail.retry')}
           </Button>
         </div>
       ) : bots && !all ? (
-        <p className="k-u-bd__none">{t('bot.empty')}</p>
+        <p className="k-u-bd__none">
+          {t(grouping === 'workflow' ? 'workflow.empty' : 'bot.empty')}
+        </p>
       ) : noSplit ? (
         <p className="k-u-bd__none">{t(`cache.noSplit.${kind as 'requests' | 'turns'}`)}</p>
       ) : total <= 0 ? (
@@ -375,7 +406,9 @@ export function BreakdownCard({
               <span>
                 {grouping === 'type'
                   ? t('breakdown.kinds', { count: all })
-                  : t(`breakdown.across.${grouping}`, { count: all })}
+                  : steps
+                    ? t('workflow.steps', { count: all })
+                    : t(`breakdown.across.${grouping}`, { count: all })}
               </span>
               <span>
                 {grouping === 'type' ? (
@@ -415,7 +448,9 @@ export function BreakdownCard({
             <table className="k-u-bd__table" data-cols={grouping === 'type' ? 3 : 4}>
               <thead>
                 <tr>
-                  <th scope="col">{t(`breakdown.groups.${grouping}`)}</th>
+                  <th scope="col">
+                    {steps ? t('workflow.step') : t(`breakdown.groups.${grouping}`)}
+                  </th>
                   <th scope="col">{t(`metrics.${grouping === 'type' ? 'tokens' : kind}`)}</th>
                   {grouping !== 'type' && (
                     <th scope="col">{t(kind === 'cost' ? 'metrics.tokens' : 'metrics.cost')}</th>

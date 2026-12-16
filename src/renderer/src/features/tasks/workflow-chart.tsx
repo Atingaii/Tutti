@@ -67,6 +67,8 @@ function widthFor(name: string, lines: number): number {
 }
 
 export interface WorkflowChartProps {
+  onPick?: (index: number) => void
+  pickLabel?: (stepId: string) => string | undefined
   workflow: Workflow
   /**
    * The agent that does the first step: the one that suggested or wrote it; none for a workflow
@@ -89,6 +91,8 @@ export const WorkflowChart = memo(function WorkflowChart({
   tools = [],
   className,
   chartRef,
+  onPick,
+  pickLabel,
 }: WorkflowChartProps) {
   const { t } = useTranslation(['session', 'tasks'])
   const box = useRef<HTMLDivElement>(null)
@@ -130,7 +134,12 @@ export const WorkflowChart = memo(function WorkflowChart({
     const oneLine = Math.max(
       0,
       ...workflow.steps
-        .map((step, index) => stepLine(tools, step, index, t)?.text ?? '')
+        .map(
+          (step, index) =>
+            (step.by === 'agent' ? pickLabel?.(step.id) : undefined) ??
+            stepLine(tools, step, index, t)?.text ??
+            '',
+        )
         .map((text) => Math.ceil(textWidth(text, UNDER.size, UNDER.weight)) + 1)
         .filter((width) => width <= NAME_MAX_W),
     )
@@ -142,7 +151,8 @@ export const WorkflowChart = memo(function WorkflowChart({
     const tallest = Math.max(
       ...workflow.steps.map((step, index) => {
         const name = Math.min(NAME.lines, nameLines(names[index]!, width))
-        const under = stepLine(tools, step, index, t)
+        const text = step.by === 'agent' ? pickLabel?.(step.id) : undefined
+        const under = text ? { text } : stepLine(tools, step, index, t)
         const lines = under
           ? Math.min(UNDER.lines, wrappedLines(under.text, UNDER.size, UNDER.weight, width))
           : 0
@@ -150,7 +160,7 @@ export const WorkflowChart = memo(function WorkflowChart({
       }),
     )
     return { ...base, nodeH: TILE_X + width, nodeW: Math.max(base.nodeW, tallest) }
-  }, [drawn, workflow, tools, room, t])
+  }, [drawn, workflow, tools, room, t, pickLabel])
   // Only the lanes are named, where there is room; a forward arrow's gap is too short.
   const label = (edge: FlowEdge): string | null =>
     (edge.back || (edge.to === 'end:dropped' && edge.points.length > 4)) && edge.outcomes.length > 0
@@ -174,6 +184,8 @@ export const WorkflowChart = memo(function WorkflowChart({
             labelClassName="bg-(--bg-code-block)"
             step={(_, index) => (
               <StepTile
+                onPick={onPick}
+                pickLabel={pickLabel}
                 workflow={workflow}
                 tools={tools}
                 step={workflow.steps[index]!}
@@ -239,6 +251,8 @@ function toolTitles(tools: readonly SuggestedTool[], step: WorkflowStep): string
 }
 
 function StepTile({
+  onPick,
+  pickLabel,
   workflow,
   tools,
   step,
@@ -248,6 +262,8 @@ function StepTile({
   hostId,
 }: {
   workflow: Workflow
+  onPick?: WorkflowChartProps['onPick']
+  pickLabel?: WorkflowChartProps['pickLabel']
   tools: readonly SuggestedTool[]
   step: WorkflowStep
   index: number
@@ -257,7 +273,8 @@ function StepTile({
 }) {
   const { t } = useTranslation(['session', 'tasks'])
   const name = localStepName(workflow, step.id)
-  const line = stepLine(tools, step, index, t)
+  const label = step.by === 'agent' ? pickLabel?.(step.id) : undefined
+  const line = label ? { text: label, you: false } : stepLine(tools, step, index, t)
   const titles = toolTitles(tools, step)
   const who =
     step.by === 'you'
@@ -273,7 +290,22 @@ function StepTile({
         render={
           <span
             tabIndex={0}
-            className="flex size-full min-w-0 cursor-default items-center gap-2 rounded-[9px] bg-card px-2 shadow-(--thread-card-shadow) outline-none focus-visible:ring-[1.5px] focus-visible:ring-(--focus)"
+            {...(onPick && step.by === 'agent'
+              ? {
+                  role: 'button',
+                  onClick: () => onPick(index),
+                  onKeyDown: (e: React.KeyboardEvent) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      onPick(index)
+                    }
+                  },
+                }
+              : {})}
+            className={cn(
+              'flex size-full min-w-0 items-center gap-2 rounded-[9px] bg-card px-2 shadow-(--thread-card-shadow) outline-none focus-visible:ring-[1.5px] focus-visible:ring-(--focus)',
+              onPick && step.by === 'agent' ? 'cursor-pointer hover:bg-hover' : 'cursor-default',
+            )}
           />
         }
       >
@@ -314,7 +346,7 @@ function StepTile({
               {t('workflow.card.node.uses', { tools: listOf(titles) })}
             </span>
           )}
-          <span className="text-tertiary">{who}</span>
+          <span className="text-tertiary">{label ?? who}</span>
         </div>
       </HoverCardContent>
     </HoverCard>

@@ -182,6 +182,7 @@ export function summaryOf(task: TaskRecord): TaskSummary {
     workflowName: task.workflowName,
     status: task.status,
     end: task.end,
+    ...(task.execution ? { execution: { ...task.execution } } : {}),
     steps,
     at: started.length > 0 ? Math.max(...started) + 1 : null,
     needsYou: needs.length > 0,

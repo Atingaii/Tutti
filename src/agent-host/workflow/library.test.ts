@@ -88,9 +88,10 @@ describe('WorkflowLibrary autoPick migration & candidate pool (#4935)', () => {
     // Save multiple models for one agent, same model ID under two agents, and duplicate entries.
     lib.setSettings({
       autoPick: { codex: true },
+      execution: { concurrency: 2, priority: true, wait: 'quiet', onLimit: 'next' },
       autoModelPool: [
         { agentId: 'claude-code', model: 'shared-model' },
-        { agentId: 'claude-code', model: 'opus' },
+        { agentId: 'claude-code', model: 'opus', effort: 'high' },
         { agentId: 'codex', model: 'shared-model' },
         { agentId: 'claude-code', model: '  shared-model  ' },
       ],
@@ -99,10 +100,16 @@ describe('WorkflowLibrary autoPick migration & candidate pool (#4935)', () => {
 
     const reloaded = makeLibrary()
     await reloaded.load()
+    expect(reloaded.executionSettings().execution).toEqual({
+      concurrency: 2,
+      priority: true,
+      wait: 'quiet',
+      onLimit: 'next',
+    })
     expect(reloaded.autoPick('codex', true)).toEqual({ allowed: true, byDefault: false })
     expect(reloaded.autoModelPool()).toEqual([
       { agentId: 'claude-code', model: 'shared-model' },
-      { agentId: 'claude-code', model: 'opus' },
+      { agentId: 'claude-code', model: 'opus', effort: 'high' },
       { agentId: 'codex', model: 'shared-model' },
     ])
 

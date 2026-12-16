@@ -1403,6 +1403,7 @@ export interface SessionManagerDeps {
   botWorkReportsTo?(workSessionId: string, callerSessionId: string): boolean
   /** 该本地会话是否正处于运行中的工作流步骤（阻止 idle in view 误释放引发失步）。 */
   workflowStepActive?(sessionId: string): boolean
+  workflowQuiet?(sessionId: string): boolean
   /** Resolves Bot `FromSession` metadata for attributing prompts inside its work sessions. */
   botWorkFrom?(botId: string): FromSession | null
   /** Default visibility for a Bot's new project work sessions (`bot_private` or `project`). */
@@ -10476,7 +10477,7 @@ export class SessionManager {
   }
 
   /** Only an unambiguous local harness session can own usage, including archived chats. */
-  botUsageSessions(botId?: string) {
+  private usageOwnerRecords() {
     const owners = new Map<string, SessionRecord | null>()
     const remember = (record: SessionRecord) => {
       if (!record.acpSessionId) return
@@ -10485,8 +10486,35 @@ export class SessionManager {
     }
     for (const record of this.records.values()) if (!this.live.has(record.id)) remember(record)
     for (const live of this.live.values()) remember(live.record)
+    return owners.values()
+  }
+
+  workflowUsageSessions(taskId?: string, stepId?: string) {
     const result = []
-    for (const record of owners.values()) {
+    for (const record of this.usageOwnerRecords()) {
+      if (!record) continue
+      // A chat launching a workflow is never owned by that workflow. Only descend from task sessions.
+      let ancestor: SessionRecord | undefined = record
+      const seen = new Set<string>()
+      while (ancestor && !ancestor.task && ancestor.parentId && !seen.has(ancestor.id)) {
+        seen.add(ancestor.id)
+        ancestor = this.live.get(ancestor.parentId)?.record ?? this.records.get(ancestor.parentId)
+      }
+      const ref = ancestor?.task
+      if (!ref || (taskId && ref.taskId !== taskId) || (stepId && ref.stepId !== stepId)) continue
+      result.push({
+        agentId: record.agentId,
+        sessionId: record.acpSessionId,
+        taskId: ref.taskId,
+        stepId: ref.stepId,
+      })
+    }
+    return result
+  }
+
+  botUsageSessions(botId?: string) {
+    const result = []
+    for (const record of this.usageOwnerRecords()) {
       if (!record?.bot || (botId !== undefined && record.bot.botId !== botId)) continue
       if (record.origin !== 'bot_main' && record.origin !== 'bot_work') continue
       const bot = record.bot
@@ -11416,6 +11444,17 @@ export class SessionManager {
       if (isWorkingSessionStatus(live.thread.session.status)) return true
     }
     return false
+  }
+
+  /** Workflow waits are derived from persisted tasks. Keep user input, approvals and explicit stops live. */
+  workflowWaitChanged(id: string): void {
+    const live = this.live.get(id)
+    if (!live) return
+    this.syncPromptSuggestionsPaused(live)
+    if (this.deps.workflowQuiet?.(id)) {
+      live.unreadSuggestTurnId = null
+      this.stopSuggesting(id)
+    } else this.scheduleInterSessionDelivery(live)
   }
 
   /** Returns whether a local session currently has an active turn running. */
@@ -15387,7 +15426,8 @@ export class SessionManager {
     const connection = live.connection
     if (!connection?.setPromptSuggestionsPaused || !live.record.acpSessionId) return
     if (!this.wantsPromptSuggestions(live.record)) return
-    const paused = this.shown.size > 0 && !this.inFront(live.id)
+    const paused =
+      !!this.deps.workflowQuiet?.(live.id) || (this.shown.size > 0 && !this.inFront(live.id))
     void connection.setPromptSuggestionsPaused(live.record.acpSessionId, paused)
   }
 
@@ -26902,6 +26942,7 @@ export class SessionManager {
    * only after the last try failed 5 minutes ago.
    */
   private maybeWriteTitle(live: Live): void {
+    if (this.deps.workflowQuiet?.(live.id)) return
     const message = live.titlePrompt
     if (this.stopped || !message || live.titleWriting) return
     if (!this.deps.settings().sessionTitles) return
@@ -32555,6 +32596,7 @@ export class SessionManager {
    * suggestions of its own: the one its tool or hidden marker kept, or one asked of a fork.
    */
   private suggestNext(live: Live, turn: Turn, stopReason: StopReason): void {
+    if (this.deps.workflowQuiet?.(live.id)) return
     // A queued message that went on is the next one already.
     if (this.stopped || stopReason !== 'end_turn' || live.turn || live.closing) return
     if (!this.wantsPromptSuggestions(live.record) || planModeOn(live.thread.session.config)) return
@@ -32611,6 +32653,7 @@ export class SessionManager {
 
   /** Samples a next-message suggestion natively (e.g. Codex `thread/sample`) without forking. */
   private async suggestBySample(live: Live, expectedTurnId: string | null): Promise<void> {
+    if (this.deps.workflowQuiet?.(live.id)) return
     this.stopSuggesting(live.id)
     if (
       this.stopped ||
@@ -32666,6 +32709,7 @@ export class SessionManager {
 
   /** Asks a fork of the session, the way its side questions go, what the user sends next. */
   private async suggestByFork(live: Live): Promise<void> {
+    if (this.deps.workflowQuiet?.(live.id)) return
     this.stopSuggesting(live.id)
     // A background suggestion never attaches a closed session or wakes a stopped agent.
     if (
@@ -37065,6 +37109,12 @@ export class SessionManager {
     return (this.live.get(sessionId)?.record ?? this.records.get(sessionId))?.task ?? null
   }
 
+  /** Whether `sessionId` is a workflow step session carrying persisted task metadata. */
+  isTaskStepSession(sessionId: string): boolean {
+    const record = this.live.get(sessionId)?.record ?? this.records.get(sessionId)
+    return record !== undefined && record.origin === 'task' && record.task !== undefined
+  }
+
   /** The skills and MCP servers commands added to the session; null when none did. */
   sessionCommandTools(sessionId: string): SessionRecord['commandTools'] | null {
     return (this.live.get(sessionId)?.record ?? this.records.get(sessionId))?.commandTools ?? null
@@ -38081,6 +38131,7 @@ export class SessionManager {
    * independent of `queuePaused` or user-queued prompts. Returns true if a turn was started.
    */
   private drainInterSessionSync(live: Live): boolean {
+    if (this.deps.workflowQuiet?.(live.id)) return false
     if (
       this.stopped ||
       live.closing ||
@@ -38250,6 +38301,7 @@ export class SessionManager {
 
   /** Flushes pending inter-session reports/messages via idle turn start or live steering. */
   private async flushInterSession(live: Live): Promise<void> {
+    if (this.deps.workflowQuiet?.(live.id)) return
     if (live.interSessionTimer) {
       clearTimeout(live.interSessionTimer)
       live.interSessionTimer = null
@@ -39433,9 +39485,12 @@ export class SessionManager {
     }
     const targetCwd = worktree.cwd ?? worktree.path
     const key = pathKey(worktree.path, this.deps.platform)
-    const there =
+    const foldersExist =
       (await isFolder(worktree.path)) &&
       (targetCwd === worktree.path || (await isFolder(targetCwd)))
+    const there =
+      foldersExist &&
+      (this.deps.worktrees?.isIntact ? await this.deps.worktrees.isIntact(worktree) : true)
     if (worktree.removed === undefined && there) {
       this.missingWorktrees.delete(key)
       return targetCwd
@@ -41646,6 +41701,7 @@ export class SessionManager {
    * without `waitingForUser` qualify; `bot_work` is managed by `BotManager`.
    */
   private isEligibleForUpdateAutoResume(sessionId: string): boolean {
+    if (this.deps.workflowQuiet?.(sessionId)) return false
     const record = this.records.get(sessionId)
     if (!record) return false
     if (record.origin !== 'user' && record.origin !== 'bot_main') return false

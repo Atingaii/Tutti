@@ -11,6 +11,7 @@ import {
   LEGACY_OFFICIAL,
   MAX_STEP_DELIVERABLES,
   WORKFLOW_SOURCES,
+  isWorkflowExecution,
   isAutoModelPool,
   isPace,
   isPickedBy,
@@ -131,6 +132,8 @@ export interface WaitingRecord {
 }
 
 export interface TaskRecord {
+  execution?: import('@shared/workflow').WorkflowExecution
+
   id: string
   projectPath: string
   title: string
@@ -500,6 +503,7 @@ export function taskRecordOf(value: unknown): TaskRecord | null {
     (value.permission === undefined ||
       value.permission === null ||
       isTaskPermissionPolicy(value.permission)) &&
+    (value.execution === undefined || isWorkflowExecution(value.execution)) &&
     (value.stepModel === undefined ||
       value.stepModel === null ||
       isTaskStepModelPolicy(value.stepModel)) &&

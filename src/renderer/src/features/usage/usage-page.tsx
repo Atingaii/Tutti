@@ -841,11 +841,27 @@ function DrillFilterBar({ away }: { away: boolean }) {
           type="button"
           className="k-u-chip"
           title={bot.name}
-          aria-label={t('drill.remove', { kind: t('breakdown.groups.bot'), name: bot.name })}
-          onClick={() => setUsageFilters({ bot: null })}
+          aria-label={t('drill.remove', {
+            kind: t(bot.workflow ? 'breakdown.groups.workflow' : 'breakdown.groups.bot'),
+            name: bot.name,
+          })}
+          onClick={() => {
+            const flow = bot.workflow
+            setUsageFilters({
+              bot: flow?.stepId
+                ? {
+                    id: JSON.stringify(['workflow', flow.taskId, null]),
+                    name: flow.taskName,
+                    workflow: { taskId: flow.taskId, taskName: flow.taskName },
+                  }
+                : null,
+            })
+          }}
         >
           <Icon icon={Layers01Icon} size={12} />
-          <span className="k-u-chip__kind">{t('breakdown.groups.bot')}</span>
+          <span className="k-u-chip__kind">
+            {t(bot.workflow ? 'breakdown.groups.workflow' : 'breakdown.groups.bot')}
+          </span>
           <span className="k-u-chip__value">{bot.name}</span>
           <Icon icon={Cancel01Icon} size={12} />
         </button>

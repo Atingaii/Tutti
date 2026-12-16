@@ -2337,7 +2337,9 @@ export class AgentHost {
           revokeSession: (sessionId, by, reason) =>
             this.workflowSuggestions.revokeSession(sessionId, by, reason),
         },
-        isStep: (sessionId) => (this.tasks?.refOf(sessionId) ?? null) !== null,
+        isStep: (sessionId) =>
+          (this.tasks?.refOf(sessionId) ?? null) !== null ||
+          this.sessions.isTaskStepSession(sessionId),
         agentOf: (sessionId) => this.sessions.sessionAgent(sessionId),
         enabled: () => this.settings.workflow.enabled !== false,
       },
@@ -3402,6 +3404,7 @@ export class AgentHost {
       botWorkReportsTo: (workSessionId, callerSessionId) =>
         this.bots?.reportsWorkSessionTo(null, workSessionId, callerSessionId) ?? false,
       workflowStepActive: (sessionId) => this.tasks?.isActiveStepSession(sessionId) ?? false,
+      workflowQuiet: (id) => this.tasks?.waitingForWorkflow(id) ?? false,
       botWorkPermissionRequested: (snapshot) => {
         void this.bots?.onWorkPermissionRequested(snapshot).catch((error: unknown) => {
           log(
@@ -4149,13 +4152,18 @@ export class AgentHost {
         },
         ended: (view, written) => {
           this.scheduleActivity()
-          void this.taskEnded(view, written)
+          void this.taskEnded(view, written).finally(() => {
+            if (view.from && view.execution?.wait === 'quiet')
+              this.sessions.workflowWaitChanged(view.from.sessionId)
+          })
         },
         sessionBound: (sessionId) => {
           this.scheduleActivity()
           void this.artifactService.notifySessionToolsChanged(sessionId)
         },
       },
+      sourceBusy: (id) => this.sessions.isSessionWorking(id),
+      originWaitChanged: (id) => this.sessions.workflowWaitChanged(id),
       workingLimit: () => this.settings.workflow.maxWorkingSteps,
       defaultStepAgent: () =>
         this.settings.workflow.defaultStepAgent ?? DEFAULT_WORKFLOW_STEP_AGENT,
@@ -4750,6 +4758,7 @@ export class AgentHost {
     return {
       suggest: this.workflowLibrary.suggest,
       agents,
+      ...this.workflowLibrary.executionSettings(),
       autoModelPool: this.workflowLibrary.autoModelPool(),
     }
   }
@@ -4905,7 +4914,11 @@ export class AgentHost {
     } catch (error) {
       this.diagnostics.log('warn', `Could not deliver task ${view.id}: ${(error as Error).message}`)
     }
-    if (view.status !== 'done' && view.status !== 'dropped') return
+    if (
+      view.execution?.wait === 'independent' ||
+      (view.status !== 'done' && view.status !== 'dropped')
+    )
+      return
     try {
       const finalRounds = selectFinalTaskRounds(view)
       const finalSteps: FinalStepOutcome[] = await Promise.all(
@@ -10036,6 +10049,8 @@ export class AgentHost {
       }),
       'workflows.answerSuggestion': async (
         {
+          pins,
+          execution,
           id,
           answer,
           reason,
@@ -10045,6 +10060,7 @@ export class AgentHost {
           stepModel,
           maxRounds,
           maxDurationMinutes,
+          worktree,
           language,
         },
         { device },
@@ -10053,12 +10069,15 @@ export class AgentHost {
         switch (answer) {
           case 'start': {
             const first = {
+              ...(pins ? { pins } : {}),
+              ...(execution ? { execution } : {}),
               ...(agentId ? { agentId } : {}),
               ...(options ? { options } : {}),
               ...(permissionMode ? { permissionMode } : {}),
               ...(stepModel ? { stepModel } : {}),
               ...(maxRounds !== undefined ? { maxRounds } : {}),
               ...(maxDurationMinutes !== undefined ? { maxDurationMinutes } : {}),
+              ...(worktree !== undefined ? { worktree } : {}),
               ...(language ? { language } : {}),
             }
             const { view, done } = await this.workflowSuggestions.start(id, first, from)
@@ -10119,6 +10138,9 @@ export class AgentHost {
         this.tasks.review(taskId, roundId, approve, note ?? null),
       'tasks.answer': ({ taskId, roundId, outcome, note }) =>
         this.tasks.answer(taskId, roundId, outcome, note ?? null),
+      'tasks.restartStep': ({ taskId, roundId, note, pick }) =>
+        this.tasks.restartStep(taskId, roundId, note ?? null, pick),
+      'tasks.releaseOrigin': ({ taskId }) => this.tasks.releaseOrigin(taskId),
       'tasks.retry': ({ taskId, stepId, note }) => this.tasks.retry(taskId, stepId, note ?? null),
       'tasks.clearAsking': ({ taskId, roundId }) => this.tasks.clearAsking(taskId, roundId),
       'tasks.reopenRound': ({ taskId, roundId, note }) =>
@@ -10467,7 +10489,65 @@ export class AgentHost {
         botId,
         byBot,
         sessions: detail,
+        byWorkflow,
+        workflowTaskId,
+        workflowStepId,
       }) => {
+        if (byWorkflow || workflowTaskId) {
+          // Use the same disjoint session join, pricing tiers and source precedence as Bot reports.
+          const tasks = new Map(this.tasks.list().map((task) => [task.id, task]))
+          const steps = new Map<string, string>()
+          const owners = sessions
+            .workflowUsageSessions(workflowTaskId, workflowStepId)
+            .map((owner) => {
+              const task = tasks.get(owner.taskId)
+              const step = task?.steps.find((s) => s.id === owner.stepId)?.name || owner.stepId
+              steps.set(JSON.stringify([owner.agentId, owner.sessionId]), step)
+              const rankSteps = byWorkflow && workflowTaskId
+              return {
+                agentId: owner.agentId,
+                sessionId: owner.sessionId,
+                role: 'work' as const,
+                botId: rankSteps ? owner.stepId : owner.taskId,
+                name: rankSteps
+                  ? step
+                  : task
+                    ? [task.workflowName, task.title].filter(Boolean).join(' · ')
+                    : owner.taskId,
+              }
+            })
+          const {
+            botId: ignored,
+            bots,
+            sessions: rows,
+            ...summary
+          } = await this.usage.summary(dayStarts, from, to, scope, clock, {
+            model,
+            project,
+            sessions: detail,
+            botId: byWorkflow ? undefined : workflowTaskId,
+            byBot: byWorkflow,
+            botSessions: owners,
+          })
+          return {
+            ...summary,
+            workflowTaskId: byWorkflow ? workflowTaskId : ignored,
+            workflowStepId,
+            ...(bots ? { workflows: bots.map(({ botId: id, ...row }) => ({ ...row, id })) } : {}),
+            ...(rows
+              ? {
+                  sessions: {
+                    ...rows,
+                    rows: rows.rows.map((row) => ({
+                      ...row,
+                      botRole: undefined,
+                      workflowStep: steps.get(JSON.stringify([row.agentId, row.acpSessionId])),
+                    })),
+                  },
+                }
+              : {}),
+          }
+        }
         const result = await this.usage.summary(
           dayStarts,
           from,

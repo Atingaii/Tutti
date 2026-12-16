@@ -33,6 +33,26 @@ export const MAX_TASK_STEPS = 3
 export const WORKING_STEP_LIMITS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const
 export type WorkingStepLimit = (typeof WORKING_STEP_LIMITS)[number]
 export const DEFAULT_WORKING_STEPS: WorkingStepLimit = 6
+export interface WorkflowExecution {
+  concurrency?: number
+  wait?: 'normal' | 'quiet' | 'independent'
+  priority?: boolean
+  onLimit?: 'hold' | 'next'
+}
+export function isWorkflowExecution(value: unknown): value is WorkflowExecution {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const v = value as Record<string, unknown>
+  return (
+    Object.keys(v).every((k) => ['concurrency', 'wait', 'priority', 'onLimit'].includes(k)) &&
+    (v.concurrency === undefined || WORKING_STEP_LIMITS.some((n) => n === v.concurrency)) &&
+    (v.wait === undefined ||
+      v.wait === 'normal' ||
+      v.wait === 'quiet' ||
+      v.wait === 'independent') &&
+    (v.priority === undefined || typeof v.priority === 'boolean') &&
+    (v.onLimit === undefined || v.onLimit === 'hold' || v.onLimit === 'next')
+  )
+}
 
 /** Every harness Tutti supports can run workflow steps. */
 export const WORKFLOW_STEP_HARNESSES: readonly HarnessId[] = HARNESS_IDS
@@ -65,6 +85,7 @@ export const AUTO_MODEL_ID_CHARS = 200
 
 /** One `(Agent, Model)` candidate pair permitted during Auto selection. */
 export interface AutoModelCandidate {
+  effort?: string
   agentId: AgentId
   model: string
 }
@@ -313,6 +334,8 @@ export function usableWorkflow(
 }
 
 export interface WorkflowSettings {
+  templateExecution?: Record<string, WorkflowExecution>
+  execution?: WorkflowExecution
   /** Agents of ordinary sessions see list_workflows and suggest_workflow. */
   suggest: boolean
   /** Enabled agents and whether Auto may pick them; disabled ones are left out. */
@@ -326,6 +349,8 @@ export interface WorkflowSettings {
 }
 
 export interface WorkflowSettingsChange {
+  executionWorkflowId?: string
+  execution?: WorkflowExecution
   suggest?: boolean
   /** By agent; null goes back to the default: subscriptions on, API keys off. */
   autoPick?: Partial<Record<AgentId, boolean | null>>
@@ -616,6 +641,7 @@ export interface TaskStepSummary {
 
 /** A task as the sidebar row and its hover card show it. */
 export interface TaskSummary {
+  execution?: WorkflowExecution
   id: string
   projectPath: string
   title: string
@@ -680,7 +706,15 @@ export interface TaskView extends TaskSummary {
   deliverables?: TaskDeliverable[]
 }
 
+/**
+ * Workspace selection for starting a task: `false` runs directly in the project folder without
+ * creating a worktree; an object creates a new worktree (optionally naming the base ref, branch
+ * name, and selected sub-repositories in multi-repo projects).
+ */
+export type TaskWorktreeChoice = false | { base?: string; branch?: string; repositories?: string[] }
+
 export interface TaskStart {
+  execution?: WorkflowExecution
   projectPath: string
   workflowId: string
   text: string
@@ -709,8 +743,8 @@ export interface TaskStart {
   maxRounds?: number | null
   /** Optional global circuit breaker override: max active duration in minutes (`null` clears workflow default). */
   maxDurationMinutes?: number | null
-  /** The task's worktree in a Git repository: the ref to cut from and its branch's name. */
-  worktree?: { base: string; branch?: string; repositories?: string[] }
+  /** The task's worktree choice: `false` to run in the project folder, or worktree creation options. */
+  worktree?: TaskWorktreeChoice
   /** Optional BCP 47 UI language tag of the client starting the task, for auto-generated titles. */
   language?: string
 }
@@ -1004,7 +1038,9 @@ export function isAutoModelCandidate(value: unknown): value is AutoModelCandidat
     isAgentId(entry.agentId) &&
     typeof entry.model === 'string' &&
     entry.model.trim().length > 0 &&
-    entry.model.length <= AUTO_MODEL_ID_CHARS
+    entry.model.length <= AUTO_MODEL_ID_CHARS &&
+    (entry.effort === undefined ||
+      (typeof entry.effort === 'string' && entry.effort.length <= 80 && !!entry.effort.trim()))
   )
 }
 
@@ -1027,7 +1063,11 @@ export function normalizeAutoModelPool(
     const key = `${item.agentId}\0${model}`
     if (seen.has(key)) continue
     seen.add(key)
-    out.push({ agentId: item.agentId, model })
+    out.push({
+      agentId: item.agentId,
+      model,
+      ...(item.effort?.trim() ? { effort: item.effort.trim() } : {}),
+    })
     if (out.length >= MAX_AUTO_MODEL_POOL) break
   }
   return out
@@ -1054,7 +1094,12 @@ export function autoModelPoolsEqual(
   if (na === null && nb === null) return true
   if (na === null || nb === null) return false
   if (na.length !== nb.length) return false
-  return na.every((item, i) => item.agentId === nb[i]!.agentId && item.model === nb[i]!.model)
+  return na.every(
+    (item, i) =>
+      item.agentId === nb[i]!.agentId &&
+      item.model === nb[i]!.model &&
+      item.effort === nb[i]!.effort,
+  )
 }
 
 /** Validates a per-task step model policy (`auto` with optional pool, or `locked` with a valid pick). */

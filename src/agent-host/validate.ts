@@ -173,6 +173,7 @@ import {
 import { REPORT_ERROR_MAX, REPORT_ORIGINS, type ReportOrigin } from '@shared/report'
 import {
   AUTO_MODEL_ID_CHARS,
+  isWorkflowExecution,
   MAX_AUTO_MODEL_POOL,
   MAX_WORKFLOW_DURATION_MINUTES,
   MAX_WORKFLOW_ROUNDS,
@@ -189,6 +190,7 @@ import {
   type AutoModelCandidate,
   type StepPick,
   type TaskStepModelPolicy,
+  type TaskWorktreeChoice,
 } from '@shared/workflow'
 import type { ClockRequest, ClockZone } from '@shared/usage'
 import {
@@ -880,6 +882,21 @@ function worktreeRequest(
   }
 }
 
+/** Task workspace choice: `false` runs in the project folder; an object creates a new worktree. */
+function taskWorktreeRequest(value: unknown, platform: Platform): TaskWorktreeChoice {
+  if (value === false) return false
+  const o = fields(value)
+  const base = o.base === undefined ? undefined : baseRef(o, 'base')
+  const branch = o.branch === undefined ? undefined : checkWorktreeBranch(string(o, 'branch', 100))
+  const repositories =
+    o.repositories === undefined ? undefined : repositoryPaths(o, 'repositories', platform, false)
+  return {
+    ...(base === undefined ? {} : { base }),
+    ...(branch === undefined ? {} : { branch }),
+    ...(repositories === undefined ? {} : { repositories }),
+  }
+}
+
 const WORKFLOW_ID = /^[a-z0-9][a-z0-9-]{0,63}$/
 const WORKFLOW_HASH = /^[0-9a-f]{64}$/
 
@@ -946,6 +963,12 @@ function optionalWorkflowPermissionMode(o: Fields): WorkflowPermissionMode | 'in
   throw invalidParams('permissionMode must be inherit, ask, accept-edits, auto or full-access')
 }
 
+function executionOf(o: Fields) {
+  if (o.execution === undefined) return {}
+  if (!isWorkflowExecution(o.execution)) throw invalidParams('Invalid workflow execution options')
+  return { execution: { ...o.execution } }
+}
+
 function autoModelPoolOf(value: unknown, fieldName: string): AutoModelCandidate[] | null {
   if (value === null) return null
   if (!Array.isArray(value)) {
@@ -959,7 +982,9 @@ function autoModelPoolOf(value: unknown, fieldName: string): AutoModelCandidate[
     const id = agentId(entry)
     const model = string(entry, 'model', AUTO_MODEL_ID_CHARS).trim()
     if (!model) throw invalidParams(`${fieldName} model must not be empty`)
-    return { agentId: id, model }
+    const effort = entry.effort === undefined ? undefined : string(entry, 'effort', 80).trim()
+    if (effort === '') throw invalidParams('Invalid effort')
+    return { agentId: id, model, ...(effort ? { effort } : {}) }
   })
   return normalizeAutoModelPool(raw) ?? []
 }
@@ -1039,12 +1064,13 @@ function taskStart(value: unknown, platform: Platform): HostParams<'tasks.start'
     ...(autoAgent === undefined ? {} : { autoAgent }),
     options: configValues(o.options ?? {}),
     ...(permissionMode === undefined ? {} : { permissionMode }),
+    ...executionOf(o),
     ...(stepModel === undefined ? {} : { stepModel }),
     ...(ignorePlanLimits === undefined ? {} : { ignorePlanLimits }),
     ...(maxRounds === undefined ? {} : { maxRounds }),
     ...(maxDurationMinutes === undefined ? {} : { maxDurationMinutes }),
     ...(o.pins === undefined ? {} : { pins: stepPicks(o.pins) }),
-    ...(o.worktree === undefined ? {} : { worktree: worktreeRequest(o.worktree, platform) }),
+    ...(o.worktree === undefined ? {} : { worktree: taskWorktreeRequest(o.worktree, platform) }),
     ...(from ? { from } : {}),
     ...(language === undefined ? {} : { language }),
   }
@@ -1067,7 +1093,10 @@ function suggestionId(o: Fields): string {
   return id
 }
 
-function answerSuggestion(value: unknown): HostParams<'workflows.answerSuggestion'> {
+function answerSuggestion(
+  value: unknown,
+  platform: Platform,
+): HostParams<'workflows.answerSuggestion'> {
   const o = fields(value)
   if (!SUGGESTION_ANSWERS.has(o.answer)) {
     throw invalidParams(
@@ -1086,14 +1115,17 @@ function answerSuggestion(value: unknown): HostParams<'workflows.answerSuggestio
   const language = optionalLanguageTag(o)
   return {
     id: suggestionId(o),
+    ...(o.pins === undefined ? {} : { pins: stepPicks(o.pins) }),
     answer: o.answer as HostParams<'workflows.answerSuggestion'>['answer'],
     ...(reason === undefined ? {} : { reason }),
     ...(o.agentId === undefined ? {} : { agentId: agentId(o) }),
     ...(o.options === undefined ? {} : { options: configValues(o.options) }),
     ...(permissionMode === undefined ? {} : { permissionMode }),
+    ...executionOf(o),
     ...(stepModel === undefined ? {} : { stepModel }),
     ...(maxRounds === undefined ? {} : { maxRounds }),
     ...(maxDurationMinutes === undefined ? {} : { maxDurationMinutes }),
+    ...(o.worktree === undefined ? {} : { worktree: taskWorktreeRequest(o.worktree, platform) }),
     ...(language === undefined ? {} : { language }),
   }
 }
@@ -1140,6 +1172,10 @@ function workflowSettingsChange(value: unknown): HostParams<'workflows.setSettin
   const autoModelPool =
     o.autoModelPool === undefined ? undefined : autoModelPoolOf(o.autoModelPool, 'autoModelPool')
   return {
+    ...executionOf(o),
+    ...(o.executionWorkflowId === undefined
+      ? {}
+      : { executionWorkflowId: workflowId({ workflowId: o.executionWorkflowId }) }),
     ...(suggest === undefined ? {} : { suggest }),
     ...(autoPick ? { autoPick } : {}),
     ...(autoModelPool === undefined ? {} : { autoModelPool }),
@@ -5327,7 +5363,7 @@ export function createValidators(platform: Platform): Validators {
     'workflows.setSettings': workflowSettingsChange,
     'workflows.suggestions': (params) => ({ sessionId: sessionId(fields(params)) }),
     'workflows.suggestionFile': (params) => ({ id: suggestionId(fields(params)) }),
-    'workflows.answerSuggestion': answerSuggestion,
+    'workflows.answerSuggestion': (params) => answerSuggestion(params, platform),
     'tasks.list': none,
     'tasks.get': (params) => ({ taskId: taskId(fields(params)) }),
     'tasks.sessions': (params) => ({ taskId: taskId(fields(params)) }),
@@ -5350,6 +5386,18 @@ export function createValidators(platform: Platform): Validators {
         roundId: string(o, 'roundId', 64),
         outcome: string(o, 'outcome', 60),
         ...(note === undefined ? {} : { note }),
+      }
+    },
+    'tasks.releaseOrigin': (params) => ({ taskId: taskId(fields(params)) }),
+    'tasks.restartStep': (params) => {
+      const o = fields(params)
+      const note = optionalNote(o, 'note', TASK_NOTE_CHARS)
+      const pick = o.pick === undefined ? null : stepPickOf(o.pick)
+      return {
+        taskId: taskId(o),
+        roundId: string(o, 'roundId', 64),
+        ...(note ? { note } : {}),
+        ...(pick ? { pick } : {}),
       }
     },
     'tasks.retry': (params) => {
@@ -5741,6 +5789,17 @@ export function createValidators(platform: Platform): Validators {
       }
       const botId = o.botId === undefined ? undefined : string(o, 'botId', ID_CHARS)
       const byBot = optionalFlag(o, 'byBot')
+      const byWorkflow = optionalFlag(o, 'byWorkflow')
+      const workflowTaskId =
+        o.workflowTaskId === undefined ? undefined : taskId({ taskId: o.workflowTaskId })
+      const workflowStepId =
+        o.workflowStepId === undefined ? undefined : stepId({ stepId: o.workflowStepId })
+      if (
+        ((byWorkflow || workflowTaskId) && (botId || byBot)) ||
+        (workflowStepId && !workflowTaskId) ||
+        (byWorkflow && (workflowStepId || o.sessions !== undefined))
+      )
+        throw invalidParams('Invalid workflow breakdown')
       if (byBot && (botId || o.sessions !== undefined)) throw invalidParams('Invalid Bot breakdown')
       const model = optionalUsageFilterValue(o, 'model', 512)
       const project = optionalUsageFilterValue(o, 'project', PATH_CHARS)
@@ -5751,6 +5810,9 @@ export function createValidators(platform: Platform): Validators {
       return {
         ...(botId !== undefined ? { botId } : {}),
         ...(byBot ? { byBot } : {}),
+        ...(byWorkflow ? { byWorkflow } : {}),
+        ...(workflowTaskId ? { workflowTaskId } : {}),
+        ...(workflowStepId ? { workflowStepId } : {}),
         ...(sessions && typeof offset === 'number'
           ? {
               sessions: {

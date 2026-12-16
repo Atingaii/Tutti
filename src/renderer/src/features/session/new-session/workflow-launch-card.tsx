@@ -22,6 +22,7 @@ import { errorMessage, hostAt } from '@renderer/lib/host'
 import { cn } from '@renderer/lib/utils'
 import { openMarketplace, openWorkflowEditor } from '@renderer/stores/view'
 import { useHostWorkflows, useWorkflowsStore } from '@renderer/stores/workflows'
+import { ExecutionOptions } from '../../workflows/execution-options'
 import { WorkflowBlueprint } from './workflow-blueprint'
 import {
   chooseWorkflowSelection,
@@ -46,11 +47,13 @@ const CARD_TONES = [
  *   复杂流程自动启用封顶 Pan/Zoom + [DAG | List] 核对清单 + ⤢ 大图审配）。
  */
 export function WorkflowLaunchCard({
+  withOrigin,
   hostId,
   projectPath,
   sessionPick,
   onSelectChange,
 }: {
+  withOrigin: boolean
   hostId: string | null
   projectPath: string
   /** 当前托盘 AgentPicker + 输入框 ModelMenu 选中的实时模型配置。 */
@@ -61,6 +64,7 @@ export function WorkflowLaunchCard({
   const workflows = useHostWorkflows(hostId)
   const storedSelection = useWorkflowChoice((s) => s.selections[projectPath])
   const recentIds = useWorkflowChoice((s) => s.recentIds)
+  const execution = useWorkflowChoice((s) => s.execution)
   const draftStepPins = useWorkflowChoice((s) => s.stepPins)
   const aiPrefs = useWorkflowChoice((s) => s.aiPrefs)
 
@@ -410,6 +414,19 @@ export function WorkflowLaunchCard({
         </div>
       )}
 
+      {workflows.settings?.execution && (
+        <div className="mt-2 w-full">
+          <ExecutionOptions
+            withOrigin={withOrigin}
+            value={execution ?? {}}
+            defaults={{
+              ...workflows.settings.execution,
+              ...(libraryEntry ? workflows.settings.templateExecution?.[libraryEntry.id] : {}),
+            }}
+            onChange={(execution) => useWorkflowChoice.setState({ execution })}
+          />
+        </div>
+      )}
       <WorkflowBlueprint
         workflow={activeWorkflow}
         workflowId={selection.kind === 'library' ? selection.workflowId : null}

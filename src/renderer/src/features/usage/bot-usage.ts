@@ -50,30 +50,40 @@ async function readBots(
   page: UsagePage,
   agent: AgentFilter,
   signal: AbortSignal,
+  workflow: boolean,
 ): Promise<BotReport | 'update'> {
   const report: BotReport = { missing: 0, bots: new Map(), parts: { ...ZERO } }
   const { bot, scope, model, project } = page.filters
-  if (bot) {
+  if (bot && !!bot.workflow !== workflow) return report
+  if (bot && (!workflow || bot.workflow?.stepId)) {
     for (const row of page.summary.models) {
-      if (agent === 'all' || agent === row.agentId) addBot(report, bot.id, bot.name, row)
+      if (agent === 'all' || agent === row.agentId)
+        addBot(report, bot.workflow?.stepId ?? bot.id, bot.name, row)
     }
     return report
   }
-  // Only the Bot tab needs this query. The host resolves ownership and pricing locally.
+  // Ownership stays on the host. Load rankings only when the corresponding tab is open.
   const hosts = Object.entries(page.used).filter(
     ([, agents]) => agent === 'all' || agents.includes(agent),
   )
   let unsupported = 0
   await readUsageHosts(hosts, signal, async ([id]) => {
     try {
-      const { bots } = await hostAt(id || null, 'usage.summary', {
+      const result = await hostAt(id || null, 'usage.summary', {
         dayStarts: [],
         ...page.range,
         scope,
-        byBot: true,
+        ...(workflow
+          ? { byWorkflow: true, ...(bot?.workflow ? { workflowTaskId: bot.workflow.taskId } : {}) }
+          : { byBot: true }),
         ...(model !== null ? { model } : {}),
         ...(project !== null ? { project } : {}),
       })
+      const bots = workflow
+        ? result.workflowTaskId === bot?.workflow?.taskId
+          ? result.workflows?.map((row) => ({ ...row, botId: row.id }))
+          : undefined
+        : result.bots
       if (!bots) {
         unsupported++
         report.missing++
@@ -93,12 +103,13 @@ async function readBots(
   return report
 }
 
-export function useBotUsage(page: UsagePage | null, agent: AgentFilter) {
+export function useBotUsage(page: UsagePage | null, agent: AgentFilter, workflow = false) {
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<{ key: string; result: BotReport | 'error' | 'update' }>()
   const key = page
     ? JSON.stringify([
         page.key,
+        workflow,
         Object.keys(page.used),
         page.range.from,
         page.range.to,
@@ -124,7 +135,9 @@ export function useBotUsage(page: UsagePage | null, agent: AgentFilter) {
       if (!current) return
       pending = null
       running = true
-      const result = await readBots(current, agent, controller.signal).catch(() => 'error' as const)
+      const result = await readBots(current, agent, controller.signal, workflow).catch(
+        () => 'error' as const,
+      )
       if (controller.signal.aborted) return
       setState({ key, result })
       timer = setTimeout(() => {
@@ -141,7 +154,7 @@ export function useBotUsage(page: UsagePage | null, agent: AgentFilter) {
       clearTimeout(timer)
       enqueue.current = null
     }
-  }, [key, agent])
+  }, [key, agent, workflow])
   useEffect(() => {
     if (page) enqueue.current?.(page)
   }, [page, key])

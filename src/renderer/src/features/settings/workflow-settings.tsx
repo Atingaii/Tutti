@@ -1,6 +1,7 @@
 // Settings › Agents › workflow: whether agents may suggest a workflow, how many steps work at once,
 // and which Claude Code and Codex agents Auto may pick for a step. All are the host's.
 
+import { ExecutionDefaults } from '../workflows/execution-options'
 import { useTranslation } from 'react-i18next'
 import { useHostScope } from '@renderer/stores/host-scope'
 import { useHostWorkflows } from '@renderer/stores/workflows'
@@ -57,6 +58,7 @@ export function useWorkflowRows(): RowDef[] {
       group: workflowGroup,
       render: () => <StepLimitSelect label={t('agents.workflow.steps.name')} />,
     },
+
     {
       id: 'workflow-default-step-agent',
       setting: 'agents.workflow-default-step-agent',
@@ -71,6 +73,14 @@ export function useWorkflowRows(): RowDef[] {
       render: (text) => <CustomModelsManager text={text} />,
     },
   ]
+  if (settings?.execution)
+    rows.push({
+      id: 'workflow-execution',
+      setting: 'agents.workflow-steps',
+      group: workflowGroup,
+      layout: 'block',
+      render: () => <ExecutionDefaults />,
+    })
   if (!settings) {
     rows.push({
       id: 'workflow-auto-state',

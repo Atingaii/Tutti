@@ -32,10 +32,10 @@ Each machine keeps its own files, agent credentials and conversation history. **
 
 On macOS and Windows, use local agents and terminals straight away. Select **Sign in** in the bottom-left account menu to connect your Linux computers. Use the same account on all clients to see the same paired computers. Registration and password recovery open in the system browser. Desktop downloads are preview builds. macOS uses ad hoc signing without notarization and Windows installers are unsigned.
 
-Use **Tutti Web** or [download Tutti for Android 8.0+](https://tutti.sparkon.cn/workspace/android/Tutti-0.1.110.apk). Sign in with the same account to see the same Linux computers without pairing them again. [Android source](https://tutti.sparkon.cn/workspace/android/Tutti-0.1.110-source.tar.gz) · [SHA-256 checksums](https://tutti.sparkon.cn/workspace/android/SHA256SUMS)
+Use **Tutti Web** or [download Tutti for Android 8.0+](https://tutti.sparkon.cn/workspace/android/Tutti-0.1.116.apk). Sign in with the same account to see the same Linux computers without pairing them again. [Android source](https://tutti.sparkon.cn/workspace/android/Tutti-0.1.116-source.tar.gz) · [SHA-256 checksums](https://tutti.sparkon.cn/workspace/android/SHA256SUMS)
 
-1. [Create an account](https://tutti.sparkon.cn/register) with your email, the code sent to your inbox and a password. A username is optional. Sign in with either your email or username and the same password.
-2. Open **Settings → Hosts** and generate a one-time command under **Add computer**. Run it as your regular user on the Linux machine that will run your agents. Keep the command private.
+1. [Create an account](https://tutti.sparkon.cn/register) with a verified email and password or use GitHub or Google. If you already have an account, sign in to Tutti Web and link GitHub or Google under **Settings → Account and computers → Sign-in methods**.
+2. Open **Settings → Account and computers** and generate a one-time command under **Add computer**. Run it as your regular user on the Linux machine that will run your agents. Keep the command private.
 3. Once the computer is online, select it in **New session**. Check **Settings → Harnesses** for installed tools such as Codex or Claude Code. Sign in to the agent on that machine if needed.
 4. Repeat the second step for each additional computer. Use the account menu to review the list or revoke access.
 

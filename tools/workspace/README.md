@@ -158,6 +158,13 @@ Provider-only users can set a password through email recovery. Disabling sign-in
 a credential requires restarting the account service. Outstanding requests expire on restart.
 Retain the account database, sessions and signing keys across deployment.
 
+The web client imports the first available linked photo when no avatar has been chosen.
+GitHub uses the stored numeric user ID. Older Google links need a Google sign-in to supply
+a photo address. The account service needs outbound HTTPS to `avatars.githubusercontent.com`
+and Google profile photo hosts on `googleusercontent.com`. Failed imports never block sign-in.
+Allow same-origin BroadcastChannel messages for the optional binding popup. Browsers that
+block popups can complete the flow in the current tab.
+
 ## After deployment
 
 1. Check the active release path for each live origin, including any migration origin. Verify the
@@ -355,7 +362,7 @@ and recheck the version there.
 
 ## Verify a new account by email
 
-Ship `identity.mjs`, `account-service.mjs`, `management.mjs` and `registration.mjs` together.
+Ship `avatars.mjs`, `identity.mjs`, `account-service.mjs`, `management.mjs` and `registration.mjs` together.
 Existing accounts can still sign in with their password. Password registration requires mail
 delivery. Never
 expose the registration database, challenge responses, mail queue or service environment in the
@@ -446,7 +453,7 @@ then follow the [cleanup checks](#after-deployment).
 
 ## Administration and marketplace
 
-Deploy all four [account service modules](#verify-a-new-account-by-email) together. After the
+Deploy all five [account service modules](#verify-a-new-account-by-email) together. After the
 service has migrated the database, run `node tools/workspace/bootstrap-admin.mjs`
 as its system user with `TUTTI_WORKSPACE_STORE` set and the verified email on stdin.
 This only creates the first administrator. Further grants and revocations use

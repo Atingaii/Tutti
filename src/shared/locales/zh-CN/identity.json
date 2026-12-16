@@ -2,7 +2,7 @@
   "or": "或使用以下方式",
   "github": "GitHub",
   "google": "Google",
-  "wait": "请在系统浏览器中完成授权",
+  "wait": "请在浏览器中完成授权。",
   "access": "登录方式",
   "profile": "个人资料",
   "edit": "编辑资料",
@@ -46,5 +46,11 @@
   "copy": "复制授权码",
   "copied": "已复制",
   "about": "关于 Tutti",
-  "privacy": "隐私政策"
+  "privacy": "隐私政策",
+  "source": "头像来源",
+  "custom": "我的上传",
+  "photo_unavailable": "未能获取头像，请稍后重试或上传图片。",
+  "avatar_changed": "头像或绑定已更新，请重新选择。",
+  "googlePhoto": "请用已绑定的 Google 账号登录一次，以获取可用的头像。",
+  "returnWindow": "授权结果已送回原窗口，可以关闭此页。"
 }

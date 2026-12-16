@@ -53,7 +53,10 @@
       <p>
         使用 Google 或 GitHub 登录时，Tutti
         验证你的身份，保存服务商、账号标识符、验证过的邮箱和绑定时间。新注册时可使用服务商提供的名称作为初始昵称。GitHub
-        的邮箱权限用于查找经过验证的主邮箱。授权码和令牌仅用于本次身份验证，不写入账号数据库。头像由你自行上传。
+        的邮箱权限用于查找经过验证的主邮箱。授权码和令牌仅用于本次身份验证，不写入账号数据库。未设置头像时，Tutti
+        会尝试从已绑定的 GitHub 或 Google 账号导入头像。 账号服务通过 GitHub 用户 ID 或 Google
+        提供的头像地址读取图片，保存头像缩略图，并在绑定期间保存 Google 头像地址。
+        你可以切换头像来源、上传自己的头像或移除头像。切换来源时会保留手动上传的头像，移除头像会清除这份副本。
       </p>
       <p>
         Google 用户数据仅用于提供你请求的登录、账号识别和管理功能。Tutti 的使用和传输遵循
@@ -70,7 +73,7 @@
       <h2>你的选择</h2>
       <p>
         在「设置 →
-        账号与电脑」中修改昵称、移除头像、解除绑定或退出账号。解除绑定会删除该服务商绑定记录，账号邮箱和安全审计记录会保留。你也可以在
+        账号与电脑」中修改昵称、移除头像、解除绑定或退出账号。解除绑定会删除该服务商绑定记录及其头像信息，账号邮箱和安全审计记录会保留。你也可以在
         Google 或 GitHub
         账号中撤销应用授权。如需删除账号数据或咨询隐私问题，请联系本工作区管理员。请勿在公开问题中提交个人信息或密钥。
       </p>
@@ -81,7 +84,11 @@
           provider, account identifier, verified email and link date. A new account may use your
           name as its initial display name. GitHub email access identifies the verified primary
           email. We use authorization codes and tokens for authentication only and do not retain
-          them in the account database. You choose your own profile photo.
+          them in the account database. If you have no photo, Tutti tries to import one from your
+          linked GitHub or Google account. The account service fetches the image using your GitHub
+          ID or the photo address supplied by Google. It stores a thumbnail and retains the Google
+          photo address while linked. You can choose a source or upload a photo. Switching sources
+          preserves your uploaded photo until you remove it.
         </p>
         <p>
           Use and transfer of Google user data follows the
@@ -101,9 +108,9 @@
         </p>
         <p>
           Edit your profile, remove photos and unlink providers in Settings → Account and computers.
-          Unlinking removes the provider association. Account email and audit records remain. You
-          can also revoke access at Google or GitHub. Contact the workspace administrator for
-          deletion requests or privacy questions.
+          Unlinking removes the provider association and its photo data. Account email and audit
+          records remain. You can also revoke access at Google or GitHub. Contact the workspace
+          administrator for deletion requests or privacy questions.
         </p>
       </section>
       <a href="/workspace/about.html">关于 Tutti · About Tutti</a>

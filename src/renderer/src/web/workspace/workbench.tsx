@@ -61,6 +61,7 @@ import { useSeconds } from '@renderer/lib/use-now'
 import { readJson } from '@renderer/lib/storage'
 import { closeSettings as closePreferences, useViewStore } from '@renderer/stores/view'
 import { receiveProfile, useProfile } from '@renderer/stores/account-preferences'
+import { useAutomaticAvatar } from './avatar'
 import { ProfileControls, AccountAvatar } from './profile'
 import { useWorkspaceStore } from '@renderer/stores/workspace'
 import {
@@ -78,6 +79,11 @@ import { ReleasedDevices } from './released-devices'
 import { WorkspaceWarning } from './warning'
 import { WorkspaceWelcome } from './welcome'
 import { computerPage, expiredSession, workspaceHome, type WorkspaceSession } from './session'
+
+const Admin = lazy(async () => {
+  const page = await import('./admin')
+  return { default: page.Admin }
+})
 
 const AccountLoad = lazy(async () => ({
   default: (await import('@renderer/features/settings/workspace-load')).AccountLoad,
@@ -115,6 +121,7 @@ export function WorkspaceWorkbench({
 }) {
   const { t } = useTranslation('web')
   const { t: common } = useTranslation('common')
+  const [adminOpen, setAdminOpen] = useState(false)
   const [snapshot, setSnapshot] = useState(initial)
   useEffect(() => {
     useWorkspaceStore.setState({
@@ -220,6 +227,12 @@ export function WorkspaceWorkbench({
         return { ...next, machines: current.machines }
       return next
     })
+  async function refreshProfile() {
+    const next = await session.snapshot()
+    listRevision.current += 1
+    acceptSnapshot(next)
+  }
+  useAutomaticAvatar(snapshot, refreshProfile)
   const updatePresence = useEffectEvent((next: WorkspaceSnapshot, online: ReadonlySet<string>) => {
     acceptSnapshot(next)
     setPresence((previous) =>
@@ -457,7 +470,7 @@ export function WorkspaceWorkbench({
         <div className="rounded-xl bg-card shadow-card">
           <div className="flex flex-wrap items-center gap-3 px-4 py-3.5">
             <AccountAvatar account={snapshot.account} />
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 grow basis-44">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="text-row font-semibold wrap-anywhere">
                   {snapshot.account.name || snapshot.account.username || snapshot.account.email}
@@ -486,7 +499,23 @@ export function WorkspaceWorkbench({
             </div>
             <div className="flex w-full flex-wrap items-center gap-2 @lg:w-auto">
               {snapshot.admin && !window.tutti?.workspaceRequest && (
-                <a className={buttonVariants({ variant: 'outline', size: 'sm' })} href="/admin">
+                <a
+                  className={buttonVariants({ variant: 'outline', size: 'sm' })}
+                  href="/admin"
+                  onClick={(event) => {
+                    if (
+                      event.defaultPrevented ||
+                      event.ctrlKey ||
+                      event.metaKey ||
+                      event.shiftKey ||
+                      event.altKey ||
+                      event.button !== 0
+                    )
+                      return
+                    event.preventDefault()
+                    setAdminOpen(true)
+                  }}
+                >
                   {t('workspace.account.admin')}
                 </a>
               )}
@@ -530,10 +559,7 @@ export function WorkspaceWorkbench({
               </Button>
             </div>
           </div>
-          <ProfileControls
-            snapshot={snapshot}
-            change={(patch) => setSnapshot((previous) => ({ ...previous, ...patch }))}
-          />
+          <ProfileControls snapshot={snapshot} refresh={refreshProfile} />
           {snapshot.needsEmailVerification && (
             <div className="border-t border-border px-4 py-3">
               <VerifyMailbox session={session} sessionId={snapshot.sessionId} />
@@ -541,6 +567,30 @@ export function WorkspaceWorkbench({
           )}
         </div>
         {signOutFailed && <WorkspaceWarning>{t('workspace.errors.logout')}</WorkspaceWarning>}
+        {snapshot.admin && !desktop && adminOpen && (
+          <Dialog
+            open
+            onOpenChange={(open) => {
+              if (!open) setAdminOpen(false)
+            }}
+          >
+            <DialogContent
+              showCloseButton={false}
+              className="h-dvh max-h-dvh w-screen max-w-none gap-0 overflow-hidden rounded-none p-0 sm:max-w-none phone:max-h-dvh"
+            >
+              <DialogTitle className="sr-only">{t('workspace.account.admin')}</DialogTitle>
+              <Suspense
+                fallback={
+                  <div className="grid h-full place-items-center">
+                    <Spinner />
+                  </div>
+                }
+              >
+                <Admin snapshot={snapshot} onBack={() => setAdminOpen(false)} />
+              </Suspense>
+            </DialogContent>
+          </Dialog>
+        )}
         {!window.tutti?.workspaceRequest && <ReleasedDevices snapshot={snapshot} />}
       </section>
 
@@ -720,6 +770,8 @@ export function WorkspaceWorkbench({
       {!active && !desktop && (
         <WorkspaceWelcome
           email={snapshot.account.email}
+          displayName={snapshot.account.name}
+          avatarUrl={snapshot.account.avatarUrl}
           empty={empty && device !== 'conflict'}
           busy={busy}
           message={welcomeMessage()}

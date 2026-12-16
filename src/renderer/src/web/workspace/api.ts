@@ -83,7 +83,9 @@ export interface WorkspaceMachine {
 
 export interface WorkspaceSnapshot extends WorkspaceIdentity {
   providers?: SocialProvider[]
-  identities?: { provider: SocialProvider; email: string | null }[]
+  identities?: { provider: SocialProvider; email: string | null; pictureKey?: string }[]
+  avatarOrigin?: SocialProvider | 'custom' | 'none'
+  hasCustomAvatar?: boolean
   needsPassword?: boolean
   admin?: boolean
   announcement?: string
@@ -250,12 +252,23 @@ export async function readWorkspace(): Promise<WorkspaceSnapshot | null> {
             ? [
                 {
                   provider: item.provider,
+                  pictureKey:
+                    typeof item.pictureKey === 'string' && /^[\w-]{43}$/.test(item.pictureKey)
+                      ? item.pictureKey
+                      : undefined,
                   email: typeof item.email === 'string' ? item.email : null,
                 },
               ]
             : [],
         )
       : [],
+    avatarOrigin:
+      isSocial(value.avatarOrigin) ||
+      value.avatarOrigin === 'custom' ||
+      value.avatarOrigin === 'none'
+        ? value.avatarOrigin
+        : undefined,
+    hasCustomAvatar: value.hasCustomAvatar === true,
     needsPassword: value.needsPassword === true,
     admin: value.admin === true,
     announcement: typeof value.announcement === 'string' ? value.announcement : undefined,

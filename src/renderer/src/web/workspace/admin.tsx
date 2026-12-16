@@ -1,3 +1,4 @@
+import './console.css'
 import { useEffect, useMemo, useState } from 'react'
 import { AlertDialog } from '@base-ui/react/alert-dialog'
 import {
@@ -86,7 +87,7 @@ function subtitleFor(page: AdminTab): string {
   }
 }
 
-export function Admin({ snapshot }: { snapshot: WorkspaceSnapshot }) {
+export function Admin({ snapshot, onBack }: { snapshot: WorkspaceSnapshot; onBack?: () => void }) {
   const [page, setPage] = useState<AdminTab>('overview')
   const [query, setQuery] = useState('')
   const [data, setData] = useState<Overview | null>(null)
@@ -414,6 +415,7 @@ export function Admin({ snapshot }: { snapshot: WorkspaceSnapshot }) {
 
   return (
     <ConsolePage
+      onBack={onBack}
       wide
       email={snapshot.account.email}
       displayName={selfMember ? displayNameOf(selfMember) : snapshot.account.username}

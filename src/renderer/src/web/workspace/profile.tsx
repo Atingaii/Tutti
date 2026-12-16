@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { TUTTI_ORIGIN } from '@shared/remote/workspace'
 import { Button, buttonVariants } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'
@@ -10,49 +10,11 @@ import {
   DialogFooter,
   DialogHeader,
 } from '@renderer/components/ui/dialog'
-import {
-  avatarSource,
-  workspaceWrite,
-  WorkspaceError,
-  type WorkspaceSnapshot,
-  type SocialProvider,
-} from './api'
+import { workspaceWrite, WorkspaceError, type WorkspaceSnapshot, type SocialProvider } from './api'
 import { Mark } from './social'
 import { begin, problem, useFeedback, words } from './identity'
 
-async function thumbnail(file: File) {
-  if (!['image/jpeg', 'image/webp', 'image/png'].includes(file.type) || file.size > 5 * 1024 * 1024)
-    throw Error(words.format)
-  const image = await createImageBitmap(file)
-  try {
-    const canvas = document.createElement('canvas')
-    canvas.width = canvas.height = 96
-    const context = canvas.getContext('2d')!
-    context.fillStyle = getComputedStyle(document.documentElement)
-      .getPropertyValue('--bg-app')
-      .trim()
-    context.fillRect(0, 0, 96, 96)
-    const size = Math.min(image.width, image.height)
-    context.drawImage(
-      image,
-      (image.width - size) / 2,
-      (image.height - size) / 2,
-      size,
-      size,
-      0,
-      0,
-      96,
-      96,
-    )
-    for (const quality of [0.9, 0.8, 0.64, 0.5, 0.35]) {
-      const data = avatarSource(canvas.toDataURL('image/jpeg', quality))
-      if (data) return data
-    }
-    throw Error(words.format)
-  } finally {
-    image.close()
-  }
-}
+import { providerPhoto, thumbnail } from './avatar'
 
 export function AccountAvatar({ account }: { account: WorkspaceSnapshot['account'] }) {
   return (
@@ -74,15 +36,23 @@ export function AccountAvatar({ account }: { account: WorkspaceSnapshot['account
 
 export function ProfileControls({
   snapshot,
-  change,
+  refresh,
 }: {
   snapshot: WorkspaceSnapshot
-  change: (patch: Partial<WorkspaceSnapshot>) => void
+  refresh: () => Promise<void>
 }) {
   const { account, sessionId, identities, providers } = snapshot
   const desktop = !!window.tutti?.workspaceRequest
   const [editing, setEditing] = useState<SocialProvider | 'profile' | null>(null)
   const [avatar, setAvatar] = useState(account.avatarUrl)
+  const [selection, select] = useState<{
+    source: NonNullable<WorkspaceSnapshot['avatarOrigin']>
+    key?: string
+  }>()
+  const authorization = useRef<AbortController | null>(null)
+  const [waiting, setWaiting] = useState(false)
+  useEffect(() => () => authorization.current?.abort(), [])
+
   const [name, setName] = useState(account.name ?? '')
   const [busy, setBusy] = useState(false)
   const [error, report] = useState('')
@@ -92,6 +62,7 @@ export function ProfileControls({
   function show(key: SocialProvider | 'profile') {
     setName(account.name ?? '')
     setAvatar(account.avatarUrl)
+    select(undefined)
     report('')
     setMessage('')
     setEditing(key)
@@ -101,44 +72,64 @@ export function ProfileControls({
     report('')
     try {
       setAvatar(await thumbnail(file))
+      select({ source: 'custom' })
     } catch (e) {
       report(e instanceof Error && e.message === words.format ? words.format : words.imageError)
     } finally {
       setBusy(false)
     }
   }
+  const choose = async (source: SocialProvider | 'custom', key?: string) => {
+    setBusy(true)
+    report('')
+    try {
+      setAvatar(await providerPhoto(sessionId, source, key))
+      select({ source, key })
+    } catch {
+      report(words.photo_unavailable)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const selected = selection?.source ?? snapshot.avatarOrigin
   const submit = async (password: string) => {
     if (!editing || busy) return
     setBusy(true)
     report('')
     try {
       if (editing === 'profile') {
-        const response = await workspaceWrite(
+        await workspaceWrite(
           '/profile',
           'POST',
-          { name: name.trim(), avatarUrl: avatar ?? null },
+          {
+            name: name.trim(),
+            avatarUrl: avatar ?? null,
+            ...(!desktop &&
+              (selection
+                ? { avatarOrigin: selection.source, pictureKey: selection.key }
+                : { nameOnly: true })),
+          },
           sessionId,
         )
-        const result = await response.json()
-        change({
-          account: {
-            ...account,
-            name: result.account.name ?? undefined,
-            avatarUrl: avatarSource(result.account.avatarUrl),
-          },
-        })
         setMessage(words.saved)
       } else if (bound) {
         await workspaceWrite('/oauth/unlink', 'POST', { provider: editing, password }, sessionId)
-        change({ identities: identities?.filter((item) => item.provider !== editing) })
       } else {
-        await begin(editing, 'link', undefined, sessionId, password)
-        return
+        const controller = new AbortController()
+        authorization.current = controller
+        setWaiting(true)
+        if (!(await begin(editing, 'link', undefined, sessionId, password, controller.signal)))
+          return
+        setMessage(words.linked)
       }
+      await refresh()
       setEditing(null)
     } catch (e) {
-      report(e instanceof WorkspaceError ? problem(e) : words.saveError)
+      if (!authorization.current?.signal.aborted)
+        report(e instanceof WorkspaceError ? problem(e) : words.saveError)
     } finally {
+      authorization.current = null
+      setWaiting(false)
       setBusy(false)
     }
   }
@@ -205,7 +196,10 @@ export function ProfileControls({
       <Dialog
         open={!!editing}
         onOpenChange={(open) => {
-          if (!open && !busy) setEditing(null)
+          if (!open && (!busy || waiting)) {
+            authorization.current?.abort()
+            setEditing(null)
+          }
         }}
       >
         <DialogContent className="sm:max-w-sm">
@@ -260,12 +254,51 @@ export function ProfileControls({
                       type="button"
                       size="sm"
                       disabled={busy}
-                      onClick={() => setAvatar(undefined)}
+                      onClick={() => {
+                        setAvatar(undefined)
+                        select({ source: 'none' })
+                      }}
                     >
                       {words.remove}
                     </Button>
                   )}
                 </div>
+                {!desktop && !!identities?.length && (
+                  <div className="grid gap-2">
+                    <span className="text-meta font-medium">{words.source}</span>
+                    <div className="flex flex-wrap gap-2">
+                      {snapshot.hasCustomAvatar && (
+                        <Button
+                          variant={selected === 'custom' ? 'secondary' : 'outline'}
+                          type="button"
+                          size="sm"
+                          aria-pressed={selected === 'custom'}
+                          disabled={busy}
+                          onClick={() => void choose('custom')}
+                        >
+                          {words.custom}
+                        </Button>
+                      )}
+                      {identities.map(({ provider, pictureKey }) => (
+                        <Button
+                          key={provider}
+                          type="button"
+                          size="sm"
+                          variant={selected === provider ? 'secondary' : 'outline'}
+                          aria-pressed={selected === provider}
+                          disabled={busy || !pictureKey}
+                          onClick={() => void choose(provider, pictureKey)}
+                        >
+                          <Mark provider={provider} />
+                          {words[provider]}
+                        </Button>
+                      ))}
+                    </div>
+                    {identities.some((i) => i.provider === 'google' && !i.pictureKey) && (
+                      <p className="text-small text-secondary">{words.googlePhoto}</p>
+                    )}
+                  </div>
+                )}
                 <label className="grid gap-2 text-meta">
                   {words.name}
                   <Input
@@ -282,6 +315,11 @@ export function ProfileControls({
                 <Input required name="password" autoComplete="current-password" type="password" />
               </label>
             )}
+            {waiting && (
+              <p role="status" className="text-small text-secondary">
+                {words.wait}
+              </p>
+            )}
             {error && (
               <p role="alert" className="text-small text-danger">
                 {error}
@@ -291,8 +329,11 @@ export function ProfileControls({
               <Button
                 type="button"
                 variant="outline"
-                disabled={busy}
-                onClick={() => setEditing(null)}
+                disabled={busy && !waiting}
+                onClick={() => {
+                  authorization.current?.abort()
+                  setEditing(null)
+                }}
               >
                 {words.cancel}
               </Button>

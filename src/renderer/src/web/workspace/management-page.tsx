@@ -3,7 +3,6 @@ import { readWorkspace, type WorkspaceSnapshot } from './api'
 import { WORKSPACE_CHANNEL } from './access'
 import { Admin } from './admin'
 import { copy } from './management'
-import './console.css'
 
 export function showAdmin(root: HTMLElement, snapshot: WorkspaceSnapshot) {
   if (!snapshot.admin) {

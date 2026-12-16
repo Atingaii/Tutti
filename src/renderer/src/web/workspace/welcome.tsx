@@ -40,6 +40,8 @@ const SettingsPage = lazy(() => import('@renderer/features/settings/settings-pag
 /** The new session surface before there is a host to supply projects, agents or tools. */
 export function WorkspaceWelcome({
   email,
+  displayName,
+  avatarUrl,
   empty,
   busy,
   message,
@@ -47,6 +49,8 @@ export function WorkspaceWelcome({
   retry,
 }: {
   email: string
+  displayName?: string
+  avatarUrl?: string
   empty: boolean
   busy: boolean
   message: string
@@ -62,6 +66,8 @@ export function WorkspaceWelcome({
   const [drawer, setDrawer] = useState(false)
   const narrow = useNarrowWindow()
   const field = useRef<HTMLTextAreaElement>(null)
+  const hideAccount = useSettingsStore((s) => s.settings.privacy.hideAccount)
+  const avatar = hideAccount ? undefined : avatarUrl
   const sendKey = useSettingsStore((s) => s.settings.general.sendKey)
   const preferencesOpen = useViewStore((s) => s.settings.open)
   const shortcut = useFormattedShortcut('settings')
@@ -137,8 +143,9 @@ export function WorkspaceWelcome({
         drawer={drawer}
         onDrawerChange={setDrawer}
         user={{
-          name: email,
-          mark: (
+          name: hideAccount ? '•'.repeat(8) : displayName || email,
+          avatar,
+          mark: avatar ? undefined : (
             <span className="ui-as-user__initials">
               <Icon icon={UserIcon} size={12} />
             </span>
@@ -146,13 +153,14 @@ export function WorkspaceWelcome({
         }}
         userMenu={(close) => (
           <ProfileMenu
-            name={account}
+            name={hideAccount ? account : displayName || account}
+            avatar={avatar ? <img src={avatar} alt="" draggable={false} /> : undefined}
             userLabel={account}
             onUser={() => {
               close()
               openWorkspaceSettings()
             }}
-            email={email}
+            email={hideAccount ? '•'.repeat(8) : email}
             labels={{ menu: sidebar('account.menuLabel') }}
             items={[
               {

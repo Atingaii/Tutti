@@ -92,6 +92,7 @@ export function SearchBox({
 
 export function ConsolePage<T extends Area>({
   market = false,
+  onBack,
   items,
   page,
   select,
@@ -106,6 +107,7 @@ export function ConsolePage<T extends Area>({
   children,
 }: {
   market?: boolean
+  onBack?: () => void
   items: readonly T[]
   page: T
   select: (tab: T) => void
@@ -119,6 +121,21 @@ export function ConsolePage<T extends Area>({
   tools?: ReactNode
   children: ReactNode
 }) {
+  const back = onBack
+    ? (event: React.MouseEvent<HTMLAnchorElement>) => {
+        if (
+          event.defaultPrevented ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey ||
+          event.altKey ||
+          event.button !== 0
+        )
+          return
+        event.preventDefault()
+        onBack()
+      }
+    : undefined
   const title = market ? c.marketTitle : c.admin
   const primaryName = displayName?.trim() || email
   return (
@@ -129,7 +146,7 @@ export function ConsolePage<T extends Area>({
             <img src={productIcon} className="size-6" alt="" />
             <span>Tutti</span>
           </div>
-          <a href="/?manage" className="console-link flex md:hidden">
+          <a href="/?manage" onClick={back} className="console-link flex md:hidden">
             <Glyph icon={ArrowLeft01Icon} size={15} />
             {c.back}
           </a>
@@ -168,7 +185,7 @@ export function ConsolePage<T extends Area>({
           })}
         </nav>
         <div className="mt-auto hidden space-y-3 p-3 md:block">
-          <a className="console-nav" href="/?manage">
+          <a className="console-nav" href="/?manage" onClick={back}>
             <Glyph icon={ArrowLeft01Icon} />
             {c.back}
           </a>

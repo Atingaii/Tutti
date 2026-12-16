@@ -73,6 +73,7 @@ export function authorization({ oauth = {}, now, origin, fail }) {
       nonce,
       binding,
       redirect,
+      popup: action === 'link' && body.popup === true,
       id,
       secret,
       owner,
@@ -127,6 +128,9 @@ export function authorization({ oauth = {}, now, origin, fail }) {
       flows.set(ticket, { ...flow, code, ready: true, expires: now() + 120000 })
       location = '/login#' + (web ? 'oauth' : 'tutti-code') + '=' + ticket
     }
+    if (flow.popup)
+      location =
+        '/login#tutti-link=' + state + '=' + (valid ? location.split('=').at(-1) : 'cancelled')
     if (flow.client === 'desktop')
       location =
         'http://127.0.0.1:' +
@@ -207,6 +211,7 @@ export function authorization({ oauth = {}, now, origin, fail }) {
       email,
       authoritative: !!email && (email.endsWith('@gmail.com') || !!claims.hd),
       name: claims.name,
+      picture: claims.picture,
     }
   }
   async function exchange(flow, verifier, body) {

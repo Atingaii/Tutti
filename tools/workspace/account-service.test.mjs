@@ -1725,6 +1725,8 @@ async function authorization(app, options = {}) {
     headers: flowCookie ? { cookie: flowCookie } : {},
   })
   assert.equal(result.status, 303)
+  if (options.popup)
+    assert.ok(result.headers.get('location').startsWith('/login#tutti-link=' + state + '='))
   const ticket = result.headers.get('location').split('=').at(-1)
   const finish = (patch = {}) =>
     app.browserWrite('/oauth/finish', {
@@ -1872,10 +1874,14 @@ test('checks Google issuer, signature, audience, nonce, device client and proof 
     (await fetch(callback, { redirect: 'manual', headers: { cookie: web.cookie } })).status,
     400,
   )
-  idToken = jwt(web.nonce)
+  idToken = jwt(web.nonce, { picture: 'https://lh3.googleusercontent.com.invalid/a/photo' })
   const user = await web.finish({ ticket: redirected.headers.get('Location').split('=').at(-1) })
   assert.equal(user.status, 200)
   assert.equal(JSON.stringify(user.body).includes(idToken), false)
+  const cookie = user.headers.get('set-cookie').split(';')[0]
+  const photo = async () => (await app.call(API, { cookie })).body.identities[0].pictureKey
+  assert.equal(await photo(), undefined)
+
   for (const patch of [
     { aud: 'other' },
     { iss: 'foreign' },
@@ -1892,14 +1898,23 @@ test('checks Google issuer, signature, audience, nonce, device client and proof 
   assert.equal((await bad.finish({ idToken: jwt(bad.nonce) + 'xxx' })).status, 401)
   const android = await open('android')
   const result = await android.finish({
-    idToken: jwt(android.nonce, { azp: 'android', email: 'changed@gmail.com' }),
+    idToken: jwt(android.nonce, {
+      azp: 'android',
+      email: 'changed@gmail.com',
+      picture: 'https://lh3.googleusercontent.com/a/valid=s96-c',
+    }),
     deviceKey: publicX25519(),
   })
   assert.equal(result.body.account.id, user.body.account.id)
+  const googleKey = await photo()
+  assert.match(googleKey, /^[\w-]{43}$/)
+  assert.equal(JSON.stringify(result.body).includes('googleusercontent.com'), false)
+
   assert.equal((await android.finish({ idToken: jwt(android.nonce) })).status, 400)
   const desktop = await open('desktop')
   idToken = jwt(desktop.nonce, { aud: 'desktop' })
   assert.equal((await desktop.finish({ code: 'two' })).body.account.id, user.body.account.id)
+  assert.equal(await photo(), googleKey)
 })
 
 test('a pending social registration cannot bypass a policy change or claim a reserved admin email', async (t) => {
@@ -1924,4 +1939,90 @@ test('a pending social registration cannot bypass a policy change or claim a res
   assert.equal((await control({ action: 'overview' })).body.users.length, 1)
   const other = await start(t, { ...oauthFixture(), bootstrapAdmin: 'user@example.com' })
   assert.equal((await (await authorization(other, { action: 'register' })).finish()).status, 409)
+})
+
+test('imports only a bound identity photo and protects a manual choice against late imports', async (t) => {
+  const fixture = oauthFixture()
+  const read = fixture.oauth.fetch
+  let downloads = 0
+  fixture.oauth.fetch = async (url, options) => {
+    if (!String(url).includes('avatars.githubusercontent.com')) return read(url, options)
+    assert.equal(String(url), 'https://avatars.githubusercontent.com/u/17?s=192')
+    assert.equal(options.redirect, 'error')
+    assert.equal(new Headers(options.headers).has('Authorization'), false)
+    downloads++
+    if (downloads === 2)
+      return new Response('untrusted', { headers: { 'Content-Type': 'image/svg+xml' } })
+    if (downloads === 3)
+      return new Response('large', {
+        headers: { 'Content-Type': 'image/jpeg', 'Content-Length': '9999999' },
+      })
+    return new Response(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]), {
+      headers: { 'Content-Type': 'image/png' },
+    })
+  }
+  const app = await start(t, fixture)
+  const user = await app.register('user@example.com')
+  const { cookie, sessionId } = user
+  const headers = { 'x-tutti-session': sessionId }
+  const snapshot = async () => (await app.call(API, { cookie })).body
+  const post = (path, body) => app.browserWrite(path, { cookie, headers, body })
+  const link = await authorization(app, {
+    cookie,
+    sessionId,
+    action: 'link',
+    password: PASSWORD,
+    popup: true,
+  })
+  const redirect = await link.finish()
+  assert.equal(redirect.status, 200)
+  const key = (await snapshot()).identities[0].pictureKey
+  assert.match(key, /^[\w-]{43}$/)
+  const input = { provider: 'github', pictureKey: key }
+  const image = async () =>
+    fetch(app.url + API + '/profile/avatar', {
+      method: 'POST',
+      headers: { cookie, ...headers, Origin: ORIGIN, 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    })
+  assert.equal((await post('/profile/avatar', { ...input, provider: 'google' })).status, 409)
+  assert.equal((await post('/profile/avatar', { ...input, pictureKey: 'wrong' })).status, 409)
+  assert.equal((await app.browserWrite('/profile/avatar', { cookie, body: input })).status, 401)
+  assert.equal(downloads, 0)
+  const sample = await image()
+  assert.equal(sample.status, 200)
+  assert.equal(sample.headers.get('content-type'), 'image/png')
+  await sample.arrayBuffer()
+  assert.equal((await image()).status, 502)
+  assert.equal((await image()).status, 502)
+  const jpeg = (n) => {
+    const data = Buffer.alloc(36, n)
+    Buffer.from([255, 216, 255, 192, 0, 17, 8, 0, 96, 0, 96]).copy(data)
+    data.writeUInt16BE(0xffd9, 34)
+    return 'data:image/jpeg;base64,' + data.toString('base64')
+  }
+  const imported = { avatarOrigin: 'github', pictureKey: key, avatarUrl: jpeg(1) }
+  const automatic = () => post('/profile', { ...imported, automatic: true })
+  assert.equal((await post('/profile', { name: 'Z', avatarUrl: null })).status, 200)
+  assert.equal((await automatic()).status, 200)
+  assert.equal((await snapshot()).account.name, 'Z')
+  assert.equal((await snapshot()).account.avatarUrl, jpeg(1))
+  assert.equal((await post('/profile', { name: 'User', avatarUrl: jpeg(2) })).status, 200)
+  assert.equal((await automatic()).status, 409)
+  assert.equal((await snapshot()).account.avatarUrl, jpeg(2))
+  assert.equal((await post('/profile', { ...imported, name: 'New' })).status, 200)
+  assert.equal((await snapshot()).avatarOrigin, 'github')
+  assert.equal((await snapshot()).hasCustomAvatar, true)
+  assert.equal(
+    (await post('/oauth/unlink', { provider: 'github', password: PASSWORD })).status,
+    200,
+  )
+  assert.equal((await snapshot()).account.avatarUrl, jpeg(2))
+  assert.equal((await image()).status, 409)
+  assert.equal(
+    (await post('/profile', { name: 'User', avatarOrigin: 'none', avatarUrl: null })).status,
+    200,
+  )
+  assert.equal((await snapshot()).avatarOrigin, 'none')
+  assert.equal((await snapshot()).hasCustomAvatar, false)
 })

@@ -2,7 +2,7 @@
   "or": "or continue with",
   "github": "GitHub",
   "google": "Google",
-  "wait": "Finish signing in in your browser",
+  "wait": "Complete authorization in your browser.",
   "access": "Sign-in methods",
   "profile": "Profile",
   "edit": "Edit profile",
@@ -46,5 +46,11 @@
   "copy": "Copy code",
   "copied": "Copied",
   "about": "About Tutti",
-  "privacy": "Privacy"
+  "privacy": "Privacy",
+  "source": "Profile photo source",
+  "custom": "My upload",
+  "photo_unavailable": "Could not load this photo. Try again or upload an image.",
+  "avatar_changed": "Your photo or linked account changed. Select a photo again.",
+  "googlePhoto": "Sign in with your linked Google account to retrieve its photo if available.",
+  "returnWindow": "Return to your original tab. You can close this window."
 }

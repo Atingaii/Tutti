@@ -20,6 +20,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { avatars } from './avatars.mjs'
 import { authorization, oauthEnvironment } from './identity.mjs'
 import { management, officialCatalog } from './management.mjs'
 import { mailbox, challengeFrame, submitMail, verifyChallenge } from './registration.mjs'
@@ -478,7 +479,7 @@ export function createAccountService({
   const putProfile = stmt(
     'INSERT INTO account_profiles VALUES(?,?,?) ON CONFLICT(account_id) DO UPDATE SET name=excluded.name,avatar=excluded.avatar',
   )
-  const linked = stmt('SELECT provider,email FROM account_identities WHERE account_id=?')
+  const photos = avatars({ db, fail, publicProfile, saveProfile, request: oauth?.fetch })
   const findIdentity = stmt(
     'SELECT account_id AS id FROM account_identities WHERE provider=? AND subject=?',
   )
@@ -1081,7 +1082,7 @@ export function createAccountService({
       ...session,
       ...members.info(session.account.id),
       ...(social.providers.length
-        ? { providers: social.providers, identities: linked.all(session.account.id) }
+        ? { providers: social.providers, ...photos.info(session.account.id) }
         : {}),
       ...(needsPassword.get(session.account.id) ? { needsPassword: true } : {}),
       preferences: readPreferences(session.account.id),
@@ -1202,6 +1203,7 @@ export function createAccountService({
       ).changes
     )
       fail(409, 'identity_taken')
+    photos.remember(provider, identity)
     members.audit(id, 'link', id, provider)
   }
 
@@ -1227,6 +1229,7 @@ export function createAccountService({
       if (found) {
         const existing = accounts.byId.get(found.id)
         user = describe(accounts.byEmail.get(existing.email))
+        photos.remember(provider, identity)
       } else {
         if (email && accounts.byEmail.get(email)) fail(409, 'link_required')
         if (action !== 'register') fail(409, 'registration_required')
@@ -1249,16 +1252,32 @@ export function createAccountService({
       insertSession(request, user, sessionId, token, deviceKey, now())
       return user
     })
-    if (!account) return { linked: true }
+    if (!account) return { linked: true, ...photos.info(owner.id) }
     response.setHeader('Set-Cookie', sessionCookies(token, SESSION_TTL / 1000))
     if (deviceKey) return directory({ account, sessionId }, await currentRelease())
     return { account, sessionId }
   }
+  const limitPhoto = rateLimit(20, MINUTE)
   const browserWrites = {
+    async 'POST /api/workspace/profile/avatar'({ request, response, body }) {
+      const { account, sessionId } = confirmedSession(request)
+      limitPhoto(account.id, now())
+      const { type, bytes } = await photos.preview(account.id, body)
+      if (response.destroyed) return
+      if (confirmedSession(request).sessionId !== sessionId) fail(401, 'unauthorized')
+      response.writeHead(200, {
+        'Content-Type': type,
+        'Content-Length': bytes.length,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+      })
+      response.end(bytes)
+    },
     'POST /api/workspace/profile'({ request, body }) {
       const { account } = confirmedSession(request)
-      saveProfile(account.id, body.name, body.avatarUrl)
-      return { account: describe(account) }
+      transaction(() => photos.update(account.id, body))
+      return { account: describe(account), ...photos.info(account.id) }
     },
     async 'POST /api/workspace/oauth/start'(ctx) {
       if (header(ctx.request, 'origin') !== origin) fail(403, 'invalid_origin')
@@ -1271,14 +1290,19 @@ export function createAccountService({
     async 'POST /api/workspace/oauth/unlink'(ctx) {
       const { id } = await proveAccount(ctx)
       const { provider } = ctx.body
-      if (
-        !['google', 'github'].includes(provider) ||
-        !stmt('DELETE FROM account_identities WHERE account_id=? AND provider=?').run(id, provider)
-          .changes
-      )
-        fail(404, 'not_linked')
-      members.audit(id, 'unlink', id, provider)
-      return {}
+      transaction(() => {
+        if (
+          !['google', 'github'].includes(provider) ||
+          !stmt('DELETE FROM account_identities WHERE account_id=? AND provider=?').run(
+            id,
+            provider,
+          ).changes
+        )
+          fail(404, 'not_linked')
+        photos.detach(id, provider)
+        members.audit(id, 'unlink', id, provider)
+      })
+      return { ...photos.info(id) }
     },
 
     async 'POST /api/workspace/manage'(context) {

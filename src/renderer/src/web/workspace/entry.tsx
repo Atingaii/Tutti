@@ -24,17 +24,20 @@ async function enter(): Promise<void> {
     if (event.persisted) location.reload()
   })
   const root = document.getElementById('root')!
-  if (location.pathname === '/login' && /^#(?:oauth|oauth-error|tutti-code)=/.test(location.hash)) {
+  if (
+    location.pathname === '/login' &&
+    /^#(?:oauth|oauth-error|tutti-code|tutti-link)=/.test(location.hash)
+  ) {
     const hash = location.hash
     history.replaceState(null, '', '/login')
     if (/^#tutti-code=[A-F0-9]{16}$/.test(hash)) {
       const { showReceipt } = await import('./account-page')
       showReceipt(root, hash.slice(12))
-    } else {
-      const { completeWebSignIn } = await import('./identity')
-      await completeWebSignIn(hash)
+      return
     }
-    return
+    const { completeWebSignIn, deliverLink } = await import('./identity')
+    if (hash.startsWith('#tutti-link=')) return deliverLink(hash, root)
+    await completeWebSignIn(hash)
   }
 
   const access = isWorkspacePair ? undefined : loadWorkspace()

@@ -1893,4 +1893,23 @@ class RelayRegionService(
             return kotlin.math.round(elapsedMs).toInt()
         }
     }
+
+    internal suspend fun workspaceEndpoints(
+        host: String,
+        currentToken: String,
+        excluding: String?,
+        last: String?,
+    ): List<RelayEndpoint> = mutex.withLock {
+        if (!workspace || !active) return@withLock emptyList()
+        val candidates = mutableListOf<Pair<RelayEndpoint, Int>>()
+        val fresh = relay?.takeIf { it.token == currentToken && it.expiresAtMs > nowMs() }
+        if (main != excluding) candidates.add(RelayEndpoint(main) to ((fresh?.mainLegs?.get(host) ?: 100) + 100))
+        for (edge in fresh?.routes.orEmpty()) {
+            val rtt = edge.hosts[host] ?: continue
+            if (edge.url == excluding) continue
+            candidates.add(RelayEndpoint(edge.url, workspaceGrant = edge) to (rtt + edge.priority * 2))
+        }
+        candidates.sortedBy { (ep, cost) -> cost - if (ep.origin == last) 40 else 0 }.map { it.first }
+    }
+
 }

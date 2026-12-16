@@ -679,6 +679,8 @@ class OkHttpRelaySocket(
             }
             OkHttpClient.Builder()
                 .dispatcher(dispatcher)
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)

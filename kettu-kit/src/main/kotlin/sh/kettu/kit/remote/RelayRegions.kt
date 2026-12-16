@@ -103,7 +103,14 @@ data class RelayEndpoint(
     val pin: String? = null,
     val sendsToken: Boolean = true,
     val penaltyMs: Int = 0,
-)
+    val workspaceGrant: sh.kettu.kit.account.WorkspaceGrant? = null,
+) {
+    internal fun credential(primary: String?): String? = when {
+        !sendsToken -> null
+        workspaceGrant != null -> workspaceGrant.token.takeIf { workspaceGrant.url == origin }
+        else -> primary
+    }
+}
 
 /** Host push notifying clients of its enabled own relay endpoint and host-side leg RTT. */
 data class RelayOwnMessage(

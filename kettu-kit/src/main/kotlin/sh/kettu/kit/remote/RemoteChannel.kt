@@ -1775,7 +1775,11 @@ class RemoteChannel private constructor(
                 }
             }
 
-            suspend fun resolveEndpoints(): List<RelayEndpoint> {
+            val workspaceRoute = access.main == sh.kettu.kit.account.TuttiWorkspace.ORIGIN
+            suspend fun resolveEndpoints(grant: String?): List<RelayEndpoint> {
+                if (workspaceRoute && regions != null && allowOfficialWithToken && grant != null && access.main in hostRelay.urls) {
+                    return sortFallback(regions.workspaceEndpoints(hostRelay.id, grant, excluding, _host.lastRelay))
+                }
                 if (regions != null) {
                     val combined = regions.rankedEndpoints(
                         hostId = hostId,
@@ -1805,7 +1809,7 @@ class RemoteChannel private constructor(
                 return sortFallback(fallback)
             }
 
-            var endpoints = resolveEndpoints()
+            var endpoints = resolveEndpoints(token)
             if (endpoints.isEmpty()) {
                 throw MissedException(RelayProblem.UNREACHABLE, ConnectionFailure.RELAY_UNREACHABLE)
             }
@@ -1815,7 +1819,7 @@ class RemoteChannel private constructor(
                 id = hostRelay.id,
                 token = tok,
                 timeoutMs = timeoutMs,
-                staggerMs = access.staggerMs,
+                staggerMs = if (workspaceRoute) minOf(110L, access.staggerMs) else access.staggerMs,
                 open = access.open,
                 attempted = { origin, attempt ->
                     val ep = relays.firstOrNull { it.origin == origin }
@@ -1841,7 +1845,7 @@ class RemoteChannel private constructor(
             ) {
                 val fresh = access.token(token)
                 if (fresh != null && fresh != token) {
-                    endpoints = resolveEndpoints()
+                    endpoints = resolveEndpoints(fresh)
                     result = dial(endpoints, fresh)
                 } else if (fresh == null &&
                     result is RelayDialResult.Refused &&

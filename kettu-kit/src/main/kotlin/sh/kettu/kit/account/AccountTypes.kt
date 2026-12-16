@@ -296,6 +296,8 @@ fun randomToken(bytes: Int): String = Base64Url.encode(CryptoPrimitives.randomBy
 data class RelayToken(
     val token: String,
     val expiresAtMs: Long,
+    val routes: List<WorkspaceGrant> = emptyList(),
+    val mainLegs: Map<String, Int> = emptyMap(),
 )
 
 /** OAuth 令牌交换/刷新返回的访问令牌与轮换刷新令牌。 */

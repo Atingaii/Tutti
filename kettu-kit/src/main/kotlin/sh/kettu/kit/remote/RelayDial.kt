@@ -146,7 +146,7 @@ object RelayDial {
                         currentCoroutineContext().ensureActive()
                         socket.open()
                         currentCoroutineContext().ensureActive()
-                        socket.send(RelaySocketMessage.Text(Relay.connectMessage(if (endpoint.sendsToken) token else null)))
+                        socket.send(RelaySocketMessage.Text(Relay.connectMessage(endpoint.credential(token))))
                     } catch (e: CancellationException) {
                         socket.close()
                         throw e

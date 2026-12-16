@@ -42,6 +42,24 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class ConnectionRelayP0Test {
     @Test
+    fun workspaceRelayGrantsAreBoundToHostAndDomain() {
+        val host = "a".repeat(26)
+        val row = """{"url":"https://east.relay.sparkon.cn","token":"kr1.A.B","priority":30,"hosts":{"$host":14}}"""
+        val routes = sh.kettu.kit.account.WorkspaceGrant.parse(
+            kotlinx.serialization.json.Json.parseToJsonElement("[$row,$row," +
+                row.replace("east.", "evil.east.") + "," + row.replace("kr1.", "kwa.") + "]")
+        )
+        assertEquals(1, routes.size)
+        assertEquals(14, routes.single().hosts[host])
+        assertNull(routes.single().hosts["b".repeat(26)])
+        assertFalse(routes.toString().contains("kr1.A.B"))
+        val ep = RelayEndpoint(routes.single().url, workspaceGrant = routes.single())
+        assertEquals("kr1.A.B", ep.credential("primary"))
+        assertNull(ep.copy(origin = "https://other.relay.sparkon.cn").credential("primary"))
+        assertEquals("primary", RelayEndpoint("https://tutti.sparkon.cn").credential("primary"))
+    }
+
+    @Test
     fun `workspace shares short grants until renewal refusal or logout`() = runBlocking {
         var now = 1000L
         var issued = 0

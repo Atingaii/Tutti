@@ -200,7 +200,12 @@ class TuttiWorkspace(
 
     internal suspend fun grant(session: String): RelayToken {
         val result = request("relay-token", session, emptyMap())
-        return RelayToken(result.getValue("token").jsonPrimitive.content, result.getValue("expiresAt").jsonPrimitive.long)
+        return RelayToken(
+            result.getValue("token").jsonPrimitive.content,
+            result.getValue("expiresAt").jsonPrimitive.long,
+            WorkspaceGrant.parse(result["relays"]),
+            WorkspaceGrant.legs(result["mainLegs"]),
+        )
     }
 
     internal suspend fun enroll(session: String): String {

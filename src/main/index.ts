@@ -65,7 +65,7 @@ import {
   type SettingsFile,
   type ZoomStep,
 } from '@shared/settings'
-import { AGENTS_FOLDER, KETTU_HOME_FOLDER } from '@shared/storage'
+import { AGENTS_FOLDER, TUTTI_HOME_FOLDER } from '@shared/storage'
 import { Account, NotSignedIn } from './account'
 import {
   ACCOUNT_URL,
@@ -2510,7 +2510,7 @@ async function start(): Promise<void> {
   checkForUpdates = () => void updater.check()
   const agentFolders = new AgentFolders(
     settings,
-    join(homedir(), KETTU_HOME_FOLDER, AGENTS_FOLDER),
+    join(homedir(), TUTTI_HOME_FOLDER, AGENTS_FOLDER),
     (folder) => shell.trashItem(folder),
     (message) => log.warn(message),
   )

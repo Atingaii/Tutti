@@ -51,16 +51,17 @@ export function limitsReadable(status: AgentStatus): boolean {
 }
 
 /**
- * A folder of this computer a sign-in terminal can open in without a project: the selected one,
+ * A folder of the selected computer a sign-in terminal can open in without a project: the selected one,
  * else a project, else the newest scratch folder of a session started with No project.
  */
 export function signInFolder(input: {
+  hostId?: string | null
   selected: string | null
   projects: readonly { path: string }[]
   sessions: Readonly<Record<string, SessionSummary>>
 }): string | null {
   const local = (path: string | null | undefined): path is string =>
-    !!path && hostOfPath(path) === null
+    !!path && hostOfPath(path) === (input.hostId ?? null)
   if (local(input.selected)) return input.selected
   const project = input.projects.find((p) => local(p.path))
   if (project) return project.path

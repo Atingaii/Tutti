@@ -646,6 +646,20 @@ export type AgentState =
   | 'stopping'
   | 'failed'
 
+export type OfficialLoginMode =
+  'codex-browser' | 'codex-device' | 'claude' | 'claude-console' | 'grok-device' | 'kimi-device'
+export type OfficialLoginRequest = { agentId: AgentId } & (
+  | { action: 'start'; mode: OfficialLoginMode }
+  | { action: 'read' | 'cancel'; id: string }
+  | { action: 'submit'; id: string; value: string }
+)
+export interface OfficialLogin {
+  id: string
+  status: 'waiting' | 'verifying' | 'complete' | 'failed' | 'cancelled'
+  url?: string
+  userCode?: string
+}
+
 export interface AgentAuthMethod {
   id: string
   name: string
@@ -889,6 +903,7 @@ export interface AgentStatus {
    * local credential file on explicit user action.
    */
   canClearCredentials?: boolean
+  officialLogin?: OfficialLoginMode[]
   authMethods: AgentAuthMethod[]
   canLogout: boolean
   account: AgentAccount | null // what the agent reports through `_auth/status_update`
@@ -1935,6 +1950,7 @@ export interface HostContract {
   // Stops the agent's sign-in in progress, whose `agents.authenticate` then rejects.
   'agents.cancelSignIn': { params: { agentId: AgentId }; result: void }
   // Starts `agy acp --login` for an Antigravity agent and returns the Google OAuth URL.
+  'agents.officialLogin': { params: OfficialLoginRequest; result: OfficialLogin }
   'agents.startAgyLogin': { params: { agentId: AgentId }; result: { url: string } }
   // Submits the authorization code or callback URL to the running `agy acp --login` process.
   'agents.finishAgyLogin': {
@@ -4317,6 +4333,7 @@ export const HOST_METHODS = [
   'agents.environment',
   'agents.authenticate',
   'agents.cancelSignIn',
+  'agents.officialLogin',
   'agents.startAgyLogin',
   'agents.finishAgyLogin',
   'agents.cancelAgyLogin',

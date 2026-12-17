@@ -10,6 +10,7 @@ export interface McpConfigFile extends McpConfigSource {
   layout: ConfigLayout
   projects?: readonly string[]
   /** Skip servers named in a listed project's `disabledMcpServers` (for a single session). */
+  portableOnly?: boolean
   respectProjectDisabled?: boolean
   firstOf?: string
 }
@@ -218,6 +219,34 @@ export function parseMcpConfig(
     ): void => {
       for (const [name, raw] of entries(values)) {
         try {
+          // Discard entries whose native restrictions would be lost in an MCP launch spec.
+          if (file.portableOnly) {
+            const item = object(raw)
+            if (
+              !item ||
+              Object.keys(item).some(
+                (key) =>
+                  ![
+                    'name',
+                    'command',
+                    'args',
+                    'type',
+                    'url',
+                    'httpUrl',
+                    'serverUrl',
+                    'transport',
+                    'enabled',
+                    'disabled',
+                    'startup_timeout_sec',
+                    'tool_timeout_sec',
+                  ].includes(key),
+              )
+            )
+              continue
+            if (item.command !== undefined && typeof item.command !== 'string') continue
+            if (item.enabled !== undefined && item.enabled !== true) continue
+            if (item.disabled !== undefined && item.disabled !== false) continue
+          }
           const server = configuredMcp(name, map(raw), origin)
           if (server) servers.push(server)
         } catch {

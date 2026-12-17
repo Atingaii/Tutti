@@ -47,7 +47,7 @@ export class AgentFolders {
 
   constructor(
     private readonly settings: SettingsStore,
-    /** `<home>/.kettu/agents`, where Tutti makes the folders of the agents it creates. */
+    /** `<home>/.tutti/agents`, where Tutti makes the folders of the agents it creates. */
     private readonly root: string,
     /** Moves a folder Tutti made out of the way: to the trash, or where the daemon keeps them. */
     private readonly trash: (folder: string) => Promise<void>,
@@ -68,7 +68,8 @@ export class AgentFolders {
     for (const agent of agents) {
       const target = join(this.root, agent.id)
       try {
-        if (!(await exists(target))) await this.moveFolder(agent.configDir, target)
+        if (await exists(target)) continue
+        await this.moveFolder(agent.configDir, target)
         this.settings.moveAgent(agent.id, target)
       } catch (error) {
         this.log(`Could not move ${agent.configDir} to ${target}: ${(error as Error).message}`)
@@ -125,8 +126,17 @@ export class AgentFolders {
     let configDir: string
     let created: boolean
     if (folder === null) {
-      configDir = join(this.root, id)
-      await mkdir(configDir, { recursive: true, mode: 0o700 })
+      // A removed agent may have retained its credentials. Never adopt its folder by name.
+      await mkdir(this.root, { recursive: true, mode: 0o700 })
+      for (let attempt = 0; ; attempt++) {
+        configDir = join(this.root, attempt === 0 ? id : id + '-' + randomBytes(6).toString('hex'))
+        try {
+          await mkdir(configDir, { mode: 0o700 })
+          break
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || attempt >= 3) throw error
+        }
+      }
       created = true
     } else {
       if (typeof folder !== 'string' || !this.picked.has(folder)) {

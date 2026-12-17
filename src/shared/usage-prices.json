@@ -1,5 +1,5 @@
 {
-  "asOf": "2026-12-16",
+  "asOf": "2026-12-17",
   "models": {
     "abliterated-model": {
       "input": 0.000001,
@@ -2639,6 +2639,18 @@
       "input": 3e-7,
       "output": 0.0000012,
       "cacheRead": 7e-9,
+      "cacheWrite": 0
+    },
+    "deepseek-v4.1-flash-1214-fast": {
+      "input": 6e-7,
+      "output": 0.0000024,
+      "cacheRead": 1.4e-8,
+      "cacheWrite": 0
+    },
+    "deepseek-v4.1-flash-1214-spot": {
+      "input": 6e-8,
+      "output": 2.4e-7,
+      "cacheRead": 1.2e-9,
       "cacheWrite": 0
     },
     "deepseek-v4.1-flash-260910": {
@@ -8875,9 +8887,9 @@
       "cacheWrite": 0
     },
     "muse-ember-1.1": {
-      "input": 0,
-      "output": 0,
-      "cacheRead": 0,
+      "input": 7e-8,
+      "output": 3.5e-7,
+      "cacheRead": 2e-9,
       "cacheWrite": 0
     },
     "muse-glimmer-30b": {

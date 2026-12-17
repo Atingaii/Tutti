@@ -283,7 +283,13 @@ import {
 } from './mcp-router/tool-changes'
 import type { CodexRequest } from './codex/rpc'
 import { OwnPluginsService } from './marketplace/own-plugins'
-import { MarketSkillsService, skillFor, skillsCatalogFile } from './marketplace/skills'
+import type { SessionSkill } from './marketplace/skill-tools'
+import {
+  MarketSkillsService,
+  primaryToolSkills,
+  skillFor,
+  skillsCatalogFile,
+} from './marketplace/skills'
 import { CommandsService } from './commands/service'
 import { RolesService } from './roles/service'
 import { PluginsService } from './plugins/service'
@@ -333,6 +339,7 @@ import {
   harnessProjectMcpPaths,
   mcpConfigPaths,
 } from './marketplace/mcp-config-paths'
+import { primaryServers, primarySkills, profileSkillDirs } from './marketplace/profile-tools'
 import { parseMcpPaste } from './marketplace/mcp-paste'
 import { importedServer, type ConfiguredMcp, type McpConfigFile } from './marketplace/mcp-config'
 import { findCommand, isExecutableFile, type Env } from './find-command'
@@ -970,6 +977,7 @@ export class AgentHost {
   /** The record of tool calls through the router. */
   private readonly mcpCalls: McpCalls
   /** The library servers each session's agent was handed at its last attach, by server id. */
+  private readonly inheritedSkills = new Map<string, SessionSkill[]>()
   private readonly sessionMcp = new Map<string, Map<string, McpHanded>>()
   /** The bridge program, once it is found where main said; null without one. */
   private mcpBridge: string | null = null
@@ -2498,7 +2506,11 @@ export class AgentHost {
           const task = this.sessions.sessionTask(sessionId)
           const step = task ? (this.tasks.toolsOf(task)?.skills ?? []) : []
           const added = this.sessions.sessionCommandTools(sessionId)?.skills ?? []
-          return this.marketSkills.sessionSkills(agentId, [...step, ...added])
+          return this.marketSkills.sessionSkills(
+            agentId,
+            [...step, ...added],
+            this.inheritedSkills.get(sessionId),
+          )
         },
       },
       router: this.mcpRouter,
@@ -3109,7 +3121,14 @@ export class AgentHost {
             ...this.settings.marketplace.mcp,
             ...project.map((server) => this.projectServer(server, folder)),
           ]
-          if (library.length === 0) return []
+          const inherited = this.settings.addedAgents.find(
+            (a) =>
+              a.id === record.agentId &&
+              a.created &&
+              !a.sharedConfig &&
+              (!record.configDir || record.configDir === a.configDir),
+          )
+          if (library.length === 0 && !inherited) return []
           const realFolder = folder ? await realpath(folder).catch(() => null) : null
           const projects = [...new Set([folder, realFolder].filter((p): p is string => Boolean(p)))]
           const harness = harnessOf(record.agentId)
@@ -3137,11 +3156,40 @@ export class AgentHost {
           const [own, projectOwn, reservedNames] = await Promise.all([
             readOwnMcpServers(ownFiles),
             projectOwnFiles.length > 0 ? readOwnMcpServers(projectOwnFiles) : Promise.resolve([]),
-            transports.mcpMergesSameName
+            transports.mcpMergesSameName || inherited
               ? readConfiguredMcpNames([...ownFiles, ...projectOwnFiles, ...systemFiles])
               : Promise.resolve([]),
           ])
-          return libraryServers(library, this.routedKeys(), record.agentId, transports, {
+          const baseFiles = inherited
+            ? mcpConfigPaths(
+                platform,
+                home,
+                [
+                  {
+                    id: harness,
+                    harness,
+                    folder: this.settings.agents[harness]?.configDir ?? null,
+                  },
+                ],
+                projects,
+                (name, agent) => this.env.get(name, agent),
+                true,
+              )
+            : []
+          const inheritedServers = await primaryServers(record.agentId, baseFiles, [
+            ...taken,
+            ...reservedNames,
+            ...library.map((s) => s.name),
+          ])
+          // Keep these session-local. The shared MCP router never stores the profile's commands.
+          const direct = libraryServers(inheritedServers, new Map(), record.agentId, transports, {
+            platform,
+            taken,
+            own,
+            projectOwn,
+            reservedNames,
+          })
+          const assigned = libraryServers(library, this.routedKeys(), record.agentId, transports, {
             platform,
             taken,
             project: record.projectPath,
@@ -3176,6 +3224,10 @@ export class AgentHost {
                 `MCP server ${server.name} for ${record.agentId}: ${why}`,
               ),
           })
+          return [
+            ...assigned,
+            ...direct.filter((server) => !assigned.some((entry) => entry.name === server.name)),
+          ]
         },
         libraryPrint: (record) => {
           const also = [
@@ -3201,6 +3253,7 @@ export class AgentHost {
           )
         },
         detached: (sessionId) => {
+          this.inheritedSkills.delete(sessionId)
           this.artifactService.revoke(sessionId)
           this.artifacts.stopUsing(sessionId)
           this.computer?.forget(sessionId)
@@ -3244,18 +3297,44 @@ export class AgentHost {
           }
         },
       },
-      skills: (record, kettu) =>
-        this.marketSkills.sessionOptions(record.agentId, kettu, [
-          ...(record.task ? (this.tasks.toolsOf(record.task)?.skills ?? []) : []),
-          ...(record.commandTools?.skills ?? []),
-        ]),
+      skills: async (record, kettu) => {
+        const harness = harnessOf(record.agentId)
+        const own = this.settings.addedAgents.find(
+          (a) =>
+            a.id === record.agentId &&
+            a.created &&
+            (!record.configDir || record.configDir === a.configDir),
+        )
+        const native = this.marketSkills.loadsSkills(record.agentId)
+        const dirs =
+          own && (native || kettu)
+            ? profileSkillDirs(harness, home, this.agents.configFolder(harness), own.configDir)
+            : null
+        const extra = dirs ? await primarySkills(...dirs) : []
+        this.inheritedSkills.delete(record.id)
+        if (!native && kettu && extra.length > 0)
+          this.inheritedSkills.set(record.id, await primaryToolSkills(extra))
+        return this.marketSkills.sessionOptions(
+          record.agentId,
+          kettu,
+          [
+            ...(record.task ? (this.tasks.toolsOf(record.task)?.skills ?? []) : []),
+            ...(record.commandTools?.skills ?? []),
+          ],
+          extra,
+        )
+      },
       toolSkills: (record) =>
         this.settings.mcp.kettu.off.includes(record.agentId)
           ? null
-          : this.marketSkills.sessionSkills(record.agentId, [
-              ...(record.task ? (this.tasks.toolsOf(record.task)?.skills ?? []) : []),
-              ...(record.commandTools?.skills ?? []),
-            ]),
+          : this.marketSkills.sessionSkills(
+              record.agentId,
+              [
+                ...(record.task ? (this.tasks.toolsOf(record.task)?.skills ?? []) : []),
+                ...(record.commandTools?.skills ?? []),
+              ],
+              this.inheritedSkills.get(record.id),
+            ),
       roles: { resolve: (ref) => this.roles.resolve(ref) },
       plugins: this.pluginHooks,
       commands: {
@@ -5061,6 +5140,7 @@ export class AgentHost {
       this.emitBrowserTabs(sessionId, tabs)
     }
     this.bots.portClosed(portId)
+    this.agents.disconnectLogins(portId)
     this.sessions.portClosed(portId)
     this.artifacts.portClosed(portId)
     this.gitRetains.dropPort(portId)
@@ -8966,6 +9046,8 @@ export class AgentHost {
             this.hub.send([ctx.portId], { type: 'agents.signInLink', agentId, url }),
         }),
       'agents.cancelSignIn': ({ agentId }) => agents.cancelSignIn(agentId),
+      'agents.officialLogin': (input, ctx) =>
+        agents.officialLogin(ctx.portId, input, () => this.hub.has(ctx.portId)),
       'agents.startAgyLogin': ({ agentId }) => agents.startAntigravityLogin(agentId),
       'agents.finishAgyLogin': ({ agentId, code }) => agents.finishAntigravityLogin(agentId, code),
       'agents.cancelAgyLogin': ({ agentId }) => agents.cancelAntigravityLogin(agentId),

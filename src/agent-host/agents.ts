@@ -9,6 +9,9 @@ import path from 'node:path'
 import type {
   AgentAccount,
   AgentAuthMethod,
+  OfficialLogin,
+  OfficialLoginMode,
+  OfficialLoginRequest,
   AgentDetails,
   AgentInstallMethod,
   AgentProvider,
@@ -102,6 +105,7 @@ import {
   readAntigravityUsage,
 } from './antigravity-usage'
 import { savedGoogleSignIn } from './antigravity-sign-in'
+import { OfficialLogins, loginPortFree, emptyCodexHome } from './sign-in/official'
 import { AntigravityLoginManager } from './antigravity-login'
 import {
   AGY_FILE_TOKEN_ENV,
@@ -1459,6 +1463,7 @@ export class AgentManager {
   private readonly deferredLimitsHomes = new Map<string, boolean>()
   private stopped = false
   private readonly cliVersions: CliVersions
+  private readonly officialLogins = new OfficialLogins()
   private readonly agyLogin = new AntigravityLoginManager()
   /** The update command for each harness's user program, and what it was worked out for. */
   private readonly cliCommands = new Map<Harness, string>()
@@ -1969,6 +1974,7 @@ export class AgentManager {
     }
     await Promise.all(
       removed.map(async (agentId) => {
+        this.officialLogins.cancel(agentId)
         this.agyLogin.cancel(agentId)
         const slot = previousSlots.get(agentId)
         if (slot) await this.stopProcess(slot)
@@ -5531,6 +5537,7 @@ export class AgentManager {
    */
   async stopAll(): Promise<void> {
     this.stopped = true
+    this.officialLogins.disconnect()
     this.agyLogin.dispose()
     this.updateChecksScheduled = false
     if (this.updateTimer) clearTimeout(this.updateTimer)
@@ -10343,7 +10350,104 @@ export class AgentManager {
     this.slots.get(agentId)?.signInAbort?.abort()
   }
 
+  private loginModes(slot: Slot): OfficialLoginMode[] {
+    switch (slot.def.id) {
+      case 'codex':
+        return ['codex-browser', 'codex-device']
+      case 'claude-code':
+        return ['claude', 'claude-console']
+      case 'grok':
+        return ['grok-device']
+      case 'kimi':
+        return ['kimi-device']
+      default:
+        return []
+    }
+  }
+
+  disconnectLogins(port: string): void {
+    this.officialLogins.disconnect(port)
+  }
+
+  async officialLogin(
+    port: string,
+    input: OfficialLoginRequest,
+    connected: () => boolean,
+  ): Promise<OfficialLogin> {
+    const { agentId } = input
+    const slot = this.registeredSlot(agentId)
+    if (input.action === 'start') {
+      this.assertEnabled(agentId)
+      if (
+        !this.loginModes(slot).includes(input.mode) ||
+        slot.signIn === 'signed-in' ||
+        this.isDisabled(agentId) ||
+        slot.h.detection?.state !== 'available'
+      ) {
+        throw invalidParams('Sign-in is not available for this agent')
+      }
+      // Use only the harness environment and its own folder, never a model provider overlay.
+      const env = { ...this.deps.env.agentEnv(agentId) }
+      const folder = this.chosenFolder(slot)
+      if (slot.added && !folder) throw invalidParams('Missing agent folder')
+      if (folder && slot.def.configVariable) env[slot.def.configVariable] = folder
+      for (const key of Object.keys(env)) {
+        if (
+          /^(?:OPENAI_API_KEY|CODEX_API_KEY|OPENAI_BASE_URL|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL))$/i.test(
+            key,
+          )
+        )
+          delete env[key]
+      }
+      const packaged = input.mode === 'kimi-device' || input.mode === 'grok-device'
+      const display = this.display(slot)
+      const program = packaged ? display.command : this.binaryProgram(slot)
+      const trailing = slot.def.launch.kind === 'package' ? (slot.def.launch.args ?? []) : []
+      const prefix =
+        trailing.length > 0 &&
+        trailing.every((arg, i) => display.args.at(i - trailing.length) === arg)
+          ? display.args.slice(0, -trailing.length)
+          : display.args
+      if (slot.def.id === 'codex') {
+        if (!(await emptyCodexHome(program, env)))
+          throw invalidParams('Check the existing Codex account first')
+        if (input.mode === 'codex-browser' && !(await loginPortFree()))
+          throw invalidParams('Codex login port is in use')
+      }
+      if (
+        !connected() ||
+        this.stopped ||
+        this.isDisabled(agentId) ||
+        this.registeredSlot(agentId) !== slot ||
+        folder !== this.chosenFolder(slot)
+      )
+        throw invalidParams('Sign-in expired')
+      return this.officialLogins.start(port, agentId, {
+        mode: input.mode,
+        program,
+        env,
+        ...(packaged ? { prefix } : {}),
+      })
+    }
+    const flow = this.officialLogins.read(port, agentId, input.id)
+    if (input.action === 'cancel') {
+      this.officialLogins.cancel(agentId)
+      return { id: input.id, status: 'cancelled' }
+    }
+    const state =
+      input.action === 'submit'
+        ? await this.officialLogins.submit(port, agentId, input.id, input.value)
+        : flow
+    if (state.status === 'complete') {
+      this.officialLogins.cancel(agentId)
+      await this.refreshAccount(agentId, { force: true, afterSignIn: true })
+      if (slot.signIn === 'required') return { id: input.id, status: 'failed' }
+    }
+    return state
+  }
+
   async logout(agentId: AgentId): Promise<void> {
+    this.officialLogins.cancel(agentId)
     const slot = this.registeredSlot(agentId)
     const ownHome = slot.def.id === 'antigravity' ? this.ownHome(slot) : null
     if (ownHome) {
@@ -11442,6 +11546,7 @@ export class AgentManager {
       harnessId: slot.def.id,
       ...(isCustomAcpHarness(slot.def.id) && { customAcpProvider: true }),
       customProviderEffort: true,
+      officialLogin: this.loginModes(slot),
       harnessName: slot.def.name,
       isDefault: !slot.added,
       registered: this.has(agentId),

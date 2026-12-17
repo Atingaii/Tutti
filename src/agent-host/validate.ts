@@ -2734,6 +2734,30 @@ export function createValidators(platform: Platform): Validators {
       return { agentId: agentId(o), methodId: string(o, 'methodId', ID_CHARS) }
     },
     'agents.cancelSignIn': agent,
+    'agents.officialLogin': (params) => {
+      const o = fields(params)
+      const idAgent = agentId(o)
+      const action = o.action
+      if (action === 'start') {
+        const mode = o.mode
+        if (
+          mode !== 'codex-device' &&
+          mode !== 'codex-browser' &&
+          mode !== 'claude' &&
+          mode !== 'claude-console' &&
+          mode !== 'grok-device' &&
+          mode !== 'kimi-device'
+        )
+          throw invalidParams('Invalid login mode')
+        return { agentId: idAgent, action, mode }
+      }
+      const id = string(o, 'id', 64)
+      if (action === 'cancel' || action === 'read') return { agentId: idAgent, action, id }
+      if (action !== 'submit') throw invalidParams('Invalid login action')
+      const value = string(o, 'value', 16384).trim()
+      if (!value || /\s|\0/.test(value)) throw invalidParams('Expected a single login code or URL')
+      return { agentId: idAgent, action, id, value }
+    },
     'agents.startAgyLogin': agent,
     'agents.finishAgyLogin': (params) => {
       const o = fields(params)

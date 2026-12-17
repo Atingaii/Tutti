@@ -142,7 +142,8 @@ import {
   Skel,
 } from './controls'
 import { AntigravityLoginDialog } from './antigravity-login-dialog'
-import { consumePendingAgyLogin, requestAgyLoginDialog } from './antigravity-login-state'
+import { OfficialLoginDialog } from './official-login-dialog'
+import { consumePendingLogin, requestLoginDialog } from './pending-login'
 import { AutoCompactRows } from './auto-compact-rows'
 import { AgentCapabilitiesGroup } from './agent-capabilities'
 import { AgentProxyRow } from './agent-proxy-row'
@@ -389,7 +390,7 @@ function agySlugPreview(rawName: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 24)
-  return `~/.kettu/agents/antigravity~${slug || 'account'}`
+  return `~/.tutti/agents/antigravity~${slug || 'account'}`
 }
 
 /**
@@ -454,6 +455,8 @@ function AddAgentDialog({
       : proxyTouched
         ? proxyUrlIssue
         : null
+  const offerLogin =
+    selectedFolder === 'new' && loginMode === 'terminal' && !!chosen?.officialLogin?.length
   const valid =
     !!chosen &&
     !agyTooOld &&
@@ -559,8 +562,8 @@ function AddAgentDialog({
           key: key.key.trim(),
         })
       }
-      if (isAddedAgy && !existingHasUsableToken) {
-        requestAgyLoginDialog(id)
+      if ((isAddedAgy && !existingHasUsableToken) || offerLogin) {
+        requestLoginDialog(hostId, id)
       }
       clearFirstRead(hostId, id)
       onOpenChange(false)
@@ -572,11 +575,13 @@ function AddAgentDialog({
     }
   }
 
-  const submitLabel = isAddedAgy
-    ? existingHasUsableToken
-      ? t('agents.add.submit')
-      : t('agents.antigravity.submitAndSignIn')
-    : t('agents.add.submit')
+  const submitLabel = offerLogin
+    ? t('agents.official.add')
+    : isAddedAgy
+      ? existingHasUsableToken
+        ? t('agents.add.submit')
+        : t('agents.antigravity.submitAndSignIn')
+      : t('agents.add.submit')
 
   return (
     <Dialog
@@ -912,7 +917,11 @@ function AddAgentDialog({
                         value="new"
                         checked={selectedFolder === 'new'}
                         title={t('agents.add.folderNew')}
-                        description={t('agents.add.folderNewHint')}
+                        description={t(
+                          chosen?.harnessId === 'codex' || chosen?.harnessId === 'claude-code'
+                            ? 'agents.official.tools'
+                            : 'agents.add.folderNewHint',
+                        )}
                       />
                       <Choice
                         value="existing"
@@ -1143,10 +1152,10 @@ function ApiKeyFields({
 
 /** An agent's own page: its account, API key, usage and configuration. */
 export function AgentPage({ agentId }: { agentId: AgentId }) {
-  const { useAgentsStore } = useHostScope()
+  const { hostId, useAgentsStore } = useHostScope()
   const status = useAgentsStore((s) => s.byId[agentId])
   if (!status) return <AgentPageHeader status={null} />
-  return <AgentPageBody key={status.id} status={status} />
+  return <AgentPageBody key={JSON.stringify([hostId, status.id])} status={status} />
 }
 
 /** The page's header, without an agent once it is gone from the list. */
@@ -1335,10 +1344,14 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
   const [signingOut, setSigningOut] = useState(false)
   const [credentialsClearedFor, setCredentialsClearedFor] = useState<AgentId | null>(null)
   const isAntigravity = status.harnessId === 'antigravity'
-  const [agyLoginOpen, setAgyLoginOpen] = useState(
-    () => isAntigravity && consumePendingAgyLogin(status.id),
-  )
-  useAgentOptionsRead(status, { paused: agyLoginOpen })
+  const [loginOpen, setLoginOpen] = useState(() => consumePendingLogin(hostId, status.id))
+  const official = !!status.officialLogin?.length
+  const canLogin =
+    official &&
+    !status.disabled &&
+    status.signIn !== 'signed-in' &&
+    ['available', 'starting', 'ready'].includes(status.state)
+  useAgentOptionsRead(status, { paused: loginOpen })
   const signOut = () => act(() => request('agents.logout', { agentId: status.id }))
   const running = status.state === 'ready'
   const providerMode = status.providers !== undefined
@@ -1349,6 +1362,7 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
   // Only what the agent reported: the group goes when none of its rows has anything to show.
   const accountLabel = status.account?.kind === 'none' ? '' : (status.account?.label ?? '')
   const hasAccountRows =
+    canLogin ||
     !!accountLabel ||
     !!status.account?.email ||
     !!status.apiKey ||
@@ -1417,6 +1431,7 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
           </p>
         )}
         {!providerMode &&
+          !canLogin &&
           (r.kind === 'sign-in' || optionalLogin) &&
           (status.authMethods.length > 0 || isAntigravity || status.credentialExpired) && (
             <div>
@@ -1427,11 +1442,9 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
                 page={signInPage}
                 remote={isWeb || hostId !== null}
                 credentialsCleared={credentialsClearedFor === status.id}
-                {...(hostId === null && {
-                  onTerminal: (command: string) => signInTerminal(status, command),
-                })}
+                onTerminal={(command) => signInTerminal(status, command, hostId)}
                 {...(isAntigravity && {
-                  onAgyLogin: () => setAgyLoginOpen(true),
+                  onAgyLogin: () => setLoginOpen(true),
                 })}
                 onAuthenticate={(methodId) =>
                   act(async () => {
@@ -1474,13 +1487,13 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
             status={status}
             reading={reading}
             running={running}
-            onSignIn={(command) => signInTerminal(status, command)}
+            onSignIn={(command) => signInTerminal(status, command, hostId)}
           />
         ) : modelProviderMode ? (
           <ModelProviders
             status={status}
             reading={reading}
-            onSignIn={hostId === null ? (command) => signInTerminal(status, command) : null}
+            onSignIn={(command) => signInTerminal(status, command, hostId)}
           />
         ) : hasAccountRows ? (
           <section className="k-group" aria-label={t('agents.account')}>
@@ -1578,6 +1591,7 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
                 )}
               <SignInEndRow status={status} />
               {(isAntigravity ||
+                canLogin ||
                 (terminalSignIn && hostId === null) ||
                 (status.canLogout && status.signIn === 'signed-in')) && (
                 <RowFrame
@@ -1591,7 +1605,7 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
                                 ? 'agents.antigravity.signInHintFile'
                                 : 'agents.antigravity.signInHintKeychain',
                             )
-                          : t('agents.signInRowHint')
+                          : t(official ? 'agents.official.hint' : 'agents.signInRowHint')
                       }
                     />
                   }
@@ -1605,7 +1619,15 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
                       {t('agents.signOut')}
                     </SetButton>
                   )}
-                  {isAntigravity ? (
+                  {canLogin ? (
+                    <SetButton
+                      variant={viaApi ? 'secondary' : 'primary'}
+                      disabled={busy}
+                      onClick={() => setLoginOpen(true)}
+                    >
+                      {t('agents.official.signIn')}
+                    </SetButton>
+                  ) : isAntigravity ? (
                     <SetButton
                       variant={status.signIn === 'required' ? 'primary' : 'secondary'}
                       disabled={
@@ -1613,7 +1635,7 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
                         status.disabled ||
                         (!status.isDefault && !!status.isolation && !status.isolation.supported)
                       }
-                      onClick={() => setAgyLoginOpen(true)}
+                      onClick={() => setLoginOpen(true)}
                     >
                       {t(
                         status.signIn === 'signed-in'
@@ -1677,12 +1699,15 @@ function AgentPageBody({ status }: { status: AgentStatus }) {
 
         <DangerGroup status={status} />
       </div>
-      {isAntigravity && (
-        <AntigravityLoginDialog
+      {official && loginOpen && (
+        <OfficialLoginDialog
+          key={JSON.stringify([hostId, status.id])}
           status={status}
-          open={agyLoginOpen}
-          onOpenChange={setAgyLoginOpen}
+          onClose={() => setLoginOpen(false)}
         />
+      )}
+      {isAntigravity && (
+        <AntigravityLoginDialog status={status} open={loginOpen} onOpenChange={setLoginOpen} />
       )}
       {/* Signing out of an agent that shares its sign-in signs its vendor's own apps out too. */}
       <AlertDialog open={signingOut} onOpenChange={setSigningOut}>

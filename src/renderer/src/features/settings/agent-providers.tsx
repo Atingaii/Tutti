@@ -5,7 +5,6 @@ import { useId, useMemo, useState, type FormEvent } from 'react'
 import {
   Add01Icon,
   ComputerTerminal01Icon,
-  Copy01Icon,
   Key01Icon,
   RefreshIcon,
 } from '@hugeicons/core-free-icons'
@@ -14,7 +13,6 @@ import type { AgentProvider, AgentStatus, ProviderBalance } from '@shared/agent-
 import { Icon } from '@renderer/components/affect/app-shell'
 import { useRefresh } from '@renderer/components/refresh'
 import { Dialog, DialogClose } from '@renderer/components/ui/dialog'
-import { toast } from '@renderer/components/ui/toast'
 import { currentLocale } from '@renderer/lib/i18n'
 import { balanceLabel, mediumAgo, money } from '@renderer/lib/format'
 import { errorMessage } from '@renderer/lib/host'
@@ -81,7 +79,7 @@ export function AgentProviders({
   /** Runs a sign-in command in the built-in terminal of this computer. */
   onSignIn: (command: string) => void
 }) {
-  const { hostId, request, useAgentsStore } = useHostScope()
+  const { request, useAgentsStore } = useHostScope()
   const { t } = useTranslation('settings')
   const [act, busy, error] = useAction()
   const refresh = useRefresh()
@@ -91,7 +89,6 @@ export function AgentProviders({
   const providers = status.providers ?? []
   const connected = connectedProviders(providers)
   const connectedCount = connected.length
-  const remote = hostId !== null
   const providersError = status.providersError ?? null
 
   if (status.providers === undefined) return null
@@ -109,11 +106,6 @@ export function AgentProviders({
   const run = (key: string, call: () => Promise<unknown>): void => {
     setPending(key)
     act(() => call().finally(() => setPending(null)))
-  }
-
-  const signIn = (command: string): void => {
-    if (remote) return
-    onSignIn(command)
   }
 
   return (
@@ -174,11 +166,10 @@ export function AgentProviders({
                 key={provider.id}
                 status={status}
                 provider={provider}
-                remote={remote}
                 busy={busy}
                 pending={pending}
                 run={run}
-                onSignIn={signIn}
+                onSignIn={onSignIn}
                 onSetKey={() => setKeyTarget(provider)}
               />
             ))}
@@ -200,10 +191,9 @@ export function AgentProviders({
         open={addOpen}
         onOpenChange={setAddOpen}
         providers={providers}
-        remote={remote}
         onSignIn={(command) => {
           setAddOpen(false)
-          signIn(command)
+          onSignIn(command)
         }}
         onSetKey={(provider) => {
           setAddOpen(false)
@@ -292,7 +282,6 @@ export function ModelProviders({
 function ProviderRow({
   status,
   provider,
-  remote,
   busy,
   pending,
   run,
@@ -301,7 +290,6 @@ function ProviderRow({
 }: {
   status: AgentStatus
   provider: AgentProvider
-  remote: boolean
   busy: boolean
   pending: string | null
   run: (key: string, call: () => Promise<unknown>) => void
@@ -329,7 +317,7 @@ function ProviderRow({
             {methods && <small title={methods}>{methods}</small>}
           </span>
           <span className="ui-sg-control">
-            {provider.loginCommand && !remote && (
+            {provider.loginCommand && (
               <SetButton
                 disabled={busy}
                 icon={<Icon icon={ComputerTerminal01Icon} size={14} />}
@@ -401,7 +389,7 @@ function ProviderRow({
             })}
           </div>
         )}
-        {(remote || provider.accounts.length === 0) && provider.loginCommand && (
+        {provider.accounts.length === 0 && provider.loginCommand && (
           <CommandLine command={provider.loginCommand} label={t('agents.providers.command')} />
         )}
       </div>
@@ -558,14 +546,12 @@ function AddProviderDialog({
   open,
   onOpenChange,
   providers,
-  remote,
   onSignIn,
   onSetKey,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   providers: readonly AgentProvider[]
-  remote: boolean
   onSignIn: (command: string) => void
   onSetKey: (provider: AgentProvider) => void
 }) {
@@ -598,7 +584,6 @@ function AddProviderDialog({
                 <AddProviderRow
                   key={provider.id}
                   provider={provider}
-                  remote={remote}
                   onSignIn={() => {
                     if (!provider.loginCommand) return
                     close()
@@ -623,12 +608,10 @@ function AddProviderDialog({
 
 function AddProviderRow({
   provider,
-  remote,
   onSignIn,
   onSetKey,
 }: {
   provider: AgentProvider
-  remote: boolean
   onSignIn: () => void
   onSetKey: () => void
 }) {
@@ -645,24 +628,9 @@ function AddProviderRow({
         </small>
       </span>
       <span className="k-end">
-        {provider.loginCommand && !remote && (
+        {provider.loginCommand && (
           <SetButton icon={<Icon icon={ComputerTerminal01Icon} size={14} />} onClick={onSignIn}>
             {t(provider.accounts.length > 0 ? 'agents.providers.again' : 'agents.providers.signIn')}
-          </SetButton>
-        )}
-        {provider.loginCommand && remote && (
-          <SetButton
-            icon={<Icon icon={Copy01Icon} size={14} />}
-            onClick={() => {
-              const command = provider.loginCommand
-              if (!command) return
-              void navigator.clipboard.writeText(command).then(
-                () => toast(t('agents.providers.copied')),
-                () => toast(t('agents.providers.copyFailed'), undefined, { tone: 'warning' }),
-              )
-            }}
-          >
-            {t('agents.providers.copyCommand')}
           </SetButton>
         )}
         {keyMethod && (

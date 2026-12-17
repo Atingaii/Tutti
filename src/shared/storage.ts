@@ -2,5 +2,6 @@
 // app, and hold things the harnesses and agents own.
 
 export const KETTU_HOME_FOLDER = '.kettu'
+export const TUTTI_HOME_FOLDER = '.tutti'
 export const AGENTS_FOLDER = 'agents'
 export const HARNESSES_FOLDER = 'harnesses'

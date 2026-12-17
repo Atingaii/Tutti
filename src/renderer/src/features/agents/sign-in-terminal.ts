@@ -20,20 +20,25 @@ import {
 
 /**
  * Runs the agent's terminal sign-in in the built-in terminal of the side panel in view, when it
- * works in a folder of this computer, else of New session in one; copies the command without one.
+ * works in a folder of the selected computer, else of New session in one; copies the command without one.
  */
-export function signInTerminal(status: AgentStatus, command: string): void {
+export function signInTerminal(
+  status: AgentStatus,
+  command: string,
+  hostId: string | null = null,
+): void {
   const view = useViewStore.getState()
   const projects = useProjectsStore.getState().projects
   const focused = focusedPane(view.layout).view
   const focusedPath = paneProjectPath(focused, view.projectPath, projects)
   const here =
-    sessionsShown(view.main) && focusedPath && hostOfPath(focusedPath) === null
+    sessionsShown(view.main) && focusedPath && hostOfPath(focusedPath) === hostId
       ? { projectPath: focusedPath, panel: panelOf(focused, view.projectPath, projects) }
       : null
   const projectPath =
     here?.projectPath ??
     signInFolder({
+      hostId,
       selected: view.projectPath,
       projects: useProjectsStore.getState().projects,
       sessions: useSessionsStore.getState().byId,

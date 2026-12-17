@@ -1186,16 +1186,23 @@ export class MarketSkillsService {
    * The skills a session of the agent reads with Tutti's skill tools, those a workflow step names
    * in `step` with them; null for an agent that loads skill folders itself.
    */
-  sessionSkills(agentId: AgentId, step: readonly string[] = []): SessionSkill[] | null {
+  sessionSkills(
+    agentId: AgentId,
+    step: readonly string[] = [],
+    inherited: readonly SessionSkill[] = [],
+  ): SessionSkill[] | null {
     if (skillRoute(agentId) === 'folder') return null
     const given = this.deps
       .settings()
       .filter((skill) => skillFor(skill, agentId) && this.present.has(skillFolder(skill.id)))
-    return [...given, ...this.stepSkills(agentId, step)].map((skill) => ({
+    const assigned = [...given, ...this.stepSkills(agentId, step)].map((skill) => ({
       name: skill.name,
       description: skill.description,
       dir: path.join(this.store, skillFolder(skill.id), skill.name),
     }))
+    if (inherited.length === 0) return assigned
+    const names = new Set(assigned.map((skill) => skill.name))
+    return [...assigned, ...inherited.filter((skill) => !names.has(skill.name))]
   }
 
   /** 返回所有已启用且已落盘的用户安装技能，供外部 MCP 客户端读取。 */
@@ -1220,6 +1227,7 @@ export class MarketSkillsService {
     agentId: AgentId,
     kettu: boolean,
     step: readonly string[] = [],
+    primary: [string, string][] = [],
   ): Promise<Pick<SessionOptions, 'skillRoots' | 'localPlugins'>> {
     await this.syncing
     const harness = harnessOf(agentId)
@@ -1229,6 +1237,7 @@ export class MarketSkillsService {
         skillRoots: [
           ...(kettu ? this.kettuRoots() : []),
           ...this.roots(agentId),
+          ...primary.map(([, dir]) => dir),
           ...added.map((skill) => path.join(this.store, skillFolder(skill.id))),
         ],
       }
@@ -1236,8 +1245,8 @@ export class MarketSkillsService {
     if (harness === 'claude-code') {
       // An agent added since the last sync, as one found on a first start is.
       if (!this.written.has(agentId)) await this.queued(() => this.writePlugins(agentId))
-      if (added.length > 0) {
-        const plugin = await this.stepPlugin(agentId, kettu, added)
+      if (added.length > 0 || primary.length > 0) {
+        const plugin = await this.stepPlugin(agentId, kettu, added, primary)
         if (plugin) return { localPlugins: [plugin] }
       }
       const plugin = (kettu ? this.kettuPlugins : this.plugins).get(agentId)
@@ -1268,10 +1277,11 @@ export class MarketSkillsService {
     agentId: AgentId,
     kettu: boolean,
     added: readonly MarketSkill[],
+    primary: [string, string][],
   ): Promise<string | null> {
     const ids = new Set(added.map((skill) => skill.id))
     const key = createHash('sha256')
-      .update(JSON.stringify([kettu, [...ids].sort()]))
+      .update(JSON.stringify([kettu, [...ids].sort(), primary]))
       .digest('hex')
       .slice(0, 12)
     const folder = path.join(this.root, 'claude', `${skillFolder(agentId)}-step-${key}`)
@@ -1286,7 +1296,9 @@ export class MarketSkillsService {
       const own = kettu ? this.deps.ownSkills?.() : undefined
       const first = own ? this.kettuDirs(own) : []
       try {
-        await this.writeClaudePlugin(made, agentId, folder, linkNames(first, market))
+        const links = linkNames(first, market)
+        for (const [name, dir] of primary) if (!links.has(name)) links.set(name, dir)
+        await this.writeClaudePlugin(made, agentId, folder, links)
       } catch (error) {
         this.deps.log('warn', `Could not write a step's skills: ${(error as Error).message}`)
       }
@@ -2113,6 +2125,26 @@ async function readSkillFolders(
   }
   for (const root of roots) await visit(root, 1)
   return out
+}
+
+export async function primaryToolSkills(
+  entries: readonly [string, string][],
+): Promise<SessionSkill[]> {
+  const result: SessionSkill[] = []
+  for (const [name, dir] of entries) {
+    if (!SKILL_NAME.test(name)) continue
+    const text = await readText(path.join(dir, SKILL_FILE))
+    if (text === null) continue
+    result.push({
+      name,
+      dir,
+      description: (frontmatter(text).description ?? name)
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 512),
+    })
+  }
+  return result
 }
 
 /** The start of a file, which holds a SKILL.md's frontmatter; null when it is no file. */

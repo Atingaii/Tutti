@@ -88,6 +88,7 @@ export interface WorkflowAgentSources {
   statuses: readonly AgentStatus[]
   options(agentId: AgentId): AgentOptions | null
   catalog: readonly AgentDefinition[]
+  profileTools?: ReadonlyMap<AgentId, { mcp: string[]; skills: string[] }>
   marketplace: { mcp: readonly MarketServer[]; skills: readonly MarketSkill[] }
   /** 用户手填保存的各 Agent 自定义/中转模型 ID。 */
   customModels?: Partial<Record<AgentId, string[]>>
@@ -181,10 +182,14 @@ export function workflowAgents(sources: WorkflowAgentSources): WorkflowAgent[] {
           return selected ? limitsForModel(status.limits, selected) : [...status.limits]
         },
         // A step names a tool by its name or its Marketplace entry's id.
-        skills: new Set(
-          sources.marketplace.skills.filter((s) => s.on).flatMap((s) => [s.name, s.id]),
-        ),
-        mcp: new Set(sources.marketplace.mcp.filter((s) => s.on).flatMap((s) => [s.name, s.id])),
+        skills: new Set([
+          ...sources.marketplace.skills.filter((s) => s.on).flatMap((s) => [s.name, s.id]),
+          ...(sources.profileTools?.get(status.id)?.skills ?? []),
+        ]),
+        mcp: new Set([
+          ...sources.marketplace.mcp.filter((s) => s.on).flatMap((s) => [s.name, s.id]),
+          ...(sources.profileTools?.get(status.id)?.mcp ?? []),
+        ]),
       }
     })
 }

@@ -133,6 +133,7 @@ export const MAX_PICK_REFUSALS = 3
 
 /** What the engine asks of the session manager for a step's session. */
 export interface TaskStepStart {
+  attachmentIds?: string[]
   agentId: AgentId
   projectPath: string
   worktree: WorktreeRecord | null
@@ -297,6 +298,7 @@ export interface TaskEngineDeps {
   resolveProject(projectPath: string): Promise<string>
   /** The host's agents as picks are checked against them. */
   agents(): WorkflowAgent[]
+  prepareTools?(ids: AgentId[]): Promise<void>
   /** Probes an agent's options on demand when a pick names a model before its cache is populated. */
   readAgentOptions?(agentId: AgentId): Promise<void>
   /** The option values that start an agent's session with a pick's model and effort. */
@@ -1189,6 +1191,17 @@ export class TaskEngine implements TaskSessionHooks {
         this.deps.remote?.selfHostId() ?? '',
         this.deps.remote?.selfHostName() ?? '',
       )
+    if (params.attachmentIds?.length && (firstIsRemote || first.by !== 'agent')) {
+      throw new HostError('invalid_params', t('tasks.localAttachments'))
+    }
+    if (resolved.workflow.steps.some((step) => step.tools.mcp.length || step.tools.skills.length)) {
+      await this.deps.prepareTools?.([
+        ...new Set([
+          params.agentId,
+          ...Object.values({ ...workflowPins, ...params.pins }).map((p) => p.agentId),
+        ]),
+      ])
+    }
     const agents = this.deps.agents()
     const hostDefaultPool = this.deps.library.autoModelPool()
     const defaults = this.deps.library.executionSettings()
@@ -1482,6 +1495,7 @@ export class TaskEngine implements TaskSessionHooks {
       projectPath,
       title: title.slice(0, 120),
       text: params.text,
+      ...(params.attachmentIds?.length ? { initialAttachmentIds: [...params.attachmentIds] } : {}),
       workflowId: resolved.id,
       workflowName: resolved.name,
       workflowSource: resolved.source,
@@ -2671,6 +2685,9 @@ export class TaskEngine implements TaskSessionHooks {
           prepare: prepared,
           options,
           ...(stepPermission ? { permission: { ...stepPermission } } : {}),
+          ...(task.initialAttachmentIds && round === task.rounds[0]
+            ? { attachmentIds: task.initialAttachmentIds }
+            : {}),
           prompt: stepPrompt(task, round, where),
           fallbackPrompt: localStructuredStepPrompt(task, round, where),
           title: `${task.title} · ${step.name}`,
@@ -5230,23 +5247,90 @@ export class TaskEngine implements TaskSessionHooks {
   }
 
   /**
-   * A send back to `target` stops what came after it: the steps it reaches, their waiting and
-   * their parallel branches, which are dropped with their changes when the task ends.
+   * A send back or retrigger at `target` stops what came after it: live rounds in `reached`,
+   * downstream waiting arrivals from affected branches, and abandoned parallel branches. Sibling
+   * branch arrivals waiting at a downstream join and any lanes listed in `keepLanes` stay intact.
    */
-  private stopFrom(task: TaskRecord, target: string, except: string): void {
+  private stopFrom(
+    task: TaskRecord,
+    target: string,
+    except: string,
+    keepLanes: readonly string[] = [],
+  ): void {
     const reached = forwardReach(task.workflow, target)
     reached.add(target)
     for (const round of task.rounds) {
       if (round.id === except || !LIVE.has(round.state) || !reached.has(round.stepId)) continue
       this.stopRound(round)
     }
-    task.waiting = task.waiting.filter((w) => !reached.has(w.stepId))
+    const keep = new Set<string>(keepLanes)
+    const exceptLane = task.rounds.find((r) => r.id === except)?.lane
+    if (exceptLane) keep.add(exceptLane)
+
+    const laneAffected = (laneId: string, seen = new Set<string>()): boolean => {
+      if (seen.has(laneId)) return false
+      seen.add(laneId)
+      if (keep.has(laneId)) return true
+      const users = task.rounds.filter((r) => r.lane === laneId)
+      if (users.length > 0) return users.some((r) => reached.has(r.stepId))
+      if (laneId === MAIN) return false
+      const lane = task.lanes.find((l) => l.id === laneId)
+      if (!lane) return false
+      const sep = lane.id.lastIndexOf('~')
+      const originStepId = sep > 0 ? lane.id.slice(0, sep) : null
+      if (!originStepId || !reached.has(originStepId)) return false
+      if (lane.parent && lane.parent !== MAIN && laneAffected(lane.parent, seen)) return true
+      return task.workflow.steps.some(
+        (step) =>
+          reached.has(step.id) &&
+          step.outcomes.some((o) => o.to.length > 1 && o.to.includes(originStepId)),
+      )
+    }
+
+    const remainingWaiting: WaitingRecord[] = []
+    for (const waiting of task.waiting) {
+      if (!reached.has(waiting.stepId)) {
+        remainingWaiting.push(waiting)
+        continue
+      }
+      if (waiting.stepId === target) continue
+      const keptArrivals = waiting.arrivals.filter((laneId) => !laneAffected(laneId))
+      if (keptArrivals.length === 0) continue
+      waiting.arrivals = keptArrivals
+      waiting.blocked = null
+      if (waiting.picker) {
+        const pickerRound = task.rounds.find((r) => r.id === waiting.picker)
+        if (!pickerRound || reached.has(pickerRound.stepId) || pickerRound.state === 'stopped') {
+          waiting.picker = null
+        }
+      }
+      if (waiting.sentBack && reached.has(waiting.sentBack.stepId)) {
+        waiting.sentBack = null
+      }
+      remainingWaiting.push(waiting)
+    }
+    task.waiting = remainingWaiting
+
     for (const stepId of reached) delete task.ahead[stepId]
-    const keep = task.rounds.find((r) => r.id === except)?.lane
+    const waitingLanes = new Set<string>()
+    for (const waiting of task.waiting) {
+      for (const laneId of waiting.arrivals) waitingLanes.add(laneId)
+    }
     for (const lane of task.lanes) {
-      if (lane.id === MAIN || lane.id === keep || lane.state !== 'open') continue
+      if (
+        lane.id === MAIN ||
+        keep.has(lane.id) ||
+        waitingLanes.has(lane.id) ||
+        lane.state !== 'open'
+      ) {
+        continue
+      }
       const users = task.rounds.filter((r) => r.lane === lane.id)
-      if (users.every((r) => reached.has(r.stepId))) lane.state = 'abandoned'
+      if (users.length > 0) {
+        if (users.every((r) => reached.has(r.stepId))) lane.state = 'abandoned'
+      } else if (laneAffected(lane.id)) {
+        lane.state = 'abandoned'
+      }
     }
   }
 
@@ -5553,7 +5637,7 @@ export class TaskEngine implements TaskSessionHooks {
         round.state !== 'done' ||
         task.rounds.findLast((r) => r.stepId === step.id) !== round ||
         task.rounds.some((r) => affected.has(r.stepId) && LIVE.has(r.state)) ||
-        task.waiting.some((w) => affected.has(w.stepId)) ||
+        task.waiting.some((w) => w.stepId === step.id) ||
         (pick && step.by !== 'agent')
       )
         throw new HostError('conflict', t('tasks.restartBusy'))
@@ -5576,7 +5660,7 @@ export class TaskEngine implements TaskSessionHooks {
       task.end = null
       task.endedAt = null
       task.unread = false
-      for (const stepId of affected) delete task.ahead[stepId]
+      this.stopFrom(task, step.id, round.id, [round.lane])
       this.activate(task, step.id, priorLane?.state === 'open' ? round.lane : MAIN, {
         retryNote: note?.trim() || null,
       })

@@ -26,7 +26,10 @@
       "status": "状态",
       "name": "名称"
     },
-    "footnote": "定时任务只在 Tutti 打开时运行。智能体距离套餐限额不到 10% 时，定时任务会暂停。"
+    "footnote": "定时任务只在 Tutti 打开时运行。智能体距离套餐限额不到 10% 时，定时任务会暂停。",
+    "owner": "任务归属",
+    "allOwners": "全部任务",
+    "noBot": "未绑定 Bot"
   },
   "examples": {
     "heading": "从示例开始",
@@ -400,6 +403,9 @@
     "duration": "工作了 {{duration}}",
     "working": "已工作 {{duration}}",
     "waitingFor": "已等待 {{duration}}",
-    "announce": "{{name}}：{{status}}"
+    "announce": "{{name}}：{{status}}",
+    "retryOne": "重新运行",
+    "retryHelp": "用当前配置重新执行一次，保留原记录和定时计划。",
+    "openOriginal": "打开会话"
   }
 }

@@ -132,6 +132,7 @@ export interface WaitingRecord {
 }
 
 export interface TaskRecord {
+  initialAttachmentIds?: string[]
   execution?: import('@shared/workflow').WorkflowExecution
 
   id: string
@@ -512,6 +513,7 @@ export function taskRecordOf(value: unknown): TaskRecord | null {
       value.autoPoolSource === null ||
       value.autoPoolSource === 'settings' ||
       value.autoPoolSource === 'override') &&
+    (value.initialAttachmentIds === undefined || isStringList(value.initialAttachmentIds)) &&
     (value.ignoredWorkflowPins === undefined || isStringList(value.ignoredWorkflowPins)) &&
     (value.allowSharedReviewSteps === undefined || isStringList(value.allowSharedReviewSteps)) &&
     (value.ignorePlanLimits === undefined || typeof value.ignorePlanLimits === 'boolean') &&

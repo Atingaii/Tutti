@@ -59,6 +59,10 @@ You can draft a task and adjust browser preferences before connecting a computer
 - **External logs** can be imported per computer in **Settings → Usage**. Expand the list to see Claude Code, Codex, OpenCode, Pi, Google Antigravity, Grok, ZCode, CodeBuddy Code, Qoder CLI, MiniMax Code and DeepSeek Harness. Tutti imports usage metadata and skips entries that report only credits. Conversation text stays out of the usage database.
 - **Project settings** can load hooks and MCP servers that run commands as your Linux user. Review project configuration permissions before opening an unfamiliar repository.
 
+## Marketplace and workflows
+
+Open **Marketplace** on the selected computer to browse the public catalog and manage installed extensions. Check what a plugin or MCP server can access before installing it. In the workflow editor, select the step's role and tools under advanced settings. Files attached at launch go to the first agent step on the current computer. To try a failed scheduled task again, expand the failed run and choose **Run again**. This uses the current settings and leaves the schedule unchanged.
+
 ## Client updates
 
 Choose **Settings → About** to check now or turn off background checks on that device. While running, macOS and Windows check at startup and hourly, and Android checks every six hours. Checks only look for a newer version. You choose whether to download it, then when to install it. The macOS preview opens the disk image for you to complete installation in Finder.

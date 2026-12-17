@@ -3519,6 +3519,21 @@ describe('worktree requests', () => {
     }
   })
 
+  it('accepts only host attachment IDs as initial workflow files', () => {
+    const input = {
+      projectPath: '/repo',
+      workflowId: 'reviewed',
+      text: 'Inspect it',
+      agentId: 'codex',
+    }
+    expect(posix['tasks.start']({ ...input, attachmentIds: ['doc1'] })).toMatchObject({
+      attachmentIds: ['doc1'],
+    })
+    for (const value of [true, [{ path: '/etc/passwd' }], [''], Array(100).fill('doc')]) {
+      expect(() => posix['tasks.start']({ ...input, attachmentIds: value })).toThrow()
+    }
+  })
+
   it('validates optional permissionMode on tasks.start and workflows.answerSuggestion (#3312)', () => {
     for (const permissionMode of ['inherit', 'ask', 'accept-edits', 'auto', 'full-access']) {
       expect(

@@ -7756,6 +7756,20 @@ describe('workflow execution snapshots', () => {
     text: 'Build',
     stepModel: { mode: 'auto' as const, pool: [...pool] },
   })
+  it('delivers selected attachments once to the initial step without leaking them into siblings', async () => {
+    const h = await harness({ workflows: { wide: WIDE } })
+    h.library.setSettings({ execution: { concurrency: 2, priority: true } })
+    const task = await h.engine.start({
+      ...params(h.workflowIds.wide!),
+      attachmentIds: ['design', 'spec'],
+    })
+    await h.settle()
+    expect(h.created[0]?.attachmentIds).toEqual(['design', 'spec'])
+    await h.engine.report(h.sessionOf(task.id, 'split'), done)
+    await h.settle()
+    expect(h.created.length).toBeGreaterThan(1)
+    expect(h.created.slice(1).every((p) => !p.attachmentIds)).toBe(true)
+  })
   it('persists ordered models, effort and per-task caps through a parallel split', async () => {
     const h = await harness({ workflows: { wide: WIDE } })
     h.library.setSettings({ execution: { concurrency: 2, priority: true } })
@@ -7811,5 +7825,98 @@ describe('workflow execution snapshots', () => {
     await h.settle()
     expect(h.engine.get(task.id).rounds).toHaveLength(2)
     await expect(h.engine.restartStep(task.id, id, null)).rejects.toThrow()
+  })
+
+  it('preserves completed sibling arrival at join when another parallel branch sends back within itself', async () => {
+    const branchLoop = `format: 1
+name: Branch Loop
+steps:
+  - id: split
+    name: Split
+    prompt: Split it.
+    outcomes:
+      - name: Done
+        to: [a1, back]
+  - id: a1
+    name: A1
+    prompt: Build A.
+    outcomes:
+      - name: Done
+        to: a2
+  - id: a2
+    name: A2
+    prompt: Check A.
+    outcomes:
+      - name: Fix
+        to: a1
+        limit: 2
+      - name: Ok
+        to: join
+  - id: back
+    name: Back
+    prompt: Build Back.
+    outcomes:
+      - name: Done
+        to: join
+  - id: join
+    name: Join
+    prompt: Join it.
+    outcomes:
+      - name: Pass
+        end: done
+`
+    const h = await harness({ workflows: { branchLoop } })
+    const task = await h.start('branchLoop')
+    const split = h.sessionOf(task.id, 'split')
+    await h.engine.report(split, done)
+    await h.engine.pick(split, [
+      { step: 'a1', agent: 'claude-code', model: 'sonnet', effort: null, reason: 'a' },
+      { step: 'back', agent: 'codex', model: 'gpt', effort: null, reason: 'b' },
+    ])
+    await h.settle()
+
+    // `back` finishes first and waits at `join`.
+    await h.engine.report(h.sessionOf(task.id, 'back'), done)
+    await h.settle()
+
+    // `a1 -> a2` loops back to `a1` inside branch A.
+    const a1 = h.sessionOf(task.id, 'a1')
+    await h.engine.report(a1, done)
+    await h.engine.pick(a1, [
+      { step: 'a2', agent: 'claude-code', model: 'opus', effort: null, reason: 'check' },
+    ])
+    await h.settle()
+    await h.engine.report(h.sessionOf(task.id, 'a2'), {
+      outcome: 'Fix',
+      note: 'Fix edge case',
+      artifactId: null,
+    })
+    await h.settle()
+
+    // `back`'s arrival at `join` must still be waiting and open.
+    const storedMid = h.store.get(task.id)!
+    expect(storedMid.waiting.find((w) => w.stepId === 'join')?.arrivals).toEqual(['back~2'])
+    expect(storedMid.lanes.find((l) => l.id === 'back~2')?.state).toBe('open')
+
+    // Complete branch A and verify `join` merges both branches.
+    await h.engine.report(h.sessionOf(task.id, 'a1'), done)
+    await h.settle()
+    const a2Session = h.sessionOf(task.id, 'a2')
+    const a2Res = await h.engine.report(a2Session, {
+      outcome: 'Ok',
+      note: 'Ready',
+      artifactId: null,
+    })
+    expect(a2Res.next).toEqual({ kind: 'pick', steps: ['join'] })
+    await h.engine.pick(a2Session, [
+      { step: 'join', agent: 'claude-code', model: 'opus', effort: null, reason: 'join' },
+    ])
+    await h.settle()
+
+    expect(h.merges).toEqual([
+      { cwd: '/wt/task', branch: 'kettu/task-back' },
+      { cwd: '/wt/task', branch: 'kettu/task-a1' },
+    ])
+    h.engine.close()
   })
 })

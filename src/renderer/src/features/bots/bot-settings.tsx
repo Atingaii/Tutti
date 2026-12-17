@@ -1327,6 +1327,19 @@ function CallersSection({
   const home = useBotsStore((s) => s.homes[bot.id] ?? null)
   const homes = useBotsStore((s) => s.homes)
   const routines = useBotRoutines(bot.id)
+  const [routinePending, setRoutinePending] = useState<string | null>(null)
+  const changeRoutine = async (id: string, enabled?: boolean) => {
+    if (routinePending) return
+    setRoutinePending(id)
+    try {
+      if (enabled === undefined) await useRoutinesStore.getState().runNow(id)
+      else await useRoutinesStore.getState().update(id, { enabled })
+    } catch (error) {
+      toast(errorMessage(error), undefined, { tone: 'warning' })
+    } finally {
+      setRoutinePending(null)
+    }
+  }
   const channels = useBotChannels(bot.id)
   const outside = channels.filter(
     (channel) => usesChannel(bot, channel) && !isPrivateEntry(bot, channel),
@@ -1532,6 +1545,19 @@ function CallersSection({
               ...(routine.enabled ? [] : [t('manage.routineOff')]),
             ].join(' · ')}
           >
+            <SettingSwitch
+              label={t('manage.toggleRoutine', { name: routine.name })}
+              checked={routine.enabled}
+              disabled={!!routinePending}
+              onChange={(on) => void changeRoutine(routine.id, on)}
+            />
+            <SetButton
+              variant="ghost"
+              disabled={!!routinePending || !!routine.activeRun}
+              onClick={() => void changeRoutine(routine.id)}
+            >
+              {t('manage.runRoutine')}
+            </SetButton>
             <SetButton
               variant="ghost"
               onClick={() => {

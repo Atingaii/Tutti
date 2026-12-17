@@ -8,6 +8,10 @@ import { buildWorkflowStepRows, type WorkflowStepRow } from '@shared/workflow-st
 import { errorMessage, hostAt, learnTaskHost, taskHost } from '@renderer/lib/host'
 import { i18n } from '@renderer/lib/i18n'
 import { useSessionsStore } from './sessions'
+import { WORKFLOW_ATTACHMENTS_FEATURE } from '@shared/remote/protocol'
+import { isWeb } from '@renderer/lib/platform'
+import { useWebHostStore } from './web-host'
+import { useHostsStore } from './hosts'
 
 interface TasksStore {
   summaries: Record<string, TaskSummary>
@@ -144,6 +148,18 @@ export const useTasksStore = create<TasksStore>()((set, get) => ({
     })
   },
   async start(params, hostId) {
+    if (params.attachmentIds?.length && (isWeb || hostId !== null)) {
+      const connection =
+        hostId === null
+          ? useWebHostStore.getState().host?.connection
+          : useHostsStore.getState().status?.hosts?.find((h) => h.id === hostId)?.connection
+      if (
+        connection?.state !== 'online' ||
+        !connection.features?.includes(WORKFLOW_ATTACHMENTS_FEATURE)
+      ) {
+        throw new Error(i18n.t('tasks:editor.updateForAttachments'))
+      }
+    }
     const language = params.language ?? (i18n.language || undefined)
     const view = await hostAt(hostId, 'tasks.start', language ? { ...params, language } : params)
     get().receive(view, hostId)

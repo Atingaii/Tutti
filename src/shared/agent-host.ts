@@ -2818,6 +2818,20 @@ export interface HostContract {
   // Tutti's roles that the plugins that are on and the user's own folder hold, for New session.
   'roles.list': { params: void; result: { roles: TuttiRole[] } }
   // Workflows: the user's library. See workflow; an older host also sends the ones it shipped with.
+  'workflows.dependencies': {
+    params: { agentId?: AgentId }
+    result: {
+      mcp: string[]
+      skills: string[]
+      primaryMcp: string[]
+      primarySkills: string[]
+      roles: { name: string; title: string; needs?: { mcp: string[]; skills: string[] } }[]
+    }
+  }
+  'roles.updateTools': {
+    params: { name: string; version: string; mcp: string[]; skills: string[] }
+    result: void
+  }
   'workflows.list': { params: void; result: WireWorkflowEntry[] }
   'workflows.read': {
     params: { workflowId: string }
@@ -4684,6 +4698,8 @@ export const HOST_METHODS = [
   'plugins.templates',
   'commands.list',
   'roles.list',
+  'workflows.dependencies',
+  'roles.updateTools',
   'workflows.list',
   'workflows.read',
   'workflows.add',

@@ -30,3 +30,10 @@ Includes selected Kettu workflow, task notification and Git worktree fixes
 by Amigoer and contributors, adapted for Tutti on 2026-12-16.
 https://github.com/KettuAI/Kettu/commit/58a4d142a8249ff9cf90d2e6dc8cf920378f945b
 https://github.com/KettuAI/Kettu/commit/4641fa696f21a935d1ba6c12ec5363e5c55655e6
+
+Includes selected workflow, Bot, session, and model option fixes from Kettu
+by Amigoer and contributors, adapted for Tutti on 2026-12-17.
+https://github.com/KettuAI/Kettu/commit/b4c83619f
+https://github.com/KettuAI/Kettu/commit/6c081ec68
+https://github.com/KettuAI/Kettu/commit/f427b68be
+https://github.com/KettuAI/Kettu/commit/592f22276

@@ -69,7 +69,15 @@ function NextRun({ at, now }: { at: number; now: number }) {
  * The routine's history, 50 at a time with Show more. A run with a session opens it; a skipped
  * one, or one whose session was removed, is not a button.
  */
-export function RunHistory({ routine }: { routine: RoutineView }) {
+export function RunHistory({
+  routine,
+  retry,
+  blocked,
+}: {
+  routine: RoutineView
+  retry: () => void
+  blocked: boolean
+}) {
   const { t } = useTranslation('routines')
   const state = useRoutinesStore((s) => s.runs[routine.id])
   const now = useNow()
@@ -141,6 +149,8 @@ export function RunHistory({ routine }: { routine: RoutineView }) {
         <RunRow
           key={entry.run.id}
           entry={entry}
+          retry={retry}
+          blocked={blocked}
           now={now}
           active={entry.run.id === activeId}
           fresh={!initial.has(entry.run.id)}
@@ -167,17 +177,22 @@ export function RunHistory({ routine }: { routine: RoutineView }) {
 
 function RunRow({
   entry,
+  retry,
+  blocked,
   now,
   active,
   fresh,
 }: {
   entry: RunEntry
+  retry: () => void
+  blocked: boolean
   now: number
   /** The run at work or waiting, which the card shows lit. */
   active: boolean
   fresh: boolean
 }) {
   const { t } = useTranslation('routines')
+  const [expanded, setExpanded] = useState(false)
   const { run, skipped } = entry
   const live = useSessionsStore((s) => (run.sessionId ? s.byId[run.sessionId] : undefined))
   const session = run.session ?? live ?? null
@@ -208,6 +223,47 @@ function RunRow({
     'data-active': active || undefined,
     'data-fresh': fresh || undefined,
   }
+  if (run.status === 'failed' || run.status === 'timed_out' || run.status === 'interrupted')
+    return (
+      <div>
+        <button
+          type="button"
+          className="k-run"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+          {...marks}
+        >
+          {body}
+        </button>
+        {expanded && (
+          <div className="mx-3 mb-3 grid min-w-0 gap-2 rounded-lg bg-subtle p-3 text-small">
+            <div className="max-h-44 overflow-auto whitespace-pre-wrap break-words select-text">
+              {[run.error?.message || runSummary(run), run.error?.detail]
+                .filter(Boolean)
+                .join('\n')}
+            </div>
+            <span className="text-secondary">{t('run.retryHelp')}</span>
+            <div className="flex flex-wrap gap-2">
+              <Button size="md" variant="secondary" disabled={blocked} onClick={retry}>
+                {t('run.retryOne')}
+              </Button>
+              {session && (
+                <Button
+                  size="md"
+                  variant="secondary"
+                  onClick={() => {
+                    useSessionsStore.getState().upsert(session)
+                    openSession(session.id, session.projectPath)
+                  }}
+                >
+                  {t('run.openOriginal')}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    )
   if (!session)
     return (
       <div className="k-run" {...marks}>

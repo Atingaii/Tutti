@@ -1065,7 +1065,9 @@
     "webhookDeleteButton": "删除…",
     "webhookProjectOptional": "项目（可选）",
     "webhookProjectNewHint": "不选就在 {{name}} 的工作区里做。",
-    "webhookNewNote": "调用经 Tutti 的服务器转到 {{home}}，所以要登录 Tutti 账号。"
+    "webhookNewNote": "调用经 Tutti 的服务器转到 {{home}}，所以要登录 Tutti 账号。",
+    "runRoutine": "立即运行",
+    "toggleRoutine": "启用「{{name}}」"
   },
   "picker": {
     "label": "智能体和模型：{{agent}}，{{model}}",

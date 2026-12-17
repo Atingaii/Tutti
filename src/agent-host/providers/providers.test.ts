@@ -421,6 +421,8 @@ describe('ProviderLibrary security, persistence, local gateways, and sync', () =
       { kind: 'granted', amount: 3.5, currency: 'CNY' },
     ])
 
+    expect((await library.setKey(ds.id, 'key-for-another-account')).balance).toBeNull()
+
     const orBalance = await readProviderBalance(
       {
         isLocal: false,
@@ -1136,6 +1138,40 @@ describe('bundled 44-provider catalog, single-address detection, and protocol er
     })
     expect(updated.status.protocols?.anthropic?.status).toBe('ok')
     expect(updated.status.protocols?.chat).toBeUndefined()
+  })
+
+  it('isolates replaced credentials and retains models during partial discovery', async () => {
+    let release!: (r: Response) => void
+    const waiting = new Promise<Response>((resolve) => {
+      release = resolve
+    })
+    let count = 0
+    const library = new ProviderLibrary({
+      userDataPath: await makeTempDir(),
+      saveSecretKey: async () => {},
+      fetch: async (url) => {
+        if (String(url).includes('unavailable')) return new Response('', { status: 503 })
+        if (++count === 1) return waiting
+        return Response.json({ data: [{ id: 'fresh' }] })
+      },
+    })
+    await library.load()
+    const p = await library.create({
+      name: 'Split',
+      endpoints: { chat: 'https://one.example/v1', anthropic: 'https://unavailable.example' },
+      apiKey: 'first',
+      models: [
+        { id: 'saved', enabled: true, source: 'synced', contextWindow: 128000, price: null },
+      ],
+    })
+    const pending = library.refreshModels({ providerIds: [p.id], force: true })
+    await library.setKey(p.id, 'replacement')
+    release(Response.json({ data: [{ id: 'stale' }] }))
+    await pending
+    expect(library.get(p.id)?.models.map((m) => m.id)).toEqual(['saved'])
+    await library.refreshModels({ providerIds: [p.id], force: true })
+    expect(library.get(p.id)?.models.map((m) => m.id)).toEqual(['saved', 'fresh'])
+    expect((await library.syncModels(p.id)).missing).toEqual([])
   })
 
   it('refreshes local proxy models live on /v1/models changes, preserves userModified toggles, and throttles within cooldown', async () => {

@@ -516,7 +516,17 @@ function DraftComposer({
   const folderMissing =
     !inScratch && !!project && !!projectPath && isFolderMissing(project, projectPath)
   const sending = useRef(false)
-  const [submitting, setSubmitting] = useState(false)
+  const [localSubmit, setSubmitting] = useState(false)
+  const planningKey = JSON.stringify([hostId, draftKey])
+  const backgroundStart = useWorkflowChoice((s) => s.starting[planningKey])
+  const submitting = localSubmit || !!backgroundStart
+  const visibleDraft = useRef<string | null>(null)
+  useEffect(() => {
+    visibleDraft.current = planningKey
+    return () => {
+      visibleDraft.current = null
+    }
+  }, [planningKey])
   const box = usePromptBox({
     draft: draftKey,
     sessionId: null,
@@ -742,7 +752,6 @@ function DraftComposer({
           !libraryPendingApproval &&
           holdsMessage &&
           !held &&
-          attachments.length === 0 &&
           !firstOff &&
           !taskBranchHeld &&
           !taskNoWorktreeRepos
@@ -1013,10 +1022,18 @@ function DraftComposer({
           projectPath: taskPath,
           ...(execution ? { execution } : {}),
           workflowId: entry.id,
-          text: formatAttachedArtifactsPrompt(
-            formatBrowserAnnotationsPrompt(taken.prompt, taken.browserAnnotations),
-            taken.artifacts,
-          ),
+          ...(attachments.length
+            ? {
+                attachmentIds: attachments.flatMap((item) =>
+                  item.attachment ? [item.attachment.id] : [],
+                ),
+              }
+            : {}),
+          text:
+            formatAttachedArtifactsPrompt(
+              formatBrowserAnnotationsPrompt(taken.prompt, taken.browserAnnotations),
+              taken.artifacts,
+            ) || attachments.map((a) => a.name).join(', '),
           agentId,
           autoAgent: usesAutoMode,
           options,
@@ -1030,8 +1047,10 @@ function DraftComposer({
         },
         hostId,
       )
-      taskStarted()
-      openTask(view.id)
+      if (visibleDraft.current === planningKey) {
+        taskStarted()
+        openTask(view.id)
+      }
     } catch (error) {
       box.restore(taken)(error)
     }
@@ -1041,6 +1060,10 @@ function DraftComposer({
   const send = async () => {
     const activeAgentId = agentId
     if (!canSend || !activeAgentId || sending.current) return
+    if (workflowMode) {
+      if (useWorkflowChoice.getState().starting[planningKey]) return
+      useWorkflowChoice.setState((s) => ({ starting: { ...s.starting, [planningKey]: true } }))
+    }
     sending.current = true
     setSubmitting(true)
     try {
@@ -1206,7 +1229,7 @@ function DraftComposer({
             )
           : null
       displacedRef.current = null
-      void startNewSession(
+      const request = startNewSession(
         activeAgentId,
         projectPath,
         content,
@@ -1219,7 +1242,15 @@ function DraftComposer({
         { draft: draftKey, text: baseText },
         providerArg,
       )
+      if (aiGenerateMode) await request
     } finally {
+      if (workflowMode) {
+        useWorkflowChoice.setState((s) => {
+          const starting = { ...s.starting }
+          delete starting[planningKey]
+          return { starting }
+        })
+      }
       sending.current = false
       setSubmitting(false)
     }
@@ -1235,17 +1266,15 @@ function DraftComposer({
           ? t('newSession.workflow.needsApprovalHint')
           : firstOff
             ? t('newSession.workflow.stepAgents')
-            : startingTask && attachments.length > 0
-              ? t('newSession.workflow.textOnly')
-              : (!workflowMode && noWorktreeRepos) || taskNoWorktreeRepos
-                ? t('worktree.selectAtLeastOneRepo')
-                : (!workflowMode && branchHeld === 'invalid') || taskBranchHeld === 'invalid'
-                  ? t('worktree.branchInvalid')
-                  : (!workflowMode && branchHeld === 'failed') || taskBranchHeld === 'failed'
-                    ? t('worktree.templateFailed', { message: templateError })
-                    : (!workflowMode && branchHeld === 'reading') || taskBranchHeld === 'reading'
-                      ? t('worktree.templateReading')
-                      : (held?.message ?? null)
+            : (!workflowMode && noWorktreeRepos) || taskNoWorktreeRepos
+              ? t('worktree.selectAtLeastOneRepo')
+              : (!workflowMode && branchHeld === 'invalid') || taskBranchHeld === 'invalid'
+                ? t('worktree.branchInvalid')
+                : (!workflowMode && branchHeld === 'failed') || taskBranchHeld === 'failed'
+                  ? t('worktree.templateFailed', { message: templateError })
+                  : (!workflowMode && branchHeld === 'reading') || taskBranchHeld === 'reading'
+                    ? t('worktree.templateReading')
+                    : (held?.message ?? null)
   const blockedEnter = useBlockedEnter({
     // A missing folder is said under the box already.
     reason: folderMissing ? null : blocked,

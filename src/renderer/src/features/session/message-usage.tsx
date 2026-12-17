@@ -1,3 +1,4 @@
+import { isWeb } from '@renderer/lib/platform'
 import { useState } from 'react'
 import type { MouseEvent } from 'react'
 import { ChartLineData01Icon, Copy01Icon } from '@hugeicons/core-free-icons'
@@ -23,6 +24,7 @@ export function useMessageUsageMenu(sessionId: string, entryId: string, since?: 
   const [anchor, setAnchor] = useState<DOMRect | null>(null)
   const open = (event: MouseEvent) => {
     if (
+      isWeb ||
       !since ||
       event.defaultPrevented ||
       entryId.startsWith('sending-') ||

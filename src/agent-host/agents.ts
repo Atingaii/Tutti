@@ -626,6 +626,7 @@ export interface AgentManagerDeps extends DriverOverrides {
   /** Keeps the manifest as last read, for a start without the network. */
   rememberManifest?(file: HarnessManifestFile): void
   /** The environment the agent's own process starts with, from the one it would have. */
+  officialDisabled?(agentId: AgentId): boolean
   launchEnv?(agentId: AgentId, env: Env): Env
   envKeyIsSet?(agentId: AgentId, variable: string): boolean
 }
@@ -832,6 +833,7 @@ class Slot {
    * account home were busy, so it should flush automatically once all of them become idle.
    */
   limitsDeferred = false
+  agyEmptyReads = 0
   signInEndRun: Promise<void> | null = null
   signInEndReadAt = 0
   /** Upgrades an in-flight `claude auth status` probe to report signed-out state when refreshAccount joins it. */
@@ -6183,6 +6185,10 @@ export class AgentManager {
       isExpired || skipCooldown
         ? Math.min(this.timings.limitsMs, EXPIRED_LIMITS_DEBOUNCE_MS)
         : this.timings.limitsMs
+    if (!force && slot.def.id === 'antigravity' && !probePlan && this.antigravityUsageBusy(slot)) {
+      this.deferAntigravityLimits(slot)
+      return
+    }
     const inCooldown =
       !force &&
       (slot.limitsUnsupported ||
@@ -6221,7 +6227,7 @@ export class AgentManager {
       .then(() => this.limitedRead(slot, this.readLimits(slot, force, probesPlan)))
       .then(
         () => {
-          if (!slot.limitsDeferred && !slot.limitsUnsupported) {
+          if (!slot.limitsDeferred && !slot.limitsUnsupported && !slot.agyEmptyReads) {
             this.resetLimitsBackoff(slot)
             this.limitsReadEnded(slot, null)
           }
@@ -6241,6 +6247,7 @@ export class AgentManager {
   }
 
   private resetLimitsBackoff(slot: Slot): void {
+    slot.agyEmptyReads = 0
     slot.limitsFailures = 0
     slot.limitsNextReadAt = 0
     slot.limitsFailedAt = 0
@@ -6276,6 +6283,7 @@ export class AgentManager {
   /** 判断当前是否处于失败退避期；若窗口已过期，距上次失败满退避基准间隔后即可重试。 */
   private isLimitsInBackoff(slot: Slot, now: number, expired: boolean): boolean {
     if (now >= slot.limitsNextReadAt) return false
+    if (slot.agyEmptyReads) return true
     if (!expired) return true
     const retryGap = Math.min(this.timings.limitsBackgroundMs, LIMITS_BACKOFF_BASE_CAP_MS)
     return now - slot.limitsFailedAt < retryGap
@@ -6328,6 +6336,7 @@ export class AgentManager {
 
   /** Whether the agent tells its plan limits: from its connection, or from its report. */
   hasLimits(agentId: AgentId): boolean {
+    if (this.deps.officialDisabled?.(agentId)) return false
     const slot = this.slots.get(agentId)
     return (
       !!slot &&
@@ -7081,6 +7090,14 @@ export class AgentManager {
       await this.releaseAfterAntigravitySwitch(slot)
     }
     // 拿到最新配额后先立即推送给前端，避免被后续的套餐探测或空闲进程重启阻塞展示。
+    if (!usage.limits.length) {
+      slot.agyEmptyReads = Math.min(6, slot.agyEmptyReads + 1)
+      slot.limitsReadAt = now
+      slot.limitsNextReadAt = now + Math.min(900_000, 15_000 * 2 ** (slot.agyEmptyReads - 1))
+      slot.limitsFailedAt = now
+      return
+    }
+    slot.agyEmptyReads = 0
     this.applyVendorUsage(slot, usage, now)
     const shouldProbePlan =
       afterSync.accountSwitched ||
@@ -11617,13 +11634,17 @@ export class AgentManager {
             },
           }
         : {}),
-      limits: [...slot.limits.values()],
-      ...(slot.limitsError ? { limitsError: slot.limitsError } : {}),
-      ...(slot.limitsError && slot.limitsErrorAction
+      limits: this.deps.officialDisabled?.(agentId) ? [] : [...slot.limits.values()],
+      ...(!this.deps.officialDisabled?.(agentId) && slot.limitsError
+        ? { limitsError: slot.limitsError }
+        : {}),
+      ...(!this.deps.officialDisabled?.(agentId) && slot.limitsError && slot.limitsErrorAction
         ? { limitsErrorAction: slot.limitsErrorAction }
         : {}),
-      ...(slot.resets ? { resets: slot.resets } : {}),
-      ...(slot.resetsError ? { resetsError: slot.resetsError } : {}),
+      ...(!this.deps.officialDisabled?.(agentId) && slot.resets ? { resets: slot.resets } : {}),
+      ...(!this.deps.officialDisabled?.(agentId) && slot.resetsError
+        ? { resetsError: slot.resetsError }
+        : {}),
       detail: slot.detail ?? h.adapterNote,
       reason:
         unavailable(slot.state) && detection?.state !== 'available' ? detection?.reason : null,
@@ -11770,13 +11791,15 @@ export class AgentManager {
     if (agentId !== undefined) {
       const slot = this.slots.get(agentId)
       if (!slot) return []
-      if (!this.has(slot.id) && slot.limits.size === 0) return []
+      if (this.deps.officialDisabled?.(slot.id) || (!this.has(slot.id) && slot.limits.size === 0))
+        return []
       return [build(slot)]
     }
 
     const snapshots: CachedAgentUsageSnapshot[] = []
     for (const slot of this.slots.values()) {
       const registered = this.has(slot.id)
+      if (this.deps.officialDisabled?.(slot.id)) continue
       const hasCached = slot.limits.size > 0
       const hasSignedInAccount =
         slot.signIn === 'signed-in' || (slot.account !== null && slot.account.kind !== 'none')

@@ -34,6 +34,7 @@ export type PartTopic = 'files' | 'canvas' | 'runtime'
 
 /** What decides which texts an agent gets: the features that are on. */
 export interface GuideFlags {
+  disabledTools?: readonly string[]
   /** The host carries the computer use driver. */
   computer: boolean
   /** The host is signed in to a Tutti account with Tutti's services on. */

@@ -2,14 +2,17 @@ import { createRoot } from 'react-dom/client'
 import { readWorkspace, type WorkspaceSnapshot } from './api'
 import { WORKSPACE_CHANNEL } from './access'
 import { Admin } from './admin'
+import { Portal } from './market'
 import { copy } from './management'
+import '@renderer/features/marketplace/redesign.css'
+import './console.css'
 
-export function showAdmin(root: HTMLElement, snapshot: WorkspaceSnapshot) {
+function mount(root: HTMLElement, snapshot: WorkspaceSnapshot, admin: boolean) {
   if (!snapshot.admin) {
     location.replace('/?manage')
     return
   }
-  document.title = copy.admin + ' · Tutti'
+  document.title = (admin ? copy.admin : copy.marketTitle) + ' · Tutti'
   const channel =
     typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(WORKSPACE_CHANNEL)
   let checking = false
@@ -37,5 +40,12 @@ export function showAdmin(root: HTMLElement, snapshot: WorkspaceSnapshot) {
     },
     { once: true },
   )
-  createRoot(root).render(<Admin snapshot={snapshot} />)
+  createRoot(root).render(admin ? <Admin snapshot={snapshot} /> : <Portal snapshot={snapshot} />)
+}
+
+export function showAdmin(root: HTMLElement, snapshot: WorkspaceSnapshot) {
+  mount(root, snapshot, true)
+}
+export function showMarket(root: HTMLElement, snapshot: WorkspaceSnapshot) {
+  mount(root, snapshot, false)
 }

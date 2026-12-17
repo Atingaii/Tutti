@@ -75,7 +75,7 @@ import { QuietNote, SkeletonSection } from './rows'
 import { addWorkflowFromFile, retryWorkflows, useWorkflows } from './workflow-actions'
 import { AddWorkflowDialog } from './workflows'
 
-import { workspaceMarket } from '@renderer/lib/product'
+import { workspaceMarket, workspaceMarketAdmin } from '@renderer/lib/product'
 const WorkspaceDirectory = lazy(() => import('@renderer/web/workspace/market'))
 const loadInstalledView = () => import('./installed')
 const loadPublishedView = () => import('./published')
@@ -164,26 +164,9 @@ function useDiscoverSources(): DiscoverSources {
 
   return useMemo(
     () => ({
-      catalog:
-        workspaceMarket && catalog
-          ? {
-              ...catalog,
-              sections: catalog.sections.map((section) => ({
-                ...section,
-                items: section.items.filter((item) => item.official),
-              })),
-            }
-          : catalog,
+      catalog,
       catalogPending,
-      skills:
-        workspaceMarket && skills
-          ? {
-              ...skills,
-              catalog: skills.catalog.filter(
-                (skill) => skill.official || skill.trust === 'official',
-              ),
-            }
-          : skills,
+      skills,
       skillsPending,
       workflows,
       workflowsPending,
@@ -291,7 +274,11 @@ export function Directory({
   )
 
   const space: MarketSpace =
-    tab === 'installed' ? 'installed' : tab === 'published' ? 'you' : 'discover'
+    tab === 'installed'
+      ? 'installed'
+      : tab === 'published' && (!workspaceMarket || workspaceMarketAdmin)
+        ? 'you'
+        : 'discover'
   const discoverKind: DiscoverKind =
     tab === 'plugins' || tab === 'skills' || tab === 'mcp' || tab === 'workflow' || tab === 'themes'
       ? tab
@@ -345,9 +332,7 @@ export function Directory({
     setExpanded(id ? { scopeKey: expandScopeKey, id } : null)
 
   const registry =
-    !workspaceMarket && space === 'discover' && filter.length >= SEARCH_MIN
-      ? filter.slice(0, SEARCH_MAX)
-      : null
+    space === 'discover' && filter.length >= SEARCH_MIN ? filter.slice(0, SEARCH_MAX) : null
 
   useEffect(() => {
     const store = useMarketplaceStore.getState()
@@ -504,7 +489,7 @@ export function Directory({
         />
 
         <div ref={stageRef} className="mx-space-panel">
-          {workspaceMarket && space === 'you' ? (
+          {workspaceMarketAdmin && space === 'you' ? (
             <Suspense fallback={<SkeletonSection />}>
               <WorkspaceDirectory mine query={filter} />
             </Suspense>
@@ -708,7 +693,7 @@ function DiscoverBody({
         })}
       </div>
 
-      {workspaceMarket && !expandedSection && (
+      {workspaceMarketAdmin && !expandedSection && (
         <Suspense fallback={null}>
           <WorkspaceDirectory mine={false} kind={kind} query={query} install={onInstallRepo} />
         </Suspense>

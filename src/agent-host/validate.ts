@@ -1039,6 +1039,13 @@ function taskStart(value: unknown, platform: Platform): HostParams<'tasks.start'
   const o = fields(value)
   const pace = o.pace === undefined ? 'balanced' : o.pace
   if (!isPace(pace)) throw invalidParams('pace must be quick, balanced or thorough')
+  const ids: string[] = []
+  if (o.attachmentIds !== undefined) {
+    if (!Array.isArray(o.attachmentIds) || o.attachmentIds.length > ATTACHMENT_LIMIT)
+      throw invalidParams('Invalid workflow attachments.')
+    for (const id of o.attachmentIds) ids.push(string({ id }, 'id', ID_CHARS))
+    if (new Set(ids).size !== ids.length) throw invalidParams('Duplicate workflow attachments.')
+  }
   const title = optionalString(o, 'title', TASK_TITLE_CHARS)
   const paceReason = optionalNote(o, 'paceReason', PICK_REASON_CHARS)
   const from = o.from === undefined ? undefined : { sessionId: sessionId(fields(o.from)) }
@@ -1056,6 +1063,7 @@ function taskStart(value: unknown, platform: Platform): HostParams<'tasks.start'
   return {
     projectPath: absolutePath(o, 'projectPath', platform),
     workflowId: workflowId(o),
+    ...(ids.length ? { attachmentIds: ids } : {}),
     text: string(o, 'text', TASK_TEXT_CHARS),
     ...(title === undefined ? {} : { title }),
     pace,
@@ -5363,6 +5371,24 @@ export function createValidators(platform: Platform): Validators {
     'plugins.templates': none,
     'commands.list': none,
     'roles.list': none,
+    'workflows.dependencies': (params) => {
+      const o = fields(params)
+      return o.agentId === undefined ? {} : { agentId: agentId(o) }
+    },
+    'roles.updateTools': (params) => {
+      const o = fields(params)
+      const read = (key: string) => {
+        const values = o[key]
+        if (!Array.isArray(values) || values.length > 64)
+          throw invalidParams('Expected a list of tools')
+        return [...new Set(values.map((id) => string({ id }, 'id', 200)))]
+      }
+      const name = string(o, 'name', 200)
+      const version = string(o, 'version', 64)
+      if (!HASH.test(version) || name.includes('/') || name.includes('\\'))
+        throw invalidParams('Invalid role revision')
+      return { name, version, mcp: read('mcp'), skills: read('skills') }
+    },
     'workflows.list': none,
     'workflows.read': (params) => ({ workflowId: workflowId(fields(params)) }),
     'workflows.add': workflowAddSource,

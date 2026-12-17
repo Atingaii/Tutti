@@ -1216,6 +1216,15 @@ export class ArtifactService {
   /** The features that are on, which decide what agents are told and which skills they get. */
   get guideFlags(): GuideFlags {
     const disabledGroups = this.effectiveDisabledGroups()
+    const filter = this.deps.builtinFilter?.()
+    const disabledTools = new Set(
+      (filter?.disabledTools ?? []).filter((name) => this.isToolDisabledForSession(name, null)),
+    )
+    if (disabledGroups.length) {
+      for (const [name, group] of TOOL_GROUPS)
+        if (disabledGroups.includes(group) && this.isToolDisabledForSession(name, null))
+          disabledTools.add(name)
+    }
     const disabledSkills = this.deps.disabledBuiltinSkills?.()
     const browserNavigateOff = this.isToolDisabledForSession('browser_navigate', null)
     return {
@@ -1229,6 +1238,7 @@ export class ArtifactService {
       ssh: (this.deps.ssh?.listed().length ?? 0) > 0,
       devices: this.devicesOn,
       ...(disabledGroups.length > 0 ? { disabledGroups } : {}),
+      ...(disabledTools.size ? { disabledTools: [...disabledTools] } : {}),
       ...(disabledSkills && disabledSkills.length > 0 ? { disabledSkills } : {}),
       ...(browserNavigateOff ? { browserNavigateOff: true } : {}),
     }

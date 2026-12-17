@@ -3,7 +3,10 @@
 //   分组式出口路由（下一步并行多选 / 退回前置步骤 + 禁止误点空目标）、以及可折叠高级区（模型提示、审阅、工具/角色、跨主机）。
 // - 「流程设置」：完整承接原顶栏下方的简介、适用场景 when、全局退回上限、来源与无损多语言保留状态。
 
-import { useState } from 'react'
+import { useEffect, useState, useId } from 'react'
+import { hostAt } from '@renderer/lib/host'
+import type { HostResult } from '@shared/agent-host'
+import type { StepPick } from '@shared/workflow'
 import {
   Add01Icon,
   ArrowDown01Icon,
@@ -53,6 +56,8 @@ interface HostChoice {
 }
 
 export interface StepInspectorProps {
+  hostId: string | null
+  pinned?: StepPick
   modelDefaults?: React.ReactNode
   executionOptions?: React.ReactNode
   tab: InspectorTab
@@ -96,6 +101,8 @@ function stepIdErrorKey(
 }
 
 export function StepInspector({
+  hostId,
+  pinned,
   modelDefaults,
   executionOptions,
   tab,
@@ -128,6 +135,52 @@ export function StepInspector({
   const [mcpInput, setMcpInput] = useState('')
   const [skillInput, setSkillInput] = useState('')
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  const listId = useId()
+  const hostRef = pinned?.host || step?.host
+  const target = hostRef
+    ? otherHosts.find((h) => h.name === hostRef || h.id === hostRef)?.id
+    : hostId
+  const agentId = pinned?.agentId
+  const depsKey = JSON.stringify([target, agentId])
+  const [choices, setChoices] = useState<{
+    key: string
+    value: HostResult<'workflows.dependencies'> | null
+  } | null>(null)
+  const available = choices?.key === depsKey ? choices.value : undefined
+  useEffect(() => {
+    if (!advancedOpen || target === undefined) return
+    let active = true
+    void hostAt(target, 'workflows.dependencies', agentId ? { agentId } : {}).then(
+      (value) => {
+        if (active) setChoices({ key: depsKey, value })
+      },
+      () => {
+        if (active) setChoices({ key: depsKey, value: null })
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [target, agentId, depsKey, advancedOpen])
+  const toolOptions = (kind: 'skills' | 'mcp') => {
+    const primary = kind === 'mcp' ? available?.primaryMcp : available?.primarySkills
+    return (
+      <datalist id={listId + kind}>
+        {available?.[kind].map((name) => (
+          <option key={name} value={name}>
+            {t('editor.installedTool')}
+          </option>
+        ))}
+        {primary
+          ?.filter((name) => !available?.[kind].includes(name))
+          .map((name) => (
+            <option key={name} value={name}>
+              {t('editor.inherited')}
+            </option>
+          ))}
+      </datalist>
+    )
+  }
 
   // 用关联 stepId 的草稿对象替代 useEffect 同步，避免 React 19 effect-setState 警告并防止输入中途断链/吞空格。
   const [idDraftState, setIdDraftState] = useState<{ stepId: string; value: string } | null>(null)
@@ -720,11 +773,30 @@ export function StepInspector({
                           <Glyph icon={PlugSocketIcon} size={13} className="text-secondary" />
                           <span>{t('editor.toolsRoleTitle')}</span>
                         </div>
+                        {target === undefined || available === null ? (
+                          <span className="text-small text-secondary">
+                            {t('editor.failedDeps')}
+                          </span>
+                        ) : !available ? (
+                          <span role="status" className="text-small text-secondary">
+                            {t('editor.loadingDeps')}
+                          </span>
+                        ) : null}
+                        <datalist id={listId + 'role'}>
+                          {available?.roles.map((r) => (
+                            <option key={r.name} value={r.name}>
+                              {r.title}
+                            </option>
+                          ))}
+                        </datalist>
+                        {toolOptions('skills')}
+                        {toolOptions('mcp')}
 
                         <label className="flex flex-col gap-1">
                           <span className="text-small text-tertiary">{t('editor.roleLabel')}</span>
                           <input
                             type="text"
+                            list={listId + 'role'}
                             value={roleInputValue}
                             placeholder={t('editor.rolePlaceholder')}
                             onChange={(e) =>
@@ -768,6 +840,7 @@ export function StepInspector({
                           <div className="flex gap-1.5">
                             <input
                               type="text"
+                              list={listId + 'mcp'}
                               value={mcpInput}
                               placeholder={t('editor.mcpPlaceholder')}
                               onChange={(e) => setMcpInput(e.target.value)}
@@ -817,6 +890,7 @@ export function StepInspector({
                           <div className="flex gap-1.5">
                             <input
                               type="text"
+                              list={listId + 'skills'}
                               value={skillInput}
                               placeholder={t('editor.skillsPlaceholder')}
                               onChange={(e) => setSkillInput(e.target.value)}

@@ -126,12 +126,14 @@ export const PLUGIN_WORKING_LIMIT = 3
 /**
  * Plugin-started sessions keep an independent concurrency cap; Settings limits apply to agents.
  */
-function refuseOverLimit(pluginId: string, deps: PluginSessionsDeps): void {
+function refuseOverLimit(pluginId: string, deps: PluginSessionsDeps, pending: number): void {
   const starter = pluginStarter(pluginId)
-  const limit = startLimit(starter, deps.startedBy(starter), { working: PLUGIN_WORKING_LIMIT })
+  const limit = startLimit(starter, deps.startedBy(starter), {
+    working: PLUGIN_WORKING_LIMIT - pending,
+  })
   if (limit?.kind === 'working') {
     throw new Error(
-      `This plugin has ${limit.limit} sessions working, the most at once. ` +
+      `This plugin has ${PLUGIN_WORKING_LIMIT} sessions working, the most at once. ` +
         'It can start another when one of them ends.',
     )
   }
@@ -167,6 +169,7 @@ function startMode(o: Args, agentId: AgentId): string | undefined {
 }
 
 export function sessionCalls(deps: PluginSessionsDeps): Record<string, PluginApiCall> {
+  const starting = new Map<string, number>()
   const resolvePlatform = (): Platform =>
     (typeof deps.platform === 'function' ? deps.platform() : deps.platform) ??
     (process.platform as Platform)
@@ -228,19 +231,27 @@ export function sessionCalls(deps: PluginSessionsDeps): Record<string, PluginApi
         if (o.project !== undefined && typeof o.project !== 'string') {
           throw new Error('project must be a folder path')
         }
-        refuseOverLimit(pluginId, deps)
+        const pending = starting.get(pluginId) ?? 0
+        refuseOverLimit(pluginId, deps, pending)
         const agentId = startAgent(o, deps)
         const mode = startMode(o, agentId)
         // Only a project the user has: a session reads and edits the folder it starts in.
         const projectPath = o.project === undefined ? null : deps.project(o.project as string)
-        const id = await deps.start(pluginId, {
-          prompt,
-          projectPath,
-          agentId,
-          ...(mode === undefined ? {} : { mode }),
-          ...(title === undefined ? {} : { title }),
-        })
-        return sessionInfo(deps.summary(id))
+        starting.set(pluginId, pending + 1)
+        try {
+          const id = await deps.start(pluginId, {
+            prompt,
+            projectPath,
+            agentId,
+            ...(mode === undefined ? {} : { mode }),
+            ...(title === undefined ? {} : { title }),
+          })
+          return sessionInfo(deps.summary(id))
+        } finally {
+          const left = (starting.get(pluginId) ?? 1) - 1
+          if (left) starting.set(pluginId, left)
+          else starting.delete(pluginId)
+        }
       },
     },
     'sessions.send': {

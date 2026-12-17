@@ -311,12 +311,21 @@ function RoutineBody({ routine }: { routine: RoutineView }) {
   const activeRun = routine.activeRun
   const stopping = !!activeRun && stoppingRunId === activeRun.id
 
+  const launching = useRef(false)
+  const [launchPending, setLaunchPending] = useState(false)
   const runNow = () => {
+    if (activeRun || away || launching.current) return
+    launching.current = true
+    setLaunchPending(true)
     setError(null)
     useRoutinesStore
       .getState()
       .runNow(routine.id)
       .catch((failure: unknown) => setError(errorMessage(failure)))
+      .finally(() => {
+        launching.current = false
+        setLaunchPending(false)
+      })
   }
 
   const openRun = () => {
@@ -474,6 +483,7 @@ function RoutineBody({ routine }: { routine: RoutineView }) {
                 size="md"
                 variant="secondary"
                 icon={<Icon icon={PlayIcon} size={14} />}
+                disabled={away || launchPending}
                 onClick={runNow}
               >
                 {t('routine.runNow')}
@@ -596,7 +606,17 @@ function RoutineBody({ routine }: { routine: RoutineView }) {
             {...(hostTimeZone ? { timeZone: hostTimeZone } : {})}
             onSchedule={(schedule) => save({ trigger: { kind: 'schedule', schedule } })}
           />
-          <RunHistory routine={routine} />
+          <RunHistory
+            routine={routine}
+            retry={runNow}
+            blocked={
+              !!activeRun ||
+              launchPending ||
+              away ||
+              prompt !== routine.prompt ||
+              name !== routine.name
+            }
+          />
         </div>
       </AwayContent>
 

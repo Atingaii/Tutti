@@ -1039,6 +1039,8 @@ function Editor({
 
   const rightSheet = (
     <StepInspector
+      hostId={hostId}
+      pinned={selectedStep ? pins[selectedStep.id] : undefined}
       executionOptions={
         settings?.execution ? (
           <ExecutionOptions

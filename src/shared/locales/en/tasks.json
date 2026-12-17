@@ -519,6 +519,16 @@
     "minStepsToast": "A workflow needs at least 1 step",
     "savedToast": "Saved and approved \"{{name}}\"",
     "readOnlyPlugin": "This workflow comes from a plugin; saving creates your own editable copy.",
-    "aiRewritePrompt": "Update this Tutti Workflow YAML according to the request below, then call create_workflow(keep: true) so I can review and save it:\n\nRequest: {{instruction}}\n\nCurrent YAML:\n```yaml\n{{yaml}}\n```"
+    "aiRewritePrompt": "Update this Tutti Workflow YAML according to the request below, then call create_workflow(keep: true) so I can review and save it:\n\nRequest: {{instruction}}\n\nCurrent YAML:\n```yaml\n{{yaml}}\n```",
+    "inherited": "Inherited from agent home",
+    "installedTool": "Installed",
+    "toolMissing": "Unavailable on this computer",
+    "roleDependencies": "Role tools",
+    "loadingDeps": "Loading available tools…",
+    "failedDeps": "Tool list unavailable. You can still enter names manually.",
+    "findTool": "Search tools",
+    "saveTools": "Save",
+    "cancelTools": "Cancel",
+    "updateForAttachments": "Connect to a computer with Tutti 0.1.120 or later to start a workflow with attachments."
   }
 }

@@ -843,14 +843,14 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     }
   })()
   const daemonMarketCall = (call: MarketCall) => {
-    const signed = account
+    const signed = marketplaceSignIn
     if (!accountBase) {
       return Promise.resolve({
         error: { code: 'signed_out' as const, status: null, message: t('daemon.noAccount') },
       })
     }
     return runMarketCall(call, {
-      base: accountBase,
+      base: workspace ? ACCOUNT_URL : accountBase,
       fetch: proxiedFetch(
         () => settings.get().proxy,
         options.env,

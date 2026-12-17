@@ -1,13 +1,15 @@
 // Tutti's own roles: the files of the plugins that are on and of the user's folder, read for the
 // list and for the instructions a session starts with, whichever agent runs it.
 
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { parseDocument } from 'yaml'
+import { readdir, readFile, stat, lstat, writeFile, rename, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import type { TuttiRole, RoleSuggests } from '@shared/agent-host'
 import type { MarketRoleItem } from '@shared/marketplace'
 import { PLUGIN_ITEM_NAME, type PluginResource } from '@shared/plugins'
 import { commandQualifier, type CommandOrigin } from '@shared/thread'
-import type { CommandNeeds } from '../commands/format'
+import { FRONT_MATTER, type CommandNeeds } from '../commands/format'
 import { unmetNeeds, type KeptTool } from '../commands/service'
 import { invalidParams, notFound } from '../errors'
 import { listOf, t } from '../i18n'
@@ -36,7 +38,10 @@ export interface FoundRole {
   needs: CommandNeeds
 }
 
+const revision = (source: string) => createHash('sha256').update(source).digest('hex')
+
 interface Entry {
+  version?: string
   name: string
   origin: CommandOrigin
   definition: RoleDefinition
@@ -83,7 +88,14 @@ export class RolesService {
       const filePath = path.join(this.userDir, file)
       const text = await this.readFile(filePath)
       const definition = text === null ? null : this.read(text, file)
-      if (definition) out.push({ name, origin: { kind: 'user' }, definition, file: filePath })
+      if (definition && text !== null)
+        out.push({
+          name,
+          origin: { kind: 'user' },
+          definition,
+          file: filePath,
+          version: revision(text),
+        })
     }
     return out
   }
@@ -168,6 +180,8 @@ export class RolesService {
         origin: entry.origin.kind === 'plugin' ? 'plugin' : 'user',
         ...(entry.origin.kind === 'plugin' ? { pluginId: entry.origin.id } : {}),
         file: entry.file,
+        needs: entry.definition.needs,
+        ...(entry.version ? { version: entry.version } : {}),
       }
     })
   }
@@ -183,6 +197,69 @@ export class RolesService {
         item.name === name && (qualifier === null || commandQualifier(item.origin) === qualifier),
     )
     return entry ? { entry, all } : null
+  }
+
+  private readonly editing = new Set<string>()
+
+  async updateTools(ref: string, version: string, needs: CommandNeeds): Promise<void> {
+    const found = await this.lookup(ref)
+    if (!found || found.entry.origin.kind !== 'user')
+      throw invalidParams('Select an editable user role.')
+    const file = found.entry.file
+    if (this.editing.has(file)) throw invalidParams('The role is being updated.')
+    this.editing.add(file)
+    try {
+      const info = await lstat(file)
+      if (
+        !info.isFile() ||
+        info.nlink !== 1 ||
+        info.size > ROLE_FILE_BYTES ||
+        !(await lstat(this.userDir)).isDirectory()
+      )
+        throw invalidParams('Select a regular role file.')
+      const current = await readFile(file, 'utf8')
+      if (revision(current) !== version)
+        throw invalidParams('The role changed. Reload it before saving.')
+      const kept = this.deps.kept()
+      for (const key of ['mcp', 'skills'] as const) {
+        if (
+          needs[key].some(
+            (name) =>
+              !found.entry.definition.needs[key].includes(name) &&
+              !kept[key].some((t) => t.on && t.name === name),
+          )
+        )
+          throw invalidParams('Select an enabled tool.')
+      }
+      const front = FRONT_MATTER.exec(current)
+      const doc = parseDocument(front?.[1] ?? '')
+      if (doc.errors.length) throw invalidParams('Invalid role metadata.')
+      for (const key of ['skills', 'mcp'] as const) {
+        if (needs[key].length) doc.set(key, needs[key])
+        else doc.delete(key)
+      }
+      const ending = current.includes('\r\n') ? '\r\n' : '\n'
+      const meta = doc.contents === null ? '' : doc.toString().replace(/\r?\n/g, ending)
+      const next = '---' + ending + meta + '---' + ending + current.slice(front?.[0].length ?? 0)
+      const parsed = parseRole(next)
+      if (
+        !parsed.ok ||
+        parsed.role.body !== found.entry.definition.body ||
+        Buffer.byteLength(next) > ROLE_FILE_BYTES
+      )
+        throw invalidParams('Could not preserve the role instructions.')
+      const temp = path.join(this.userDir, '.' + randomUUID() + '.tmp')
+      await writeFile(temp, next, { flag: 'wx', mode: info.mode & 0o777 })
+      try {
+        if (revision(await readFile(file, 'utf8')) !== version)
+          throw invalidParams('The role changed. Reload it before saving.')
+        await rename(temp, file)
+      } finally {
+        await unlink(temp).catch(() => {})
+      }
+    } finally {
+      this.editing.delete(file)
+    }
   }
 
   /** What a reference names, without its instructions; null when no role has it. */

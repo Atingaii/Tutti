@@ -1065,7 +1065,9 @@
     "webhookDeleteButton": "Delete…",
     "webhookProjectOptional": "Project (optional)",
     "webhookProjectNewHint": "Without one, it works in {{name}}'s workspace.",
-    "webhookNewNote": "Calls reach {{home}} through Tutti's servers, so it must be signed in to a Tutti account."
+    "webhookNewNote": "Calls reach {{home}} through Tutti's servers, so it must be signed in to a Tutti account.",
+    "runRoutine": "Run now",
+    "toggleRoutine": "Enable {{name}}"
   },
   "picker": {
     "label": "Agent and model: {{agent}}, {{model}}",

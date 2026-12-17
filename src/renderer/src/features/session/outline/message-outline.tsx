@@ -1,3 +1,4 @@
+import { isWeb } from '@renderer/lib/platform'
 import { prefersReducedMotion } from '@renderer/stores/settings'
 import {
   memo,
@@ -1098,7 +1099,7 @@ export const MessageOutline = memo(function MessageOutline({
             <MenuGlyph icon={Copy01Icon} />
             {t('thread.outline.copyPrompt')}
           </DropdownMenuItem>
-          {usageAt !== null && (
+          {!isWeb && usageAt !== null && (
             <DropdownMenuItem
               onClick={(event) => {
                 event.stopPropagation()

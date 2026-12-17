@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next'
 import { reviewVersions } from '@shared/market-publish'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { identityOf } from '@renderer/features/account/model'
-import { workspaceMarket } from '@renderer/lib/product'
+import { workspaceMarket, workspaceMarketAdmin } from '@renderer/lib/product'
 import { useAccountStore } from '@renderer/stores/account'
 import { useHostScope } from '@renderer/stores/host-scope'
 import { useSettingsStore } from '@renderer/stores/settings'
@@ -57,6 +57,7 @@ export function AccountChip({ active, onPrefetch }: { active: boolean; onPrefetc
     return listings.some((listing) => reviewVersions(listing).some((v) => v.status === 'refused'))
   })()
 
+  if (workspaceMarket && !workspaceMarketAdmin) return null
   if (workspaceMarket || !signedIn) {
     return (
       <button

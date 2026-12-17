@@ -263,6 +263,22 @@ describe('sessions.start', () => {
     await expect(none.run('sessions.start', { prompt: 'x' })).rejects.toThrow('default agent')
   })
 
+  it('reserves slots for concurrent starts and releases them on error', async () => {
+    const { run, deps } = api()
+    vi.mocked(deps.start).mockRejectedValue(new Error('launch failed'))
+    const batch = await Promise.allSettled(
+      Array.from({ length: PLUGIN_WORKING_LIMIT + 1 }, () =>
+        run('sessions.start', { prompt: 'x' }),
+      ),
+    )
+    expect(deps.start).toHaveBeenCalledTimes(PLUGIN_WORKING_LIMIT)
+    expect(batch.at(-1)).toMatchObject({
+      status: 'rejected',
+      reason: expect.objectContaining({ message: expect.stringContaining('sessions working') }),
+    })
+    await expect(run('sessions.start', { prompt: 'x' })).rejects.toThrow('launch failed')
+  })
+
   it('stops at the working limit an agent has, counted for the plugin alone without a daily cap', async () => {
     const busy = api({
       startedBy: vi.fn(() =>

@@ -223,7 +223,12 @@ export function ConsolePage<T extends Area>({
               </h1>
               {subtitle && <p className="mt-1 text-small text-secondary">{subtitle}</p>}
             </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-2.5">{tools}</div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+              <a className="console-link" href={market ? '/admin' : '/market'}>
+                {market ? c.admin : c.marketTitle}
+              </a>
+              {tools}
+            </div>
           </header>
           {children}
         </div>

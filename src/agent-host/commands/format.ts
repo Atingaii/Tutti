@@ -49,7 +49,7 @@ const MAX_NEEDS = 20
 const ARGUMENT_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/
 /** The placeholder for everything typed after the command. */
 const WHOLE = 'arguments'
-const FRONT_MATTER = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/
+export const FRONT_MATTER = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)

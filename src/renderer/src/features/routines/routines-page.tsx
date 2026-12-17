@@ -85,7 +85,25 @@ let listScrollTop = 0
 
 export default function RoutinesPage() {
   const { t } = useTranslation('routines')
-  const { routines, read, hostId, away } = useWindowRoutines()
+  const { routines: unfiltered, read, hostId, away } = useWindowRoutines()
+  const [owner, setOwner] = useState('')
+  const bots = useBotsStore((s) => s.byId)
+  const owners = useMemo(
+    () => [...new Set(unfiltered.flatMap((r) => (r.botId ? [r.botId] : [])))],
+    [unfiltered],
+  )
+  const selected =
+    owners.length &&
+    (owners.includes(owner) || (owner === '__none' && unfiltered.some((r) => !r.botId)))
+      ? owner
+      : ''
+  const routines = useMemo(
+    () =>
+      selected
+        ? unfiltered.filter((r) => (selected === '__none' ? !r.botId : r.botId === selected))
+        : unfiltered,
+    [selected, unfiltered],
+  )
   const hostFilter = useViewStore((s) => s.hostFilter)
   const namesHosts = useNamesHosts()
   const hostName = useHostName()
@@ -264,6 +282,24 @@ export default function RoutinesPage() {
           </span>
           {!empty && !away && (
             <span className="k-rpage__head-actions">
+              {owners.length > 0 && (
+                <select
+                  aria-label={t('page.owner')}
+                  value={selected}
+                  onChange={(e) => setOwner(e.target.value)}
+                  className="max-w-40 truncate rounded-lg border border-(--border-subtle) bg-background px-2 py-1 text-small text-primary focus-visible:ring-2 focus-visible:ring-(--focus)"
+                >
+                  <option value="">{t('page.allOwners')}</option>
+                  {unfiltered.some((r) => !r.botId) && (
+                    <option value="__none">{t('page.noBot')}</option>
+                  )}
+                  {owners.map((id) => (
+                    <option key={id} value={id}>
+                      {bots[id]?.name ?? id}
+                    </option>
+                  ))}
+                </select>
+              )}
               {unreadIds.length > 0 && (
                 <Button
                   size="md"

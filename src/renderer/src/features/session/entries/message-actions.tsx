@@ -1,3 +1,4 @@
+import { isWeb } from '@renderer/lib/platform'
 import { showUsageSince } from '../message-usage'
 import { useBookmarkAction } from '../outline/bookmarks'
 import { memo, useRef, useState } from 'react'
@@ -137,7 +138,7 @@ export function UserActions({
         className={editable ? 'ks-user__actions--edit' : undefined}
         leadingActions={[
           bookmark,
-          ...(at && !entryId.startsWith('sending-')
+          ...(!isWeb && at && !entryId.startsWith('sending-')
             ? [
                 {
                   key: 'usage',

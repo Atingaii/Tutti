@@ -64,6 +64,7 @@ function loadModes(chosen: Record<string, string>): Record<string, NewSessionMod
 }
 
 interface WorkflowChoiceStore {
+  starting: Record<string, boolean>
   execution?: import('@shared/workflow').WorkflowExecution
 
   /** 各项目上次选中的本地工作流 ID（保留持久化，跨版本兼容）。 */
@@ -98,6 +99,7 @@ interface WorkflowChoiceStore {
 const initialChosen = loadRecord(KEY)
 
 export const useWorkflowChoice = create<WorkflowChoiceStore>(() => ({
+  starting: {},
   chosen: initialChosen,
   modes: loadModes(initialChosen),
   selections: Object.fromEntries(

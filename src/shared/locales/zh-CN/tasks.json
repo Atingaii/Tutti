@@ -519,6 +519,16 @@
     "minStepsToast": "工作流至少需要保留 1 个步骤",
     "savedToast": "已保存并批准「{{name}}」",
     "readOnlyPlugin": "该工作流由插件提供，保存将另存为你的自定义副本。",
-    "aiRewritePrompt": "请帮我基于下面这份 Tutti Workflow YAML 做如下修改，并用 create_workflow(keep: true) 输出新版供我保存：\n\n修改要求：{{instruction}}\n\n当前 YAML：\n```yaml\n{{yaml}}\n```"
+    "aiRewritePrompt": "请帮我基于下面这份 Tutti Workflow YAML 做如下修改，并用 create_workflow(keep: true) 输出新版供我保存：\n\n修改要求：{{instruction}}\n\n当前 YAML：\n```yaml\n{{yaml}}\n```",
+    "inherited": "原生主目录继承",
+    "installedTool": "已安装",
+    "toolMissing": "此电脑未启用",
+    "roleDependencies": "角色工具",
+    "loadingDeps": "正在读取可用工具…",
+    "failedDeps": "暂时无法读取工具列表，仍可手动输入。",
+    "findTool": "搜索工具",
+    "saveTools": "保存",
+    "cancelTools": "取消",
+    "updateForAttachments": "请连接运行 Tutti 0.1.120 或更高版本的电脑，再使用工作流附件。"
   }
 }

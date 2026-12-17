@@ -291,11 +291,12 @@ export function mergeUpstreamModels(
   options: {
     isLocal: boolean
     isLocalPreset?: boolean
+    partial?: boolean
     presetId: string | null
   },
 ): { changed: boolean; models: ProviderModel[] } {
   if (upstream.length === 0) {
-    if (!options.isLocal || currentModels.length === 0) {
+    if (options.partial || !options.isLocal || currentModels.length === 0) {
       return { changed: false, models: [...currentModels] }
     }
     let changed = false
@@ -333,6 +334,10 @@ export function mergeUpstreamModels(
   for (const model of currentModels) {
     const match = upstreamById.get(model.id)
     if (!match) {
+      if (options.partial) {
+        nextModels.push(model)
+        continue
+      }
       if (model.source === 'synced') {
         continue
       }
@@ -983,8 +988,15 @@ export class ProviderLibrary implements ProviderLibraryService {
       updatedAt: this.now(),
     }
 
+    if (
+      JSON.stringify(updated.endpoints) !== JSON.stringify(current.endpoints) ||
+      updated.authKind !== current.authKind ||
+      JSON.stringify(updated.headers) !== JSON.stringify(current.headers)
+    )
+      updated.balance = null
     this.entries.set(providerId, updated)
     if (patch.endpoints || patch.authKind !== undefined || patch.headers !== undefined) {
+      this.inFlightModelRefresh.delete(providerId)
       this.modelsCheckedAt.delete(providerId)
     }
     await this.persist()
@@ -1003,15 +1015,18 @@ export class ProviderLibrary implements ProviderLibraryService {
     if (prev && prev !== trimmed) removeLogSecret(prev)
     this.secretKeys.set(providerId, trimmed)
     // 原先无密钥的本机反代后续补填密钥时，若仍为 none 则自动切到 bearer 使其生效。
-    if (current.authKind === 'none') {
-      current.authKind = 'bearer'
+    const updated = {
+      ...current,
+      authKind: current.authKind === 'none' ? ('bearer' as const) : current.authKind,
+      updatedAt: this.now(),
+      ...(prev !== trimmed ? { balance: null, status: defaultStatus() } : {}),
     }
-
-    current.updatedAt = this.now()
+    this.entries.set(providerId, updated)
+    this.inFlightModelRefresh.delete(providerId)
     this.modelsCheckedAt.delete(providerId)
     await this.persist()
     this.notify()
-    return this.toPublicView(current)
+    return this.toPublicView(updated)
   }
 
   async clearKey(providerId: string): Promise<ModelProvider> {
@@ -1021,20 +1036,21 @@ export class ProviderLibrary implements ProviderLibraryService {
     const prev = this.secretKeys.get(providerId)
     this.secretKeys.delete(providerId)
     if (prev) removeLogSecret(prev)
+    const updated = { ...current, balance: null, status: defaultStatus(), updatedAt: this.now() }
+    this.entries.set(providerId, updated)
     await this.deps.saveSecretKey(providerId, null)
-
-    current.balance = null
-    current.updatedAt = this.now()
+    this.inFlightModelRefresh.delete(providerId)
     this.modelsCheckedAt.delete(providerId)
     await this.persist()
     this.notify()
-    return this.toPublicView(current)
+    return this.toPublicView(updated)
   }
 
   async remove(providerId: string): Promise<void> {
     const existed = this.entries.delete(providerId)
     const prevSecret = this.secretKeys.get(providerId)
     this.secretKeys.delete(providerId)
+    this.inFlightModelRefresh.delete(providerId)
     this.modelsCheckedAt.delete(providerId)
     if (prevSecret) removeLogSecret(prevSecret)
     // Always clear any stored secret even if metadata was already missing.
@@ -1317,7 +1333,13 @@ export class ProviderLibrary implements ProviderLibraryService {
       }
     }
 
-    if (existing) {
+    if (
+      existing &&
+      this.entries.get(existing.id) === existing &&
+      apiKey === (this.secretKeys.get(existing.id) ?? null) &&
+      authKind === existing.authKind &&
+      JSON.stringify(headers) === JSON.stringify(existing.headers)
+    ) {
       const checkedAt = this.now()
       const state: ProviderStatus['state'] =
         result.outcome === 'ok' || result.outcome === 'no_models_endpoint'
@@ -1360,6 +1382,7 @@ export class ProviderLibrary implements ProviderLibraryService {
       ) {
         this.modelsCheckedAt.set(existing.id, checkedAt)
         const merged = mergeUpstreamModels(existing.models, result.models, {
+          partial: Object.values(result.protocols ?? {}).some((p) => p.status !== 'ok'),
           isLocal: isLocalEndpoints(existing.endpoints),
           isLocalPreset: preset?.category === 'local',
           presetId: existing.presetId,
@@ -1387,6 +1410,7 @@ export class ProviderLibrary implements ProviderLibraryService {
     if (view.balanceSpec.reader === 'auto') {
       const detected = await detectProviderBalance(view, apiKey, this.fetchFn, now)
       if (detected) {
+        if (this.entries.get(providerId) !== current) return null
         current.balanceSpec = cloneBalanceSpec(detected.spec)
         balance = detected.balance
       } else {
@@ -1400,6 +1424,7 @@ export class ProviderLibrary implements ProviderLibraryService {
     } else {
       balance = await readProviderBalance(view, apiKey, this.fetchFn, now)
     }
+    if (this.entries.get(providerId) !== current) return null
     current.balance = balance
     await this.persist()
     this.notify()
@@ -1418,6 +1443,8 @@ export class ProviderLibrary implements ProviderLibraryService {
       fetch: this.fetchFn,
     })
 
+    if (this.entries.get(providerId) !== current)
+      throw new HostError('conflict', 'Provider configuration changed. Retry the sync.')
     if (probe.outcome !== 'ok') {
       throw new HostError(
         'unavailable',
@@ -1428,6 +1455,7 @@ export class ProviderLibrary implements ProviderLibraryService {
     const checkedAt = this.now()
     this.modelsCheckedAt.set(providerId, checkedAt)
 
+    const partial = Object.values(probe.protocols ?? {}).some((p) => p.status !== 'ok')
     const upstreamIds = new Set(probe.models.map((model) => model.id))
     const currentIds = new Set(current.models.map((model) => model.id))
 
@@ -1437,7 +1465,7 @@ export class ProviderLibrary implements ProviderLibraryService {
     for (const model of current.models) {
       if (upstreamIds.has(model.id)) {
         unchanged.push(model.id)
-      } else {
+      } else if (!partial) {
         missing.push(model.id)
       }
     }
@@ -1446,6 +1474,7 @@ export class ProviderLibrary implements ProviderLibraryService {
     let flaggedChanged = false
     for (const model of current.models) {
       const isMissing = !upstreamIds.has(model.id)
+      if (partial && isMissing) continue
       if (Boolean(model.missingUpstream) !== isMissing) {
         model.missingUpstream = isMissing || undefined
         flaggedChanged = true
@@ -1575,7 +1604,7 @@ export class ProviderLibrary implements ProviderLibraryService {
     })
 
     const current = this.entries.get(providerId)
-    if (!current || this.stopped) return false
+    if (!current || this.stopped || current !== snapshot) return false
     // Skip applying stale probe results if the provider's endpoints changed while in flight.
     if (JSON.stringify(current.endpoints) !== JSON.stringify(endpointsSnapshot)) {
       return false
@@ -1587,6 +1616,7 @@ export class ProviderLibrary implements ProviderLibraryService {
     if (probe.outcome === 'ok') {
       const preset = current.presetId ? this.findPreset(current.presetId) : null
       const merged = mergeUpstreamModels(current.models, probe.models, {
+        partial: Object.values(probe.protocols ?? {}).some((p) => p.status !== 'ok'),
         isLocal: isLocalEndpoints(current.endpoints),
         isLocalPreset: preset?.category === 'local',
         presetId: current.presetId,

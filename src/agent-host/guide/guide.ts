@@ -110,11 +110,16 @@ export function isGuideGroupEnabled(group: TuttiBuiltinGroup, flags: GuideFlags)
 
 /** 判断指定内置 Skill 是否因所属内置 MCP 能力组关闭而联动停用。 */
 export function isSkillDisabledByGroup(skill: string, flags: GuideFlags): boolean {
-  const group = BUILTIN_SKILL_GROUP[skill]
+  const group = BUILTIN_SKILL_GROUP[skill.replace(/^tutti-/, 'kettu-')]
   return group !== undefined && Boolean(flags.disabledGroups?.includes(group))
 }
 
 function isTopicEnabled(topic: GuideTopic, flags: GuideFlags): boolean {
+  if (
+    flags.disabledSkills?.includes(skillName(topic)) ||
+    flags.disabledSkills?.includes(guideCopy(skillName(topic)))
+  )
+    return false
   const group = TOPIC_TO_GROUP[topic]
   if (!isGuideGroupEnabled(group, flags)) return false
   const spec = specOf(topic)
@@ -130,16 +135,47 @@ function guideCopy(text: string): string {
   )
 }
 
+function enabledText(text: string, flags: GuideFlags): string {
+  if (
+    !flags.disabledTools?.length &&
+    !flags.disabledSkills?.length &&
+    !flags.disabledGroups?.length
+  )
+    return text
+  const hidden = new Set(flags.disabledTools)
+  for (const [name, group] of Object.entries(BUILTIN_SKILL_GROUP)) {
+    if (
+      flags.disabledGroups?.includes(group) ||
+      flags.disabledSkills?.includes(name) ||
+      flags.disabledSkills?.includes(guideCopy(name))
+    ) {
+      hidden.add(name)
+      hidden.add(guideCopy(name))
+    }
+  }
+  // Keep prose about other tools in the same paragraph, but omit instructions naming a blocked one.
+  return text
+    .split('\n')
+    .map((line) =>
+      line
+        .split(/(?<=[.!?]) +/)
+        .filter((part) => !part.match(/[\w-]+/g)?.some((word) => hidden.has(word)))
+        .join(' '),
+    )
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+}
+
 function buildSkill(spec: SkillSpec, flags: GuideFlags): TuttiSkill {
   const description = guideCopy(spec.description(flags))
   const front = `---\nname: ${guideCopy(spec.name)}\ndescription: ${JSON.stringify(description)}\n---\n\n`
   return {
     name: spec.name,
     description,
-    text: `${front}${guideCopy(spec.body(flags, skillRef))}\n`,
+    text: `${front}${enabledText(guideCopy(spec.body(flags, skillRef)), flags)}\n`,
     files: (spec.parts ?? []).map((topic) => ({
       name: `${topic}.md`,
-      text: `${guideCopy(partText(topic, skillRef))}\n`,
+      text: `${enabledText(guideCopy(partText(topic, skillRef)), flags)}\n`,
     })),
   }
 }
@@ -156,7 +192,7 @@ export function kettuSkills(flags: GuideFlags): TuttiSkill[] {
     (spec) =>
       on(spec, flags) &&
       !isSkillDisabledByGroup(spec.name, flags) &&
-      (!disabled || !disabled.has(spec.name)),
+      (!disabled || (!disabled.has(spec.name) && !disabled.has(guideCopy(spec.name)))),
   ).map((spec) => ({ ...buildSkill(spec, flags), name: guideCopy(spec.name) }))
 }
 
@@ -183,7 +219,7 @@ export function guideTopics(flags: GuideFlags): GuideTopic[] {
 export function guideText(topic: GuideTopic, flags: GuideFlags): string | null {
   if (!guideTopics(flags).includes(topic)) return null
   const body = isPart(topic) ? partText(topic, toolRef) : specOf(topic)?.body(flags, toolRef)
-  return body === undefined ? null : guideCopy(body)
+  return body === undefined ? null : enabledText(guideCopy(body), flags)
 }
 
 /** 将英文名词短语列表自然拼成 `a, b or c`。 */
@@ -203,7 +239,7 @@ export function guidePrompt(
   skills: boolean,
   listing: ToolListing = 'all',
 ): string {
-  const prompt = baseGuidePrompt(flags, skills, listing)
+  const prompt = enabledText(baseGuidePrompt(flags, skills, listing), flags)
   if (!prompt || process.env.TUTTI_WORKSPACE !== '1') return prompt
   return (
     guideCopy(prompt) +
@@ -344,7 +380,10 @@ export function serviceInstructions(
   plan = true,
   { skills = false, tiered = false, sessionScopeNote = null }: InstructionsFor = {},
 ): string {
-  return guideCopy(baseInstructions(flags, plan, skills, tiered, sessionScopeNote))
+  return enabledText(
+    guideCopy(baseInstructions(flags, plan, skills, tiered, sessionScopeNote)),
+    flags,
+  )
 }
 
 function baseInstructions(

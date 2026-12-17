@@ -6,7 +6,7 @@ import {
   type CallToolResult,
   type Tool,
 } from '@modelcontextprotocol/sdk/types.js'
-import { GUIDE_TOOL } from '../guide/guide'
+import { GUIDE_TOOL, guideText, kettuSkills, serviceInstructions } from '../guide/guide'
 import { answerOf, DeviceBrowserCalls } from '../device-browser'
 import { isThreadEntry } from '@shared/thread'
 import type { MarketTools } from '../marketplace/publish-tools'
@@ -2347,6 +2347,12 @@ describe('内置 MCP 能力组与单工具裁剪及运行时保护 (#4472)', () 
     expect(names).not.toContain('render_ui')
     expect(names).not.toContain('browser_navigate')
     expect(names).toContain('browser_snapshot')
+    expect(guideText('browser', service.guideFlags)).not.toContain('browser_navigate')
+    expect(JSON.stringify(kettuSkills(service.guideFlags))).not.toContain('browser_navigate')
+    expect(serviceInstructions(service.guideFlags)).not.toContain('browser_navigate')
+    expect(
+      guideText('browser', { ...service.guideFlags, disabledSkills: ['kettu-browser'] }),
+    ).toBeNull()
 
     // 2. toolSummaries 仍返回全量主机工具并附带 bytes/off/alwaysLoad/core/locked 元数据
     const summaries = service.toolSummaries()

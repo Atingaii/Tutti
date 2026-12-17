@@ -56,7 +56,7 @@ import { HostError } from './errors'
 import { samePath } from './paths'
 import type { SessionDispatcher } from './session-dispatcher'
 import {
-  matchServiceTier,
+  remotePickedValues,
   offered,
   pickedValues,
   unrankedModesOf,
@@ -1871,6 +1871,39 @@ function summaryToToolSession(
 }
 
 export class SessionTools {
+  private readonly recentFailures = new Map<string, number[]>()
+
+  private guardLaunch(
+    owner: string,
+    host: string,
+    agent: AgentId,
+    options: Record<string, string | boolean>,
+  ): string {
+    const key = JSON.stringify([
+      owner,
+      host,
+      agent,
+      Object.entries(options).sort(([a], [b]) => a.localeCompare(b)),
+    ])
+    const now = this.now()
+    const failures = this.recentFailures.get(key)
+    if (failures && failures.length >= 3 && now - failures[failures.length - 1]! < 60_000)
+      throw new SessionToolError(
+        'busy',
+        'Three identical launches failed. Check the model and access settings or wait one minute before retrying.',
+      )
+    return key
+  }
+
+  private noteFailure(key: string): void {
+    const now = this.now()
+    const recent = (this.recentFailures.get(key) ?? []).filter((at) => now - at < 120_000)
+    this.recentFailures.delete(key)
+    if (this.recentFailures.size >= 256)
+      this.recentFailures.delete(this.recentFailures.keys().next().value!)
+    this.recentFailures.set(key, [...recent.slice(-2), now])
+  }
+
   private readonly now: () => number
 
   constructor(private readonly deps: SessionToolsDeps) {
@@ -3735,6 +3768,7 @@ export class SessionTools {
     }
     left.push(...(wished?.left ?? []))
 
+    const launchKey = this.guardLaunch(ownerId, '', target, options)
     let started: string
     try {
       started = await this.deps.start(ownerId, {
@@ -3750,7 +3784,9 @@ export class SessionTools {
         options,
         report: reported,
       })
+      this.recentFailures.delete(launchKey)
     } catch (error) {
+      this.noteFailure(launchKey)
       if (error instanceof HostError && error.code === 'invalid_params') {
         throw new SessionToolError('invalid', error.message)
       }
@@ -4085,27 +4121,9 @@ export class SessionTools {
     }
 
     const targetHarness = harnessOf(chosenAgent.id)
-    const options: Record<string, string | boolean> = {}
-    if (params.pick.model) options.model = params.pick.model
-    if (params.pick.effort) options.thought_level = params.pick.effort
-    if (params.pick.serviceTier) {
-      if (chosenAgent.serviceTiers && chosenAgent.serviceTiers.length > 0) {
-        const matched = matchServiceTier(chosenAgent.serviceTiers, params.pick.serviceTier)
-        if (!matched) {
-          const labels = chosenAgent.serviceTiers.map((t) =>
-            t.name !== t.id ? `${t.id} (${t.name})` : t.id,
-          )
-          throw invalid(
-            `${chosenAgent.name} on "${remoteHost.name}" has no service_tier ${params.pick.serviceTier}. Its service_tiers: ${labels.join(', ')}.`,
-          )
-        }
-        const optId = chosenAgent.serviceTierOptionId ?? 'service_tier'
-        options[optId] =
-          chosenAgent.serviceTierOptionType === 'boolean' ? matched.id !== 'standard' : matched.id
-      } else {
-        options.service_tier = params.pick.serviceTier
-      }
-    }
+    const validated = remotePickedValues(chosenAgent, params.pick, remoteHost.name)
+    if ('error' in validated) throw invalid(validated.error)
+    const options = validated.options
 
     // Permission mode: honor explicit mode within caller ceiling and target capabilities;
     // when omitted, inherit the caller's effective permission tier (including Full access).
@@ -4168,6 +4186,12 @@ export class SessionTools {
       resolvedMode = { id: inherited, name: modeLabel(targetHarness, inherited).name }
     }
 
+    const launchKey = this.guardLaunch(
+      ownerId,
+      remoteHost.hostId ?? remoteHost.name,
+      chosenAgent.id,
+      options,
+    )
     let created: SessionSummary
     try {
       const started = await dispatcher.startRemoteFromTool({
@@ -4186,7 +4210,17 @@ export class SessionTools {
         report: params.report,
       })
       created = started.summary
+      this.recentFailures.delete(launchKey)
     } catch (error) {
+      this.noteFailure(launchKey)
+      if (
+        !(error instanceof Error) &&
+        error &&
+        typeof error === 'object' &&
+        'message' in error &&
+        typeof error.message === 'string'
+      )
+        throw new SessionToolError('not_allowed', error.message.slice(0, 600))
       mapHostError(error)
     }
 

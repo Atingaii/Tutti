@@ -508,6 +508,8 @@ export interface MarketCommandItem {
 
 /** 托管主机上已安装的自定义 Role 条目（含来源与文件路径）。 */
 export interface MarketRoleItem {
+  needs?: { mcp: string[]; skills: string[] }
+  version?: string
   name: string
   title: string
   description: string

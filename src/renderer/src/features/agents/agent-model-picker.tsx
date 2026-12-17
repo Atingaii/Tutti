@@ -1240,6 +1240,18 @@ export const AgentModelPicker = memo(function AgentModelPicker({
       })
     }
 
+    const duplicates = new Map<string, number>()
+    for (const row of allRows) duplicates.set(row.name, (duplicates.get(row.name) ?? 0) + 1)
+    for (const [i, row] of allRows.entries()) {
+      if (duplicates.get(row.name) === 1) continue
+      const decoded = decodeProviderModelChoice(row.id)
+      const source = sources.get(row.id)
+      const label = [source?.title, decoded?.modelId ?? row.id]
+        .filter((part) => part && part !== row.name)
+        .join(' · ')
+      if (label) allRows[i] = { ...row, name: row.name + ' · ' + label }
+    }
+
     // Honor the agent's pinned favorites first when set; otherwise rank by active model,
     // recent use, and healthy sources in turn so every working source is represented.
     const pinnedRows = (shownOptions?.pinned ?? [])

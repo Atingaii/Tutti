@@ -93,6 +93,7 @@ export const SESSION_LIST_DELTA_FEATURE = 'session-list-delta'
  * `excludeArchived` on `sessions.list` and serve `sessions.listArchived`, `sessions.archivedStats`,
  * and `sessions.summary` for on-demand hydration and aggregate counts.
  */
+export const WORKFLOW_ATTACHMENTS_FEATURE = 'workflow-attachments'
 export const ARCHIVED_SESSIONS_LAZY_FEATURE = 'archived-sessions-lazy'
 
 /**

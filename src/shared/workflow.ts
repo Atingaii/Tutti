@@ -714,6 +714,7 @@ export interface TaskView extends TaskSummary {
 export type TaskWorktreeChoice = false | { base?: string; branch?: string; repositories?: string[] }
 
 export interface TaskStart {
+  attachmentIds?: string[]
   execution?: WorkflowExecution
   projectPath: string
   workflowId: string

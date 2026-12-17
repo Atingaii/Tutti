@@ -9698,6 +9698,7 @@ export class SessionManager {
       params.agentId,
       undefined,
       params.model ? { ...rawExtraOptions, model: params.model } : rawExtraOptions,
+      Boolean(params.model),
     )
     const extraOptions = { ...resolvedProvider.options }
     const resolvedWorkModel =
@@ -14169,7 +14170,10 @@ export class SessionManager {
       if (live) {
         live.stepStructuredReport = structured
         if (structured && live.stepFallbackPrompt !== null && live.first) {
-          const fallbackContent: UserContent[] = [{ type: 'text', text: live.stepFallbackPrompt }]
+          const fallbackContent: UserContent[] = [
+            { type: 'text', text: live.stepFallbackPrompt },
+            ...live.first.content.filter((item) => item.type === 'ref'),
+          ]
           live.first = { ...live.first, content: fallbackContent }
           const existing = live.thread.byId[live.first.entryId]
           if (existing?.kind === 'user') {
@@ -14516,6 +14520,7 @@ export class SessionManager {
     agentId: AgentId,
     explicit: SessionProviderView | null | undefined,
     options?: Record<string, string | boolean>,
+    dispatched = false,
   ): {
     provider: SessionProviderView | null
     explicitOfficial: boolean
@@ -14552,7 +14557,11 @@ export class SessionManager {
     const def = cfg?.defaultSelection
     if (def?.kind === 'provider') {
       const binding = cfg?.bindings.find((b) => b.providerId === def.providerId)
-      const model = def.model?.trim() || binding?.mainModel?.trim() || ''
+      const model =
+        (dispatched && typeof cleanOptions.model === 'string' && cleanOptions.model.trim()) ||
+        def.model?.trim() ||
+        binding?.mainModel?.trim() ||
+        ''
       if (binding || model) {
         return {
           provider: { providerId: def.providerId, model },
@@ -17119,6 +17128,7 @@ export class SessionManager {
       params.agentId,
       params.provider,
       params.options,
+      params.startedBy !== undefined,
     )
     const record: SessionRecord = {
       id: randomUUID(),
@@ -17393,6 +17403,14 @@ export class SessionManager {
    * A worktree it is handed is the task's: removing the session never removes it.
    */
   async createStep(params: TaskStepStart): Promise<SessionSummary> {
+    const content: UserContent[] = [{ type: 'text', text: params.prompt }]
+    if (params.attachmentIds?.length) {
+      const store = this.deps.attachments
+      if (!store) throw invalidParams(t('session.noAttachments'))
+      for (const id of params.attachmentIds)
+        content.push({ type: 'ref', ref: { kind: 'attachment', attachment: store.view(id) } })
+      this.hydrate(content)
+    }
     const { agents, projects } = this.deps
     if (!agents.has(params.agentId))
       throw invalidParams(t('agent.unknown', { agent: params.agentId }))
@@ -17485,7 +17503,6 @@ export class SessionManager {
     } else {
       live.startedMode = { starter: null, wanted: null, scope: 'cross-scope', ceiling: null }
     }
-    const content: UserContent[] = [{ type: 'text', text: params.prompt }]
     // The step's prompt is Tutti's, written from the workflow, not the user's.
     const entryId = this.addPrompt(live, content, now, undefined, undefined, undefined, true)
     live.first = { content, entryId, kettu: true }
@@ -37578,7 +37595,10 @@ export class SessionManager {
       }
       const options = {
         ...this.startModeOf(params.agentId),
-        ...this.rememberedModelOptions(params.agentId),
+        ...(this.deps.agentProviders?.getConfig(params.agentId).defaultSelection?.kind ===
+        'provider'
+          ? {}
+          : this.rememberedModelOptions(params.agentId)),
         ...params.options,
       }
       const summary = await this.create({

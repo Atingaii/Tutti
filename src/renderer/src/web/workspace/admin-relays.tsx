@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from 'react'
+import { publicRelayIPv4 } from '@shared/remote/workspace'
 import { Button } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'
 import { Skeleton } from '@renderer/components/ui/skeleton'
@@ -16,6 +17,7 @@ interface NodeRow {
   enabled: number
   priority: number
   online: boolean
+  activated?: number
   claimed: number
   expires: number
   seen?: number
@@ -31,21 +33,13 @@ interface Inventory {
 }
 interface Ticket {
   id: string
-  hash: string
   token: string
   expiresAt: number
 }
-function command(ticket: Ticket, label: string) {
-  const { token, hash } = ticket
-  if (
-    !/^[\w-]{43}$/.test(token) ||
-    !/^([a-f0-9]{64})$/.test(hash) ||
-    !/^[a-z0-9-]+$/.test(label) ||
-    !/^https:\/\/[a-z0-9.-]+$/.test(location.origin)
-  )
+function command({ token }: Ticket) {
+  if (!/^[\w-]{43}$/.test(token) || !/^https:\/\/[a-z0-9.-]+$/.test(location.origin))
     throw new Error('Invalid relay installer')
-  const domain = label + '.relay.sparkon.cn'
-  return `(set -eu; p=$(mktemp); trap 'rm -f "$p"' EXIT; curl -fsS '${location.origin}/workspace/relay-node.py' -o "$p"; printf '%s  %s\\n' '${hash}' "$p" | sha256sum -c -; printf '%s\\n' '${token}' | sudo python3 -I "$p" '${location.origin}' '${domain}')`
+  return `curl -fsSL ${location.origin}/workspace/relay.sh | bash -s -- ${token}`
 }
 function size(bytes?: number | null) {
   if (bytes == null) return '—'
@@ -64,6 +58,10 @@ export function AdminRelays({ sid, revision }: { sid: string; revision: number }
   const [removing, setRemoving] = useState('')
   const [name, setName] = useState('')
   const [label, setLabel] = useState('')
+  const [mode, setMode] = useState('auto')
+  const validAddress =
+    mode === 'auto' ||
+    (mode === 'ip' ? publicRelayIPv4(label) : /^[a-z0-9](?:[a-z0-9-]{0,45}[a-z0-9])?$/.test(label))
   const [refresh, setRefresh] = useState(0)
   const [primary, setPrimary] = useState<{ ms: number; version?: string }>()
   const request = useRef(0)
@@ -125,11 +123,12 @@ export function AdminRelays({ sid, revision }: { sid: string; revision: number }
     try {
       const next = await manage<Ticket>(sid, body)
       if (create) {
-        setTicket({ ...next, text: command(next, label) })
+        setTicket({ ...next, text: command(next) })
         setCopied(false)
         setEditing(false)
         setName('')
         setLabel('')
+        setMode('auto')
       }
       setRemoving('')
       setRefresh((n) => n + 1)
@@ -142,6 +141,9 @@ export function AdminRelays({ sid, revision }: { sid: string; revision: number }
     }
   }
   const nodes = data?.nodes ?? []
+  const suggestedName = Array.from({ length: 8 }, (_, i) => c.defaultName + ' ' + (i + 1)).find(
+    (name) => !nodes.some((n) => n.name === name),
+  )!
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -169,40 +171,74 @@ export function AdminRelays({ sid, revision }: { sid: string; revision: number }
           className="console-card space-y-3 p-4"
           onSubmit={(event) => {
             event.preventDefault()
-            void change({ action: 'relayCreate', name, label, priority: 50 }, true)
+            if (!validAddress) return
+            void change(
+              {
+                action: 'relayCreate',
+                name: name.trim() || suggestedName,
+                ...(mode === 'domain'
+                  ? { label }
+                  : { mode: 'ip', address: mode === 'auto' ? '' : label }),
+                priority: 50,
+              },
+              true,
+            )
           }}
         >
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="min-w-0 space-y-1 text-small">
               {c.name}
               <Input
-                required
                 value={name}
-                placeholder={c.example}
+                placeholder={suggestedName}
                 maxLength={48}
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
             <label className="min-w-0 space-y-1 text-small">
-              {c.domain}
+              {c.mode}
+              <select
+                className="block w-full rounded-lg border border-border bg-card px-2 py-1.5 text-ui"
+                value={mode}
+                disabled={busy}
+                onChange={(e) => {
+                  setMode(e.target.value)
+                  setLabel('')
+                }}
+              >
+                <option value="auto">{c.automatic}</option>
+                <option value="ip">{c.manual}</option>
+                <option value="domain">{c.named}</option>
+              </select>
+            </label>
+          </div>
+          {mode !== 'auto' && (
+            <label className="block min-w-0 space-y-1 text-small">
+              {mode === 'domain' ? c.domain : c.manual}
               <span className="flex items-center gap-1">
                 <Input
                   required
-                  maxLength={47}
+                  disabled={busy}
+                  maxLength={mode === 'domain' ? 47 : 15}
                   value={label}
-                  placeholder="east"
+                  placeholder={mode === 'domain' ? 'east' : '203.0.113.10'}
+                  aria-invalid={!!label && !validAddress}
                   onChange={(e) => setLabel(e.target.value.trim().toLowerCase())}
                 />
-                <span className="shrink-0 text-secondary">.relay.sparkon.cn</span>
+                {mode === 'domain' && (
+                  <span className="shrink-0 text-secondary">.relay.sparkon.cn</span>
+                )}
               </span>
+              {label && !validAddress && (
+                <span role="alert" className="text-destructive">
+                  {mode === 'ip' ? c.invalidIP : c.invalidDomain}
+                </span>
+              )}
             </label>
-          </div>
-          <p className="text-small text-secondary">{c.dns}</p>
-          <Button
-            size="sm"
-            type="submit"
-            disabled={busy || !name.trim() || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)}
-          >
+          )}
+          <p className="text-small text-secondary">{mode === 'domain' ? c.dns : c.ipHelp}</p>
+          <p className="text-small text-secondary">{c.agreement}</p>
+          <Button size="sm" type="submit" disabled={busy || !validAddress}>
             {c.generate}
           </Button>
         </form>
@@ -210,10 +246,13 @@ export function AdminRelays({ sid, revision }: { sid: string; revision: number }
       {ticket && (
         <div className="console-card space-y-3 p-4">
           <p className="text-small">
-            {c.once} · {formatTimeOnly(ticket.expiresAt)}
+            {c.once} {formatTimeOnly(ticket.expiresAt)}
           </p>
-          <input
-            className="w-full rounded-lg bg-subtle p-2 font-mono text-small"
+          <textarea
+            rows={3}
+            wrap="soft"
+            spellCheck={false}
+            className="block w-full resize-none rounded-lg bg-subtle p-2 font-mono text-small break-all [field-sizing:content]"
             aria-label={c.generate}
             readOnly
             value={ticket.text}
@@ -266,9 +305,11 @@ export function AdminRelays({ sid, revision }: { sid: string; revision: number }
                 : c.expired
               : n.online
                 ? c.online
-                : n.seen
-                  ? c.offline
-                  : c.starting
+                : !n.activated && publicRelayIPv4(n.domain)
+                  ? c.certPending
+                  : n.seen
+                    ? c.offline
+                    : c.starting
           const update = (enabled: boolean, priority: number) =>
             change({ action: 'relayUpdate', id: n.id, enabled, priority })
           return (
@@ -288,7 +329,8 @@ export function AdminRelays({ sid, revision }: { sid: string; revision: number }
                     </span>
                   </div>
                   <div className="mt-1 text-small text-secondary wrap-anywhere">
-                    {n.domain} {n.version && '· ' + n.version}
+                    {n.domain === 'auto' ? c.awaitAddress : n.domain}{' '}
+                    {n.version && '· ' + n.version}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1">

@@ -253,7 +253,20 @@ it('keeps edge credentials restricted to their assigned TLS origin', async () =>
     token: 'kr1.A.A',
   }
   expect(workspaceGrants([row, row])).toHaveLength(1)
+  expect(workspaceGrants([{ ...row, url: 'https://8.8.8.8' }])).toHaveLength(1)
   for (const url of [
+    'https://10.1.2.3',
+    'https://100.64.0.1',
+    'https://169.254.169.254',
+    'https://172.19.0.1',
+    'https://192.168.1.2',
+    'https://198.19.1.2',
+    'https://203.0.113.3',
+    'https://255.255.255.255',
+    'https://8.8.8.8:443',
+    'https://8.8.8.8/',
+    'https://8.08.8.8',
+    'https://8.8.8.8@9.9.9.9',
     row.url + '@evil.example',
     row.url + '/path',
     row.url + '.ex',

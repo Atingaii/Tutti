@@ -4,6 +4,7 @@ import {
   type WorkspaceGrant,
   type WorkspaceRoute,
 } from '@shared/remote/workspace'
+import { RelayNetwork } from './relay-network'
 import { readJson, writeJson } from '@renderer/lib/storage'
 
 interface Sample {
@@ -15,6 +16,7 @@ const MAX_AGE = 90_000
 // Never store grants in localStorage. Measurements are shared by the computers in one
 // signed-in browser, but last-good routes and failures are specific to each computer.
 export class WorkspaceRouter {
+  readonly network = new RelayNetwork()
   private readonly times = new Map<string, Sample>()
   private readonly failed = new Map<string, number>()
   private readonly joined = new Map<string, { url: string; ms: number; at: number }>()
@@ -25,6 +27,7 @@ export class WorkspaceRouter {
   constructor(account: string, routes: WorkspaceRoute[]) {
     this.preference = 'tutti.workspace.route.' + account
     this.catalog = routes
+    this.network.update(routes)
   }
   get primary() {
     return window.tutti?.workspaceRequest ? TUTTI_ORIGIN : location.origin
@@ -40,6 +43,7 @@ export class WorkspaceRouter {
     const changed =
       routes.length !== this.catalog.length || routes.some((r, i) => r.id !== this.catalog[i]?.id)
     this.catalog = routes
+    this.network.update(routes)
     if (changed) this.lastProbe = -Infinity
     return changed
   }
@@ -67,7 +71,7 @@ export class WorkspaceRouter {
         const start = performance.now()
         try {
           const path = url === this.primary ? WORKSPACE_RELAY_PATH : ''
-          const response = await fetch(url + path + '/v1/ping', {
+          const response = await this.network.ping(url + path + '/v1/ping', {
             cache: 'no-store',
             credentials: 'omit',
             redirect: 'error',

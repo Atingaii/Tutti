@@ -10,7 +10,7 @@ import { BACKGROUND_PACE_MS, type Hello } from '@shared/remote/protocol'
 import { decodeRelayBytes } from '@shared/remote/relay'
 import { dialRelay } from '@shared/remote/relay-device'
 import { webSocketTransport } from '@shared/remote/websocket-transport'
-import { TUTTI_ORIGIN, workspaceRelayAddress } from '@shared/remote/workspace'
+import { TUTTI_ORIGIN, workspaceRelayAddress, ipRelayOrigin } from '@shared/remote/workspace'
 import type { TerminalEvent } from '@shared/terminal-host'
 import {
   WorkspaceError,
@@ -65,6 +65,10 @@ export function workspaceDial(
     const host = machine.relayId
     void session.router.measure()
     const plan = session.relayPlan(host, token)
+    if (plan.some((r) => ipRelayOrigin(r.url))) {
+      await session.router.network.prepare()
+      signal.throwIfAborted()
+    }
     const started = new Map<string, number>()
     const joined = await dialRelay({
       relays: plan,
@@ -79,7 +83,10 @@ export function workspaceDial(
         const relay = target.origin.replace(/^ws/, 'http')
         if (!plan.some((e) => e.url === relay)) throw new Error('Unlisted relay')
         started.set(relay, performance.now())
-        return new WebSocket(relay === origin ? workspaceRelayAddress(origin, url) : url)
+        return session.router.network.open(
+          relay === origin ? workspaceRelayAddress(origin, url) : url,
+          relay,
+        )
       },
       timeoutMs: RELAY_TIMEOUT_MS,
       drained: (url) => {
@@ -115,7 +122,7 @@ export function workspaceDial(
       { once: true },
     )
     firstJoin ??= performance.now()
-    return webSocketTransport(joined.socket, true)
+    return webSocketTransport(joined.socket, true, session.router.network.bufferType(joined.socket))
   }
 }
 

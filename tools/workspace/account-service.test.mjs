@@ -2116,3 +2116,83 @@ test('relay admission is single-use, operator-only and scoped per node and tenan
   clock += 601000
   assert.equal((await connect(pending.token, secret)).status, 401)
 })
+
+test('only enrolled public IPv4 relays enter the browser connection policy', async (t) => {
+  const api = await start(t, { bootstrapAdmin: 'owner@example.test' })
+  const admin = await api.register('owner@example.test')
+  const manage = async (body) =>
+    api.browserWrite('/manage', {
+      cookie: admin.cookie,
+      headers: { 'x-tutti-session': admin.sessionId },
+      body,
+    })
+  const add = (address) =>
+    manage({ action: 'relayCreate', mode: 'ip', address, name: 'West', priority: 50 })
+  const policy = async (cookie = admin.cookie) =>
+    fetch(api.url + API + '/relay-network', { headers: { cookie } })
+  assert.equal((await policy('')).status, 401)
+  for (const ip of [
+    '127.0.0.1',
+    '10.0.0.1',
+    '169.254.169.254',
+    '100.64.0.1',
+    '172.31.0.1',
+    '192.168.1.2',
+    '203.0.113.2',
+    '1.1.1.1:444',
+    '1.1.1.1/',
+    '1.01.1.1',
+    '224.0.0.1',
+    '::1',
+  ]) {
+    assert.equal((await add(ip)).status, 400, ip)
+  }
+  const address = '8.8.8.8'
+  const {
+    body: { id, token },
+  } = await add(address)
+  assert.match(token, /^[\w-]{43}$/)
+  assert.equal((await add(address)).status, 409)
+  const secret = randomBytes(32).toString('base64url')
+  const claim = (domain, grant = token) =>
+    api.call(API + '/relay-nodes/claim', {
+      method: 'POST',
+      token: grant,
+      body: { secret, domain },
+      headers: { 'x-real-ip': '8.8.4.4' },
+    })
+  const prepare = (token) =>
+    api.call(API + '/relay-nodes/prepare', { method: 'POST', token, body: {} })
+  assert.equal((await prepare(secret)).status, 401)
+  assert.equal((await prepare(token)).body.domain, address)
+  assert.equal((await claim('1.1.1.1')).status, 401)
+  assert.equal((await claim(address)).body.domain, address)
+  assert.equal((await claim(address)).status, 401)
+  assert.equal((await prepare(token)).status, 401)
+  assert.doesNotMatch((await policy()).headers.get('content-security-policy'), /8\.8\.8\.8/)
+  const beat = await api.call(API + '/relay-nodes/heartbeat', {
+    method: 'POST',
+    token: secret,
+    body: { ready: true, version: '0.1.8' },
+  })
+  assert.equal(beat.status, 200)
+  const headers = (await policy()).headers
+  const csp = headers.get('content-security-policy')
+  assert.match(csp, /default-src 'none'/)
+  assert.ok(csp.includes('wss://8.8.8.8/v1/hosts/'))
+  assert.ok(csp.includes('https://8.8.8.8/v1/ping'))
+  assert.ok(!csp.includes('*'))
+  assert.match(headers.get('cache-control'), /no-store/)
+  const grant = await api.browserWrite('/relay-token', { cookie: admin.cookie, body: {} })
+  assert.equal(grant.body.relays[0].url, 'https://' + address)
+  assert.equal(
+    (await manage({ action: 'relayUpdate', id, priority: 50, enabled: false })).status,
+    200,
+  )
+  assert.doesNotMatch((await policy()).headers.get('content-security-policy'), /8\.8\.8\.8/)
+  const auto = await add('')
+  assert.equal(auto.status, 200)
+  assert.equal((await prepare(auto.body.token)).body.domain, 'auto')
+  // The test listener is loopback and cannot supply a public address even with spoofed forwarding headers.
+  assert.equal((await claim('auto', auto.body.token)).status, 400)
+})

@@ -361,6 +361,7 @@ export class WorkspaceSession {
   }
 
   private async clearDevice(): Promise<boolean> {
+    this.router.network.update([])
     this.key = null
     this.token = null
     if ((await loadDevice())?.sessionId !== this.identity.sessionId) return false

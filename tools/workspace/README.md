@@ -173,29 +173,36 @@ remaining routes. An established stream cannot move between sockets without a re
 The account service and its database remain necessary for new grants and the 20-second
 authorization lease. Regional nodes alone do not protect against an account service outage.
 
-Deploy `relay-pool.mjs` and `relay-node.py` beside `account-service.mjs`. Serve the exact same
-installer bytes at `/workspace/relay-node.py`. The operator can mirror the two unmodified
-`kettu-relay-0.1.8-linux-{amd64,arm64}.tar.gz` archives from the
-[upstream release](https://github.com/KettuAI/relay/releases/tag/v0.1.8) in `/workspace/`.
-The installer checks the pinned SHA-256 and falls back to GitHub. Keep the license, notices
-and corresponding source available alongside distributed builds. The primary's dual-origin
-source is published at `/workspace/relay-source.tar.gz`.
+### Add a server
 
-1. Use a dedicated Linux machine with systemd, Python 3.8+, curl, sha256sum, sudo and an
-   accurate system clock. Allow inbound TCP 80 and 443 for automatic TLS. Point a DNS-only
-   record such as `east.relay.sparkon.cn` at it. Publish AAAA only if IPv6 works. Reserve
-   this zone for trusted machines. Other installations must change the zone in the installer,
-   account service, client validation, desktop policy and both content security policies together.
-2. In **Admin > Relays**, add the name and DNS label. Paste the single command into a shell
-   on that server. Keep it private. It carries a single-use ticket valid for ten minutes.
-   Installation checks the script digest, architecture, free ports and binary before claiming.
-   It refuses to replace an existing installation. Remove an expired unclaimed record and
-   create another to get a new command. Up to seven regional nodes can join the primary.
-3. Check `systemctl status tutti-relay.service tutti-relay-report.timer` and
-   `journalctl -u tutti-relay -u tutti-relay-report`. The first successful local TLS check
-   activates the route. A report normally arrives every 25 to 28 seconds. Check external
-   reachability with `curl -i https://east.relay.sparkon.cn/v1/ping` (expect HTTP 204).
-   Missing metrics can indicate a kernel without service IP accounting or missing `ss`.
+1. Prepare a Linux x86-64 or ARM64 host with systemd, Bash, Python 3.8+, curl,
+   sha256sum and a root shell or sudo. Keep its clock synchronized. For IP mode, forward
+   **TCP 443** on a stable, publicly routable IPv4 address directly to this server. Leave
+   the port free. A TLS-terminating CDN, another listener or carrier-grade NAT without a
+   forwarded port will prevent verification. There is no DNS, port 80 or UDP requirement.
+2. Under **Admin > Relays > Add relay**, leave the defaults and generate an install
+   command. Run the entire command on that server. An example with a placeholder follows.
+
+   ```sh
+   curl -fsSL https://tutti.sparkon.cn/workspace/relay.sh | bash -s -- YOUR_SINGLE_USE_TICKET
+   ```
+
+   Keep it private, including shell history. Tickets expire after ten minutes and can
+   enroll only once. The workspace detects the connecting IPv4 through its trusted
+   reverse proxy. If inbound and outbound addresses differ, select **Specify public IPv4**
+   before generating the command. **Use a domain** remains available for DNS-only
+   records under `relay.sparkon.cn` and requires TCP 80 and 443. A machine that already
+   has Tutti Relay stays intact. Remove an expired pending record before trying again.
+
+3. Running the installer opts into the [Let's Encrypt subscriber agreement](https://letsencrypt.org/repository/).
+   The first successful local TLS probe activates the node. IP issuance uses the
+   [shortlived profile](https://letsencrypt.org/docs/profiles/) with TLS-ALPN-01. It may
+   take several minutes. Check `systemctl status tutti-relay.service tutti-relay-report.timer`
+   and `journalctl -u tutti-relay -u tutti-relay-report`. Check
+   `curl -i https://PUBLIC_IPV4/v1/ping` externally for HTTP 204. The certificate renews
+   while still valid, without disconnecting established clients. A report normally arrives
+   every 25 to 28 seconds. Missing metrics can indicate a kernel without service IP
+   accounting or missing `ss`.
 4. Updated workspace hosts join each enabled node independently on a roster refresh.
    Existing installations stay usable on the primary until their normal update. A user
    can set a preference for new connections in the web computer list. Keep automatic
@@ -208,6 +215,31 @@ source is published at `/workspace/relay-source.tar.gz`.
    `sudo systemctl disable --now tutti-relay-report.timer tutti-relay.service` and retire
    its DNS record. Protect the private account database backups, which hold node signing
    keys. Each regional relay receives its own verification key and a report-only secret.
+
+### Publish the relay installer
+
+Deploy `relay-pool.mjs` and `relay-node.py` beside `account-service.mjs`. Run `pack.sh` to
+publish `relay.sh` and the exact Python installer together. Use HTTPS, disable caching on
+both paths, and forward the real client address on the trusted Unix socket. Serve
+`/api/workspace/relay-network` without overriding its own CSP or same-origin framing policy.
+It returns a script-free document with only activated IP relay paths for authenticated users.
+Older clients continue on the primary until updated.
+
+Domain mode uses the unmodified [0.1.8 release](https://github.com/KettuAI/relay/releases/tag/v0.1.8).
+Mirror its two `kettu-relay-0.1.8-linux-{amd64,arm64}.tar.gz` archives in `/workspace/`.
+Build the IP distribution separately from the standalone relay source. The primary's
+[dual-origin source](https://tutti.sparkon.cn/workspace/relay-source.tar.gz) includes the
+pinned Go modules and origin migration changes. With Go 1.27.5, run from the Tutti checkout
+
+```sh
+sh tools/workspace/relay-ip/build.sh /path/to/relay-src /path/to/payloads
+```
+
+Publish both binaries **and** `tutti-ip-relay-source.tar.gz` from that output at
+`/workspace/`. Verify their SHA-256 digests against `IP_HASHES` in `relay-node.py`
+before packaging. Keep upstream copyright and license notices with the standalone
+AGPL-3.0 relay. Its private keys stay on the node. Never copy an account signing
+key to a regional host.
 
 ## After deployment
 

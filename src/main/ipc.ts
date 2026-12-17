@@ -1,3 +1,4 @@
+import { updateRelayProxy } from './artifacts/policy'
 import { workspaceRequest } from './workspace-request'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -1655,6 +1656,7 @@ export function registerIpcHandlers({
       workspaceSession.fromPartition('persist:tutti-workspace').cookies,
       settings.get().cloud.enabled,
       app.getVersion(),
+      (ips) => updateRelayProxy(workspaceSession.defaultSession, ips),
     ),
   )
   handle('hosts:status', 0, () => hostsStatus())

@@ -1659,8 +1659,25 @@ export function createAccountService({
         }
       }, 'BEGIN')
     },
-    'POST /api/workspace/relay-nodes/claim'({ request, body }) {
-      return pool.claim(bearer(request), body.secret, body.domain)
+    'GET /api/workspace/relay-network'({ request, response }) {
+      browser(request)
+      // A script-free document owns the IP sockets. The main workspace CSP stays unchanged.
+      response.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Security-Policy': pool.networkPolicy(),
+        'Cache-Control': 'no-store',
+        'Cross-Origin-Resource-Policy': 'same-origin',
+        'Referrer-Policy': 'no-referrer',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'SAMEORIGIN',
+      })
+      response.end('<!doctype html><html data-relay-network><title>Tutti</title></html>')
+    },
+    'POST /api/workspace/relay-nodes/prepare'({ request }) {
+      return pool.prepare(bearer(request))
+    },
+    'POST /api/workspace/relay-nodes/claim'({ request, body, ip }) {
+      return pool.claim(bearer(request), body.secret, body.domain, ip)
     },
     'POST /api/workspace/relay-nodes/heartbeat'({ request, body }) {
       return pool.heartbeat(bearer(request), body)

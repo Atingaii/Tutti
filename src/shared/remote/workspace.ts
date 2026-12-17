@@ -96,9 +96,32 @@ export function isAccountPreferences(value: unknown): value is AccountPreference
   )
 }
 
-// Only operator-owned, single-label TLS endpoints can participate. Never relax the primary
+// Only operator-enrolled TLS endpoints can participate. Never relax the primary
 // origin check above: the main account credential must not travel over a regional socket.
 export const WORKSPACE_EDGE = /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,45}[a-z0-9])?\.relay\.sparkon\.cn$/
+// Require a canonical IPv4 literal. URL parsers also understand shorthand, octal and hex.
+export function publicRelayIPv4(value: string): boolean {
+  if (!/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(value)) return false
+  const parts = value.split('.').map(Number)
+  const [a = 0, b = 0, c = 0] = parts
+  return (
+    parts.every((n) => n <= 255) &&
+    a > 0 &&
+    a < 224 &&
+    a !== 10 &&
+    a !== 127 &&
+    !(a === 100 && b >= 64 && b <= 127) &&
+    !(a === 169 && b === 254) &&
+    !(a === 172 && b >= 16 && b <= 31) &&
+    !(a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99))) &&
+    !(a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) &&
+    !(a === 203 && b === 0 && c === 113)
+  )
+}
+
+export const ipRelayOrigin = (url: string) =>
+  url.startsWith('https://') && publicRelayIPv4(url.slice(8))
+
 export interface WorkspaceRoute {
   id: string
   url: string
@@ -131,7 +154,7 @@ export function workspaceRoutes(value: unknown): WorkspaceRoute[] {
       typeof id !== 'string' ||
       !/^[a-f0-9-]{36}$/.test(id) ||
       typeof url !== 'string' ||
-      !WORKSPACE_EDGE.test(url) ||
+      (!WORKSPACE_EDGE.test(url) && !ipRelayOrigin(url)) ||
       typeof name !== 'string' ||
       name.length > 48 ||
       !Number.isInteger(priority) ||

@@ -7,7 +7,28 @@ import {
   sign,
 } from 'node:crypto'
 
-// This DNS zone is reserved for operator-controlled relays. No user-supplied URLs or fetches.
+import { isIPv4 } from 'node:net'
+
+// Dots cannot occur in the original DNS labels. A pending automatic claim
+// reserves its own slot until the proxy identifies the connecting machine.
+const addressOf = (label) => (label.startsWith('@') ? 'auto' : isIPv4(label) ? label : label + ZONE)
+function publicIPv4(value) {
+  if (typeof value !== 'string' || !isIPv4(value)) return false
+  const [a, b, c] = value.split('.').map(Number)
+  return (
+    a > 0 &&
+    a < 224 &&
+    a !== 10 &&
+    a !== 127 &&
+    !(a === 100 && b >= 64 && b <= 127) &&
+    !(a === 169 && b === 254) &&
+    !(a === 172 && b >= 16 && b <= 31) &&
+    !(a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99))) &&
+    !(a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) &&
+    !(a === 203 && b === 0 && c === 113)
+  )
+}
+
 const ZONE = '.relay.sparkon.cn'
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,45}[a-z0-9])?$/
 const KEY = /^[A-Za-z0-9_-]{43}$/
@@ -48,22 +69,25 @@ export function relayPool({ db, now, fail, members, transaction }) {
   }
   function manage(actor, body) {
     if (members.role(actor) !== 'admin') fail(403, 'forbidden')
-    const { action, id, label, name, priority, enabled } = body
+    const { action, id, name, priority, enabled } = body
     if (action === 'relayList')
       return {
         nodes: inventory.map((n) => ({
           ...n,
           ...reports.get(n.id),
           online: online(n.id),
-          domain: n.label + ZONE,
+          domain: addressOf(n.label),
         })),
         now: now(),
       }
     const result = transaction(() => {
       if (action === 'relayCreate') {
+        const node = randomUUID()
+        const ipMode = body.mode === 'ip'
+        const label = ipMode ? (body.address === '' ? '@' + node : body.address) : body.label
         if (
           typeof label !== 'string' ||
-          !LABEL.test(label) ||
+          (ipMode ? body.address !== '' && !publicIPv4(label) : !LABEL.test(label)) ||
           typeof name !== 'string' ||
           !name.trim() ||
           name.length > 48 ||
@@ -75,12 +99,11 @@ export function relayPool({ db, now, fail, members, transaction }) {
         if (inventory.length >= 7) fail(409, 'node_limit')
         const token = randomBytes(32).toString('base64url')
         const expiresAt = now() + 600000
-        const node = randomUUID()
         sql(
           'INSERT INTO relay_nodes(id,label,name,priority,enabled,creator,ticket,expires) VALUES(?,?,?,?,1,?,?,?)',
         ).run(node, label, name.trim(), priority, actor, digest(token), expiresAt)
         members.audit(actor, action, node, label)
-        return { token, id: node, expiresAt }
+        return { token, id: node, expiresAt, domain: addressOf(label) }
       }
       const node = inventory.find((n) => n.id === id)
       if (!node) fail(404, 'not_found')
@@ -97,18 +120,28 @@ export function relayPool({ db, now, fail, members, transaction }) {
     refresh()
     return result
   }
-  function claim(ticket, secret, domain) {
+  function pending(ticket) {
+    if (!ticket || !KEY.test(ticket)) fail(401, 'invalid_ticket')
+    const row = byTicket.get(digest(ticket), now())
+    if (!row || members.disabled(row.creator) || members.role(row.creator) !== 'admin')
+      fail(401, 'invalid_ticket')
+    return row
+  }
+  function prepare(ticket) {
+    return { domain: addressOf(pending(ticket).label) }
+  }
+  function claim(ticket, secret, domain, ip) {
     if (!ticket || typeof secret !== 'string' || !KEY.test(secret) || secret === ticket)
       fail(401, 'invalid_ticket')
     const result = transaction(() => {
-      const row = byTicket.get(digest(ticket), now())
-      if (
-        !row ||
-        row.label + ZONE !== domain ||
-        members.disabled(row.creator) ||
-        members.role(row.creator) !== 'admin'
-      )
-        fail(401, 'invalid_ticket')
+      const row = pending(ticket)
+      if (addressOf(row.label) !== domain) fail(401, 'invalid_ticket')
+      if (row.label.startsWith('@')) {
+        if (!publicIPv4(ip)) fail(400, 'public_ipv4_required')
+        if (inventory.some((n) => n.label === ip)) fail(409, 'duplicate_node')
+        sql('UPDATE relay_nodes SET label=? WHERE id=?').run(ip, row.id)
+        row.label = ip
+      }
       const pair = generateKeyPairSync('ed25519')
       if (bySecret.get(digest(secret))) fail(409, 'duplicate_node')
       sql('UPDATE relay_nodes SET ticket=NULL,heartbeat=?,signing=? WHERE id=?').run(
@@ -119,7 +152,7 @@ export function relayPool({ db, now, fail, members, transaction }) {
       members.audit(row.creator, 'relayClaim', row.id, row.label)
       return {
         id: row.id,
-        domain: row.label + ZONE,
+        domain: addressOf(row.label),
         publicKey: pair.publicKey.export({ format: 'jwk' }).x,
       }
     })
@@ -211,7 +244,7 @@ export function relayPool({ db, now, fail, members, transaction }) {
       relays.push({
         id: n.id,
         name: n.name,
-        url: 'https://' + n.label + ZONE,
+        url: 'https://' + addressOf(n.label),
         priority: n.priority,
         ...(machines && { hosts, online: online(n.id) }),
         ...(family && { token: credential(n.id, account, family, !machines) }),
@@ -219,9 +252,18 @@ export function relayPool({ db, now, fail, members, transaction }) {
     }
     return relays.length ? { relays, ...(family && machines && { mainLegs }) } : {}
   }
+  function networkPolicy() {
+    const sources = inventory
+      .filter((n) => n.enabled && n.activated && publicIPv4(n.label))
+      .map((n) => 'wss://' + n.label + '/v1/hosts/ https://' + n.label + '/v1/ping')
+    return (
+      "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; connect-src " +
+      (sources.join(' ') || "'none'")
+    )
+  }
   function sweep() {
     for (const [key, value] of tickets) if (value.until <= now()) tickets.delete(key)
     for (const [key, value] of legs) if (now() - value.seen >= 20000) legs.delete(key)
   }
-  return { manage, claim, heartbeat, report, routes, sweep }
+  return { manage, prepare, claim, heartbeat, report, routes, networkPolicy, sweep }
 }

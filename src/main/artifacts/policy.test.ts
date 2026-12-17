@@ -129,6 +129,20 @@ describe('desktop workspace relay isolation', () => {
       webContents: { mainFrame: frame },
     }
     const edge = target.replace('tutti.sparkon.cn/workspace/relay', 'east.relay.sparkon.cn')
+    const address = edge.replace('east.relay.sparkon.cn', '8.8.8.8')
+    const permitted = new Set(['8.8.8.8'])
+    expect(refuseWorkspaceSocket({ ...request, url: address }, true, allowed)).toBe(true)
+    expect(refuseWorkspaceSocket({ ...request, url: address }, true, allowed, permitted)).toBe(
+      false,
+    )
+    for (const url of [
+      address + '?x',
+      address.replace('8.8.8.8', '8.8.4.4'),
+      address.replace('connect', 'accept'),
+      address.replace('8.8.8.8', '127.0.0.1'),
+    ]) {
+      expect(refuseWorkspaceSocket({ ...request, url }, true, allowed, permitted)).toBe(true)
+    }
     expect(refuseWorkspaceSocket({ ...request, url: edge }, true, allowed)).toBe(false)
     for (const url of [
       edge + '?debug',

@@ -4,7 +4,13 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { Cookies } from 'electron'
 import type { WorkspaceRequest, WorkspaceResponse } from '@shared/ipc'
 import { isClientId } from '@shared/remote/protocol'
-import { isAccountPreferences, isAccountSidebar, TUTTI_ORIGIN } from '@shared/remote/workspace'
+import {
+  isAccountPreferences,
+  isAccountSidebar,
+  TUTTI_ORIGIN,
+  workspaceGrants,
+  ipRelayOrigin,
+} from '@shared/remote/workspace'
 
 const COOKIE = '__Host-tutti-workspace'
 const KEY = /^[A-Za-z0-9_-]{43}$/
@@ -200,6 +206,7 @@ export async function workspaceRequest(
   cookies: Cookies,
   cloudEnabled: boolean,
   version?: string,
+  updateRelays?: (ips: string[]) => Promise<void>,
 ): Promise<WorkspaceResponse> {
   const { path, method, sessionId, body } = validateWorkspaceRequest(input, cloudEnabled)
   const [cookie] = await cookies.get({ url: TUTTI_ORIGIN, name: COOKIE })
@@ -235,6 +242,14 @@ export async function workspaceRequest(
           body: body ? JSON.stringify(body) : undefined,
         })
   const text = await result.text()
+  if (updateRelays && path === '/relay-token' && result.ok) {
+    const relays = workspaceGrants(JSON.parse(text)?.relays)
+    await updateRelays(relays.filter((r) => ipRelayOrigin(r.url)).map((r) => r.url.slice(8))).catch(
+      () => {},
+    )
+  } else if (updateRelays && (path === '/logout' || result.status === 401)) {
+    await updateRelays([]).catch(() => {})
+  }
   if ((path === '/login' || path === '/oauth/connect' || path === '/password') && result.ok) {
     const header = result.headers.getSetCookie().find((s) => s.startsWith(COOKIE + '='))
     const value = header?.slice(COOKIE.length + 1).split(';')[0]

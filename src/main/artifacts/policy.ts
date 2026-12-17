@@ -10,7 +10,12 @@ import {
   artifactCsp,
 } from '@shared/artifact-policy'
 import { connectSocketPath, RELAY_HOST_ID } from '@shared/remote/relay'
-import { TUTTI_ORIGIN, WORKSPACE_RELAY_PATH, WORKSPACE_EDGE } from '@shared/remote/workspace'
+import {
+  TUTTI_ORIGIN,
+  WORKSPACE_RELAY_PATH,
+  WORKSPACE_EDGE,
+  publicRelayIPv4,
+} from '@shared/remote/workspace'
 import { ARTIFACT_SCHEME, artifactHost } from './origins'
 
 export { ARTIFACT_CDNS, ARTIFACT_CSP, ARTIFACT_STRICT_CSP }
@@ -39,6 +44,28 @@ export const APP_WINDOW_PROXY: ProxyConfig = {
     WINDOW_PROXY.proxyBypassRules + ',' + relayOrigin + ':443,wss://*.relay.sparkon.cn:443',
 }
 
+// Chromium treats socket exceptions separately from CSP. Derive the bypass
+// list from the authenticated response in main, never an IPC-supplied address.
+let workspaceIPs: ReadonlySet<string> = new Set()
+let changingProxy: Promise<void> = Promise.resolve()
+export function updateRelayProxy(session: Pick<Electron.Session, 'setProxy'>, addresses: string[]) {
+  const next = new Set(addresses.filter(publicRelayIPv4))
+  changingProxy = changingProxy
+    .catch(() => {})
+    .then(async () => {
+      if (next.size === workspaceIPs.size && [...next].every((ip) => workspaceIPs.has(ip))) return
+      await session.setProxy({
+        ...APP_WINDOW_PROXY,
+        proxyBypassRules: [
+          APP_WINDOW_PROXY.proxyBypassRules,
+          ...[...next].map((ip) => 'wss://' + ip + ':443'),
+        ].join(','),
+      })
+      workspaceIPs = next
+    })
+  return changingProxy
+}
+
 interface SocketRequest {
   url: string
   resourceType: string
@@ -50,13 +77,16 @@ export function refuseWorkspaceSocket(
   request: SocketRequest,
   cloudEnabled: boolean,
   isAppPage: (url: string) => boolean,
+  permitted: ReadonlySet<string> = workspaceIPs,
 ): boolean {
   if (!request.url.startsWith('wss:')) return false
   const url = URL.parse(request.url)
   if (!url) return true
-  const edge = url.hostname.endsWith('.relay.sparkon.cn')
-  if (edge && !WORKSPACE_EDGE.test(url.origin.replace(/^wss:/, 'https:'))) return true
-  if (!edge && url.origin !== relayOrigin) return false
+  const ip = publicRelayIPv4(url.hostname)
+  if (ip && !permitted.has(url.hostname)) return true
+  const edge = ip || url.hostname.endsWith('.relay.sparkon.cn')
+  if (edge && !ip && !WORKSPACE_EDGE.test(url.origin.replace(/^wss:/, 'https:'))) return true
+  if (!edge && url.origin !== relayOrigin) return url.pathname.startsWith('/v1/hosts/')
   const id = url.pathname.split('/').at(-2)
   if (
     !cloudEnabled ||

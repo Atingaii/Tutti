@@ -64,6 +64,7 @@ import cn.sparkon.tutti.app.HostManagePage
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.MarketTabKind
 import cn.sparkon.tutti.app.NewSessionTarget
 import cn.sparkon.tutti.app.SessionRef
 import cn.sparkon.tutti.app.TaskRef
@@ -1514,6 +1515,16 @@ private fun buildSettingsIndex(
                 keywords = listOf("memory", "remember", "facts", name, "记忆"),
                 icon = KettuIcon.Memory,
                 route = AppRoute.HostManage(host.id, HostManagePage.Memory),
+            ),
+        )
+        add(
+            SettingIndexEntry(
+                id = "host/${host.id}/market",
+                title = KettuStrings.t("Marketplace"),
+                subtitle = "$name › ${KettuStrings.t("Plugins, skills and workflows")}",
+                keywords = listOf("marketplace", "plugins", "workflows", "skills", name, "市场", "插件"),
+                icon = KettuIcon.Marketplace,
+                route = AppRoute.Marketplace(host.id, MarketTabKind.Discover),
             ),
         )
         add(

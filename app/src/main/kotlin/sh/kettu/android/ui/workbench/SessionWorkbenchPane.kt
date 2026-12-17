@@ -93,6 +93,7 @@ fun SessionWorkbenchPane(
                 showHeader = showGridHeader,
                 onSelectPanel = { activePanel = it },
                 onSelectAction = onSelectAction,
+                onOpenMarketplace = { onNavigate(AppRoute.Marketplace(host.id)) },
                 onClose = onClosePane,
                 modifier = Modifier.fillMaxSize(),
             )

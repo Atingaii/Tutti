@@ -85,6 +85,7 @@ import cn.sparkon.tutti.ui.marketplace.MarketListingScreen
 import cn.sparkon.tutti.ui.marketplace.MarketPublisherScreen
 import cn.sparkon.tutti.ui.marketplace.MarketSkillDetailScreen
 import cn.sparkon.tutti.ui.marketplace.MarketYouScreen
+import cn.sparkon.tutti.ui.marketplace.MarketplaceScreen
 import cn.sparkon.tutti.ui.marketplace.McpServerDetailScreen
 import cn.sparkon.tutti.ui.marketplace.PluginHomeScreen
 import cn.sparkon.tutti.ui.marketplace.WorkflowDetailScreen
@@ -652,8 +653,21 @@ fun SecondaryRouteHost(
             }
         }
 
-        // Old saved routes can still point to the hidden marketplace.
-        is AppRoute.Marketplace -> androidx.compose.runtime.LaunchedEffect(route) { onBack() }
+        is AppRoute.Marketplace -> {
+            val host = resolveHost(route.hostId)
+            if (host != null) {
+                MarketplaceScreen(
+                    app = app,
+                    host = host,
+                    initialTab = route.tab,
+                    initialFilter = route.initialFilter,
+                    onBack = onBack,
+                    onNavigate = onNavigate,
+                )
+            } else {
+                HostMissingFallback(onBack = onBack)
+            }
+        }
 
         is AppRoute.MarketItem -> {
             val host = resolveHost(route.hostId)

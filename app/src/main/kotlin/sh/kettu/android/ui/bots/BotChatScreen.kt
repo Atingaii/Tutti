@@ -118,6 +118,7 @@ import cn.sparkon.tutti.app.BotComposerController
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.MarketTabKind
 import cn.sparkon.tutti.app.SessionAnswers
 import cn.sparkon.tutti.app.SessionRef
 import cn.sparkon.tutti.app.failureWords
@@ -1562,6 +1563,9 @@ fun BotChatScreen(
                                                 null
                                             },
                                             onUndo = { sessionModel.undoMcpChange(entry.id) },
+                                            onOpenMarketplace = {
+                                                onNavigate(AppRoute.Marketplace(host.id, MarketTabKind.Installed))
+                                            },
                                         )
 
                                         is ThreadEntry.Subagent -> SubagentCard(

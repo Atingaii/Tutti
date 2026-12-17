@@ -54,6 +54,7 @@ import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.MarketTabKind
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuMonoFont
@@ -170,7 +171,13 @@ fun BotChannelsSheet(
             }
 
             if (channels.isEmpty()) {
-                BotChannelsEmptyCard()
+                BotChannelsEmptyCard(
+                    isOnline = isOnline,
+                    onOpenMarketplace = {
+                        onDismiss()
+                        onNavigate(AppRoute.Marketplace(host.id, MarketTabKind.Discover))
+                    },
+                )
                 Spacer(Modifier.height(14.dp))
             } else {
                 LazyColumn(
@@ -261,6 +268,32 @@ fun BotChannelsSheet(
                             },
                         )
                     }
+
+                    item(key = "channels_marketplace_footer") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.card)
+                                .border(0.5.dp, colors.line, RoundedCornerShape(12.dp))
+                                .clickable(enabled = isOnline) {
+                                    onDismiss()
+                                    onNavigate(AppRoute.Marketplace(host.id, MarketTabKind.Discover))
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            KettuIconView(icon = KettuIcon.Marketplace, size = 18.dp, tint = colors.control)
+                            Text(
+                                text = KettuStrings.t("Browse more channel plugins in Marketplace"),
+                                style = KettuType.facts.copy(fontWeight = FontWeight.Medium),
+                                color = colors.control,
+                                modifier = Modifier.weight(1f),
+                            )
+                            KettuIconView(icon = KettuIcon.ChevronRight, size = 15.dp, tint = colors.control)
+                        }
+                    }
                 }
             }
         }
@@ -268,7 +301,10 @@ fun BotChannelsSheet(
 }
 
 @Composable
-private fun BotChannelsEmptyCard() {
+private fun BotChannelsEmptyCard(
+    isOnline: Boolean,
+    onOpenMarketplace: () -> Unit,
+) {
     val colors = Palette.colors
     KettuCard(
         modifier = Modifier.fillMaxWidth(),
@@ -294,6 +330,21 @@ private fun BotChannelsEmptyCard() {
                 style = KettuType.rowTitle.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.ink,
                 textAlign = TextAlign.Center,
+            )
+            Text(
+                text = KettuStrings.t("Install Bot channel plugins from Kettu Marketplace to connect external messaging platforms and bridges."),
+                style = KettuType.facts,
+                color = colors.ink3,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(2.dp))
+            KettuButton(
+                text = KettuStrings.t("Open Marketplace"),
+                icon = KettuIcon.Marketplace,
+                style = KettuButtonStyle.Primary,
+                enabled = isOnline,
+                onClick = onOpenMarketplace,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }

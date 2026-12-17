@@ -49,6 +49,7 @@ fun AddPanelSheetContent(
     plugins: List<InstalledKettuPlugin>,
     openedPanelIds: Set<PluginPanelId>,
     onSelectPanel: (PluginPanelEntry) -> Unit,
+    onOpenMarketplace: () -> Unit,
 ) {
     val colors = Palette.colors
     val locale = remember { Locale.getDefault().toLanguageTag() }
@@ -80,6 +81,11 @@ fun AddPanelSheetContent(
                         text = KettuStrings.t("No plugin panels installed"),
                         style = KettuType.rowTitle,
                         color = colors.ink,
+                    )
+                    Text(
+                        text = KettuStrings.t("Install plugins that provide panels (such as Linear, Sentry, or Vercel) from Marketplace."),
+                        style = KettuType.facts,
+                        color = colors.ink3,
                     )
                 }
             }
@@ -138,6 +144,27 @@ fun AddPanelSheetContent(
                         }
                     }
                 }
+            }
+        }
+
+        // Find plugins in Marketplace row
+        KettuCard(modifier = Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenMarketplace)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                KettuIconView(icon = KettuIcon.Marketplace, size = 20.dp, tint = colors.control)
+                Text(
+                    text = KettuStrings.t("Find plugins in Marketplace"),
+                    style = KettuType.rowTitle.copy(fontWeight = FontWeight.Medium),
+                    color = colors.ink,
+                    modifier = Modifier.weight(1f),
+                )
+                KettuIconView(icon = KettuIcon.ChevronRight, size = 16.dp, tint = colors.faint)
             }
         }
 

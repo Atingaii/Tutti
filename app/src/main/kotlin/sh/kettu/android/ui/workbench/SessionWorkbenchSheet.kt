@@ -155,6 +155,7 @@ fun SessionWorkbenchSheet(
     summary: WorkbenchLiveSummary? = null,
     onSelectPanel: (WorkbenchPanel) -> Unit,
     onSelectAction: (WorkbenchSessionAction) -> Unit,
+    onOpenMarketplace: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val colors = Palette.colors
@@ -178,6 +179,10 @@ fun SessionWorkbenchSheet(
                 onDismiss()
                 onSelectAction(act)
             },
+            onOpenMarketplace = {
+                onDismiss()
+                onOpenMarketplace()
+            },
             onClose = onDismiss,
         )
     }
@@ -198,6 +203,7 @@ fun SessionWorkbenchContent(
     showHeader: Boolean = true,
     onSelectPanel: (WorkbenchPanel) -> Unit,
     onSelectAction: (WorkbenchSessionAction) -> Unit,
+    onOpenMarketplace: () -> Unit = {},
     onClose: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -587,6 +593,10 @@ fun SessionWorkbenchContent(
                     openedPanelIds = OpenedPluginPanels.add(context, host.id, entry.panelId)
                     showAddPanelSheet = false
                     onSelectPanel(WorkbenchPanel.PluginPanel(entry.panelId))
+                },
+                onOpenMarketplace = {
+                    showAddPanelSheet = false
+                    onOpenMarketplace()
                 },
             )
         }

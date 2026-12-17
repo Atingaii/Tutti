@@ -2075,6 +2075,7 @@ private fun SessionRouteWithWorkbenchHost(
                 )
             },
             onSelectAction = { action -> dispatchWorkbenchSessionAction(action, actionBridge) },
+            onOpenMarketplace = { onNavigate(AppRoute.Marketplace(host.id)) },
             onDismiss = { phoneWorkbenchOpen = false },
         )
     }

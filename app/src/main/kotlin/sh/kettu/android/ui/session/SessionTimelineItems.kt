@@ -3672,7 +3672,7 @@ internal fun TaskDeliveryCard(
             }
             var saved by remember(entry.taskId) { mutableStateOf(false) }
             var busy by remember(entry.taskId) { mutableStateOf(false) }
-            val publishRequested = entry.publishAsked != null
+            var publishRequested by remember(entry.taskId) { mutableStateOf(entry.publishAsked != null) }
             var writtenSteps by remember(entry.taskId) { mutableStateOf<List<String>>(emptyList()) }
             var errorMessage by remember(entry.taskId) { mutableStateOf<String?>(null) }
 
@@ -3753,6 +3753,29 @@ internal fun TaskDeliveryCard(
                                     host.client.saveTaskWorkflow(entry.taskId)
                                     saved = true
                                     onToast(KettuStrings.t("Saved to your library"))
+                                }.onFailure { err ->
+                                    errorMessage = err.message ?: KettuStrings.t("Something went wrong")
+                                }
+                                busy = false
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    KettuButton(
+                        text = KettuStrings.t("Publish to the Marketplace"),
+                        icon = KettuIcon.Marketplace,
+                        style = KettuButtonStyle.Subtle,
+                        compact = true,
+                        enabled = !busy,
+                        onClick = {
+                            if (busy) return@KettuButton
+                            busy = true
+                            errorMessage = null
+                            scope.launch {
+                                runCatching {
+                                    host.client.publishTaskWorkflow(entry.taskId)
+                                    publishRequested = true
+                                    onToast(KettuStrings.t("Publish request sent"))
                                 }.onFailure { err ->
                                     errorMessage = err.message ?: KettuStrings.t("Something went wrong")
                                 }

@@ -63,6 +63,7 @@ import kotlinx.serialization.json.JsonObject
 import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.MarketTabKind
 import cn.sparkon.tutti.app.SessionModel
 import cn.sparkon.tutti.app.failureWords
 import cn.sparkon.tutti.theme.KettuIcon
@@ -281,6 +282,18 @@ fun SessionMcpSection(
                     )
                 }
             }
+            Text(
+                text = KettuStrings.t("Manage"),
+                style = KettuType.facts.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium),
+                color = colors.primaryInk,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable {
+                        onDismissSheet()
+                        onNavigate(AppRoute.Marketplace(host.id, MarketTabKind.Installed))
+                    }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            )
         }
 
         if (list.isNotEmpty()) {
@@ -300,9 +313,9 @@ fun SessionMcpSection(
                         onReconnect = { runServerAction(server, SessionMcpAction.RECONNECT) },
                         onTurnOff = { runServerAction(server, SessionMcpAction.OFF) },
                         onTurnOn = { runServerAction(server, SessionMcpAction.ON) },
-                        onOpenServer = {
+                        onOpenMarketplace = {
                             onDismissSheet()
-                            onNavigate(AppRoute.McpServerDetail(host.id, server.serverId))
+                            onNavigate(AppRoute.Marketplace(host.id, MarketTabKind.Installed))
                         },
                     )
                 }
@@ -366,10 +379,10 @@ fun SessionMcpSection(
                 inspectedServer = null
                 signingInServer = keptById[detailTarget.serverId]
             },
-            onOpenServer = {
+            onOpenMarketplace = {
                 inspectedServer = null
                 onDismissSheet()
-                onNavigate(AppRoute.McpServerDetail(host.id, detailTarget.serverId))
+                onNavigate(AppRoute.Marketplace(host.id, MarketTabKind.Installed))
             },
             onDismiss = { inspectedServer = null },
         )
@@ -498,7 +511,7 @@ private fun SessionMcpRow(
     onReconnect: () -> Unit,
     onTurnOff: () -> Unit,
     onTurnOn: () -> Unit,
-    onOpenServer: () -> Unit,
+    onOpenMarketplace: () -> Unit,
 ) {
     val colors = Palette.colors
     var menuOpen by remember(server.serverId) { mutableStateOf(false) }
@@ -666,7 +679,7 @@ private fun SessionMcpRow(
                                 leadingIcon = { KettuIconView(icon = KettuIcon.External, size = 16.dp, tint = colors.ink2) },
                                 onClick = {
                                     menuOpen = false
-                                    onOpenServer()
+                                    onOpenMarketplace()
                                 },
                             )
                         }
@@ -856,7 +869,7 @@ fun SessionMcpServerSheet(
     onAct: (SessionMcpAction) -> Unit,
     onReviewChanges: () -> Unit,
     onSignIn: () -> Unit,
-    onOpenServer: () -> Unit,
+    onOpenMarketplace: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = Palette.colors
@@ -1171,7 +1184,7 @@ fun SessionMcpServerSheet(
                             KettuButton(
                                 text = KettuStrings.t("Manage"),
                                 icon = KettuIcon.External,
-                                onClick = onOpenServer,
+                                onClick = onOpenMarketplace,
                                 style = KettuButtonStyle.Subtle,
                                 compact = true,
                                 modifier = Modifier.weight(1f),

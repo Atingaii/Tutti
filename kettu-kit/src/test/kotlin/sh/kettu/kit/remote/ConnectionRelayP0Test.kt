@@ -42,6 +42,22 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class ConnectionRelayP0Test {
     @Test
+    fun workspaceRelayUsesOnlyCanonicalPublicIpv4OnHttps() {
+        fun grants(address: String) = sh.kettu.kit.account.WorkspaceGrant.parse(
+            kotlinx.serialization.json.Json.parseToJsonElement(
+                """[{"url":"https://$address","token":"kr1.X.Y","priority":40,"hosts":{}}]"""
+            )
+        )
+        for (invalid in listOf("127.0.0.1", "10.0.1.1", "100.64.0.1", "169.254.169.254",
+            "172.16.1.2", "192.168.1.2", "192.0.2.1", "198.18.1.2", "224.1.2.3", "A.B",
+            "008.8.8.8", "8.8.8.8:81", "8.8.8.8/", "8.8.8.8@127.0.0.1", "8.8.8.888")) {
+            assertTrue(grants(invalid).isEmpty(), invalid)
+        }
+        val grant = grants("8.8.8.8").single()
+        assertEquals("kr1.X.Y", RelayEndpoint(grant.url, workspaceGrant = grant).credential("primary"))
+    }
+
+    @Test
     fun workspaceRelayGrantsAreBoundToHostAndDomain() {
         val host = "a".repeat(26)
         val row = """{"url":"https://east.relay.sparkon.cn","token":"kr1.A.B","priority":30,"hosts":{"$host":14}}"""

@@ -88,12 +88,13 @@ export const LOAD_FEATURE = 'load'
  */
 export const SESSION_LIST_DELTA_FEATURE = 'session-list-delta'
 
+export const WORKFLOW_ATTACHMENTS_FEATURE = 'workflow-attachments'
+
 /**
  * Lazy archived session loading capability: hosts advertising this in `welcome.features` accept
  * `excludeArchived` on `sessions.list` and serve `sessions.listArchived`, `sessions.archivedStats`,
  * and `sessions.summary` for on-demand hydration and aggregate counts.
  */
-export const WORKFLOW_ATTACHMENTS_FEATURE = 'workflow-attachments'
 export const ARCHIVED_SESSIONS_LAZY_FEATURE = 'archived-sessions-lazy'
 
 /**

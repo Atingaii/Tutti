@@ -1222,7 +1222,11 @@ export class ArtifactService {
     )
     if (disabledGroups.length) {
       for (const [name, group] of TOOL_GROUPS)
-        if (disabledGroups.includes(group) && this.isToolDisabledForSession(name, null))
+        if (
+          group !== 'plugins' &&
+          disabledGroups.includes(group) &&
+          this.isToolDisabledForSession(name, null)
+        )
           disabledTools.add(name)
     }
     const disabledSkills = this.deps.disabledBuiltinSkills?.()

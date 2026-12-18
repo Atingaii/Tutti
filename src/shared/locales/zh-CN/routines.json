@@ -29,6 +29,7 @@
     "footnote": "定时任务只在 Tutti 打开时运行。智能体距离套餐限额不到 10% 时，定时任务会暂停。",
     "owner": "任务归属",
     "allOwners": "全部任务",
+    "botUnavailable": "暂时无法读取 Bot",
     "noBot": "未绑定 Bot"
   },
   "examples": {

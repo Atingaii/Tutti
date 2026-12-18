@@ -24,7 +24,7 @@ type GitPart = Omit<RepositorySummary, 'root' | 'name' | 'source'>
 
 const SUMMARY_CACHE_MS = 5_000
 const SUMMARY_CACHE_SIZE = 256
-const SUMMARY_CONCURRENCY = 4
+const SUMMARY_CONCURRENCY = 2
 
 const FAILED: GitPart = {
   branch: null,
@@ -95,15 +95,21 @@ export function createRepositorySummaries(
   const cache = new Map<string, { at: number; value: GitPart }>()
   const loads = new Map<string, Promise<GitPart>>()
 
+  // Share a bound across overlapping window requests, including invalidations.
+  const lanes = Array.from({ length: SUMMARY_CONCURRENCY }, () => Promise.resolve())
+  let nextLane = 0
+
   const read = (root: string): Promise<GitPart> => {
     const key = keyOf(root)
     const cached = cache.get(key)
     if (cached && now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value)
     let load = loads.get(key)
     if (!load) {
-      load = Promise.resolve(getGitlabOptions?.())
+      const lane = nextLane++ % lanes.length
+      load = lanes[lane]!.then(() => getGitlabOptions?.())
         .then((gitlabOptions) => readRepositorySummary(exec, root, gitlabOptions))
         .then((value) => {
+          if (loads.get(key) !== load) return value
           cache.delete(key)
           cache.set(key, { at: now(), value })
           while (cache.size > SUMMARY_CACHE_SIZE) {
@@ -113,7 +119,13 @@ export function createRepositorySummaries(
           }
           return value
         })
-        .finally(() => loads.delete(key))
+        .finally(() => {
+          if (loads.get(key) === load) loads.delete(key)
+        })
+      lanes[lane] = load.then(
+        () => {},
+        () => {},
+      )
       loads.set(key, load)
     }
     return load
@@ -128,7 +140,9 @@ export function createRepositorySummaries(
     }))) as RepositorySummaryReader
 
   summarize.invalidate = (root: string) => {
-    cache.delete(keyOf(root))
+    const key = keyOf(root)
+    cache.delete(key)
+    loads.delete(key)
   }
 
   return summarize

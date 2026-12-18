@@ -3719,6 +3719,7 @@ describe('SESSION_TOOLS outputSchema validation', () => {
       }),
       started: () => [],
       usages: async (): Promise<SessionUsageItem[]> => [
+        { sessionId: 'starter', usage: { used: 5120, size: 512000, cost: null, tokens: null } },
         { sessionId: 'idle-1', usage: { used: 1000, size: 10000, cost: null, tokens: null } },
       ],
       limits: () => DEFAULT_STARTED_LIMITS,
@@ -3746,8 +3747,12 @@ describe('SESSION_TOOLS outputSchema validation', () => {
     } as unknown as SessionToolsDeps)
 
     expectValidOutput('list_sessions', await t.call(caller, 'list_sessions', {}))
-    expectValidOutput('get_session', await t.call(caller, 'get_session', { id: 'starter' }))
-    expectValidOutput('get_session', await t.call(caller, 'get_session', { id: 'child-1' }))
+    const self = await t.call(caller, 'get_session', { id: 'starter' })
+    const child = await t.call(caller, 'get_session', { id: 'child-1' })
+    expectValidOutput('get_session', self)
+    expectValidOutput('get_session', child)
+    expect(self.structuredContent?.context_usage).toEqual({ used: 5120, size: 512000, percent: 1 })
+    expect(child.structuredContent).not.toHaveProperty('context_usage')
     expectValidOutput(
       'get_session',
       await t.call(caller, 'get_session', { id: 'child-1', reply_limit: 5 }),

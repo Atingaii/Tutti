@@ -2,7 +2,7 @@ import { hello, HostLink } from '@shared/remote/link'
 import type { Hello } from '@shared/remote/protocol'
 import { decodeRelayBytes } from '@shared/remote/relay'
 import type { WorkspaceMachine } from './api'
-import { workspaceDial } from './peers'
+import { workspaceLinks } from './peers'
 import type { WorkspaceSession } from './session'
 import type { TerminalInfo } from '@shared/terminal-host'
 
@@ -97,14 +97,14 @@ export async function withUpdateLink<T>(
     return run(existing)
   }
   const abort = new AbortController()
-  const dial = workspaceDial(session, machine, abort.signal, () => false)
+  const routing = workspaceLinks(session, machine, abort.signal, () => false)
   const link = new HostLink({
-    dial,
-    routes: () => [{ key: 'host', relay: true, dial }],
+    ...routing.options,
     hostKey: decodeRelayBytes(machine.hostKey)!,
     key: await session.deviceKey(),
     hello: hello(client, undefined, account),
   })
+  routing.attach(link)
   const timer = window.setTimeout(() => abort.abort(), 25_000)
   try {
     await new Promise<void>((resolve, reject) => {

@@ -133,6 +133,8 @@ export type Dial = (signal?: AbortSignal) => Promise<Transport>
 
 /** One way to the host: a key that names it for ranking, whether a relay carries it, its dial. */
 export interface LinkRoute {
+  /** Workspace routes in a lower tier start first. Untiered links retain their own policy. */
+  tier?: number
   key: string
   relay: boolean
   /** Optional server-reported load penalty in ms for relay routes. */
@@ -387,6 +389,8 @@ export class HostLink {
   /** Moving the session to another route, or taking it over on a connection kept aside. */
   private taking = false
   private comparing: Promise<boolean> | null = null
+  private routeSince = 0
+  private routeEpoch = 0
   private readonly compares = new CompareTimer(() => void this.compare())
   /** The connection a move left, until its move is welcomed or it takes the session back. */
   private aside: Aside | null = null
@@ -408,7 +412,13 @@ export class HostLink {
 
   /** Triggers an immediate route comparison (or reconnect try) after a relay preference change. */
   recheckRoutes(): void {
-    if (this.stopped || this.connecting || this.taking) return
+    if (this.stopped) return
+    this.routeEpoch++
+    if (this.connecting || this.taking) {
+      // Never cancel a hello that might already have spent its resume token.
+      if (this.routes().some((r) => r.tier !== undefined)) this.dialing?.controller.abort()
+      return
+    }
     if (this.session) {
       this.compareSoon(0)
       return
@@ -644,11 +654,12 @@ export class HostLink {
     try {
       const routes = this.routes()
       const preferred = this.options.preferredRelay?.() ?? null
-      const preferredHealthy = preferred !== null && !this.times.isCoolingDown(preferred)
+      const tiered = routes.some((route) => route.tier !== undefined)
+      const preferredHealthy = !tiered && preferred !== null && !this.times.isCoolingDown(preferred)
       const healthy = routes.filter((entry) => !this.times.isCoolingDown(entry.key))
       const primary = preferredHealthy
         ? routes.filter((entry) => !entry.relay || entry.key === preferred)
-        : healthy.length > 0
+        : !tiered && healthy.length > 0
           ? healthy
           : routes
       const primaryKeys = new Set(primary.map((entry) => entry.key))
@@ -824,7 +835,14 @@ export class HostLink {
     this.session = session
     this.failures = 0
     this.syncKeepaliveWaiting(session)
+    this.routeSince = Date.now()
     this.options.onRoute?.(route)
+    if (route.tier !== undefined && resumable(session) && this.resumeToken) {
+      const selected = this.options.preferredRelay?.()
+      this.compareSoon(
+        selected && selected !== route.key && !this.times.isCoolingDown(selected) ? 0 : 60_000,
+      )
+    }
     for (const message of later.splice(0)) {
       if (message.kind === 'json') this.receive(session, message.value)
       else this.receiveBytes(session, message.stream, message.data)
@@ -912,18 +930,34 @@ export class HostLink {
     const session = this.session
     if (this.stopped || this.connecting || this.taking || !session) return false
     if (!resumable(session) || this.resumeToken === null) return false
+    const epoch = this.routeEpoch
+    const tiered = session.route.tier !== undefined
     const preferred = this.options.preferredRelay?.() ?? null
     const suspect = failing || earlySession !== undefined
-    const allOthers = this.routes().filter((route) => route.key !== session.route.key)
+    const routes = this.routes()
+    const currentTier = routes.find((r) => r.key === session.route.key)?.tier ?? Infinity
+    if (tiered && !suspect) {
+      if (this.options.visible?.() === false) return false
+      if (routes.some((r) => r.key !== session.route.key && (r.tier ?? 0) <= currentTier)) {
+        this.compareSoon(60_000)
+      }
+    }
+    const allOthers = routes.filter((route) => {
+      if (route.key === session.route.key) return false
+      if (!tiered || suspect) return true
+      if (this.times.isCoolingDown(route.key)) return false
+      return (route.tier ?? 0) <= currentTier
+    })
     const others =
-      !suspect && preferred !== null
+      !tiered && !suspect && preferred !== null
         ? !session.route.relay || session.route.key === preferred
           ? allOthers.filter((route) => !route.relay)
           : allOthers.filter((route) => !route.relay || route.key === preferred)
         : allOthers
     if (others.length === 0) return false
     this.compares.started()
-    const probed = await Promise.all(others.map((route) => this.probe(route)))
+    const candidates = tiered ? others.slice(0, 3) : others
+    const probed = await Promise.all(candidates.map((route) => this.probe(route)))
     const opened = probed.flatMap(({ opened, ...route }) => (opened ? [{ ...route, opened }] : []))
     for (const path of probed) {
       if (path.opened) this.times.sample(path.key, path.opened.channel.handshakeMs)
@@ -936,10 +970,35 @@ export class HostLink {
     }
     const effectiveFailing =
       failing || (earlySession === session && session.keepalive?.pingPending === true)
-    const moving = this.session === session && !this.taking && !this.stopped
+    const moving =
+      this.session === session && !this.taking && !this.stopped && epoch === this.routeEpoch
+    if (tiered && epoch !== this.routeEpoch) this.compareSoon(0)
     let target: (LinkRoute & { opened: Opened }) | null = null
     if (moving) {
-      if (!effectiveFailing && preferred !== null) {
+      if (tiered && !effectiveFailing) {
+        // Match the native failback dwell. A deliberate user selection can move immediately.
+        const higher = opened.filter((r) => (r.tier ?? 0) < currentTier)
+        if (
+          higher.length &&
+          (Date.now() - this.routeSince >= 60_000 ||
+            currentTier === Infinity ||
+            preferred === higher[0]?.key)
+        ) {
+          const bestTier = Math.min(...higher.map((r) => r.tier ?? 0))
+          target =
+            rankPaths(
+              higher.filter((r) => r.tier === bestTier),
+              this.times,
+            )[0] ?? null
+        }
+        if (!target) {
+          const best = rankPaths(
+            opened.filter((r) => r.tier === currentTier),
+            this.times,
+          )[0]
+          if (best && shouldMove(current, best, this.times, false)) target = best
+        }
+      } else if (!effectiveFailing && preferred !== null) {
         const directOpened = opened.filter((path) => !path.relay)
         if (directOpened.length > 0) {
           const rankedDirect: PathRef[] = rankPaths([current, ...directOpened], this.times)
@@ -990,17 +1049,16 @@ export class HostLink {
     let transport: Transport | null = null
     let untrackTransport: (() => void) | null = null
     let late = false
+    const probe = new AbortController()
     const onStop = (): void => {
+      probe.abort()
       late = true
       transport?.close()
     }
     this.stopController.signal.addEventListener('abort', onStop, { once: true })
-    const timer = setTimeout(() => {
-      late = true
-      transport?.close()
-    }, PROBE_TIMEOUT_MS)
+    const timer = setTimeout(onStop, PROBE_TIMEOUT_MS)
     try {
-      transport = await route.dial()
+      transport = await route.dial(probe.signal)
       if (late || this.isStale(gen)) throw new Error('Too late')
       const dialed = transport
       untrackTransport = this.trackPending(() => dialed.close())
@@ -1033,7 +1091,7 @@ export class HostLink {
     }
   }
 
-  /** Every route at once; the first to finish its handshake wins and the others are closed. */
+  /** Race authenticated handshakes. A lower tier starts after silence or immediately on failure. */
   private race(
     routes: LinkRoute[],
     gen: number,
@@ -1045,64 +1103,104 @@ export class HostLink {
       let failed = 0
       let dropped = false
       let done = false
+      // Tier scheduling adapted from https://github.com/KettuAI/Kettu/blob/v0.1.83/src/shared/remote/relay-device.ts
+      const attempts = new Set<AbortController>()
+      const groups = new Map<number, LinkRoute[]>()
+      for (const route of routes) {
+        const tier =
+          route.tier === undefined
+            ? 0
+            : route.tier + (this.times.isCoolingDown(route.key) ? 1000 : 0)
+        const group = groups.get(tier) ?? []
+        group.push(route)
+        groups.set(tier, group)
+      }
+      const tiers = [...groups.entries()]
+        .sort(([a], [b]) => a - b)
+        .flatMap(([, group]) => {
+          if (group[0]?.tier === undefined) return [group]
+          const sorted = rankPaths(group, this.times)
+          const batches: LinkRoute[][] = []
+          for (let i = 0; i < sorted.length; i += 3) batches.push(sorted.slice(i, i + 3))
+          return batches
+        })
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let next = 0
+      const finish = () => {
+        done = true
+        clearTimeout(timer)
+        signal.removeEventListener('abort', onStop)
+        for (const controller of attempts) controller.abort()
+      }
       const onStop = (): void => {
         if (done) return
-        done = true
+        finish()
         reject(aborted())
       }
+      if (signal.aborted) return onStop()
       signal.addEventListener('abort', onStop, { once: true })
-      const finish = (): void => {
-        signal.removeEventListener('abort', onStop)
-      }
-      for (const route of routes) {
-        void (async () => {
-          let transport: Transport | null = null
-          let untrackTransport: (() => void) | null = null
-          try {
-            transport = await route.dial(signal)
-            if (done || this.isStale(gen)) {
-              transport.close()
-              return
-            }
-            signal.addEventListener('abort', () => transport?.close(), { once: true })
-            const dialed = transport
-            untrackTransport = this.trackPending(() => dialed.close())
-            const { opened } = await startDeviceChannel({
-              transport,
-              hostKey: this.options.hostKey,
-              key: this.options.key,
-              hello: null,
-            })
-            if (done || this.isStale(gen)) {
-              transport.close()
-              void opened.then(
-                (lateChannel) => lateChannel.close(),
-                () => {},
-              )
-              return
-            }
-            const channel = await opened
-            if (done || this.isStale(gen)) {
-              channel.close()
-              transport.close()
-              return
-            }
-            done = true
-            finish()
-            resolve({ opened: { channel, transport }, route })
-          } catch (error) {
-            transport?.close()
-            if (error instanceof HandshakeDropped) dropped = true
-            if (++failed === routes.length && !done) {
-              done = true
+      const advance = () => {
+        if (done || next >= tiers.length) return
+        clearTimeout(timer)
+        const index = next++
+        const group = tiers[index]!
+        let pending = group.length
+        if (next < tiers.length) timer = setTimeout(advance, 1800)
+        for (const route of group) {
+          const controller = new AbortController()
+          attempts.add(controller)
+          void (async () => {
+            let transport: Transport | null = null
+            let untrackTransport: (() => void) | null = null
+            try {
+              transport = await route.dial(controller.signal)
+              if (done || this.isStale(gen)) {
+                transport.close()
+                return
+              }
+              controller.signal.addEventListener('abort', () => transport?.close(), { once: true })
+              const dialed = transport
+              untrackTransport = this.trackPending(() => dialed.close())
+              const { opened } = await startDeviceChannel({
+                transport,
+                hostKey: this.options.hostKey,
+                key: this.options.key,
+                hello: null,
+              })
+              if (done || this.isStale(gen)) {
+                transport.close()
+                void opened.then(
+                  (lateChannel) => lateChannel.close(),
+                  () => {},
+                )
+                return
+              }
+              const channel = await opened
+              if (done || this.isStale(gen)) {
+                channel.close()
+                transport.close()
+                return
+              }
+              attempts.delete(controller)
               finish()
-              reject(dropped ? new HandshakeDropped() : error)
+              resolve({ opened: { channel, transport }, route })
+            } catch (error) {
+              transport?.close()
+              if (done) return
+              if (route.tier !== undefined) this.times.failed(route.key)
+              if (error instanceof HandshakeDropped) dropped = true
+              if (++failed === routes.length) {
+                finish()
+                reject(dropped ? new HandshakeDropped() : error)
+              } else if (--pending === 0 && next === index + 1) advance()
+            } finally {
+              attempts.delete(controller)
+              untrackTransport?.()
             }
-          } finally {
-            untrackTransport?.()
-          }
-        })()
+          })()
+        }
       }
+      advance()
     })
   }
 

@@ -4,13 +4,13 @@ import { isOtherHostMethod, type HostSessionChange } from '@shared/host-sessions
 import type { TuttiApi } from '@shared/ipc'
 import { deviceId } from '@shared/remote/device'
 import type { HostsStatus, HostStatus, RelayProblem } from '@shared/remote/hosts'
-import { hello, HostLink, retryDelay, type Dial } from '@shared/remote/link'
+import { hello, HostLink, retryDelay, type Dial, type LinkRoute } from '@shared/remote/link'
 import type { KeyPair } from '@shared/remote/noise'
 import { BACKGROUND_PACE_MS, type Hello } from '@shared/remote/protocol'
 import { decodeRelayBytes } from '@shared/remote/relay'
 import { dialRelay } from '@shared/remote/relay-device'
 import { webSocketTransport } from '@shared/remote/websocket-transport'
-import { TUTTI_ORIGIN, workspaceRelayAddress, ipRelayOrigin } from '@shared/remote/workspace'
+import { workspaceRelayAddress } from '@shared/remote/workspace'
 import type { TerminalEvent } from '@shared/terminal-host'
 import {
   WorkspaceError,
@@ -24,105 +24,118 @@ const ROSTER_GRACE_MS = 12_000
 const RELAY_TIMEOUT_MS = 15_000
 const RESUME_GRACE_MS = 5_000
 
-export function workspaceDial(
+export function workspaceLinks(
   session: WorkspaceSession,
   machine: WorkspaceMachine,
   lifetime: AbortSignal,
   welcomed: () => boolean,
   onRelayResult?: (reason?: RelayProblem) => void,
-): Dial {
-  const origin = window.tutti?.workspaceRequest ? TUTTI_ORIGIN : location.origin
+) {
+  const { router } = session
+  const host = machine.relayId
+  const durations = new Map<string, number>()
   let firstJoin: number | undefined
-  return async (attempt) => {
-    const signal = attempt ? AbortSignal.any([lifetime, attempt]) : lifetime
-    signal.throwIfAborted()
-    // A freshly registered browser may reach a computer before its next roster refresh.
-    if (!welcomed() && firstJoin !== undefined) {
-      const wait = ROSTER_GRACE_MS - (performance.now() - firstJoin)
-      if (wait > 0) {
-        await new Promise<void>((resolve, reject) => {
-          const timer = window.setTimeout(() => {
-            signal.removeEventListener('abort', abort)
-            resolve()
-          }, wait)
-          function abort() {
-            window.clearTimeout(timer)
-            reject(signal.reason)
-          }
-          signal.addEventListener('abort', abort, { once: true })
-        })
-      }
-    }
-    signal.throwIfAborted()
-    const token = await session.relayToken().catch((error: unknown) => {
-      if (!signal.aborted)
-        onRelayResult?.(
-          error instanceof WorkspaceError && error.status === 401 ? 'signed_out' : 'unreachable',
-        )
-      throw error
-    })
-    signal.throwIfAborted()
-    const host = machine.relayId
-    void session.router.measure()
-    const plan = session.relayPlan(host, token)
-    if (plan.some((r) => ipRelayOrigin(r.url))) {
-      await session.router.network.prepare()
+  let link: HostLink | undefined
+  const via =
+    (id: string, url: string): Dial =>
+    async (attempt) => {
+      const signal = attempt ? AbortSignal.any([lifetime, attempt]) : lifetime
       signal.throwIfAborted()
+      // A freshly registered browser may reach a computer before its next roster refresh.
+      if (!welcomed() && firstJoin !== undefined) {
+        const wait = ROSTER_GRACE_MS - (performance.now() - firstJoin)
+        if (wait > 0) {
+          await new Promise<void>((resolve, reject) => {
+            const timer = window.setTimeout(() => {
+              signal.removeEventListener('abort', abort)
+              resolve()
+            }, wait)
+            function abort() {
+              window.clearTimeout(timer)
+              reject(signal.reason)
+            }
+            signal.addEventListener('abort', abort, { once: true })
+          })
+        }
+      }
+      signal.throwIfAborted()
+      const token = await session.relayToken().catch((error: unknown) => {
+        if (!signal.aborted)
+          onRelayResult?.(
+            error instanceof WorkspaceError && error.status === 401 ? 'signed_out' : 'unreachable',
+          )
+        throw error
+      })
+      signal.throwIfAborted()
+      void router.measure()
+      await router.network.prepare(url)
+      signal.throwIfAborted()
+      const allowed = router.plan(host).find((n) => n.id === id && n.url === url)
+      const credential = allowed && session.relayCredential(allowed, token)
+      if (!credential) throw new Error('Relay is no longer authorized')
+      const start = performance.now()
+      const joined = await dialRelay({
+        relays: [{ url, token: credential }],
+        id: host,
+        token: null,
+        openSocket: (address) => {
+          const relay = new URL(address).origin.replace(/^ws/, 'http')
+          if (relay !== url) throw new Error('Unlisted relay')
+          return router.network.open(
+            url === router.primary ? workspaceRelayAddress(url, address) : address,
+            url,
+          )
+        },
+        timeoutMs: RELAY_TIMEOUT_MS,
+        drained: () => {
+          if (joined.kind !== 'joined') return
+          const leave = () => joined.socket.close()
+          if (link) link.drained(url, leave)
+          else leave()
+        },
+        signal,
+      })
+      if (
+        joined.kind === 'forbidden' ||
+        (joined.kind === 'refused' && joined.reason === 'unauthorized')
+      )
+        session.forgetRelayToken()
+      if (signal.aborted && joined.kind === 'joined') joined.socket.close()
+      signal.throwIfAborted()
+      onRelayResult?.(
+        joined.kind === 'offline'
+          ? 'host_offline'
+          : joined.kind === 'unreachable'
+            ? 'unreachable'
+            : joined.kind === 'forbidden'
+              ? 'wrong_account'
+              : undefined,
+      )
+      if (joined.kind !== 'joined') throw new Error(`Could not reach the computer: ${joined.kind}`)
+      durations.set(url, performance.now() - start)
+      firstJoin ??= performance.now()
+      return webSocketTransport(joined.socket, true, router.network.bufferType(joined.socket))
     }
-    const started = new Map<string, number>()
-    const joined = await dialRelay({
-      relays: plan,
-      id: host,
-      token: null,
-      staggerMs: session.router.preferred ? 450 : 110,
-      attempted: (url, result) => {
-        if (result === 'unreachable') session.router.miss(host, url)
+  return {
+    attach(current: HostLink) {
+      link = current
+      router.onPolicyChange(() => current.recheckRoutes(), lifetime)
+    },
+    options: {
+      dial: via('main', router.primary),
+      routes: (): LinkRoute[] =>
+        router.plan(host).map(({ id, url, tier }) => ({
+          key: url,
+          tier,
+          relay: true,
+          dial: via(id, url),
+        })),
+      preferredRelay: () => router.plan(host).find((n) => n.tier === -1)?.url ?? null,
+      onRoute: (route: LinkRoute | null) => {
+        router.connected(host, route?.key, route ? durations.get(route.key) : undefined)
+        if (route) onRelayResult?.()
       },
-      openSocket: (url) => {
-        const target = new URL(url)
-        const relay = target.origin.replace(/^ws/, 'http')
-        if (!plan.some((e) => e.url === relay)) throw new Error('Unlisted relay')
-        started.set(relay, performance.now())
-        return session.router.network.open(
-          relay === origin ? workspaceRelayAddress(origin, url) : url,
-          relay,
-        )
-      },
-      timeoutMs: RELAY_TIMEOUT_MS,
-      drained: (url) => {
-        if (joined.kind === 'joined' && url === joined.relay) joined.socket.close()
-      },
-      signal,
-    })
-    if (
-      joined.kind === 'forbidden' ||
-      (joined.kind === 'refused' && joined.reason === 'unauthorized')
-    )
-      session.forgetRelayToken()
-    if (signal.aborted && joined.kind === 'joined') joined.socket.close()
-    signal.throwIfAborted()
-    onRelayResult?.(
-      joined.kind === 'offline'
-        ? 'host_offline'
-        : joined.kind === 'unreachable'
-          ? 'unreachable'
-          : joined.kind === 'forbidden'
-            ? 'wrong_account'
-            : undefined,
-    )
-    if (joined.kind !== 'joined') throw new Error(`Could not reach the computer: ${joined.kind}`)
-    const at = performance.now()
-    session.router.win(host, joined.relay, at - (started.get(joined.relay) ?? at))
-    joined.socket.addEventListener(
-      'close',
-      () => {
-        if (!signal.aborted && performance.now() - at < 10_000)
-          session.router.miss(host, joined.relay)
-      },
-      { once: true },
-    )
-    firstJoin ??= performance.now()
-    return webSocketTransport(joined.socket, true, session.router.network.bufferType(joined.socket))
+    },
   }
 }
 
@@ -189,7 +202,7 @@ export function workspacePeers(
     const hostKey = decodeRelayBytes(machine.hostKey)!
     let welcomed = false
     let failure: RelayProblem | undefined
-    const dial = workspaceDial(
+    const routing = workspaceLinks(
       session,
       machine,
       abort.signal,
@@ -199,8 +212,7 @@ export function workspacePeers(
       },
     )
     const link = new HostLink({
-      dial,
-      routes: () => [{ key: 'host', relay: true, dial }],
+      ...routing.options,
       hostKey,
       key,
       hello: hello(client, undefined, account),
@@ -222,6 +234,7 @@ export function workspacePeers(
       },
       visible: () => document.visibilityState === 'visible',
     })
+    routing.attach(link)
     const peer: Peer = {
       machine,
       link,
@@ -235,7 +248,7 @@ export function workspacePeers(
         addresses: [],
         relay: {
           id: machine.relayId,
-          urls: [window.tutti?.workspaceRequest ? TUTTI_ORIGIN : location.origin],
+          urls: [session.router.primary],
         },
         deviceName: '',
         addedAt: Date.now(),

@@ -87,6 +87,47 @@ afterEach(() => {
 })
 
 describe('starting', () => {
+  it.each(['abort', 'exit', 'close'])(
+    'settles before the first SSE frame on %s',
+    async (reason) => {
+      const signal = new AbortController()
+      const server = new FakeServer()
+      let exit!: () => void
+      const exited = new Promise<void>((resolve) => {
+        exit = resolve
+      })
+      let stopped = 0
+      const connection = new OpenCodeConnection(
+        { hooks: { log: () => {} } } as unknown as HostedContext,
+        async () => ({
+          api: {
+            ...server.api,
+            events: (_onEvent, stream) =>
+              new Promise<void>((resolve) => {
+                stream.addEventListener('abort', () => resolve(), { once: true })
+              }),
+          },
+          version: '2.3.2',
+          exited,
+          stop: () => {
+            stopped++
+          },
+        }),
+        { exitDrainMs: 0 },
+      )
+      open.push(connection)
+      const pending = connection.initialize('0.0.0', signal.signal)
+      const checked = expect(pending).rejects.toBeInstanceOf(Error)
+      await settle()
+      if (reason === 'abort') signal.abort()
+      else if (reason === 'exit') exit()
+      else connection.close()
+      await checked
+      expect(stopped).toBe(1)
+    },
+    2000,
+  )
+
   it('says what the server path can do, steering and forks at a message among it', async () => {
     const server = new FakeServer()
     const connection = new OpenCodeConnection(

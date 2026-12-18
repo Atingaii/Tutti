@@ -180,3 +180,46 @@ export function workspaceGrants(value: unknown): WorkspaceGrant[] {
       : []
   })
 }
+
+// A preference never introduces an origin. The account roster must advertise
+// both the node and its connection to this particular computer.
+export function workspaceCandidates(
+  primary: string,
+  host: string,
+  routes: readonly WorkspaceRoute[],
+  selection: string,
+) {
+  const fixed = selection.startsWith('fixed:')
+  const preferred = fixed ? selection.slice(6) : selection
+  const candidates = [{ id: 'main', url: primary, priority: 50, online: true, rtt: 0 }]
+  for (const route of routes) {
+    const rtt = route.hosts[host]
+    if (rtt === undefined || route.url === primary || route.id === 'main') continue
+    candidates.push({
+      id: route.id,
+      url: route.url,
+      priority: route.priority,
+      online: route.online,
+      rtt,
+    })
+  }
+  return candidates
+    .filter((n) => !fixed || n.id === preferred)
+    .map((n) => ({
+      ...n,
+      tier: n.id === preferred ? -1 : n.priority + (n.online ? 0 : 101),
+    }))
+    .sort((a, b) => a.tier - b.tier || a.rtt - b.rtt)
+}
+
+export function workspaceCredential(
+  primary: string,
+  endpoint: { id: string; url: string },
+  token: string,
+  grants: readonly WorkspaceGrant[],
+): string | undefined {
+  if (endpoint.url === primary || endpoint.id === 'main') {
+    return endpoint.url === primary && endpoint.id === 'main' ? token : undefined
+  }
+  return grants.find((g) => g.url === endpoint.url && g.id === endpoint.id)?.token
+}

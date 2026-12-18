@@ -61,10 +61,13 @@ export class RelayNetwork {
     document.body.appendChild(frame)
   }
 
-  async prepare() {
-    if (!this.current) return
-    // A stalled policy request must not hold up the primary connection.
-    await Promise.race([this.current.ready, new Promise<void>((done) => setTimeout(done, 220))])
+  async prepare(origin: string) {
+    if (window.tutti?.workspaceRequest || !ipRelayOrigin(origin)) return
+    // The primary is dialed separately. A slow policy frame must not disqualify the IP relay.
+    const network = this.current
+    if (!network?.addresses.has(origin) || !(await network.ready) || network !== this.current) {
+      throw new Error('Relay policy unavailable')
+    }
   }
 
   async ping(url: string, init: RequestInit) {

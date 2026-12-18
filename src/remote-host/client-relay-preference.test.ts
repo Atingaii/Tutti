@@ -496,10 +496,10 @@ describe('HostClient relay preference routing and credential isolation', () => {
 })
 
 describe('shared HostLink manual relay preference locking', () => {
-  it(
-    'stays locked on the preferred relay during background comparison and switches immediately on recheckRoutes',
+  it.each([false, true])(
+    'stays locked on the preferred relay and switches immediately on recheckRoutes (tiered=%s)',
     { timeout: 20_000 },
-    async () => {
+    async (tiered) => {
       const hostKey = await generateKeyPair()
       const deviceKey = await generateKeyPair()
       const hostDir = tempDir()
@@ -544,7 +544,8 @@ describe('shared HostLink manual relay preference locking', () => {
 
       const link = new HostLink({
         dial: routes[0]!.dial,
-        routes: () => routes,
+        routes: () =>
+          tiered ? routes.map((r) => ({ ...r, tier: r.key === preferred ? -1 : 50 })) : routes,
         preferredRelay: () => preferred,
         onRoute: (route) => observedRoutes.push(route?.key ?? null),
         hostKey: hostKey.publicKey,

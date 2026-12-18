@@ -683,7 +683,12 @@ export class OpenCodeConnection implements AgentConnection {
     void server.exited.then(() => void this.onServerExited())
     void this.listen()
     // Nothing is sent before the stream is open, since it replays nothing.
-    await this.up
+    try {
+      await this.streaming(signal)
+    } catch (error) {
+      this.close()
+      throw error
+    }
     return {
       name: 'OpenCode',
       version: server.version,
@@ -1921,18 +1926,29 @@ export class OpenCodeConnection implements AgentConnection {
 
   // The event stream.
 
-  private streaming(): Promise<void> {
-    if (this.done) return Promise.reject(new AgentRequestError('closed', 'OpenCode stopped'))
-    let timer: ReturnType<typeof setTimeout> | null = null
-    const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new AgentRequestError('agent_error', t('opencode.noEvents'))),
-        STREAM_WAIT_MS,
-      )
-    })
-    return Promise.race([this.up, late]).finally(() => {
-      if (timer) clearTimeout(timer)
-    })
+  private async streaming(signal?: AbortSignal): Promise<void> {
+    const stopped = this.stream.signal
+    const closed = () => new AgentRequestError('closed', 'OpenCode stopped')
+    signal?.throwIfAborted()
+    if (this.done || this.exiting) throw closed()
+    const wait = Promise.withResolvers<never>()
+    const onStop = () => wait.reject(closed())
+    const onAbort = () => wait.reject(signal?.reason ?? closed())
+    const timer = setTimeout(
+      () => wait.reject(new AgentRequestError('agent_error', t('opencode.noEvents'))),
+      STREAM_WAIT_MS,
+    )
+    stopped.addEventListener('abort', onStop, { once: true })
+    signal?.addEventListener('abort', onAbort, { once: true })
+    try {
+      await Promise.race([this.up, wait.promise])
+      signal?.throwIfAborted()
+      if (this.done || this.exiting) throw closed()
+    } finally {
+      clearTimeout(timer)
+      stopped.removeEventListener('abort', onStop)
+      signal?.removeEventListener('abort', onAbort)
+    }
   }
 
   private async listen(): Promise<void> {

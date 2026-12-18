@@ -396,11 +396,13 @@ export class RemoteHost {
   /** Tells every device why and stops for good, as when Tutti quits. */
   stop(): Promise<void> {
     this.quitting = true
-    this.changes = this.changes.then(async () => {
-      await this.end('stopping')
-      await this.releaseDevices()
+    return this.enqueue(async () => {
+      try {
+        await this.end('stopping')
+      } finally {
+        await this.releaseDevices()
+      }
     })
-    return this.changes
   }
 
   /** Pairs a device; false while the host does not serve devices. */
@@ -1203,7 +1205,7 @@ export class RemoteHost {
    * not on.
    */
   reset(): Promise<void> {
-    const run = this.changes.then(async () => {
+    return this.enqueue(async () => {
       if (!this.host || !this.serving || !this.latest) throw new Error(t('remoteHost.notOn'))
       const answer = await this.request((requestId) => ({ type: 'remote-host:reset', requestId }))
       if (!answer) throw new Error(t('remoteHost.resetFailed'))
@@ -1213,8 +1215,6 @@ export class RemoteHost {
       this.relayIdentity = null
       await this.apply()
     })
-    this.changes = run.catch(() => {})
-    return run
   }
 
   private toServer(message: MainToRemoteHost): boolean {
@@ -1229,7 +1229,7 @@ export class RemoteHost {
     served: () => boolean | Promise<boolean>,
     stored: (devices: StoredDevices) => Promise<boolean>,
   ): Promise<boolean> {
-    const run = this.changes.then(async () => {
+    return this.enqueue(async () => {
       if (this.serving) return served()
       if (!this.stored) return false
       const changed = await stored(this.stored)
@@ -1237,6 +1237,11 @@ export class RemoteHost {
       if (changed) this.deps.changed?.()
       return changed
     })
+  }
+
+  // Surface the error to its caller without poisoning later changes or shutdown.
+  private enqueue<T>(change: () => Promise<T>): Promise<T> {
+    const run = this.changes.then(change)
     this.changes = run.then(
       () => {},
       () => {},
@@ -1262,8 +1267,7 @@ export class RemoteHost {
   }
 
   private reconcile(): Promise<void> {
-    this.changes = this.changes.then(() => this.apply())
-    return this.changes
+    return this.enqueue(() => this.apply())
   }
 
   /** Runs the process while anything needs it, serving devices while the setting is on. */

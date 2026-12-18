@@ -250,3 +250,43 @@ describe('HostLink stop lifecycle (#5987)', () => {
     expect(link.currentRoute).toBeNull()
   })
 })
+
+describe('Workspace relay tiers', () => {
+  it('gives the preferred tier a head start and skips it immediately on refusal', async () => {
+    const hostKey = await generateKeyPair()
+    const attempts: string[] = []
+    let fail!: () => void
+    const gate = new Promise<never>((_, reject) => {
+      fail = () => reject(new Error('refused'))
+    })
+    const link = new HostLink({
+      hostKey: hostKey.publicKey,
+      key: await generateKeyPair(),
+      hello: hello({ kind: 'web', version: '1.0.0-test', platform: 'linux' }),
+      dial: async () => {
+        throw new Error('unexpected')
+      },
+      routes: () =>
+        [50, 10].map((tier) => ({
+          key: String(tier),
+          relay: true,
+          tier,
+          dial: async () => {
+            attempts.push(String(tier))
+            if (tier === 10) return gate
+            throw new Error('offline')
+          },
+        })),
+    })
+    try {
+      link.start()
+      await tick()
+      expect(attempts).toEqual(['10'])
+      fail()
+      await tick()
+      expect(attempts).toEqual(['10', '50'])
+    } finally {
+      link.stop()
+    }
+  })
+})

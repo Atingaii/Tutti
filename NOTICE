@@ -37,3 +37,10 @@ https://github.com/KettuAI/Kettu/commit/b4c83619f
 https://github.com/KettuAI/Kettu/commit/6c081ec68
 https://github.com/KettuAI/Kettu/commit/f427b68be
 https://github.com/KettuAI/Kettu/commit/592f22276
+
+Relay tier scheduling and failback adapted from Kettu v0.1.83 by Amigoer
+and contributors for Tutti workspace connections on 2026-12-18.
+https://github.com/KettuAI/Kettu/blob/v0.1.83/src/shared/remote/relay-device.ts
+https://github.com/KettuAI/Kettu/blob/v0.1.83/src/remote-host/client.ts
+Session context reporting adapted from the same release.
+https://github.com/KettuAI/Kettu/blob/v0.1.83/src/agent-host/session-tools.ts

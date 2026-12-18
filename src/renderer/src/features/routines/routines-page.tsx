@@ -44,7 +44,7 @@ import { BotAvatar } from '@renderer/features/bots/bot-avatar'
 import { TurnDots } from '@renderer/features/session/turn-dots'
 import { AwayContent, WindowHostAway } from '@renderer/features/shell/window-host-away'
 import { basename, mediumAgo } from '@renderer/lib/format'
-import { errorMessage, routineHost } from '@renderer/lib/host'
+import { botHost, errorMessage, routineHost } from '@renderer/lib/host'
 import { isMac } from '@renderer/lib/platform'
 import { useNow } from '@renderer/lib/use-now'
 import { agentName } from '@renderer/stores/agents'
@@ -83,24 +83,32 @@ import { useWindowRoutines } from './window-routines'
 /** 记忆例程列表页的滚动位置，供详情页返回或从其他会话切回时恢复。 */
 let listScrollTop = 0
 
+function ownerKey(routine: { id: string; botId?: string | null }): string {
+  return JSON.stringify([routineHost(routine.id), routine.botId])
+}
+
 export default function RoutinesPage() {
   const { t } = useTranslation('routines')
   const { routines: unfiltered, read, hostId, away } = useWindowRoutines()
   const [owner, setOwner] = useState('')
   const bots = useBotsStore((s) => s.byId)
   const owners = useMemo(
-    () => [...new Set(unfiltered.flatMap((r) => (r.botId ? [r.botId] : [])))],
+    () =>
+      new Map(
+        unfiltered.flatMap((r) =>
+          r.botId ? [[ownerKey(r), { id: r.botId, on: routineHost(r.id) }] as const] : [],
+        ),
+      ),
     [unfiltered],
   )
   const selected =
-    owners.length &&
-    (owners.includes(owner) || (owner === '__none' && unfiltered.some((r) => !r.botId)))
+    owners.size && (owners.has(owner) || (owner === '__none' && unfiltered.some((r) => !r.botId)))
       ? owner
       : ''
   const routines = useMemo(
     () =>
       selected
-        ? unfiltered.filter((r) => (selected === '__none' ? !r.botId : r.botId === selected))
+        ? unfiltered.filter((r) => (selected === '__none' ? !r.botId : ownerKey(r) === selected))
         : unfiltered,
     [selected, unfiltered],
   )
@@ -282,7 +290,7 @@ export default function RoutinesPage() {
           </span>
           {!empty && !away && (
             <span className="k-rpage__head-actions">
-              {owners.length > 0 && (
+              {owners.size > 0 && (
                 <select
                   aria-label={t('page.owner')}
                   value={selected}
@@ -293,9 +301,10 @@ export default function RoutinesPage() {
                   {unfiltered.some((r) => !r.botId) && (
                     <option value="__none">{t('page.noBot')}</option>
                   )}
-                  {owners.map((id) => (
-                    <option key={id} value={id}>
-                      {bots[id]?.name ?? id}
+                  {Array.from(owners, ([key, { id, on }]) => (
+                    <option key={key} value={key}>
+                      {namesHosts && hostId === undefined ? hostName(on) + ' · ' : ''}
+                      {botHost(id) === on ? (bots[id]?.name ?? id) : id}
                     </option>
                   ))}
                 </select>
@@ -399,9 +408,8 @@ function RoutineRow({
   const name = routine.name
   const schedule = scheduleWords(routine.trigger.schedule)
   const agent = agentName(routine.agentId, routineOn)
-  // A routine run by a Bot names the Bot; only this computer's Bots run routines.
   const bot = useBotsStore((s) =>
-    routineOn === null && routine.botId ? s.byId[routine.botId] : undefined,
+    routine.botId && botHost(routine.botId) === routineOn ? s.byId[routine.botId] : undefined,
   )
   const projectName =
     project?.name ??
@@ -675,7 +683,9 @@ function RoutineRow({
               ) : (
                 <AgentMark agent={routine.agentId} size={13} hostId={routineOn} />
               )}
-              <span id={`${id}-agent`}>{bot ? bot.name : agent}</span>
+              <span id={`${id}-agent`}>
+                {bot ? bot.name : routine.botId ? t('page.botUnavailable') : agent}
+              </span>
             </span>
             {!hasActiveBadge && (
               <>

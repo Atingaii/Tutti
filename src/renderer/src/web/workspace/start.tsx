@@ -10,7 +10,7 @@ import { initSettings } from '@renderer/stores/settings'
 import { deviceName } from '../device-name'
 import type { RelayPageBase } from '../relay/start'
 import type { WorkspaceMachine, WorkspaceSnapshot } from './api'
-import { workspaceDial, workspacePeers } from './peers'
+import { workspaceLinks, workspacePeers } from './peers'
 import { WorkspaceWorkbench } from './workbench'
 import {
   type WorkspaceNotice,
@@ -96,9 +96,10 @@ async function openMachine(
     useWorkspaceStore.setState({ historyScope: { browser, primary } })
     const peers = workspacePeers(machine, session, key, base.client, snapshot.account.id, signal)
     await peers.reconcile(snapshot)
+    const routing = workspaceLinks(session, machine, signal, () => welcomed)
     await launchApp(
       {
-        dial: workspaceDial(session, machine, signal, () => welcomed),
+        ...routing.options,
         key,
         hostKey: decodeRelayBytes(machine.hostKey)!,
         known: { name: machine.name, deviceName: deviceName(base.browser) },
@@ -122,6 +123,7 @@ async function openMachine(
         virtualFrames: true,
         overrides: (link, api) => {
           linked = link
+          routing.attach(link)
           link.onState((state) => {
             if (state.kind === 'connected' && !welcomed) {
               welcomed = true

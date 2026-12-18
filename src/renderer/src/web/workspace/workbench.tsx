@@ -13,6 +13,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react'
 import {
   CheckmarkCircle02Icon,
@@ -612,7 +613,9 @@ export function WorkspaceWorkbench({
             {t('workspace.computers.add')}
           </Button>
         </div>
-        {!!snapshot.relays?.length && <RoutePicker session={session} snapshot={snapshot} />}
+        {(!!snapshot.relays?.length || !!session.router.preferred) && (
+          <RoutePicker session={session} snapshot={snapshot} />
+        )}
         {unavailable && !active && (
           <WorkspaceWarning>{t('workspace.errors.computerUnavailable')}</WorkspaceWarning>
         )}
@@ -1251,7 +1254,7 @@ function RoutePicker({
 }) {
   const { t } = useTranslation('web')
   const { router } = session
-  const [chosen, choose] = useState(() => router.preferred)
+  const chosen = useSyncExternalStore(router.subscribe, () => router.preferred)
   const [checking, setChecking] = useState(false)
   const options = [
     { id: 'main', name: t('workspace.routing.primary'), url: router.primary },
@@ -1259,29 +1262,36 @@ function RoutePicker({
   ]
   return (
     <div className="rounded-xl border border-border p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <label className="flex flex-1 items-center justify-between gap-2 text-ui font-medium">
+      <div className="grid grid-cols-[1fr_auto] items-center gap-2 sm:grid-cols-[1fr_minmax(0,auto)_auto]">
+        <label htmlFor="workspace-route" className="text-ui font-medium">
           {t('workspace.routing.label')}
-          <select
-            className="max-w-44 truncate rounded-lg border border-border bg-card px-2 py-1 text-small"
-            value={options.some((r) => r.id === chosen) ? chosen : ''}
-            onChange={(e) => {
-              router.select(e.target.value)
-              choose(e.target.value)
-            }}
-          >
-            <option value="">{t('workspace.routing.auto')}</option>
-            {options.map((o) => {
-              const ms = router.latency(o.url)
-              return (
-                <option key={o.id} value={o.id}>
-                  {o.name}
-                  {ms !== undefined ? ' · ' + ms + ' ms' : ''}
-                </option>
-              )
-            })}
-          </select>
         </label>
+        <select
+          id="workspace-route"
+          className="col-span-full row-start-2 min-w-0 truncate rounded-lg border border-border bg-card px-2 py-1 text-small sm:col-span-1 sm:row-auto sm:max-w-72"
+          value={chosen}
+          onChange={(e) => router.select(e.target.value)}
+        >
+          <option value="">{t('workspace.routing.auto')}</option>
+          {chosen && !options.some((o) => o.id === chosen.replace(/^fixed:/, '')) && (
+            <option value={chosen} disabled>
+              {t('workspace.routing.unavailable')}
+            </option>
+          )}
+          {(['prefer', 'fixed'] as const).map((mode) => (
+            <optgroup key={mode} label={t(`workspace.routing.${mode}`)}>
+              {options.map((o) => {
+                const ms = router.latency(o.url)
+                return (
+                  <option key={o.id} value={mode === 'fixed' ? 'fixed:' + o.id : o.id}>
+                    {t(`workspace.routing.${mode}`)} · {o.name}
+                    {ms !== undefined ? ' · ' + ms + ' ms' : ''}
+                  </option>
+                )
+              })}
+            </optgroup>
+          ))}
+        </select>
         {!window.tutti?.workspaceRequest && (
           <Button
             variant="outline"
@@ -1296,7 +1306,15 @@ function RoutePicker({
           </Button>
         )}
       </div>
-      <p className="mt-1 text-small text-secondary">{t('workspace.routing.hint')}</p>
+      <p className="mt-1 text-small text-secondary">
+        {t(
+          chosen.startsWith('fixed:')
+            ? 'workspace.routing.fixedHint'
+            : chosen
+              ? 'workspace.routing.preferHint'
+              : 'workspace.routing.hint',
+        )}
+      </p>
     </div>
   )
 }
@@ -1310,10 +1328,13 @@ function ConnectedRoute({
   host: string
 }) {
   const { t } = useTranslation('web')
-  const route = session.router.selected(host)
+  const route = useSyncExternalStore(session.router.subscribe, () => session.router.selected(host))
   if (!route) return null
   const name =
-    snapshot.relays?.find((r) => r.url === route.url)?.name ?? t('workspace.routing.primary')
+    route.url === session.router.primary
+      ? t('workspace.routing.primary')
+      : (snapshot.relays?.find((r) => r.url === route.url)?.name ??
+        t('workspace.routing.unavailable'))
   return (
     <span
       className="block truncate text-small text-secondary"

@@ -480,7 +480,12 @@
       "label": "Connection route",
       "auto": "Automatic",
       "primary": "Primary relay",
-      "hint": "Takes effect on the next connection. Other routes remain available on failure.",
+      "hint": "Try higher priority routes first. Choose by connection quality within each tier.",
+      "prefer": "Prefer",
+      "fixed": "Only",
+      "unavailable": "Route unavailable",
+      "preferHint": "Use a backup if the preferred route fails and try switching back after it recovers.",
+      "fixedHint": "New connections only use this route. Switch to Automatic if it is unavailable.",
       "check": "Check latency",
       "joined": "Connected in",
       "ms": "ms"

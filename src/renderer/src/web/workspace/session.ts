@@ -5,7 +5,7 @@ import type { Hello } from '@shared/remote/protocol'
 import { generateKeyPair, type KeyPair } from '@shared/remote/noise'
 import { currentPrimitives } from '@shared/remote/primitives'
 import { encodeRelayBytes, hostsPath, parseRelayHosts } from '@shared/remote/relay'
-import { TUTTI_ORIGIN, workspaceRelayAddress } from '@shared/remote/workspace'
+import { TUTTI_ORIGIN, workspaceCredential, workspaceRelayAddress } from '@shared/remote/workspace'
 import {
   issueEnrollment,
   issueRelayToken,
@@ -158,9 +158,9 @@ export class WorkspaceSession {
     }))
   }
 
-  relayPlan(host: string, token: string) {
-    const issued = this.token?.token === token ? this.token : null
-    return this.router.plan(host, issued?.relays ?? [], token, issued?.mainLegs[host])
+  relayCredential(endpoint: { id: string; url: string }, token: string) {
+    if (!this.token || this.token.token !== token) return undefined
+    return workspaceCredential(this.router.primary, endpoint, token, this.token.relays)
   }
 
   forgetRelayToken(): void {

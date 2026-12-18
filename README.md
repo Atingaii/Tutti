@@ -49,6 +49,7 @@ You can draft a task and adjust browser preferences before connecting a computer
 </picture>
 
 - **Hosts** shows connection status and available CPU and memory readings for each machine.
+- **Connection route** appears under **Account and computers** when multiple routes are available. Automatic tries high-priority routes first. Prefer switches to a backup when needed and retries the preferred route after recovery. Only restricts new connections to one route. Switch back to Automatic if that route is unavailable.
 - **Agents** and **Harnesses** let you choose which computer to configure. Check the selected computer before installing or updating a tool.
 - **Account settings** carry terminal font and clipboard choices, document saving and usage display preferences across sign-ins. Each computer keeps its shell, log imports and files. Usage totals combine the computers you can access.
 - **Memory** and cross-computer sync are on by default. Global entries, edits and deletions sync between online computers on the same account. You can turn off either option in Settings. Turning off sync keeps existing copies. Project and Bot memories stay on their original computer.

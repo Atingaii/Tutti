@@ -29,6 +29,7 @@
     "footnote": "Routines only run while Tutti is open. A routine pauses when its agent is within 10% of a plan limit.",
     "owner": "Task owner",
     "allOwners": "All tasks",
+    "botUnavailable": "Bot unavailable",
     "noBot": "Without a Bot"
   },
   "examples": {

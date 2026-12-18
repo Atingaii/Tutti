@@ -1,7 +1,7 @@
 import {
   TUTTI_ORIGIN,
   WORKSPACE_RELAY_PATH,
-  type WorkspaceGrant,
+  workspaceCandidates,
   type WorkspaceRoute,
 } from '@shared/remote/workspace'
 import { RelayNetwork } from './relay-network'
@@ -18,7 +18,9 @@ const MAX_AGE = 90_000
 export class WorkspaceRouter {
   readonly network = new RelayNetwork()
   private readonly times = new Map<string, Sample>()
-  private readonly failed = new Map<string, number>()
+  private readonly updates = new Set<() => void>()
+  private readonly listeners = new Set<() => void>()
+  private selection: string
   private readonly joined = new Map<string, { url: string; ms: number; at: number }>()
   private readonly preference: string
   private lastProbe = -Infinity
@@ -26,6 +28,8 @@ export class WorkspaceRouter {
   private catalog: WorkspaceRoute[]
   constructor(account: string, routes: WorkspaceRoute[]) {
     this.preference = 'tutti.workspace.route.' + account
+    const stored = readJson<unknown>(this.preference, '')
+    this.selection = typeof stored === 'string' ? stored : ''
     this.catalog = routes
     this.network.update(routes)
   }
@@ -33,18 +37,59 @@ export class WorkspaceRouter {
     return window.tutti?.workspaceRequest ? TUTTI_ORIGIN : location.origin
   }
   get preferred() {
-    const id = readJson<string>(this.preference, '')
-    return id === 'main' || this.catalog.some((r) => r.id === id) ? id : ''
+    return this.selection
   }
+
   select(id: string) {
+    this.selection = id
     writeJson(this.preference, id)
+    this.changed()
   }
+
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn)
+    return () => {
+      this.listeners.delete(fn)
+    }
+  }
+
+  onPolicyChange(fn: () => void, signal: AbortSignal) {
+    if (signal.aborted) return
+    this.updates.add(fn)
+    signal.addEventListener('abort', () => this.updates.delete(fn), { once: true })
+  }
+
+  private changed() {
+    for (const notify of this.listeners) notify()
+    for (const recheck of this.updates) recheck()
+  }
+
   update(routes: WorkspaceRoute[]) {
+    const previous = this.catalog
     const changed =
-      routes.length !== this.catalog.length || routes.some((r, i) => r.id !== this.catalog[i]?.id)
+      routes.length !== previous.length ||
+      routes.some((r, i) => {
+        const old = previous[i]
+        if (
+          !old ||
+          r.id !== old.id ||
+          r.url !== old.url ||
+          r.priority !== old.priority ||
+          r.online !== old.online
+        )
+          return true
+        const hosts = Object.keys(r.hosts)
+        return (
+          hosts.length !== Object.keys(old.hosts).length ||
+          hosts.some((host) => old.hosts[host] === undefined)
+        )
+      })
     this.catalog = routes
     this.network.update(routes)
-    if (changed) this.lastProbe = -Infinity
+    if (changed) {
+      this.lastProbe = -Infinity
+      queueMicrotask(() => this.changed())
+    }
     return changed
   }
   online(host: string) {
@@ -91,39 +136,13 @@ export class WorkspaceRouter {
     return this.pending
   }
 
-  plan(host: string, grants: WorkspaceGrant[], token: string, mainRtt = 100) {
-    const primary = this.primary
-    const previous = this.joined.get(host)
-    const now = performance.now()
-    const preferred = this.preferred
-    const score = (id: string, url: string, priority: number, rtt: number, online: boolean) => {
-      const recent = previous?.url === url && now - previous.at < 300_000
-      const delay = this.latency(url) ?? (recent ? Math.min(previous.ms / 3, 500) : 120)
-      return (this.failed.get(host + url) ?? 0) > now
-        ? 100000 + delay
-        : id === preferred
-          ? -10000
-          : delay + rtt + priority * 2 + (online ? 0 : 500) - (recent ? 50 : 0)
-    }
-    const choices = [{ url: primary, token, rank: score('main', primary, 50, mainRtt, true) }]
-    for (const grant of grants) {
-      const node = this.catalog.find((r) => r.id === grant.id && r.url === grant.url)
-      if (!node) continue
-      const leg = node.hosts[host] ?? grant.hosts[host]
-      if (leg === undefined) continue
-      choices.push({
-        url: grant.url,
-        token: grant.token,
-        rank: score(node.id, node.url, node.priority, leg, node.online),
-      })
-    }
-    return choices.sort((a, b) => a.rank - b.rank)
+  plan(host: string) {
+    return workspaceCandidates(this.primary, host, this.catalog, this.preferred)
   }
-  miss(host: string, url: string) {
-    this.failed.set(host + url, performance.now() + 30_000)
-  }
-  win(host: string, url: string, ms: number) {
-    this.failed.delete(host + url)
-    this.joined.set(host, { url, ms: Math.round(ms), at: performance.now() })
+
+  connected(host: string, url?: string, ms = 0) {
+    if (url) this.joined.set(host, { url, ms: Math.round(ms), at: performance.now() })
+    else this.joined.delete(host)
+    for (const notify of this.listeners) notify()
   }
 }

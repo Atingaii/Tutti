@@ -279,3 +279,38 @@ it('keeps edge credentials restricted to their assigned TLS origin', async () =>
   expect(workspaceGrants([{ ...row, token: 'kwa.A.A' }])).toHaveLength(0)
   expect(() => workspaceRelayAddress('https://tutti.sparkon.cn', row.url + '/v1')).toThrow()
 })
+
+it('orders healthy workspace tiers without admitting unlisted hosts or moving tokens across origins', async () => {
+  const { workspaceCandidates, workspaceCredential } = await import('./workspace')
+  const main = 'https://tutti.sparkon.cn'
+  const host = 'a'.repeat(26)
+  const edge = {
+    id: 'preferred',
+    url: 'https://east.relay.sparkon.cn',
+    name: 'East',
+    hosts: { [host]: 750 },
+    online: true,
+    priority: 10,
+  }
+  const spare = {
+    ...edge,
+    id: 'spare',
+    url: 'https://west.relay.sparkon.cn',
+    priority: 90,
+    hosts: { [host]: 2 },
+  }
+  const roster = [spare, edge]
+  const plan = (choice: string) => workspaceCandidates(main, host, roster, choice).map((n) => n.id)
+  expect(plan('')).toEqual(['preferred', 'main', 'spare'])
+  expect(plan('spare')).toEqual(['spare', 'preferred', 'main'])
+  expect(plan('fixed:main')).toEqual(['main'])
+  expect(plan('fixed:preferred')).toEqual(['preferred'])
+  expect(plan('fixed:removed')).toEqual([])
+  expect(workspaceCandidates(main, 'b'.repeat(26), roster, 'fixed:preferred')).toEqual([])
+  expect(workspaceCandidates(main, host, [{ ...edge, online: false }], '')[0]?.id).toBe('main')
+  const grants = [{ ...edge, token: 'kr1.edge.grant' }]
+  expect(workspaceCredential(main, edge, 'primary', grants)).toBe('kr1.edge.grant')
+  expect(workspaceCredential(main, spare, 'primary', grants)).toBeUndefined()
+  expect(workspaceCredential(main, { ...edge, url: spare.url }, 'primary', grants)).toBeUndefined()
+  expect(workspaceCredential(main, { ...edge, id: 'main' }, 'primary', grants)).toBeUndefined()
+})

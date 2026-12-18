@@ -100,45 +100,48 @@ export class WebDataLane {
     const { link } = this.options
     const creds = link.dataCredentials
     if (!link.dataDial || link.state.kind !== 'connected') throw new Error('Workspace is offline')
-    let routeKind: WebDataLaneRouteKind = 'workspace'
-    const dial = async () => {
-      if (link.state.kind === 'connected' && link.state.welcome.features.includes('p2p-data')) {
-        const budget = AbortSignal.timeout(2500)
-        try {
-          const peer = await link.openP2pDataTransport(
-            signal ? AbortSignal.any([budget, signal]) : budget,
-            { bypassBackoff },
-          )
-          routeKind = 'p2p'
-          return peer
-        } catch {
-          if (signal?.aborted) throw new Error('Transfer cancelled')
-        }
+    const connect = async (routeKind: WebDataLaneRouteKind, stop?: AbortSignal) => {
+      const dial = () =>
+        routeKind === 'p2p'
+          ? link.openP2pDataTransport(stop, { bypassBackoff })
+          : link.dataDial!(stop)
+      const opened = await openChannel(dial, { ...creds, ...(stop ? { signal: stop } : {}) })
+      const answer = await awaitWelcome(opened, WELCOME_TIMEOUT_MS, stop)
+      if (
+        !('welcome' in answer) ||
+        (creds.hello.account && answer.welcome.account !== creds.hello.account)
+      ) {
+        opened.channel.close()
+        throw new Error('Data channel refused')
       }
-      return link.dataDial!(signal)
-    }
-    const opened = await openChannel(dial, { ...creds, ...(signal ? { signal } : {}) })
-    const answer = await awaitWelcome(opened, WELCOME_TIMEOUT_MS)
-    if (
-      !('welcome' in answer) ||
-      (creds.hello.account && answer.welcome.account !== creds.hello.account)
-    ) {
-      opened.channel.close()
-      throw new Error('Data channel refused')
-    }
-    if (!answer.welcome.features.includes(DATA_LANE_FEATURE)) {
-      opened.channel.close()
-      throw new PortRequestError({
-        code: 'unavailable',
-        message: 'Host does not support binary data lanes',
-      })
-    }
+      if (!answer.welcome.features.includes(DATA_LANE_FEATURE)) {
+        opened.channel.close()
+        throw new PortRequestError({
+          code: 'unavailable',
+          message: 'Host does not support binary data lanes',
+        })
+      }
 
-    if (this.disposed || signal?.aborted) {
-      opened.channel.close()
-      throw new PortRequestError({ code: 'unavailable', message: 'Web data lane aborted' })
-    }
+      if (this.disposed || signal?.aborted) {
+        opened.channel.close()
+        throw new PortRequestError({ code: 'unavailable', message: 'Web data lane aborted' })
+      }
 
+      return { opened, answer, routeKind }
+    }
+    const direct = async () => {
+      if (link.state.kind !== 'connected' || !link.state.welcome.features.includes('p2p-data'))
+        return null
+      const deadline = AbortSignal.timeout(2500)
+      try {
+        return await connect('p2p', signal ? AbortSignal.any([deadline, signal]) : deadline)
+      } catch (error) {
+        if (this.disposed || signal?.aborted) throw error
+        if (deadline.aborted) link.peerTimedOut()
+        return null
+      }
+    }
+    const { opened, answer, routeKind } = (await direct()) ?? (await connect('workspace', signal))
     const idleMs = this.options.idleMs ?? DATA_LANE_IDLE_MS
     let laneClosed = false
     let idleTimer: ReturnType<typeof setTimeout> | null = null

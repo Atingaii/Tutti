@@ -1,0 +1,70 @@
+name: Tutti iOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      ios_commit:
+        description: Source commit on the ios branch
+        required: true
+        type: string
+      version:
+        description: Public Tutti version (X.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [test, build]
+    runs-on: macos-latest
+    timeout-minutes: 55
+    env:
+      VERSION: ${{ inputs.version }}
+      REVISION: ${{ inputs.ios_commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ios_commit }}
+          persist-credentials: false
+      - name: Verify source and Xcode
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          newest=$(ls -d /Applications/Xcode_[0-9]*.app | grep -viE 'beta|_RC' | sort -V | tail -1)
+          sudo -n xcode-select --switch "$newest/Contents/Developer"
+          xcodebuild -version
+          swift --version
+      - name: Verify the native protocol and account boundaries
+        if: matrix.task == 'test'
+        run: swift test --package-path Packages/KettuKit --no-parallel
+      - name: Build a device app without Apple signing credentials
+        if: matrix.task == 'build'
+        run: |
+          set -eo pipefail
+          xcodebuild -showComponent MetalToolchain | grep -q 'Status: installed' || xcodebuild -downloadComponent MetalToolchain
+          xcodebuild -project Kettu.xcodeproj -scheme Kettu -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/ios" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO COMPILER_INDEX_STORE_ENABLE=NO \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" build -quiet
+          app="$RUNNER_TEMP/ios/Build/Products/Release-iphoneos/Kettu.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = cn.sparkon.tutti.ios
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = "$VERSION"
+          xcrun lipo -verify_arch arm64 "$app/Kettu"
+          mkdir Payload
+          ditto "$app" Payload/Tutti.app
+          rm -rf Payload/Tutti.app/PlugIns
+          ditto -c -k --keepParent Payload "Tutti-$VERSION.ipa"
+          unzip -tq "Tutti-$VERSION.ipa"
+      - uses: actions/upload-artifact@v7
+        if: matrix.task == 'build'
+        with:
+          name: Tutti-ios-unsigned
+          path: Tutti-*.ipa
+          if-no-files-found: error
+          compression-level: 0

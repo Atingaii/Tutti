@@ -323,6 +323,8 @@ export function clientLabelOf(client: string): string {
       return c.clientWindows
     case 'linux':
       return c.clientLinux
+    case 'ios':
+      return 'iOS'
     case 'android':
       return c.clientAndroid
     default:
@@ -334,6 +336,7 @@ export function clientIconOf(client: string): IconSvgElement {
   switch (client) {
     case 'web':
       return Globe02Icon
+    case 'ios':
     case 'android':
       return SmartPhone01Icon
     case 'mac':

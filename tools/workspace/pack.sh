@@ -46,7 +46,13 @@ mkdir -p "$work/bin" "$work/daemon" "$target/workspace"
 install -m 755 tools/daemon/kettu.sh "$work/bin/kettu"
 cp -R out/daemon/. "$work/daemon/"
 install -m 644 tools/usage/update-prices.mjs "$work/daemon/update-prices.mjs"
-tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "$work/daemon.tar.gz" -C "$work" bin daemon
+# Put optional native modules beside daemon/, leaving the official node-pty symlink intact.
+set -- bin daemon
+if [ -d "$work/daemon/workspace-runtime" ]; then
+  mv "$work/daemon/workspace-runtime" "$work/node_modules"
+  set -- "$@" node_modules
+fi
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "$work/daemon.tar.gz" -C "$work" "$@"
 hash=$(sha256sum "$work/daemon.tar.gz" | cut -d ' ' -f1)
 install -m 644 "$work/daemon.tar.gz" "$target/workspace/daemon-$hash.tar.gz"
 key=${TUTTI_WORKSPACE_SIGNING_KEY:-${KETTU_WORKSPACE_SIGNING_KEY:-}}

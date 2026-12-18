@@ -17,6 +17,16 @@ const rows = [
   ['Windows · Intel / AMD', asset('x64 EXE', packageName + '-x64-setup.exe')],
   ['Windows · ARM', asset('ARM64 EXE', packageName + '-arm64-setup.exe')],
   ['Android 8.0+', asset('APK', packageName + '.apk')],
+  ...(process.argv.includes('--ios')
+    ? [
+        [
+          'iPhone / iPad · iOS 18+',
+          asset('IPA（需自行签名 · Re-sign required）', packageName + '.ipa') +
+            ' · ' +
+            asset('iOS 源码 · iOS source', packageName + '-ios-source.tar.gz'),
+        ],
+      ]
+    : []),
   [
     'Chrome / Edge',
     asset('扩展 ZIP · Extension', 'Tutti-Browser-Connector.zip') +

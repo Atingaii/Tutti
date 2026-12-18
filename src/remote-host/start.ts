@@ -84,7 +84,7 @@ import { ActivityLog } from './activity'
 import { HostClient } from './client'
 import { DataLaneRouter, type OpenDataStreamOptions } from './data-lane'
 import { DeviceStore } from './devices'
-import { runtimePeers } from '@shared/remote/p2p'
+import { loadWorkspacePeers } from './peers'
 import { WorkspaceRelays } from './workspace-relays'
 import { WorkspaceTrust, workspaceUpdater } from './workspace'
 import { workspaceRelayAddress } from '@shared/remote/workspace'
@@ -755,7 +755,7 @@ export function startRemoteHost(
     const changed = (): void => {
       if (ready) send({ type: 'remote-host:status', status: status() })
     }
-    const dataPeers = workspace ? runtimePeers() : null
+    const dataPeers = workspace ? await loadWorkspacePeers(log) : null
     const server: RemoteServer = new RemoteServer({
       peers: () => dataPeers,
       ...(workspace

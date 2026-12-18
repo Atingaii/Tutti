@@ -102,7 +102,7 @@ export function management({ db, now, fail, bootstrapAdmin, transaction, reports
   }
   function activity(id, client, version) {
     if (
-      !['web', 'mac', 'windows', 'linux', 'android'].includes(client) ||
+      !['web', 'mac', 'windows', 'linux', 'android', 'ios'].includes(client) ||
       !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(version ?? '')
     )
       return

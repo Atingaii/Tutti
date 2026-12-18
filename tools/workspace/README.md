@@ -225,8 +225,10 @@ guide subsequent comparisons. Primary and regional relay connections can coexist
 The selected endpoint is specific to a client and computer pair. Preferences, explicit
 ordering and fixed choices are stored locally per account. Fixed choices disable relay
 fallback. The **Bulk** setting gives separate file downloads a preferred route in
-automatic mode. A compatible pair can negotiate a WebRTC file channel if both runtimes
-provide WebRTC. Stock Node.js hosts fall back to the authenticated relay data lane.
+automatic mode. A compatible pair first tries a WebRTC file channel, including an independent Noise
+handshake. The signed Linux overlay ships the native x64 and ARM64 bindings pinned
+in the lockfile. A missing binding, closed channel or connection timeout falls back
+to the authenticated relay data lane. The control connection remains on its relay.
 If a separate data connection fails, normal transfer requests remain available.
 
 ### Publish the relay installer

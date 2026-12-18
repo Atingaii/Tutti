@@ -28,6 +28,7 @@ extraResources:
 # The session router runs on the user's Node.js, which cannot read inside app.asar.
 asarUnpack:
   - node_modules/node-pty/**
+  - node_modules/@node-datachannel/**
   # The device host runs these as programs, and serve-sim loads native code and dylibs.
   - node_modules/@expo/serve-sim/**
   # serve-sim's runtime dependency, which it cannot import from inside app.asar.

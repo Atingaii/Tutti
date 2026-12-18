@@ -535,6 +535,10 @@ export class HostLink {
     }
   }
 
+  peerTimedOut(): void {
+    this.p2pBackoff.recordFailure('timeout')
+  }
+
   private closeP2pOffers(): void {
     for (const offer of [...this.p2pOffers.values()]) offer.close()
     this.p2pOffers.clear()

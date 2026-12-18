@@ -430,6 +430,7 @@ public actor RemoteChannel: HostChannel {
   /// 慢 ping 路径比较冷却调度器（防止抖动网络反复重握手，主动事件零等待）。
   private var compareSchedule: CompareSchedule
   private var comparing = false
+  private var comparePending = false
   private var compareTimer: Task<Void, Never>?
   private var compareAt: ContinuousClock.Instant?
   /// Timestamp of the latest connect or route move, for 60s anti-flap priority failback.
@@ -628,6 +629,7 @@ public actor RemoteChannel: HostChannel {
 
   /// Compares the paths to the host now, and moves the session when another is clearly faster.
   public func comparePaths() async {
+    compareTimer?.cancel()
     await compareNow()
   }
 
@@ -976,6 +978,10 @@ public actor RemoteChannel: HostChannel {
         } else {
           clearFailbackTimer()
           Task { await joinStandby() }
+        }
+        if comparePending && !comparing {
+          comparePending = false
+          compareSoon(.zero)
         }
         let ending = await serve()
         switch ending {
@@ -1782,9 +1788,22 @@ public actor RemoteChannel: HostChannel {
     compareTimer = nil
     compareAt = nil
     let isEarlyCompare = earlyCompareConnection == connection && isPingPending
-    guard !stopped, !ended, foreground || failing || isEarlyCompare, !comparing, !holdsRequests, let session,
-      resumeToken != nil, session.version >= resumeVersion
-    else { return false }
+    guard !stopped, !ended, foreground || failing || isEarlyCompare else { return false }
+    // Reserve the comparison before reading region state. An actor hop can let another network
+    // change arrive before the probe starts, or while a new session is taking over.
+    if comparing || moved != nil {
+      if !failing { comparePending = true }
+      return false
+    }
+    guard !holdsRequests, let session, resumeToken != nil, session.version >= resumeVersion else { return false }
+    comparing = true
+    defer {
+      comparing = false
+      if comparePending && moved == nil {
+        comparePending = false
+        compareSoon(.zero)
+      }
+    }
     if earlyCompareConnection == connection { earlyCompareConnection = nil }
     let from = connection
     let current = session.reach
@@ -1831,9 +1850,7 @@ public actor RemoteChannel: HostChannel {
     let kept = standby?.isStanding == true ? standby : nil
     guard !candidates.isEmpty || kept != nil, let key = try? deviceKey() else { return false }
     compareSchedule.started(at: .now)
-    comparing = true
     let probed = await Self.probe(candidates, hostKey: host.publicKey, key: key, limit: timing.probe)
-    comparing = false
     var opened: [Opened] = []
     for result in probed {
       switch result {

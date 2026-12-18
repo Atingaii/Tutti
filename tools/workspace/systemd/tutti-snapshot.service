@@ -1,0 +1,15 @@
+[Unit]
+Description=Make a consistent and verified Tutti database snapshot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/kettu-workspace/recover.py snapshot
+Nice=15
+IOSchedulingClass=idle
+UMask=0077
+TimeoutStartSec=90s
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/backups/tutti-accounts
+ProtectHome=yes
+NoNewPrivileges=yes

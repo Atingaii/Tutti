@@ -15,6 +15,10 @@ interface NodeRow {
   label: string
   domain: string
   enabled: number
+  active?: number | null
+  penaltyMs?: number
+  bulk?: number
+  draining?: number
   priority: number
   online: boolean
   activated?: number
@@ -28,6 +32,7 @@ interface NodeRow {
   version?: string
 }
 interface Inventory {
+  primaryActive?: number | null
   nodes: NodeRow[]
   now: number
 }
@@ -283,7 +288,8 @@ export function AdminRelays({ sid, revision }: { sid: string; revision: number }
               {c.primary} <Badge variant="secondary">{c.default}</Badge>
             </div>
             <div className="mt-1 text-small text-secondary">
-              {location.hostname} {primary?.version && '· ' + primary.version}
+              {location.hostname} · {c.active} {data?.primaryActive ?? '—'}{' '}
+              {primary?.version && '· ' + primary.version}
             </div>
           </div>
           <span className="text-small text-secondary">
@@ -297,19 +303,22 @@ export function AdminRelays({ sid, revision }: { sid: string; revision: number }
         {!data && !error && <Skeleton className="m-3 h-16" />}
         {data && !nodes.length && <p className="p-4 text-small text-secondary">{c.empty}</p>}
         {nodes.map((n) => {
-          const state = !n.enabled
-            ? c.disabled
-            : !n.claimed
-              ? n.expires > data!.now
-                ? c.pending
-                : c.expired
-              : n.online
-                ? c.online
-                : !n.activated && publicRelayIPv4(n.domain)
-                  ? c.certPending
-                  : n.seen
-                    ? c.offline
-                    : c.starting
+          const state =
+            n.draining && n.enabled
+              ? c.draining
+              : !n.enabled
+                ? c.disabled
+                : !n.claimed
+                  ? n.expires > data!.now
+                    ? c.pending
+                    : c.expired
+                  : n.online
+                    ? c.online
+                    : !n.activated && publicRelayIPv4(n.domain)
+                      ? c.certPending
+                      : n.seen
+                        ? c.offline
+                        : c.starting
           const update = (enabled: boolean, priority: number) =>
             change({ action: 'relayUpdate', id: n.id, enabled, priority })
           return (
@@ -336,6 +345,27 @@ export function AdminRelays({ sid, revision }: { sid: string; revision: number }
                 <div className="flex flex-wrap items-center gap-1">
                   {n.claimed === 1 && (
                     <>
+                      {(['bulk', 'draining'] as const).map((key) => (
+                        <Button
+                          key={key}
+                          size="sm"
+                          variant={n[key] ? 'secondary' : 'outline'}
+                          aria-pressed={!!n[key]}
+                          disabled={busy}
+                          onClick={() =>
+                            void change({
+                              action: 'relayUpdate',
+                              id: n.id,
+                              enabled: !!n.enabled,
+                              priority: n.priority,
+                              [key]: !n[key],
+                            })
+                          }
+                        >
+                          {n[key] ? '✓ ' : ''}
+                          {c[key]}
+                        </Button>
+                      ))}
                       <select
                         className="console-select"
                         aria-label={c.priority}
@@ -368,8 +398,10 @@ export function AdminRelays({ sid, revision }: { sid: string; revision: number }
                 </div>
               </div>
               {n.seen && (
-                <div className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg bg-subtle p-3 text-small sm:grid-cols-5">
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg bg-subtle p-3 text-small sm:grid-cols-4">
                   {[
+                    [c.active, n.active ?? '—'],
+                    [c.penalty, (n.penaltyMs ?? 0) + ' ms'],
                     [c.connections, n.connections ?? '—'],
                     [c.traffic, size(n.bytes)],
                     [c.load, n.load ?? '—'],

@@ -84,6 +84,7 @@ import { ActivityLog } from './activity'
 import { HostClient } from './client'
 import { DataLaneRouter, type OpenDataStreamOptions } from './data-lane'
 import { DeviceStore } from './devices'
+import { runtimePeers } from '@shared/remote/p2p'
 import { WorkspaceRelays } from './workspace-relays'
 import { WorkspaceTrust, workspaceUpdater } from './workspace'
 import { workspaceRelayAddress } from '@shared/remote/workspace'
@@ -754,7 +755,9 @@ export function startRemoteHost(
     const changed = (): void => {
       if (ready) send({ type: 'remote-host:status', status: status() })
     }
+    const dataPeers = workspace ? runtimePeers() : null
     const server: RemoteServer = new RemoteServer({
+      peers: () => dataPeers,
       ...(workspace
         ? {
             workspaceAccess: () => trust?.active === true,
@@ -849,9 +852,9 @@ export function startRemoteHost(
     notifications?.setWaiting(waiting)
     if (liveActivity) notifications?.setActivity(liveActivity)
     if (present !== null) notifications?.setPresent(present)
-    const acceptRelayDevice = (socket: WebSocket) =>
+    const acceptRelayDevice = (socket: WebSocket, node = 'main') =>
       void webSocketTransport(socket, true).then(
-        (transport) => server.accept(transport, 'relay'),
+        (transport) => server.accept(transport, 'relay', node),
         () => {},
       )
     const relay = new RelaySwitch(() => {
@@ -864,7 +867,7 @@ export function startRemoteHost(
         fetchInfo: (url, pin) => fetchRelayInfo(relayAddress(url), pin),
         // Each device the relay joins is a connection like a direct one, which may also ask to be
         // added as a device of the account.
-        accepted: acceptRelayDevice,
+        accepted: (socket) => acceptRelayDevice(socket),
         profile: () =>
           (workspace ? trust?.active : discovery.on)
             ? hostProfile(staticKey.publicKey, server.options.host.name, platform)
@@ -909,7 +912,7 @@ export function startRemoteHost(
         key: relayKey,
         openSocket: openRelaySocket,
         fetchInfo: fetchRelayInfo,
-        accepted: acceptRelayDevice,
+        accepted: (socket) => acceptRelayDevice(socket),
         // 自建中继若宣告 `hosts` feature，则在开启可发现时上报主机 profile，供同中继免账号发现。
         profile: () =>
           discovery.on

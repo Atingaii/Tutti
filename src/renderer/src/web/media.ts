@@ -117,6 +117,84 @@ function knownOf(url: string): Known | null {
   return token ? (files.get(token) ?? null) : null
 }
 
+const lanes = new WeakMap<HostLink, import('@shared/remote/web-data-lane').WebDataLane>()
+
+// Request the same bounded range as the control path. Buffer only this range,
+// and publish no bytes until the length and source metadata agree.
+async function readFileLane(
+  link: HostLink,
+  file: FileReadParams,
+  size: number,
+  offset: number,
+  length: number,
+  signal?: AbortSignal,
+) {
+  if (
+    !link.dataDial ||
+    link.state.kind !== 'connected' ||
+    !link.state.welcome.features.includes('data-lane') ||
+    size < 256 * 1024 ||
+    length > 2 * 1024 * 1024
+  )
+    return null
+  const { WebDataLane } = await import('@shared/remote/web-data-lane')
+  let lane = lanes.get(link)
+  if (!lane) {
+    lane = new WebDataLane({ link })
+    lanes.set(link, lane)
+    link.onStop(() => {
+      lane?.close()
+      lanes.delete(link)
+    })
+  }
+  const timeout = AbortSignal.timeout(30_000)
+  const stop = signal ? AbortSignal.any([signal, timeout]) : timeout
+  const { stream } = await lane.openStream(
+    { kind: 'core', service: 'file-transfer' },
+    { meta: { op: 'pull-file', ...file, offset, length }, signal: stop },
+  )
+  try {
+    return await new Promise<ArrayBuffer>((resolve, reject) => {
+      const frame = new Uint8Array(length + 4096)
+      let n = 0
+      const abort = () => reject(new Error('Download cancelled'))
+      if (stop.aborted) return abort()
+      stop.addEventListener('abort', abort, { once: true })
+      stream.onData((bytes) => {
+        if (n + bytes.length > frame.length) return reject(new Error('Oversized range'))
+        frame.set(bytes, n)
+        n += bytes.length
+        stream.consume(bytes.length)
+      })
+      stream.onEnd(() => {
+        stop.removeEventListener('abort', abort)
+        try {
+          const start = frame.indexOf(10) + 1
+          if (start < 2 || start > 4096 || n !== start + length)
+            throw new Error('Invalid file range')
+          const ack = JSON.parse(new TextDecoder().decode(frame.subarray(0, start)))
+          if (
+            ack.ok !== true ||
+            ack.offset !== offset ||
+            ack.sizeBytes !== size ||
+            ack.length !== length
+          )
+            throw new Error('File changed')
+          resolve(frame.slice(start, n).buffer)
+        } catch (error) {
+          reject(error)
+        }
+      })
+      stream.onClose(() => {
+        stop.removeEventListener('abort', abort)
+        reject(new Error('Transfer closed'))
+      })
+    })
+  } finally {
+    await stream.cancel().catch(() => {})
+  }
+}
+
 /** A part of a file the page knows, read from the host; `signal` cancels it there. */
 async function readPart(
   link: HostLink,
@@ -131,6 +209,25 @@ async function readPart(
   }
   try {
     if (known.kind === 'file' && known.fileParams) {
+      const bytes = await readFileLane(
+        link,
+        known.fileParams,
+        known.size,
+        offset,
+        length,
+        signal,
+      ).catch(() => null)
+      if (bytes)
+        return {
+          kind: 'granted',
+          name: known.name,
+          mimeType: known.mimeType,
+          size: known.size,
+          offset,
+          length,
+          bytes,
+        }
+      signal?.throwIfAborted()
       const read = (await link.request(
         'file.read',
         { ...known.fileParams, offset, length },

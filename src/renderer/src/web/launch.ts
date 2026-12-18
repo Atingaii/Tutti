@@ -24,12 +24,15 @@ export interface LaunchOptions {
   dial: Dial
   /** The routes to the host the link races and moves between; `dial` alone when absent. */
   routes?: () => LinkRoute[]
+  bulk?: Dial
+  peers?: import('@shared/remote/p2p').PeerSystem | null
   /** Manually selected relay route key (`relay <url>`), or null in automatic mode. */
   preferredRelay?: () => string | null
   /** Called whenever the active session's route changes. */
   onRoute?: (route: LinkRoute | null) => void
   /** Called whenever a route drops unexpectedly, drains, or fails to take over. */
   onRouteFailed?: (route: LinkRoute) => void
+  onRtt?: (route: LinkRoute, ms: number) => void
   key: KeyPair
   hostKey: Uint8Array
   /** The names this browser kept from the last welcome, shown until the next one. */
@@ -69,11 +72,14 @@ export async function launchApp(options: LaunchOptions, root: HTMLElement): Prom
   let known = options.known
   const link = new HostLink({
     dial: options.dial,
+    ...(options.bulk ? { bulk: options.bulk } : {}),
+    ...(options.peers ? { peers: options.peers } : {}),
     routes:
       options.routes ??
       (() => [{ key: 'host', relay: options.address === null, dial: options.dial }]),
     ...(options.preferredRelay ? { preferredRelay: options.preferredRelay } : {}),
     ...(options.onRoute ? { onRoute: options.onRoute } : {}),
+    ...(options.onRtt ? { onRtt: options.onRtt } : {}),
     ...(options.onRouteFailed ? { onRouteFailed: options.onRouteFailed } : {}),
     hostKey: options.hostKey,
     key: options.key,

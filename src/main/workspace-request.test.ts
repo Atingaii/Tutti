@@ -81,3 +81,11 @@ describe('desktop workspace IPC', () => {
     }
   })
 })
+
+it('permits a roster latency check without accepting a renderer target', () => {
+  const check = { method: 'GET', path: '/route-latency' }
+  expect(validateWorkspaceRequest(check)).toEqual(check)
+  expect(() => validateWorkspaceRequest({ ...check, body: { url: 'http://localhost/' } })).toThrow()
+  expect(() => validateWorkspaceRequest({ ...check, path: check.path + '?url=other' })).toThrow()
+  expect(() => validateWorkspaceRequest(check, false)).toThrow()
+})

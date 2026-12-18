@@ -473,14 +473,18 @@
         "load": "1 min load",
         "memory": "Relay memory",
         "last": "Last heartbeat",
-        "help": "Traffic counts bytes sent and received since service startup. A dash indicates an unavailable metric. The primary stays available alongside up to 7 regional relays."
+        "help": "Traffic counts bytes sent and received since service startup. A dash indicates an unavailable metric. The primary stays available alongside up to 7 regional relays.",
+        "active": "Workspace links",
+        "penalty": "Load penalty",
+        "bulk": "Bulk transfers",
+        "draining": "Maintenance"
       }
     },
     "routing": {
       "label": "Connection route",
       "auto": "Automatic",
       "primary": "Primary relay",
-      "hint": "Try higher priority routes first. Choose by connection quality within each tier.",
+      "hint": "Choose by latency, load and stability. Times below are from this device to each relay.",
       "prefer": "Prefer",
       "fixed": "Only",
       "unavailable": "Route unavailable",
@@ -488,7 +492,25 @@
       "fixedHint": "New connections only use this route. Switch to Automatic if it is unavailable.",
       "check": "Check latency",
       "joined": "Connected in",
-      "ms": "ms"
+      "ms": "ms",
+      "override": "This computer",
+      "inherit": "Use default",
+      "order": "Priority order",
+      "orderHint": "Try routes in order and return to an earlier route when it recovers.",
+      "up": "Move up",
+      "legs": "Device to relay + relay to computer. A dash means no sample.",
+      "offline": "Offline",
+      "roundTrip": "Round trip",
+      "inactive": "No connection yet",
+      "backup": "On backup",
+      "history": "Connection history",
+      "empty": "No route changes yet",
+      "events": {
+        "joined": "Connected",
+        "lost": "Disconnected",
+        "moved": "Switched",
+        "failed": "Failed"
+      }
     }
   },
   "pair": {

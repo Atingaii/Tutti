@@ -209,12 +209,25 @@ authorization lease. Regional nodes alone do not protect against an account serv
    selection for most users. A client races eligible paths in order, cancels losers and
    keeps the winning connection. Host presence expires after 20 seconds. Heartbeat age
    affects preference separately, so a missed report need not disconnect a working route.
-5. Disable a node before maintenance. Check a connection through another node, then remove
+5. Set **Maintenance** to stop offering a node for new client connections while retaining
+   its host registrations. Confirm another route works before disabling the node. Check the
+   active connection count on updated hosts. An unknown count does not mean zero. Disable
+   the node to stop host registrations, then remove
    the enrollment if retiring it. Removal stops new grants and future reports. It does not
    uninstall remote software. Stop it with
    `sudo systemctl disable --now tutti-relay-report.timer tutti-relay.service` and retire
    its DNS record. Protect the private account database backups, which hold node signing
    keys. Each regional relay receives its own verification key and a report-only secret.
+
+With multiple relays, automatic selection uses both the client and host legs when
+available, plus the reported load. Live encrypted round trips and recent disconnects
+guide subsequent comparisons. Primary and regional relay connections can coexist.
+The selected endpoint is specific to a client and computer pair. Preferences, explicit
+ordering and fixed choices are stored locally per account. Fixed choices disable relay
+fallback. The **Bulk** setting gives separate file downloads a preferred route in
+automatic mode. A compatible pair can negotiate a WebRTC file channel if both runtimes
+provide WebRTC. Stock Node.js hosts fall back to the authenticated relay data lane.
+If a separate data connection fails, normal transfer requests remain available.
 
 ### Publish the relay installer
 
@@ -240,6 +253,45 @@ Publish both binaries **and** `tutti-ip-relay-source.tar.gz` from that output at
 before packaging. Keep upstream copyright and license notices with the standalone
 AGPL-3.0 relay. Its private keys stay on the node. Never copy an account signing
 key to a regional host.
+
+## Recover the account service and primary relay
+
+For the example Linux deployment, install the local health monitor and snapshot timers
+with these commands. Adapt the hostname in the health unit for other origins.
+
+```sh
+sudo install -d -m700 /var/backups/tutti-accounts
+sudo install -m644 tools/workspace/recover.py /usr/local/lib/kettu-workspace/
+sudo install -m644 tools/workspace/systemd/tutti-* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl start tutti-snapshot.service
+sudo systemctl enable --now tutti-health.timer tutti-snapshot.timer
+```
+
+The health check runs locally six seconds after each check finishes. After three
+unsuccessful probes it restarts only the unresponsive active service, at most once
+every five minutes per service. A deliberate stop is respected. Check
+`journalctl -u tutti-health -u tutti-snapshot` for failures. The snapshot timer uses
+SQLite online backup every 15 minutes and keeps 96 private, checksummed snapshots.
+Keep the backups private. They contain account data and per-relay signing keys.
+
+A complete primary host outage requires a separate trusted replacement. For off-host
+recovery, provision an encrypted backup destination under the operator's control and
+transfer verified snapshots with their SHA-256 files over an authenticated channel.
+Back up the deployment configuration and signing keys separately. Never put these on
+a forwarding relay. Verify the checksum through a trusted channel before restoring.
+
+1. Stop writes and fence the previous primary, including its automatic restarts.
+2. On the replacement, stop the account service. Run
+   `sudo python3 -I /usr/local/lib/kettu-workspace/recover.py restore /private/workspace-YYYYMMDD-HHMMSS.sqlite /private/restored.sqlite`.
+   The command checks the digest, schema and SQLite integrity and requires a new path.
+3. Archive any existing database and its WAL and SHM together before installing the
+   restored database with the original service ownership and restrictive permissions.
+   Restore the original origin, keys, TLS configuration and verified release.
+4. Start the services and check the private account socket, primary relay ping, an
+   authenticated roster and a test connection before directing traffic to this host.
+   Keep the old primary fenced until the new data has been reconciled. Account changes
+   since the last transferred snapshot may require manual recovery.
 
 ## After deployment
 

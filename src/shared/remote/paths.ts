@@ -111,6 +111,11 @@ export class PathTimes {
     return before !== null && ms > before * SLOW_RATIO
   }
 
+  clearFailures(): void {
+    this.failures.clear()
+    this.repeatedCooldownUntil.clear()
+  }
+
   /** The path failed or timed out. */
   failed(key: string): void {
     const now = this.now()

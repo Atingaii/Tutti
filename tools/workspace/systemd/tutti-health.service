@@ -1,0 +1,15 @@
+[Unit]
+Description=Check local Tutti account and relay responsiveness
+After=kettu-workspace-accounts.service kettu-workspace-relay.service
+
+[Service]
+Type=oneshot
+RuntimeDirectory=tutti-health
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 -I /usr/local/lib/kettu-workspace/recover.py monitor
+TimeoutStartSec=25
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict

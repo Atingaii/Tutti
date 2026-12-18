@@ -44,3 +44,8 @@ https://github.com/KettuAI/Kettu/blob/v0.1.83/src/shared/remote/relay-device.ts
 https://github.com/KettuAI/Kettu/blob/v0.1.83/src/remote-host/client.ts
 Session context reporting adapted from the same release.
 https://github.com/KettuAI/Kettu/blob/v0.1.83/src/agent-host/session-tools.ts
+
+Relay and peer transport, WebRTC signaling, file lanes and recovery adapted
+for Tutti from Kettu v0.1.83 by Amigoer and contributors on 2026-12-18.
+https://github.com/KettuAI/Kettu/tree/v0.1.83/src/shared/remote
+https://github.com/KettuAI/Kettu/tree/v0.1.83/src/remote-host

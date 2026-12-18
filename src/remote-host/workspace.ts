@@ -241,7 +241,14 @@ export class WorkspaceTrust {
     const response = await this.options.fetch(`${binding.origin}/api/workspace/roster`, {
       headers: {
         ...extra,
-        ...(legs ? { 'x-tutti-legs': JSON.stringify(legs) } : {}),
+        ...(legs
+          ? {
+              'x-tutti-legs': JSON.stringify({
+                ...legs,
+                active: this.options.server.workspaceRoutes(),
+              }),
+            }
+          : {}),
         authorization: `Bearer ${credential}`,
       },
       redirect: 'error',

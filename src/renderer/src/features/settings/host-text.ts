@@ -110,7 +110,13 @@ export function routeName(
   if (host.ssh) return t('hosts.via.ssh')
   const { connection } = host
   if (connection.state !== 'online') return t('hosts.via.direct')
-  if ('relay' in connection) return t(connection.own ? 'hosts.via.ownRelay' : 'hosts.via.relay')
+  if ('relay' in connection) {
+    if (connection.own) return t('hosts.via.ownRelay')
+    return (
+      localizedRegionName(connection.region, connection.regionNames, currentLocale()) ??
+      t('hosts.via.relay')
+    )
+  }
   return isLocalHost(connection.address.host) ? t('hosts.via.lan') : t('hosts.via.direct')
 }
 

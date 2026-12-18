@@ -1,3 +1,4 @@
+import { effectiveRtt } from './paths'
 import { isClientId } from './protocol'
 
 export interface AccountSidebar {
@@ -128,6 +129,8 @@ export interface WorkspaceRoute {
   name: string
   priority: number
   online: boolean
+  penaltyMs?: number
+  bulk?: boolean
   hosts: Record<string, number>
 }
 export interface WorkspaceGrant extends WorkspaceRoute {
@@ -164,7 +167,18 @@ export function workspaceRoutes(value: unknown): WorkspaceRoute[] {
     )
       continue
     const legs = workspaceLegs(hosts)
-    routes.push({ id, url, name, priority, hosts: legs, online: online === true })
+    routes.push({
+      id,
+      url,
+      name,
+      priority,
+      hosts: legs,
+      online: online === true,
+      ...(row.bulk === true ? { bulk: true } : {}),
+      ...(typeof row.penaltyMs === 'number' && Number.isFinite(row.penaltyMs) && row.penaltyMs >= 0
+        ? { penaltyMs: Math.min(500, row.penaltyMs) }
+        : {}),
+    })
   }
   return routes
 }
@@ -188,28 +202,60 @@ export function workspaceCandidates(
   host: string,
   routes: readonly WorkspaceRoute[],
   selection: string,
+  metrics: { mainRtt?: number; latency?: (url: string) => number | undefined; bulk?: boolean } = {},
 ) {
   const fixed = selection.startsWith('fixed:')
+  const ordered = selection.startsWith('order:') ? selection.slice(6).split(',').slice(0, 8) : []
   const preferred = fixed ? selection.slice(6) : selection
-  const candidates = [{ id: 'main', url: primary, priority: 50, online: true, rtt: 0 }]
-  for (const route of routes) {
-    const rtt = route.hosts[host]
-    if (rtt === undefined || route.url === primary || route.id === 'main') continue
-    candidates.push({
-      id: route.id,
-      url: route.url,
-      priority: route.priority,
-      online: route.online,
-      rtt,
-    })
-  }
-  return candidates
+  const list = [
+    {
+      id: 'main',
+      url: primary,
+      priority: 50,
+      online: true,
+      penaltyMs: 0,
+      bulk: false,
+      rtt: metrics.mainRtt,
+    },
+    ...routes.flatMap((route) => {
+      const rtt = route.hosts[host]
+      if (rtt === undefined || route.url === primary || route.id === 'main') return []
+      return [
+        {
+          id: route.id,
+          url: route.url,
+          priority: route.priority,
+          online: route.online,
+          penaltyMs: route.penaltyMs ?? 0,
+          bulk: !!route.bulk,
+          rtt,
+        },
+      ]
+    }),
+  ]
+  return list
     .filter((n) => !fixed || n.id === preferred)
-    .map((n) => ({
-      ...n,
-      tier: n.id === preferred ? -1 : n.priority + (n.online ? 0 : 101),
-    }))
-    .sort((a, b) => a.tier - b.tier || a.rtt - b.rtt)
+    .map((n) => {
+      const client = metrics.latency?.(n.url)
+      const total = client === undefined || n.rtt === undefined ? undefined : client + n.rtt
+      // Administrative priority is only a tie breaker within an automatic pool.
+      const score = total === undefined ? Infinity : effectiveRtt(total) + n.penaltyMs
+      const rank = ordered.indexOf(n.id)
+      const tier = n.id === preferred ? -1 : ordered.length ? (rank < 0 ? ordered.length : rank) : 0
+      return {
+        ...n,
+        total,
+        score,
+        tier: tier + (n.online ? 0 : 100) + (metrics.bulk && !n.bulk && !selection ? 10 : 0),
+      }
+    })
+    .sort(
+      (a, b) =>
+        a.tier - b.tier ||
+        a.score - b.score ||
+        a.penaltyMs - b.penaltyMs ||
+        a.priority - b.priority,
+    )
 }
 
 export function workspaceCredential(

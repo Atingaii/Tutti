@@ -44,9 +44,14 @@ export function relayPool({ db, now, fail, members, transaction }) {
     ticket BLOB UNIQUE, expires INTEGER NOT NULL, heartbeat BLOB UNIQUE,
     signing BLOB, activated INTEGER
   ) STRICT`)
+  const columns = db.prepare('PRAGMA table_info(relay_nodes)').all()
+  for (const column of ['bulk', 'draining']) {
+    if (!columns.some((c) => c.name === column))
+      db.exec('ALTER TABLE relay_nodes ADD COLUMN ' + column + ' INTEGER NOT NULL DEFAULT 0')
+  }
   const sql = (s) => db.prepare(s)
   const all = sql(
-    'SELECT id,label,name,priority,enabled,expires,activated,heartbeat IS NOT NULL AS claimed FROM relay_nodes ORDER BY priority,label',
+    'SELECT id,label,name,priority,enabled,bulk,draining,expires,activated,heartbeat IS NOT NULL AS claimed FROM relay_nodes ORDER BY priority,label',
   )
   const signing = sql('SELECT signing FROM relay_nodes WHERE id=?')
   const byTicket = sql(
@@ -67,15 +72,35 @@ export function relayPool({ db, now, fail, members, transaction }) {
     const r = reports.get(id)
     return !!r?.ready && now() - r.seen < 75000
   }
+  // Count only authenticated control sessions. Heartbeats, probes and warm
+  // standbys are not sessions. Old hosts report no counts, not zero usage.
+  function activity(id) {
+    let total = null
+    for (const leg of legs.values()) {
+      if (now() - leg.seen >= 20000 || !leg.active) continue
+      total = (total ?? 0) + (leg.active[id] ?? 0)
+    }
+    return total
+  }
+  function penalty(id) {
+    const report = reports.get(id)
+    if (!report || !online(id)) return 0
+    // A conservative load proxy for older nodes that do not report core count.
+    const load = (report.load ?? 0) / (report.cores ?? 2)
+    return Math.min(500, Math.round(Math.max(0, load - 0.75) * 80))
+  }
   function manage(actor, body) {
     if (members.role(actor) !== 'admin') fail(403, 'forbidden')
     const { action, id, name, priority, enabled } = body
     if (action === 'relayList')
       return {
+        primaryActive: activity('main'),
         nodes: inventory.map((n) => ({
           ...n,
           ...reports.get(n.id),
           online: online(n.id),
+          active: activity(n.id),
+          penaltyMs: penalty(n.id),
           domain: addressOf(n.label),
         })),
         now: now(),
@@ -108,7 +133,17 @@ export function relayPool({ db, now, fail, members, transaction }) {
       const node = inventory.find((n) => n.id === id)
       if (!node) fail(404, 'not_found')
       if (action === 'relayUpdate' && typeof enabled === 'boolean' && validPriority(priority)) {
-        sql('UPDATE relay_nodes SET enabled=?,priority=? WHERE id=?').run(+enabled, priority, id)
+        if (
+          [body.bulk, body.draining].some((flag) => flag !== undefined && typeof flag !== 'boolean')
+        )
+          fail(400, 'invalid_node')
+        sql('UPDATE relay_nodes SET enabled=?,priority=?,bulk=?,draining=? WHERE id=?').run(
+          +enabled,
+          priority,
+          +(body.bulk ?? node.bulk),
+          +(body.draining ?? node.draining),
+          id,
+        )
       } else if (action === 'relayDelete') {
         sql('DELETE FROM relay_nodes WHERE id=?').run(id)
         reports.delete(id)
@@ -176,6 +211,8 @@ export function relayPool({ db, now, fail, members, transaction }) {
       connections: metric(body.connections),
       bytes: metric(body.bytes),
       load: metric(body.load),
+      cores:
+        Number.isInteger(body.cores) && body.cores >= 1 && body.cores <= 2048 ? body.cores : null,
       memory: metric(body.memory),
     })
     if (!node.activated && body.ready) {
@@ -193,11 +230,21 @@ export function relayPool({ db, now, fail, members, transaction }) {
       return
     }
     if (!values || typeof values !== 'object') return
+    if (!values || typeof values !== 'object') return
     const rtts = {}
     if (metric(values.main) !== null && values.main <= 60000) rtts.main = values.main
     for (const { id } of inventory)
       if (metric(values[id]) !== null && values[id] <= 60000) rtts[id] = values[id]
-    legs.set(machine, { rtts, seen: now() })
+    const active =
+      values.active && typeof values.active === 'object' && !Array.isArray(values.active)
+        ? {}
+        : null
+    if (active)
+      for (const id of ['main', ...inventory.map((n) => n.id)]) {
+        const count = values.active[id]
+        if (Number.isInteger(count) && count >= 0 && count <= 4096) active[id] = count
+      }
+    legs.set(machine, { rtts, active, seen: now() })
   }
   // A node gets only its own verification key. Backdate by the relay's built-in five-minute
   // grace so that even an offline verifier stops accepting a ticket after 90 seconds.
@@ -232,7 +279,7 @@ export function relayPool({ db, now, fail, members, transaction }) {
     const relays = []
     const mainLegs = {}
     for (const n of inventory) {
-      if (!n.enabled || !n.activated) continue
+      if (!n.enabled || !n.activated || (n.draining && machines)) continue
       const hosts = {}
       if (machines)
         for (const machine of machines) {
@@ -246,11 +293,13 @@ export function relayPool({ db, now, fail, members, transaction }) {
         name: n.name,
         url: 'https://' + addressOf(n.label),
         priority: n.priority,
+        bulk: !!n.bulk,
+        penaltyMs: penalty(n.id),
         ...(machines && { hosts, online: online(n.id) }),
         ...(family && { token: credential(n.id, account, family, !machines) }),
       })
     }
-    return relays.length ? { relays, ...(family && machines && { mainLegs }) } : {}
+    return relays.length ? { relays, ...(machines && { mainLegs }) } : {}
   }
   function networkPolicy() {
     const sources = inventory

@@ -2072,9 +2072,48 @@ test('relay admission is single-use, operator-only and scoped per node and tenan
   const machine = (await api.enroll(proof)).body
   const roster = await api.call(API + '/roster', {
     token: machine.access_token,
-    headers: { 'x-tutti-legs': JSON.stringify({ [id]: 15, main: 245 }) },
+    headers: {
+      'x-tutti-legs': JSON.stringify({
+        [id]: 15,
+        main: 245,
+        active: { [id]: 3, main: 1, fake: 5 },
+      }),
+    },
   })
+  const statistics = (await manage(admin, { action: 'relayList' })).body
+  assert.equal(statistics.nodes[0].active, 3)
+  assert.equal(statistics.primaryActive, 1)
+  assert.equal((await manage(member, { action: 'relayList' })).status, 403)
+  assert.equal(
+    (
+      await manage(admin, {
+        action: 'relayUpdate',
+        id,
+        priority: 20,
+        enabled: true,
+        bulk: true,
+        draining: true,
+      })
+    ).status,
+    200,
+  )
+  assert.equal((await grant()).relays, undefined)
+  assert.equal(
+    (
+      await manage(admin, {
+        action: 'relayUpdate',
+        id,
+        priority: 20,
+        enabled: true,
+        draining: false,
+      })
+    ).status,
+    200,
+  )
   const relay = (await grant()).relays[0]
+  assert.equal(relay.bulk, true)
+  assert.equal(relay.penaltyMs, 0)
+  assert.equal(relay.active, undefined)
   assert.equal(relay.hosts[proof.relayId], 15)
   assert.equal((await grant()).mainLegs[proof.relayId], 245)
   assert.deepEqual((await grant(admin)).mainLegs, {})

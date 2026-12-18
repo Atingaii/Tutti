@@ -314,3 +314,30 @@ it('orders healthy workspace tiers without admitting unlisted hosts or moving to
   expect(workspaceCredential(main, { ...edge, url: spare.url }, 'primary', grants)).toBeUndefined()
   expect(workspaceCredential(main, { ...edge, id: 'main' }, 'primary', grants)).toBeUndefined()
 })
+
+it('ranks live workspace paths by both legs, load and per-host policy', async () => {
+  const { workspaceCandidates } = await import('./workspace')
+  const host = 'a'.repeat(26)
+  const main = 'https://tutti.sparkon.cn'
+  const edge = {
+    id: 'edge',
+    name: 'Edge',
+    url: 'https://east.relay.sparkon.cn',
+    priority: 10,
+    online: true,
+    hosts: { [host]: 30 },
+  }
+  const plan = (selection: string, penaltyMs = 0, bulk = false) =>
+    workspaceCandidates(main, host, [{ ...edge, penaltyMs, bulk }], selection, {
+      mainRtt: 100,
+      latency: () => 50,
+      bulk,
+    }).map((r) => r.id)
+  expect(plan('')).toEqual(['edge', 'main'])
+  expect(plan('', 230)).toEqual(['main', 'edge'])
+  expect(plan('order:main,edge')).toEqual(['main', 'edge'])
+  expect(plan('order:edge,main', 230)).toEqual(['edge', 'main'])
+  expect(plan('fixed:missing')).toEqual([])
+  expect(plan('fixed:main', 0, true)).toEqual(['main'])
+  expect(plan('', 230, true)).toEqual(['edge', 'main'])
+})

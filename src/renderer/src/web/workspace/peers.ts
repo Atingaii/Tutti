@@ -1,3 +1,4 @@
+import { runtimePeers } from '@shared/remote/p2p'
 import { hostRead } from '../host-read'
 import type { HostEvent } from '@shared/agent-host'
 import { isOtherHostMethod, type HostSessionChange } from '@shared/host-sessions'
@@ -37,7 +38,7 @@ export function workspaceLinks(
   let firstJoin: number | undefined
   let link: HostLink | undefined
   const via =
-    (id: string, url: string): Dial =>
+    (id: string, url: string, data = false): Dial =>
     async (attempt) => {
       const signal = attempt ? AbortSignal.any([lifetime, attempt]) : lifetime
       signal.throwIfAborted()
@@ -102,35 +103,57 @@ export function workspaceLinks(
         session.forgetRelayToken()
       if (signal.aborted && joined.kind === 'joined') joined.socket.close()
       signal.throwIfAborted()
-      onRelayResult?.(
-        joined.kind === 'offline'
-          ? 'host_offline'
-          : joined.kind === 'unreachable'
-            ? 'unreachable'
-            : joined.kind === 'forbidden'
-              ? 'wrong_account'
-              : undefined,
-      )
+      if (!data)
+        onRelayResult?.(
+          joined.kind === 'offline'
+            ? 'host_offline'
+            : joined.kind === 'unreachable'
+              ? 'unreachable'
+              : joined.kind === 'forbidden'
+                ? 'wrong_account'
+                : undefined,
+        )
       if (joined.kind !== 'joined') throw new Error(`Could not reach the computer: ${joined.kind}`)
-      durations.set(url, performance.now() - start)
+      if (!data) durations.set(url, performance.now() - start)
       firstJoin ??= performance.now()
       return webSocketTransport(joined.socket, true, router.network.bufferType(joined.socket))
     }
   return {
     attach(current: HostLink) {
       link = current
-      router.onPolicyChange(() => current.recheckRoutes(), lifetime)
+      router.onPolicyChange((target, reset) => {
+        if (!target || host === target) current.recheckRoutes(reset)
+      }, lifetime)
     },
     options: {
       dial: via('main', router.primary),
+      peers: runtimePeers(),
+      bulk: async (signal?: AbortSignal) => {
+        for (const path of router.plan(host, true)) {
+          const timeout = AbortSignal.timeout(4500)
+          try {
+            return await via(
+              path.id,
+              path.url,
+              true,
+            )(signal ? AbortSignal.any([signal, timeout]) : timeout)
+          } catch {
+            if (signal?.aborted || lifetime.aborted) break
+          }
+        }
+        throw new Error('No available file route')
+      },
       routes: (): LinkRoute[] =>
-        router.plan(host).map(({ id, url, tier }) => ({
+        router.plan(host).map(({ id, url, tier, penaltyMs }) => ({
+          penaltyMs,
           key: url,
           tier,
           relay: true,
           dial: via(id, url),
         })),
       preferredRelay: () => router.plan(host).find((n) => n.tier === -1)?.url ?? null,
+      onRtt: (route: LinkRoute, ms: number) => router.sample(host, route.key, ms),
+      onRouteFailed: (route: LinkRoute) => router.failed(host, route.key),
       onRoute: (route: LinkRoute | null) => {
         router.connected(host, route?.key, route ? durations.get(route.key) : undefined)
         if (route) onRelayResult?.()
@@ -314,7 +337,7 @@ export function workspacePeers(
           deviceName: welcome.device.name,
           connection: {
             state: 'online',
-            relay: session.router.selected(machine.relayId)?.url ?? session.router.primary,
+            ...session.router.connection(machine.relayId),
             features: welcome.features,
             ...(welcome.terminal ? { terminal: true } : {}),
           },
@@ -385,6 +408,18 @@ export function workspacePeers(
         if (name !== peer.status.name) {
           peer.status = { ...peer.status, name }
           dirty = true
+        }
+        const connection = peer.status.connection
+        if (connection.state === 'online' && 'relay' in connection) {
+          const route = session.router.connection(machine.relayId)
+          if (
+            route.region &&
+            route.relay === connection.relay &&
+            route.region !== connection.region
+          ) {
+            peer.status = { ...peer.status, connection: { ...connection, ...route } }
+            dirty = true
+          }
         }
         machines.delete(machine.id)
       }

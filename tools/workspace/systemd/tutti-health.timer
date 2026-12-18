@@ -1,0 +1,10 @@
+[Unit]
+Description=Monitor Tutti services locally
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=6s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

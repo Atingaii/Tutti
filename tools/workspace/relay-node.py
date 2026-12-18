@@ -111,7 +111,7 @@ def heartbeat():
         traffic = metrics['IPIngressBytes'] + metrics['IPEgressBytes']
     post(config['origin'], 'heartbeat', config['secret'], {
         'version': VERSION, 'ready': ready(config['domain']), 'connections': connections,
-        'load': round(os.getloadavg()[0], 2), 'bytes': traffic, 'memory': metrics.get('MemoryCurrent')
+        'cores': os.cpu_count(), 'load': round(os.getloadavg()[0], 2), 'bytes': traffic, 'memory': metrics.get('MemoryCurrent')
     })
 
 

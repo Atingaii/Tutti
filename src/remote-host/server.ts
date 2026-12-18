@@ -1,3 +1,12 @@
+import {
+  isP2pMessage,
+  parseP2p,
+  PeerAnswers,
+  P2P_DATA_FEATURE,
+  P2P_DATA_LABEL,
+  P2P_FEATURE,
+  type PeerSystem,
+} from '@shared/remote/p2p'
 // Device connections: each one answered as the Noise IK responder, or as the IKpsk1 responder of
 // the open pairing code, then hello and welcome, then the device's session as a port to the agent
 // host, whose protocol passes through unchanged but for binary values: a request's come from the
@@ -208,6 +217,7 @@ export interface ServerRegions {
 }
 
 export interface RemoteServerOptions {
+  peers?(): PeerSystem | null
   workspaceAccess?: () => boolean
   refreshWorkspace?: () => Promise<void>
   staticKey: KeyPair
@@ -317,12 +327,26 @@ export class RemoteServer {
    * Takes a device's connection, which ends at its first message unless that names a device.
    * Only one the relay joined, and so signed in to the host's account, may ask to be added.
    */
-  accept(transport: Transport, via: 'direct' | 'relay' = 'direct'): void {
+  accept(transport: Transport, via: 'direct' | 'relay' = 'direct', node = 'main'): void {
     if (this.stopped) return transport.close()
     if (this.options.workspaceAccess && (via !== 'relay' || !this.options.workspaceAccess())) {
       return transport.close()
     }
-    this.connections.add(new DeviceConnection(transport, this, via === 'relay'))
+    this.connections.add(new DeviceConnection(transport, this, via === 'relay', node))
+  }
+
+  acceptDataPeer(transport: Transport, device: string) {
+    if (this.stopped || !this.options.workspaceAccess?.()) return transport.close()
+    this.connections.add(new DeviceConnection(transport, this, false, 'direct', device))
+  }
+
+  workspaceRoutes(): Record<string, number> {
+    const totals: Record<string, number> = {}
+    for (const session of this.sessions) {
+      const id = session.workspaceNode
+      if (id) totals[id] = (totals[id] ?? 0) + 1
+    }
+    return totals
   }
 
   /** The host's Tutti account now, null while it is signed in to none. */
@@ -793,6 +817,8 @@ class DeviceConnection {
     readonly transport: Transport,
     private readonly server: RemoteServer,
     readonly viaRelay: boolean,
+    readonly node: string,
+    private readonly dataPeer?: string,
   ) {
     const { options } = server
     this.timer = setTimeout(() => this.end(), options.helloTimeoutMs ?? HELLO_TIMEOUT_MS)
@@ -1068,6 +1094,8 @@ class DeviceConnection {
     if (typeof version !== 'number') return this.failPairing(version)
     const joining = this.pairing !== null || this.discovery !== null
     // 仅允许已配对设备建立独立数据面连接，禁止在配对/发现确认前声明 data 角色。
+    if (this.dataPeer && (hello.role !== 'data' || this.device?.id !== this.dataPeer || joining))
+      return this.end()
     if (hello.role === 'data' && joining) return this.failPairing('invalid')
     // The device may have been removed, or paired again, since its handshake.
     const known = this.device ?? this.removed
@@ -1333,6 +1361,8 @@ type SessionState = 'open' | 'away' | 'closing' | 'closed'
  */
 class DeviceSession {
   /** What the device may do, as its welcome says: every paired device is its host's owner. */
+  private offersP2p = false
+  private p2p: PeerAnswers | null = null
   private readonly role: Welcome['role'] = 'owner'
   private state: SessionState = 'open'
   private connection: DeviceConnection | null = null
@@ -1713,6 +1743,8 @@ class DeviceSession {
     this.ownRelayTimer = null
     this.server.forgetToken(this.token)
     this.token = null
+    this.p2p?.close()
+    this.p2p = null
     this.outbox.close()
     this.pendingRequests.clear()
     this.uploads.closeAll()
@@ -1742,6 +1774,10 @@ class DeviceSession {
   }
 
   /** Whether the session runs on a connection that came through the relay. */
+  get workspaceNode() {
+    return this.connection?.viaRelay ? this.connection.node : undefined
+  }
+
   get viaRelay(): boolean {
     return this.connection?.viaRelay === true
   }
@@ -1813,6 +1849,7 @@ class DeviceSession {
     if (this.resumable) this.token = this.server.issueToken(this, this.token)
     this.regionsOffered = this.server.options.regions?.offered() === true
     this.readsRegions = this.regionsOffered && connection.readsRegions
+    this.offersP2p = !!this.server.options.peers?.()
     this.responseStream = connection.responseStream
     const clientId =
       this.server.account !== null ? (this.server.options.clientId?.() ?? null) : null
@@ -1833,6 +1870,7 @@ class DeviceSession {
         SESSION_SCOPE_FEATURE,
         RESPONSE_STREAM_FEATURE,
         DATA_LANE_FEATURE,
+        ...(this.offersP2p ? [P2P_FEATURE, P2P_DATA_FEATURE] : []),
         FILE_TRANSFER_FEATURE,
         HOST_FS_FEATURE,
         ...(this.version >= PUSH_VERSION && this.server.options.notifications?.()
@@ -1857,8 +1895,32 @@ class DeviceSession {
     connection.channel!.send({ kind: 'json', value: welcome }).catch(() => {})
   }
 
+  // Adapted from https://github.com/KettuAI/Kettu/tree/v0.1.83
+  private signalP2p(value: unknown): void {
+    const message = parseP2p(value)
+    if (!message || !this.offersP2p) return
+    const system = this.server.options.peers?.()
+    if (!system) {
+      if (message.type === 'p2p.offer') {
+        this.send({ type: 'p2p.close', id: message.id, reason: 'unsupported' })
+      }
+      return
+    }
+    this.p2p ??= new PeerAnswers({
+      system,
+      send: (answer) => this.send(answer),
+      accept: (transport, label) =>
+        label === P2P_DATA_LABEL && this.live
+          ? this.server.acceptDataPeer(transport, this.device.id)
+          : transport.close(),
+      now: this.now,
+    })
+    this.p2p.signal(message)
+  }
+
   /** A message from the device once welcomed. */
   private fromDevice(value: unknown): void {
+    if (isP2pMessage(value)) return this.signalP2p(value)
     if (typeof value !== 'object' || value === null) return
     const { type, id, method, name, stream, size, received, ms } = value as Record<string, unknown>
     if (type === 'request' && typeof id === 'number' && Number.isSafeInteger(id)) {

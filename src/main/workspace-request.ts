@@ -9,6 +9,8 @@ import {
   isAccountSidebar,
   TUTTI_ORIGIN,
   workspaceGrants,
+  workspaceRoutes,
+  WORKSPACE_RELAY_PATH,
   ipRelayOrigin,
 } from '@shared/remote/workspace'
 
@@ -64,7 +66,13 @@ export function validateWorkspaceRequest(value: unknown, cloudEnabled = true): W
   )
     return input
 
-  if (method === 'GET' && path === '' && body === undefined && sessionId === undefined) return input
+  if (
+    method === 'GET' &&
+    (path === '' || path === '/route-latency') &&
+    body === undefined &&
+    sessionId === undefined
+  )
+    return input
   if (
     typeof path !== 'string' ||
     typeof method !== 'string' ||
@@ -219,7 +227,7 @@ export async function workspaceRequest(
       ? await authorize((body as { provider: string }).provider).finally(() => {
           signingIn = false
         })
-      : await fetch(TUTTI_ORIGIN + '/api/workspace' + path, {
+      : await fetch(TUTTI_ORIGIN + '/api/workspace' + (path === '/route-latency' ? '' : path), {
           method,
           redirect: 'error',
           signal: AbortSignal.timeout(12000),
@@ -242,6 +250,31 @@ export async function workspaceRequest(
           body: body ? JSON.stringify(body) : undefined,
         })
   const text = await result.text()
+  if (path === '/route-latency' && result.ok) {
+    // Derive every destination from the authenticated directory. Never forward its cookie.
+    const routes = workspaceRoutes(JSON.parse(text)?.relays)
+    const times: Record<string, number> = {}
+    await Promise.all(
+      [TUTTI_ORIGIN, ...routes.map((r) => r.url)].map(async (url) => {
+        const start = performance.now()
+        try {
+          const response = await fetch(
+            url + (url === TUTTI_ORIGIN ? WORKSPACE_RELAY_PATH : '') + '/v1/ping',
+            {
+              redirect: 'error',
+              credentials: 'omit',
+              signal: AbortSignal.timeout(2500),
+            },
+          )
+          if (response.status === 204) times[url] = Math.round(performance.now() - start)
+          else await response.body?.cancel()
+        } catch {
+          /* An absent sample never invalidates a live connection. */
+        }
+      }),
+    )
+    return { status: 200, text: JSON.stringify(times) }
+  }
   if (updateRelays && path === '/relay-token' && result.ok) {
     const relays = workspaceGrants(JSON.parse(text)?.relays)
     await updateRelays(relays.filter((r) => ipRelayOrigin(r.url)).map((r) => r.url.slice(8))).catch(

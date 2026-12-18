@@ -53,7 +53,7 @@ export class WorkspaceSession {
     private readonly identity: WorkspaceSnapshot,
     private readonly client: Hello['client'],
   ) {
-    this.router = new WorkspaceRouter(identity.account.id, identity.relays ?? [])
+    this.router = new WorkspaceRouter(identity.account.id, identity.relays ?? [], identity.mainLegs)
     void this.router.measure()
   }
 
@@ -115,7 +115,7 @@ export class WorkspaceSession {
     }
     // Rebuild the cached navigation and command list after a live role change.
     if (snapshot.admin !== this.identity.admin && !window.tutti?.workspaceRequest) location.reload()
-    if (this.router.update(snapshot.relays ?? [])) this.forgetRelayToken()
+    if (this.router.update(snapshot.relays ?? [], snapshot.mainLegs)) this.forgetRelayToken()
     return snapshot
   }
 

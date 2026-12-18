@@ -7,10 +7,9 @@ export class WorkspaceRelays {
   private readonly controls = new Map<string, RelayHost>()
 
   constructor(
-    private readonly options: Pick<
-      RelayHostOptions,
-      'id' | 'key' | 'openSocket' | 'accepted' | 'log'
-    >,
+    private readonly options: Pick<RelayHostOptions, 'id' | 'key' | 'openSocket' | 'log'> & {
+      accepted(socket: WebSocket, id: string): void
+    },
   ) {}
 
   legs(): Record<string, number> {
@@ -36,6 +35,7 @@ export class WorkspaceRelays {
         host = new RelayHost({
           ...this.options,
           main: url,
+          accepted: (socket) => this.options.accepted(socket, id),
           own: { id, url, name },
           // Presence comes from the authenticated roster. Do not expose device names to edges.
           fetchInfo: async () => null,

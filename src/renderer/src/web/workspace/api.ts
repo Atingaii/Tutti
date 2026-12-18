@@ -88,6 +88,7 @@ export interface WorkspaceMachine {
 
 export interface WorkspaceSnapshot extends WorkspaceIdentity {
   relays?: WorkspaceRoute[]
+  mainLegs?: Record<string, number>
   providers?: SocialProvider[]
   identities?: { provider: SocialProvider; email: string | null; pictureKey?: string }[]
   avatarOrigin?: SocialProvider | 'custom' | 'none'
@@ -252,6 +253,7 @@ export async function readWorkspace(): Promise<WorkspaceSnapshot | null> {
   return {
     ...parseIdentity(value),
     relays: workspaceRoutes(value.relays),
+    mainLegs: workspaceLegs(value.mainLegs),
     providers: Array.isArray(value.providers) ? value.providers.filter(isSocial) : [],
     identities: Array.isArray(value.identities)
       ? value.identities.flatMap((item) =>

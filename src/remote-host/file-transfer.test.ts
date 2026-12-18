@@ -129,6 +129,9 @@ async function setupFileTransferEnv() {
 
   return {
     dir,
+    server,
+    hostKey,
+    deviceKey,
     inboxDir,
     remoteFilesDir,
     localOutDir,
@@ -788,4 +791,50 @@ describe('HostFileTransferService (core:file-transfer)', () => {
     await expect.poll(() => clientMux.activeCount).toBe(0)
     await expect.poll(() => hostMux.activeCount).toBe(0)
   })
+})
+
+it('opens an authenticated workspace file lane without duplicating the control session', async () => {
+  const { HostLink, hello } = await import('@shared/remote/link')
+  const { WebDataLane } = await import('@shared/remote/web-data-lane')
+  const { server, hostKey, deviceKey, remoteFilesDir } = await setupFileTransferEnv()
+  const file = path.join(remoteFilesDir, 'data.bin')
+  const expected = Buffer.alloc(800 * 1024, 42)
+  await writeFile(file, expected)
+  const dial = async () => {
+    const [a, b] = memoryTransports()
+    server.accept(b, 'relay', 'west')
+    return a
+  }
+  const link = new HostLink({
+    hostKey: hostKey.publicKey,
+    key: deviceKey,
+    hello: hello({ kind: 'web', version: '1.0.0', platform: 'macos' }),
+    dial,
+    bulk: dial,
+  })
+  const data = new WebDataLane({ link })
+  try {
+    link.start()
+    await expect.poll(() => link.state.kind).toBe('connected')
+    const { stream } = await data.openStream(
+      { kind: 'core', service: 'file-transfer' },
+      { meta: { op: 'pull-file', path: file } },
+    )
+    const received = await new Promise<Buffer>((resolve, reject) => {
+      const chunks: Uint8Array[] = []
+      stream.onData((chunk) => {
+        chunks.push(chunk)
+        stream.consume(chunk.length)
+      })
+      stream.onEnd(() => resolve(Buffer.concat(chunks)))
+      stream.onClose((e) => reject(e ?? new Error('closed')))
+    })
+    expect(sha256Hex(received.subarray(received.indexOf(10) + 1))).toBe(sha256Hex(expected))
+    expect(server.workspaceRoutes()).toEqual({ west: 1 })
+    expect(link.state.kind).toBe('connected')
+    await stream.end()
+  } finally {
+    data.close()
+    link.stop()
+  }
 })

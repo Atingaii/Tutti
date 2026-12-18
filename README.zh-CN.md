@@ -1,6 +1,6 @@
 # Tutti 安卓版
 
-[下载 Tutti 0.1.121](https://github.com/Atingaii/Tutti/releases/download/v0.1.121/Tutti-0.1.121.apk) · [SHA-256 校验值](https://github.com/Atingaii/Tutti/releases/download/v0.1.121/SHA256SUMS) · [English](./README.md)
+[下载 Tutti 0.1.122](https://github.com/Atingaii/Tutti/releases/download/v0.1.122/Tutti-0.1.122.apk) · [SHA-256 校验值](https://github.com/Atingaii/Tutti/releases/download/v0.1.122/SHA256SUMS) · [English](./README.md)
 
 在 Android 8.0 或更高版本上，通过 Tutti 账号连接 Linux 电脑。会话、文件和终端沿用原版安卓客户端的 Kotlin 和 Jetpack Compose 界面。
 
@@ -16,4 +16,4 @@
 
 使用 JDK 17 和 Android SDK 36。将 ANDROID_HOME 指向 SDK 目录，运行 `./gradlew :app:assembleRelease`。未签名的安装包生成在 `app/build/outputs/apk/release/`。自行构建时请使用自己的签名密钥，后续覆盖安装需要使用相同的密钥。
 
-[对应源码](https://github.com/Atingaii/Tutti/releases/download/v0.1.121/Tutti-0.1.121-source.tar.gz)包含应用、协议库和 Gradle Wrapper。署名与许可条款见 [NOTICE](./NOTICE)、[LICENSE](./LICENSE) 和 [LICENSE-EXCEPTION](./LICENSE-EXCEPTION)。
+[对应源码](https://github.com/Atingaii/Tutti/releases/download/v0.1.122/Tutti-0.1.122-source.tar.gz)包含应用、协议库和 Gradle Wrapper。署名与许可条款见 [NOTICE](./NOTICE)、[LICENSE](./LICENSE) 和 [LICENSE-EXCEPTION](./LICENSE-EXCEPTION)。

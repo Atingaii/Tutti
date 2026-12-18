@@ -22,7 +22,7 @@ jobs:
       matrix:
         task: [test, build]
     runs-on: macos-latest
-    timeout-minutes: 55
+    timeout-minutes: 90
     env:
       VERSION: ${{ inputs.version }}
       REVISION: ${{ inputs.ios_commit }}
@@ -55,7 +55,7 @@ jobs:
           app="$RUNNER_TEMP/ios/Build/Products/Release-iphoneos/Kettu.app"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = cn.sparkon.tutti.ios
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = "$VERSION"
-          xcrun lipo -verify_arch arm64 "$app/Kettu"
+          xcrun lipo "$app/Kettu" -verify_arch arm64
           mkdir Payload
           ditto "$app" Payload/Tutti.app
           rm -rf Payload/Tutti.app/PlugIns

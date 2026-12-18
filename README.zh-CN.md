@@ -12,6 +12,7 @@
   <a href="https://tutti.sparkon.cn/login">打开 Tutti</a> ·
   <a href="https://github.com/Atingaii/Tutti/releases/latest">下载 macOS 或 Windows 版</a> ·
   <a href="https://github.com/Atingaii/Tutti/releases/latest">Android</a> ·
+  <a href="https://github.com/Atingaii/Tutti/tree/ios">iPhone / iPad</a> ·
   <a href="./browser-extension/README.md">安装浏览器扩展</a> ·
   <a href="./README.md">English</a> ·
   <a href="./tools/workspace/README.md">自建部署指南</a>
@@ -32,7 +33,9 @@ _图中为 Tutti 网页工作台的示例会话。点击左侧的「支付回调
 
 macOS 和 Windows 客户端可以直接使用本机智能体和终端。在左下角账号菜单选择「登录」，用同一个 Tutti 账号即可看到网页版已绑定的 Linux 电脑，无需重新配对。注册和找回密码会在系统浏览器中打开。桌面版为预览版，macOS 使用临时签名，未经 Apple 公证，Windows 安装包没有代码签名。
 
-使用 **Tutti 网页版**，或[下载安卓版（Android 8.0 及以上）](https://tutti.sparkon.cn/workspace/android/Tutti-0.1.122.apk)。使用同一个账号登录，各端会显示相同的 Linux 电脑，无需重新配对。[安卓源码](https://tutti.sparkon.cn/workspace/android/Tutti-0.1.122-source.tar.gz) · [SHA-256 校验值](https://tutti.sparkon.cn/workspace/android/SHA256SUMS)
+使用 **Tutti 网页版**，或[下载安卓版（Android 8.0 及以上）](https://tutti.sparkon.cn/workspace/android/Tutti-0.1.123.apk)。使用同一个账号登录，各端会显示相同的 Linux 电脑，无需重新配对。[安卓源码](https://tutti.sparkon.cn/workspace/android/Tutti-0.1.123-source.tar.gz) · [SHA-256 校验值](https://tutti.sparkon.cn/workspace/android/SHA256SUMS)
+
+iPhone 和 iPad 支持 iOS 18 及以上系统。下载[未签名 IPA](https://github.com/Atingaii/Tutti/releases/download/v0.1.123/Tutti-0.1.123.ipa) 或 [iOS 源码](https://github.com/Atingaii/Tutti/releases/download/v0.1.123/Tutti-0.1.123-ios-source.tar.gz)。安装前须使用自己的 Apple 签名身份和描述文件重新签名。此包仅含主应用，更新时请从 [GitHub Release](https://github.com/Atingaii/Tutti/releases/latest) 下载新版并重新签名。
 
 1. 在[注册页面](https://tutti.sparkon.cn/register)使用邮箱验证码和密码注册，也可以选择 GitHub 或 Google。已有账号可登录网页版，在 **设置 → 账号与电脑 → 登录方式** 中绑定 GitHub 或 Google。
 2. 打开 **设置 → 账号与电脑**，在 **添加电脑** 一栏生成一次性命令。用普通用户在运行智能体的 Linux 电脑上执行这条命令。请勿将命令发给他人。

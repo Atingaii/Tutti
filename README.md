@@ -32,7 +32,7 @@ Each machine keeps its own files, agent credentials and conversation history. **
 
 On macOS and Windows, use local agents and terminals straight away. Select **Sign in** in the bottom-left account menu to connect your Linux computers. Use the same account on all clients to see the same paired computers. Registration and password recovery open in the system browser. Desktop downloads are preview builds. macOS uses ad hoc signing without notarization and Windows installers are unsigned.
 
-Use **Tutti Web** or [download Tutti for Android 8.0+](https://tutti.sparkon.cn/workspace/android/Tutti-0.1.121.apk). Sign in with the same account to see the same Linux computers without pairing them again. [Android source](https://tutti.sparkon.cn/workspace/android/Tutti-0.1.121-source.tar.gz) · [SHA-256 checksums](https://tutti.sparkon.cn/workspace/android/SHA256SUMS)
+Use **Tutti Web** or [download Tutti for Android 8.0+](https://tutti.sparkon.cn/workspace/android/Tutti-0.1.122.apk). Sign in with the same account to see the same Linux computers without pairing them again. [Android source](https://tutti.sparkon.cn/workspace/android/Tutti-0.1.122-source.tar.gz) · [SHA-256 checksums](https://tutti.sparkon.cn/workspace/android/SHA256SUMS)
 
 1. [Create an account](https://tutti.sparkon.cn/register) with a verified email and password or use GitHub or Google. If you already have an account, sign in to Tutti Web and link GitHub or Google under **Settings → Account and computers → Sign-in methods**.
 2. Open **Settings → Account and computers** and generate a one-time command under **Add computer**. Run it as your regular user on the Linux machine that will run your agents. Keep the command private.

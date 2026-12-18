@@ -37,7 +37,7 @@ struct AboutView: View {
       }
 
       Section {
-        OutLink(title: Text("Website"), icon: .globe, value: Text(verbatim: "kettu.sh"), url: app.account.websiteURL)
+        OutLink(title: Text("Website"), icon: .globe, value: Text(verbatim: "tutti.sparkon.cn"), url: app.account.websiteURL)
         HStack(spacing: 10) {
           Link(destination: Self.sourceURL) {
             HStack {

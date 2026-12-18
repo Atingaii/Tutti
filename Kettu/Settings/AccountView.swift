@@ -2,9 +2,9 @@ import AuthenticationServices
 import KettuKit
 import SwiftUI
 
-/// The Kettu account: who it is, changed on kettu.sh; the plan with its two limits; every app
+/// The Kettu account: who it is, changed on tutti.sparkon.cn; the plan with its two limits; every app
 /// signed in to it, with a visible Sign out button and confirmation; switching accounts; and
-/// deleting the account on kettu.sh. The app sells nothing and links to no purchase.
+/// deleting the account on tutti.sparkon.cn. The app sells nothing and links to no purchase.
 struct AccountView: View {
   @Environment(AppModel.self) private var app
   @Environment(\.dismiss) private var dismiss
@@ -23,7 +23,7 @@ struct AccountView: View {
           profile(account).formBareRow()
         } footer: {
           FormFootnoteMark {
-            Text("Your name, photo and email are changed on kettu.sh.")
+            Text("Your name, photo and email are changed on tutti.sparkon.cn.")
               .frame(maxWidth: .infinity, alignment: .center)
               .multilineTextAlignment(.center)
           }
@@ -53,15 +53,6 @@ struct AccountView: View {
         }
       }
       Section {
-        devices
-      } header: {
-        Text("Signed in on")
-      } footer: {
-        FormFootnoteMark {
-          Text("A computer you sign out stays paired and still works on your local network.")
-        }
-      }
-      Section {
         Button {
           confirmingSwitch = true
         } label: {
@@ -77,13 +68,13 @@ struct AccountView: View {
           LabeledContent {
             Image(icon: .external).font(Typography.icon(15)).foregroundStyle(Palette.faint)
           } label: {
-            Label("Delete account…", image: .trash).labelStyle(DangerLabelStyle())
+            Label("Manage account", image: .external)
           }
         }
       } footer: {
         FormFootnoteMark {
           Text(
-            "Switching signs out of this account first. Delete account opens kettu.sh, where you can export your data.")
+            "Switching accounts signs you out of this device first.")
         }
       }
     }
@@ -149,13 +140,13 @@ struct AccountView: View {
       }
       Link(destination: app.account.manageURL) {
         HStack(spacing: 5) {
-          Text("Change on kettu.sh")
+          Text("Change on tutti.sparkon.cn")
           Image(icon: .external).font(Typography.icon(13))
         }
       }
       .buttonStyle(.secondary(.small))
       .padding(.top, 12)
-      .accessibilityLabel("Change name, photo and email on kettu.sh")
+      .accessibilityLabel("Change name, photo and email on tutti.sparkon.cn")
     }
     .padding(.top, 10)
     .padding(.horizontal, 24)

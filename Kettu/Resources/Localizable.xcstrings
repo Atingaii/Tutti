@@ -1,6 +1,8 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Manage account": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "管理账号"}}}},
+    "Synced computers": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "同步电脑列表"}}}},
     "": {
       "shouldTranslate": false
     },
@@ -17302,22 +17304,22 @@
         }
       }
     },
-    "Change name, photo and email on kettu.sh": {
+    "Change name, photo and email on tutti.sparkon.cn": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 kettu.sh 上修改名字、头像和邮箱"
+            "value": "在 tutti.sparkon.cn 上修改名字、头像和邮箱"
           }
         }
       }
     },
-    "Change on kettu.sh": {
+    "Change on tutti.sparkon.cn": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 kettu.sh 上修改"
+            "value": "在 tutti.sparkon.cn 上修改"
           }
         }
       }
@@ -20970,12 +20972,12 @@
         }
       }
     },
-    "Continue with kettu.sh": {
+    "Continue with tutti.sparkon.cn": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用 kettu.sh 继续"
+            "value": "用 tutti.sparkon.cn 继续"
           }
         }
       }
@@ -27078,12 +27080,12 @@
         }
       }
     },
-    "Email, GitHub, Google or Apple. It's free, and signing in the first time makes your account.": {
+    "Use your Tutti username, email, GitHub or Google account.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "邮箱、GitHub、Google 或 Apple 都行。免费，第一次登录就建好账号。"
+            "value": "使用 Tutti 用户名、邮箱、GitHub 或 Google 账号登录。"
           }
         }
       }
@@ -38724,12 +38726,12 @@
         }
       }
     },
-    "Manage devices on kettu.sh": {
+    "Manage devices on tutti.sparkon.cn": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "去 kettu.sh 管理设备"
+            "value": "去 tutti.sparkon.cn 管理设备"
           }
         }
       }
@@ -47010,22 +47012,22 @@
         }
       }
     },
-    "Opens kettu.sh in a secure sheet, then brings you back.": {
+    "Your connected computers appear after sign-in.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在安全的窗口里打开 kettu.sh，完成后自动回来。"
+            "value": "登录后会显示账号已连接的电脑。"
           }
         }
       }
     },
-    "Opens kettu.sh, where you export your data or delete the account.": {
+    "Opens tutti.sparkon.cn, where you export your data or delete the account.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开 kettu.sh，在那里导出你的数据或删除账号。"
+            "value": "打开 tutti.sparkon.cn，在那里导出你的数据或删除账号。"
           }
         }
       }
@@ -63522,12 +63524,12 @@
         }
       }
     },
-    "Switching signs out of this account first. Delete account opens kettu.sh, where you can export your data.": {
+    "Switching accounts signs you out of this device first.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "切换账号会先退出当前账号。“删除账号”会打开 kettu.sh，你可以在那里导出数据。"
+            "value": "切换前会先在这台设备上退出当前账号。"
           }
         }
       }
@@ -67184,12 +67186,12 @@
         }
       }
     },
-    "This account is disabled. Contact hello@kettu.sh.": {
+    "Contact the Tutti administrator to restore this account.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这个账号已停用，请联系 hello@kettu.sh。"
+            "value": "这个账号已停用，请联系 Tutti 管理员。"
           }
         }
       }
@@ -76376,12 +76378,12 @@
         }
       }
     },
-    "Your name, photo and email are changed on kettu.sh.": {
+    "Your name, photo and email are changed on tutti.sparkon.cn.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "你的名字、头像和邮箱在 kettu.sh 上修改。"
+            "value": "你的名字、头像和邮箱在 tutti.sparkon.cn 上修改。"
           }
         }
       }
@@ -76496,22 +76498,22 @@
         }
       }
     },
-    "Your plan's devices are all signed in. Sign one out on kettu.sh, then sign in again.": {
+    "Your plan's devices are all signed in. Sign one out on tutti.sparkon.cn, then sign in again.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "你的档位能登录的设备都在用。在 kettu.sh 上登出一台，再重新登录。"
+            "value": "你的档位能登录的设备都在用。在 tutti.sparkon.cn 上登出一台，再重新登录。"
           }
         }
       }
     },
-    "Your plan's devices are all signed in. Sign one out on kettu.sh, then try again.": {
+    "Your plan's devices are all signed in. Sign one out on tutti.sparkon.cn, then try again.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "你套餐里的设备都登录着。在 kettu.sh 上退出一台，再试一次。"
+            "value": "你套餐里的设备都登录着。在 tutti.sparkon.cn 上退出一台，再试一次。"
           }
         }
       }

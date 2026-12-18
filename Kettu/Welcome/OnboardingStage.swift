@@ -314,10 +314,10 @@ struct ChoosePicture: View {
   }
 }
 
-/// kettu.sh's sign-in page.
+/// tutti.sparkon.cn's sign-in page.
 struct SignInPicture: View {
   var body: some View {
-    OnboardingPaper(url: "kettu.sh", width: 214) {
+    OnboardingPaper(url: "tutti.sparkon.cn", width: 214) {
       VStack(spacing: 0) {
         Image(.onboardingSiteFox).resizable().frame(width: 30, height: 30)
         OnboardingBar(width: 104, height: 9, strong: true).padding(.top, 10)
@@ -367,10 +367,10 @@ struct SignInPicture: View {
   }
 }
 
-/// kettu.sh's list of the account's devices, one of them to sign out.
+/// tutti.sparkon.cn's list of the account's devices, one of them to sign out.
 struct DevicesPicture: View {
   var body: some View {
-    OnboardingPaper(url: "kettu.sh/account", width: 236) {
+    OnboardingPaper(url: "tutti.sparkon.cn/account", width: 236) {
       VStack(alignment: .leading, spacing: 0) {
         HStack {
           OnboardingBar(width: 70, height: 8, strong: true)
@@ -460,10 +460,10 @@ struct ComputersPicture: View {
   }
 }
 
-/// kettu.sh's download page.
+/// tutti.sparkon.cn's download page.
 struct DownloadPicture: View {
   var body: some View {
-    OnboardingPaper(url: "kettu.sh/download", width: 250) {
+    OnboardingPaper(url: "tutti.sparkon.cn/?manage=1", width: 250) {
       VStack(spacing: 0) {
         Image(.onboardingSiteFox).resizable().frame(width: 28, height: 28)
         OnboardingBar(width: 130, height: 9, strong: true).padding(.top, 10)

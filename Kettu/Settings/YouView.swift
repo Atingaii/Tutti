@@ -273,7 +273,7 @@ struct YouView: View {
       "Couldn't sign in", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }),
       presenting: failure
     ) { failure in
-      if failure == .deviceLimit { Link("Manage devices on kettu.sh", destination: app.account.devicesURL) }
+      if failure == .deviceLimit { Link("Manage devices on tutti.sparkon.cn", destination: app.account.devicesURL) }
       Button("OK", role: .cancel) {}
     } message: { failure in
       Text(failure.notice)

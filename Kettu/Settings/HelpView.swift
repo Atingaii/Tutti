@@ -87,7 +87,7 @@ struct HelpView: View {
       }
 
       Section {
-        OutLink(title: Text("Docs"), icon: .book, value: Text(verbatim: "kettu.sh"), url: app.account.docsURL)
+        OutLink(title: Text("Docs"), icon: .book, value: Text(verbatim: "tutti.sparkon.cn"), url: app.account.docsURL)
         NavigationLink(value: AppRoute.you(.whatsNew)) {
           LabeledContent {
             Text(verbatim: AboutView.version)
@@ -182,7 +182,7 @@ struct WhatsNewView: View {
       }
       Section {
         OutLink(
-          title: Text("Every release"), icon: .list, value: Text(verbatim: "kettu.sh"),
+          title: Text("Every release"), icon: .list, value: Text(verbatim: "tutti.sparkon.cn"),
           url: app.account.changelogURL)
       }
     }

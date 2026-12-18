@@ -236,7 +236,7 @@ struct OnboardingChoose: View {
           chosen: choice == .account, title: Text("With a Tutti account"), badge: Text("Free (price)"),
           detail: Text("Reach your computers from any network."),
           points: [
-            (.globe, "Any network"), (.bell, "Notifications"), (.bolt, "One-tap pairing"),
+            (.globe, "Any network"), (.bolt, "Synced computers"),
             (.lock, "End-to-end encrypted"),
           ]
         ) {
@@ -328,19 +328,15 @@ private struct OnboardingOption<Mark: View, Extra: View>: View {
   }
 }
 
-/// The account's four ways to sign in, all on kettu.sh's page, under a hairline.
+/// The account's sign-in methods, under a hairline.
 private struct OnboardingSignInWays: View {
   var body: some View {
     HStack(spacing: 5) {
-      way(Text(verbatim: "Apple")) {
-        HostIcon(HostInfo(id: "apple", name: "", kind: .laptop, system: "macOS"), size: 14)
-      }
-      Spacer(minLength: 0)
       way(Text(verbatim: "GitHub")) { Image(icon: .github).font(.system(size: 14)) }
       Spacer(minLength: 0)
       way(Text(verbatim: "Google")) { Image(icon: .google).font(.system(size: 14)) }
       Spacer(minLength: 0)
-      way(Text("Email code")) { Image(icon: .mail).font(.system(size: 14)) }
+      way(Text("Password")) { Image(icon: .mail).font(.system(size: 14)) }
     }
     .font(.system(size: 13.5, weight: .medium))
     .foregroundStyle(Palette.ink2)
@@ -385,12 +381,12 @@ struct OnboardingSignIn: View {
   var body: some View {
     OnboardingContent(
       progress: progress, title: Text("Sign in to Tutti"),
-      lead: Text("Email, GitHub, Google or Apple. It's free, and signing in the first time makes your account.")
+      lead: Text("Use your Tutti username, email, GitHub or Google account.")
     ) {
-      Button(action: signIn) { TrailingSymbol(title: Text("Continue with kettu.sh"), icon: .external) }
+      Button(action: signIn) { TrailingSymbol(title: Text("Continue with tutti.sparkon.cn"), icon: .external) }
         .buttonStyle(.primary(.large, fill: true))
         .disabled(app.account.isSigningIn)
-      OnboardingFine(icon: .lock, text: Text("Opens kettu.sh in a secure sheet, then brings you back."))
+      OnboardingFine(icon: .lock, text: Text("Your connected computers appear after sign-in."))
         .padding(.top, 10)
     }
   }
@@ -408,7 +404,7 @@ struct OnboardingDeviceLimit: View {
   var body: some View {
     OnboardingContent(
       progress: progress, title: Text("All your devices are in use"),
-      lead: Text("Your plan's devices are all signed in. Sign one out on kettu.sh, then try again.")
+      lead: Text("Your plan's devices are all signed in. Sign one out on tutti.sparkon.cn, then try again.")
     ) {
       HStack(alignment: .top, spacing: 10) {
         Image(icon: .info)
@@ -429,7 +425,7 @@ struct OnboardingDeviceLimit: View {
       Button {
         openURL(app.account.devicesURL)
       } label: {
-        TrailingSymbol(title: Text("Manage devices on kettu.sh"), icon: .external)
+        TrailingSymbol(title: Text("Manage devices on tutti.sparkon.cn"), icon: .external)
       }
       .buttonStyle(.primary(.large, fill: true))
       Button("Try again", action: signIn)
@@ -800,7 +796,7 @@ struct OnboardingInstall: View {
         OnboardingNumbered(
           number: 1,
           text: Text(
-            "On your computer, open \(Text(verbatim: "kettu.sh/download").foregroundStyle(.primary).fontWeight(.medium))"
+            "On your computer, open \(Text(verbatim: "tutti.sparkon.cn/?manage=1").foregroundStyle(.primary).fontWeight(.medium))"
           )
         ) {
           Button {

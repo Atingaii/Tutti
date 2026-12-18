@@ -275,7 +275,7 @@ import Testing
     let (clientTransport, hostTransport) = try await (clientDcTask, hostDcTask)
 
     // 2. Run Noise_IK (`hello.role = "data"`) + StreamMux responder on the host side
-    let hostControlReceived = Mutex<[JSONValue]>([])
+    let hostControlReceived = ControlLog()
     let hostServerTask = Task<Void, any Error> {
       var hs = try NoiseHandshake(pattern: .ik, role: .responder(accept: { _ in true }), staticKey: hostKey)
       let msg1 = try await hostTransport.receive()
@@ -343,7 +343,7 @@ import Testing
                   stream.consume(chunk.count)
                   if let msgs = try? ctrlDecoder.push(chunk) {
                     for m in msgs {
-                      hostControlReceived.withLock { $0.append(m) }
+                      hostControlReceived.messages.withLock { $0.append(m) }
                       if m["type"]?.stringValue == "session.ping", let id = m["id"]?.intValue,
                         let sent = m["sentAtMs"]?.intValue
                       {
@@ -463,7 +463,7 @@ import Testing
 
     // Give host a brief moment to ingest final `video.ack`
     try await Task.sleep(for: .milliseconds(80))
-    let receivedTypes = hostControlReceived.withLock { $0.compactMap { $0["type"]?.stringValue } }
+    let receivedTypes = hostControlReceived.messages.withLock { $0.compactMap { $0["type"]?.stringValue } }
     #expect(receivedTypes.contains("session.ping"))
     #expect(receivedTypes.contains("input"))
     #expect(receivedTypes.contains("video.ack"))
@@ -713,4 +713,8 @@ private final class OfficialRelayWithP2pHostSocket: RelaySocket {
     for t in tasks { t.cancel() }
     inboxCont.finish()
   }
+}
+
+private final class ControlLog: Sendable {
+  let messages = Mutex<[JSONValue]>([])
 }

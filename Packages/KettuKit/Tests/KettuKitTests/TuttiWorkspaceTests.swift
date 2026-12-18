@@ -29,3 +29,39 @@ import Testing
   #expect(Relay.socketURL(TuttiWorkspace.origin,path:"/v1/hosts/abc/connect")?.absoluteString == "wss://tutti.sparkon.cn/workspace/relay/v1/hosts/abc/connect")
   #expect(Relay.socketURL(grant.url,path:"/v1/hosts/abc/connect")?.absoluteString == "wss://8.8.8.8/v1/hosts/abc/connect")
 }
+
+@Test func workspaceSignInBindsTheDeviceAndScopesTheDirectory() async throws {
+  let secret = String(repeating: "t", count: 43)
+  let key = Data(repeating: 7, count: 32)
+  let json = """
+    {"account":{"id":"alice","email":"alice@example.test"},"sessionId":"client",
+     "machines":[{"name":"Computer","hostKey":"\(base64URL(key))","relayId":"\(String(repeating:"a",count:26))"}]}
+    """
+  let store = AccountStore(store: MemorySecrets())
+  let workspace = TuttiWorkspace(store: store,fetch: { request in
+    let url = try #require(request.url)
+    var headers: [String: String] = [:]
+    if url.path == "/api/workspace/login" {
+      let body = try JSONDecoder().decode([String:String].self,from:request.httpBody ?? Data())
+      #expect(body["deviceKey"] == base64URL(key))
+      headers["Set-Cookie"] = "__Host-tutti-workspace=\(secret); Path=/; Max-Age=86400; HttpOnly; Secure; SameSite=Strict, __Host-kettu-workspace=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict"
+    } else {
+      #expect(request.value(forHTTPHeaderField:"X-Tutti-Session") == "client")
+      #expect(request.value(forHTTPHeaderField:"Cookie") == "__Host-tutti-workspace=" + secret)
+    }
+    let response = try #require(HTTPURLResponse(url:url,statusCode:200,httpVersion:nil,headerFields:headers))
+    return (Data(json.utf8),response)
+  },publicKey:{key})
+  let member = try await workspace.login(identifier:"alice",password:"test-only")
+  #expect(member.profile.id == "alice")
+  let mine = await workspace.machines(owner:"alice")
+  let other = await workspace.machines(owner:"bob")
+  #expect(mine?.first?.publicKey == key)
+  #expect(mine?.first?.relay?.urls == [TuttiWorkspace.origin])
+  #expect(other == nil)
+  await workspace.check()
+  await workspace.signOut()
+  let after = await workspace.machines(owner:"alice")
+  #expect(after == nil)
+  #expect(try store.read() == nil)
+}

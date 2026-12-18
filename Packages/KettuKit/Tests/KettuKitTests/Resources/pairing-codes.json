@@ -1,0 +1,473 @@
+{
+  "source": "KettuAI/Kettu eed5f8d45a0efc6b7c24f371e193181877fc2a45, src/shared/remote",
+  "codes": [
+    {
+      "name": "no addresses",
+      "text": "AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAA",
+      "link": "https://kettu.sh/pair#AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAA",
+      "version": 1,
+      "hostKey": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+      "secret": "ffeeddccbbaa99887766554433221100f0e0d0c0b0a090807060504030201000",
+      "addresses": [],
+      "relay": null
+    },
+    {
+      "name": "several addresses",
+      "text": "AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAALMTkyLjE2OC4xLji6zRFmZDNjOjlhMWU6NWIyMDo6OLrND2ZycC5leGFtcGxlLmNvbep1",
+      "link": "https://kettu.sh/pair#AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAALMTkyLjE2OC4xLji6zRFmZDNjOjlhMWU6NWIyMDo6OLrND2ZycC5leGFtcGxlLmNvbep1",
+      "version": 1,
+      "hostKey": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+      "secret": "ffeeddccbbaa99887766554433221100f0e0d0c0b0a090807060504030201000",
+      "addresses": [
+        {
+          "host": "192.168.1.8",
+          "port": 47821
+        },
+        {
+          "host": "fd3c:9a1e:5b20::8",
+          "port": 47821
+        },
+        {
+          "host": "frp.example.com",
+          "port": 60021
+        }
+      ],
+      "relay": null
+    },
+    {
+      "name": "the 16 addresses a code carries at most",
+      "text": "AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAIMTAuMC4wLjG3mAgxMC4wLjAuMreZCDEwLjAuMC4zt5oIMTAuMC4wLjS3mwgxMC4wLjAuNbecCDEwLjAuMC42t50IMTAuMC4wLje3nggxMC4wLjAuOLefCDEwLjAuMC45t6AJMTAuMC4wLjEwt6EJMTAuMC4wLjExt6IJMTAuMC4wLjEyt6MJMTAuMC4wLjEzt6QJMTAuMC4wLjE0t6UJMTAuMC4wLjE1t6YJMTAuMC4wLjE2t6c",
+      "link": "https://kettu.sh/pair#AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAIMTAuMC4wLjG3mAgxMC4wLjAuMreZCDEwLjAuMC4zt5oIMTAuMC4wLjS3mwgxMC4wLjAuNbecCDEwLjAuMC42t50IMTAuMC4wLje3nggxMC4wLjAuOLefCDEwLjAuMC45t6AJMTAuMC4wLjEwt6EJMTAuMC4wLjExt6IJMTAuMC4wLjEyt6MJMTAuMC4wLjEzt6QJMTAuMC4wLjE0t6UJMTAuMC4wLjE1t6YJMTAuMC4wLjE2t6c",
+      "version": 1,
+      "hostKey": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+      "secret": "ffeeddccbbaa99887766554433221100f0e0d0c0b0a090807060504030201000",
+      "addresses": [
+        {
+          "host": "10.0.0.1",
+          "port": 47000
+        },
+        {
+          "host": "10.0.0.2",
+          "port": 47001
+        },
+        {
+          "host": "10.0.0.3",
+          "port": 47002
+        },
+        {
+          "host": "10.0.0.4",
+          "port": 47003
+        },
+        {
+          "host": "10.0.0.5",
+          "port": 47004
+        },
+        {
+          "host": "10.0.0.6",
+          "port": 47005
+        },
+        {
+          "host": "10.0.0.7",
+          "port": 47006
+        },
+        {
+          "host": "10.0.0.8",
+          "port": 47007
+        },
+        {
+          "host": "10.0.0.9",
+          "port": 47008
+        },
+        {
+          "host": "10.0.0.10",
+          "port": 47009
+        },
+        {
+          "host": "10.0.0.11",
+          "port": 47010
+        },
+        {
+          "host": "10.0.0.12",
+          "port": 47011
+        },
+        {
+          "host": "10.0.0.13",
+          "port": 47012
+        },
+        {
+          "host": "10.0.0.14",
+          "port": 47013
+        },
+        {
+          "host": "10.0.0.15",
+          "port": 47014
+        },
+        {
+          "host": "10.0.0.16",
+          "port": 47015
+        }
+      ],
+      "relay": null
+    },
+    {
+      "name": "20 addresses, of which the code carries the first 16",
+      "text": "AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAIMTAuMC4wLjG3mAgxMC4wLjAuMreZCDEwLjAuMC4zt5oIMTAuMC4wLjS3mwgxMC4wLjAuNbecCDEwLjAuMC42t50IMTAuMC4wLje3nggxMC4wLjAuOLefCDEwLjAuMC45t6AJMTAuMC4wLjEwt6EJMTAuMC4wLjExt6IJMTAuMC4wLjEyt6MJMTAuMC4wLjEzt6QJMTAuMC4wLjE0t6UJMTAuMC4wLjE1t6YJMTAuMC4wLjE2t6c",
+      "link": "https://kettu.sh/pair#AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAIMTAuMC4wLjG3mAgxMC4wLjAuMreZCDEwLjAuMC4zt5oIMTAuMC4wLjS3mwgxMC4wLjAuNbecCDEwLjAuMC42t50IMTAuMC4wLje3nggxMC4wLjAuOLefCDEwLjAuMC45t6AJMTAuMC4wLjEwt6EJMTAuMC4wLjExt6IJMTAuMC4wLjEyt6MJMTAuMC4wLjEzt6QJMTAuMC4wLjE0t6UJMTAuMC4wLjE1t6YJMTAuMC4wLjE2t6c",
+      "version": 1,
+      "hostKey": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+      "secret": "ffeeddccbbaa99887766554433221100f0e0d0c0b0a090807060504030201000",
+      "addresses": [
+        {
+          "host": "10.0.0.1",
+          "port": 47000
+        },
+        {
+          "host": "10.0.0.2",
+          "port": 47001
+        },
+        {
+          "host": "10.0.0.3",
+          "port": 47002
+        },
+        {
+          "host": "10.0.0.4",
+          "port": 47003
+        },
+        {
+          "host": "10.0.0.5",
+          "port": 47004
+        },
+        {
+          "host": "10.0.0.6",
+          "port": 47005
+        },
+        {
+          "host": "10.0.0.7",
+          "port": 47006
+        },
+        {
+          "host": "10.0.0.8",
+          "port": 47007
+        },
+        {
+          "host": "10.0.0.9",
+          "port": 47008
+        },
+        {
+          "host": "10.0.0.10",
+          "port": 47009
+        },
+        {
+          "host": "10.0.0.11",
+          "port": 47010
+        },
+        {
+          "host": "10.0.0.12",
+          "port": 47011
+        },
+        {
+          "host": "10.0.0.13",
+          "port": 47012
+        },
+        {
+          "host": "10.0.0.14",
+          "port": 47013
+        },
+        {
+          "host": "10.0.0.15",
+          "port": 47014
+        },
+        {
+          "host": "10.0.0.16",
+          "port": 47015
+        }
+      ],
+      "relay": null
+    },
+    {
+      "name": "IPv6 addresses and host names",
+      "text": "AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAADOjoxAAEMMjAwMTpkYjg6OjQy__8MU3R1ZGlvLmxvY2Fsus0VZGV2X2JveC0yLmV4YW1wbGUub3JnH1b9YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYQG7",
+      "link": "https://kettu.sh/pair#AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAADOjoxAAEMMjAwMTpkYjg6OjQy__8MU3R1ZGlvLmxvY2Fsus0VZGV2X2JveC0yLmV4YW1wbGUub3JnH1b9YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYQG7",
+      "version": 1,
+      "hostKey": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+      "secret": "ffeeddccbbaa99887766554433221100f0e0d0c0b0a090807060504030201000",
+      "addresses": [
+        {
+          "host": "::1",
+          "port": 1
+        },
+        {
+          "host": "2001:db8::42",
+          "port": 65535
+        },
+        {
+          "host": "Studio.local",
+          "port": 47821
+        },
+        {
+          "host": "dev_box-2.example.org",
+          "port": 8022
+        },
+        {
+          "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "port": 443
+        }
+      ],
+      "relay": null
+    },
+    {
+      "name": "a relay and no addresses",
+      "text": "AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InARZodHRwczovL3JlbGF5LmtldHR1LnNo",
+      "link": "https://kettu.sh/pair#AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InARZodHRwczovL3JlbGF5LmtldHR1LnNo",
+      "version": 2,
+      "hostKey": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+      "secret": "ffeeddccbbaa99887766554433221100f0e0d0c0b0a090807060504030201000",
+      "addresses": [],
+      "relay": {
+        "id": "eh7ddx5bksrgcytl7bkai36se4",
+        "urls": [
+          "https://relay.kettu.sh"
+        ]
+      }
+    },
+    {
+      "name": "relays and an address",
+      "text": "AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InAxZodHRwczovL3JlbGF5LmtldHR1LnNoGWh0dHBzOi8vaGsucmVsYXkua2V0dHUuc2gVaHR0cDovL2xvY2FsaG9zdDo4Nzk4CzE5Mi4xNjguMS44us0",
+      "link": "https://kettu.sh/pair#AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InAxZodHRwczovL3JlbGF5LmtldHR1LnNoGWh0dHBzOi8vaGsucmVsYXkua2V0dHUuc2gVaHR0cDovL2xvY2FsaG9zdDo4Nzk4CzE5Mi4xNjguMS44us0",
+      "version": 2,
+      "hostKey": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+      "secret": "ffeeddccbbaa99887766554433221100f0e0d0c0b0a090807060504030201000",
+      "addresses": [
+        {
+          "host": "192.168.1.8",
+          "port": 47821
+        }
+      ],
+      "relay": {
+        "id": "eh7ddx5bksrgcytl7bkai36se4",
+        "urls": [
+          "https://relay.kettu.sh",
+          "https://hk.relay.kettu.sh",
+          "http://localhost:8798"
+        ]
+      }
+    },
+    {
+      "name": "six relays, of which the code carries the first 4",
+      "text": "AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InBBhodHRwczovL2EucmVsYXkua2V0dHUuc2gYaHR0cHM6Ly9iLnJlbGF5LmtldHR1LnNoGGh0dHBzOi8vYy5yZWxheS5rZXR0dS5zaBhodHRwczovL2QucmVsYXkua2V0dHUuc2g",
+      "link": "https://kettu.sh/pair#AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InBBhodHRwczovL2EucmVsYXkua2V0dHUuc2gYaHR0cHM6Ly9iLnJlbGF5LmtldHR1LnNoGGh0dHBzOi8vYy5yZWxheS5rZXR0dS5zaBhodHRwczovL2QucmVsYXkua2V0dHUuc2g",
+      "version": 2,
+      "hostKey": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+      "secret": "ffeeddccbbaa99887766554433221100f0e0d0c0b0a090807060504030201000",
+      "addresses": [],
+      "relay": {
+        "id": "eh7ddx5bksrgcytl7bkai36se4",
+        "urls": [
+          "https://a.relay.kettu.sh",
+          "https://b.relay.kettu.sh",
+          "https://c.relay.kettu.sh",
+          "https://d.relay.kettu.sh"
+        ]
+      }
+    },
+    {
+      "name": "a relay list with none in it",
+      "text": "AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InAA",
+      "link": "https://kettu.sh/pair#AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InAA",
+      "version": 2,
+      "hostKey": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+      "secret": "ffeeddccbbaa99887766554433221100f0e0d0c0b0a090807060504030201000",
+      "addresses": [],
+      "relay": {
+        "id": "eh7ddx5bksrgcytl7bkai36se4",
+        "urls": []
+      }
+    },
+    {
+      "name": "a pinned relay of the owner and no addresses",
+      "text": "A4Ug8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InARhodHRwczovLzIwMy4wLjExMy43Ojg0NDNQ-D3xkqSoI7gTl3JK4SY4N5aIC2G9or8RdM_r_M89yg",
+      "link": "https://kettu.sh/pair#A4Ug8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InARhodHRwczovLzIwMy4wLjExMy43Ojg0NDNQ-D3xkqSoI7gTl3JK4SY4N5aIC2G9or8RdM_r_M89yg",
+      "version": 3,
+      "hostKey": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+      "secret": "ffeeddccbbaa99887766554433221100f0e0d0c0b0a090807060504030201000",
+      "addresses": [],
+      "relay": {
+        "id": "eh7ddx5bksrgcytl7bkai36se4",
+        "urls": [
+          "https://203.0.113.7:8443"
+        ],
+        "pin": "UPg98ZKkqCO4E5dySuEmODeWiAthvaK_EXTP6_zPPco"
+      }
+    },
+    {
+      "name": "a pinned relay of the owner and an address",
+      "text": "A4Ug8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InARNodHRwczovLzIwMy4wLjExMy43UPg98ZKkqCO4E5dySuEmODeWiAthvaK_EXTP6_zPPcoLMTkyLjE2OC4xLji6zQ",
+      "link": "https://kettu.sh/pair#A4Ug8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InARNodHRwczovLzIwMy4wLjExMy43UPg98ZKkqCO4E5dySuEmODeWiAthvaK_EXTP6_zPPcoLMTkyLjE2OC4xLji6zQ",
+      "version": 3,
+      "hostKey": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+      "secret": "ffeeddccbbaa99887766554433221100f0e0d0c0b0a090807060504030201000",
+      "addresses": [
+        {
+          "host": "192.168.1.8",
+          "port": 47821
+        }
+      ],
+      "relay": {
+        "id": "eh7ddx5bksrgcytl7bkai36se4",
+        "urls": [
+          "https://203.0.113.7"
+        ],
+        "pin": "UPg98ZKkqCO4E5dySuEmODeWiAthvaK_EXTP6_zPPco"
+      }
+    },
+    {
+      "name": "a relay of the owner on a domain, without a pin",
+      "text": "AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InARlodHRwczovL3JlbGF5LmV4YW1wbGUuY29t",
+      "link": "https://kettu.sh/pair#AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InARlodHRwczovL3JlbGF5LmV4YW1wbGUuY29t",
+      "version": 2,
+      "hostKey": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+      "secret": "ffeeddccbbaa99887766554433221100f0e0d0c0b0a090807060504030201000",
+      "addresses": [],
+      "relay": {
+        "id": "eh7ddx5bksrgcytl7bkai36se4",
+        "urls": [
+          "https://relay.example.com"
+        ]
+      }
+    }
+  ],
+  "refused": [
+    {
+      "name": "the next version",
+      "text": "BIUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAALMTkyLjE2OC4xLji6zRFmZDNjOjlhMWU6NWIyMDo6OLrND2ZycC5leGFtcGxlLmNvbep1"
+    },
+    {
+      "name": "version 0",
+      "text": "AIUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAALMTkyLjE2OC4xLji6zRFmZDNjOjlhMWU6NWIyMDo6OLrND2ZycC5leGFtcGxlLmNvbep1"
+    },
+    {
+      "name": "cut inside the secret",
+      "text": "AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEA"
+    },
+    {
+      "name": "empty",
+      "text": ""
+    },
+    {
+      "name": "an address cut short",
+      "text": "AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAALMTkyLjE2OC4xLji6zRFmZDNjOjlhMWU6NWIyMDo6OLrND2ZycC5leGFtcGxlLmNvbeo"
+    },
+    {
+      "name": "an address without its port",
+      "text": "AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAADYS5i"
+    },
+    {
+      "name": "an address of no length",
+      "text": "AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAAEjQ"
+    },
+    {
+      "name": "a host with a slash",
+      "text": "AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAADYS9iAFA"
+    },
+    {
+      "name": "a host with a space",
+      "text": "AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAGbXkgbWFjAFA"
+    },
+    {
+      "name": "a host beyond ASCII",
+      "text": "AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAEY2Fm6QBQ"
+    },
+    {
+      "name": "port 0",
+      "text": "AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAIMTAuMC4wLjEAAA"
+    },
+    {
+      "name": "17 addresses",
+      "text": "AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAIMTAuMC4wLjG3mAgxMC4wLjAuMreZCDEwLjAuMC4zt5oIMTAuMC4wLjS3mwgxMC4wLjAuNbecCDEwLjAuMC42t50IMTAuMC4wLje3nggxMC4wLjAuOLefCDEwLjAuMC45t6AJMTAuMC4wLjEwt6EJMTAuMC4wLjExt6IJMTAuMC4wLjEyt6MJMTAuMC4wLjEzt6QJMTAuMC4wLjE0t6UJMTAuMC4wLjE1t6YJMTAuMC4wLjE2t6cJMTAuMC4wLjE3t6g"
+    },
+    {
+      "name": "standard base64 characters",
+      "text": "AYUg8AmJMKdUdIt93LQ+91oNvzoNJjga9OukqY6qm05q++7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAALMTkyLjE2OC4xLji6zRFmZDNjOjlhMWU6NWIyMDo6OLrND2ZycC5leGFtcGxlLmNvbep1+/"
+    },
+    {
+      "name": "base64 padding",
+      "text": "AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAA="
+    },
+    {
+      "name": "a length base64 cannot have",
+      "text": "AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAAA"
+    },
+    {
+      "name": "not base64 at all",
+      "text": "not base64!"
+    },
+    {
+      "name": "a link to another site",
+      "text": "https://example.com/pair#AYUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAALMTkyLjE2OC4xLji6zRFmZDNjOjlhMWU6NWIyMDo6OLrND2ZycC5leGFtcGxlLmNvbep1"
+    },
+    {
+      "name": "the pairing page without a code",
+      "text": "https://kettu.sh/pair"
+    },
+    {
+      "name": "a link with an empty code",
+      "text": "https://kettu.sh/pair#"
+    },
+    {
+      "name": "a relay part cut inside its id",
+      "text": "AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoQ"
+    },
+    {
+      "name": "a relay part without its count",
+      "text": "AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9In"
+    },
+    {
+      "name": "five relays",
+      "text": "AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InBRhodHRwczovL2EucmVsYXkua2V0dHUuc2gYaHR0cHM6Ly9iLnJlbGF5LmtldHR1LnNoGGh0dHBzOi8vYy5yZWxheS5rZXR0dS5zaBhodHRwczovL2QucmVsYXkua2V0dHUuc2gYaHR0cHM6Ly9lLnJlbGF5LmtldHR1LnNo"
+    },
+    {
+      "name": "a relay cut short",
+      "text": "AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InARZodHRwczovL3I"
+    },
+    {
+      "name": "fewer relays than the count",
+      "text": "AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InAhZodHRwczovL3JlbGF5LmtldHR1LnNo"
+    },
+    {
+      "name": "a relay of no length",
+      "text": "AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InAQA"
+    },
+    {
+      "name": "a relay with a path",
+      "text": "AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InARlodHRwczovL3JlbGF5LmtldHR1LnNoL3Yx"
+    },
+    {
+      "name": "a relay that is no origin",
+      "text": "AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InAQ5yZWxheS5rZXR0dS5zaA"
+    },
+    {
+      "name": "a relay over another scheme",
+      "text": "AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InARR3c3M6Ly9yZWxheS5rZXR0dS5zaA"
+    },
+    {
+      "name": "a relay in capitals",
+      "text": "AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InARZodHRwczovL1JlbGF5LmtldHR1LnNo"
+    },
+    {
+      "name": "a relay with its default port",
+      "text": "AoUg8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InARpodHRwczovL3JlbGF5LmtldHR1LnNoOjQ0Mw"
+    },
+    {
+      "name": "a pin cut short",
+      "text": "A4Ug8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InARNodHRwczovLzIwMy4wLjExMy43UPg98ZKkqCO4E5dySuEmODeWiAthvaK_EXTP6_zPPQ"
+    },
+    {
+      "name": "a pin on an http relay",
+      "text": "A4Ug8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InARJodHRwOi8vMjAzLjAuMTEzLjdQ-D3xkqSoI7gTl3JK4SY4N5aIC2G9or8RdM_r_M89yg"
+    },
+    {
+      "name": "a pin without a relay",
+      "text": "A4Ug8AmJMKdUdIt93LQ-91oNvzoNJjga9OukqY6qm05q_-7dzLuqmYh3ZlVEMyIRAPDg0MCwoJCAcGBQQDAgEAAh_jHfoVSiYWJr-FQEb9InAFD4PfGSpKgjuBOXckrhJjg3logLYb2ivxF0z-v8zz3K"
+    }
+  ]
+}

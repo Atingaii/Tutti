@@ -1,0 +1,414 @@
+{
+  "source": "KettuAI/Kettu 2c26f4ff8a3126fc227e3ef5bbc433c8c2ff5b7f, src/shared/remote",
+  "connection": {
+    "deviceStatic": "58a0be4d2e8ce4b2cf2f43c6bba7d1de4d7a0e1b8f0e8a6f6c4d1b7a0d9e8c71",
+    "deviceEphemeral": "e0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e4f",
+    "hostStatic": "28f1e2d3c4b5a69788796a5b4c3d2e1f0f1e2d3c4b5a69788796a5b4c3d2e16b",
+    "hostEphemeral": "107f6e5d4c3b2a1908f7e6d5c4b3a291807f6e5d4c3b2a1908f7e6d5c4b3a25e",
+    "devicePublic": "accf969ecbb6ffa942eca39ac3db948544b9ccb470aba27cc312b6ce20a40936",
+    "hostPublic": "7daf47a58f629dba8dc5eb86f17f98079a71ab2d12cb99777b1e636c0dd9a216",
+    "messages": [
+      "d3fb44c11e66d89d9d32ed04622be570785b8470bcb329d3b5b4d4d65f8ae67b1f729445e72cc2babb5a2c724d3a0b551c8ce97af4965114f3ab61b90ef87c77733a2a280128a16e7cdd25d5abdc94c3f65a568d8edeea238cb01597da1d6d87",
+      "6c32a7c501f1970a242627ba4eb37e538860ab10f07fba6cffcb71d16a7d9f28791dc42a3a5a94a2497f312dd0149aab"
+    ],
+    "handshakeHash": "077882c7c32d3935f49af87d7fa5239afda527ce85b26db227093af6fe75f089",
+    "hello": {
+      "client": {
+        "kind": "ios",
+        "platform": "ios",
+        "version": "0.1.0"
+      },
+      "features": [
+        "image-refs",
+        "tool-digests",
+        "tool-output-append",
+        "response-stream"
+      ],
+      "protocol": {
+        "max": 4,
+        "min": 1
+      },
+      "type": "hello"
+    },
+    "helloFrames": [
+      "1d4fc024d52ecc8a1b436a9bcbaf8555a6caabdd968869ccab1fabcdcf179d83e56c2b20eed67df1222c23cb212fa7b80b815f48283d4b47158c3fb5c515c158f5930d88b0d623ad8a9ca7c5b79e5980466693c6b516b2a81e6c22ef8ea217068b15ea1e578f5ecb819f57f6f24a898a2d1b068c42d66efe481ac1009f926693e306283ed96ba986c756181e423149a1d03ea5c4d33718bb1ebf196f618e8334b4fc345c4ea99b37c50c20bd8ab1507f19d08fb3ba38d0d918b0c951af15fd9fd612bc0da40fa176b8574b42e5c6c47dc8920a41f40ed7a3ea62cf3603d29c5eeb57e5cb2248419626ddb76ec46263238de388b8e9186dcd5482066ecb3e775f85c23e55572e3fbdb3254d09493d248a"
+    ],
+    "welcome": {
+      "addresses": [
+        {
+          "host": "192.168.1.20",
+          "port": 47123
+        }
+      ],
+      "device": {
+        "id": "0f6e1ad3b8e2c47d95a6b1f0c3d2e4a5",
+        "name": "iPhone"
+      },
+      "features": [],
+      "host": {
+        "name": "Studio",
+        "platform": "darwin",
+        "version": "0.1.0"
+      },
+      "protocol": 1,
+      "role": "owner",
+      "terminal": false,
+      "type": "welcome"
+    },
+    "welcomeFrames": [
+      "644e0ef2015bbf87773d779705e29beca5f06363e469a2182d7262507c871f259c4f8d59645b33c25df006a063e0681c764574369dd27dc87b7cc42c0e408ee1a0cf35ebc8bf970b02bedb6c5c98e9b1dae0de8b8bb75e54b897e0294d68c785be4b99923361766589b0347f32eda460a18917d03aabb95a0e2bc3f4897360d67e2884c81f1dc62aeda5b266f7468a186428fdbf944d2dad1267fc383071e4dd033202c1a83ef438d6e4c19baad9489b00196113b29c88437f08383a9e69f0308999c6f6f071aa33ecc7481ed7b945149dc213ae51333ee8278521095fe5a2b4dc67b0d836dd7c44ea9d915d7685fb4db764c35caf1031a19313636cf6beaf8d6a286ba9734fac1d183034ec54c5cb3a05010c0be2d896a6f8801f3fcdf83ee1d66f2366022b55aabcb307cd9acfe27964d6a5f9e81300d7f1464b3f2927a0457cd27fb59a05a32ef35c93511f10f24a0dfaea2fec903668c9ad920189a345c91a38493981989f08a79d353cf938bd1a8739d938993f80910331ba1685c99137fcf5a537d49ba878f486401540f1bd3126dacbd4d7c285daa742f5b7291074d04554ebb77d926f78d09ff42a696b2c226b3c682c719d60b31c7c5641f9e79da509afcdf73f1cb284635992a058d57390adabc14e905ef776c0264ff70164bdf55741c3d8faa9e5172c73af1fdbacc08d3ad511a978f18d9d94d0f233debb7caabce692609ee57a44d4b0ff44c77fb61e"
+    ]
+  },
+  "pairing": {
+    "secret": "7c1d9e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d",
+    "messages": [
+      "d3fb44c11e66d89d9d32ed04622be570785b8470bcb329d3b5b4d4d65f8ae67bf92f5d44d1a403b13e62266f296099de51333a2f6b379ef5bd53aede7da8d42deaf86c44ad4ff6b53e9ae22622f65249777f748ce0b00c4f105199f7a1b08d66",
+      "6c32a7c501f1970a242627ba4eb37e538860ab10f07fba6cffcb71d16a7d9f28ea9690c5ace40b7b18a27a4156462c39"
+    ],
+    "handshakeHash": "3114197aedf1f142e5971222c935796f982c10ef16c824e89cdfa2e2b1a981db",
+    "hello": {
+      "client": {
+        "kind": "ios",
+        "platform": "ios",
+        "version": "0.1.0"
+      },
+      "device": {
+        "model": "iPhone",
+        "name": "iPhone"
+      },
+      "features": [
+        "image-refs",
+        "tool-digests",
+        "tool-output-append",
+        "response-stream"
+      ],
+      "protocol": {
+        "max": 4,
+        "min": 1
+      },
+      "type": "hello"
+    },
+    "helloFrames": [
+      "57833a5a7907b247473d0c25cfb4fab7f72b86acb25d537a99eb627ec82e4e6be3f646f5386a0b8c463d294833ca4ab5ee4aff6468c1d26ee5735f626bd84bc849471cb0c89424b58f3bd4468b280522d52777be7e8923713c3519d9e05d3640bad070a378dc02134098278fe58e48e7ab0cb5c39862a1152d0769a3984f26f7a62b09dd01f6c24ba55468fdad5dc22ad170691d307812dc5983f20ce7dc941488db76be11b821d327682c6fda1c60e1adb3b256013889e561c3560308e5c67b355a333b0224312479a771e72df8e9092f7ac3338a4bdc161dc653c5f3888cf7d3d63c8eebc62c31b1a2bff3a334edad98de74e817486b73bb8199efcd47f6cc9fc41fe1746a193b4b2c9ab716d75751"
+    ],
+    "welcome": {
+      "addresses": [
+        {
+          "host": "192.168.1.20",
+          "port": 47123
+        }
+      ],
+      "device": {
+        "id": "0f6e1ad3b8e2c47d95a6b1f0c3d2e4a5",
+        "name": "iPhone"
+      },
+      "features": [],
+      "host": {
+        "name": "Studio",
+        "platform": "darwin",
+        "version": "0.1.0"
+      },
+      "protocol": 1,
+      "role": "owner",
+      "terminal": false,
+      "type": "welcome"
+    },
+    "welcomeFrames": [
+      "33a188fb94265dc1332b518e4e5aa539663c6794152b9b8c7085757cc99a4e7221d53265a4bfde220481f0e7617651972d75a44efc35e6a0a2ff8da75781c1d9ee549f41e98619b369b35da4d521a2f05060d2e79c09e14bf0eb6e17741c27d0ca8051dcd19c4eae7027fa4e5a62c737303d4fd32021924394d1b15f757da581f4c7d656f93e25a539b58d29218e81c9203b5f82f29bff6897a02c272712060d47c25fd6a4ab47355efb70dbdb69a1d4e9277416e2867bac56ad72344df83254064264b3cb9d669ca20765edaf3d166852a4d84f38ed2c29733be7f99471ace24790b4b5bf7803986690a9a50b728e0e9e4588577c113263623f39838ed7bac6696c73918e80378782d012a3b6cef17e38452aa7f9c7791c81cc8fa5a0b120d51001c269d83250aabe5b362df68db5236e125a28046860d17174c1e26d353f15767afa52c596470804f0a83685e26ae10eb77c27f9208abb2dbe0f3f8ac35c8f1c69b37ed189128b60d9b8ce07affdf4aa905052a39aa0345f73eaeea8ea6519fdedd48d20060ae6920e57193053501c60c440fd3a2fbaf0d1bf438c3b9f162a97b103716ee5208ff41b025a6adba410a8eca9f088f5870290e45e0ab7b5d6afcabb8dc4d6253a630484f061e114cfd30451e2f700f90f878dd071ecc5155ba1d791bcc8d4d999870e18a623f9847e0c9b1e49449d4bd8dd5f57299fb079149e1936caa6c2965c55267f5b0c7f8b34af"
+    ]
+  },
+  "channels": [
+    {
+      "name": "short JSON messages in one padded frame each",
+      "sendKey": "0f1e2d3c4b5a69788796a5b4c3d2e1f000112233445566778899aabbccddeeff",
+      "reproducible": true,
+      "messages": [
+        {
+          "json": {
+            "id": 1,
+            "method": "sessions.list",
+            "params": {},
+            "type": "request"
+          }
+        },
+        {
+          "json": {
+            "id": 2,
+            "method": "sessions.open",
+            "params": {
+              "sessionId": "s-1"
+            },
+            "type": "request"
+          }
+        },
+        {
+          "json": [
+            1,
+            -2,
+            3.5,
+            true,
+            false,
+            null
+          ]
+        },
+        {
+          "json": "a string"
+        }
+      ],
+      "frames": [
+        "51bb13996cc378abd983c349c4eebedf272d0972f46a0f218e46b28b337e4b04f97e1045fc50566598ba222c8ca1ab144b06c4982efa9a4843cc1c2cc8e696f2beb5d4fab888a3a14829e3697380dd71d51afdf94d29be09f208905d803bcb0b725f80f3ce74612999aba6feddf61e24846f53a0869f5c34d38816dea9de43e2ff091ad58469f8ce08d7af0576f9b924c991257353b196d0ce692cb40b63cf7f748b294691c0d3af9b35433cef9c878410f3c6a82aaca636daf681c1a2aa456c3959d412e852b9e03f04286788d466ae8e114f655cc68ddec4c18d7f7098338c4181e7763c0f61e1b68d1463cbeb2cd4e24874304dc13002703ab6a26314c04329919dc8937b6d273703692dbbc5c742",
+        "d42432f02433e02cf3a60715401db83c5513e399d51cc74d5b6cd2a508f6ec2e9e08372817794b747b0733e71fc891e8f9d61ebbcc80393b069f9ead106f8bb40c8f747cc9ea0a2fc296101e566f2fb2759c007567564c15ca84a952511b8e7d31f9b81b66ef32d6fef1216d3a71ba0aa8bf9a32bd6c33829217916555930fd2ef53cfc13dcd96791e4459b669ca77b1e2cbf343513685091bfc123bec864d32ce1803fe70bc23176129839e2523768ae9b3f89240d821ca5ad35814f0e5f6b6a2a9a10d4dd3ed44d493cb048bcc6cedbfc63972e9f830ccfdc189272d9a3f260e6a25ef61415347c41c3d90082203dd5b98f4a17ce7a03cda0317843c221b22002b55eac6c3eca70559a69d172f6009",
+        "2d85cd9d6c577351d87a4012d83382041a18af84e3bbdee611eb7051e8bf2749b009ad1c520ba65e63e3cb24eba9c97d74bbbd9f0ac9eda41efcecd2f1686c2f0463f0bb7f3344a03f0a4db34daf175b1d19c38c2820335c92308647b463f8686ffe9113b8a4080499c153b3dd2f91dc22f31669dbb3fe645aa8a0dccc819e3f545ed77d009b7cfb8c93aa684c4e1cde3967b4684b1c049e633c7c179004714027d5096661336d75b3277c92b84b13747c042e03de469e5d83d10de18f2fd96db535ab1f0f1f58633985c8674c62b746c9ee094c8c3005d7736eacc7cd8508ae2ebd8824b53756b05e962ff69b456b248d41ada386669a39941c8e8bb601a1796186f09fe46c50452efdd5db32f6c361",
+        "becb125a9c42442ddbe92c5c93667721fa8d4b5f69499d0b78a8ce1ab010a65172bb37f2955138ec11a5222c921d2976ef5fdc2fe9cccda8d28d150064b50afe68d0e6444a35bf20418d0fcc14fcc89d0cc4bebec281408b3cd6f384db12788827e871a15a1a3ac83a44918effa02a16d63af82ff1e1891677efb54274a85eb3b14c707b7c345252f668f076aaabb3f0fa976c258fa7310ca4a4fa0094439f0e0d7131396dbc95667194481b7ecc562a5c354f544c6c2104856c56a87f8e62e7663774e3e887994dffa9769b30f864cd48953ed3685493057f1a4acb63883051047f7db53312cd1f22f366bc945a265f4c036114222dcfd7c311bec630f891efb07c920b25050a538eebe7cccd0bbe64"
+      ]
+    },
+    {
+      "name": "JSON with text that needs escaping",
+      "sendKey": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "reproducible": true,
+      "messages": [
+        {
+          "json": {
+            "text": "Quote \" backslash \\ slash / tab \t newline \n return \r",
+            "unicode": "雪狐 🦊 café"
+          }
+        }
+      ],
+      "frames": [
+        "bea1720cf7c4410ad69dccbbf61d4287ec5b3d017d8fae4f56255f0ce093593fef29ae29f0146ce4156cab11c69418ae8096d12216af2120317a12f87867c25be97ab1af46acf41e93f181d61d201159a55d446dacaf3b16f5b65145197664bdedbd99b722a06f2df422daa3031d825a2df2ac99700bde970be2610a64835df341b69681b2a199984e06de258a02d57e873ee3d519c9804a6ceb749bd8f454188d20477eea0b3505f163e36ff332b60600a0fb32b51e35d50514627532ec919b817f618eeb393d1c12163b98dccd2f16615f2ba114206c0d8ec9b6fb8b6060ca1ed2e70bd3760e6271f4e7a93f366d2f86928a613a87a337c933dd847e920614400f1295172b1c1b0866aa03d31ce767"
+      ]
+    },
+    {
+      "name": "JSON with control characters",
+      "sendKey": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "reproducible": true,
+      "messages": [
+        {
+          "json": {
+            "text": "bell \u0007 escape \u001b backspace \b form feed \f"
+          }
+        }
+      ],
+      "frames": [
+        "bea12e0cf7c4410ad69dccbbc50d419fa92714136dddf80c5825500ce39e593fc639ed74f34766a55927ac00c5d721fafc9a943315b42265774319bc2a5ed00ce61491f3348ed83ce69fe8b57244747b9f7fadf60648b086d546cee3935607dc8b7e30955fa06f2df422daa3031d825a2df2ac99700bde970be2610a64835df341b69681b2a199984e06de258a02d57e873ee3d519c9804a6ceb749bd8f454188d20477eea0b3505f163e36ff332b60600a0fb32b51e35d50514627532ec919b817f618eeb393d1c12163b98dccd2f16615f2ba114206c0d8ec9b6fb8b6060ca1ed2e70bd3760e6271f4e7a93f366d2f86928a613a87a337c933dd847e9206147bb05b5294849de62c96010075996a9d"
+      ]
+    },
+    {
+      "name": "JSON with numbers the encoders write differently",
+      "sendKey": "0f1e2d3c4b5a69788796a5b4c3d2e1f000112233445566778899aabbccddeeff",
+      "reproducible": false,
+      "messages": [
+        {
+          "json": [
+            1e-7,
+            1e+21,
+            0.1,
+            123456789.123
+          ]
+        }
+      ],
+      "frames": [
+        "51bb33b97fcf31becf838a409bbae68766780779e42a5e67cb18e5dc6e61155ed70a3269de203717f9d7510eb6dad6386972bde84bd8a06a31a96d59ad95e2d0c3b5d4fab888a3a14829e3697380dd71d51afdf94d29be09f208905d803bcb0b725f80f3ce74612999aba6feddf61e24846f53a0869f5c34d38816dea9de43e2ff091ad58469f8ce08d7af0576f9b924c991257353b196d0ce692cb40b63cf7f748b294691c0d3af9b35433cef9c878410f3c6a82aaca636daf681c1a2aa456c3959d412e852b9e03f04286788d466ae8e114f655cc68ddec4c18d7f7098338c4181e7763c0f61e1b68d1463cbeb2cd4e24874304dc13002703ab6a26314c043a12f4c8b68f5b400eda00ee4f7c65b01"
+      ]
+    },
+    {
+      "name": "bytes messages with their stream ids",
+      "sendKey": "0f1e2d3c4b5a69788796a5b4c3d2e1f000112233445566778899aabbccddeeff",
+      "reproducible": true,
+      "messages": [
+        {
+          "bytes": true,
+          "stream": 4294967294,
+          "data": "0726456483"
+        },
+        {
+          "bytes": true,
+          "stream": 0,
+          "data": ""
+        },
+        {
+          "bytes": true,
+          "stream": 7,
+          "pattern": 249
+        },
+        {
+          "bytes": true,
+          "stream": 7,
+          "pattern": 250
+        }
+      ],
+      "frames": [
+        "53bb241db155e28ec5f78be8a98bcab748492b48d6196a52fd2fdde54050276d8a0a3269de203717f9d7510eb6dad6386972bde84bd8a06a31a96d59ad95e2d0c3b5d4fab888a3a14829e3697380dd71d51afdf94d29be09f208905d803bcb0b725f80f3ce74612999aba6feddf61e24846f53a0869f5c34d38816dea9de43e2ff091ad58469f8ce08d7af0576f9b924c991257353b196d0ce692cb40b63cf7f748b294691c0d3af9b35433cef9c878410f3c6a82aaca636daf681c1a2aa456c3959d412e852b9e03f04286788d466ae8e114f655cc68ddec4c18d7f7098338c4181e7763c0f61e1b68d1463cbeb2cd4e24874304dc13002703ab6a26314c0439532218e02384c36145440ebbf58e45f",
+        "d624798b065a840ec9942b372d78cc543a77c1a3f76fa23e2805bdcb7bd8835efb66150435092a061a6a40c525b3b39b9ca56dd2a3ee705f24a5bcde3d5ea9c920ad0005b98f2815e0e4756f230a5cc657e1007567564c15ca84a952511b8e7d31f9b81b66ef32d6fef1216d3a71ba0aa8bf9a32bd6c33829217916555930fd2ef53cfc13dcd96791e4459b669ca77b1e2cbf343513685091bfc123bec864d32ce1803fe70bc23176129839e2523768ae9b3f89240d821ca5ad35814f0e5f6b6a2a9a10d4dd3ed44d493cb048bcc6cedbfc63972e9f830ccfdc189272d9a3f260e6a25ef61415347c41c3d90082203dd5b98f4a17ce7a03cda0317843c221b22ecf0b16d8268bdf20ba283f6b77b22cd",
+        "2f852ac65d7b5964d20c0aa45686108e6109959e1571633d69ab484e270ef7a6be24e177d8a26eb965c68f47690809a28aa681c470505573e8e9d88183f9dce0ea6edcf015baec67d90f69f02f2eb7e4c3e4dfb77259abeb44c59274e61268c7a1139d38f2cd80a35f2457909f4e11439c2eea72e1ea86f3ec7d54cffed0eeb0fa933b762ad2147c2a564e6b6e0f7ca1a7da689351255ce9f589a8e48235212fa978c58d6b1a25123582b871ba6a532b029992d8245fa60af544b9327d3ee922dbb807d4e51670245f006ca4ae639779979395f756c91de0251b38741f74188160d0048f7fde5e9718f3ab5559a46b3bb31cd1383cbf622ea249fa1804d051763725355663a85e931f20264890a966dc",
+        "bccbe678fd62305e8fc526b813a797dee4b01724f3f045fc6e9d9a6922a176be7c967b991ff8f00b1780664f10bce9a91142e0749355757f249821531624ba3186ddca0f20bc17e7a7882b8f767d6822d239a28598f8d83cea23e7b78963e827e9057d8a1073b26ffca195adbdc1aa8968e70434cbb8f181c13a415146f92e3c1f819c70567d3ad550ad147588ead38f642ab0de959e697b32112ef38672cf6183dcfdd26795dd01f7318cf87ced167522a8f38fb6751953f3f9e27b8d9f52a808bad828028eb10a992cd258d2f944f216e8a268b2ad8b32296fde78b179207e4a12f11ef9fbc5386496e21f56bb2640725e1d8f98f437c0f544ca55822961e039a2458b469dd3aa340eef31d152814aaa11de5381724f82f9870ae09625598bc4ec19772d4c27e0d7f3a5f716d6a8be56f5afa6122804cc31d3738b0c762a1ee9184005e89d321c9e64a4eaa25a568c36f702347506fe86fe1e84e18f693aeff550712a0021b313bfc81a17b04ccda6aa989373f0e0e64d246da5677cf23ba00c4731d76184aedc0cac8454548df6ffb6aa4f9e90cc3cc3108d9e15c9742dadf3888a5eba014b274cb8a5e7ea230eb036b9db59b52e069c4cd204c25c609137b2d19f35ff3b0b1222d7553c91758f30edde6288947b43a28eb78c742e0b35e524194e3b048d919f9ac2e65b37ab119278d1fbb399fb4f9d8dd1e153de6ace41abd70f05f5e87f1e4ced77a471f31918"
+      ]
+    },
+    {
+      "name": "JSON of 1,024 bytes, the most that is not compressed",
+      "sendKey": "0f1e2d3c4b5a69788796a5b4c3d2e1f000112233445566778899aabbccddeeff",
+      "reproducible": true,
+      "messages": [
+        {
+          "json": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      ],
+      "frames": [
+        "51bf2dc036d264f19bca9713d1f3b2cf30315330ae61122a8557a59d38285f15f2724a11a6584f6f81af2976cea2ae40110ac59033a0d81249d11521d5ed9aa8bbcdac82c0f0dbd930519b110bf8a509ad6285813551c6718a70e825f843b3730a27f88bb60c1951e1d3de86a58e665cfc172bd8fee7244cabf06ea6d1a63b9a877162adfc1180b670afd77d0e81c15cb1e95d0b2bc9eea8b61154cc731bb7070cf3513ee9b8abd7e34d3b4497e4fffc688bbed052d4de4ea28ef9b9dad23d144121ac6a902ac198477c501ff0ac1ed6f669371d24bef5a6bcb9f50708e04bf439f99f0e44771999cef56c1bb39354ac9a300c4835b9487a0842ceda1b6cb83b6ed95d5b5f44fbabf037ed27e5905a07bfaa3218d04194b8c6ee367e2b8112b4030456d5deb4da2cc789601e64f03e3960add899e499b313f5acf6a33d44fc27b33bb1337b901c1cd2151be7f5432dc9829f6f3cb06951ec682f5a6200a6773b32cfb49b77cfcae167d74297daa68c875a02254306ac0a9c56f98ce68dd871a264baf91f86c3d67bd95eed9f3d89e917d2a8494bf8ebb64eae63c0aebed09bf885261051529512f4b13c3b39407b8c6eab9740eaa50c60044ab60c2839a9cd19edaa3a924188d67b07dbc123e9606e5f9027fc8097748c9ce2460acd6d4bb26d8e6ebe021682260fa296e415bc6a5c4c099151999174231ca2c99c135a3358954a1983d49a330221c46a688e0dc438b1322c4f01bcecb9f38fbceac0bb247f307998ed04a957c8c5f23a9575ce2c134ba0ea6d03a92d9c31766950db381d9d863b15decdb16605a35cec691571a46073e31ee01b151ea8178ab38a1f27d5c37727685c96f2b5bf58345051766e48e93182257080ae48edfed5bfd3847f6b59f187a682ca1b6f70d6771c05866b7ec35cfe0047498056f05f9a24bd445f6a86bf75e3da99dc867b1285dd8c3ac7bf37fc33412ccf2bafda126a536119e7cf848f361f46d3b53f31e2dc0685f6b49aa54790a4e1497941c674c208f880056ab2ba3458bb11911103106a351204fc6d11ab1609faec40595018258f355b70d759bedaf91fbeebb3ee29d1ad16f6ae65ad42bc933b0987b67bf5c9afdf45009bd02eec4802a62c4695345512b59d786b88fd2b5d51ff6980671c14618ad27cf3e0bdef57cafd48bd34a772aaf7485a89f1c3b4a7a5865e5b975d305b6e1bb2bc95f3455b132d4416530ec2bd22e029477624de2a0a00ae219d1c6f99274ccb3253f0cabb0988a4186900b02e50f54ce71ef3839dbec4e608aa30eb7b789ced3de25434631bce01a262c7922b84e82eeaffd7e0b7f30338ab63c36586f88b715661760a74353bf72368e750b2aafbf85b2ec469eef59c17e0b1e1641afa2d192f6300690feba2626cba65e03839cdcac820c509a39b84cd618d6e03bcd66116121824f72b93cff41eb3e5d80c46f85095333ca5d3f4df6a20579173c45df33ae64f0cbbe92355315a99aa0e53c3de6ccd8db5df690339e45a9b061a437578870c894acc6227ecbc98873c0c1e3f2a2e3a8c6ab8a18e9138492a5eab043e0bf76b39a731e38c896f4ef68b83ad8c9477d4a5eaabd5c632d347b2fa33a000f9a7e0acd40553854b01be8ed34ccc93fef6c8fcd126ef6326be216db2d34e3223b8f88d3514a852f32900eeb2e3417d68d34df9157e1dfa08caa0da74851f64cbb445d4b8d65763b878c9132414275881fb5b4d810828c06f0d0e5227ebc80c7730af766fd23798dd6a658796919cef5c01aae0aae11099e7007e74969ccb1beb99a6e24a55cc6f6ac5747349aaa35596d9900e590e5a12ce9158ce1206fc865fe4f25aab2e73cbf48bdca5a2cfdcaf48fd7a00c001ccd0cb901498f6d97f591912a966ce2b066045195561b3e8fe4bdb20e4d3274ff86e45fd402265660ba54fd8a565b07c1bf7602cf3952ddd2c482ad7bc9987ebd92a0aeaf518f41c9cbb41d802454cb13f3186e276687325e0117f65e67542794046fd18dec5f15396b23d5ca856b5535d27c82f2c0fb5605407423cd292c41a402d479cf373d7f8121b8d00afaff569c5823fd945a2e2ed0736d1578b9dae26148971461b1d7cb8a94a77fc798d0654124ca771306d132437f0b946460977758d482f0809bc7a3b502d9d8bd3e700e21af58d6eb40d0b08b3ae9e77f554f94e2f0b39ee902feb64eddf3774781471fa26bef07a4802d3e5ed71c1b30cd9c364c0a49c0cea0d9933deb1b80ec22610663574c79dc1c51f9634d0f7170797b7ae4cc25a876f6a50a6fa733ce4c106b91c37d488f315bf00659f8f192e78cd393b267d58f9eb1567ea106b75b44ce155de7ca28d86f5dd81c702708ed179f0a58a0a2a7a5795de35d7e5c0a073142312fd3fcdd57a0eb106727ee65841dad98f78a19e4a01242152e5f25c9b29c475271e96f6fc462f781815c94065c39c37c57fea38fdf06ece2368bbfebf3c2a1a4ad1d0c64a74d92778357d0b88de43d662036dabe2b64c0ed5b2ac57052189edbe8cf8d7e38ed83cb5dba776065152c654309c7dc748cea96cf4bc8334b602116aac9b24486d978e55752152160822ebee645a7ffdc6dbf3f92ee02441d912692ff5785fd7b4b2239440ffc5cc41dcea11e8eca789eb026472d2fad725d6d694e8c2000392e81dfc0105417058ad86313c827615416b3a52b6738578101450b408fe0d655c76afa5943c0d5db7d03574b29a9bc82e5e0b060d87bbcbc049a967ef67e129dfcb00dde0b051083f213da57cecb49f4accb305e0411eeba253ce294f8cea18b06c27b8bebaf0595714e86ffe63f4b914fb6d52cd2d97caf31eb6490bc86363ccc0183e195850897581689c335697fb95493c5b78327730c77f02c22edefd2091706775777cd2cf022018d0cb"
+      ]
+    },
+    {
+      "name": "JSON over 1 KiB, raw-deflated",
+      "sendKey": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "reproducible": false,
+      "messages": [
+        {
+          "json": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        {
+          "json": {
+            "event": {
+              "text": "The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. The quick brown fox. ",
+              "type": "session.update"
+            },
+            "type": "event"
+          }
+        }
+      ],
+      "frames": [
+        "bfa11c247fa821d1c2ab7acd076c2df3897b61235dedcf2c3d56336d93fb7963b309dd45916704c43a4cdf70a4b444daa0f8b4557ac64f4511267cd80a02b62e9b1491f3348ed83ce69fe8b57244747b9f7fadf60648b086d546cee3935607dc8b7e30955fa06f2df422daa3031d825a2df2ac99700bde970be2610a64835df341b69681b2a199984e06de258a02d57e873ee3d519c9804a6ceb749bd8f454188d20477eea0b3505f163e36ff332b60600a0fb32b51e35d50514627532ec919b817f618eeb393d1c12163b98dccd2f16615f2ba114206c0d8ec9b6fb8b6060ca1ed2e70bd3760e6271f4e7a93f366d2f86928a613a87a337c933dd847e9206142d679bba13e92ba87a5d60df66494c72",
+        "85a9fc10a2c1ccb9831d5169b69963508a9e1b5b1dbdbb3a7ab12c1046d5f9aaf48dc9b1fe7c6693c62928cb667114e81aab9a7c928fb209d3276b9d3c8777581d065bb03beea256c8801abde3eee636840ff318fce01b9e35ca5ebd7e6326346d873676d3fc3253463cc9d6e1a10b1b0f22215f519e9d0cb30bc6054be03475a28e6151f187bb1a82d6174e57274dcd6296ee368d0edf11c3921419fd5683889915b8db3c30b20f5897f91eff249cc442e032f5ab0a55d8b3c2ef5f33807750b3de610b888e7e0bad1941f51a08db3eead2780821faef9d248b0dff685aa09893e17b8c2e71a9691881f6917edd5b26577df3288449552c26c087cde71f03a3f2cb235438cd00b18fc667fc5503287d"
+      ]
+    },
+    {
+      "name": "a bytes message at the frame limit and one a byte longer",
+      "sendKey": "0f1e2d3c4b5a69788796a5b4c3d2e1f000112233445566778899aabbccddeeff",
+      "reproducible": true,
+      "messages": [
+        {
+          "bytes": true,
+          "stream": 2,
+          "pattern": 65512
+        },
+        {
+          "bytes": true,
+          "stream": 2,
+          "pattern": 65513
+        }
+      ],
+      "frameDigests": [
+        "f5bdfe639bc917f20f41ad630b361776baceb7ce324f58653c251ff6ee2f5a6f",
+        "504a155b23f630fd5ac4cc2c173c74224431d366bd1547331981db33a5ae619c",
+        "939cbe9f3dcf4061788bff53dbbbb15b527a4b5dae1a32747f1096864a1af799"
+      ],
+      "frameLengths": [
+        65535,
+        65535,
+        272
+      ]
+    },
+    {
+      "name": "a bytes message across four frames",
+      "sendKey": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "reproducible": true,
+      "messages": [
+        {
+          "bytes": true,
+          "stream": 3,
+          "pattern": 200000
+        }
+      ],
+      "frameDigests": [
+        "90e510e94d443f4633e205133e66402b6e56cea4c2bceba3cdc7479d52d62123",
+        "cbbd5435c20a673c9ebffc522eb8300748edd2f9f258dc10e866fa1f90b85695",
+        "85cfa0be2202c5a6e350af7281ed1435d34a9a011fa165287604fd6f322e1b01",
+        "11beaf82f8c808600a9e7817b5319af70b3e46ab9a51338c08f22d881ed24a36"
+      ],
+      "frameLengths": [
+        65535,
+        65535,
+        65535,
+        4112
+      ]
+    },
+    {
+      "name": "rekey after the byte limit",
+      "sendKey": "0f1e2d3c4b5a69788796a5b4c3d2e1f000112233445566778899aabbccddeeff",
+      "rekeyBytes": 1000,
+      "reproducible": true,
+      "messages": [
+        {
+          "json": 0
+        },
+        {
+          "json": 1
+        },
+        {
+          "json": 2
+        },
+        {
+          "json": 3
+        },
+        {
+          "json": 4
+        },
+        {
+          "json": 5
+        },
+        {
+          "json": 6
+        },
+        {
+          "json": 7
+        },
+        {
+          "json": 8
+        },
+        {
+          "json": 9
+        }
+      ],
+      "frames": [
+        "51bb2cd24eaa1c89e3b2ef6ba98bcab748492b48d6196a52fd2fdde54050276d8a0a3269de203717f9d7510eb6dad6386972bde84bd8a06a31a96d59ad95e2d0c3b5d4fab888a3a14829e3697380dd71d51afdf94d29be09f208905d803bcb0b725f80f3ce74612999aba6feddf61e24846f53a0869f5c34d38816dea9de43e2ff091ad58469f8ce08d7af0576f9b924c991257353b196d0ce692cb40b63cf7f748b294691c0d3af9b35433cef9c878410f3c6a82aaca636daf681c1a2aa456c3959d412e852b9e03f04286788d466ae8e114f655cc68ddec4c18d7f7098338c4181e7763c0f61e1b68d1463cbeb2cd4e24874304dc13002703ab6a26314c043acda17bf685f1e7f07f9f61995596e78",
+        "d4247cba065a840ec9942b372d78cc543a77c1a3f76fa23e2805bdcb7bd8835efb66150435092a061a6a40c525b3b39b9ca56dd2a3ee705f24a5bcde3d5ea9c920ad0005b98f2815e0e4756f230a5cc657e1007567564c15ca84a952511b8e7d31f9b81b66ef32d6fef1216d3a71ba0aa8bf9a32bd6c33829217916555930fd2ef53cfc13dcd96791e4459b669ca77b1e2cbf343513685091bfc123bec864d32ce1803fe70bc23176129839e2523768ae9b3f89240d821ca5ad35814f0e5f6b6a2a9a10d4dd3ed44d493cb048bcc6cedbfc63972e9f830ccfdc189272d9a3f260e6a25ef61415347c41c3d90082203dd5b98f4a17ce7a03cda0317843c221b22a818c43f4b9af26cb471d894c322d0e2",
+        "2d85d6f45d7b5e63f4496e27f447f0717f34c9e58fc8bbca7f9e1c3db5bf2749b009ad1c520ba65e63e3cb24eba9c97d74bbbd9f0ac9eda41efcecd2f1686c2f0463f0bb7f3344a03f0a4db34daf175b1d19c38c2820335c92308647b463f8686ffe9113b8a4080499c153b3dd2f91dc22f31669dbb3fe645aa8a0dccc819e3f545ed77d009b7cfb8c93aa684c4e1cde3967b4684b1c049e633c7c179004714027d5096661336d75b3277c92b84b13747c042e03de469e5d83d10de18f2fd96db535ab1f0f1f58633985c8674c62b746c9ee094c8c3005d7736eacc7cd8508ae2ebd8824b53756b05e962ff69b456b248d41ada386669a39941c8e8bb601a179cbc1349dede202b93784a66b1bdfb74f",
+        "fecb194bfd623759a980423bb1667721fa8d4b5f69499d0b78a8ce1ab010a65172bb37f2955138ec11a5222c921d2976ef5fdc2fe9cccda8d28d150064b50afe68d0e6444a35bf20418d0fcc14fcc89d0cc4bebec281408b3cd6f384db12788827e871a15a1a3ac83a44918effa02a16d63af82ff1e1891677efb54274a85eb3b14c707b7c345252f668f076aaabb3f0fa976c258fa7310ca4a4fa0094439f0e0d7131396dbc95667194481b7ecc562a5c354f544c6c2104856c56a87f8e62e7663774e3e887994dffa9769b30f864cd48953ed3685493057f1a4acb63883051047f7db53312cd1f22f366bc945a265f4c036114222dcfd7c311bec630f891ef5e77bdcfd02ca20b91a838d2ff643a46",
+        "7a617dcbd9b3c42ae72978be8793358aedc73fd0cd1ba8b10f49dc9f6919f7d2d13987d7a078c4b514c98a8a864001aa917bd549512a423c1ef5f0f37c9d5709de3bbd60587ec55974be73bc70f72be81d8bbbefab2c5128c424dcc30415758817faa9cb1b3e515b9b29208dd25c8d9fc011d3435e454eb2f62840e6eab8bbef7fca9db437598a8c3bcf1fd258d0cd4ce503851cdfed8af6603f953c377ae94f543fbb109e8f688743b6103c610e74e2946c59fd2f790514c613efa3e39d3480147d4a1ccad35b13b460b006722abcb69e43f307b7a0e1b6e2221a60fe94216546c19a421da45fe807e3f769c6be3b974ba232929bea23930d8011409e4d65267e8818ba1d4f4acf4c5fa93aaa1381bf",
+        "bd8e309a3d31683c5132a0ef8de2d5c7dc93a04f9d7db50b938e5ebf01d5d7262597dcf444182524082cb0929e695dbb20b7942b96ab16692b4bca3872ae2d0bcb24f9f6cb0833d4127575fddafcb85c96b337e08bca4a0a5ba6e876fb2a83edc880e0180acc94fccd8d31a329f4adb9fd80430a07cc96015dd599dedc390836e31a4b68d1f96fbbfba617c6ec94054c2f94a6a10def5d5ddda17722b97600e4c38515817167a77209dae824e90bbb2b284e1f94477faff1deca1d8cb8d8f10168b3865dd922b01158eeb8f674589b423d78da8ef0a8f7735b4f83e6a77bcb3c8c044757d8309b4055e42bddd4a8da69cddb643e37428c8053fa78a65cb90a6a87c86de7ead4df34171b47f3d336db24",
+        "2e52335736f7fedbedef67ca1fd765bddcdbfa65442755eb8bdc0f150c61dec5ba4bed52d1a90648b95478980db7e4f36e4cba3eee0f036492da82ce98edcd74346f74737b51b18bd5f5426b229a8d07c2754d3b96ba03dc8d227792c799efce6cdad87e2a22069885f16c7c1e208e8d71aded6b3b9f02a2b9d7673acedba3241fb78ecc263f0eb046db5934cdba2896c1f2f0ac7e337c4dde9fd982068facbc8f26045ab4b3113b089b20ddb5e3d7d901cbd9ee815e3941636f02c7720482542d04815f144ef12a5acd12abc3ce78c33820e4059751c2d6138d6338686ea1f0c6e3272781abb15f6f9438ceee5f357cabc56546c99152f05d0328de5d3afb22e1bbc21143059993476fd9bfabccc841",
+        "ba5cd98a77394c71e19938a9286e1b5109890e8e01588993ca5e25d715eef99b68966fbff95b65968a1aa3eb04f2316683aa2dadb15504621ac75072fda5a66df3d1d962335b9254395ddaaa9c2225cb735f8c60e2cabcec53111e7dab450b4fa276de1d015d3a7440aea6b304478b4461c43ff0d7972bad3d46432334bc600a1bc252d66e01936f461bf342a8a8ac65277b53f6bb8082c71f75e25ffd2561646619e068bae9c1bd3a6f967bebfc09027200cc56a62a7a0fcf72a8e4f750e8191a8404a90dfc341a32d1d42b9a8f73126042583e368f2a42275d4a770aa55afd65d60a9946777470d6b075847313dc03c54851daafb925f11f6827431b5f38e00b84109ff65f84373dc84b930d0912aa",
+        "ef8fd212a6638b6492365b4cba92ffaac762fd4664b9c6ad886204a148f9c350be8498b8a4d97bc3af2c5b8e8ede2ce454be247ed789d402f5057bc3e2fc6fe94f6b664f1a8a93bdaf5a7d62520be8d8f41210333c0ab5c792b84474d21947b580b63830a9709c3658f0d40c3f4035affe6d63530171288acd1d7f09d4432834f6b2435251949548e79023e3b4eb80216711a00ff3d062be26c016c4497660ca231f622b632df4f8a2ed0288d1946dc1ca420298c0c89e4b2c99174e3277983270e931d031885e5fee83beb53592b0db6f1b06ce4c72ea923723da9df4349a5b5e0b1e0d0381aef905a59f3a0f90fc893e211f3c7dec380ded333bf79bb4f4391d22f5a19bba44f64bee1f29eb8f3069",
+        "19300a57141846f51b21d721e9c32b9d9390749f8c3073744ba61d9794bf6dd6582448e17d80d71780d84fe01aff31ac8eee30dd28a639a717393a64f604737f05c2993acb569fd62dd22728467b98becb73ccb9edfd43a0236df635ccdbb116ec07aa650747e6afd09459b4e56ecb51651384f56daa200dc4abcd0777fb0e8678e062a5e1b5700d4095408f90b59d255deee15567f6acd477202eda869da026b117d8203ba104ea7798a8e1cc191c82bff19ddf36e226dad0e15ec337346911b26d306358b624cda22073aa7cd32612eb5b66ec90b1757f3c88a0ca34293631d6cbe9834655d2bb37d4fb1a6efe0d42ebe3165feba9970d91ee369290c3e54f68790c039e6edb0dba083023b5d46012"
+      ]
+    },
+    {
+      "name": "rekey after an hour",
+      "sendKey": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "reproducible": true,
+      "messages": [
+        {
+          "json": 1,
+          "at": 0
+        },
+        {
+          "json": 2,
+          "at": 3540000
+        },
+        {
+          "json": 3,
+          "at": 3600000
+        },
+        {
+          "json": 4,
+          "at": 3600000
+        }
+      ],
+      "frames": [
+        "bea11146d5b02472a2bff699a7682df3897b61235dedcf2c3d56336d93fb7963b309dd45916704c43a4cdf70a4b444daa0f8b4557ac64f4511267cd80a02b62e9b1491f3348ed83ce69fe8b57244747b9f7fadf60648b086d546cee3935607dc8b7e30955fa06f2df422daa3031d825a2df2ac99700bde970be2610a64835df341b69681b2a199984e06de258a02d57e873ee3d519c9804a6ceb749bd8f454188d20477eea0b3505f163e36ff332b60600a0fb32b51e35d50514627532ec919b817f618eeb393d1c12163b98dccd2f16615f2ba114206c0d8ec9b6fb8b6060ca1ed2e70bd3760e6271f4e7a93f366d2f86928a613a87a337c933dd847e9206140540900b4ae1435ddfca0b55d00dae4c",
+        "84a993cf780ac13ab30954b8e035d8dea25e6e8b5dbf94385b68ac0fd9dd2891ffa9937998ca01c95e6a9e9114b45786a1803092bec3f9d6dfc6587a11021886b606d990336c825e4aa0123fc3e664168c8dd3107ec0131c15321969359d3d793c427c9fa056a4e23b8720aa231c4b871822215f519e9d0cb30bc6054be03475a28e6151f187bb1a82d6174e57274dcd6296ee368d0edf11c3921419fd5683889915b8db3c30b20f5897f91eff249cc442e032f5ab0a55d8b3c2ef5f33807750b3de610b888e7e0bad1941f51a08db3eead2780821faef9d248b0dff685aa09893e17b8c2e71a9691881f6917edd5b26577df3288449552c26c087cde71f03a3622e62179d4150a93eaa931167f5ea08",
+        "0148db3e4b780a8c3e77d1adad44fc1b73d14b539b50c353ed2d5517561703ff8a92fa5b55f73a65e849a2481d0fc62f80db33df07d76cc1864798893bf2afbfad31bd5cc39cc074d3bff9852a766c32cccf053dd6d136311054642e2f15a9f0de9e53ba59b147181c20dfdb1c0ede03d64faad9b62edb2e03761df14cdf092d552ffbd1b90d3ef327ca4490812c0c4d3bb1c8344d12a3e387518f954f0e923069c86411f1ae022899f2fd7a4a908bc830ba6222ef3860f04c3a14d6c7e689686bd2a1eec36e0448f9ce71766167bfb5f654ccf9f9b9317238382e37123021695c2c37bc93312a7f2df12ab0a591d90bff34f639df506601b6b5c11849511e1bec83228eb5f65dfd6e8ee7bedf447d35",
+        "db23df29300dbe35d5495c1f71a0fbcf0b341f3dce90e83f1fd2cf319c0b8415932cd48108139f500948069b5bdc1d4b310ed32a6aaabcb44750f20fbca5dd5633dd2a1738c01daa9a709ee0adf24d993c7c6e76e1083d24a7040f521cd4fee8bb978108a49a94ffee026d67df565d147923b75f30f36aabbc617a7db0055a48dd07a917cc3ff3d1f20bf7337dafe255ff81ea18722d22c1e3f4fbdfb42205e806d45c01c732f3746d0383ef99edeaf8cf42e731a96aae6b171fc734e7b0653692254a0859e9da18cbef57b8e5663f8be4cf201f54b7fac6699a1ea0dff06451441309199a31884adb7cd5d9fd1a9daf5ed60a98e885cc5904013c69a2995c77b0f0a33451987e7667dcf1f360152e0d"
+      ]
+    }
+  ]
+}

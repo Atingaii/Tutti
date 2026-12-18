@@ -1,0 +1,46 @@
+name: Bug report · 报告问题
+description: Something in Kettu for iOS / iPadOS doesn't work as it should. · iOS / iPadOS 端有东西不正常。
+type: Bug
+# Keep the file name and version, os and logs ids compatible with prefilled issue links.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This form is for **Kettu for iPhone & iPad**. For desktop, web, daemon, or host-side bugs, please file in [KettuAI/Kettu](https://github.com/KettuAI/Kettu/issues/new/choose).
+        本表单用于 **iPhone / iPad 客户端** 问题反馈。桌面端、Web 端、守护进程或主机侧问题请前往 [KettuAI/Kettu](https://github.com/KettuAI/Kettu/issues/new/choose) 提交。
+
+        Link GitHub to your Kettu account on [kettu.sh](https://www.kettu.sh/account/sign-in/) and you earn points when this issue is accepted.
+        在 [kettu.sh](https://www.kettu.sh/account/sign-in/) 的账号里绑定 GitHub，这条 issue 被采纳后你会得到积分。
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened? · 发生了什么
+      description: What you did, what you saw, what you expected. Screenshots or screen recordings help. · 做了什么、看到什么、本该怎样，附截图或录屏更好。
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version · 应用版本
+      description: Settings › About, or TestFlight build number · 在 设置 › 关于 或 TestFlight 中查看
+      placeholder: 0.0.10 (22)
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Device & iOS / iPadOS version · 设备与系统版本
+      placeholder: iPhone 16 Pro / iPad Pro, iOS 26.1
+    validations:
+      required: true
+  - type: input
+    id: host-version
+    attributes:
+      label: Host Kettu version · 所连电脑的 Kettu 版本
+      description: Optional — desktop or daemon version on the paired computer · 可选，所连电脑端或 daemon 的版本号
+      placeholder: 0.1.38 (macOS / Windows / Linux)
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error text or crash log · 报错或崩溃日志
+      render: text

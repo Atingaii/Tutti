@@ -1,0 +1,853 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A00000000000000000000001 /* KettuKit in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000020 /* KettuKit */; };
+		A00000000000000000000022 /* KettuHighlight in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000024 /* KettuHighlight */; };
+		A00000000000000000000023 /* KettuTerminal in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000025 /* KettuTerminal */; };
+		A00000000000000000000026 /* KettuP2P in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000027 /* KettuP2P */; };
+		B00000000000000000000001 /* KettuKit in Frameworks */ = {isa = PBXBuildFile; productRef = B00000000000000000000021 /* KettuKit */; };
+		B00000000000000000000002 /* KettuKit in Frameworks */ = {isa = PBXBuildFile; productRef = B00000000000000000000022 /* KettuKit */; };
+		B00000000000000000000003 /* KettuWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B00000000000000000000011 /* KettuWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		B00000000000000000000004 /* KettuShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B00000000000000000000012 /* KettuShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C00000000000000000000001 /* KettuKit in Frameworks */ = {isa = PBXBuildFile; productRef = C00000000000000000000021 /* KettuKit */; };
+		C00000000000000000000003 /* KettuNotifications.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C00000000000000000000011 /* KettuNotifications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		B00000000000000000000071 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A00000000000000000000011 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B00000000000000000000031;
+			remoteInfo = KettuWidgets;
+		};
+		B00000000000000000000072 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A00000000000000000000011 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B00000000000000000000032;
+			remoteInfo = KettuShare;
+		};
+		C00000000000000000000071 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A00000000000000000000011 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C00000000000000000000031;
+			remoteInfo = KettuNotifications;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		B00000000000000000000005 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				B00000000000000000000003 /* KettuWidgets.appex in Embed Foundation Extensions */,
+				B00000000000000000000004 /* KettuShare.appex in Embed Foundation Extensions */,
+				C00000000000000000000003 /* KettuNotifications.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		A00000000000000000000002 /* Kettu.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Kettu.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B00000000000000000000011 /* KettuWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KettuWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		B00000000000000000000012 /* KettuShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KettuShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		C00000000000000000000011 /* KettuNotifications.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KettuNotifications.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		B00000000000000000000041 /* Exceptions for "KettuWidgets" folder in "KettuWidgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = B00000000000000000000031 /* KettuWidgets */;
+		};
+		B00000000000000000000042 /* Exceptions for "KettuShare" folder in "KettuShare" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = B00000000000000000000032 /* KettuShare */;
+		};
+		B00000000000000000000043 /* Exceptions for "Kettu" folder in "Kettu" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = A00000000000000000000007 /* Kettu */;
+		};
+		B00000000000000000000044 /* Exceptions for "Kettu" folder in "KettuWidgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Common/DotMatrix.swift,
+				Common/StatusMarks.swift,
+				Surfaces/RequestIntents.swift,
+				Tasks/TaskRing.swift,
+				Theme/AgentMark.swift,
+				Theme/AgentMarkArt.swift,
+				Theme/HostIcon.swift,
+				Theme/IconImage.swift,
+				Theme/IconNames.swift,
+				Theme/Icons.xcassets,
+				Theme/Palette.swift,
+				Theme/Typography.swift,
+				Theme/VectorShape.swift,
+			);
+			target = B00000000000000000000031 /* KettuWidgets */;
+		};
+		B00000000000000000000045 /* Exceptions for "Kettu" folder in "KettuShare" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Theme/AgentMark.swift,
+				Theme/AgentMarkArt.swift,
+				Theme/HostIcon.swift,
+				Theme/IconImage.swift,
+				Theme/IconNames.swift,
+				Theme/Icons.xcassets,
+				Theme/Palette.swift,
+				Theme/ProjectIconMark.swift,
+				Theme/Shadows.swift,
+				Theme/VectorShape.swift,
+			);
+			target = B00000000000000000000032 /* KettuShare */;
+		};
+		C00000000000000000000041 /* Exceptions for "KettuNotifications" folder in "KettuNotifications" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = C00000000000000000000031 /* KettuNotifications */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		A00000000000000000000003 /* Kettu */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				B00000000000000000000043 /* Exceptions for "Kettu" folder in "Kettu" target */,
+				B00000000000000000000044 /* Exceptions for "Kettu" folder in "KettuWidgets" target */,
+				B00000000000000000000045 /* Exceptions for "Kettu" folder in "KettuShare" target */,
+			);
+			path = Kettu;
+			sourceTree = "<group>";
+		};
+		B00000000000000000000013 /* KettuWidgets */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				B00000000000000000000041 /* Exceptions for "KettuWidgets" folder in "KettuWidgets" target */,
+			);
+			path = KettuWidgets;
+			sourceTree = "<group>";
+		};
+		B00000000000000000000014 /* KettuShare */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				B00000000000000000000042 /* Exceptions for "KettuShare" folder in "KettuShare" target */,
+			);
+			path = KettuShare;
+			sourceTree = "<group>";
+		};
+		C00000000000000000000013 /* KettuNotifications */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				C00000000000000000000041 /* Exceptions for "KettuNotifications" folder in "KettuNotifications" target */,
+			);
+			path = KettuNotifications;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A00000000000000000000004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A00000000000000000000001 /* KettuKit in Frameworks */,
+				A00000000000000000000022 /* KettuHighlight in Frameworks */,
+				A00000000000000000000023 /* KettuTerminal in Frameworks */,
+				A00000000000000000000026 /* KettuP2P in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B00000000000000000000006 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B00000000000000000000001 /* KettuKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B00000000000000000000007 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B00000000000000000000002 /* KettuKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C00000000000000000000006 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C00000000000000000000001 /* KettuKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A00000000000000000000005 = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000003 /* Kettu */,
+				B00000000000000000000013 /* KettuWidgets */,
+				B00000000000000000000014 /* KettuShare */,
+				C00000000000000000000013 /* KettuNotifications */,
+				A00000000000000000000006 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A00000000000000000000006 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000002 /* Kettu.app */,
+				B00000000000000000000011 /* KettuWidgets.appex */,
+				B00000000000000000000012 /* KettuShare.appex */,
+				C00000000000000000000011 /* KettuNotifications.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A00000000000000000000007 /* Kettu */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A00000000000000000000010 /* Build configuration list for PBXNativeTarget "Kettu" */;
+			buildPhases = (
+				A00000000000000000000008 /* Sources */,
+				A00000000000000000000004 /* Frameworks */,
+				A00000000000000000000009 /* Resources */,
+				B00000000000000000000005 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B00000000000000000000061 /* PBXTargetDependency */,
+				B00000000000000000000062 /* PBXTargetDependency */,
+				C00000000000000000000061 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A00000000000000000000003 /* Kettu */,
+			);
+			name = Kettu;
+			packageProductDependencies = (
+				A00000000000000000000020 /* KettuKit */,
+				A00000000000000000000024 /* KettuHighlight */,
+				A00000000000000000000025 /* KettuTerminal */,
+				A00000000000000000000027 /* KettuP2P */,
+			);
+			productName = Kettu;
+			productReference = A00000000000000000000002 /* Kettu.app */;
+			productType = "com.apple.product-type.application";
+		};
+		B00000000000000000000031 /* KettuWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B00000000000000000000051 /* Build configuration list for PBXNativeTarget "KettuWidgets" */;
+			buildPhases = (
+				B00000000000000000000008 /* Sources */,
+				B00000000000000000000006 /* Frameworks */,
+				B0000000000000000000000A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				B00000000000000000000013 /* KettuWidgets */,
+			);
+			name = KettuWidgets;
+			packageProductDependencies = (
+				B00000000000000000000021 /* KettuKit */,
+			);
+			productName = KettuWidgets;
+			productReference = B00000000000000000000011 /* KettuWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		B00000000000000000000032 /* KettuShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B00000000000000000000052 /* Build configuration list for PBXNativeTarget "KettuShare" */;
+			buildPhases = (
+				B00000000000000000000009 /* Sources */,
+				B00000000000000000000007 /* Frameworks */,
+				B0000000000000000000000B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				B00000000000000000000014 /* KettuShare */,
+			);
+			name = KettuShare;
+			packageProductDependencies = (
+				B00000000000000000000022 /* KettuKit */,
+			);
+			productName = KettuShare;
+			productReference = B00000000000000000000012 /* KettuShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		C00000000000000000000031 /* KettuNotifications */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C00000000000000000000051 /* Build configuration list for PBXNativeTarget "KettuNotifications" */;
+			buildPhases = (
+				C00000000000000000000008 /* Sources */,
+				C00000000000000000000006 /* Frameworks */,
+				C0000000000000000000000A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				C00000000000000000000013 /* KettuNotifications */,
+			);
+			name = KettuNotifications;
+			packageProductDependencies = (
+				C00000000000000000000021 /* KettuKit */,
+			);
+			productName = KettuNotifications;
+			productReference = C00000000000000000000011 /* KettuNotifications.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A00000000000000000000011 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2720;
+				LastUpgradeCheck = 2720;
+				TargetAttributes = {
+					A00000000000000000000007 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+					B00000000000000000000031 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+					B00000000000000000000032 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+					C00000000000000000000031 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+				};
+			};
+			buildConfigurationList = A00000000000000000000012 /* Build configuration list for PBXProject "Kettu" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = A00000000000000000000005;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				A00000000000000000000021 /* XCLocalSwiftPackageReference "Packages/KettuKit" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = A00000000000000000000006 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A00000000000000000000007 /* Kettu */,
+				B00000000000000000000031 /* KettuWidgets */,
+				B00000000000000000000032 /* KettuShare */,
+				C00000000000000000000031 /* KettuNotifications */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A00000000000000000000009 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B0000000000000000000000A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B0000000000000000000000B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C0000000000000000000000A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A00000000000000000000008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B00000000000000000000008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B00000000000000000000009 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C00000000000000000000008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		B00000000000000000000061 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B00000000000000000000031 /* KettuWidgets */;
+			targetProxy = B00000000000000000000071 /* PBXContainerItemProxy */;
+		};
+		B00000000000000000000062 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B00000000000000000000032 /* KettuShare */;
+			targetProxy = B00000000000000000000072 /* PBXContainerItemProxy */;
+		};
+		C00000000000000000000061 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C00000000000000000000031 /* KettuNotifications */;
+			targetProxy = C00000000000000000000071 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		A00000000000000000000013 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 0.1.123;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		A00000000000000000000014 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 0.1.123;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		A00000000000000000000015 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-Ink AppIcon-Paper AppIcon-OrangeFlat AppIcon-InkSheets AppIcon-PaperSheets AppIcon-OrigamiKettu AppIcon-OrigamiWarm AppIcon-OrigamiOrange AppIcon-OrigamiInk AppIcon-OrigamiPaper AppIcon-OrigamiNight AppIcon-OrigamiSage AppIcon-OrigamiIndigo AppIcon-OrigamiRose";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Kettu/Kettu.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Kettu/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Tutti;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Tutti uses the camera to scan the pairing code your computer shows and to take photos you attach to a message.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Tutti saves images from conversations and files, pages you export as pictures, and device screenshots and recordings to your photos.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Tutti uses Face ID to make sure it is you before it opens a terminal or allows an agent request.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Tutti connects straight to your computers on this network or your VPN.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.sparkon.tutti.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A00000000000000000000016 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-Ink AppIcon-Paper AppIcon-OrangeFlat AppIcon-InkSheets AppIcon-PaperSheets AppIcon-OrigamiKettu AppIcon-OrigamiWarm AppIcon-OrigamiOrange AppIcon-OrigamiInk AppIcon-OrigamiPaper AppIcon-OrigamiNight AppIcon-OrigamiSage AppIcon-OrigamiIndigo AppIcon-OrigamiRose";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Kettu/Kettu.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Kettu/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Tutti;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Tutti uses the camera to scan the pairing code your computer shows and to take photos you attach to a message.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Tutti saves images from conversations and files, pages you export as pictures, and device screenshots and recordings to your photos.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Tutti uses Face ID to make sure it is you before it opens a terminal or allows an agent request.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Tutti connects straight to your computers on this network or your VPN.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.sparkon.tutti.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		B00000000000000000000053 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KettuWidgets/KettuWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = KettuWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Tutti;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.sparkon.tutti.ios.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B00000000000000000000054 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KettuWidgets/KettuWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = KettuWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Tutti;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.sparkon.tutti.ios.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		B00000000000000000000055 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KettuShare/KettuShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = KettuShare/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Tutti;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.sparkon.tutti.ios.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B00000000000000000000056 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KettuShare/KettuShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = KettuShare/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Tutti;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.sparkon.tutti.ios.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		C00000000000000000000053 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KettuNotifications/KettuNotifications.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = KettuNotifications/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Tutti;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.sparkon.tutti.ios.notifications;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C00000000000000000000054 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KettuNotifications/KettuNotifications.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = KettuNotifications/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Tutti;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.sparkon.tutti.ios.notifications;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A00000000000000000000010 /* Build configuration list for PBXNativeTarget "Kettu" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A00000000000000000000015 /* Debug */,
+				A00000000000000000000016 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A00000000000000000000012 /* Build configuration list for PBXProject "Kettu" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A00000000000000000000013 /* Debug */,
+				A00000000000000000000014 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B00000000000000000000051 /* Build configuration list for PBXNativeTarget "KettuWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B00000000000000000000053 /* Debug */,
+				B00000000000000000000054 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B00000000000000000000052 /* Build configuration list for PBXNativeTarget "KettuShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B00000000000000000000055 /* Debug */,
+				B00000000000000000000056 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C00000000000000000000051 /* Build configuration list for PBXNativeTarget "KettuNotifications" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C00000000000000000000053 /* Debug */,
+				C00000000000000000000054 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A00000000000000000000021 /* XCLocalSwiftPackageReference "Packages/KettuKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/KettuKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A00000000000000000000020 /* KettuKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KettuKit;
+		};
+		A00000000000000000000024 /* KettuHighlight */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KettuHighlight;
+		};
+		A00000000000000000000025 /* KettuTerminal */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KettuTerminal;
+		};
+		A00000000000000000000027 /* KettuP2P */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KettuP2P;
+		};
+		B00000000000000000000021 /* KettuKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KettuKit;
+		};
+		B00000000000000000000022 /* KettuKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KettuKit;
+		};
+		C00000000000000000000021 /* KettuKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KettuKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = A00000000000000000000011 /* Project object */;
+}

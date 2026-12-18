@@ -1,0 +1,31 @@
+Kettu for iOS
+Copyright (C) 2026 Amigoer
+
+Kettu for iOS is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License, version 3, as published by
+the Free Software Foundation (see LICENSE).
+
+Additional permission under GNU AGPL version 3 section 7
+
+1. Apple App Store and TestFlight distribution
+
+As a special exception, the copyright holders give you permission to distribute
+compiled binary versions of this Program (or any covered work) through Apple's
+App Store, TestFlight, or other official Apple distribution channels, under the
+standard terms and technical measures (including code signing and FairPlay DRM)
+required by Apple for those channels.
+
+2. Apple platform frameworks and system services
+
+As a special exception, the copyright holders give you permission to link or
+combine this Program (or any covered work) with Apple platform SDKs, system
+frameworks, and official Apple services (including UIKit, SwiftUI, CryptoKit,
+WidgetKit, ActivityKit, Live Activities, App Groups, and Apple Push
+Notification service) and to convey the resulting work.
+
+This additional permission does not relieve you of any obligation under the GNU
+AGPL version 3 to make the Corresponding Source of the Program and any
+modifications available under the GNU AGPL version 3 (together with this
+additional permission). If you modify this Program, you may extend this
+exception to your version of the Program, but you are not obligated to do so.
+If you do not wish to do so, delete this exception statement from your version.

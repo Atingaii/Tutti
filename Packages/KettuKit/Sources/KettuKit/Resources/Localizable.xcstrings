@@ -1,0 +1,406 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ needs you": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 等你处理"
+          }
+        }
+      }
+    },
+    "Larger than 20 MB, the most a computer takes.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "超过了 20 MB，电脑最多只收这么大。"
+          }
+        }
+      }
+    },
+    "Plugins need a newer Kettu on this computer. Update Kettu there, then try again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台电脑上的 Kettu 需要更新才能用插件。更新之后再试。"
+          }
+        }
+      }
+    },
+    "The connection to the host dropped.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "和电脑的连接断了。"
+          }
+        }
+      }
+    },
+    "The host is offline.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑离线了。"
+          }
+        }
+      }
+    },
+    "The host sent a malformed answer.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑发来的回答格式不对。"
+          }
+        }
+      }
+    },
+    "The host sent a malformed device list.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑发来的设备列表格式不对。"
+          }
+        }
+      }
+    },
+    "The host sent a malformed error.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑发来的错误格式不对。"
+          }
+        }
+      }
+    },
+    "The host sent a malformed screenshot.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑发来的截图格式不对。"
+          }
+        }
+      }
+    },
+    "The host sent bytes that do not add up.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑发来的字节数对不上。"
+          }
+        }
+      }
+    },
+    "The name is empty.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名字不能为空。"
+          }
+        }
+      }
+    },
+    "The request is not valid.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请求无效。"
+          }
+        }
+      }
+    },
+    "The request is too long.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请求太长了。"
+          }
+        }
+      }
+    },
+    "the agent": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能体"
+          }
+        }
+      }
+    },
+    "Question": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向你提问"
+          }
+        }
+      }
+    },
+    "Needs approval": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待审批"
+          }
+        }
+      }
+    },
+    "Turn finished": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回合完成"
+          }
+        }
+      }
+    },
+    "Turn finished · 1 file": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回合完成 · 改动 1 个文件"
+          }
+        }
+      }
+    },
+    "Turn finished · %lld files": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回合完成 · 改动 %lld 个文件"
+          }
+        }
+      }
+    },
+    "Error": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行出错"
+          }
+        }
+      }
+    },
+    "Error (exit %lld)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行出错（退出码 %lld）"
+          }
+        }
+      }
+    },
+    "Routine": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定时任务"
+          }
+        }
+      }
+    },
+    "Routines paused": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定时任务已暂停"
+          }
+        }
+      }
+    },
+    "Plan limit": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "套餐限额"
+          }
+        }
+      }
+    },
+    "Plan limit · %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "套餐限额 · %@"
+          }
+        }
+      }
+    },
+    "New device": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新设备请求"
+          }
+        }
+      }
+    },
+    "Device joined": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新设备已加入"
+          }
+        }
+      }
+    },
+    "Agent question": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 提问"
+          }
+        }
+      }
+    },
+    "A question is waiting for your choice": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一个问题等待你选择"
+          }
+        }
+      }
+    },
+    "A request is waiting for your confirmation": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一项请求等待你确认"
+          }
+        }
+      }
+    },
+    "A session finished its turn": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一个会话完成了当前回合"
+          }
+        }
+      }
+    },
+    "Session error": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话出错"
+          }
+        }
+      }
+    },
+    "A session stopped with an error": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一个会话运行异常中止"
+          }
+        }
+      }
+    },
+    "Routine finished": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定时任务完成"
+          }
+        }
+      }
+    },
+    "A scheduled run finished": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一项定时任务已运行结束"
+          }
+        }
+      }
+    },
+    "Routines paused near a plan limit": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定时任务因接近套餐上限已暂停"
+          }
+        }
+      }
+    },
+    "A subscription limit needs attention": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一个订阅账号接近或达到套餐上限"
+          }
+        }
+      }
+    },
+    "Device request": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新设备请求加入"
+          }
+        }
+      }
+    },
+    "A device asked to join this computer": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一台设备请求加入此电脑"
+          }
+        }
+      }
+    },
+    "A device joined this computer": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一台新设备已加入此电脑"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

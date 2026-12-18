@@ -1,0 +1,189 @@
+import SwiftUI
+import UIKit
+
+/// The app's icon: the default fox-orange Kettu, five plain versions, and nine origami variants.
+enum AppIconChoice: String, CaseIterable, Identifiable {
+  case kettu, ink, paper, orangeFlat, inkSheets, paperSheets
+  case origamiKettu, origamiWarm, origamiOrange, origamiInk, origamiPaper, origamiNight
+  case origamiSage, origamiIndigo, origamiRose
+
+  static let classicCases: [AppIconChoice] = [
+    .kettu, .ink, .paper, .orangeFlat, .inkSheets, .paperSheets,
+  ]
+
+  static let origamiCases: [AppIconChoice] = [
+    .origamiKettu, .origamiWarm, .origamiOrange,
+    .origamiInk, .origamiPaper, .origamiNight,
+    .origamiSage, .origamiIndigo, .origamiRose,
+  ]
+
+  var id: String { rawValue }
+
+  /// The one iOS shows now.
+  static var current: AppIconChoice {
+    allCases.first { $0.alternateName == UIApplication.shared.alternateIconName } ?? .kettu
+  }
+
+  /// The alternate icon's name in the asset catalog; nil for the primary one.
+  var alternateName: String? {
+    switch self {
+    case .kettu: nil
+    case .ink: "AppIcon-Ink"
+    case .paper: "AppIcon-Paper"
+    case .orangeFlat: "AppIcon-OrangeFlat"
+    case .inkSheets: "AppIcon-InkSheets"
+    case .paperSheets: "AppIcon-PaperSheets"
+    case .origamiKettu: "AppIcon-OrigamiKettu"
+    case .origamiWarm: "AppIcon-OrigamiWarm"
+    case .origamiOrange: "AppIcon-OrigamiOrange"
+    case .origamiInk: "AppIcon-OrigamiInk"
+    case .origamiPaper: "AppIcon-OrigamiPaper"
+    case .origamiNight: "AppIcon-OrigamiNight"
+    case .origamiSage: "AppIcon-OrigamiSage"
+    case .origamiIndigo: "AppIcon-OrigamiIndigo"
+    case .origamiRose: "AppIcon-OrigamiRose"
+    }
+  }
+
+  var name: String {
+    switch self {
+    case .kettu: "Tutti"
+    case .ink: String(localized: "Ink")
+    case .paper: String(localized: "Paper")
+    case .orangeFlat: String(localized: "Orange Flat")
+    case .inkSheets: String(localized: "Ink Sheets")
+    case .paperSheets: String(localized: "Paper Sheets")
+    case .origamiKettu: String(localized: "Origami Tutti")
+    case .origamiWarm: String(localized: "Origami Warm")
+    case .origamiOrange: String(localized: "Origami Orange")
+    case .origamiInk: String(localized: "Origami Ink")
+    case .origamiPaper: String(localized: "Origami Paper")
+    case .origamiNight: String(localized: "Origami Night")
+    case .origamiSage: String(localized: "Origami Sage")
+    case .origamiIndigo: String(localized: "Origami Indigo")
+    case .origamiRose: String(localized: "Origami Rose")
+    }
+  }
+
+  /// A small copy to show, since iOS gives no image of an app icon.
+  var preview: Image {
+    switch self {
+    case .kettu: Image(.appIconPreviewKettu)
+    case .ink: Image(.appIconPreviewInk)
+    case .paper: Image(.appIconPreviewPaper)
+    case .orangeFlat: Image(.appIconPreviewOrangeFlat)
+    case .inkSheets: Image(.appIconPreviewInkSheets)
+    case .paperSheets: Image(.appIconPreviewPaperSheets)
+    case .origamiKettu: Image(.appIconPreviewOrigamiKettu)
+    case .origamiWarm: Image(.appIconPreviewOrigamiWarm)
+    case .origamiOrange: Image(.appIconPreviewOrigamiOrange)
+    case .origamiInk: Image(.appIconPreviewOrigamiInk)
+    case .origamiPaper: Image(.appIconPreviewOrigamiPaper)
+    case .origamiNight: Image(.appIconPreviewOrigamiNight)
+    case .origamiSage: Image(.appIconPreviewOrigamiSage)
+    case .origamiIndigo: Image(.appIconPreviewOrigamiIndigo)
+    case .origamiRose: Image(.appIconPreviewOrigamiRose)
+    }
+  }
+}
+
+/// Picks the app's icon across the Classic and Origami sets, the chosen one ringed and checked.
+/// iOS confirms each change with a notice of its own.
+struct AppIconView: View {
+  @State private var choice = AppIconChoice.current
+  @State private var failure: String?
+
+  var body: some View {
+    Form {
+      Section {
+        grid(AppIconChoice.classicCases)
+      } header: {
+        Text("Classic")
+      }
+      Section {
+        grid(AppIconChoice.origamiCases)
+      } header: {
+        Text("Origami")
+      } footer: {
+        FormFootnoteMark {
+          Text(
+            "Tutti follows the Home Screen's dark and tinted icon styles. The plain and origami ones stay as they are.")
+          Text(
+            "It changes on the Home Screen, in the App Switcher and on notifications at once. iOS shows a short notice."
+          )
+          .padding(.top, 2)
+        }
+      }
+    }
+    .formPage(Text("App icon"))
+    .alert(
+      "Couldn't change the icon", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
+    ) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text(failure ?? "")
+    }
+  }
+
+  private func grid(_ items: [AppIconChoice]) -> some View {
+    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 20) {
+      ForEach(items) { cell($0) }
+    }
+    .formRowInsets(EdgeInsets(top: 22, leading: 12, bottom: 18, trailing: 12))
+  }
+
+  private func cell(_ item: AppIconChoice) -> some View {
+    let chosen = item == choice
+    let shape = RoundedRectangle(cornerRadius: 19, style: .continuous)
+    return Button {
+      pick(item)
+    } label: {
+      VStack(spacing: 9) {
+        item.preview
+          .resizable()
+          .frame(width: 78, height: 78)
+          .clipShape(shape)
+          // An edge on both grounds: the Ink icon is nearly the dark card's color.
+          .overlay(shape.strokeBorder(Color(light: 0x000000, 0.12, dark: 0xFFFFFF, 0.16), lineWidth: 0.5))
+          .shadow(color: .black.opacity(0.18), radius: 6, y: 5)
+          .padding(3)
+          .overlay {
+            if chosen {
+              RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .inset(by: -2)
+                .strokeBorder(Palette.control, lineWidth: 2)
+            }
+          }
+        HStack(spacing: 4) {
+          if chosen {
+            Image(icon: .check).font(Typography.icon(15, .semibold)).foregroundStyle(Palette.control)
+          }
+          Text(verbatim: item.name)
+            .fontWeight(chosen ? .medium : .regular)
+            .foregroundStyle(chosen ? Palette.ink : Palette.ink2)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+        }
+        .font(Typography.scaled(13.5, relativeTo: .footnote))
+        .frame(height: 18)
+      }
+      .frame(maxWidth: .infinity)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(item.name)
+    .accessibilityAddTraits(chosen ? .isSelected : [])
+  }
+
+  private func pick(_ item: AppIconChoice) {
+    guard item != choice else { return }
+    Task {
+      do {
+        try await UIApplication.shared.setAlternateIconName(item.alternateName)
+        withAnimation(.snappy) { choice = item }
+      } catch {
+        failure = error.localizedDescription
+      }
+    }
+  }
+}

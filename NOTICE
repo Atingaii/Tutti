@@ -1,0 +1,7 @@
+Tutti for iOS and iPadOS
+Derived from Kettu for iOS and iPadOS by Amigoer and contributors.
+Copyright (C) 2026 Amigoer
+https://github.com/KettuAI/ios/tree/346e48544a9cb25b9c5795b1e63fd8c5212f1da8
+Tutti adaptations include workspace authorization, host discovery, native sign-in and scoped relay routing.
+AGPL-3.0 with the Apple distribution and platform exception in LICENSE-EXCEPTION.
+The same exception is extended to Tutti's modifications.

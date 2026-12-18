@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Desktop, Web or Daemon · 桌面端、网页端或守护进程
+    url: https://github.com/KettuAI/Kettu/issues/new/choose
+    about: Report issues or request features for macOS, Windows, Linux, Web, Daemon, or cross-platform protocol in KettuAI/Kettu. · 桌面端、Web 端、守护进程或跨端问题，请前往 KettuAI/Kettu 提交。
+  - name: Android app · Android 应用
+    url: https://github.com/KettuAI/android/issues/new/choose
+    about: Report a bug or request a feature for the Android app in KettuAI/android. · Android 端问题反馈与功能建议，请前往 KettuAI/android 提交。
+  - name: Security problem · 安全问题
+    url: https://github.com/KettuAI/ios/security/advisories/new
+    about: Report it privately, never in a public issue. · 请私下报告，不要公开提。

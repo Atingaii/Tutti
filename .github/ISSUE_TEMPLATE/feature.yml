@@ -1,0 +1,19 @@
+name: Feature request · 功能建议
+description: Something Kettu for iOS / iPadOS could do, or do better. · 希望 iOS / iPadOS 端能做的事。
+type: Feature
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This form is for **Kettu for iPhone & iPad**. For desktop, web, daemon, or cross-platform requests, please file in [KettuAI/Kettu](https://github.com/KettuAI/Kettu/issues/new/choose).
+        本表单用于 **iPhone / iPad 客户端** 功能建议。涉及桌面端、Web 端、守护进程或全端通用的建议，请前往 [KettuAI/Kettu](https://github.com/KettuAI/Kettu/issues/new/choose) 提交。
+
+        Link GitHub to your Kettu account on [kettu.sh](https://www.kettu.sh/account/sign-in/) and you earn points when this issue is accepted.
+        在 [kettu.sh](https://www.kettu.sh/account/sign-in/) 的账号里绑定 GitHub，这条 issue 被采纳后你会得到积分。
+  - type: textarea
+    id: request
+    attributes:
+      label: What do you want, and why? · 想要什么，为什么
+      description: One request per issue. Screenshots help. · 一个 issue 只提一件事，附截图更好。
+    validations:
+      required: true

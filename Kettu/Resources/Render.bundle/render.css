@@ -1,0 +1,36 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+#stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-block;
+}
+
+#stage.math {
+  white-space: nowrap;
+  padding: 3px 1px;
+}
+
+#stage.display {
+  padding: 4px 2px;
+}
+
+/* Sized to the formula, not to the page's width as a block would be. */
+#stage .katex-display,
+#stage .katex-display > .katex {
+  display: inline-block;
+  margin: 0;
+}
+
+#stage img {
+  display: block;
+  max-width: none;
+  max-height: none;
+}

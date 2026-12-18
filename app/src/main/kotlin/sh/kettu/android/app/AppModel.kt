@@ -646,6 +646,13 @@ class AppModel(val context: Context) {
                 // Wait for regions.setActive before rebuilding host channels so initial relay
                 // dials never observe active == false on cold start or sign-in.
                 if (newAccountId != lastAccountId) regions.setActive(false)
+                regions.resetWorkspaceChoices()
+                if (newAccountId != null) {
+                    val prefix="workspace.node.$newAccountId."
+                    prefs.all.forEach { (key,value) ->
+                        if(key.startsWith(prefix) && value is String) regions.setWorkspaceChoice(value,key.removePrefix(prefix))
+                    }
+                }
                 val route = newAccountId?.let { prefs.getString("workspace.route.$it", "") }.orEmpty()
                 regions.setWorkspaceChoice(route)
                 applyRegionsActive()
@@ -779,74 +786,113 @@ class AppModel(val context: Context) {
         }
     }
 
-    private fun handleNetworkTransition(cellularOnly: Boolean? = null) {
-        clearIdleConnections()
+    private fun isCellularOnlyNetwork(cm: ConnectivityManager): Boolean {
+        val active = cm.activeNetwork ?: return false
+        return isCellularOnlyCapabilities(cm.getNetworkCapabilities(active))
+    }
+
+    private fun linkPropertiesFingerprint(lp: LinkProperties): String {
+        val iface = lp.interfaceName.orEmpty()
+        val addrs = lp.linkAddresses.map { it.toString() }.sorted().joinToString(",")
+        val dns = lp.dnsServers.mapNotNull { it.hostAddress }.sorted().joinToString(",")
+        return "$iface|$addrs|$dns"
+    }
+
+    private fun handleNetworkTransition(decision: NetworkTransitionFilter.Decision) {
+        if (decision.transition == NetworkTransitionFilter.Transition.NONE) return
+        lastCellularOnly = decision.cellularOnly
+        val recoveredOrChanged = decision.transition == NetworkTransitionFilter.Transition.RECOVERED ||
+            decision.transition == NetworkTransitionFilter.Transition.CHANGED
+        // ConnectivityManager 回调运行在 binder 线程，需切回主线程读取 hostModels，并在 IO 线程清理旧连接池
+        scope.launch(Dispatchers.IO) {
+            runCatching { OkHttpRelaySocket.evictConnections() }
+            runCatching { account.workspace?.evictConnections() }
+            runCatching { AccountService.evictConnections() }
+            runCatching { RelayRegionService.evictConnections() }
+            runCatching { Discovery.evictConnections() }
+            if (recoveredOrChanged) {
+                runCatching { regions.onNetworkRecovered() }
+            }
+        }
         scope.launch {
-            hostModels.values.toList().forEach { it.remote?.networkChanged(cellularOnly = cellularOnly) }
+            hostModels.values.toList().forEach { it.remote?.networkChanged(cellularOnly = decision.cellularOnly) }
+            if (recoveredOrChanged) {
+                lastAutoHealAtMs = 0L
+
+                healOfflineHostsIfNeeded()
+            }
         }
     }
 
     private fun observeNetworkChanges() {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
+        val initialNetwork = runCatching { cm.activeNetwork }.getOrNull()
+        val initialCellular = runCatching {
+            initialNetwork?.let { isCellularOnlyCapabilities(cm.getNetworkCapabilities(it)) } ?: false
+        }.getOrDefault(false)
+        lastCellularOnly = initialCellular
+        val filter = NetworkTransitionFilter(
+            initialNetworkHandle = initialNetwork?.networkHandle,
+            initialCellularOnly = initialCellular,
+        )
         runCatching {
-            val initial = cm.activeNetwork
-            val initialCaps = initial?.let(cm::getNetworkCapabilities)
-            lastCellularOnly = isCellularOnlyCapabilities(initialCaps)
             cm.registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
-                    private var current = initial
-                    private var properties: LinkProperties? = null
-                    private var changed = false
-                    private var lastValidated =
-                        initialCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-
-                    // Android 8+ follows onAvailable with capabilities and link properties.
-                    // Reopening sockets for all three interrupts the same handshake twice.
                     override fun onAvailable(network: Network) {
-                        changed = current != network
-                        current = network
-                        properties = null
+                        val cellular = runCatching {
+                            isCellularOnlyCapabilities(cm.getNetworkCapabilities(network))
+                        }.getOrDefault(runCatching { isCellularOnlyNetwork(cm) }.getOrDefault(false))
+                        val decision = filter.onAvailable(
+                            networkHandle = network.networkHandle,
+                            cellularOnly = cellular,
+                            nowMs = SystemClock.elapsedRealtime(),
+                        )
+                        lastCellularOnly = decision.cellularOnly
+                        handleNetworkTransition(decision)
                     }
 
                     override fun onLost(network: Network) {
-                        if (network != current) return
-                        current = null
-                        properties = null
-                        lastValidated = false
-                        clearIdleConnections()
+                        val cellular = runCatching { isCellularOnlyNetwork(cm) }.getOrDefault(false)
+                        val decision = filter.onLost(
+                            networkHandle = network.networkHandle,
+                            cellularOnly = cellular,
+                            nowMs = SystemClock.elapsedRealtime(),
+                        )
+                        lastCellularOnly = decision.cellularOnly
+                        handleNetworkTransition(decision)
                     }
 
                     override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                        if (network != current) return
+                        // 仅当「是否仅蜂窝」状态发生翻转时触发切网通知，避免信号强弱波动引起无意义重探
                         val cellular = isCellularOnlyCapabilities(networkCapabilities)
-                        val validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                        val becameValidated = validated && !lastValidated
-                        lastValidated = validated
-                        if (changed || cellular != lastCellularOnly || becameValidated) {
-                            changed = false
-                            lastCellularOnly = cellular
-                            handleNetworkTransition(cellularOnly = cellular)
-                        }
+                        val decision = filter.onCapabilitiesChanged(
+                            networkHandle = network.networkHandle,
+                            cellularOnly = cellular,
+                            nowMs = SystemClock.elapsedRealtime(),
+                        )
+                        lastCellularOnly = decision.cellularOnly
+                        handleNetworkTransition(decision)
                     }
 
                     override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                        if (network != current) return
-                        val previous = properties
-                        properties = linkProperties
-                        if (previous != null && (previous.interfaceName != linkProperties.interfaceName ||
-                                previous.linkAddresses != linkProperties.linkAddresses ||
-                                previous.routes != linkProperties.routes ||
-                                previous.dnsServers != linkProperties.dnsServers)
-                        ) {
-                            handleNetworkTransition(cellularOnly = lastCellularOnly)
-                        }
+                        val cellular = runCatching {
+                            isCellularOnlyCapabilities(cm.getNetworkCapabilities(network))
+                        }.getOrDefault(runCatching { isCellularOnlyNetwork(cm) }.getOrDefault(false))
+                        val fingerprint = runCatching { linkPropertiesFingerprint(linkProperties) }.getOrNull()
+                        val decision = filter.onLinkPropertiesChanged(
+                            networkHandle = network.networkHandle,
+                            linkFingerprint = fingerprint,
+                            cellularOnly = cellular,
+                            nowMs = SystemClock.elapsedRealtime(),
+                        )
+                        lastCellularOnly = decision.cellularOnly
+                        handleNetworkTransition(decision)
                     }
                 },
             )
         }
     }
 
-    /** Loads offline demo host(s) in debug/benchmark builds without touching real paired hosts. */
     fun loadDemoHostIfEmpty(bench: Boolean = false) {
         if (hostModels.isNotEmpty()) return
         val nowMs = System.currentTimeMillis().toDouble()
@@ -1128,12 +1174,14 @@ class AppModel(val context: Context) {
         _state.update { it.copy(showFinishedSubAgents = on) }
     }
 
-    fun selectWorkspaceRoute(value: String) {
+    fun selectWorkspaceRoute(value: String,host:String?=null) {
         val accountId = account.status.value.accountOrNull?.profile?.id ?: return
-        if (value == regions.workspaceChoice.value) return
-        prefs.edit().putString("workspace.route.$accountId", value).apply()
-        regions.setWorkspaceChoice(value)
-        hostModels.values.toList().forEach { it.remote?.relayChanged() }
+        val key=if(host==null)"workspace.route.$accountId" else "workspace.node.$accountId.$host"
+        prefs.edit().putString(key, value).apply()
+        regions.setWorkspaceChoice(value,host)
+        hostModels.values.toList().forEach { model ->
+            if (host == null || host == model.knownHost.relay?.id) model.remote?.routeSelectionChanged()
+        }
     }
 
     fun setLocalMode(on: Boolean) {

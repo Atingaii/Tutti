@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/android/tree/v0.0.36
 package sh.kettu.kit.remote
 
 /**
@@ -7,6 +8,7 @@ data class RelayHostSnapshot(
     val state: ConnectionState,
     val reach: HostReach?,
     val ownRelay: String? = null,
+    val ownRelays: List<String> = emptyList(),
     val usesKettuRelay: Boolean? = null,
 )
 
@@ -95,8 +97,14 @@ data class RelayUse(
             var ownUnreachable = false
 
             for (host in hosts) {
-                val hostOwn = host.ownRelay?.let { Relay.origin(it) ?: it }
-                if (hostOwn != null) configuredOwn.add(hostOwn)
+                val hostOwns = buildList {
+                    host.ownRelay?.let { add(Relay.origin(it) ?: it) }
+                    for (raw in host.ownRelays) {
+                        val norm = Relay.origin(raw) ?: raw
+                        if (norm !in this) add(norm)
+                    }
+                }
+                for (own in hostOwns) configuredOwn.add(own)
 
                 val reach = host.reach
                 if (reach is HostReach.Relay && host.state is ConnectionState.Online) {
@@ -104,7 +112,7 @@ data class RelayUse(
                     val isOwn = when {
                         reach.own != null -> reach.own
                         isOfficialOrigin(origin) || Relay.isTrusted(origin, main) || !reach.region.isNullOrEmpty() -> false
-                        hostOwn != null -> hostOwn == origin
+                        hostOwns.isNotEmpty() -> origin in hostOwns
                         host.usesKettuRelay == false && Relay.isOwn(origin, main) -> true
                         else -> false
                     }
@@ -119,10 +127,10 @@ data class RelayUse(
                     reach.relay == RelayProblem.UNREACHABLE &&
                     host.state !is ConnectionState.Online
                 ) {
-                    val usesKettu = host.usesKettuRelay ?: (hostOwn == null)
-                    if (hostOwn != null) {
+                    val usesKettu = host.usesKettuRelay ?: hostOwns.isEmpty()
+                    if (hostOwns.isNotEmpty()) {
                         ownUnreachable = true
-                        unreachableOwn.add(hostOwn)
+                        unreachableOwn.addAll(hostOwns)
                     }
                     if (usesKettu) {
                         kettuUnreachable = true

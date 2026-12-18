@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/android/tree/v0.0.36
 package sh.kettu.kit.remote
 
 import kotlinx.coroutines.CancellationException
@@ -12,10 +13,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.coroutineContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -28,6 +32,7 @@ import sh.kettu.kit.core.str
 import sh.kettu.kit.core.strVal
 import java.io.ByteArrayOutputStream
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -37,6 +42,9 @@ import java.util.concurrent.TimeUnit
  * - Version 3: adds 32-byte SPKI certificate pin for the first HTTPS self-hosted relay.
  * - Version 4: dual-relay payload carrying 0..4 official relay origins plus an owner-hosted
  *   relay origin and optional 32-byte SPKI pin.
+ * - Version 5: compact multi-relay payload carrying flags (`priority` / `official` / `community`),
+ *   0..4 official relay origins, 0..4 self-hosted relays with optional 32-byte SPKI pins, and
+ *   0..8 priority routing order slot tokens.
  */
 data class PairingCode(
     val version: Int,
@@ -51,16 +59,16 @@ data class PairingCode(
 
     /**
      * True when the device must be signed in to a Kettu account to pair with this code.
-     * Dual-relay and own-relay codes can pair through the owner-hosted relay without signing in.
+     * Dual-relay, multi-relay with own relays, and own-relay codes can pair without signing in.
      */
     fun needsAccount(main: String = Relay.MAIN): Boolean {
         val r = relay ?: return false
-        return needsRelay && r.ownEndpoint(main) == null && r.officialUrls(main).isNotEmpty()
+        return needsRelay && r.ownEndpoints(main).isEmpty() && r.hasCloudRelays(main)
     }
 
     /** Encodes this pairing code into an unpadded base64url fragment. */
     fun encode(): String {
-        val out = ByteArrayOutputStream(160)
+        val out = ByteArrayOutputStream(192)
         out.write(version and 0xff)
         out.write(hostKey)
         out.write(secret)
@@ -68,39 +76,104 @@ data class PairingCode(
             val idBytes = requireNotNull(Relay.idBytes(relay.id)) { "Invalid relay host ID" }
             out.write(idBytes)
             val keptUrls = relay.urls.take(MAX_RELAYS)
-            out.write(keptUrls.size)
-            for (url in keptUrls) {
-                require(Relay.origin(url) == url && isAsciiOrigin(url)) { "Invalid relay origin: $url" }
-                val urlBytes = url.toByteArray(Charsets.ISO_8859_1)
-                require(urlBytes.size in 1..MAX_RELAY_ORIGIN_BYTES) { "Relay origin length out of range" }
-                out.write(urlBytes.size)
-                out.write(urlBytes)
-            }
-            if (version == PINNED_VERSION) {
-                require(keptUrls.firstOrNull()?.startsWith("https:") == true) { "Only an https relay can be pinned" }
-                val pinBytes = requireNotNull(relay.pin?.let { Base64Url.decode(it) }?.takeIf { it.size == PIN_BYTES }) {
-                    "v3 pairing code requires a 32-byte SPKI pin"
+            if (version == MULTI_RELAY_PAIRING_VERSION) {
+                val owns = pairingOwnsOf(relay)
+                val groups = relay.groups ?: if (keptUrls.isNotEmpty()) listOf(RelayGroup.COMMUNITY) else emptyList()
+                var flags = 0
+                if ((relay.policy?.mode ?: RelayRoutingMode.PRIORITY) == RelayRoutingMode.PRIORITY) {
+                    flags = flags or V5_FLAG_PRIORITY
                 }
-                out.write(pinBytes)
-            } else if (version == DUAL_RELAY_PAIRING_VERSION) {
-                val own = requireNotNull(relay.own) { "v4 pairing code requires an own relay endpoint" }
-                require(Relay.origin(own.url) == own.url && isAsciiOrigin(own.url)) {
-                    "Invalid own relay origin: ${own.url}"
+                if (RelayGroup.OFFICIAL in groups) flags = flags or V5_FLAG_OFFICIAL
+                if (RelayGroup.COMMUNITY in groups) flags = flags or V5_FLAG_COMMUNITY
+                out.write(flags)
+                out.write(keptUrls.size)
+                for (url in keptUrls) {
+                    require(Relay.origin(url) == url && isAsciiOrigin(url)) { "Invalid relay origin: $url" }
+                    val urlBytes = url.toByteArray(Charsets.ISO_8859_1)
+                    require(urlBytes.size in 1..MAX_RELAY_ORIGIN_BYTES) { "Relay origin length out of range" }
+                    out.write(urlBytes.size)
+                    out.write(urlBytes)
                 }
-                val ownUrlBytes = own.url.toByteArray(Charsets.ISO_8859_1)
-                require(ownUrlBytes.size in 1..MAX_RELAY_ORIGIN_BYTES) { "Own relay origin length out of range" }
-                out.write(ownUrlBytes.size)
-                out.write(ownUrlBytes)
-                val ownPin = own.pin
-                if (ownPin != null) {
-                    require(own.url.startsWith("https:")) { "Own relay pin is only valid for https origins" }
-                    val ownPinBytes = requireNotNull(Base64Url.decode(ownPin)?.takeIf { it.size == PIN_BYTES }) {
-                        "Own relay pin must be 32 bytes"
+                out.write(owns.size)
+                for (own in owns) {
+                    require(Relay.origin(own.url) == own.url && isAsciiOrigin(own.url)) {
+                        "Invalid own relay origin: ${own.url}"
                     }
-                    out.write(1)
-                    out.write(ownPinBytes)
-                } else {
-                    out.write(0)
+                    val ownUrlBytes = own.url.toByteArray(Charsets.ISO_8859_1)
+                    require(ownUrlBytes.size in 1..MAX_RELAY_ORIGIN_BYTES) { "Own relay origin length out of range" }
+                    out.write(ownUrlBytes.size)
+                    out.write(ownUrlBytes)
+                    val ownPin = own.pin
+                    if (ownPin != null) {
+                        require(own.url.startsWith("https:")) { "Own relay pin is only valid for https origins" }
+                        val ownPinBytes = requireNotNull(Base64Url.decode(ownPin)?.takeIf { it.size == PIN_BYTES }) {
+                            "Own relay pin must be 32 bytes"
+                        }
+                        out.write(1)
+                        out.write(ownPinBytes)
+                    } else {
+                        out.write(0)
+                    }
+                }
+                val orderTokens = ArrayList<Int>(MAX_ORDER_SLOTS)
+                for (slot in relay.policy?.order.orEmpty()) {
+                    if (orderTokens.size >= MAX_ORDER_SLOTS) break
+                    val token: Int? = when {
+                        slot == "official" -> V5_SLOT_OFFICIAL
+                        slot == "community" -> V5_SLOT_COMMUNITY
+                        slot.startsWith("own:") -> {
+                            val origin = slot.removePrefix("own:")
+                            val idx = owns.indexOfFirst { it.url == origin }
+                            if (idx >= 0) V5_SLOT_OWN_BASE + idx else null
+                        }
+                        else -> null
+                    }
+                    if (token != null && token !in orderTokens) {
+                        orderTokens.add(token)
+                    }
+                }
+                out.write(orderTokens.size)
+                for (token in orderTokens) {
+                    out.write(token and 0xff)
+                }
+            } else {
+                out.write(keptUrls.size)
+                for (url in keptUrls) {
+                    require(Relay.origin(url) == url && isAsciiOrigin(url)) { "Invalid relay origin: $url" }
+                    val urlBytes = url.toByteArray(Charsets.ISO_8859_1)
+                    require(urlBytes.size in 1..MAX_RELAY_ORIGIN_BYTES) { "Relay origin length out of range" }
+                    out.write(urlBytes.size)
+                    out.write(urlBytes)
+                }
+                if (version == PINNED_VERSION) {
+                    require(keptUrls.firstOrNull()?.startsWith("https:") == true) { "Only an https relay can be pinned" }
+                    val effectivePin = relay.pin ?: relay.own?.pin ?: relay.owns?.firstOrNull()?.pin
+                    val pinBytes = requireNotNull(effectivePin?.let { Base64Url.decode(it) }?.takeIf { it.size == PIN_BYTES }) {
+                        "v3 pairing code requires a 32-byte SPKI pin"
+                    }
+                    out.write(pinBytes)
+                } else if (version == DUAL_RELAY_PAIRING_VERSION) {
+                    val own = requireNotNull(relay.own ?: relay.owns?.firstOrNull()) {
+                        "v4 pairing code requires an own relay endpoint"
+                    }
+                    require(Relay.origin(own.url) == own.url && isAsciiOrigin(own.url)) {
+                        "Invalid own relay origin: ${own.url}"
+                    }
+                    val ownUrlBytes = own.url.toByteArray(Charsets.ISO_8859_1)
+                    require(ownUrlBytes.size in 1..MAX_RELAY_ORIGIN_BYTES) { "Own relay origin length out of range" }
+                    out.write(ownUrlBytes.size)
+                    out.write(ownUrlBytes)
+                    val ownPin = own.pin
+                    if (ownPin != null) {
+                        require(own.url.startsWith("https:")) { "Own relay pin is only valid for https origins" }
+                        val ownPinBytes = requireNotNull(Base64Url.decode(ownPin)?.takeIf { it.size == PIN_BYTES }) {
+                            "Own relay pin must be 32 bytes"
+                        }
+                        out.write(1)
+                        out.write(ownPinBytes)
+                    } else {
+                        out.write(0)
+                    }
                 }
             }
         }
@@ -140,8 +213,19 @@ data class PairingCode(
         const val RELAY_VERSION: Int = 2
         const val PINNED_VERSION: Int = 3
         const val DUAL_RELAY_PAIRING_VERSION: Int = 4
+        const val MULTI_RELAY_PAIRING_VERSION: Int = 5
         const val MAX_ADDRESSES: Int = 16
         const val MAX_RELAYS: Int = 4
+        const val MAX_OWN_RELAYS: Int = 4
+        const val MAX_ORDER_SLOTS: Int = 8
+
+        private const val V5_FLAG_PRIORITY = 0x01
+        private const val V5_FLAG_OFFICIAL = 0x02
+        private const val V5_FLAG_COMMUNITY = 0x04
+        private const val V5_VALID_FLAGS_MASK = V5_FLAG_PRIORITY or V5_FLAG_OFFICIAL or V5_FLAG_COMMUNITY
+        private const val V5_SLOT_OFFICIAL = 0x00
+        private const val V5_SLOT_COMMUNITY = 0x01
+        private const val V5_SLOT_OWN_BASE = 0x10
 
         private const val KEY_BYTES = 32
         private const val SECRET_BYTES = 32
@@ -176,7 +260,7 @@ data class PairingCode(
         fun formatVerificationCode(code: String): String =
             if (code.length == 6 && code.all(Char::isDigit)) "${code.substring(0, 3)} ${code.substring(3)}" else code
 
-        /** Factory that selects pairing code version v1-v4 from the provided relay payload. */
+        /** Factory that selects pairing code version v1-v5 from the provided relay payload. */
         fun create(
             hostKey: ByteArray,
             secret: ByteArray,
@@ -185,8 +269,9 @@ data class PairingCode(
         ): PairingCode {
             val version = when {
                 relay == null -> DIRECT_VERSION
-                relay.own != null -> DUAL_RELAY_PAIRING_VERSION
-                relay.pin != null -> PINNED_VERSION
+                needsMultiRelayVersion(relay) -> MULTI_RELAY_PAIRING_VERSION
+                isDualRelayPayload(relay) -> DUAL_RELAY_PAIRING_VERSION
+                (relay.pin ?: relay.own?.pin ?: relay.owns?.firstOrNull()?.pin) != null -> PINNED_VERSION
                 else -> RELAY_VERSION
             }
             return PairingCode(
@@ -196,6 +281,26 @@ data class PairingCode(
                 addresses = addresses,
                 relay = relay,
             )
+        }
+
+        private fun pairingOwnsOf(relay: HostRelay): List<OwnRelayEndpoint> {
+            val out = ArrayList<OwnRelayEndpoint>(MAX_OWN_RELAYS)
+            fun add(ep: OwnRelayEndpoint?) {
+                if (ep == null || out.size >= MAX_OWN_RELAYS) return
+                if (out.none { it.url == ep.url }) out.add(ep)
+            }
+            relay.owns?.forEach(::add)
+            add(relay.own)
+            return out
+        }
+
+        private fun needsMultiRelayVersion(relay: HostRelay): Boolean =
+            pairingOwnsOf(relay).size >= 2 || relay.policy != null || relay.groups != null
+
+        private fun isDualRelayPayload(relay: HostRelay): Boolean {
+            val own = relay.own ?: relay.owns?.firstOrNull() ?: return false
+            val urls = relay.urls.take(MAX_RELAYS)
+            return urls.isEmpty() || urls.size > 1 || urls.firstOrNull() != own.url
         }
 
         /** Parses a full pairing link or bare base64url fragment, returning null when invalid. */
@@ -209,19 +314,96 @@ data class PairingCode(
         }
 
         /**
-         * Strictly decodes a v1-v4 pairing code fragment, rejecting unknown versions, truncated
-         * headers/fields, invalid relay origins, non-https pins, invalid v4 hasOwnPin flags,
-         * invalid host bytes, port 0, or more than 16 direct addresses.
+         * Strictly decodes a v1-v5 pairing code fragment, rejecting unknown versions, truncated
+         * headers/fields, invalid relay origins, non-https pins, invalid v4/v5 pin flags,
+         * unknown v5 flags, duplicate or out-of-range v5 order slots, invalid host bytes,
+         * port 0, or more than 16 direct addresses.
          */
         fun parseFragment(fragment: String): PairingCode? {
             val bytes = Base64Url.decode(fragment) ?: return null
             if (bytes.size < HEADER_BYTES) return null
             val version = bytes[0].toInt() and 0xff
-            if (version !in DIRECT_VERSION..DUAL_RELAY_PAIRING_VERSION) return null
+            if (version !in DIRECT_VERSION..MULTI_RELAY_PAIRING_VERSION) return null
 
             var offset = HEADER_BYTES
             var relay: HostRelay? = null
-            if (version != DIRECT_VERSION) {
+            if (version == MULTI_RELAY_PAIRING_VERSION) {
+                if (offset + RELAY_ID_BYTES + 2 > bytes.size) return null
+                val id = Relay.base32(bytes.copyOfRange(offset, offset + RELAY_ID_BYTES))
+                offset += RELAY_ID_BYTES
+                val flags = bytes[offset++].toInt() and 0xff
+                if ((flags and V5_VALID_FLAGS_MASK.inv()) != 0) return null
+                val officialCount = bytes[offset++].toInt() and 0xff
+                if (officialCount > MAX_RELAYS) return null
+                val urls = ArrayList<String>(officialCount)
+                repeat(officialCount) {
+                    if (offset >= bytes.size) return null
+                    val length = bytes[offset].toInt() and 0xff
+                    if (length == 0 || offset + 1 + length > bytes.size) return null
+                    val url = String(bytes, offset + 1, length, Charsets.ISO_8859_1)
+                    offset += 1 + length
+                    if (Relay.origin(url) != url || !isAsciiOrigin(url)) return null
+                    urls.add(url)
+                }
+                if (offset >= bytes.size) return null
+                val ownCount = bytes[offset++].toInt() and 0xff
+                if (ownCount > MAX_OWN_RELAYS) return null
+                val owns = ArrayList<OwnRelayEndpoint>(ownCount)
+                repeat(ownCount) {
+                    if (offset >= bytes.size) return null
+                    val ownLen = bytes[offset].toInt() and 0xff
+                    if (ownLen == 0 || offset + 1 + ownLen + 1 > bytes.size) return null
+                    val ownUrl = String(bytes, offset + 1, ownLen, Charsets.ISO_8859_1)
+                    offset += 1 + ownLen
+                    if (Relay.origin(ownUrl) != ownUrl || !isAsciiOrigin(ownUrl)) return null
+                    val hasPin = bytes[offset++].toInt() and 0xff
+                    if (hasPin != 0 && hasPin != 1) return null
+                    val ownPin = if (hasPin == 1) {
+                        if (offset + PIN_BYTES > bytes.size || !ownUrl.startsWith("https:")) return null
+                        val encoded = Base64Url.encode(bytes.copyOfRange(offset, offset + PIN_BYTES))
+                        offset += PIN_BYTES
+                        encoded
+                    } else {
+                        null
+                    }
+                    owns.add(OwnRelayEndpoint(url = ownUrl, pin = ownPin))
+                }
+                if (offset >= bytes.size) return null
+                val orderCount = bytes[offset++].toInt() and 0xff
+                if (orderCount > MAX_ORDER_SLOTS || offset + orderCount > bytes.size) return null
+                val order = ArrayList<String>(orderCount)
+                repeat(orderCount) {
+                    val token = bytes[offset++].toInt() and 0xff
+                    val slot = when {
+                        token == V5_SLOT_OFFICIAL -> "official"
+                        token == V5_SLOT_COMMUNITY -> "community"
+                        token >= V5_SLOT_OWN_BASE -> {
+                            val idx = token - V5_SLOT_OWN_BASE
+                            if (idx >= owns.size) return null
+                            "own:${owns[idx].url}"
+                        }
+                        else -> return null
+                    }
+                    if (slot in order) return null
+                    order.add(slot)
+                }
+                val groups = ArrayList<RelayGroup>(2)
+                if ((flags and V5_FLAG_OFFICIAL) != 0) groups.add(RelayGroup.OFFICIAL)
+                if ((flags and V5_FLAG_COMMUNITY) != 0) groups.add(RelayGroup.COMMUNITY)
+                val mode = if ((flags and V5_FLAG_PRIORITY) != 0) {
+                    RelayRoutingMode.PRIORITY
+                } else {
+                    RelayRoutingMode.AUTO
+                }
+                relay = HostRelay(
+                    id = id,
+                    urls = urls,
+                    own = owns.firstOrNull(),
+                    owns = owns.takeIf { it.isNotEmpty() },
+                    groups = groups,
+                    policy = RelayPolicy(mode = mode, order = order),
+                )
+            } else if (version != DIRECT_VERSION) {
                 if (offset + RELAY_ID_BYTES + 1 > bytes.size) return null
                 val id = Relay.base32(bytes.copyOfRange(offset, offset + RELAY_ID_BYTES))
                 offset += RELAY_ID_BYTES
@@ -353,6 +535,9 @@ object Discovery {
 
     /** 单次查询最多接受的主机条目数。 */
     const val MAX_LISTED: Int = 64
+
+    /** Overall timeout cap (ms) for fan-out `GET /v1/hosts` queries so one black-holed node never stalls discovery. */
+    const val ACCOUNT_HOSTS_TIMEOUT_MS: Long = 5_000L
 
     /** Maximum length of a relay-verified account client id (`token_family.id`). */
     private const val MAX_CLIENT_ID: Int = 64
@@ -513,20 +698,27 @@ object Discovery {
      * Queries `GET /v1/hosts` across all available relays concurrently (honoring per-endpoint SPKI
      * certificate pins for bare-IP official regions), filters out paired hosts, and merges relay
      * origins, verified pins, and optional relay-verified client ids per host id.
+     * Enforces an overall [timeoutMs] deadline so a single slow or black-holed node cannot stall
+     * the batch once faster relays have replied.
      */
     @JvmName("accountHostsEndpoints")
     suspend fun accountHosts(
         endpoints: List<RelayEndpoint>,
         token: String?,
         pairedPublicKeys: Set<String>,
+        timeoutMs: Long = ACCOUNT_HOSTS_TIMEOUT_MS,
         fetch: suspend (endpoint: RelayEndpoint, url: String, token: String) -> Pair<Int, ByteArray> = ::defaultPinnedFetch,
     ): AccountHosts {
         if (token == null) return AccountHosts.SignedOut
+        if (endpoints.isEmpty()) return AccountHosts.Unavailable
         data class Answer(val index: Int, val list: List<ListedHost>?, val unauthorized: Boolean)
-        val answers = coroutineScope {
-            endpoints.mapIndexed { index, endpoint ->
-                async {
-                    try {
+        val completed = ConcurrentHashMap<Int, Answer>()
+        val batchJob = SupervisorJob(coroutineContext[Job])
+        val batchScope = CoroutineScope(coroutineContext + batchJob)
+        try {
+            val jobs = endpoints.mapIndexed { index, endpoint ->
+                batchScope.launch {
+                    val answer = try {
                         val (status, body) = fetch(endpoint, endpoint.origin + Relay.route(endpoint.origin, HOSTS_PATH), token)
                         Answer(index, if (status == 200) listed(body) else null, status == 401)
                     } catch (e: CancellationException) {
@@ -534,9 +726,20 @@ object Discovery {
                     } catch (_: Throwable) {
                         Answer(index, null, false)
                     }
+                    completed[index] = answer
                 }
-            }.awaitAll().sortedBy { it.index }
+            }
+            if (timeoutMs > 0L) {
+                withTimeoutOrNull(timeoutMs) {
+                    jobs.joinAll()
+                }
+            } else {
+                jobs.joinAll()
+            }
+        } finally {
+            batchJob.cancel()
         }
+        val answers = completed.values.sortedBy { it.index }
         if (answers.none { it.list != null }) {
             return if (answers.any { it.unauthorized }) AccountHosts.SignedOut else AccountHosts.Unavailable
         }
@@ -666,6 +869,57 @@ object Discovery {
             404, 501 -> OwnRelayHosts.Unsupported
             else -> OwnRelayHosts.Unreachable
         }
+    }
+
+    /**
+     * Queries `GET /v1/hosts` across 0..N independent self-hosted relays concurrently using each
+     * relay's own isolated access key and optional SPKI pin (never cross-sending keys across relays),
+     * deduplicates discovered computers by `relayId`, and merges relay origins & pins safely.
+     */
+    suspend fun ownRelayHostsMany(
+        links: List<OwnRelay.Link>,
+        pairedPublicKeys: Set<String> = emptySet(),
+        fetch: suspend (endpoint: RelayEndpoint, url: String, accessKey: String) -> Pair<Int, ByteArray> = ::defaultPinnedFetch,
+    ): OwnRelayHosts {
+        if (links.isEmpty()) return OwnRelayHosts.Listed(emptyList())
+        val results = coroutineScope {
+            links.mapIndexed { index, link ->
+                async {
+                    index to ownRelayHosts(link = link, pairedPublicKeys = pairedPublicKeys, fetch = fetch)
+                }
+            }.awaitAll().sortedBy { it.first }.map { it.second }
+        }
+        val listedLists = results.filterIsInstance<OwnRelayHosts.Listed>()
+        if (listedLists.isEmpty()) {
+            return when {
+                results.any { it is OwnRelayHosts.KeyRefused } -> OwnRelayHosts.KeyRefused
+                results.any { it is OwnRelayHosts.Unsupported } -> OwnRelayHosts.Unsupported
+                else -> OwnRelayHosts.Unreachable
+            }
+        }
+        val byId = LinkedHashMap<String, AccountHost>()
+        for (listed in listedLists) {
+            for (host in listed.hosts) {
+                val existing = byId[host.relayId]
+                if (existing == null) {
+                    byId[host.relayId] = host
+                } else {
+                    val mergedRelays = (existing.relays + host.relays).distinct()
+                    val mergedPins = LinkedHashMap<String, String>(existing.relayPins).apply {
+                        for ((k, v) in host.relayPins) {
+                            putIfAbsent(k, v)
+                        }
+                    }
+                    byId[host.relayId] = existing.copy(
+                        relays = mergedRelays,
+                        relayPins = mergedPins,
+                        clientId = existing.clientId ?: host.clientId,
+                        ownRelay = existing.ownRelay ?: host.ownRelay,
+                    )
+                }
+            }
+        }
+        return OwnRelayHosts.Listed(byId.values.toList())
     }
 
     private fun isProfileName(name: String): Boolean {

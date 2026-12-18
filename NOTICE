@@ -11,3 +11,7 @@ Includes updates through https://github.com/KettuAI/android/commit/086a917878ef2
 
 Tiered relay dialing adapted from Kettu for Android v0.0.36 by Amigoer and contributors on 2026-12-18.
 https://github.com/KettuAI/android/blob/v0.0.36/kettu-kit/src/main/kotlin/sh/kettu/kit/remote/RelayDial.kt
+
+Transport, reconnect recovery and route handling adapted for Tutti from
+Kettu Android v0.0.36 by Amigoer and contributors on 2026-12-18.
+https://github.com/KettuAI/android/tree/v0.0.36/kettu-kit/src/main/kotlin/sh/kettu/kit/remote

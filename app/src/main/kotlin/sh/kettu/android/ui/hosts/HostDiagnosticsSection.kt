@@ -814,7 +814,7 @@ private fun buildConnectionDiagnosticsSummary(
         appendLine("Tutti Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         appendLine("hostPlatform=${hostUi.platform ?: "unknown"} hostVersion=${hostUi.effectiveVersion ?: "unknown"}")
         appendLine("state=${visual.name} route=$routeLabel hasStandby=${host.remote?.hasStandby == true}")
-        appendLine("relayPref=${hostUi.relayRoutePreference.name} officialActive=${hostUi.officialRelayActive} ownRelay=${hostUi.ownRelay != null}")
+        appendLine("relayPref=${hostUi.relayRoutePreference.rawValue.substringBefore(":")} officialActive=${hostUi.officialRelayActive} ownRelay=${hostUi.ownRelay != null}")
         appendLine("retryAttempt=${hostUi.retryAttempt} failure=${hostUi.failureReason?.rawValue ?: "none"} closing=${hostUi.closingReason?.rawValue ?: "none"}")
         append("lastLiveSyncAgeSec=${syncAgeSec?.toString() ?: "none"}")
     }

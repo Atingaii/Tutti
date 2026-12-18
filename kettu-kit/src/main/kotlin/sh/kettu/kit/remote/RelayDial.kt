@@ -1,6 +1,5 @@
+// Adapted from https://github.com/KettuAI/android/tree/v0.0.36
 package sh.kettu.kit.remote
-
-// Tier scheduling adapted from https://github.com/KettuAI/android/tree/v0.0.36
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -96,15 +95,15 @@ object RelayDial {
         token: String?,
         timeoutMs: Long,
         staggerMs: Long = Relay.STAGGER_MS,
-        priorityMode: Boolean = false,
-        tierStaggerMs: Long = 1_800L,
+        mode: RelayRoutingMode = RelayRoutingMode.AUTO,
+        tierStaggerMs: Long = Relay.PRIORITY_TIER_STAGGER_MS,
         isCoolingDown: (origin: String) -> Boolean = { false },
         open: (url: String, pin: String?) -> RelaySocket = { url, pin -> OkHttpRelaySocket(url, pin) },
         attempted: (origin: String, attempt: RelayAttempt) -> Unit = { _, _ -> },
     ): RelayDialResult {
         if (relays.isEmpty()) return RelayDialResult.Unreachable
 
-        val priorityTiers: List<List<RelayEndpoint>>? = if (priorityMode) {
+        val priorityTiers: List<List<RelayEndpoint>>? = if (mode == RelayRoutingMode.PRIORITY) {
             buildPriorityTiers(relays, isCoolingDown)
         } else {
             null
@@ -355,7 +354,7 @@ object RelayDial {
     }
 
     /**
-     * Groups endpoints into priority tiers for priority routing:
+     * Groups endpoints into priority tiers for [RelayRoutingMode.PRIORITY]:
      * healthy endpoints grouped by ascending `tier` first, followed by cooling-down/drained
      * endpoints grouped by ascending `tier`, so unhealthy higher tiers never delay healthy failover.
      */
@@ -367,7 +366,7 @@ object RelayDial {
         val deferred = LinkedHashMap<Int, MutableList<RelayEndpoint>>()
         relays.forEachIndexed { idx, ep ->
             val tierKey = ep.tier ?: idx
-            val cooling = isCoolingDown(ep.origin)
+            val cooling = ep.coolingDown || isCoolingDown(ep.origin)
             val target = if (cooling) deferred else healthy
             target.getOrPut(tierKey) { ArrayList() }.add(ep)
         }

@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/android/tree/v0.0.36
 package sh.kettu.kit.remote
 
 import kotlinx.serialization.Serializable
@@ -10,6 +11,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import sh.kettu.kit.core.arr
+import sh.kettu.kit.core.bool
 import sh.kettu.kit.core.int
 import sh.kettu.kit.core.jsonObj
 import sh.kettu.kit.core.long
@@ -66,6 +68,10 @@ data class ListedRegion(
     val state: State = State.ACTIVE,
     /** Optional server-reported load penalty in milliseconds (`0..60_000`, default `0`). */
     val penaltyMs: Int = 0,
+    /** Optional relay tier group (`official` or `community`); omitted defaults to `community` on non-main regions. */
+    val group: RelayGroup? = null,
+    /** Optional bulk transfer capability flag for high-throughput Data Lane routing. */
+    val bulk: Boolean = false,
 ) {
     enum class State(val rawValue: String) {
         /** Active and eligible for routing and connections. */
@@ -80,31 +86,46 @@ data class ListedRegion(
         }
     }
 
+    /**
+     * Effective cloud relay tier classification:
+     * - `"main"` returns null (primary fallback control relay);
+     * - non-main regions default to [RelayGroup.COMMUNITY] when `group` is omitted.
+     */
+    val effectiveGroup: RelayGroup?
+        get() = if (id == "main") null else (group ?: RelayGroup.COMMUNITY)
+
     /** Resolves the best localized display name for [languageTag], falling back to [name]. */
     fun localizedName(languageTag: String): String =
         RelayRegions.localizedName(fallback = name, names = names, languageTag = languageTag)
 
     val endpoint: RelayEndpoint
-        get() = RelayEndpoint(origin = origin, pin = pin, penaltyMs = penaltyMs)
+        get() = RelayEndpoint(origin = origin, pin = pin, penaltyMs = penaltyMs, group = effectiveGroup)
 }
 
 /** A verified region list (`serial` increases monotonically to prevent replay). */
 data class RegionList(
     val serial: Int,
     val regions: List<ListedRegion>,
+    /** Optional signed STUN server `host:port` / `[ipv6]:port` endpoints for WebRTC P2P ICE (zero TURN). */
+    val stun: List<String> = emptyList(),
 ) {
     fun regionById(id: String): ListedRegion? = regions.firstOrNull { it.id == id }
     fun regionByOrigin(origin: String): ListedRegion? = regions.firstOrNull { it.origin == origin }
 }
 
-/** Relay endpoint to dial or ping, with optional SPKI pin, token policy, and load penalty. */
+/** Relay endpoint to dial or ping, with optional SPKI pin, token policy, load penalty, and priority tier metadata. */
 data class RelayEndpoint(
     val origin: String,
     val pin: String? = null,
     val sendsToken: Boolean = true,
     val penaltyMs: Int = 0,
-    val workspaceGrant: sh.kettu.kit.account.WorkspaceGrant? = null,
+    /** Optional 0-based priority tier index assigned under priority routing mode. */
     val tier: Int? = null,
+    /** True when this endpoint is currently in failure cooldown or draining. */
+    val coolingDown: Boolean = false,
+    /** Optional cloud relay group (`official` or `community`), null for main or self-hosted relays. */
+    val group: RelayGroup? = null,
+    val workspaceGrant: sh.kettu.kit.account.WorkspaceGrant? = null,
 ) {
     internal fun credential(primary: String?): String? = when {
         !sendsToken -> null
@@ -113,24 +134,49 @@ data class RelayEndpoint(
     }
 }
 
-/** Host push notifying clients of its enabled own relay endpoint and host-side leg RTT. */
+/** Single self-hosted relay entry inside a multi-relay `relay.own` host push. */
+data class RelayOwnEntry(
+    val url: String,
+    val pin: String? = null,
+    val rtt: Int? = null,
+    val id: String? = null,
+    val name: String? = null,
+    val connected: Boolean? = null,
+) {
+    fun toEndpoint(): OwnRelayEndpoint = OwnRelayEndpoint(url = url, pin = pin, id = id, name = name)
+}
+
+/** Host push notifying clients of its enabled own relay endpoint(s), cloud groups, and routing policy. */
 data class RelayOwnMessage(
     val own: OwnRelayEndpoint?,
     val hostRtt: Int?,
+    val owns: List<RelayOwnEntry>? = null,
+    val groups: List<RelayGroup>? = null,
+    val policy: RelayPolicy? = null,
 ) {
+    /** Normalized ordered list of self-hosted relay entries from [owns] or legacy single [own]. */
+    fun resolvedEntries(): List<RelayOwnEntry> {
+        if (!owns.isNullOrEmpty()) return owns
+        val single = own ?: return emptyList()
+        return listOf(
+            RelayOwnEntry(
+                url = single.url,
+                pin = single.pin,
+                rtt = hostRtt,
+                id = single.id,
+                name = single.name,
+            ),
+        )
+    }
+
     companion object {
-        fun fromJson(json: JsonElement?, main: String = Relay.MAIN): RelayOwnMessage? {
-            if (json.str("type") != "relay.own") return null
-            val obj = json as? JsonObject ?: return null
-            val entry = obj["own"] ?: return null
-            if (entry is JsonNull) {
-                return RelayOwnMessage(own = null, hostRtt = null)
-            }
-            val rawUrl = entry.str("url") ?: return null
+        private fun parseEntry(elem: JsonElement?, main: String): RelayOwnEntry? {
+            val obj = elem as? JsonObject ?: return null
+            val rawUrl = obj.str("url") ?: return null
             val origin = Relay.origin(rawUrl)?.takeIf { it == rawUrl } ?: return null
             if (!Relay.isOwn(origin, main)) return null
-            val pin = entry.str("pin")?.takeIf { origin.startsWith("https:") && HostRelay.isPin(it) }
-            val legElem = (entry as? JsonObject)?.get("rtt")
+            val pin = obj.str("pin")?.takeIf { origin.startsWith("https:") && HostRelay.isPin(it) }
+            val legElem = obj["rtt"]
             val leg: Int? = if (legElem == null || legElem is JsonNull) {
                 null
             } else {
@@ -140,7 +186,75 @@ data class RelayOwnMessage(
                 if (value !in 0..RelayRegions.MAX_RTT) return null
                 value
             }
-            return RelayOwnMessage(own = OwnRelayEndpoint(url = origin, pin = pin), hostRtt = leg)
+            val id = obj.str("id")?.takeIf { Relay.isOwnRelayId(it) }
+            val name = obj.str("name")?.trim()?.takeIf { Relay.isOwnRelayName(it) }
+            val connected = obj.bool("connected")
+            return RelayOwnEntry(
+                url = origin,
+                pin = pin,
+                rtt = leg,
+                id = id,
+                name = name,
+                connected = connected,
+            )
+        }
+
+        fun fromJson(json: JsonElement?, main: String = Relay.MAIN): RelayOwnMessage? {
+            if (json.str("type") != "relay.own") return null
+            val obj = json as? JsonObject ?: return null
+            val hasOwnField = "own" in obj
+            val hasMultiFields = "owns" in obj || "groups" in obj || "policy" in obj
+            if (!hasOwnField && !hasMultiFields) return null
+
+            val singleEntry: RelayOwnEntry? = if (hasOwnField) {
+                val entry = obj["own"]
+                if (entry == null || entry is JsonNull) {
+                    null
+                } else {
+                    parseEntry(entry, main) ?: return null
+                }
+            } else {
+                null
+            }
+
+            val parsedOwns: List<RelayOwnEntry>? = if ("owns" in obj) {
+                val rawOwns = obj["owns"]
+                if (rawOwns is JsonNull) {
+                    emptyList()
+                } else {
+                    val arr = rawOwns as? JsonArray ?: return null
+                    val out = ArrayList<RelayOwnEntry>(minOf(arr.size, Relay.MAX_ENABLED_OWN_RELAYS))
+                    for (item in arr) {
+                        if (out.size >= Relay.MAX_ENABLED_OWN_RELAYS) break
+                        val parsed = parseEntry(item, main) ?: continue
+                        if (out.none { it.url == parsed.url }) out.add(parsed)
+                    }
+                    out
+                }
+            } else {
+                null
+            }
+
+            val parsedGroups: List<RelayGroup>? = if ("groups" in obj && obj["groups"] !is JsonNull) {
+                Relay.parseRelayGroups(obj["groups"])
+            } else {
+                null
+            }
+
+            val parsedPolicy: RelayPolicy? = if ("policy" in obj && obj["policy"] !is JsonNull) {
+                RelayPolicy.fromJson(obj["policy"])
+            } else {
+                null
+            }
+
+            val primary = singleEntry ?: parsedOwns?.firstOrNull()
+            return RelayOwnMessage(
+                own = primary?.toEndpoint(),
+                hostRtt = primary?.rtt,
+                owns = parsedOwns,
+                groups = parsedGroups,
+                policy = parsedPolicy,
+            )
         }
     }
 }
@@ -254,8 +368,8 @@ object RelayRegions {
     /** 加密通道内协商 `relay.regions` / `relay.prefer` 的特性标识。 */
     const val CHANNEL_FEATURE: String = "relay-regions"
 
-    /** 单份列表最多接收的区域数量。 */
-    const val MAX_LISTED: Int = 16
+    /** Maximum regions accepted from a single signed region list. */
+    const val MAX_LISTED: Int = 48
 
     /** 客户端向主机汇报的最快区域偏好上限。 */
     const val PREFERRED: Int = 2
@@ -264,6 +378,8 @@ object RelayRegions {
     const val MAX_PAYLOAD: Int = 16 * 1024
     const val MAX_NAME: Int = 64
     const val MAX_LOCALIZED_NAMES: Int = 16
+    /** Maximum signed STUN endpoints retained from a region list. */
+    const val MAX_STUN: Int = 8
 
     private val keyIdRegex = Regex("^[a-z0-9][a-z0-9-]{0,15}$")
     private val regionIdRegex = Regex("^[a-z0-9][a-z0-9-]{0,31}$")
@@ -374,7 +490,21 @@ object RelayRegions {
             if (kept.any { it.id == region.id || it.origin == region.origin }) continue
             kept.add(region)
         }
-        return RegionList(serial = serialLong.toInt(), regions = kept)
+        val stunServers = ArrayList<String>()
+        val seenStun = HashSet<String>()
+        val rawStun = json.arr("stun")
+        if (rawStun != null) {
+            for (item in rawStun) {
+                if (stunServers.size >= MAX_STUN) break
+                val value = item.primOrNull()?.takeIf { it.isString }?.content?.trim() ?: continue
+                if (!P2PValidation.isBareStunHostPort(value)) continue
+                val key = value.lowercase(Locale.US)
+                if (seenStun.add(key)) {
+                    stunServers.add(value)
+                }
+            }
+        }
+        return RegionList(serial = serialLong.toInt(), regions = kept, stun = stunServers)
     }
 
     private fun parseRegion(json: JsonElement, main: String): ListedRegion? {
@@ -420,6 +550,15 @@ object RelayRegions {
             penaltyMs = parseRttInt(obj["penaltyMs"]) ?: return null
         }
 
+        val groupElem = obj["group"]
+        val group: RelayGroup? = if (groupElem == null || groupElem is JsonNull) {
+            null
+        } else {
+            val rawGroup = groupElem.primOrNull()?.takeIf { it.isString }?.content ?: return null
+            RelayGroup.fromRawValue(rawGroup) ?: return null
+        }
+        val bulk = obj.bool("bulk") == true
+
         val origin = validateOrigin(url, pin, main) ?: return null
         return ListedRegion(
             id = id,
@@ -429,6 +568,8 @@ object RelayRegions {
             pin = pin,
             state = state,
             penaltyMs = penaltyMs,
+            group = group,
+            bulk = bulk,
         )
     }
 

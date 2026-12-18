@@ -550,7 +550,7 @@ fun HostDashboardScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         val helperText = when (hostUi.relayRoutePreference) {
-                            HostRelayPreference.AUTO -> KettuStrings.t(
+                            HostRelayPreference.FOLLOW, HostRelayPreference.PREFER_OFFICIAL, HostRelayPreference.PREFER_COMMUNITY, is HostRelayPreference.PreferOwn, HostRelayPreference.AUTO -> KettuStrings.t(
                                 "Automatically picks the fastest path between your own relay and the official Tutti relay. Direct LAN always takes priority.",
                             )
                             HostRelayPreference.OWN -> KettuStrings.t(

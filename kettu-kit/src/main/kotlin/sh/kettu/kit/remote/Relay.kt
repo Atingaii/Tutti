@@ -1,5 +1,7 @@
+// Adapted from https://github.com/KettuAI/android/tree/v0.0.36
 package sh.kettu.kit.remote
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -10,6 +12,9 @@ import sh.kettu.kit.core.arr
 import sh.kettu.kit.core.str
 import sh.kettu.kit.core.strVal
 import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 
 /**
  * Kettu 中继协议工具集（对照 iOS `Remote/Relay.swift` 与主机端 `relay.ts`）。
@@ -28,6 +33,25 @@ object Relay {
 
     /** 单次列表最多保留的中继数。 */
     const val MAX_REGIONS: Int = 8
+
+    /** Maximum saved self-hosted relays on a host (at most [MAX_ENABLED_OWN_RELAYS] enabled simultaneously). */
+    const val MAX_SAVED_OWN_RELAYS: Int = 8
+
+    /** Maximum simultaneously enabled self-hosted relays per host. */
+    const val MAX_ENABLED_OWN_RELAYS: Int = 5
+
+    /** Maximum routing order slots carried in a [RelayPolicy]. */
+    const val MAX_POLICY_ORDER: Int = 16
+
+    /** Stagger delay before spilling into the next priority tier on silent/blackholed endpoints (1.8 s). */
+    const val PRIORITY_TIER_STAGGER_MS: Long = 1_800L
+
+    /** Minimum dwell time before priority-mode auto-failback promotes to a higher-priority tier (60 s). */
+    const val FAILBACK_COOLDOWN_MS: Long = 60_000L
+
+    private const val RELAY_TOKEN_PREFIX: String = "kr1."
+    private const val MAX_RELAY_TOKEN_PAYLOAD: Int = 1024
+    private val ownRelayIdRegex = Regex("^[a-z0-9][a-z0-9_-]{0,31}$")
 
     /** 扩展特性：主中继提供 `GET /v1/regions` 签名区域列表。 */
     const val REGIONS_FEATURE: String = "regions"
@@ -202,6 +226,74 @@ object Relay {
         return isOwn(origin, main)
     }
 
+    /** Validates a host-assigned self-hosted relay identifier (`^[a-z0-9][a-z0-9_-]{0,31}$`). */
+    fun isOwnRelayId(text: String): Boolean = ownRelayIdRegex.matches(text)
+
+    /** Validates a human-readable self-hosted relay display name (1..64 non-control chars). */
+    fun isOwnRelayName(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed.length > 64) return false
+        var i = 0
+        while (i < trimmed.length) {
+            val cp = trimmed.codePointAt(i)
+            i += Character.charCount(cp)
+            if (cp < 0x20 || cp in 0x7f..0x9f) return false
+        }
+        return true
+    }
+
+    /** Validates a [RelayPolicy] slot token (`"official"`, `"community"`, or `"own:<canonicalOrigin>"`). */
+    fun isPolicySlot(slot: String): Boolean {
+        if (slot == "official" || slot == "community") return true
+        if (!slot.startsWith("own:")) return false
+        val raw = slot.removePrefix("own:")
+        return raw.isNotEmpty() && origin(raw) == raw
+    }
+
+    /** Parses a JSON array of [RelayGroup] tokens, deduplicating while preserving order. */
+    fun parseRelayGroups(json: JsonElement?): List<RelayGroup>? {
+        val arr = json as? JsonArray ?: return null
+        val out = ArrayList<RelayGroup>(arr.size)
+        for (item in arr) {
+            val group = RelayGroup.fromRawValue(item.strVal()) ?: continue
+            if (group !in out) out.add(group)
+        }
+        return out
+    }
+
+    /**
+     * Extracts the optional `g` relay-group scope list from a `kr1.<payload>.<sig>` relay token.
+     * Returns null when the token is not a valid `kr1.` token or omits `g` (in which case callers
+     * treat the token as entitled to `[RelayGroup.COMMUNITY]` only).
+     */
+    fun relayTokenGroups(token: String?): List<RelayGroup>? {
+        if (token.isNullOrEmpty() || !token.startsWith(RELAY_TOKEN_PREFIX)) return null
+        val rest = token.removePrefix(RELAY_TOKEN_PREFIX)
+        val dot = rest.indexOf('.')
+        if (dot <= 0 || dot >= rest.length - 1 || rest.indexOf('.', dot + 1) >= 0) return null
+        val payload = rest.substring(0, dot)
+        if (payload.length > MAX_RELAY_TOKEN_PAYLOAD) return null
+        val decoded = Base64Url.decode(payload) ?: return null
+        val text = try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(decoded))
+                .toString()
+        } catch (_: CharacterCodingException) {
+            return null
+        }
+        val obj = try {
+            jsonParser.parseToJsonElement(text) as? JsonObject
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val gField = obj["g"]
+        if (gField == null) return listOf(RelayGroup.COMMUNITY)
+        val groups = parseRelayGroups(gField)
+        return groups?.takeIf { it.isNotEmpty() } ?: listOf(RelayGroup.COMMUNITY)
+    }
+
     /**
      * 构造设备在中继 WebSocket 上发送的首条 `connect` 控制消息。
      * 自建中继传 `token = null`，绝不发送账号令牌。
@@ -321,12 +413,79 @@ data class RelayInfo(
     }
 }
 
-/** Owner-hosted relay endpoint advertised alongside or instead of official Kettu relays. */
+/** Cloud relay node group classifying paid Official relays vs free Community Sponsored Pool nodes. */
+@Serializable
+enum class RelayGroup(val rawValue: String) {
+    @SerialName("official")
+    OFFICIAL("official"),
+
+    @SerialName("community")
+    COMMUNITY("community");
+
+    companion object {
+        fun fromRawValue(value: String?): RelayGroup? =
+            entries.firstOrNull { it.rawValue == value }
+    }
+}
+
+/** Host relay routing policy mode: ordered priority failover or automatic RTT/stability selection. */
+@Serializable
+enum class RelayRoutingMode(val rawValue: String) {
+    @SerialName("priority")
+    PRIORITY("priority"),
+
+    @SerialName("auto")
+    AUTO("auto");
+
+    companion object {
+        fun fromRawValue(value: String?): RelayRoutingMode? =
+            entries.firstOrNull { it.rawValue == value }
+    }
+}
+
+/** Host-advertised relay routing policy combining mode and ordered slot tokens. */
+@Serializable
+data class RelayPolicy(
+    val mode: RelayRoutingMode,
+    val order: List<String> = emptyList(),
+) {
+    companion object {
+        fun fromJson(json: JsonElement?): RelayPolicy? {
+            val obj = json as? JsonObject ?: return null
+            val mode = RelayRoutingMode.fromRawValue(obj.str("mode")) ?: return null
+            val rawOrder = obj["order"] as? JsonArray ?: return null
+            val normalized = ArrayList<String>(minOf(rawOrder.size, Relay.MAX_POLICY_ORDER))
+            for (slotElem in rawOrder.take(Relay.MAX_POLICY_ORDER)) {
+                val slot = slotElem.strVal() ?: continue
+                if (Relay.isPolicySlot(slot) && slot !in normalized) {
+                    normalized.add(slot)
+                }
+            }
+            return RelayPolicy(mode = mode, order = normalized)
+        }
+    }
+}
+
+/** Owner-hosted relay endpoint advertised alongside or instead of cloud Kettu relays. */
 @Serializable
 data class OwnRelayEndpoint(
     val url: String,
     val pin: String? = null,
-)
+    val id: String? = null,
+    val name: String? = null,
+) {
+    companion object {
+        fun fromJson(json: JsonElement?): OwnRelayEndpoint? {
+            val obj = json as? JsonObject ?: return null
+            val rawUrl = obj.str("url") ?: return null
+            val origin = Relay.origin(rawUrl)?.takeIf { it == rawUrl } ?: return null
+            val pin = obj.str("pin")?.takeIf { origin.startsWith("https:") && HostRelay.isPin(it) }
+            val id = obj.str("id")?.takeIf { Relay.isOwnRelayId(it) }
+            val name = obj.str("name")?.trim()?.takeIf { Relay.isOwnRelayName(it) }
+            return OwnRelayEndpoint(url = origin, pin = pin, id = id, name = name)
+        }
+    }
+}
 
 /** Relay routing information advertised by a host in pairing codes or welcomes. */
 @Serializable
@@ -335,25 +494,66 @@ data class HostRelay(
     val urls: List<String>,
     val pin: String? = null,
     val own: OwnRelayEndpoint? = null,
+    val owns: List<OwnRelayEndpoint>? = null,
+    val groups: List<RelayGroup>? = null,
+    val policy: RelayPolicy? = null,
 ) {
-    /** Whether this host exclusively uses an owner-run relay (no official Kettu relay URL). */
+    /** Whether this host exclusively uses self-hosted relays (no cloud Kettu relay URLs or groups). */
     fun isOwn(
         main: String,
         isOfficial: (String) -> Boolean = { Relay.isTrusted(it, main) },
-    ): Boolean =
-        if (urls.isEmpty()) own != null else urls.none { isOfficial(it) }
+    ): Boolean {
+        val g = groups
+        if (g != null && g.isNotEmpty()) return false
+        if (urls.isEmpty()) return own != null || !owns.isNullOrEmpty()
+        return urls.none { isOfficial(it) }
+    }
 
-    /** Returns the configured owner-hosted relay endpoint from `own` or legacy own-only `urls`. */
+    /** Whether this host has any cloud relay tier enabled (official or community). */
+    fun hasCloudRelays(
+        main: String,
+        isOfficial: (String) -> Boolean = { Relay.isTrusted(it, main) },
+    ): Boolean {
+        val g = groups
+        if (g != null) return g.isNotEmpty()
+        return urls.any { isOfficial(it) }
+    }
+
+    /**
+     * Returns all distinct owner-hosted relay endpoints declared by this host (up to
+     * [Relay.MAX_ENABLED_OWN_RELAYS]), preserving host order and excluding official origins.
+     */
+    fun ownEndpoints(
+        main: String,
+        isOfficial: (String) -> Boolean = { Relay.isTrusted(it, main) },
+    ): List<OwnRelayEndpoint> {
+        val out = ArrayList<OwnRelayEndpoint>()
+        fun add(ep: OwnRelayEndpoint?) {
+            if (ep == null || out.size >= Relay.MAX_ENABLED_OWN_RELAYS) return
+            val origin = Relay.origin(ep.url) ?: return
+            if (isOfficial(origin)) return
+            if (out.any { (Relay.origin(it.url) ?: it.url) == origin }) return
+            val validPin = ep.pin?.takeIf { origin.startsWith("https:") && isPin(it) }
+            out.add(ep.copy(url = origin, pin = validPin))
+        }
+        owns?.forEach(::add)
+        add(own)
+        if (out.isEmpty() && isOwn(main, isOfficial)) {
+            val first = urls.firstOrNull()
+            if (first != null) {
+                add(OwnRelayEndpoint(url = first, pin = pin))
+            }
+        }
+        return out
+    }
+
+    /** Returns the primary owner-hosted relay endpoint from `owns`, `own`, or legacy own-only `urls`. */
     fun ownEndpoint(
         main: String,
         isOfficial: (String) -> Boolean = { Relay.isTrusted(it, main) },
-    ): OwnRelayEndpoint? {
-        if (own != null) return own
-        val first = urls.firstOrNull() ?: return null
-        return if (isOwn(main, isOfficial)) OwnRelayEndpoint(url = first, pin = pin) else null
-    }
+    ): OwnRelayEndpoint? = ownEndpoints(main, isOfficial).firstOrNull()
 
-    /** Official Kettu relay origins advertised by this host. */
+    /** Official/cloud Kettu relay origins advertised by this host. */
     fun officialUrls(
         main: String,
         isOfficial: (String) -> Boolean = { Relay.isTrusted(it, main) },
@@ -361,28 +561,43 @@ data class HostRelay(
         urls.filter { isOfficial(it) }
 
     companion object {
-        /** Parses a `relay` object from welcome/pairing payloads, including dual-relay `own`. */
+        /** Parses a `relay` object from welcome/pairing payloads, including multi-relay fields. */
         fun fromJson(json: JsonElement?): HostRelay? {
-            val id = json.str("id") ?: return null
+            val obj = json as? JsonObject ?: return null
+            val id = obj.str("id") ?: return null
             if (!Relay.isHostId(id)) return null
-            val rawUrls = (json as? JsonObject)?.get("urls") as? JsonArray ?: return null
+            val rawUrls = obj["urls"] as? JsonArray ?: return null
             val urls = rawUrls.take(Relay.MAX_REGIONS)
                 .mapNotNull { it.strVal() }
                 .filter { Relay.origin(it) == it }
-            val rawPin = json.str("pin")
+            val rawPin = obj.str("pin")
             val validPin = if (rawPin != null && isPin(rawPin) && urls.firstOrNull()?.startsWith("https:") == true) {
                 rawPin
             } else {
                 null
             }
-            val ownObj = (json as? JsonObject)?.get("own") as? JsonObject
-            val ownEndpoint = ownObj?.let { entry ->
-                val rawUrl = entry.str("url") ?: return@let null
-                val origin = Relay.origin(rawUrl)?.takeIf { it == rawUrl } ?: return@let null
-                val ownPin = entry.str("pin")?.takeIf { origin.startsWith("https:") && isPin(it) }
-                OwnRelayEndpoint(url = origin, pin = ownPin)
+            val parsedOwn = OwnRelayEndpoint.fromJson(obj["own"])
+            val parsedOwns = (obj["owns"] as? JsonArray)?.let { arr ->
+                val list = ArrayList<OwnRelayEndpoint>(minOf(arr.size, Relay.MAX_ENABLED_OWN_RELAYS))
+                for (item in arr) {
+                    if (list.size >= Relay.MAX_ENABLED_OWN_RELAYS) break
+                    val ep = OwnRelayEndpoint.fromJson(item) ?: continue
+                    if (list.none { it.url == ep.url }) list.add(ep)
+                }
+                list.takeIf { it.isNotEmpty() }
             }
-            return HostRelay(id = id, urls = urls, pin = validPin, own = ownEndpoint)
+            val effectiveOwn = parsedOwn ?: parsedOwns?.firstOrNull()
+            val parsedGroups = Relay.parseRelayGroups(obj["groups"])
+            val parsedPolicy = RelayPolicy.fromJson(obj["policy"])
+            return HostRelay(
+                id = id,
+                urls = urls,
+                pin = validPin,
+                own = effectiveOwn,
+                owns = parsedOwns,
+                groups = parsedGroups,
+                policy = parsedPolicy,
+            )
         }
 
         /** Validates whether `text` is a 32-byte unpadded base64url SPKI fingerprint. */

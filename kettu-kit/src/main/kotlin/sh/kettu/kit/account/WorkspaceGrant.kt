@@ -13,6 +13,9 @@ class WorkspaceGrant private constructor(
     val priority: Int,
     val name: String,
     val hosts: Map<String, Int>,
+    val online: Boolean,
+    val bulk: Boolean,
+    val penalty: Int,
 ) {
     companion object {
         private val allowed = Regex("""https://[a-z0-9](?:[a-z0-9-]{0,45}[a-z0-9])?\.relay\.sparkon\.cn""")
@@ -58,7 +61,8 @@ class WorkspaceGrant private constructor(
                 }
                 val hosts = legs(node["hosts"])
                 val name = (node["name"] as? JsonPrimitive)?.content?.take(48)?.takeIf { it.isNotBlank() } ?: url
-                WorkspaceGrant(url, token, priority, name, hosts)
+                WorkspaceGrant(url, token, priority, name, hosts, node["online"]?.toString() != "false",
+                    node["bulk"]?.toString() == "true", (node["penaltyMs"] as? JsonPrimitive)?.intOrNull?.coerceIn(0,500) ?: 0)
             }.distinctBy { it.url }
         }
     }

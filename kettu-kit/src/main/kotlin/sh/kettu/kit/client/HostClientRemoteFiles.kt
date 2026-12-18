@@ -1,6 +1,14 @@
 package sh.kettu.kit.client
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
+import sh.kettu.kit.remote.ClientDataLane
+import sh.kettu.kit.remote.CoreLaneService
+import sh.kettu.kit.remote.LaneTarget
+import sh.kettu.kit.remote.RemoteChannel
+import sh.kettu.kit.remote.MuxStreamEvent
+import sh.kettu.kit.remote.DATA_LANE_FEATURE
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -73,32 +81,80 @@ suspend fun HostClient.downloadFileToDir(
     onProgress: ((received: Long, total: Long) -> Unit)? = null,
 ): Triple<File, String, String> {
     val first = readRawFile(path = path, projectPath = projectPath, offset = 0L, length = chunkSize)
-    val safeName = first.name.replace('/', '_').replace('\\', '_').ifBlank { "file" }
+    val safeName = first.name.replace('/', '_').replace('\\', '_').takeUnless { it.isBlank() || it=="." || it==".." } ?: "file"
     val outFile = withContext(Dispatchers.IO) {
         val dir = File(cacheRoot, "kettu-dl-${UUID.randomUUID()}").apply { mkdirs() }
         File(dir, safeName)
     }
-    var received = first.bytes.size.toLong()
-    withContext(Dispatchers.IO) {
-        FileOutputStream(outFile).use { fos ->
-            if (first.bytes.isNotEmpty()) fos.write(first.bytes)
-            onProgress?.invoke(received, first.size)
-            while (received < first.size) {
-                coroutineContext.ensureActive()
-                val next = readRawFile(
-                    path = path,
-                    projectPath = projectPath,
-                    offset = received,
-                    length = chunkSize,
-                )
-                if (next.bytes.isEmpty()) break
-                fos.write(next.bytes)
-                received += next.bytes.size.toLong()
-                onProgress?.invoke(received, first.size)
+    try {
+        withContext(Dispatchers.IO) {
+            FileOutputStream(outFile).use { fos ->
+                fos.write(first.bytes)
+                var received = first.bytes.size.toLong()
+                onProgress?.invoke(received,first.size)
+                val remote=channel as? RemoteChannel
+                if(received<first.size && remote?.hasFeature(DATA_LANE_FEATURE)==true){
+                    val start=received
+                    try {
+                        val lane=ClientDataLane.workspaceFile(remote)
+                        if(lane!=null)try {
+                            val stream=lane.openStream(LaneTarget.Core(CoreLaneService.FILE_TRANSFER),meta=buildJsonObject{
+                                put("op","pull-file")
+                                put("path",path)
+                                if(projectPath!=null)put("projectPath",projectPath)
+                                put("offset",start)
+                                put("length",first.size-start)
+                            })
+                            val header=java.io.ByteArrayOutputStream()
+                            var acknowledged=false
+                            while(received<first.size){
+                                val event=withTimeoutOrNull(30000L){stream.events.receive()}?:break
+                                if(event !is MuxStreamEvent.Data)break
+                                val chunk=event.data
+                                var pos=0
+                                if(!acknowledged){
+                                    while(pos<chunk.size && chunk[pos]!=10.toByte()){
+                                        require(header.size()<4096)
+                                        header.write(chunk[pos++].toInt())
+                                    }
+                                    if(pos<chunk.size){
+                                        pos++
+                                        val ack=kotlinx.serialization.json.Json.parseToJsonElement(header.toString("UTF-8")) as JsonObject
+                                        require(ack["ok"]==JsonPrimitive(true) && ack.long("sizeBytes")==first.size &&
+                                            ack.long("offset")==start && ack.long("length")==first.size-start)
+                                        acknowledged=true
+                                    }
+                                }
+                                val n=chunk.size-pos
+                                require(n<=first.size-received)
+                                if(n>0){
+                                    fos.write(chunk,pos,n)
+                                    received+=n
+                                    onProgress?.invoke(received,first.size)
+                                }
+                                stream.consume(chunk.size)
+                            }
+                        } finally {lane.close()}
+                    } catch(e:CancellationException){throw e}
+                    catch(_:Exception){coroutineContext.ensureActive()}
+                }
+                while(received<first.size){
+                    coroutineContext.ensureActive()
+                    val next=readRawFile(path,projectPath,received,chunkSize)
+                    check(next.offset==received && next.size==first.size && next.bytes.isNotEmpty() && next.bytes.size<=first.size-received)
+                    fos.write(next.bytes)
+                    received+=next.bytes.size
+                    onProgress?.invoke(received,first.size)
+                }
+                check(received==first.size)
             }
         }
+        return Triple(outFile,safeName,first.mimeType)
+    } catch(error:Throwable){
+        outFile.delete()
+        outFile.parentFile?.delete()
+        throw error
     }
-    return Triple(outFile, safeName, first.mimeType)
 }
 
 /** Packages remote paths into a streamed ZIP archive (`file.archive`). */

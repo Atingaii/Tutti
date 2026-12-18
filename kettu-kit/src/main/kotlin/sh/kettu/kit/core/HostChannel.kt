@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import sh.kettu.kit.remote.P2pFailureReason
 
 /** Internal placeholder key marking a binary upload slot inside RPC params. */
 const val BINARY_UPLOAD_REF_KEY: String = "\$kettu_upload_ref"
@@ -29,13 +30,63 @@ data class HostEvent(
     val payload: JsonElement?,
 )
 
-/** 主机 RPC 调用返回的协议级错误。 */
+/** Protocol-level error returned by a host RPC or Data Lane stream. */
 class HostRpcException(
     val code: String,
     override val message: String,
-    /** 主机错误对象中 `data.reason` 提供的细分原因码。 */
+    /** Fine-grained reason code carried in `error.data.reason`, if present. */
     val reason: String? = null,
-) : Exception(message)
+    /** Optional localization/error key (`remoteDesktop.officialRelayRestricted`, `remoteDesktop.mainRelayRestricted`). */
+    val key: String? = null,
+    /** True when the operation was blocked by the official relay restriction policy. */
+    officialRelayRestricted: Boolean = false,
+    /** Structured NAT failure reason when an automatic P2P punch failed. */
+    val p2pReason: P2pFailureReason? = null,
+    /** Optional cooldown wait in milliseconds before the next automatic P2P attempt. */
+    val retryAfterMs: Int? = null,
+) : Exception(message) {
+    val officialRelayRestricted: Boolean =
+        officialRelayRestricted ||
+            key == OFFICIAL_RELAY_RESTRICTED_KEY ||
+            key == LEGACY_MAIN_RELAY_RESTRICTED_KEY
+
+    /** True when Remote Desktop was blocked over an official relay (primary or regional) or P2P failed closed. */
+    val isOfficialRelayRestricted: Boolean
+        get() = officialRelayRestricted ||
+            code == "restricted" ||
+            key == OFFICIAL_RELAY_RESTRICTED_KEY ||
+            key == LEGACY_MAIN_RELAY_RESTRICTED_KEY
+
+    companion object {
+        const val OFFICIAL_RELAY_RESTRICTED_KEY: String = "remoteDesktop.officialRelayRestricted"
+        const val LEGACY_MAIN_RELAY_RESTRICTED_KEY: String = "remoteDesktop.mainRelayRestricted"
+
+        /** Parses a host JSON error payload (`{ code, message, key?, data? }`) into [HostRpcException]. */
+        fun fromHostError(error: JsonElement?, fallbackMessage: String): HostRpcException {
+            val code = error.str("code")
+            val message = error.str("message")
+            if (code == null || message == null) {
+                return HostRpcException("internal", fallbackMessage)
+            }
+            val data = error.obj("data")
+            val key = error.str("key") ?: data.str("key")
+            val officialFlag = data.bool("officialRelayRestricted")
+                ?: data.bool("mainRelayRestricted")
+                ?: false
+            val p2pReason = P2pFailureReason.fromRawValue(data.str("p2pReason"))
+            val retryAfterMs = data.int("retryAfterMs")
+            return HostRpcException(
+                code = code,
+                message = message,
+                reason = data.str("reason"),
+                key = key,
+                officialRelayRestricted = officialFlag,
+                p2pReason = p2pReason,
+                retryAfterMs = retryAfterMs,
+            )
+        }
+    }
+}
 
 /**
  * 客户端与 Kettu 主机之间的统一通道抽象。

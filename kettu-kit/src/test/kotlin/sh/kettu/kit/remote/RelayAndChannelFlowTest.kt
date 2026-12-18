@@ -457,7 +457,7 @@ class RelayAndChannelFlowTest {
         suspend fun tiered(mode: String, cooling: Boolean = false, delayMs: Long = 3000L): String {
             val route = RelayDial.dial(
                 relays = listOf(backup, first), id = hostId, token = "tok",
-                timeoutMs = 1000L, priorityMode = true, tierStaggerMs = delayMs,
+                timeoutMs = 1000L, mode = RelayRoutingMode.PRIORITY, tierStaggerMs = delayMs,
                 isCoolingDown = { it == first.origin && cooling },
                 open = { url, _ -> StubSocket(if ("a.relay" in url) mode else "joined") },
             )

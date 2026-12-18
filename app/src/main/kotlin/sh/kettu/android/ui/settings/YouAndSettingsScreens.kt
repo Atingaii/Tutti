@@ -5108,51 +5108,73 @@ private fun StorageSettingsSubScreen(
 @Composable
 private fun WorkspaceRouteSettings(app: AppModel) {
     val nodes by app.regions.workspaceNodes.collectAsState()
-    val current by app.regions.workspaceChoice.collectAsState()
-    if (nodes.isEmpty() && current.isEmpty()) return
+    val global by app.regions.workspaceChoice.collectAsState()
+    val overrides by app.regions.workspaceOverrides.collectAsState()
+    val samples by app.regions.workspaceLatencies.collectAsState()
+    val state by app.state.collectAsState()
+    val hosts=state.hosts.mapNotNull { h -> h.knownHost.relay?.id?.let { it to h } }
+    var selected by remember { mutableStateOf<String?>(null) }
+    val host=selected
+    val current=if(host==null)global else overrides[host].orEmpty()
+    if (nodes.isEmpty() && global.isEmpty() && overrides.isEmpty()) return
     var open by remember { mutableStateOf(false) }
     val zh = KettuStrings.isChinese()
     val title = if (zh) "连接线路" else "Connection route"
     val colors = Palette.colors
-    val choices = buildList {
-        add("" to if (zh) "自动择优" else "Automatic")
-        val routes = listOf(app.regions.main to if (zh) "主中继" else "Main relay") +
-            nodes.map { it.url to it.name }
-        routes.forEach { (url, name) -> add(url to if (zh) "优先 · $name" else "Prefer · $name") }
-        routes.forEach { (url, name) -> add("fixed:$url" to if (zh) "固定 · $name" else "Only · $name") }
+    val routes = listOf(app.regions.main to if (zh) "主中继" else "Main relay") +
+        nodes.map { it.url to it.name }
+    fun name(key:String)=routes.find{it.first==key}?.second ?: if(zh)"暂不可用" else "Unavailable"
+    fun label(value:String,local:Boolean):String=when {
+        value.isEmpty() && local -> if(zh)"跟随全局" else "Use default"
+        value.isEmpty() || value=="auto" -> if(zh)"自动择优" else "Automatic"
+        value.startsWith("order:")->value.removePrefix("order:").split(',').joinToString(" → "){name(it)}
+        value.startsWith("fixed:")->(if(zh)"固定 · " else "Only · ")+name(value.removePrefix("fixed:"))
+        else -> (if(zh)"优先 · " else "Prefer · ")+name(value)
     }
     SettingsGroupSection(header = KettuStrings.t("Connection")) {
-        SettingsItemRow(
-            title = title, icon = KettuIcon.Relay, showChevron = true,
-            value = choices.find { it.first == current }?.second ?: if (zh) "线路暂不可用" else "Unavailable",
-            onClick = { open = true },
-        )
+        SettingsItemRow(title = title, icon = KettuIcon.Relay, showChevron = true,
+            value = label(global,false),onClick = {selected=null;open=true})
+        for ((id,h) in hosts) {
+            val ui by h.state.collectAsState()
+            val active=(ui.reach as? sh.kettu.kit.remote.HostReach.Relay)?.origin
+            val rtt = h.remote?.routeRtt?.collectAsState()?.value
+            val policy=app.regions.workspaceSelection(id)
+            val first=policy.removePrefix("order:").substringBefore(',')
+            val backup=active!=null && first.isNotEmpty() && !first.startsWith("fixed:") && active!=first
+            SettingsItemRow(title=h.knownHost.name, icon=KettuIcon.Relay,showChevron=true,
+                value=if(active==null)label(overrides[id].orEmpty(),true) else name(active) + (rtt?.let { " · $it ms" } ?: "") + (if(backup) if(zh)" · 备用" else " · Backup" else ""),
+                onClick={selected=id;open=true})
+        }
     }
     if (open) {
-        AlertDialog(
-            onDismissRequest = { open = false },
-            containerColor = colors.card,
-            title = { Text(title, style = KettuType.navTitle, color = colors.ink) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        if (zh) "自动模式按优先级和连接质量选路。固定后，新连接不再尝试其他中继。" else
-                            "Automatic follows priority and connection quality. Fixed routes disable fallback on new connections.",
-                        style = KettuType.body, color = colors.ink2,
-                    )
-                    choices.forEach { (id, label) ->
-                        TextButton(onClick = {
-                            app.selectWorkspaceRoute(id)
-                            open = false
-                        }) {
-                            Text(if (current == id) "✓ $label" else label, color = if (current == id) colors.control else colors.ink)
-                        }
+        var order by remember(current,host,nodes) { mutableStateOf(
+            (if(current.startsWith("order:"))current.removePrefix("order:").split(',').filter { url -> routes.any {it.first==url} } else emptyList()) + routes.map{it.first}.filterNot {current.startsWith("order:") && it in current.removePrefix("order:").split(',')}
+        ) }
+        fun choose(value:String){ app.selectWorkspaceRoute(value,host);open=false }
+        AlertDialog(onDismissRequest={open=false},containerColor=colors.card,
+            title={Text(host?.let{ id->hosts.find{it.first==id}?.second?.knownHost?.name }?:title,style=KettuType.navTitle,color=colors.ink)},
+            text={ Column(Modifier.verticalScroll(rememberScrollState())){
+                Text(if(zh)"自动模式综合延迟、负载和稳定性。固定线路不可用时不会改走其他中继。" else "Automatic considers latency, load and stability. Only disables relay fallback.",style=KettuType.body,color=colors.ink2)
+                val modes=if(host==null)listOf("") else listOf("","auto")
+                for(key in modes) TextButton(onClick={choose(key)}){ Text((if(current==key)"✓ " else "")+label(key,host!=null)) }
+                for((index,url) in order.withIndex()){
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Text((index+1).toString()+" · "+name(url)+(samples[url]?.let{" · $it ms"}?:""),modifier=Modifier.weight(1f),color=colors.ink)
+                        TextButton(enabled=index>0,onClick={order=order.toMutableList().apply{add(index-1,removeAt(index))}}){Text("↑")}
+                        TextButton(onClick={choose("fixed:$url")}){Text((if(current=="fixed:$url")"✓ " else "")+if(zh)"固定" else "Only")}
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { open = false }) { Text(KettuStrings.t("Cancel"), color = colors.control) }
-            },
-        )
+                TextButton(onClick={choose("order:"+order.joinToString(","))}){ Text(if(zh)"按以上顺序连接" else "Use this priority order") }
+                Text(if(zh)"此处为手机到节点的延迟" else "Times shown are from this phone to each relay.",style=KettuType.body,color=colors.ink2)
+                val logs = hosts.find { it.first == host }?.second?.remote?.routeLog?.collectAsState()?.value.orEmpty()
+                if (logs.isNotEmpty()) {
+                    Text(if (zh) "最近连接" else "Recent connections", style = KettuType.body, color = colors.ink)
+                    for ((time, origin) in logs.take(4)) {
+                        val at = java.text.DateFormat.getTimeInstance().format(java.util.Date(time))
+                        Text("$at · " + name(origin), style = KettuType.body, color = colors.ink2)
+                    }
+                }
+            }},
+            confirmButton={TextButton(onClick={open=false}){Text(KettuStrings.t("Cancel"))}})
     }
 }

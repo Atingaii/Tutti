@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/android/tree/v0.0.36
 package sh.kettu.kit.remote
 
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,22 +30,87 @@ object Base64ByteArraySerializer : KSerializer<ByteArray> {
         Base64.getDecoder().decode(decoder.decodeString())
 }
 
-/** Per-host relay route preference controlling whether automatic, own, or official relays are used. */
-@Serializable
-enum class HostRelayPreference(val rawValue: String) {
-    @SerialName("auto")
-    AUTO("auto"),
+/**
+ * Per-host relay route override controlling how this device chooses among the host's relays:
+ * - [FOLLOW] (default): follow the host's advertised routing policy (or auto for legacy hosts);
+ * - [AUTO]: pick the best reachable relay automatically by RTT + stability score;
+ * - [PREFER_OFFICIAL]: prioritize paid Official Relay nodes (with failover to remaining tiers);
+ * - [PREFER_COMMUNITY]: prioritize Community Sponsored Pool nodes (with failover);
+ * - [PreferOwn]: prioritize a specific self-hosted relay origin (with failover);
+ * - [OWN] / [OFFICIAL]: legacy aliases preserved cleanly for backward compatibility.
+ */
+@Serializable(with = HostRelayPreferenceSerializer::class)
+sealed class HostRelayPreference {
+    abstract val rawValue: String
 
-    @SerialName("own")
-    OWN("own"),
+    data object FOLLOW : HostRelayPreference() {
+        override val rawValue: String = "follow"
+    }
 
-    @SerialName("official")
-    OFFICIAL("official");
+    data object AUTO : HostRelayPreference() {
+        override val rawValue: String = "auto"
+    }
+
+    data object PREFER_OFFICIAL : HostRelayPreference() {
+        override val rawValue: String = "prefer:official"
+    }
+
+    data object PREFER_COMMUNITY : HostRelayPreference() {
+        override val rawValue: String = "prefer:community"
+    }
+
+    data class PreferOwn(val origin: String) : HostRelayPreference() {
+        override val rawValue: String = "prefer:own:$origin"
+    }
+
+    /** Legacy preference preferring self-hosted relays over cloud relays. */
+    data object OWN : HostRelayPreference() {
+        override val rawValue: String = "own"
+    }
+
+    /** Legacy preference preferring cloud relays over self-hosted relays. */
+    data object OFFICIAL : HostRelayPreference() {
+        override val rawValue: String = "official"
+    }
+
+    /** True when this preference explicitly targets a preferred tier/origin rather than follow/auto. */
+    val isPreferOverride: Boolean
+        get() = this == PREFER_OFFICIAL ||
+            this == PREFER_COMMUNITY ||
+            this is PreferOwn ||
+            this == OWN ||
+            this == OFFICIAL
 
     companion object {
-        fun fromRawValue(value: String?): HostRelayPreference =
-            entries.firstOrNull { it.rawValue == value } ?: AUTO
+        fun fromRawValue(value: String?): HostRelayPreference {
+            val trimmed = value?.trim() ?: return FOLLOW
+            return when {
+                trimmed == "follow" -> FOLLOW
+                trimmed == "auto" -> AUTO
+                trimmed == "prefer:official" -> PREFER_OFFICIAL
+                trimmed == "prefer:community" -> PREFER_COMMUNITY
+                trimmed == "own" -> OWN
+                trimmed == "official" -> OFFICIAL
+                trimmed.startsWith("prefer:own:") -> {
+                    val origin = Relay.origin(trimmed.removePrefix("prefer:own:"))
+                    if (origin != null) PreferOwn(origin) else FOLLOW
+                }
+                else -> FOLLOW
+            }
+        }
     }
+}
+
+object HostRelayPreferenceSerializer : KSerializer<HostRelayPreference> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("HostRelayPreference", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: HostRelayPreference) {
+        encoder.encodeString(value.rawValue)
+    }
+
+    override fun deserialize(decoder: Decoder): HostRelayPreference =
+        HostRelayPreference.fromRawValue(decoder.decodeString())
 }
 
 /**
@@ -76,8 +142,8 @@ data class KnownHost(
     val signingKey: ByteArray? = null,
     /** Associated Kettu account ID; null for local/own-relay hosts not bound to an account. */
     val accountId: String? = null,
-    /** Per-host relay route preference (auto, own, or official); defaults to auto. */
-    val relayRoutePreference: HostRelayPreference = HostRelayPreference.AUTO,
+    /** Per-host relay route override (`follow`, `auto`, `prefer:*`, or legacy `own`/`official`); defaults to `follow`. */
+    val relayRoutePreference: HostRelayPreference = HostRelayPreference.FOLLOW,
 ) {
     /** 主机唯一标识：公钥 SHA-256 前 16 字节小写十六进制（与主机端设备 ID 算法一致）。 */
     val id: String

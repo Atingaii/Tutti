@@ -298,6 +298,7 @@ data class RelayToken(
     val expiresAtMs: Long,
     val routes: List<WorkspaceGrant> = emptyList(),
     val mainLegs: Map<String, Int> = emptyMap(),
+    val relayGroups: List<sh.kettu.kit.remote.RelayGroup>? = null,
 )
 
 /** OAuth 令牌交换/刷新返回的访问令牌与轮换刷新令牌。 */

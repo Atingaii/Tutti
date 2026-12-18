@@ -653,7 +653,6 @@ public final class ClientDataLane: Sendable {
     let hasOwnRelay = !safeOwns.isEmpty && hostRelayId != nil && relayOpen != nil
     let headStart: Duration = (directCount > 0 && hasOwnRelay) ? DataLaneConstants.directHeadStart : .zero
     let (directFailedStream, directFailedContinuation) = AsyncStream.makeStream(of: Void.self)
-    let remainingDirect = Mutex(directCount)
 
     return try await withThrowingTaskGroup(of: Event.self) { group in
       group.addTask {
@@ -668,14 +667,6 @@ public final class ClientDataLane: Sendable {
             let kind: DataLaneRouteKind = address.isPrivateLAN ? .lanDirect : .direct
             return .connected(DialOutcome(transport: transport, routeKind: kind))
           } catch {
-            let allFailed = remainingDirect.withLock { count -> Bool in
-              count -= 1
-              return count <= 0
-            }
-            if allFailed {
-              directFailedContinuation.yield(())
-              directFailedContinuation.finish()
-            }
             return .directFailed
           }
         }
@@ -706,6 +697,7 @@ public final class ClientDataLane: Sendable {
         group.cancelAll()
       }
 
+      var remainingDirect = directCount
       var pendingAttempts = directCount + (hasOwnRelay ? 1 : 0)
       while let event = try await group.next() {
         switch event {
@@ -716,6 +708,14 @@ public final class ClientDataLane: Sendable {
           }
           return (winner.transport, winner.routeKind)
         case .directFailed, .ownRelayFailed:
+          // Only the parent task counts failures, so no mutable capture crosses a task boundary.
+          if case .directFailed = event {
+            remainingDirect -= 1
+            if remainingDirect == 0 {
+              directFailedContinuation.yield(())
+              directFailedContinuation.finish()
+            }
+          }
           pendingAttempts -= 1
           if pendingAttempts <= 0 {
             throw TransportError.closed

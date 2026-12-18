@@ -1,0 +1,85 @@
+name: Tutti iOS launch check
+
+on:
+  workflow_dispatch:
+    inputs:
+      ios_commit:
+        description: Source commit on the ios branch
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  launch:
+    runs-on: macos-latest
+    timeout-minutes: 55
+    env:
+      REVISION: ${{ inputs.ios_commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ios_commit }}
+          persist-credentials: false
+      - name: Select Xcode and simulators
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          newest=$(ls -d /Applications/Xcode_[0-9]*.app | grep -viE 'beta|_RC' | sort -V | tail -1)
+          sudo -n xcode-select --switch "$newest/Contents/Developer"
+          xcodebuild -version
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json, os, re
+          with open(os.environ['RUNNER_TEMP']+'/devices.json') as f:
+              devices = json.load(f)['devices']
+          for runtime in sorted(devices, key=lambda r:list(map(int,re.findall(r'\d+',r))),reverse=True):
+              if '.iOS-' not in runtime:
+                  continue
+              phones = [d for d in devices[runtime] if d['name'].startswith('iPhone')]
+              tablets = [d for d in devices[runtime] if d['name'].startswith('iPad')]
+              if phones and tablets:
+                  print('PHONE='+min(phones,key=lambda d:('SE' not in d['name'],'Max' in d['name']))['udid'])
+                  print('TABLET='+min(tablets,key=lambda d:'13-inch' not in d['name'])['udid'])
+                  break
+          else:
+              raise RuntimeError('An iOS runtime with phone and tablet simulators is required')
+          PY
+      - name: Build the standalone app for Simulator
+        run: |
+          set -eo pipefail
+          xcodebuild -showComponent MetalToolchain | grep -q 'Status: installed' || xcodebuild -downloadComponent MetalToolchain
+          xcodebuild -project Kettu.xcodeproj -scheme Kettu -configuration Release \
+            -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$RUNNER_TEMP/ios" \
+            COMPILER_INDEX_STORE_ENABLE=NO SWIFT_COMPILATION_MODE=incremental SWIFT_OPTIMIZATION_LEVEL=-Onone \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES build -quiet
+          app="$RUNNER_TEMP/ios/Build/Products/Release-iphonesimulator/Kettu.app"
+          test -x "$app/Kettu"
+          rm -rf "$app/PlugIns"
+          codesign --force --deep --sign - "$app"
+      - name: Launch clean installations without signing in
+        run: |
+          set -euo pipefail
+          mkdir screenshots
+          for device in "$PHONE" "$TABLET"; do
+            xcrun simctl bootstatus "$device" -b
+            xcrun simctl install "$device" "$RUNNER_TEMP/ios/Build/Products/Release-iphonesimulator/Kettu.app"
+            if [[ "$device" = "$PHONE" ]]; then name=iphone; lang=zh-Hans; else name=ipad; lang=en; fi
+            pid=$(xcrun simctl launch "$device" cn.sparkon.tutti.ios -AppleLanguages "($lang)" | awk '/cn.sparkon.tutti.ios:/ {print $NF}')
+            [[ "$pid" =~ ^[0-9]+$ ]]
+            for style in light dark; do
+              xcrun simctl ui "$device" appearance "$style"
+              sleep 6
+              kill -0 "$pid"
+              xcrun simctl io "$device" screenshot "screenshots/$name-$style.png"
+            done
+            xcrun simctl shutdown "$device"
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Tutti-simulators
+          path: screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 3

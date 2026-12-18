@@ -391,31 +391,38 @@ class ClientDataLane(
             }
         }
 
-        /**
-         * Dials an independent `role: "data"` lane to the host of [via], strictly enforcing [policy].
-         *
-         * For Remote Desktop policies ([DataLaneRelayPolicy.NO_COMMUNITY] / [DataLaneRelayPolicy.NO_OFFICIAL]),
-         * enforces strict staged order:
-         * 1. Direct LAN/VPN addresses
-         * 2. WebRTC P2P NAT Traversal (`kettu-data`)
-         * 3. Permitted relays in effective chain order (`own-relay` & paid `official-relay` ONLY under
-         *    `NO_COMMUNITY`; `own-relay` ONLY under `NO_OFFICIAL`; strictly excluding `community-relay`
-         *    and `main-relay`, and never sending Kettu tokens to self-hosted relays).
-         */
-        suspend fun workspaceFile(via:RemoteChannel):ClientDataLane? {
-            val ctx=via.dataLaneContext()
-            val access=ctx.relay?:return null
-            val host=ctx.host.relay?:return null
-            val regions=access.regions?.takeIf{it.workspace}?:return null
-            if(!ctx.isConnected || !access.allowed() || !access.isSignedIn() || access.main !in host.urls)return null
-            if(ctx.supportsP2p){
-                val peer=withTimeoutOrNull(2500L){
-                    try{via.openP2pDataTransport()}
-                    catch(e:CancellationException){throw e}
-                    catch(_:Exception){null}
-                }
-                if(peer!=null)return handshake(peer,ctx.host.publicKey,ctx.deviceKey(),ctx.client,DataLaneRouteKind.P2P)
+        // Include the encrypted welcome in the deadline. A connected ICE socket may still stall.
+        internal suspend fun <T : Any> tryWorkspacePeer(
+            timeoutMs: Long = 2500L,
+            onTimeout: () -> Unit = {},
+            open: suspend () -> T,
+        ): T? = try {
+            withTimeoutOrNull(timeoutMs) { open() } ?: run {
+                onTimeout()
+                null
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: LinkageError) {
+            null
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            null
+        }
+
+        suspend fun workspaceFile(via: RemoteChannel): ClientDataLane? {
+            val ctx = via.dataLaneContext()
+            val access = ctx.relay ?: return null
+            val host = ctx.host.relay ?: return null
+            val regions = access.regions?.takeIf { it.workspace } ?: return null
+            if (!ctx.isConnected || !access.allowed() || !access.isSignedIn() || access.main !in host.urls) return null
+            if (ctx.supportsP2p) {
+                val key = ctx.deviceKey()
+                tryWorkspacePeer(onTimeout = via::peerTimedOut) {
+                    handshake(via.openP2pDataTransport(), ctx.host.publicKey, key, ctx.client, DataLaneRouteKind.P2P)
+                }?.let { return it }
+            }
+            currentCoroutineContext().ensureActive()
             var token=access.token(null)?:return null
             for(attempt in 0..1){
                 val endpoints=regions.workspaceEndpoints(host.id,token,null,null,bulk=true)
@@ -433,6 +440,17 @@ class ClientDataLane(
             return null
         }
 
+        /**
+         * Dials an independent `role: "data"` lane to the host of [via], strictly enforcing [policy].
+         *
+         * For Remote Desktop policies ([DataLaneRelayPolicy.NO_COMMUNITY] / [DataLaneRelayPolicy.NO_OFFICIAL]),
+         * enforces strict staged order:
+         * 1. Direct LAN/VPN addresses
+         * 2. WebRTC P2P NAT Traversal (`kettu-data`)
+         * 3. Permitted relays in effective chain order (`own-relay` & paid `official-relay` ONLY under
+         *    `NO_COMMUNITY`; `own-relay` ONLY under `NO_OFFICIAL`; strictly excluding `community-relay`
+         *    and `main-relay`, and never sending Kettu tokens to self-hosted relays).
+         */
         suspend fun dial(
             via: RemoteChannel,
             policy: DataLaneRelayPolicy = DataLaneRelayPolicy.NO_COMMUNITY,

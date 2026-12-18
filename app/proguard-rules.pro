@@ -40,3 +40,7 @@
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
+
+# JNI resolves the native WebRTC callbacks by their original names.
+-keep class org.webrtc.** { *; }
+-dontwarn org.webrtc.**

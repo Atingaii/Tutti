@@ -15,3 +15,8 @@ https://github.com/KettuAI/android/blob/v0.0.36/kettu-kit/src/main/kotlin/sh/ket
 Transport, reconnect recovery and route handling adapted for Tutti from
 Kettu Android v0.0.36 by Amigoer and contributors on 2026-12-18.
 https://github.com/KettuAI/android/tree/v0.0.36/kettu-kit/src/main/kotlin/sh/kettu/kit/remote
+
+WebRTC peer backend adapted from Kettu for Android by Amigoer and contributors.
+https://github.com/KettuAI/android/blob/v0.0.36/app/src/main/kotlin/sh/kettu/android/system/WebRtcPeerSystem.kt
+Stream WebRTC Android 1.3.10 is distributed under Apache-2.0.
+https://github.com/GetStream/stream-webrtc-android

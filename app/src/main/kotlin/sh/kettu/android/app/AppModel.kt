@@ -50,6 +50,7 @@ import cn.sparkon.tutti.system.LiveUpdateMarkdown
 import cn.sparkon.tutti.system.LiveUpdateReducer
 import cn.sparkon.tutti.system.LiveUpdateState
 import cn.sparkon.tutti.system.LiveUpdatesController
+import cn.sparkon.tutti.system.WebRtcPeerSystem
 import cn.sparkon.tutti.system.NotificationActionReceiver
 import cn.sparkon.tutti.system.NotificationReplySupport
 import cn.sparkon.tutti.system.PendingWidgetApprovalCache
@@ -352,6 +353,10 @@ class AppModel(val context: Context) {
         initialPreference = RelayPreference.fromRawValue(prefs.getString("preferredRelay", null))
             .normalizeOfficialOnly(),
     )
+
+    private val peerSystem = WebRtcPeerSystem(context.applicationContext) {
+        listOf("stun:stun.cloudflare.com:3478")
+    }
 
     val clientInfo: ClientInfo
         get() = ClientInfo(
@@ -728,6 +733,7 @@ class AppModel(val context: Context) {
                     relay = buildRelayAccess(),
                     // Use elapsedRealtime() so Doze sleep counts toward host silence detection.
                     nowMonotonicMs = { SystemClock.elapsedRealtime() },
+                    peers = peerSystem,
                 ).apply {
                     setCellularOnly(lastCellularOnly)
                     start()
@@ -1973,6 +1979,7 @@ class AppModel(val context: Context) {
             store = knownHostStore,
             relay = buildRelayAccess(),
             nowMonotonicMs = { SystemClock.elapsedRealtime() },
+            peers = peerSystem,
         )
         // 先登记待接管通道，防止 ch.pair() 内部落盘后 hostsFlow 触发 rebuildVisibleHosts 创建第二条重复连接
         pendingAdoptedChannels[expectedHostId] = ch

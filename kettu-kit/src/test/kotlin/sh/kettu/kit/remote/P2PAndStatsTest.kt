@@ -28,6 +28,21 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 class P2PAndStatsTest {
+    @Test
+    fun `workspace peer failures and timeouts release the lane to the relay`() = runBlocking {
+        assertEquals("direct", ClientDataLane.tryWorkspacePeer { "direct" })
+        assertNull(ClientDataLane.tryWorkspacePeer<String> { throw UnsatisfiedLinkError("unsupported ABI") })
+        assertNull(ClientDataLane.tryWorkspacePeer<String> { throw IllegalStateException("no welcome") })
+        assertNull(ClientDataLane.tryWorkspacePeer(20L) { delay(250L); "late" })
+        assertThrows(java.util.concurrent.CancellationException::class.java) {
+            runBlocking {
+                ClientDataLane.tryWorkspacePeer<String> { throw java.util.concurrent.CancellationException() }
+            }
+        }
+        Unit
+    }
+
+
 
     // ==================== SDP, Candidate, STUN & NAT Diagnostics ====================
 

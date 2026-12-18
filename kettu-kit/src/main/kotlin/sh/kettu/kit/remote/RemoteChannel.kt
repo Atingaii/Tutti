@@ -4483,6 +4483,10 @@ class RemoteChannel private constructor(
         }
     }
 
+    internal fun peerTimedOut() {
+        p2pBackoff.recordFailure(P2pFailureReason.TIMEOUT)
+    }
+
     /** Closes any active or in-flight WebRTC P2P connections (e.g. on backgrounding or disconnect). */
     fun closeP2pConnections() {
         val toClose = synchronized(lock) { detachP2pConnectionsLocked() }

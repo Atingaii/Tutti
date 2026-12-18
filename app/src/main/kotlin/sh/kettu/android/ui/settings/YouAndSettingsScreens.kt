@@ -5158,10 +5158,21 @@ private fun WorkspaceRouteSettings(app: AppModel) {
                 val modes=if(host==null)listOf("") else listOf("","auto")
                 for(key in modes) TextButton(onClick={choose(key)}){ Text((if(current==key)"✓ " else "")+label(key,host!=null)) }
                 for((index,url) in order.withIndex()){
-                    Row(verticalAlignment=Alignment.CenterVertically){
-                        Text((index+1).toString()+" · "+name(url)+(samples[url]?.let{" · $it ms"}?:""),modifier=Modifier.weight(1f),color=colors.ink)
-                        TextButton(enabled=index>0,onClick={order=order.toMutableList().apply{add(index-1,removeAt(index))}}){Text("↑")}
-                        TextButton(onClick={choose("fixed:$url")}){Text((if(current=="fixed:$url")"✓ " else "")+if(zh)"固定" else "Only")}
+                    val offline = nodes.any { it.url == url && !it.online }
+                    val timing = samples[url]?.let { " · $it ms" }.orEmpty()
+                    val status = if (offline) (if (zh) " · 离线" else " · Offline") else timing
+                    Text("${index + 1} · " + name(url) + status, color = colors.ink)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            enabled = index > 0,
+                            onClick = { order = order.toMutableList().apply { add(index - 1, removeAt(index)) } },
+                        ) { Text(if (zh) "上移" else "Move up") }
+                        TextButton(onClick = { choose(url) }) {
+                            Text((if (current == url) "✓ " else "") + if (zh) "优先" else "Prefer")
+                        }
+                        TextButton(onClick = { choose("fixed:$url") }) {
+                            Text((if (current == "fixed:$url") "✓ " else "") + if (zh) "固定" else "Only")
+                        }
                     }
                 }
                 TextButton(onClick={choose("order:"+order.joinToString(","))}){ Text(if(zh)"按以上顺序连接" else "Use this priority order") }

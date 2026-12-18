@@ -259,7 +259,7 @@ data class HostUiState(
     /** Whether the official relay can currently be used for this host (host supports + account signed in + toggle on). */
     val officialRelayActive: Boolean = usesKettuRelay,
     /** Per-host relay route preference (auto, own, or official). */
-    val relayRoutePreference: HostRelayPreference = HostRelayPreference.AUTO,
+    val relayRoutePreference: HostRelayPreference = HostRelayPreference.FOLLOW,
     /** Direct LAN/VPN addresses last reported by this host. */
     val directAddresses: List<DirectAddress> = emptyList(),
     /** 最近一次连接失败或离线时的中继归因。 */

@@ -88,7 +88,7 @@ class ConnectionRelayP0AppTest {
             assertFalse(directModel.state.value.usesKettuRelay)
             assertFalse(directModel.state.value.officialRelayActive)
             assertNull(directModel.state.value.ownRelay)
-            assertEquals(HostRelayPreference.AUTO, directModel.state.value.relayRoutePreference)
+            assertEquals(HostRelayPreference.FOLLOW, directModel.state.value.relayRoutePreference)
         } finally {
             directModel.stop()
         }

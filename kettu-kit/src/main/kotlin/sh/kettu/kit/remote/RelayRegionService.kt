@@ -2852,7 +2852,9 @@ class RelayRegionService(
             val tier=workspaceTier(host,origin) + if(bulk && selected.isEmpty() && edge?.bulk!=true)10 else 0
             val load=edge?.penalty?:0
             val latency=workspaceLatencies.value[origin]
-            val score=if(latency!=null && rtt!=null) latency+rtt+load else 100000+(edge?.priority?:50)+load
+            val score = if (latency != null && rtt != null) {
+                PathTimes.effectiveRtt((latency + rtt).toDouble()).toInt() + load
+            } else 100000 + (edge?.priority ?: 50) + load
             candidates.add(RelayEndpoint(origin,workspaceGrant=edge,tier=tier,penaltyMs=load) to (score-if(origin==last) 4 else 0))
         }
         add(main,null,token.mainLegs[host])

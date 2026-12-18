@@ -32,7 +32,12 @@ import { isSwarmToolEntry } from '@renderer/features/swarm/swarm-model'
 import { toolMedia } from '../media/named'
 import { toolTime } from '../tool-times'
 import { toolLabel } from './helpers'
-import { entryPictures, type RowPicture } from './row-pictures'
+import {
+  detailMedia,
+  entryPictures,
+  isCompletedImageGenerationTool,
+  type RowPicture,
+} from './row-pictures'
 import { hasCommandContent } from './shell'
 
 export const KIND_GLYPH: Record<ToolKind, IconSvgElement> = {
@@ -122,6 +127,13 @@ const toolHasBodyCache = new WeakMap<ToolEntry, { projectPath: string; value: bo
 
 function computeToolHasBody(entry: ToolEntry, projectPath: string): boolean {
   if (hasToolDigest(entry)) return true
+  if (isCompletedImageGenerationTool(entry)) {
+    return (
+      !!entry.description ||
+      entry.content.some((item) => item.type !== 'ref' || item.ref.kind !== 'image') ||
+      detailMedia(entry, projectPath).length > 0
+    )
+  }
   const label = toolLabel(entry, projectPath)
   const command = label.kind === 'command' ? label.target : null
   if (command) {

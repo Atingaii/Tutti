@@ -16,10 +16,10 @@ import { Spinner } from '@renderer/components/ui/spinner'
 import { errorMessage } from '@renderer/lib/host'
 import { useFindRevealNonce } from '@renderer/stores/find'
 import { loadFullEntry } from '@renderer/stores/threads'
-import { toolMedia } from '../media/named'
 import { useEntry } from '../use-thread'
 import { toolLabel } from './helpers'
 import { fenceBody, numberedRead } from './read-code'
+import { detailMedia, isCompletedImageGenerationTool } from './row-pictures'
 import { extractCommandContent } from './shell'
 import { ShellBlock } from './shell-block'
 import { ThoughtSummaryView } from './thought-translation'
@@ -58,7 +58,7 @@ export const ToolBody = memo(function ToolBody({
     }
   }, [needsFull, sessionId, entryId, attempt])
   const activeError = loadError?.attempt === attempt ? loadError.message : null
-  const media = useMemo(() => (entry ? toolMedia(entry, projectPath) : []), [entry, projectPath])
+  const media = useMemo(() => (entry ? detailMedia(entry, projectPath) : []), [entry, projectPath])
   const prefs = useThreadExpandPrefs()
   const revealNonce = useFindRevealNonce(sessionId, entryId)
   const full = entry ? shouldAutoExpandFull(toolCallStatus(entry.status), prefs) : false
@@ -80,6 +80,7 @@ export const ToolBody = memo(function ToolBody({
       </div>
     )
   }
+  const generated = isCompletedImageGenerationTool(entry)
   const label = toolLabel(entry, projectPath, entry.status === 'completed')
   const command = label.kind === 'command' ? label.target : null
   // A command's output shows under it, in the same block, as a terminal prints it.
@@ -124,7 +125,13 @@ export const ToolBody = memo(function ToolBody({
           </ContextMenuContent>
         </ContextMenu>
       )}
+      {generated && entry.description && (
+        <div data-search-body="" className="text-xs break-words text-muted-foreground">
+          {entry.description}
+        </div>
+      )}
       {visibleContent.map(({ item: c, index }) => {
+        if (generated && c.type === 'ref' && c.ref.kind === 'image') return null
         const block = (shown: typeof c) => (
           <ContentBlock
             key={index}

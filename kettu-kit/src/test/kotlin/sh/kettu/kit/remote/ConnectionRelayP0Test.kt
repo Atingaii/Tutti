@@ -104,6 +104,38 @@ class ConnectionRelayP0Test {
     }
 
 
+    @Test
+    fun workspaceRoutingPrefersTheAdminTierAndPinsOnlyAuthorizedHosts() = runBlocking {
+        val host = "a".repeat(26)
+        val primary = sh.kettu.kit.account.TuttiWorkspace.ORIGIN
+        val edge = "https://east.relay.sparkon.cn"
+        val grants = sh.kettu.kit.account.WorkspaceGrant.parse(Json.parseToJsonElement(
+            """[{"url":"$edge","token":"kr1.A.B","priority":10,"hosts":{"$host":800}}]"""
+        ))
+        val service = RelayRegionService(
+            main = primary, accessToken = { null },
+            exchangeRelayToken = { RelayToken("main", Long.MAX_VALUE, grants) },
+        )
+        try {
+            service.setActive(true)
+            val token = service.token()!!
+            val initial = service.workspaceEndpoints(host, token, null, primary)
+            assertEquals(listOf(edge, primary), initial.map { it.origin })
+            assertEquals(listOf(10, 50), initial.map { it.tier })
+            service.setWorkspaceChoice(primary)
+            assertEquals(primary, service.workspaceEndpoints(host, token, null, null).first().origin)
+            service.setWorkspaceChoice("fixed:$edge")
+            assertEquals("kr1.A.B", service.workspaceEndpoints(host, token, null, null).single().credential(token))
+            assertTrue(service.workspaceEndpoints("b".repeat(26), token, null, null).isEmpty())
+            assertTrue(service.workspaceEndpoints(host, "old", null, null).isEmpty())
+            assertTrue(service.workspaceEndpoints(host, token, edge, null).isEmpty())
+            service.setActive(false)
+            assertTrue(service.workspaceNodes.value.isEmpty())
+        } finally {
+            service.close()
+        }
+    }
+
     private val testSeed = ByteArray(32) { (0x10 + it).toByte() }
     private val testPublicKey = CryptoPrimitives.ed25519PublicKey(testSeed)
     private val testKeys = mapOf("t1" to Base64Url.encode(testPublicKey))

@@ -452,6 +452,22 @@ class RelayAndChannelFlowTest {
         assertEquals("https://b.relay.kettu.sh", (result as RelayDialResult.Joined).relay)
 
         // 全部被拒绝且包含 4403 时返回 Forbidden
+        val first = RelayEndpoint("https://a.relay.kettu.sh", tier = 10)
+        val backup = RelayEndpoint("https://b.relay.kettu.sh", tier = 50)
+        suspend fun tiered(mode: String, cooling: Boolean = false, delayMs: Long = 3000L): String {
+            val route = RelayDial.dial(
+                relays = listOf(backup, first), id = hostId, token = "tok",
+                timeoutMs = 1000L, priorityMode = true, tierStaggerMs = delayMs,
+                isCoolingDown = { it == first.origin && cooling },
+                open = { url, _ -> StubSocket(if ("a.relay" in url) mode else "joined") },
+            )
+            return (route as RelayDialResult.Joined).relay
+        }
+        assertEquals(first.origin, tiered("joined"))
+        assertEquals(backup.origin, tiered("offline"))
+        assertEquals(backup.origin, tiered("joined", cooling = true))
+        assertEquals(backup.origin, tiered("stalled", delayMs = 20L))
+
         val forbidden = RelayDial.dial(
             relays = listOf(
                 RelayEndpoint("https://a.relay.kettu.sh"),

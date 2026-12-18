@@ -646,6 +646,8 @@ class AppModel(val context: Context) {
                 // Wait for regions.setActive before rebuilding host channels so initial relay
                 // dials never observe active == false on cold start or sign-in.
                 if (newAccountId != lastAccountId) regions.setActive(false)
+                val route = newAccountId?.let { prefs.getString("workspace.route.$it", "") }.orEmpty()
+                regions.setWorkspaceChoice(route)
                 applyRegionsActive()
                 rebuildVisibleHosts()
                 // Disconnect remaining channels from official Kettu relays on sign-out while
@@ -1124,6 +1126,14 @@ class AppModel(val context: Context) {
     fun setShowFinishedSubAgents(on: Boolean) {
         prefs.edit().putBoolean("showFinishedSubAgents", on).apply()
         _state.update { it.copy(showFinishedSubAgents = on) }
+    }
+
+    fun selectWorkspaceRoute(value: String) {
+        val accountId = account.status.value.accountOrNull?.profile?.id ?: return
+        if (value == regions.workspaceChoice.value) return
+        prefs.edit().putString("workspace.route.$accountId", value).apply()
+        regions.setWorkspaceChoice(value)
+        hostModels.values.toList().forEach { it.remote?.relayChanged() }
     }
 
     fun setLocalMode(on: Boolean) {

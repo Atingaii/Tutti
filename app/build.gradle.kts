@@ -16,8 +16,8 @@ android {
         applicationId = "cn.sparkon.tutti"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10013
-        versionName = "0.1.120"
+        versionCode = 10014
+        versionName = "0.1.121"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

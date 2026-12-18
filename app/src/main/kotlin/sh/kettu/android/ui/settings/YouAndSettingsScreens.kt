@@ -1347,6 +1347,10 @@ fun YouScreen(
                 }
             }
 
+            if (signedInAccount != null && app.account.workspace != null && !ui.localMode) {
+                item(key = "workspace_routing") { WorkspaceRouteSettings(app) }
+            }
+
             // 5. Connection relay & routing
             if (app.account.workspace == null || relayUse.hasOwnRelay) item(key = "you_connection") {
                 val deviceWord = if (KettuStrings.isChinese()) "设备" else "device"
@@ -5097,5 +5101,58 @@ private fun StorageSettingsSubScreen(
                     )
                 }
             }
+    }
+}
+
+
+@Composable
+private fun WorkspaceRouteSettings(app: AppModel) {
+    val nodes by app.regions.workspaceNodes.collectAsState()
+    val current by app.regions.workspaceChoice.collectAsState()
+    if (nodes.isEmpty() && current.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    val zh = KettuStrings.isChinese()
+    val title = if (zh) "连接线路" else "Connection route"
+    val colors = Palette.colors
+    val choices = buildList {
+        add("" to if (zh) "自动择优" else "Automatic")
+        val routes = listOf(app.regions.main to if (zh) "主中继" else "Main relay") +
+            nodes.map { it.url to it.name }
+        routes.forEach { (url, name) -> add(url to if (zh) "优先 · $name" else "Prefer · $name") }
+        routes.forEach { (url, name) -> add("fixed:$url" to if (zh) "固定 · $name" else "Only · $name") }
+    }
+    SettingsGroupSection(header = KettuStrings.t("Connection")) {
+        SettingsItemRow(
+            title = title, icon = KettuIcon.Relay, showChevron = true,
+            value = choices.find { it.first == current }?.second ?: if (zh) "线路暂不可用" else "Unavailable",
+            onClick = { open = true },
+        )
+    }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            containerColor = colors.card,
+            title = { Text(title, style = KettuType.navTitle, color = colors.ink) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        if (zh) "自动模式按优先级和连接质量选路。固定后，新连接不再尝试其他中继。" else
+                            "Automatic follows priority and connection quality. Fixed routes disable fallback on new connections.",
+                        style = KettuType.body, color = colors.ink2,
+                    )
+                    choices.forEach { (id, label) ->
+                        TextButton(onClick = {
+                            app.selectWorkspaceRoute(id)
+                            open = false
+                        }) {
+                            Text(if (current == id) "✓ $label" else label, color = if (current == id) colors.control else colors.ink)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { open = false }) { Text(KettuStrings.t("Cancel"), color = colors.control) }
+            },
+        )
     }
 }

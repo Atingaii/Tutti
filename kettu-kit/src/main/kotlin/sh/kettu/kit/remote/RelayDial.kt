@@ -1,5 +1,7 @@
 package sh.kettu.kit.remote
 
+// Tier scheduling adapted from https://github.com/KettuAI/android/tree/v0.0.36
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -56,8 +58,9 @@ object RelayDial {
             val refusal: RelayRefusal?,
             val pinMismatch: Boolean = false,
             val sendsToken: Boolean = true,
+            val tierIndex: Int = -1,
         ) : DialEvent()
-        data class Stagger(val startedCount: Int) : DialEvent()
+        data class Stagger(val marker: Int) : DialEvent()
         data object Timeout : DialEvent()
     }
 
@@ -93,10 +96,19 @@ object RelayDial {
         token: String?,
         timeoutMs: Long,
         staggerMs: Long = Relay.STAGGER_MS,
+        priorityMode: Boolean = false,
+        tierStaggerMs: Long = 1_800L,
+        isCoolingDown: (origin: String) -> Boolean = { false },
         open: (url: String, pin: String?) -> RelaySocket = { url, pin -> OkHttpRelaySocket(url, pin) },
         attempted: (origin: String, attempt: RelayAttempt) -> Unit = { _, _ -> },
     ): RelayDialResult {
         if (relays.isEmpty()) return RelayDialResult.Unreachable
+
+        val priorityTiers: List<List<RelayEndpoint>>? = if (priorityMode) {
+            buildPriorityTiers(relays, isCoolingDown)
+        } else {
+            null
+        }
 
         var completedResult: RelayDialResult? = null
         try {
@@ -104,7 +116,10 @@ object RelayDial {
                 val events = Channel<DialEvent>(Channel.UNLIMITED)
                 val jobs = ArrayList<Job>()
                 var nextIndex = 0
-                var unsettled = relays.size
+                var nextTierIdx = 0
+                var frontierTierIdx = -1
+                var frontierRemaining = 0
+                var unsettled = if (priorityTiers != null) priorityTiers.sumOf { it.size } else relays.size
                 val officialRefusals = ArrayList<RelayRefusal>()
                 val ownRefusals = ArrayList<RelayRefusal>()
                 var sawPinMismatch = false
@@ -125,7 +140,7 @@ object RelayDial {
                     return RelayDialResult.Unreachable
                 }
 
-                fun launchAttempt(endpoint: RelayEndpoint): Job = launch {
+                fun launchAttempt(endpoint: RelayEndpoint, tierIndex: Int = -1): Job = launch {
                     val relayOrigin = endpoint.origin
                     val url = Relay.socketUrl(relayOrigin, Relay.connectPath(id))
                     val socket = if (url != null) {
@@ -139,14 +154,16 @@ object RelayDial {
                     }
                     if (socket == null) {
                         attempted(relayOrigin, RelayAttempt.UNREACHABLE)
-                        events.trySend(DialEvent.Settled(null))
+                        events.trySend(DialEvent.Settled(null, sendsToken = endpoint.sendsToken, tierIndex = tierIndex))
                         return@launch
                     }
                     try {
                         currentCoroutineContext().ensureActive()
                         socket.open()
                         currentCoroutineContext().ensureActive()
-                        socket.send(RelaySocketMessage.Text(Relay.connectMessage(endpoint.credential(token))))
+                        // Security invariant: NEVER send Kettu tokens to self-hosted relays (`sendsToken == false`).
+                        val effectiveToken = endpoint.credential(token)
+                        socket.send(RelaySocketMessage.Text(Relay.connectMessage(effectiveToken)))
                     } catch (e: CancellationException) {
                         socket.close()
                         throw e
@@ -155,16 +172,30 @@ object RelayDial {
                         val httpRefusal = refusalFromHttpStatus(e.httpStatus)
                         if (httpRefusal != null) {
                             attempted(relayOrigin, RelayAttempt.ANSWERED)
-                            events.trySend(DialEvent.Settled(httpRefusal, sendsToken = endpoint.sendsToken))
+                            events.trySend(DialEvent.Settled(httpRefusal, sendsToken = endpoint.sendsToken, tierIndex = tierIndex))
                         } else {
                             attempted(relayOrigin, RelayAttempt.UNREACHABLE)
-                            events.trySend(DialEvent.Settled(null, pinMismatch = isPinFailure(endpoint.pin, e), sendsToken = endpoint.sendsToken))
+                            events.trySend(
+                                DialEvent.Settled(
+                                    null,
+                                    pinMismatch = isPinFailure(endpoint.pin, e),
+                                    sendsToken = endpoint.sendsToken,
+                                    tierIndex = tierIndex,
+                                ),
+                            )
                         }
                         return@launch
                     } catch (e: Throwable) {
                         socket.close()
                         attempted(relayOrigin, RelayAttempt.UNREACHABLE)
-                        events.trySend(DialEvent.Settled(null, pinMismatch = isPinFailure(endpoint.pin, e)))
+                        events.trySend(
+                            DialEvent.Settled(
+                                null,
+                                pinMismatch = isPinFailure(endpoint.pin, e),
+                                sendsToken = endpoint.sendsToken,
+                                tierIndex = tierIndex,
+                            ),
+                        )
                         return@launch
                     }
                     try {
@@ -189,20 +220,34 @@ object RelayDial {
                             // A transport failure without a WebSocket close code means the network
                             // dropped, not that the relay reported the computer as offline.
                             attempted(relayOrigin, RelayAttempt.UNREACHABLE)
-                            events.trySend(DialEvent.Settled(null, pinMismatch = isPinFailure(endpoint.pin, e)))
+                            events.trySend(
+                                DialEvent.Settled(
+                                    null,
+                                    pinMismatch = isPinFailure(endpoint.pin, e),
+                                    sendsToken = endpoint.sendsToken,
+                                    tierIndex = tierIndex,
+                                ),
+                            )
                         } else {
                             attempted(relayOrigin, RelayAttempt.ANSWERED)
                             val refusal = RelayRefusal.fromCloseCode(e.code) ?: httpRefusal ?: RelayRefusal.OFFLINE
-                            events.trySend(DialEvent.Settled(refusal, sendsToken = endpoint.sendsToken))
+                            events.trySend(DialEvent.Settled(refusal, sendsToken = endpoint.sendsToken, tierIndex = tierIndex))
                         }
                     } catch (e: Throwable) {
                         socket.close()
                         attempted(relayOrigin, RelayAttempt.UNREACHABLE)
-                        events.trySend(DialEvent.Settled(null, pinMismatch = isPinFailure(endpoint.pin, e), sendsToken = endpoint.sendsToken))
+                        events.trySend(
+                            DialEvent.Settled(
+                                null,
+                                pinMismatch = isPinFailure(endpoint.pin, e),
+                                sendsToken = endpoint.sendsToken,
+                                tierIndex = tierIndex,
+                            ),
+                        )
                     }
                 }
 
-                fun startNext() {
+                fun startNextAuto() {
                     if (nextIndex >= relays.size) return
                     val endpoint = relays[nextIndex++]
                     val startedCount = nextIndex
@@ -215,11 +260,33 @@ object RelayDial {
                     }
                 }
 
+                fun startNextTier() {
+                    val tiers = priorityTiers ?: return
+                    if (nextTierIdx >= tiers.size) return
+                    val tierIdx = nextTierIdx++
+                    val tierEndpoints = tiers[tierIdx]
+                    frontierTierIdx = tierIdx
+                    frontierRemaining = tierEndpoints.size
+                    for (endpoint in tierEndpoints) {
+                        jobs.add(launchAttempt(endpoint, tierIndex = tierIdx))
+                    }
+                    if (nextTierIdx < tiers.size) {
+                        jobs.add(launch {
+                            delay(tierStaggerMs)
+                            events.trySend(DialEvent.Stagger(tierIdx))
+                        })
+                    }
+                }
+
                 jobs.add(launch {
                     delay(timeoutMs)
                     events.trySend(DialEvent.Timeout)
                 })
-                startNext()
+                if (priorityTiers != null) {
+                    startNextTier()
+                } else {
+                    startNextAuto()
+                }
 
                 var chosen: RelayDialResult? = null
                 try {
@@ -240,14 +307,26 @@ object RelayDial {
                                 if (event.pinMismatch) sawPinMismatch = true
                                 if (unsettled == 0) {
                                     chosen = verdict()
+                                } else if (priorityTiers != null) {
+                                    if (event.tierIndex == frontierTierIdx) {
+                                        frontierRemaining -= 1
+                                        if (frontierRemaining <= 0) {
+                                            // Entire frontier tier explicitly failed/refused: advance at 0 ms!
+                                            startNextTier()
+                                        }
+                                    }
                                 } else {
                                     // Previous attempt failed; start the next relay immediately.
-                                    startNext()
+                                    startNextAuto()
                                 }
                             }
                             is DialEvent.Stagger -> {
-                                if (event.startedCount == nextIndex) {
-                                    startNext()
+                                if (priorityTiers != null) {
+                                    if (event.marker == frontierTierIdx) {
+                                        startNextTier()
+                                    }
+                                } else if (event.marker == nextIndex) {
+                                    startNextAuto()
                                 }
                             }
                             DialEvent.Timeout -> {
@@ -273,6 +352,33 @@ object RelayDial {
             throw e
         }
         return completedResult ?: RelayDialResult.Unreachable
+    }
+
+    /**
+     * Groups endpoints into priority tiers for priority routing:
+     * healthy endpoints grouped by ascending `tier` first, followed by cooling-down/drained
+     * endpoints grouped by ascending `tier`, so unhealthy higher tiers never delay healthy failover.
+     */
+    private fun buildPriorityTiers(
+        relays: List<RelayEndpoint>,
+        isCoolingDown: (String) -> Boolean,
+    ): List<List<RelayEndpoint>> {
+        val healthy = LinkedHashMap<Int, MutableList<RelayEndpoint>>()
+        val deferred = LinkedHashMap<Int, MutableList<RelayEndpoint>>()
+        relays.forEachIndexed { idx, ep ->
+            val tierKey = ep.tier ?: idx
+            val cooling = isCoolingDown(ep.origin)
+            val target = if (cooling) deferred else healthy
+            target.getOrPut(tierKey) { ArrayList() }.add(ep)
+        }
+        val out = ArrayList<List<RelayEndpoint>>(healthy.size + deferred.size)
+        for (key in healthy.keys.sorted()) {
+            out.add(healthy.getValue(key))
+        }
+        for (key in deferred.keys.sorted()) {
+            out.add(deferred.getValue(key))
+        }
+        return out
     }
 }
 

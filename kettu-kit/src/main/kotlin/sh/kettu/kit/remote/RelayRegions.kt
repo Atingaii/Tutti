@@ -104,6 +104,7 @@ data class RelayEndpoint(
     val sendsToken: Boolean = true,
     val penaltyMs: Int = 0,
     val workspaceGrant: sh.kettu.kit.account.WorkspaceGrant? = null,
+    val tier: Int? = null,
 ) {
     internal fun credential(primary: String?): String? = when {
         !sendsToken -> null

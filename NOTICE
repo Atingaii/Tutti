@@ -8,3 +8,6 @@ The upstream license and additional permissions are preserved in LICENSE and
 LICENSE-EXCEPTION. Existing third-party notices apply to their respective works.
 
 Includes updates through https://github.com/KettuAI/android/commit/086a917878ef228a4351d6292d27304b81f444a7, adapted for Tutti on 2026-12-13.
+
+Tiered relay dialing adapted from Kettu for Android v0.0.36 by Amigoer and contributors on 2026-12-18.
+https://github.com/KettuAI/android/blob/v0.0.36/kettu-kit/src/main/kotlin/sh/kettu/kit/remote/RelayDial.kt

@@ -11,6 +11,7 @@ class WorkspaceGrant private constructor(
     val url: String,
     internal val token: String,
     val priority: Int,
+    val name: String,
     val hosts: Map<String, Int>,
 ) {
     companion object {
@@ -56,7 +57,8 @@ class WorkspaceGrant private constructor(
                     return@mapNotNull null
                 }
                 val hosts = legs(node["hosts"])
-                WorkspaceGrant(url, token, priority, hosts)
+                val name = (node["name"] as? JsonPrimitive)?.content?.take(48)?.takeIf { it.isNotBlank() } ?: url
+                WorkspaceGrant(url, token, priority, name, hosts)
             }.distinctBy { it.url }
         }
     }

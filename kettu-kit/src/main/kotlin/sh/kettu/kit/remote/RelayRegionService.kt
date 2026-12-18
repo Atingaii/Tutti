@@ -11,6 +11,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
@@ -346,6 +348,24 @@ class RelayRegionService(
     // Workspace grants last 90 seconds and come from the account service, independently
     // of the region discovery features advertised by the relay.
     private val workspace = main == sh.kettu.kit.account.TuttiWorkspace.ORIGIN
+    // Only display metadata may escape the short-lived grant cache.
+    data class WorkspaceNode(val url: String, val name: String, val priority: Int)
+    private val nodes = MutableStateFlow<List<WorkspaceNode>>(emptyList())
+    val workspaceNodes = nodes.asStateFlow()
+    private val choice = MutableStateFlow("")
+    val workspaceChoice = choice.asStateFlow()
+
+    fun setWorkspaceChoice(value: String) {
+        choice.value = value
+    }
+
+    internal fun workspaceTier(origin: String): Int {
+        val preferred = choice.value.removePrefix("fixed:")
+        if (preferred == origin) return -1
+        if (choice.value.startsWith("fixed:")) return Int.MAX_VALUE
+        return if (origin == main) 50 else nodes.value.find { it.url == origin }?.priority ?: Int.MAX_VALUE
+    }
+
     private val renewalLead = if (workspace) minOf(20_000L, timing.renewMs) else timing.renewMs
     private var foreground: Boolean = false
     private var tickerJob: Job? = null
@@ -431,6 +451,7 @@ class RelayRegionService(
             if (!active) {
                 relay = null
                 recentRelayTokens.clear()
+                nodes.value = emptyList()
             }
             rescheduleLocked()
         }
@@ -1310,6 +1331,7 @@ class RelayRegionService(
             val had = relay != null
             if (fresh != null) {
                 relay = fresh
+                if (workspace) nodes.value = fresh.routes.map { WorkspaceNode(it.url, it.name, it.priority) }
                 if (fresh.token !in recentRelayTokens) {
                     recentRelayTokens.addLast(fresh.token)
                     while (recentRelayTokens.size > 4) recentRelayTokens.removeFirst()
@@ -1903,13 +1925,17 @@ class RelayRegionService(
         if (!workspace || !active) return@withLock emptyList()
         val candidates = mutableListOf<Pair<RelayEndpoint, Int>>()
         val fresh = relay?.takeIf { it.token == currentToken && it.expiresAtMs > nowMs() }
-        if (main != excluding) candidates.add(RelayEndpoint(main) to ((fresh?.mainLegs?.get(host) ?: 100) + 100))
+        val fixed = choice.value.takeIf { it.startsWith("fixed:") }?.removePrefix("fixed:")
+        if (main != excluding && (fixed == null || fixed == main)) {
+            candidates.add(RelayEndpoint(main, tier = workspaceTier(main)) to (fresh?.mainLegs?.get(host) ?: 100))
+        }
         for (edge in fresh?.routes.orEmpty()) {
             val rtt = edge.hosts[host] ?: continue
-            if (edge.url == excluding) continue
-            candidates.add(RelayEndpoint(edge.url, workspaceGrant = edge) to (rtt + edge.priority * 2))
+            if (edge.url == excluding || (fixed != null && fixed != edge.url)) continue
+            candidates.add(RelayEndpoint(edge.url, workspaceGrant = edge, tier = workspaceTier(edge.url)) to rtt)
         }
-        candidates.sortedBy { (ep, cost) -> cost - if (ep.origin == last) 40 else 0 }.map { it.first }
+        candidates.sortedWith(compareBy<Pair<RelayEndpoint, Int>> { it.first.tier }
+            .thenBy { (ep, cost) -> cost - if (ep.origin == last) 40 else 0 }).map { it.first }
     }
 
 }

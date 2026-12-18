@@ -443,6 +443,7 @@ class RemoteChannel private constructor(
     private var compareAtMs: Long? = null
     /** 最近一次正式启动候选路径对比的单调时间戳（毫秒），用于慢 ping 触发对比的 2 分钟冷却。 */
     private var lastCompareAtMs: Long? = null
+    private var workspaceSinceMs = 0L
     private var aside: AsideConnection? = null
     private var standby: AsideConnection? = null
     private var joiningStandby: Boolean = false
@@ -1155,6 +1156,7 @@ class RemoteChannel private constructor(
                         for (id in waiting) sendCallLocked(id)
                         expectAnswerLocked()
                         if (active.reach.isRelay) {
+                            workspaceSinceMs = nowMonotonicMs()
                             compareSoonLocked(timing.compareAfterMs)
                         } else {
                             shouldJoinStandby = true
@@ -1720,7 +1722,7 @@ class RemoteChannel private constructor(
     }
 
     /** Builds the dial route combining allowed official relays and owner-hosted relays cleanly. */
-    private fun buildRelayRouteLocked(excluding: String?): (suspend () -> Pair<Transport, HostReach>)? {
+    private fun buildRelayRouteLocked(excluding: String?, probeTier: Int? = null): (suspend () -> Pair<Transport, HostReach>)? {
         val hostRelay = _host.relay ?: return null
         val access = relay ?: return null
         val isPairing = pairing != null
@@ -1778,7 +1780,11 @@ class RemoteChannel private constructor(
             val workspaceRoute = access.main == sh.kettu.kit.account.TuttiWorkspace.ORIGIN
             suspend fun resolveEndpoints(grant: String?): List<RelayEndpoint> {
                 if (workspaceRoute && regions != null && allowOfficialWithToken && grant != null && access.main in hostRelay.urls) {
-                    return sortFallback(regions.workspaceEndpoints(hostRelay.id, grant, excluding, _host.lastRelay))
+                    val endpoints = regions.workspaceEndpoints(hostRelay.id, grant, excluding, _host.lastRelay)
+                    return sortFallback(endpoints).filter { endpoint ->
+                        probeTier == null || ((endpoint.tier ?: 50) <= probeTier &&
+                            !synchronized(lock) { times.isCoolingDown("relay ${endpoint.origin}") })
+                    }
                 }
                 if (regions != null) {
                     val combined = regions.rankedEndpoints(
@@ -1819,7 +1825,9 @@ class RemoteChannel private constructor(
                 id = hostRelay.id,
                 token = tok,
                 timeoutMs = timeoutMs,
-                staggerMs = if (workspaceRoute) minOf(110L, access.staggerMs) else access.staggerMs,
+                staggerMs = access.staggerMs,
+                priorityMode = workspaceRoute,
+                isCoolingDown = { origin -> synchronized(lock) { times.isCoolingDown("relay $origin") } },
                 open = access.open,
                 attempted = { origin, attempt ->
                     val ep = relays.firstOrNull { it.origin == origin }
@@ -2122,6 +2130,18 @@ class RemoteChannel private constructor(
             )
         }
         val suspect = failing || snap.isEarlyCompare
+        val workspace = snap.svc?.takeIf { snap.main == sh.kettu.kit.account.TuttiWorkspace.ORIGIN }
+        val selection = workspace?.workspaceChoice?.value
+        // Refresh even on an otherwise quiet connection. Do not treat an expired grant as a probe failure.
+        if (workspace != null && !suspect && snap.includeOfficial) {
+            try {
+                workspace.token()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The established socket can carry on during a temporary account outage.
+            }
+        }
         val preferredOrigin = if (suspect) {
             null
         } else {
@@ -2162,8 +2182,12 @@ class RemoteChannel private constructor(
                 }
             }
             if (currentReach is HostReach.Relay) {
+                if (workspace != null && !suspect) {
+                    compareSoonLocked(60_000L)
+                }
                 if (!lockedOnPreferred) {
-                    val alt = buildRelayRouteLocked(excluding = currentReach.origin)
+                    val tier = if (suspect) null else workspace?.workspaceTier(currentReach.origin)
+                    val alt = buildRelayRouteLocked(excluding = currentReach.origin, probeTier = tier)
                     if (alt != null) candidates.add(Candidate(fallbackKey = null, open = alt))
                 }
             } else if (standby == null) {
@@ -2254,6 +2278,15 @@ class RemoteChannel private constructor(
                 if (keptPath != null) paths.add(keptPath)
                 for (o in opened) paths.add(makePathRef(o.reach))
 
+                val workspaceCurrent = (prep.currentReach as? HostReach.Relay)?.let { workspace?.workspaceTier(it.origin) }
+                val prefer = if (workspace != null && workspaceCurrent != null && !effectiveFailing) {
+                    val elapsed = nowMonotonicMs() - workspaceSinceMs
+                    opened.indexOfFirst {
+                        val origin = (it.reach as? HostReach.Relay)?.origin ?: return@indexOfFirst false
+                        workspace.workspaceTier(origin) < workspaceCurrent &&
+                            (elapsed >= 60_000L || origin == selection?.removePrefix("fixed:"))
+                    }
+                } else -1
                 val ranked = times.rank(paths)
                 val best = if (effectiveFailing) ranked.firstOrNull { it.key != currentPath.key } else ranked.firstOrNull()
                 val target = best?.takeIf { times.shouldMove(from = currentPath, to = it, failing = effectiveFailing) }
@@ -2263,7 +2296,12 @@ class RemoteChannel private constructor(
                     -1
                 }
                 val chosenIdx: Int = when {
+                    workspace != null && workspace.workspaceChoice.value != selection -> -1
                     directTargetIdx >= 0 -> directTargetIdx
+                    prefer >= 0 -> prefer
+                    !effectiveFailing && workspace != null && workspaceCurrent != null && target != null &&
+                        opened.any { it.reach.pathKey == target.key && it.reach is HostReach.Relay &&
+                            workspace.workspaceTier(it.reach.origin) != workspaceCurrent } -> -1
                     !effectiveFailing && openedPreferredIdx.isNotEmpty() -> openedPreferredIdx.first()
                     !effectiveFailing && currentDisallowedByRoutePref && openedRouteAllowedIdx.isNotEmpty() -> {
                         val allowedPaths = openedRouteAllowedIdx.map { makePathRef(opened[it].reach) }

@@ -110,7 +110,8 @@ location /assets/ {
     add_header X-Content-Type-Options nosniff always;
     try_files $uri @legacy_kettu;
 
-    location ~ \.js$ {
+    # Leave the worker to the generated location that sets Service-Worker-Allowed.
+    location ~ ^/assets/(?!media-worker-).+\.js$ {
         gzip off;
         types { application/javascript js br; }
         try_files $uri$tutti_br $uri @legacy_kettu;

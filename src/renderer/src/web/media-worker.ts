@@ -78,18 +78,23 @@ async function pageOf(clientId: string, token: string): Promise<WindowClient | n
 
 function ask(client: WindowClient, part: PartAsk, signal?: AbortSignal): Promise<Part> {
   return new Promise((resolve) => {
+    if (signal?.aborted) return resolve({ kind: 'cancelled' })
     const { port1, port2 } = new MessageChannel()
     const settle = (answer: Part) => {
       clearTimeout(timer)
+      signal?.removeEventListener('abort', cancel)
       port1.close()
       resolve(answer)
     }
-    const timer = setTimeout(() => settle({ kind: 'failed' }), PART_TIMEOUT_MS)
-    port1.onmessage = (message) => settle(message.data as Part)
-    signal?.addEventListener('abort', () => {
+    const cancel = () => {
       port1.postMessage('cancel')
       settle({ kind: 'cancelled' })
-    })
+    }
+    const timer = setTimeout(() => settle({ kind: 'failed' }), PART_TIMEOUT_MS)
+    port1.onmessage = (message) => settle(message.data as Part)
+    port1.onmessageerror = () => settle({ kind: 'failed' })
+    // All chunks of one download share a signal. Only the active port needs cancellation.
+    signal?.addEventListener('abort', cancel, { once: true })
     client.postMessage(part, [port2])
   })
 }

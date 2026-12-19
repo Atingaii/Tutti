@@ -1035,7 +1035,13 @@ export const mediaVersion = (url: string): string => mediaUrlVersion(url)
 
 /** A read of the media file shown, unchanged since: only its grant's token differs. */
 function sameMedia(shown: FileContent | null, read: FileContent): boolean {
-  return shown?.kind === 'media' && read.kind === 'media' && sameMediaGrant(shown.grant, read.grant)
+  return (
+    shown?.kind === 'media' &&
+    read.kind === 'media' &&
+    !!shown.grant?.url &&
+    !!read.grant?.url &&
+    sameMediaGrant(shown.grant, read.grant)
+  )
 }
 
 export const isSvgFile = (path: string) => /\.svg$/i.test(path)
@@ -1118,8 +1124,8 @@ export function showSvgSource(source: boolean): void {
 }
 
 /** Reads an open media file again for a fresh grant, since main may have dropped its own. */
-export function renewOpenFile(projectPath: string, path: string): void {
-  void readOpenFile(projectPath, path, true)
+export function renewOpenFile(projectPath: string, path: string): Promise<void> {
+  return readOpenFile(projectPath, path, true)
 }
 
 function saveOnce(projectPath: string, path: string): Promise<boolean> {

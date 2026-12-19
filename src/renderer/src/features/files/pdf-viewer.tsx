@@ -110,6 +110,7 @@ export default function PdfStage({
       }
 
       eventBus.on('pagesinit', () => {
+        if (disposed || !container.isConnected) return
         fit = widthFit()
         viewer.currentScale = fit
         const saved = positions.get(viewKey)
@@ -128,7 +129,8 @@ export default function PdfStage({
       linkService.setDocument(opened.document, null)
 
       const syncFit = () => {
-        if (!viewer.pagesCount) return
+        if (disposed || !container.isConnected || !container.clientWidth || !viewer.pagesCount)
+          return
         fit = widthFit()
         if (atFit || viewer.currentScale < fit) zoomTo(fit)
         else report()

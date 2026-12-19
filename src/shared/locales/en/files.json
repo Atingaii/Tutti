@@ -93,6 +93,7 @@
     "addNote": "Add note",
     "addNoteSelectHint": "Select lines to add a note",
     "quoteShort": "Quote",
+    "unavailable": "The preview is unavailable. Check the connection to this computer and try again.",
     "openFailed": "Couldn't open this file",
     "missing": "This file is no longer on disk.",
     "readFailed": "Couldn't read this file again: {{message}}",

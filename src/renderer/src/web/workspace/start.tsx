@@ -100,6 +100,7 @@ async function openMachine(
     await launchApp(
       {
         ...routing.options,
+        peerLink: peers.peerLink,
         key,
         hostKey: decodeRelayBytes(machine.hostKey)!,
         known: { name: machine.name, deviceName: deviceName(base.browser) },

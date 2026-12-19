@@ -56,6 +56,7 @@ import {
   XLSX_TYPE,
   type MediaGrant,
 } from '@shared/media'
+import { ErrorBoundary } from '@renderer/components/ui/error-boundary'
 import { Skeleton } from '@renderer/components/ui/skeleton'
 import { MarkdownTocTrigger } from '@renderer/components/markdown-toc'
 import {
@@ -161,14 +162,7 @@ export interface Picture {
 /** The room a fitted picture leaves on each side of the pane, as it always has. */
 const PANE_FIT_MARGIN = 24
 
-/** A file tab's content: its context bar, then the file in the editor or what stands in for it. */
-export function FilePreview({
-  projectPath,
-  panel,
-  file,
-  change,
-  onShowDiff,
-}: {
+interface PreviewProps {
   projectPath: string
   panel: string
   file: OpenFile
@@ -176,7 +170,57 @@ export function FilePreview({
   change: ChangeStatus | undefined
   /** Shows that change in a diff tab, offered while the file has one. */
   onShowDiff?: () => void
-}) {
+}
+
+/** A failed renderer must not remove the conversation or the other file tabs. */
+export function FilePreview(props: PreviewProps) {
+  const { projectPath, file } = props
+  return (
+    <ErrorBoundary
+      label="file-preview"
+      resetKey={JSON.stringify([projectPath, file.path])}
+      fallback={({ reset }) => (
+        <PreviewUnavailable projectPath={projectPath} file={file} reset={reset} />
+      )}
+    >
+      <PreviewPane {...props} />
+    </ErrorBoundary>
+  )
+}
+
+function PreviewUnavailable({
+  projectPath,
+  file,
+  reset,
+}: Pick<PreviewProps, 'projectPath' | 'file'> & { reset?: () => void }) {
+  const { t } = useTranslation(['files', 'common'])
+  const [retrying, setRetrying] = useState(false)
+  const retry = async () => {
+    setRetrying(true)
+    try {
+      await renewOpenFile(projectPath, file.path)
+      reset?.()
+    } finally {
+      setRetrying(false)
+    }
+  }
+  return (
+    <Notice title={t('preview.openFailed')} description={t('preview.unavailable')}>
+      <button
+        type="button"
+        className="kp-btn"
+        disabled={retrying}
+        aria-busy={retrying}
+        onClick={() => void retry()}
+      >
+        {t('common:actions.retry')}
+      </button>
+    </Notice>
+  )
+}
+
+/** A file tab's content: its context bar, then the file in the editor or what stands in for it. */
+function PreviewPane({ projectPath, panel, file, change, onShowDiff }: PreviewProps) {
   const { t } = useTranslation(['files', 'composer'])
   const source = useFilesStore((s) => s.markdownSource)
   const svgSource = useFilesStore((s) => s.svgSource)
@@ -665,6 +709,7 @@ export function FilePreview({
           projectPath={projectPath}
           panel={panel}
           file={file}
+          onDownload={remoteDownloadable ? triggerDownload : undefined}
           onPicture={onPicture}
           reviews={fileReviews}
           hoveredReviewId={hoveredReviewId}
@@ -1002,6 +1047,7 @@ function Body({
   onConsumeModeAnchor,
   registerModeAnchorCapture,
   markdownToc,
+  onDownload,
 }: {
   projectPath: string
   panel: string
@@ -1022,6 +1068,7 @@ function Body({
     panelId: string
     onOpenChange: (open: boolean) => void
   }
+  onDownload?: () => void
 }) {
   const { t } = useTranslation('files')
   const source = useFilesStore((s) => s.markdownSource)
@@ -1029,15 +1076,6 @@ function Body({
   const fileRoot = file.root ?? projectPath
   const relPath = file.relativePath ?? file.path
   const local = isLocalProject(fileRoot)
-  const downloadable = canDownloadFromProject(fileRoot)
-  const onDownload = () => {
-    if (file.agent) {
-      const hostId = transferHostIdOf(fileRoot)
-      if (hostId) void downloadHostFile(hostId, relPath)
-    } else {
-      void downloadProjectFile(fileRoot, relPath)
-    }
-  }
   if (error && !content) {
     return (
       <Notice title={t('preview.openFailed')} description={error}>
@@ -1047,7 +1085,9 @@ function Body({
   }
   if (!content) return <Lines />
   if (content.kind === 'binary') {
-    return <BinaryFile projectPath={fileRoot} file={file} size={content.size} />
+    return (
+      <BinaryFile projectPath={fileRoot} file={file} size={content.size} onDownload={onDownload} />
+    )
   }
   if (content.kind === 'too-large') {
     return (
@@ -1067,13 +1107,19 @@ function Body({
             {t('panel.openInEditor')}
           </button>
         )}
-        {downloadable && (
+        {onDownload && (
           <button type="button" className="kp-btn" onClick={onDownload}>
             {t('transfer.download')}
           </button>
         )}
       </Notice>
     )
+  }
+  if (
+    content.kind === 'media' &&
+    (!content.grant?.url || !content.grant.kind || !content.grant.mimeType)
+  ) {
+    return <PreviewUnavailable projectPath={projectPath} file={file} />
   }
   if (content.kind === 'media' && content.grant.kind === 'document') {
     return (
@@ -1084,6 +1130,7 @@ function Body({
         file={file}
         path={file.path}
         grant={content.grant}
+        onDownload={onDownload}
         onPicture={onPicture}
       />
     )
@@ -1096,6 +1143,7 @@ function Body({
         projectPath={projectPath}
         path={file.path}
         grant={content.grant}
+        onDownload={onDownload}
         onPicture={onPicture}
       />
     )
@@ -1157,10 +1205,12 @@ function BinaryFile({
   projectPath,
   file,
   size,
+  onDownload,
 }: {
   projectPath: string
   file: OpenFile
   size: number
+  onDownload?: () => void
 }) {
   const { t } = useTranslation('files')
   const relPath = file.relativePath ?? file.path
@@ -1203,19 +1253,8 @@ function BinaryFile({
           {t('preview.showIn', { name: fileManagerName() })}
         </button>
       )}
-      {canDownloadFromProject(projectPath) && (
-        <button
-          type="button"
-          className="kp-btn"
-          onClick={() => {
-            if (file.agent) {
-              const hostId = transferHostIdOf(projectPath)
-              if (hostId) void downloadHostFile(hostId, relPath)
-            } else {
-              void downloadProjectFile(projectPath, relPath)
-            }
-          }}
-        >
+      {onDownload && (
+        <button type="button" className="kp-btn" onClick={onDownload}>
           {t('transfer.download')}
         </button>
       )}
@@ -1404,6 +1443,7 @@ function FileDocument({
   path,
   grant,
   onPicture,
+  onDownload,
 }: {
   projectPath: string
   panel: string
@@ -1411,6 +1451,7 @@ function FileDocument({
   path: string
   grant: MediaGrant
   onPicture: (path: string, picture: Picture | null) => void
+  onDownload?: () => void
 }) {
   const { t } = useTranslation('files')
   const send = usePassageSend(projectPath, panel, file)
@@ -1421,7 +1462,7 @@ function FileDocument({
   const failed = (reason: DocumentFailure) => {
     if (reason === 'unreadable' && !renewed) {
       setRenewed(true)
-      renewOpenFile(projectPath, path)
+      void renewOpenFile(projectPath, path)
     } else setFailure(reason === 'encrypted' ? 'encrypted' : 'damaged')
   }
   const kind = documentKind(grant.mimeType)
@@ -1446,12 +1487,8 @@ function FileDocument({
         text={text}
       >
         <span className="mt-3 flex flex-wrap justify-center gap-1.5">
-          {canDownloadFromProject(projectPath) && (
-            <button
-              type="button"
-              className="kp-btn"
-              onClick={() => void downloadProjectFile(projectPath, path)}
-            >
+          {onDownload && (
+            <button type="button" className="kp-btn" onClick={onDownload}>
               {t('transfer.download')}
             </button>
           )}
@@ -1544,11 +1581,13 @@ function FileMedia({
   path,
   grant,
   onPicture,
+  onDownload,
 }: {
   projectPath: string
   path: string
   grant: MediaGrant
   onPicture: (path: string, picture: Picture | null) => void
+  onDownload?: () => void
 }) {
   const { t } = useTranslation('files')
   const [size, setSize] = useState<Size | null>(
@@ -1566,7 +1605,7 @@ function FileMedia({
     if (renewed) setFailure({ message })
     else {
       setRenewed(true)
-      renewOpenFile(projectPath, path)
+      void renewOpenFile(projectPath, path)
     }
   }
   if (failure || grant.tooLarge) {
@@ -1586,12 +1625,8 @@ function FileMedia({
         text={failure?.message ?? bytes(grant.size)}
       >
         <span className="mt-3 flex flex-wrap justify-center gap-1.5">
-          {canDownloadFromProject(projectPath) && (
-            <button
-              type="button"
-              className="kp-btn"
-              onClick={() => void downloadProjectFile(projectPath, path)}
-            >
+          {onDownload && (
+            <button type="button" className="kp-btn" onClick={onDownload}>
               {t('transfer.download')}
             </button>
           )}

@@ -37,17 +37,25 @@ const WORKER_WAIT_MS = 3_000
 /** How long a save's frame stays; the download goes on without it once it has begun. */
 const SAVE_FRAME_MS = 60_000
 
-const urls = new Map<string, number>()
-let totalBlobBytes = 0
-
+// One page can reach several machines with identical paths and stat fingerprints.
+// The cache budget is page-wide, but both the lookup and the URL lifetime belong to a link.
+interface MediaScope {
+  id: number
+  closed: boolean
+  blobs: Map<string, CachedBlob>
+}
 interface CachedBlob {
   url: string
-  version: string
+  key: string
+  scope: MediaScope
+  version?: string
   mimeType: string
   size: number
 }
-
-const blobsByFile = new Map<string, CachedBlob>()
+let nextScope = 0
+const scopes = new WeakMap<HostLink, MediaScope>()
+const urls = new Map<string, CachedBlob>()
+let totalBlobBytes = 0
 
 type ReadResult =
   | (Omit<Extract<MediaReadResult, { kind: 'granted' }>, 'bytes'> & { bytes: ArrayBuffer })
@@ -63,6 +71,7 @@ type ArchiveBytesResult =
 
 /** A file a media URL of the page names: where it is on the host, and what it was when granted. */
 interface Known {
+  link: HostLink
   kind?: 'media' | 'file'
   params: MediaReadParams
   fileParams?: FileReadParams
@@ -74,29 +83,44 @@ interface Known {
 const files = new Map<string, Known>()
 let worker: Promise<boolean> = Promise.resolve(false)
 
-function keep(url: string, size: number): void {
-  const existing = urls.get(url)
-  if (existing !== undefined) {
-    totalBlobBytes -= existing
-    urls.delete(url)
-  }
-  urls.set(url, size)
-  totalBlobBytes += size
-  while ((urls.size > MAX_URLS || totalBlobBytes > MAX_BLOB_CACHE_BYTES) && urls.size > 1) {
-    const oldest = urls.keys().next().value
-    if (oldest === undefined || oldest === url) break
-    const oldestSize = urls.get(oldest) ?? 0
-    urls.delete(oldest)
-    totalBlobBytes -= oldestSize
-    URL.revokeObjectURL(oldest)
-    releaseBlob(oldest)
-    for (const [key, entry] of blobsByFile) {
-      if (entry.url === oldest) blobsByFile.delete(key)
+function release(entry: CachedBlob): void {
+  urls.delete(entry.url)
+  totalBlobBytes -= entry.size
+  if (entry.scope.blobs.get(entry.key) === entry) entry.scope.blobs.delete(entry.key)
+  URL.revokeObjectURL(entry.url)
+  releaseBlob(entry.url)
+}
+
+function mediaScope(link: HostLink): MediaScope {
+  const existing = scopes.get(link)
+  if (existing) return existing
+  const scope: MediaScope = { id: ++nextScope, closed: false, blobs: new Map() }
+  scopes.set(link, scope)
+  link.onStop(() => {
+    scope.closed = true
+    for (const [token, known] of files) {
+      if (known.link === link) files.delete(token)
     }
+    for (const entry of urls.values()) {
+      if (entry.scope === scope) release(entry)
+    }
+  })
+  return scope
+}
+
+function keep(entry: CachedBlob): void {
+  if (!urls.delete(entry.url)) totalBlobBytes += entry.size
+  urls.set(entry.url, entry)
+  entry.scope.blobs.set(entry.key, entry)
+  while ((urls.size > MAX_URLS || totalBlobBytes > MAX_BLOB_CACHE_BYTES) && urls.size > 1) {
+    const oldest = urls.values().next().value
+    if (!oldest) break
+    release(oldest)
   }
 }
 
 function remember(known: Known): string {
+  if (mediaScope(known.link).closed) throw new Error('The computer disconnected')
   const bytes = crypto.getRandomValues(new Uint8Array(18))
   const token = btoa(String.fromCharCode(...bytes))
     .replaceAll('+', '-')
@@ -197,12 +221,13 @@ async function readFileLane(
 
 /** A part of a file the page knows, read from the host; `signal` cancels it there. */
 async function readPart(
-  link: HostLink,
   known: Known,
   offset: number,
   length: number,
   signal?: AbortSignal,
 ): Promise<Part> {
+  const { link } = known
+  if (mediaScope(link).closed) return { kind: 'not_found' }
   if (length === 0) {
     const { name, mimeType, size } = known
     return { kind: 'granted', name, mimeType, size, offset, length: 0, bytes: new ArrayBuffer(0) }
@@ -273,7 +298,7 @@ async function readPart(
  * Starts the media worker where the browser has service workers, and answers its parts. Media
  * waits for it at most a moment, then is read whole as where there is none.
  */
-export function startMediaWorker(link: HostLink, script: string): void {
+export function startMediaWorker(script: string): void {
   const container = window.isSecureContext ? navigator.serviceWorker : undefined
   if (!container) return
   container.addEventListener('message', (event: MessageEvent) => {
@@ -288,7 +313,7 @@ export function startMediaWorker(link: HostLink, script: string): void {
     }
     const cancel = new AbortController()
     port.onmessage = () => cancel.abort()
-    void readPart(link, known, offset, length, cancel.signal).then((part) => {
+    void readPart(known, offset, length, cancel.signal).then((part) => {
       if (part.kind === 'cancelled') return
       port.postMessage(part, part.kind === 'granted' ? [part.bytes] : [])
       port.close()
@@ -322,11 +347,30 @@ function isCount(value: unknown): value is number {
 }
 
 /** A grant as a window's would be, for a file on the host. */
-async function grant(link: HostLink, params: MediaReadParams): Promise<MediaOpenResult> {
-  const about = (await link.request('media.read', { ...params, length: 0 })) as ReadResult
+async function grant(
+  link: HostLink,
+  params: MediaReadParams,
+  signal?: AbortSignal,
+): Promise<MediaOpenResult> {
+  const scope = mediaScope(link)
+  const about = (await requestMedia(
+    link,
+    'media.read',
+    { ...params, length: 0 },
+    signal,
+  )) as ReadResult
   if (about.kind !== 'granted') return about
   const { media } = about
-  const token = remember({ params, name: media.name, mimeType: media.mimeType, size: media.size })
+  const streamed = await worker
+  signal?.throwIfAborted()
+  if (scope.closed) return { kind: 'not_found' }
+  const token = remember({
+    link,
+    params,
+    name: media.name,
+    mimeType: media.mimeType,
+    size: media.size,
+  })
   const versionStamp = Math.trunc(media.mtimeMs ?? media.size)
   const shown: MediaGrant = {
     url: `${MEDIA_PATH}${token}/${encodeURIComponent(media.name)}?v=${versionStamp}`,
@@ -334,11 +378,10 @@ async function grant(link: HostLink, params: MediaReadParams): Promise<MediaOpen
     mimeType: media.mimeType,
     size: media.size,
     ...(media.mtimeMs === undefined ? {} : { mtimeMs: media.mtimeMs }),
-    ...(media.version === undefined ? {} : { version: media.version }),
+    version: `${scope.id}:${media.version ?? versionStamp}`,
     ...(media.width === undefined ? {} : { width: media.width }),
     ...(media.height === undefined ? {} : { height: media.height }),
   }
-  const streamed = await worker
   // The worker plays any clip by ranges; a picture still decodes whole.
   const tooLarge = media.size > MAX_MEDIA_BYTES && (!streamed || media.kind === 'image')
   if (tooLarge) return { kind: 'granted', grant: { ...shown, tooLarge: true } }
@@ -346,7 +389,7 @@ async function grant(link: HostLink, params: MediaReadParams): Promise<MediaOpen
   // Without a service worker, reuse a still-held Blob URL when the file's version is unchanged
   // so revalidation avoids re-downloading the whole file.
   const blobKey = `${params.sessionId ?? ''}\0${params.projectPath}\0${params.path}`
-  const cachedBlob = blobsByFile.get(blobKey)
+  const cachedBlob = scope.blobs.get(blobKey)
   if (
     cachedBlob &&
     blobOf(cachedBlob.url) &&
@@ -355,28 +398,26 @@ async function grant(link: HostLink, params: MediaReadParams): Promise<MediaOpen
     cachedBlob.mimeType === media.mimeType &&
     cachedBlob.size === media.size
   ) {
-    keep(cachedBlob.url, cachedBlob.size)
+    keep(cachedBlob)
     return { kind: 'granted', grant: { ...shown, url: cachedBlob.url } }
   }
-  const read = (await link.request('media.read', params)) as ReadResult
+  const read = (await requestMedia(link, 'media.read', params, signal)) as ReadResult
+  if (scope.closed) return { kind: 'not_found' }
   if (read.kind !== 'granted') return read
   if (read.media.size > MAX_MEDIA_BYTES) {
     return { kind: 'granted', grant: { ...shown, size: read.media.size, tooLarge: true } }
   }
   const blob = new Blob([read.bytes], { type: read.media.mimeType })
   const url = URL.createObjectURL(blob)
-  keep(url, blob.size)
+  keep({
+    scope,
+    key: blobKey,
+    url,
+    size: blob.size,
+    mimeType: blob.type,
+    version: read.media.version,
+  })
   holdBlob(url, blob)
-  if (read.media.version !== undefined) {
-    blobsByFile.set(blobKey, {
-      url,
-      version: read.media.version,
-      mimeType: read.media.mimeType,
-      size: read.media.size,
-    })
-  } else {
-    blobsByFile.delete(blobKey)
-  }
   return {
     kind: 'granted',
     grant: {
@@ -384,9 +425,18 @@ async function grant(link: HostLink, params: MediaReadParams): Promise<MediaOpen
       url,
       size: read.media.size,
       ...(read.media.mtimeMs === undefined ? {} : { mtimeMs: read.media.mtimeMs }),
-      ...(read.media.version === undefined ? {} : { version: read.media.version }),
+      version: `${scope.id}:${read.media.version ?? read.media.mtimeMs ?? read.media.size}`,
     },
   }
+}
+
+async function requestMedia(link: HostLink, method: string, params: unknown, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  const result = await (signal
+    ? link.request(method, params, signal)
+    : link.request(method, params))
+  signal?.throwIfAborted()
+  return result
 }
 
 /**
@@ -397,10 +447,11 @@ export function mediaRequest(
   link: HostLink,
   method: string,
   params: unknown,
+  signal?: AbortSignal,
 ): Promise<unknown> | null {
-  if (method === 'media.open') return grant(link, params as MediaReadParams)
+  if (method === 'media.open') return grant(link, params as MediaReadParams, signal)
   if (method === 'bots.workspaceRead') {
-    return link.request(method, params).then(async (result) => {
+    return requestMedia(link, method, params, signal).then(async (result) => {
       if (typeof result !== 'object' || result === null) return result
       const content = result as DeviceBotWorkspaceFileContent
       if (!content.mediaFile || !content.workspacePath) return content
@@ -412,17 +463,21 @@ export function mediaRequest(
         binary: content.binary,
         workspacePath: content.workspacePath,
       }
-      const opened = await grant(link, { projectPath: content.workspacePath, path: content.path })
+      const opened = await grant(
+        link,
+        { projectPath: content.workspacePath, path: content.path },
+        signal,
+      )
       if (opened.kind !== 'granted') return rest
       return { ...rest, media: opened.grant } satisfies BotWorkspaceFileContent
     })
   }
   if (method !== 'files.read') return null
   const { projectPath } = params as { projectPath: string }
-  return link.request(method, params).then(async (result) => {
+  return requestMedia(link, method, params, signal).then(async (result) => {
     const content = result as DeviceFileContent
     if (content.kind !== 'media') return content
-    const opened = await grant(link, { projectPath, path: content.path })
+    const opened = await grant(link, { projectPath, path: content.path }, signal)
     if (opened.kind !== 'granted') {
       return { kind: 'binary', path: content.path, size: content.media.size } satisfies FileContent
     }
@@ -456,7 +511,6 @@ export interface SaveProgress {
  * save is cancelled, which `progress` is given the means to do; null for any other URL.
  */
 export async function saveMedia(
-  link: HostLink,
   url: string,
   progress: (name: string, cancel: () => void) => Promise<SaveProgress>,
 ): Promise<boolean | null> {
@@ -480,7 +534,7 @@ export async function saveMedia(
     let size = known.size
     shown.update(0, size)
     while (offset < size) {
-      const part = await readPart(link, known, offset, PART_BYTES, cancel.signal)
+      const part = await readPart(known, offset, PART_BYTES, cancel.signal)
       if (part.kind === 'cancelled') return false
       if (part.kind !== 'granted') throw new Error('The file is no longer available on its host')
       if (part.length === 0) break
@@ -539,6 +593,7 @@ export async function downloadRemoteFileWeb(
 
   if (await worker) {
     const token = remember({
+      link,
       kind: 'file',
       params: { projectPath: params.projectPath ?? '', path: params.path },
       fileParams,
@@ -570,6 +625,7 @@ export async function downloadRemoteFileWeb(
   const cancel = new AbortController()
   activeWebTransfers.set(transferId, cancel)
   const known: Known = {
+    link,
     kind: 'file',
     params: { projectPath: params.projectPath ?? '', path: params.path },
     fileParams,
@@ -595,7 +651,7 @@ export async function downloadRemoteFileWeb(
       let offset = 0
       let total = size
       while (offset < total) {
-        const part = await readPart(link, known, offset, PART_BYTES, cancel.signal)
+        const part = await readPart(known, offset, PART_BYTES, cancel.signal)
         if (part.kind === 'cancelled') {
           onEvent({
             id: transferId,

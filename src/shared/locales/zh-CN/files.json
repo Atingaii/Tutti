@@ -88,6 +88,7 @@
     "addNote": "写备注",
     "addNoteSelectHint": "先选中代码行再写备注",
     "quoteShort": "引用",
+    "unavailable": "暂时无法预览此文件，请检查与这台电脑的连接后重试。",
     "openFailed": "无法打开此文件",
     "missing": "这个文件已不在磁盘上。",
     "readFailed": "无法再次读取这个文件：{{message}}",

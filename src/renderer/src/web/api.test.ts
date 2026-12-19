@@ -37,10 +37,12 @@ function stubBrowserGlobals() {
 function createFakeLink(requestImpl: (method: string, params?: unknown) => Promise<unknown>) {
   const messageListeners = new Set<(message: Record<string, unknown>) => void>()
   const stateListeners = new Set<(state: LinkState) => void>()
+  const stopped = new AbortController()
   const request = vi.fn(requestImpl)
   const link = {
     state: { kind: 'connecting' } as LinkState,
     request,
+    onStop: (fn: () => void) => stopped.signal.addEventListener('abort', fn),
     send: vi.fn(),
     wake: vi.fn(),
     onState: (listener: (state: LinkState) => void) => {
@@ -60,6 +62,7 @@ function createFakeLink(requestImpl: (method: string, params?: unknown) => Promi
   return {
     link,
     request,
+    stop: () => stopped.abort(),
     emitMessage: (message: Record<string, unknown>) => {
       for (const listener of messageListeners) listener(message)
     },
@@ -225,6 +228,156 @@ describe('webApi avatars and resync recovery', () => {
         pin: null,
       }),
     ).resolves.toEqual({ ok: true, url: 'https://relay.example.com', pin: null, version: '0.1.6' })
+  })
+
+  it('keeps identical document paths and versions isolated to their authenticated link', async () => {
+    stubBrowserGlobals()
+    const { hostRead } = await import('./host-read')
+    const { blobOf } = await import('@renderer/lib/media-blobs')
+    const params = { projectPath: '/project', path: 'paper.pdf' }
+    const make = (byte: number) =>
+      createFakeLink(async (method, input) => {
+        const media = {
+          name: params.path,
+          kind: 'document',
+          mimeType: 'application/pdf',
+          size: 1,
+          version: 'v1',
+        }
+        if (method === 'files.read') return { kind: 'media', path: params.path, media }
+        if (method !== 'media.read') throw new Error('unexpected method')
+        const length = (input as { length?: number }).length ?? 1
+        return {
+          kind: 'granted',
+          media,
+          offset: 0,
+          length,
+          bytes: new Uint8Array([byte]).slice(0, length).buffer,
+        }
+      })
+    const a = make(1)
+    const b = make(2)
+    async function read(link: HostLink) {
+      const file = (await hostRead(link, 'files.read', params)) as { grant: { url: string } }
+      expect(file).toMatchObject({
+        kind: 'media',
+        grant: { kind: 'document', mimeType: 'application/pdf' },
+      })
+      return file.grant.url
+    }
+    const first = await read(a.link)
+    const second = await read(b.link)
+    expect(first).not.toBe(second)
+    expect(await read(a.link)).toBe(first)
+    expect(new Uint8Array(await blobOf(first)!.arrayBuffer())).toEqual(new Uint8Array([1]))
+    expect(new Uint8Array(await blobOf(second)!.arrayBuffer())).toEqual(new Uint8Array([2]))
+    b.stop()
+    expect(blobOf(first)).toBeDefined()
+    expect(blobOf(second)).toBeUndefined()
+    a.stop()
+  })
+
+  it('binds worker ranges and file downloads to the issuing host and expires them on removal', async () => {
+    stubBrowserGlobals()
+    const { mediaRequest, startMediaWorker } = await import('./media')
+    const { webApi } = await import('./api')
+    const { mediaToken } = await import('./media-ranges')
+    const primary = createFakeLink(async () => {
+      throw new Error('wrong computer')
+    })
+    const media = { name: 'same.pdf', kind: 'document', mimeType: 'application/pdf', size: 10 }
+    const peer = createFakeLink(async (_method, input) => {
+      const { offset = 0, length } = input as { offset?: number; length: number }
+      return {
+        media,
+        name: media.name,
+        size: media.size,
+        kind: 'granted',
+        offset,
+        length,
+        bytes: new ArrayBuffer(length),
+      }
+    })
+    const api = webApi(primary.link, fakeSettings, {
+      id: 'primary',
+      address: null,
+      known: { name: 'Main', deviceName: 'Browser' },
+      storage: null,
+      forget: async () => {},
+      peerLink: (id) => {
+        if (id === 'peer') return peer.link
+        throw new Error('offline')
+      },
+    })
+    const listeners = new EventTarget()
+    vi.stubGlobal('navigator', {
+      serviceWorker: Object.assign(listeners, {
+        startMessages: vi.fn(),
+        register: vi.fn(),
+        controller: {},
+      }),
+    })
+    vi.stubGlobal('window', { isSecureContext: true, setTimeout: vi.fn() })
+    const frame = { src: '' }
+    vi.stubGlobal('document', { createElement: () => frame, body: { append: vi.fn() } })
+    startMediaWorker('/worker.js')
+    const read = (url: string) =>
+      new Promise((resolve) => {
+        const token = mediaToken(new URL(url, 'https://workspace.test').pathname)
+        const message = Object.assign(new Event('message'), {
+          data: { type: 'kettu-media', token, offset: 3, length: 2 },
+          ports: [{ postMessage: resolve, close: vi.fn() }],
+        })
+        listeners.dispatchEvent(message)
+      })
+    const params = { projectPath: '/project', path: media.name }
+    const result = (await mediaRequest(peer.link, 'media.open', params)) as {
+      grant: { url: string }
+    }
+    await expect(read(result.grant.url)).resolves.toMatchObject({
+      kind: 'granted',
+      offset: 3,
+      length: 2,
+    })
+    await expect(api.remote.downloadFile({ hostId: 'offline', ...params })).rejects.toThrow(
+      'offline',
+    )
+    await expect(
+      api.remote.downloadArchive({ hostId: 'offline', paths: [media.name] }),
+    ).rejects.toThrow('offline')
+    await api.remote.downloadFile({ hostId: 'peer', ...params })
+    await expect(read(frame.src)).resolves.toMatchObject({ kind: 'granted', offset: 3, length: 2 })
+    expect(peer.request.mock.calls.map((c) => c[0])).toEqual([
+      'media.read',
+      'media.read',
+      'file.read',
+      'file.read',
+    ])
+    peer.stop()
+    await expect(read(result.grant.url)).resolves.toEqual({ kind: 'not_found' })
+    await expect(read(frame.src)).resolves.toEqual({ kind: 'not_found' })
+    expect(primary.request).not.toHaveBeenCalled()
+  })
+
+  it('does not send an aborted peer read to a media handler or reuse a denied grant', async () => {
+    stubBrowserGlobals()
+    const { hostRead } = await import('./host-read')
+    const params = { projectPath: '/project', path: 'file.docx' }
+    const peer = createFakeLink(async (method) => {
+      if (method === 'files.read') return { kind: 'media', path: params.path, media: { size: 48 } }
+      if (method === 'media.read') return { kind: 'forbidden' }
+      throw new Error('unexpected method')
+    })
+    const abort = new AbortController()
+    abort.abort()
+    await expect(hostRead(peer.link, 'files.read', params, abort.signal)).rejects.toThrow()
+    expect(peer.request).not.toHaveBeenCalled()
+    await expect(hostRead(peer.link, 'files.read', params)).resolves.toEqual({
+      kind: 'binary',
+      path: params.path,
+      size: 48,
+    })
+    await expect(hostRead(peer.link, 'media.open', params)).resolves.toEqual({ kind: 'forbidden' })
   })
 
   it('upgrades bots.workspaceRead mediaFile descriptors in web mediaRequest via media.read', async () => {

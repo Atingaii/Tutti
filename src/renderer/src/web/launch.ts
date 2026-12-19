@@ -25,6 +25,7 @@ export interface LaunchOptions {
   /** The routes to the host the link races and moves between; `dial` alone when absent. */
   routes?: () => LinkRoute[]
   bulk?: Dial
+  peerLink?: (hostId: string) => HostLink
   peers?: import('@shared/remote/p2p').PeerSystem | null
   /** Manually selected relay route key (`relay <url>`), or null in automatic mode. */
   preferredRelay?: () => string | null
@@ -112,6 +113,7 @@ export async function launchApp(options: LaunchOptions, root: HTMLElement): Prom
       await options.forget(link)
     },
     storage: options.storage,
+    peerLink: options.peerLink,
     push,
   })
   const mergedApi: TuttiApi = virtualFrames
@@ -126,7 +128,7 @@ export async function launchApp(options: LaunchOptions, root: HTMLElement): Prom
     : api
   Object.assign(window.tutti, mergedApi, options.overrides?.(link, mergedApi))
   options.ready?.()
-  startMediaWorker(link, mediaWorker)
+  startMediaWorker(mediaWorker)
   // A page in the back takes patches a batch a second, which the host merges meanwhile.
   const pace = (): void =>
     link.setPace(document.visibilityState === 'visible' ? 0 : BACKGROUND_PACE_MS)

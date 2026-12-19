@@ -523,5 +523,11 @@ export function workspacePeers(
       },
     }
   }
-  return { reconcile, api }
+  function peerLink(id: string) {
+    const peer = peers.get(id)
+    if (!peer || peer.status.connection.state !== 'online' || peer.abort.signal.aborted)
+      throw new Error('The selected computer is unavailable')
+    return peer.link
+  }
+  return { reconcile, api, peerLink }
 }

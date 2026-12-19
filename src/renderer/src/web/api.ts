@@ -58,7 +58,6 @@ import {
   downloadFile,
   downloadRemoteArchiveWeb,
   downloadRemoteFileWeb,
-  mediaRequest,
   saveMedia,
   type SaveProgress,
 } from './media'
@@ -179,6 +178,7 @@ export interface WebHostContext {
   storage: Pick<Storage, 'getItem' | 'setItem'> | null
   /** The host's Web Push to this browser, absent in tests. */
   push?: WebPush
+  peerLink?: (hostId: string) => HostLink
 }
 
 /** The host as Settings shows it, once the link's state changed to `state` at `now`. */
@@ -202,6 +202,10 @@ function askPath(
 export function webApi(link: HostLink, settings: WebSettings, context: WebHostContext): TuttiApi {
   // The last welcome's, kept while the link reconnects.
   let hostSystem: Platform | null = null
+  function transferLink(id: string): HostLink {
+    if (id === context.id || id === 'web' || !context.peerLink) return link
+    return context.peerLink(id)
+  }
   const webTransferListeners = new Set<(item: RemoteTransferItem) => void>()
   const emitWebTransfer = (item: RemoteTransferItem): void => {
     for (const listener of webTransferListeners) listener(item)
@@ -633,8 +637,10 @@ export function webApi(link: HostLink, settings: WebSettings, context: WebHostCo
       chooseInboxDir: () => unsupported('open a native folder dialog on the host'),
       openInboxDir: () => unsupported('open the host file manager'),
       listHostPorts: () => admin('forwards.listPorts').catch(() => []),
-      downloadFile: (input) => downloadRemoteFileWeb(link, input, emitWebTransfer),
-      downloadArchive: (input) => downloadRemoteArchiveWeb(link, input, emitWebTransfer),
+      downloadFile: async (input) =>
+        downloadRemoteFileWeb(transferLink(input.hostId), input, emitWebTransfer),
+      downloadArchive: async (input) =>
+        downloadRemoteArchiveWeb(transferLink(input.hostId), input, emitWebTransfer),
       uploadFile: () => unsupported('stream binary files to host inbox from the browser'),
       cancelTransfer: async (transferId) => cancelWebTransfer(transferId),
       openTunnel: () => unsupported('open local TCP port tunnels from the browser'),
@@ -829,7 +835,7 @@ export function webApi(link: HostLink, settings: WebSettings, context: WebHostCo
       },
       saveAs: async (source) => {
         if (typeof source === 'string') {
-          const saved = await saveMedia(link, source, saveProgress)
+          const saved = await saveMedia(source, saveProgress)
           if (saved !== null) return saved
           downloadFile(await (await fetch(source)).blob(), '')
         } else {
@@ -1069,7 +1075,6 @@ export function webApi(link: HostLink, settings: WebSettings, context: WebHostCo
     },
     agents: {
       request: ((method: string, params: unknown) =>
-        mediaRequest(link, method, params) ??
         hostRead(link, method, params)) as TuttiApi['agents']['request'],
       onEvent: (listener) => link.onHostEvent((event) => listener(event as HostEvent)),
       onConnection: connectionListener,

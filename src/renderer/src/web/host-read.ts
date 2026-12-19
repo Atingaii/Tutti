@@ -1,4 +1,5 @@
 import type { HostLink } from '@shared/remote/link'
+import { mediaRequest } from './media'
 
 // Share only idempotent reads on the very same authenticated link. Never
 // retry a write after a disconnect, even when the server reply was lost.
@@ -15,6 +16,8 @@ const budgets = new Map([
   ['sessions.snapshot', 30000],
 ])
 export function hostRead(link: HostLink, method: string, params: unknown, signal?: AbortSignal) {
+  const media = mediaRequest(link, method, params, signal)
+  if (media) return media
   const budget = budgets.get(method)
   if (!budget) return link.request(method, params, signal)
   const key = method + JSON.stringify(params)

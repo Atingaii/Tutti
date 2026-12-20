@@ -37,6 +37,7 @@ describe('resolveMentionMenuLayout', () => {
       showReferenceFilesHeading: true,
       showBotsGroup: true,
       showAgentsGroup: true,
+      showModelAssignGroup: false,
       showSessionsGroup: false,
     })
   })
@@ -84,6 +85,7 @@ describe('resolveMentionMenuLayout', () => {
       showReferenceFilesHeading: true,
       showBotsGroup: false,
       showAgentsGroup: false,
+      showModelAssignGroup: false,
       showSessionsGroup: false,
     })
   })
@@ -109,6 +111,7 @@ describe('resolveMentionMenuLayout', () => {
       showReferenceFilesHeading: true,
       showBotsGroup: true,
       showAgentsGroup: false,
+      showModelAssignGroup: false,
       showSessionsGroup: true,
     })
 

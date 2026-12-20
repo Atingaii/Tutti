@@ -541,7 +541,7 @@ describe('AgentManager per-agent proxy lifecycle (#3108)', () => {
     const agents = new AgentManager({
       catalog: [OMP, MINIMAX],
       // Use the injected ACP driver for both proxy fixtures.
-      protocols: { minimax: 'acp' },
+      protocols: { omp: 'acp', minimax: 'acp' },
       platform,
       nodeRuntime,
       appVersion: '0.0.0-test',
